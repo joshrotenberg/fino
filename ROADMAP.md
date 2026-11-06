@@ -249,14 +249,14 @@ product priorities, not permission to implement every phase automatically.
 
 Josh selected the next few priorities after TOML, reaffirming task runner first
 and re-enabling the existing 30-minute cadence. The next daily-use workload is
-Fino's own development. Code review shows dev/fino.toml exposes only check, and
-its check/run functions require explicit CARGO ROOT on each call. Reuse that
+Fino's own development. The initial review found only check under dev/;
+T2 now provides check/build/test, each requiring explicit CARGO ROOT. Reuse that
 verified process/result model and the existing executable project format before
 adding new runner mechanisms or unrelated libraries.
 
 | Order | Increment | First bounded slice / resulting use |
 | --- | --- | --- |
-| T2 | Own-project build and test tasks | Build slice verified November 6: ordinary build/run-build, static task, native/live results and own-checkout invocation; fresh full gate passed. Next: test/run-test slice. T2 remains partial; no test task/default facade/composition yet. |
+| T2 | Own-project build and test tasks | Complete November 6: ordinary build/test functions and static wrappers, native/live results and own-checkout invocations. Fresh 47-command gate plus provenance/own test passed: 167 Rust tests + rustdoc, 35 PTY suites, seven probes. Next T3; no defaults facade/composition yet. |
 | T3 | Convenient opt-in Fennel task defaults | Add dev/fennel/fino.fnl as a facade over the same functions, binding the checkout root from resolved config-file context and choosing the literal cargo name without probing it. No required CARGO ROOT at every invocation. Preserve dev/fino.toml and avoid a root manifest. |
 | T4 | Serial verify-rust workflow | Compose check, test and build with normal calls; stop on first failure, preserve original returned workspaces/statuses and expose an inspectable aggregate. This is the documented Rust workflow, not the entire acceptance gate. |
 
@@ -1168,6 +1168,7 @@ automatically.
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
    python3 tests/development_build_pty.py
+   python3 tests/development_test_pty.py
    python3 tests/json_design_probe.py
    python3 tests/json_pty.py
    python3 tests/report_json_pty.py

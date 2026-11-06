@@ -88,4 +88,40 @@
   (print (workspace.describe))
   workspace)
 
-{: check : run : build : run-build}
+(fn test [cargo root ...]
+  "Run tests in ROOT using explicit CARGO offline/locked; inherit child output and retain the original live result without a host summary."
+  (assert (= 0 (select :# ...)) "test expects exactly CARGO ROOT")
+  (path-argument cargo :CARGO)
+  (path-argument root :ROOT)
+  (local process (require :fino.process))
+  (local argv [cargo "test" "--offline" "--locked"])
+  (local (result failure)
+    (process.run argv {:cwd root :stdout :inherit :stderr :inherit}))
+  (local step {:name :test : argv :cwd root : result : failure})
+  (local success (and result result.success true))
+  (local workspace {:success (or success false) :total 1
+                    :completed (if success 1 0) :steps [step]
+                    :failed (if success nil step)})
+  (fn describe []
+    "Describe current test command status without executing commands or reading files."
+    (if workspace.success
+        (string.format "Tested %d of %d step(s)." workspace.completed workspace.total)
+        (let [failed workspace.failed
+              native failed.result
+              problem failed.failure
+              status (if problem (.. problem.kind ": " problem.message)
+                         native.signal (.. "signal " native.signal)
+                         (.. "exit " native.code))]
+          (string.format "Test stopped at %s (%s); %d of %d completed."
+                         failed.name status workspace.completed workspace.total))))
+  (set workspace.describe describe)
+  workspace)
+
+(fn run-test [cargo root ...]
+  "Run the test task; print a successful command summary or raise on failure, returning the original successful workspace."
+  (local workspace (test cargo root ...))
+  (assert workspace.success (workspace.describe))
+  (print (workspace.describe))
+  workspace)
+
+{: check : run : build : run-build : test : run-test}

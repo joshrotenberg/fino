@@ -1,5 +1,49 @@
 # Fino's own project tasks
 
+T2 build and test are accepted November 6, 2026 after their fresh full gate.
+Check/build/test remain ordinary explicit-CARGO/ROOT functions; the T3 defaults
+facade and T4 verify-rust composition are selected next but not implemented.
+
+## T2-B test contract — November 6, 2026
+
+Implemented ordinary `fino_dev.test(CARGO, ROOT)` and `run-test`, selected by the static
+`test CARGO ROOT` task. Execute exactly `CARGO test --offline --locked` once with
+child cwd ROOT, inherited stdout/stderr and EOF stdin. Existing check/run/build
+behavior stays unchanged. Exact arity and both nonempty UTF-8/no-NUL arguments
+are validated before process import or effects; no forwarded flags/tool probes,
+shell strings, implicit checkout lookup or parent-context changes.
+
+Use the one-command build workspace contract: success, total=1, completed=1/0,
+one step named test holding original argv/cwd/result or failure, failed alias on
+failure and an inert live describe closure. `test` returns one workspace without
+a host summary. `run-test` prints `Tested 1 of 1 step(s).` only on success, returns
+the original workspace, or raises normal failure through CLI status 1. This counts
+commands, not individual test cases: Cargo owns its actual test counts/output.
+Native exit/signal/partial data stays inspectable; interruption stays typed/status
+130, with prior effects and no retry or interrupted-workspace retrieval promise.
+
+Help/import/listing remain independent of process/Cargo availability. A real tiny
+Cargo fixture must execute a failing test, retain its native exit 101, then pass
+after fixing the assertion. Tests never recursively invoke this project's own
+test or gate. Compiled module execution still explicitly needs fino.process.
+Both build and test passed the fresh full gate; defaults and verify-rust remain
+later selected increments. The native Cargo fixture runs a test body that writes
+evidence before failing, then succeeds after its assertion is fixed.
+
+```sh
+./target/debug/fino --project dev --task-help test
+./target/debug/fino --no-init --no-history --project dev -i --task test cargo "$PWD"
+```
+
+Test slice verification: tests/development_test.rs and development_test_pty.py
+cover exact command, original aliases/status/failure data, inert help/import,
+validation-before-effects, native interruption, live -i/embedding, source/help/
+completion/inspection, real SIGINT/reaping/terminal recovery, genuinely executed
+failing/passing Cargo tests and compiled host dependency. Fresh full gate passed
+167 Rust tests plus one rustdoc example, all 35 PTY suites, seven probes and strict
+Rust checks. Provenance and a separate top-level own-checkout test task also
+passed: 49 commands total, no failures or recursive acceptance calls.
+
 ## T2-A build contract — November 6, 2026
 
 The selected build slice implements `fino_dev.build(CARGO, ROOT)` and `run-build` plus a
@@ -40,8 +84,7 @@ After building Fino, from the checkout:
 
 At the prompt, inspect `(i (. workspace.steps 1 :result))`, `(h workspace.describe)`
 or call `(workspace.describe)`. Requiring fino_dev and calling build directly
-returns failure data without the task wrapper's raise. T2 remains partial until
-the separate test task is implemented and the full T2 criteria pass.
+returns failure data without the task wrapper's raise. The build-only checkpoint left test and full T2 acceptance for T2-B above.
 
 Verification is in tests/development_build.rs and tests/development_build_pty.py:
 raw validation/inert import/help, original argv/result/failure identities, wrapper
@@ -49,13 +92,13 @@ summary/status, actual typed interruption/recovery, literal executable/cwd/EOF,
 real SIGINT/reaping and live REPL recovery, source/help/embedding, a real tiny
 Cargo project's all-targets failure/success and compiled module relocation. The
 compiled module imports in ordinary Lua but execution still needs fino.process.
-The accepted T1 check tests also run; full T2 acceptance awaits the test task.
+The accepted T1 check tests also run; the test slice is described above.
 
 Build slice verification November 6: fresh full gate passed (164 Rust tests plus
 one rustdoc example, 34 PTY suites, seven probes and strict Rust checks), together
 with provenance reconstruction and a separate top-level own-checkout build task:
-48 commands total. No failed check. T2-B test/run-test is the next slice; T2 is
-not accepted as complete by this checkpoint.
+48 commands total. No failed check. That build-only checkpoint did not accept
+T2; its test slice and combined verification follow in T2-B above.
 
 ## Completed T1 check workflow
 

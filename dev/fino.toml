@@ -12,3 +12,9 @@ module = "fino_dev"
 function = "run-build"
 description = "Build all Cargo targets offline/locked and retain the result."
 args = ["CARGO", "ROOT"]
+
+[tasks.test]
+module = "fino_dev"
+function = "run-test"
+description = "Run Cargo tests offline/locked and retain the result."
+args = ["CARGO", "ROOT"]

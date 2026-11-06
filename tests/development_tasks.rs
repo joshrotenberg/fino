@@ -38,7 +38,7 @@ fn import_validation_and_help_are_inert_before_process_loading() {
         .load(
             r#"
         assert(package.loaded['fino.process'] == nil)
-        for _, f in ipairs({dev.check,dev.run,dev.build,dev['run-build']}) do
+        for _, f in ipairs({dev.check,dev.run,dev.build,dev['run-build'],dev.test,dev['run-test']}) do
           assert(not pcall(f))
           assert(not pcall(f,'cargo'))
           assert(not pcall(f,'cargo','root',nil))
@@ -220,8 +220,9 @@ fn dev_manifest_does_not_change_ancestor_discovery() {
         before
     );
     let project = Project::load(&temp.path().join("dev")).unwrap();
-    assert_eq!(project.tasks().len(), 2);
+    assert_eq!(project.tasks().len(), 3);
     assert_eq!(project.tasks()["build"].function, "run-build");
+    assert_eq!(project.tasks()["test"].function, "run-test");
     assert_eq!(project.tasks()["check"].module, "fino_dev");
     assert_eq!(project.tasks()["check"].args, ["CARGO", "ROOT"]);
 }

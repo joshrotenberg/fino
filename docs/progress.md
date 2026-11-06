@@ -4031,3 +4031,85 @@ shape/status/output contract and add only the build function/task this interval.
 Blockers: none requiring user input. Next: T2-B test/run-test, exactly CARGO test
 --offline --locked with the same live/native boundary; verify before T2 acceptance
 and before advancing T3/T4. Do not replay build implementation or its old gate.
+
+## 2026-11-06 15:15 PST — T2-B test task verified; T2 accepted
+
+State: second coherent T2 slice complete. Ordinary test/run-test and the static
+ test CARGO ROOT task now join check/build; T2 is accepted after the fresh gate
+for both task contracts. T3 defaults and T4 composition are not implemented.
+Keep the 30-minute cadence active; next bounded action is T3 config-context/root/
+override contract and other-cwd/symlink proof before creating the facade.
+
+Contract settled before implementation: one literal CARGO test --offline --locked
+call, child cwd ROOT, stdout/stderr inherit, stdin EOF. Validate exactly two
+nonempty UTF-8/no-NUL strings before process import/effects. No shell, flags,
+probes, implicit roots, parent context mutation or new library/host API. test
+returns one ordinary live workspace with total=1, completed=1/0, a test step holding
+original argv/cwd/process result or failure, failed alias on failure and an inert
+live describe closure. run-test prints Tested 1 of 1 step(s). only on success,
+returns the same workspace or raises ordinary failure through CLI status 1.
+The summary counts commands, not individual test cases; Cargo owns real counts.
+Native code/signal/partial fields remain inspectable. Interruption remains
+Interrupted/status 130 with prior effects and no retry/interrupted-result registry.
+
+Check/run/build/run-build definitions stayed byte-identical to parent da36a83,
+verified by source-prefix comparison and their existing suites. No production
+Rust/runner/process, project default/global/discovery, codec or output contract
+changed. Import/help/invalid requests don't initialize process or inspect Cargo.
+Standard Lua control flow/tables and existing fino.process suffice; no new package,
+parser, scheduler or task DSL is needed. Compiling the project-owned module keeps
+its explicit host process dependency; no standalone Lua process capability claim.
+
+Changed: dev/{fino_dev.fnl,fino.toml}, tests/{development_test.rs,
+development_test_pty.py,development_tasks.rs}, README.md,
+docs/development-tasks.md, ROADMAP.md and this log. Existing inert-argument coverage
+now includes test/run-test; discovery metadata intentionally expects three tasks.
+No old behavioral assertion was merely removed, no root manifest was added, and
+no unrelated projects/wrappers/automations were modified.
+
+New verification: all 49 serial commands passed: the full current ROADMAP gate
+(47 commands: five strict Rust checks, 35 PTY suites, seven probes), exact source/
+patch reconstruction and a separate top-level own-checkout Fino test task after
+the gate. Cargo tests passed 167 Rust tests plus one rustdoc example; strict
+all-target Clippy, fmt --check, all-target build, warnings-denied rustdoc and every
+listed process/PTY/probe passed. The own-checkout task also ran those Rust tests
+successfully and printed its one-command summary; this is additional real caller
+evidence, not an inflated unique-test count. No failed initial/final check. Source
+hashes stayed unchanged through verification; only acceptance/status docs changed
+afterward. Owned diff whitespace checks pass. No root build/test/gate recursion
+inside task tests; the real test fixture is an external dependency-free crate.
+
+Three new Rust tests prove exact argv/options, one return, original result/failure/
+argv aliases, live describe status, wrapper output/policy, native exit/signal/spawn/
+partial errors, unexpected object identity and actual native cancellation/recovery.
+New process/PTY suite proves other-cwd/relative/PATH/literal executable behavior,
+UTF-8/space/semicolon paths, EOF, inherited streams, earlier effects and exit 7/
+signal 15, no failure -i admission, spawn failures and actual live results/help/
+source/completion/inspection/embedding. Real CLI SIGINT reaps its child and live
+terminal Ctrl-C recovers for a next successful task. A real Cargo test body writes
+ran-test before an assertion fails, producing native exit 101; after the assertion
+is corrected, the body runs/passes and wrapper succeeds. Thus this is execution,
+not just test compilation. Compiled module relocation works in Fino; ordinary Lua
+imports definitions but needs the host binding for execution.
+
+Actual own-checkout task output ended with:
+
+```text
+Tested 1 of 1 step(s).
+```
+
+Local evidence: target/fino-development-test-20261106T151221/
+{results,source-before-checks}.json and 01–49.log (49.log contains the standalone
+own-checkout task). Prior build/TL1 evidence is inherited history, not substituted
+for this run. Platform evidence remains this macOS/Unix host; no release/ABI claim.
+
+Git: fetched clean main/origin/main da36a83 and created
+feat/development-test-task before edits. Explicit reviewed-file commit, preferred
+fast-forward integration and normal push follow review; outcomes appear in chat/
+refs. No unrelated staging, providers/delegation, global installs, repositories
+created/moved, force pushes or history rewriting. Decisions: retain ordinary
+one-command task shape and explicit process/output/error ownership; T2 complete,
+advance only to T3. Blockers: none requiring user input. Next: settle default/
+override arity, prove canonical config arg[0]/root closure semantics (including
+symlink/other cwd), then the separate opt-in dev/fennel/fino.fnl facade. No T4 work
+until T3 is verified.
