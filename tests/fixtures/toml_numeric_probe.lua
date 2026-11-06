@@ -46,7 +46,9 @@ assert(math.type(underflow)=='float' and underflow==0 and 1/underflow==-math.hug
 local quoted = parse('x="9223372036854775808"')
 assert(quoted.x=='9223372036854775808')
 local fraction = string.rep('1234567890',8)
-assert(parse('x=07:32:00.' .. fraction).x == '07:32:00.' .. fraction)
+local temporal = parse('x=07:32:00.' .. fraction).x
+assert(engine.kind(temporal) == 'temporal' and temporal.kind == 'time-local'
+  and temporal.text == '07:32:00.' .. fraction)
 
 -- Exercise the internal encoder pcall; locale preflight uses its captured
 -- original formatter and does not bypass this error-identity regression.

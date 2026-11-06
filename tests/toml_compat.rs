@@ -32,7 +32,7 @@ fn private_engine_does_not_install_a_public_module_or_touch_check_compile() {
         .lua()
         .load(
             r#"
-        assert(engine._FINO_COMPAT=='numeric-errors-1')
+        assert(engine._FINO_COMPAT=='kinds-2')
         local marker=setmetatable({}, {__tostring=function() error('STRINGIFIED') end})
         local format=string.format
         string.format=function() error(marker,0) end
@@ -197,4 +197,114 @@ fn actual_interruption_inside_parser_keeps_prior_effects_and_next_call_works() {
         )
         .unwrap();
     assert_eq!(values[0], Value::Integer(42));
+}
+
+#[test]
+fn container_and_temporal_values_remain_live_across_embedding_calls() {
+    let runtime = Runtime::new().unwrap();
+    let engine: Table = runtime.lua().load(SOURCE).eval().unwrap();
+    runtime.lua().globals().set("engine", engine).unwrap();
+    let values = runtime
+        .run_source(
+            br#"
+        document=engine.parse('a=[]\no={}\nt=2024-02-29\ns="2024-02-29"',
+          {load_from_string=true})
+        original_array,original_time=document.a,document.t
+        return document,document.a,document.t,nil,false
+    "#,
+            "toml-kinds-live",
+            ScriptLanguage::Lua,
+            &[],
+        )
+        .unwrap();
+    assert_eq!(values.len(), 5);
+    assert_eq!(values[3], Value::Nil);
+    assert_eq!(values[4], Value::Boolean(false));
+    let Value::Table(document) = &values[0] else {
+        panic!("document is not a mutable Lua table")
+    };
+    assert_eq!(document.get::<Value>("a").unwrap(), values[1]);
+    assert_eq!(document.get::<Value>("t").unwrap(), values[2]);
+    let Value::Table(temporal) = &values[2] else {
+        panic!("temporal value is not an editable table")
+    };
+    temporal.set("text", "2020-02-29").unwrap();
+    runtime
+        .run_source(
+            br#"
+        table.insert(document.a,7); table.remove(document.a)
+        local decoded=engine.parse(engine.encode(document),{load_from_string=true})
+        assert(rawequal(original_array,document.a) and rawequal(original_time,document.t))
+        assert(engine.kind(decoded.a)=='array' and engine.kind(decoded.o)=='object')
+        assert(decoded.t.kind=='date-local' and decoded.t.text=='2020-02-29')
+        assert(type(decoded.s)=='string' and decoded.s=='2024-02-29')
+    "#,
+            "toml-kinds-after-edit",
+            ScriptLanguage::Lua,
+            &[],
+        )
+        .unwrap();
+}
+
+#[test]
+fn temporal_revalidation_preserves_native_interruption_and_edited_value() {
+    let runtime = Runtime::new().unwrap();
+    let engine: Table = runtime.lua().load(SOURCE).eval().unwrap();
+    runtime.lua().globals().set("engine", engine).unwrap();
+    let handle = runtime.interrupt_handle();
+    runtime
+        .lua()
+        .globals()
+        .set(
+            "stop_find",
+            runtime
+                .lua()
+                .create_function(move |_, _: mlua::MultiValue| {
+                    handle.request();
+                    handle.check()?;
+                    Ok(())
+                })
+                .unwrap(),
+        )
+        .unwrap();
+    let error = runtime
+        .run_source(
+            br#"
+        temporal=engine.temporal('date-local','2024-02-29')
+        temporal.text='2020-02-29'
+        local original=string.find
+        string.find=stop_find
+        local ok,e=pcall(engine.encode,{value=temporal})
+        string.find=original
+        assert(not ok)
+        observed_error=e
+        error(e,0)
+    "#,
+            "toml-temporal-interrupt",
+            ScriptLanguage::Lua,
+            &[],
+        )
+        .unwrap_err();
+    assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+    let Value::Error(error) = runtime
+        .lua()
+        .globals()
+        .get::<Value>("observed_error")
+        .unwrap()
+    else {
+        panic!("temporal validation lost the native error object")
+    };
+    assert!(error.downcast_ref::<Interrupted>().is_some());
+    runtime
+        .run_source(
+            br#"
+        assert(temporal.text=='2020-02-29')
+        local d=engine.parse(engine.encode({value=temporal}),{load_from_string=true})
+        assert(d.value.kind=='date-local' and d.value.text=='2020-02-29')
+    "#,
+            "toml-temporal-after-interrupt",
+            ScriptLanguage::Lua,
+            &[],
+        )
+        .unwrap();
 }

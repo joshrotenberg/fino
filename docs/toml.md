@@ -6,8 +6,9 @@ and executable fino.fnl loading; neither project contract changes here.
 
 Status: **partial compatibility proof, not a public codec**. No fino.toml runtime
 module, loader or example consumer is implemented yet. The unchanged preferred
-upstream baseline reproduces nine hazards. A separate numeric/error snapshot
-addresses five of them; container/temporal/key/size policies remain unresolved.
+upstream baseline reproduces nine hazards. A separate derived snapshot addresses
+seven of them, including container/temporal kinds; inline keys and input size
+remain unresolved. No public codec or full TOML acceptance is claimed.
 The saved 30-minute schedule follows the bounded TL1 queue below.
 
 ## Upstream evidence and pin
@@ -109,9 +110,9 @@ before implementation, but the following policies are required:
 1. **TL1-A — current qualification checkpoint:** primary-source comparison,
    immutable baseline/notices and reproducible cross-host hazard observations.
    Complete as a checkpoint; library compatibility is still unresolved.
-2. **TL1-B — partial:** numeric/error patch proven below; next prove explicit
-   temporal/container identity and correct key/size handling. Keep upstream bytes
-   unchanged, record the patch and
+2. **TL1-B — partial:** numeric/error and container/temporal patches proven below;
+   next prove correct inline-key/size handling. Keep upstream bytes unchanged,
+   record the patch and
    expand real positive/negative fixtures. No public loader until these policies
    are feasible. Re-select if this becomes a parser rewrite.
 3. **TL1-C:** implement the thin ordinary module/lazy Runtime adapter and actual
@@ -149,3 +150,49 @@ subsequent calls. The codec requires native signed int64 and dot-decimal numeric
 locale; it changes neither. Explicit nil-error handling follows each host's VM
 representation. Format/comment/order preservation and arbitrary precision remain
 outside this value codec. See progress for newly executed checks and limitations.
+
+## Container/temporal proof — TL1-B2
+
+The private `kinds-2` snapshot extends the same cumulative exact patch (its filename
+remains `numeric-errors.patch`). The upstream files remain byte-identical. No
+runtime loader or public `require("fino.toml")` exists yet.
+
+- Every decoded document/table is marked as an object, every array/table-array
+  as an array, including empty values at any tested nesting level. Weak side
+  metadata retains no discarded values and adds no table fields or metatables.
+  Values remain editable native Lua tables. Append/remove/clear preserves kind;
+  invalid sparse/mixed keys fail rather than disappearing during encoding.
+- Private array/object constructors make shallow copies, preserving child
+  identities. Explicit construction can reclassify an empty container. Unmarked
+  empty tables default to objects; a plain Lua copy does not transfer hidden
+  kind metadata. Root encoding requires an object/document.
+- Temporal conversion hooks produce editable plain `{kind=..., text=...}` values
+  with an explicit weak temporal tag. The four kinds use upstream names:
+  `datetime`, `datetime-local`, `date-local`, `time-local`. Field-name lookalikes
+  are ordinary objects. Encoding revalidates the complete token and requested
+  kind through upstream date parsing, rejecting invalid dates, token injection,
+  mismatched kinds, extra/missing fields and metatables. No clock/epoch/timezone
+  conversion occurs. Text preserves fractions and offsets; upstream TOML 1.1
+  short-time normalization adds omitted seconds (`07:32` becomes `07:32:00`).
+- Ordinary strings always use string escaping. Date-looking text, including an
+  invalid date, stays a string at root/nested/array positions. Temporal values
+  alone use unquoted temporal tokens. No guessing from string content remains.
+- Two small state/token fixes are necessary for these round trips: array closure
+  restores the recorded parent state inside inline tables, and a space-separated
+  datetime stops at the existing token delimiters in arrays/inline tables. These
+  reuse the parser's current state machine/token patterns, not a new lexer.
+
+`tests/toml_kinds_probe.py` runs copied-source fixtures in both Lua hosts with
+native/ambient paths excluded and codec file reads forbidden. Repeated round
+trips, edits, nested/table arrays, invalid shapes/temporals, shallow identities,
+hook rejection and weak-metadata collection pass. Python's independent `tomllib`
+confirms a TOML 1.0 subset's actual empty/temporal/string output types. Rust tests
+exercise retained live embedding values and real native interruption during
+temporal revalidation with prior edits, typed error identity and recovery.
+The numeric/error probe remains required; its long-fraction assertion now checks
+the explicit temporal fields. The original raw probe still verifies its original
+hazards unchanged. No full upstream conformance/other-platform claim is made.
+
+Next: inline key escaping and string-mode size enforcement, then the public
+adapter's arity/error/raw type-cycle-depth/resource contracts, lazy loading,
+help/consumer and complete interactive/delivery/full-gate acceptance.

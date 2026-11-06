@@ -3456,3 +3456,98 @@ Snippet (actual newly executed result):
 ```text
 TOML private numeric/error compatibility passed: 693 integer cases in 2 hosts; float/special/underflow/locale/error identity and exact patch verified; TL1 remains partial
 ```
+
+## 2026-11-06 10:14 PST — TL1-B2 verified: private container/temporal kinds
+
+State: Josh explicitly selected container/temporal kind preservation next. This
+bounded private compatibility slice is complete; TL1-B and the public TOML module
+remain incomplete. No Runtime loader, user-facing library or project parser change.
+Keep the existing 30-minute cadence active and advance its checkpoint to inline
+key escaping/input-size enforcement before the public adapter.
+
+Behavior: all decoded documents, implicit/dotted/header/inline objects, arrays and
+arrays of tables retain their kinds using weak side metadata. They are ordinary
+mutable native tables without kind/length fields or metatables. Empty arrays and
+objects survive repeated round trips, including inside mixed nested arrays and
+inline/table arrays. Append/remove/clear retains kind; sparse/mixed/invalid edits
+fail rather than disappearing. Private shallow-copy helpers preserve child identity,
+allow explicit empty reclassification and reject metatables without invoking hooks.
+Unmarked empty Lua tables default to objects; ordinary copies do not transfer tags.
+Root encoding requires an object. Weak metadata does not retain discarded values.
+
+Temporal parsing reuses the existing upstream conversion hooks to produce tagged,
+plain editable kind/text tables for datetime, datetime-local, date-local and
+time-local. The encoder reuses upstream date validation for every complete token
+and requested kind, preserving offsets and long fractions with no clock, epoch or
+zone conversion. Upstream short-time normalization adds omitted seconds. Invalid
+calendar dates, mismatched kinds, injected/trailing tokens, missing/extra fields
+and temporal metatables fail. Lookalike objects remain objects. Ordinary strings
+always stay strings, including valid/invalid date-looking text in nested arrays.
+
+Two additional upstream defects reproduced on the selected round-trip path and
+were corrected narrowly: close_array previously chose its parent state solely from
+array nesting depth, breaking arrays inside inline tables inside arrays; a recorded
+parent mode now restores it. The existing space-datetime following-token pattern
+consumed commas in arrays; it now uses the existing value token delimiters. These
+extend the existing state machine/patterns, not a separate lexer or serializer.
+
+Changed: vendor/tinytoml/compat/{tinytoml.lua,numeric-errors.patch,manifest.json,
+README.md}; tests/{toml_compat.rs,toml_kinds_probe.py,fixtures/toml_kinds_probe.lua,
+fixtures/toml_numeric_probe.lua}; ROADMAP.md; docs/toml.md and this checkpoint.
+The original upstream six files/notices remain byte-identical. The cumulative
+patch retains its historical filename, with exact source/derived/patch hashes.
+Numeric/error code remains covered; its long-fraction fixture now inspects the
+new explicit time-local value instead of expecting a raw string.
+
+New final verification: nine commands passed (exact reconstruction/hash tool,
+kind probe, numeric/error probe, unchanged raw baseline probe, cargo test,
+strict offline/locked all-target Clippy, fmt --check, all-target build, warnings-
+denied rustdoc). Kind probe: 1,180 assertions in each embedded Lua 5.4/ordinary
+Lua 5.5 host, copied outside checkout with native/ambient paths excluded and codec
+file reads forbidden; repeated round trips, live edits, shape/date rejections,
+shallow identity, no hooks and weak collection. Python tomllib independently
+confirms actual empty-array/object and temporal/string output types for a TOML 1.0
+subset; no key-order or full upstream conformance claim. Numeric/error corpus:
+693 integer cases per host plus float/locale/error checks. Original raw probe:
+19 unchanged baseline/hazard observations per host. cargo test passed 153 Rust
+tests plus one compiled rustdoc example. Two new Rust tests retain live embedding
+return/table identities, exact nil/false arity and edits, and actual typed native
+interruption during encoder temporal revalidation with prior edits/recovery.
+No source hashes changed during final verification. Owned whitespace checks pass;
+unified-diff blank context markers remain significant in the exact patch artifact.
+No full PTY gate was run for this private-only slice, so TL1 is not accepted; its
+future full gate now includes tests/toml_kinds_probe.py (41 commands total) and
+still requires upcoming public API/interactive/delivery coverage.
+
+Initial failures retained: the old long-fraction assertion expected a raw string;
+it now checks explicit kind/text without weakening precision coverage. The nested
+inline-array and space-datetime/comma fixtures exposed the two parser defects
+above. The first Fino error diagnostic was masked by the fixture's forbidden
+io.open; ordinary Lua exposed the precise parse failures, and the fixture now
+restores io.open before propagating unexpected failures. Formatting flagged a
+new Rust let-else chain; cargo fmt resolved it before the final gate. All final
+checks passed. Local evidence: target/fino-toml-kinds-checks-20261106T101314/
+{results,source-before-checks,kind-observations,numeric-observations,
+raw-baseline-observations}.json, 01–09.log and initial-failures.txt.
+Evidence remains this macOS host/Lua 5.4+5.5, not other platforms/ABIs.
+
+Git: fetched clean main/origin/main 9daf9ee; created
+feat/toml-container-temporal-kinds before edits. Explicit reviewed-file commit,
+fast-forward integration and normal push follow this verification; outcomes appear
+in chat/refs. No unrelated files, provider/delegation, global packages, force pushes
+or history rewriting. Decisions: reuse the engine's temporal hooks/date validator
+and existing state machine, with weak kinds and explicit values. Blockers: none
+requiring user input. Next bounded action: TL1-B3 inline-key escaping and string-
+input size enforcement, preserving original bytes and both compatibility probes;
+only then public adapter/lazy help/consumer and full TL1 acceptance.
+
+Snippet (actual private-engine fixture semantics; no public module installed):
+
+```lua
+local empty = engine.array()
+local date = engine.temporal("date-local", "2024-02-29")
+local decoded = parse(engine.encode({array=empty, object=engine.object(),
+  date=date, text="2024-02-29"}))
+-- decoded.array stays an array; decoded.object stays an object;
+-- decoded.date is temporal, decoded.text is an ordinary string.
+```

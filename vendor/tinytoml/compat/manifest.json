@@ -5,14 +5,12 @@
   "derived_source": "tinytoml.lua",
   "patch": "numeric-errors.patch",
   "license": "MIT; retain ../LICENSE with source and generated snapshots",
-  "scope": "Partial qualification: native int64 range, float preservation, dot numeric locale, and encoder error identity. No public runtime registration.",
+  "scope": "Partial qualification: numeric/error compatibility plus explicit plain mutable container and temporal kinds. No public runtime registration.",
   "remaining_hazards": [
-    "empty container kinds",
-    "date-looking string retyping / explicit temporal encoding",
     "inline key escaping",
     "string input size enforcement"
   ],
   "upstream_sha256": "0a0ad7edaac6b95f4da4c3312a24465390367dfeb68c57776fd70334b0f97858",
-  "derived_sha256": "00bac5435cf4c38a3b882d5daf546f4f752542e03193a064db315afd08bcd676",
-  "patch_sha256": "0ce99727c88d4e7846b0c365a07b925abc5c62a5ed51ccf8b978fd94944b0567"
+  "derived_sha256": "912f7676b92139517442f7d6481698eec4af688a51a59a489f86b76670d84e93",
+  "patch_sha256": "d333bbc868b45bd56e1cf3067d8aecda2fe1ec2667e2626b3f064aca2553e582"
 }

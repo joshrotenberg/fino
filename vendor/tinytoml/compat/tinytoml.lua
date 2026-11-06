@@ -24,7 +24,47 @@ local tinytoml = {}
 assert(math.type and math.maxinteger == 0x7fffffffffffffff
    and math.mininteger == -math.maxinteger - 1,
    "Tinytoml compatibility requires native signed 64-bit Lua integers")
-tinytoml._FINO_COMPAT = "numeric-errors-1"
+tinytoml._FINO_COMPAT = "kinds-2"
+-- Plain mutable values; weak metadata preserves kind without public length keys
+-- or user-visible metatables. Unmarked empty tables default to objects.
+local value_kinds = setmetatable({}, { __mode = "k" })
+local function mark(value, kind)
+   value_kinds[value] = kind
+   return value
+end
+function tinytoml.kind(value)
+   return value_kinds[value]
+end
+local function container_shape(value, force)
+   assert(type(value) == "table" and getmetatable(value) == nil,
+      "TOML containers must be plain tables")
+   local count, maximum, strings = 0, 0, 0
+   for key in next, value do
+      if type(key) == "string" then strings = strings + 1
+      else
+         assert(type(key) == "number" and key >= 1 and key % 1 == 0,
+            "TOML array keys must be positive integers")
+         count = count + 1
+         maximum = math.max(maximum, key)
+      end
+   end
+   local kind = force or value_kinds[value] or (count > 0 and "array" or "object")
+   if kind == "array" then
+      assert(strings == 0 and count == maximum, "TOML arrays must be dense with no object keys")
+   else
+      assert(kind == "object" and count == 0, "TOML object keys must be strings")
+   end
+   return kind
+end
+local function container_copy(value, kind)
+   if value == nil then value = {} end
+   container_shape(value, kind)
+   local copy = mark({}, kind)
+   for key, item in next, value do copy[key] = item end
+   return copy
+end
+function tinytoml.array(value) return container_copy(value, "array") end
+function tinytoml.object(value) return container_copy(value, "object") end
 local numeric_format = string.format
 local function check_numeric_locale()
    assert(tostring(0.5) == "0.5" and numeric_format("%.1f", 0.5) == "0.5",
@@ -755,7 +795,7 @@ local function validate_datetime(sm, value)
 
 
       if sm.input:find("^ %d", sm.i) then
-         sm._, potential_end_seq, sm.match = sm.input:find("^ ([%S]+)", sm.i)
+         sm._, potential_end_seq, sm.match = sm.input:find("^ ([^ #\r\n,%[{%]}]+)", sm.i)
          value = value .. " " .. sm.match
          sm.end_seq = potential_end_seq
          sm.i = sm.end_seq + 1
@@ -865,7 +905,8 @@ local function create_array(sm)
    if sm.nested_arrays >= sm.options.max_nesting_depth then
       _error(sm, "Maximum nesting depth has exceeded " .. sm.options.max_nesting_depth .. ". If this larger nesting depth is required, feel free to set 'max_nesting_depth' in the parser options.")
    end
-   sm.arrays[sm.nested_arrays] = {}
+   sm.arrays[sm.nested_arrays] = mark({}, "array")
+   sm.array_previous_modes[sm.nested_arrays] = sm.mode
    sm.i = sm.i + 1
 end
 
@@ -885,8 +926,9 @@ local function close_array(sm)
    end
    sm.value = sm.arrays[sm.nested_arrays]
    sm.value_type = "array"
+   local previous_mode = sm.array_previous_modes[sm.nested_arrays]
    sm.nested_arrays = sm.nested_arrays - 1
-   if sm.nested_arrays == 0 then
+   if previous_mode == "value" then
       return "assign"
    else
       return "inside_array"
@@ -932,7 +974,7 @@ local function close_table(sm)
    for i = 1, #sm.tables - 1 do
       if out_table[sm.tables[i]] == nil then
 
-         out_table[sm.tables[i]] = {}
+         out_table[sm.tables[i]] = mark({}, "object")
          out_table = out_table[sm.tables[i]]
 
          meta_out_table[sm.tables[i]] = { type = "auto-dictionary" }
@@ -958,7 +1000,7 @@ local function close_table(sm)
 
    if sm.table_type == "table" then
       if out_table[final_table] == nil then
-         out_table[final_table] = {}
+         out_table[final_table] = mark({}, "object")
          meta_out_table[final_table] = { type = "dictionary" }
       elseif (meta_out_table[final_table]).type == "value" then
          _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
@@ -975,7 +1017,7 @@ local function close_table(sm)
 
    elseif sm.table_type == "arrays_of_tables" then
       if out_table[final_table] == nil then
-         out_table[final_table] = {}
+         out_table[final_table] = mark({}, "array")
          meta_out_table[final_table] = { type = "array" }
       elseif (meta_out_table[final_table]).type == "value" then
          _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
@@ -986,7 +1028,7 @@ local function close_table(sm)
       elseif (meta_out_table[final_table]).type == "value-dictionary" then
          _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
       end
-      table.insert(out_table[final_table], {})
+      table.insert(out_table[final_table], mark({}, "object"))
       table.insert(meta_out_table[final_table], { type = "dictionary" })
       sm.current_table = out_table[final_table][#out_table[final_table]]
       sm.current_meta_table = meta_out_table[final_table][#meta_out_table[final_table]]
@@ -1017,7 +1059,7 @@ local function assign_value(sm)
    local meta_out_table = sm.current_meta_table
    for i = 1, #sm.keys - 1 do
       if out_table[sm.keys[i]] == nil then
-         out_table[sm.keys[i]] = {}
+         out_table[sm.keys[i]] = mark({}, "object")
          meta_out_table[sm.keys[i]] = { type = "value-dictionary" }
       elseif (meta_out_table[sm.keys[i]]).type == "value" then
          _error(sm, "Cannot override existing value '" .. sm.keys[i] .. "' in '" .. table.concat(sm.keys, ".") .. "'")
@@ -1076,7 +1118,7 @@ local function create_inline_table(sm)
 
    sm.inline_table_backup[sm.nested_inline_tables] = backup
 
-   sm.current_table = {}
+   sm.current_table = mark({}, "object")
    sm.meta_table = {}
    sm.keys = {}
 
@@ -1194,6 +1236,37 @@ local transitions = {
 
 local function generic_type_conversion(raw_value) return raw_value end
 
+local temporal_conversions = {}
+for _, kind in ipairs({ "datetime", "datetime-local", "date-local", "time-local" }) do
+   temporal_conversions[kind] = function(text)
+      return mark({ kind = kind, text = text }, "temporal")
+   end
+end
+local function temporal_text(value)
+   assert(getmetatable(value) == nil, "TOML temporal values must be plain tables")
+   for key in next, value do
+      assert(key == "kind" or key == "text", "TOML temporal values contain only kind and text")
+   end
+   local kind, text = rawget(value, "kind"), rawget(value, "text")
+   assert(type(kind) == "string" and temporal_conversions[kind], "Unknown TOML temporal kind")
+   assert(type(text) == "string", "TOML temporal text must be a string")
+   -- Reuse the upstream date validator, keeping fractions/offsets as text and
+   -- requiring the complete token to match the explicitly requested kind.
+   local sm = { input = text, i = #text + 1, line_number = 1, line_number_char_index = 1,
+      options = { parse_datetime_as = "string", type_conversion = {
+         ["datetime"] = generic_type_conversion, ["datetime-local"] = generic_type_conversion,
+         ["date-local"] = generic_type_conversion, ["time-local"] = generic_type_conversion,
+      } } }
+   assert(validate_datetime(sm, text) and sm.value_type == kind,
+      "TOML temporal text must match its kind and contain one complete temporal token")
+   return sm.value
+end
+function tinytoml.temporal(kind, text)
+   local value = mark({ kind = kind, text = text }, "temporal")
+   value.text = temporal_text(value)
+   return value
+end
+
 function tinytoml.parse(filename, options)
    check_numeric_locale()
    local sm = {}
@@ -1203,12 +1276,7 @@ function tinytoml.parse(filename, options)
       max_filesize = 100000000,
       load_from_string = false,
       parse_datetime_as = "string",
-      type_conversion = {
-         ["datetime"] = generic_type_conversion,
-         ["datetime-local"] = generic_type_conversion,
-         ["date-local"] = generic_type_conversion,
-         ["time-local"] = generic_type_conversion,
-      },
+      type_conversion = temporal_conversions,
    }
 
    if options then
@@ -1280,7 +1348,8 @@ function tinytoml.parse(filename, options)
    sm.i = 1
    sm.keys = {}
    sm.arrays = {}
-   sm.output = {}
+   sm.array_previous_modes = {}
+   sm.output = mark({}, "object")
    sm.meta_table = {}
    sm.line_number = 1
    sm.line_number_char_index = 1
@@ -1293,7 +1362,7 @@ function tinytoml.parse(filename, options)
    sm.current_meta_table = sm.meta_table
 
 
-   if sm.input_length == 0 then return {} end
+   if sm.input_length == 0 then return sm.output end
 
    local valid, line_number, line_number_start, message = validate_utf8(sm.input, true)
    if not valid then
@@ -1308,7 +1377,7 @@ function tinytoml.parse(filename, options)
    sm._, sm.i = sm.input:find("[^ \t]", sm.i)
 
 
-   if not sm.i then return {} end
+   if not sm.i then return sm.output end
 
    while sm.i <= sm.input_length do
       sm.byte = sbyte(sm.input, sm.i)
@@ -1360,8 +1429,7 @@ end
 
 
 local function is_array(input_table)
-   local count = #(input_table)
-   return count > 0 and next(input_table, count) == nil
+   return container_shape(input_table) == "array"
 end
 
 local short_sequences = {
@@ -1377,33 +1445,6 @@ local short_sequences = {
 
 local function escape_string(str, multiline, is_key)
 
-
-   if not is_key and #str >= 5 and str:find("%d%d") then
-
-
-
-
-      local sm = { input = str, i = 1, line_number = 1, line_number_char_index = 1 }
-      sm.options = {}
-      sm.options.type_conversion = {
-         ["datetime"] = generic_type_conversion,
-         ["datetime-local"] = generic_type_conversion,
-         ["date-local"] = generic_type_conversion,
-         ["time-local"] = generic_type_conversion,
-      }
-      sm.options.parse_datetime_as = "string"
-
-
-      sm._, sm.end_seq, sm.match = sm.input:find("^([^ #\r\n,%[{%]}]+)", sm.i)
-      sm.i = sm.end_seq + 1
-
-      if validate_datetime(sm, sm.match) then
-         if sm.value_type == "datetime" or sm.value_type == "datetime-local" or
-            sm.value_type == "date-local" or sm.value_type == "time-local" then
-            return sm.value
-         end
-      end
-   end
 
    local byte
    local found_newline = false
@@ -1470,6 +1511,7 @@ local function float_to_string(x)
 end
 
 local function encode_element(element, allow_multiline_strings)
+   if value_kinds[element] == "temporal" then return temporal_text(element) end
    if type(element) == "table" then
       local encoded_string = {}
       if is_array(element) then
@@ -1529,7 +1571,7 @@ end
 local function encoder(input_table, encoded_string, depth, options)
    local printed_table_info = false
    for k, v in pairs(input_table) do
-      if type(v) ~= "table" or (type(v) == "table" and is_array(v)) then
+      if type(v) ~= "table" or value_kinds[v] == "temporal" or is_array(v) then
          if not printed_table_info and #depth > 0 then
             encode_depth(encoded_string, depth)
             printed_table_info = true
@@ -1557,7 +1599,7 @@ local function encoder(input_table, encoded_string, depth, options)
       end
    end
    for k, v in pairs(input_table) do
-      if type(v) == "table" and not is_array(v) then
+      if type(v) == "table" and value_kinds[v] ~= "temporal" and not is_array(v) then
          if next(v) == nil then
             table.insert(depth, escape_key(k))
             encode_depth(encoded_string, depth)
@@ -1576,6 +1618,7 @@ end
 
 function tinytoml.encode(input_table, options)
    check_numeric_locale()
+   assert(container_shape(input_table) == "object", "TOML document root must be an object")
    options = options or {
       allow_multiline_strings = false,
    }

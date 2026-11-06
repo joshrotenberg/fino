@@ -1,6 +1,7 @@
-# Private numeric/error compatibility snapshot
+# Private numeric/error and kind compatibility snapshot
 
 This is a partial Fino compatibility proof, **not an installed public TOML codec**.
+The cumulative patch retains its original `numeric-errors.patch` filename.
 The immutable upstream source/license/provenance are one directory above.
 `numeric-errors.patch` is the reviewed source of changes; `tinytoml.lua` is its
 checked-in derived output. `manifest.json` hashes the upstream file, patch and
@@ -12,6 +13,7 @@ From the repository root:
 python3 scripts/toml_compat.py        # apply exact patch in a fresh temp directory and compare
 python3 scripts/toml_compat.py --write # regenerate snapshot/hashes after reviewing patch edits
 python3 tests/toml_compat_probe.py    # Python integer oracle, embedded/ordinary Lua processes
+python3 tests/toml_kinds_probe.py     # kind round trips and independent Python TOML decoding
 cargo test --offline --locked --test toml_compat
 ```
 
@@ -39,8 +41,18 @@ Changes reuse upstream token parsing and number formatting:
   prior effects and next-operation recovery. Lua 5.4/5.5's different native nil-
   error representation is respected, not normalized by the compatibility layer.
 
-Still unresolved: empty container kinds, explicit temporals/ordinary date-looking
-strings, inline-key escaping and string-input size enforcement. Other raw metadata,
+The `kinds-2` extension marks arrays/objects with weak side metadata (plain mutable
+tables, no public metatables/length fields), including decoded empty/implicit
+objects and table arrays. Shallow constructors preserve child identities. Shape
+checks reject sparse/mixed keys; unmarked empty tables default to objects.
+Upstream temporal callbacks now create tagged plain kind/text tables; encoding
+revalidates edits with upstream date parsing. Ordinary strings always stay strings,
+including date-looking text. Fractions/offsets remain text, with upstream short-
+time normalization. Private `kind` exposes the tag for qualification/adapter use.
+Two narrow parser fixes restore an array's parent state inside inline tables and
+stop space-separated datetimes at existing token delimiters. No lexer replacement.
+
+Still unresolved: inline-key escaping and string-input size enforcement. Other raw metadata,
 cycle/depth/type validation belongs to the future adapter. This snapshot may not
 be exposed as fino.toml until the remaining TL1 compatibility policies are proven.
 See [the current contract](../../../docs/toml.md) and progress log.
