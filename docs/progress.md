@@ -2916,3 +2916,88 @@ Snippet (actual final cross-host locale checks):
 Fino Lua: JSON_LOCALE: dot-decimal recovery; comma locale exercised
 Ordinary Lua: JSON_LOCALE: dot-decimal recovery; comma locale exercised
 ```
+
+## 2026-11-05 21:54 PST — C3 complete: whole-report JSON and checked data output
+
+State: C3 accepted after a fresh full gate. T1 and C1/C2/C3 are now complete;
+stop this selected queue and pause the saved 30-minute cadence for the next
+human scope decision. No new project loader, TOML API or deferred track started.
+
+Defined docs/report-json.md before implementation. Explicit --format text|json
+uses fino.cli; text remains the default. JSON emits one compact document plus
+newline, ordered files (duplicates retained) and current totals, without helpers,
+handles or attached fields. Object key order is unspecified. Help/invalid argv
+remain ahead of report/JSON initialization and input effects; ordinary module
+and positional task APIs are unchanged.
+
+The actual live workspace gains documented data()/json() functions. data() copies
+raw current rows/totals into detached plain tables, validates required shape and
+never refreshes or reads files. json() lazily uses fino.json on a fresh snapshot,
+returning text,nil or nil,failure; empty files encode as []. Edits may intentionally
+leave totals inconsistent until refresh. Shape errors raise; qualified JSON
+UTF-8/number/locale/resource policies and typed interruption propagation apply.
+
+The entry completes every read and encoding before its first data write. Both
+text and JSON explicitly check native Lua stdout write AND flush; detected
+failures exit 1 without a successful -i handoff. This tightens former unchecked
+print behavior for report data only. Native stdout bypasses the host Output
+router/pager as documented; core print, static help, tasks, compiler, background
+output and embedding APIs are unchanged. Prior reads/partial bytes remain and
+are never retried. Complete ordinary-Lua delivery now carries both CLI and JSON
+adapters/engines, licenses, upstream docs/changelog and pin manifests.
+
+Changed files: examples/{summarize.fnl,report/summary.fnl}; new tests/report_json.rs,
+tests/report_json_pty.py and docs/report-json.md; tests/{report_cli.rs,
+reporting_pty.py,onboarding_pty.py}; README.md, ROADMAP.md, docs/{cli,json,
+reporting,quickstart}.md and this log. No Rust runtime or upstream vendor changes.
+
+Newly executed verification:
+
+- Focused report CLI/JSON Rust tests: 6 passed, covering guarded inert help/errors,
+  actual returned identity, lazy loading, detached/raw snapshots and no getters,
+  malformed row/array shape, current totals, empty arrays, encoding errors and
+  output-before-encoding prevention. Fault fixtures distinguish write failure
+  (no flush) from flush failure (prior write retained) in both data formats.
+- Real process/PTY JSON suite passed independent Python decoding through an
+  actual producer/consumer pipe; escaped quote/newline/Unicode labels, duplicate
+  order, empty/binary counts, unchanged positional tasks and missing inputs;
+  fully closed readers, early readers of large output, and RLIMIT_FSIZE non-pipe
+  failures for text/JSON. Live -i and public embedding preserve result identity,
+  arity, metadata/source/completion/inspection and snapshot-versus-current edits.
+- Updated reporting suite passed real PATH/shebang JSON from another cwd,
+  check/compile, source removal and complete relocated ordinary-Lua delivery
+  (installed Lua 5.5), alongside existing text behavior. Updated executable
+  onboarding rebuilt release, copied/moved the demo, removed report sources and
+  ran generated JSON in copied Fino and ordinary Lua with explicit dependencies.
+- Full gate passed all 37 commands: 140 Rust tests; strict offline/locked all-target
+  Clippy, formatting, all-target build, rustdoc with warnings denied; 30 PTY suites
+  and both qualification probes. No gate command failed. Source hashes were
+  unchanged throughout the gate; only acceptance/progress documentation changed
+  afterward. A final actual JSON sample and git diff --check also passed.
+
+Local ignored evidence: target/fino-report-json-checks-20261105T215231/results.json,
+01.log through 37.log, source-before-gate.json, onboarding-observation.json and
+engine-observations.json. Evidence is this macOS host, embedded Lua 5.4 and
+installed Lua 5.5, not a cross-platform or canonical-key-order claim.
+
+Git: started from clean main/origin/main 1bae005, created feat/json-reporting
+before edits, fetched origin again before integration. The reviewed verified
+chunk is ready for an explicit-file commit, fast-forward merge and normal push;
+final commit/merge/push outcome appears in the chat and refs. No unrelated edits,
+provider/delegation, global installs, force pushes or history rewriting.
+
+Decisions: accept C3 with explicit serialization and checked data output; keep
+native mutable workspace identity and ordinary task composition. Preserve static
+fino.toml semantics. The fino.fnl assessment is already documented separately;
+future loader/TOML work needs a new bounded scope selection. Blockers: none.
+Next bounded action: pause at the completed queue and wait for that selection.
+
+Snippet (actual command; JSON object order may differ):
+
+```sh
+./target/debug/fino examples/summarize.fnl --format json .gitignore
+```
+
+```json
+{"files":[{"lines":2,"file":".gitignore","bytes":22,"words":2}],"totals":{"lines":2,"bytes":22,"words":2}}
+```

@@ -72,6 +72,9 @@ def check():
         receipt = check_receipt(kit / 'schema')
         expected = {'bin/fino', 'FENNEL-LICENSE', 'ARGPARSE-LICENSE', 'LUNAJSON-LICENSE', 'ARGPARSE-README.md',
                     'ARGPARSE-manifest.json', 'examples/fino/cli.lua', 'examples/fino/_argparse.lua',
+                    'examples/fino/json.lua', 'examples/fino/_lunajson_decoder.lua',
+                    'examples/fino/_lunajson_encoder.lua', 'LUNAJSON-README.md',
+                    'LUNAJSON-CHANGELOG.md', 'LUNAJSON-manifest.json',
                     'examples/summarize.fnl',
                     'examples/report/summary.fnl', 'examples/project/fino.toml',
                     'examples/project/src/tasks.fnl', 'examples/project/src/build.fnl',
@@ -86,7 +89,14 @@ def check():
         for source, name in [('lua/fino/cli.lua', 'examples/fino/cli.lua'),
                              ('vendor/argparse/argparse.lua', 'examples/fino/_argparse.lua'),
                              ('vendor/argparse/README.md', 'ARGPARSE-README.md'),
-                             ('vendor/argparse/manifest.json', 'ARGPARSE-manifest.json')]:
+                             ('vendor/argparse/manifest.json', 'ARGPARSE-manifest.json'),
+                             ('lua/fino/json.lua', 'examples/fino/json.lua'),
+                             ('vendor/lunajson/decoder.lua', 'examples/fino/_lunajson_decoder.lua'),
+                             ('vendor/lunajson/encoder.lua', 'examples/fino/_lunajson_encoder.lua'),
+                             ('vendor/lunajson/LICENSE', 'LUNAJSON-LICENSE'),
+                             ('vendor/lunajson/README.md', 'LUNAJSON-README.md'),
+                             ('vendor/lunajson/CHANGELOG.md', 'LUNAJSON-CHANGELOG.md'),
+                             ('vendor/lunajson/manifest.json', 'LUNAJSON-manifest.json')]:
             assert (kit / name).read_bytes() == (ROOT / source).read_bytes(), name
         assert hashlib.sha256((kit / 'bin/fino').read_bytes()).digest() == hashlib.sha256(release.read_bytes()).digest()
         assert (kit / 'FENNEL-LICENSE').read_bytes() == (ROOT / 'vendor/FENNEL-LICENSE').read_bytes()
@@ -119,13 +129,15 @@ def check():
             logs[name] = result.stdout
         row = 'notes.txt: 8 bytes, 1 lines, 2 words\n'
         prefix = 'Hello, Ada!\nHello, Ada!\n42\n42\n' + row
-        assert logs['scripts'].startswith(prefix + 'Usage: summarize.fnl [-h] [FILE] ...\n')
+        assert logs['scripts'].startswith(prefix + 'Usage: summarize.fnl [-h] [--format FORMAT] [FILE] ...\n')
         assert '-h, --help' in logs['scripts'] and '_fino_operands' not in logs['scripts']
         assert 'compile FINO SOURCE OUTPUT' in logs['projects'] and logs['projects'].endswith(row)
         assert logs['schema'] == 'returned=2\n'
         assert logs['compile'] == 'Compiled 2 of 2 file(s).\n' + row
         for name in ['fino/cli.lua', 'fino/_argparse.lua', 'ARGPARSE-LICENSE',
-                     'ARGPARSE-README.md', 'ARGPARSE-manifest.json']:
+                     'ARGPARSE-README.md', 'ARGPARSE-manifest.json', 'fino/json.lua',
+                     'fino/_lunajson_decoder.lua', 'fino/_lunajson_encoder.lua', 'LUNAJSON-LICENSE',
+                     'LUNAJSON-README.md', 'LUNAJSON-CHANGELOG.md', 'LUNAJSON-manifest.json']:
             source = kit / ('examples/' + name if name.startswith('fino/') else name)
             assert (kit / 'compiled' / name).read_bytes() == source.read_bytes(), name
         executable = kit / 'bin/fino'
@@ -212,6 +224,14 @@ assert(j.encode(value.items[2])=='{}' and j.encode(value.items[3])=='[]' and val
             r = subprocess.run([lua, str(moved / 'compiled/summarize.lua'), 'notes.txt'],
                                cwd=caller, env=lua_env, capture_output=True, text=True, timeout=10)
             passed(r, row)
+        for runner, runner_env in [(str(exe), env)] + ([(lua, lua_env)] if lua else []):
+            r = subprocess.run([runner, str(moved / 'compiled/summarize.lua'),
+                                '--format=json', 'notes.txt'], cwd=caller, env=runner_env,
+                               capture_output=True, text=True, timeout=10)
+            passed(r)
+            assert json.loads(r.stdout) == {'files': [{'file': 'notes.txt', 'bytes': 8,
+                                                       'lines': 1, 'words': 2}],
+                                            'totals': {'bytes': 8, 'lines': 1, 'words': 2}}
         check_receipt(moved / 'schema')
         missing = subprocess.run([str(exe), '-i', str(moved / 'compiled/summarize.lua'), 'missing'],
                                  cwd=caller, env=env, capture_output=True, text=True, timeout=10)

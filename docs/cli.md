@@ -4,9 +4,9 @@ Status, October 23: contract, upstream qualification, public adapter, lazy Runti
 loaders and report help/delivery integration are complete. The fresh full gate
 passed: 127 Rust tests, 27 PTY suites, parser probe, strict Clippy, formatting,
 all-target build and rustdoc; [progress.md](progress.md) records evidence.
-C2 JSON qualification and C3's explicit JSON report mode remain selected support
-work. The [current roadmap queue](../ROADMAP.md) now puts T1's real project-task
-workflow first, following the November 5 task-runner direction.
+The separate T1/C2/C3 queue is also complete: ordinary project tasks, a pinned
+[JSON library](json.md) and [explicit JSON reporting](report-json.md). Those
+acceptance results are independent of this October 23 C1 checkpoint.
 
 ## Choice: reuse a parser behind a small ordinary module
 
@@ -138,8 +138,8 @@ the calling tool separately implements that meaning.
 Parsing scans/validates the whole argv even with --help present; malformed
 requests still fail. Domain operand requirements are checked by the caller after
 successful parsing: the report can show help without files, otherwise requires
-at least one filename. C1 declares only help in that entry; a string-option probe
-does not mean --format is implemented before C3.
+at least one filename. C1 originally declared only help in that entry. C3 adds
+--format text|json and validates its domain choices before help or input effects.
 
 The report's --help/-h will deliberately gain option meaning. A literal file
 named --help then uses `summarize.fnl -- --help`. Ordinary positional invocation

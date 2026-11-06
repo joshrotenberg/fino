@@ -42,6 +42,12 @@ cp "$FINO_SOURCE/vendor/argparse/README.md" "$FINO_DEMO/ARGPARSE-README.md"
 cp "$FINO_SOURCE/vendor/argparse/manifest.json" "$FINO_DEMO/ARGPARSE-manifest.json"
 cp "$FINO_SOURCE/lua/fino/cli.lua" "$FINO_DEMO/examples/fino/cli.lua"
 cp "$FINO_SOURCE/vendor/argparse/argparse.lua" "$FINO_DEMO/examples/fino/_argparse.lua"
+cp "$FINO_SOURCE/lua/fino/json.lua" "$FINO_DEMO/examples/fino/json.lua"
+cp "$FINO_SOURCE/vendor/lunajson/decoder.lua" "$FINO_DEMO/examples/fino/_lunajson_decoder.lua"
+cp "$FINO_SOURCE/vendor/lunajson/encoder.lua" "$FINO_DEMO/examples/fino/_lunajson_encoder.lua"
+cp "$FINO_SOURCE/vendor/lunajson/README.md" "$FINO_DEMO/LUNAJSON-README.md"
+cp "$FINO_SOURCE/vendor/lunajson/CHANGELOG.md" "$FINO_DEMO/LUNAJSON-CHANGELOG.md"
+cp "$FINO_SOURCE/vendor/lunajson/manifest.json" "$FINO_DEMO/LUNAJSON-manifest.json"
 cp "$FINO_SOURCE/examples/summarize.fnl" "$FINO_DEMO/examples/"
 cp -R "$FINO_SOURCE/examples/report" "$FINO_DEMO/examples/report"
 cp -R "$FINO_SOURCE/examples/project" "$FINO_DEMO/examples/project"
@@ -71,7 +77,8 @@ demo/
   ARGPARSE-manifest.json
   examples/summarize.fnl
   examples/report/summary.fnl
-  examples/fino/{cli,_argparse}.lua
+  LUNAJSON-{README.md,CHANGELOG.md,manifest.json}
+  examples/fino/{cli,_argparse,json,_lunajson_decoder,_lunajson_encoder}.lua
   examples/project/fino.toml
   examples/project/src/{tasks,build,prepare}.fnl
   schema/                 # prepared Lua modules, notices and receipts
@@ -108,11 +115,14 @@ The greeting is `Hello, Ada!`; the two expression commands each print `42`.
 The function is defined directly in `hello.fnl`. Executed Fennel scripts retain
 argument lists and docstrings on their live functions, so `(h)` works after the
 script returns. Reusable functions can later move into ordinary modules.
-The report is `notes.txt: 8 bytes, 1 lines, 2 words`. Script return values stay
-unprinted until you ask to inspect them. `-` reads a complete script from stdin;
+The default report is `notes.txt: 8 bytes, 1 lines, 2 words`. Add `--format json`
+for one document with ordered `files` rows and `totals`; see [JSON reporting](report-json.md).
+Data writes and flushes are checked, including closed downstream readers.
+Script return values stay unprinted until you ask to inspect them. `-` reads a complete script from stdin;
 piping input without a source selector instead uses the form-by-form REPL.
 Everything after the source path is a script argument. The report entry handles
-`--help`/`-h` itself, before loading its report module or reading any files; use
+`--help`/`-h` and `--format text|json` itself, before loading its report module or
+reading any files; use
 `summarize.fnl -- --help` for a literal filename. Unknown/repeated options fail
 before reads, even alongside help. Help returns zero values, so `-i` after a
 successful help request opens the REPL with `workspace=nil`, `script-results.n=0`.
@@ -204,6 +214,8 @@ mkdir "$FINO_DEMO/compiled" "$FINO_DEMO/compiled/report" "$FINO_DEMO/compiled/fi
 fino --project "$FINO_DEMO/examples/project" --task compile "$FINO_DEMO/bin/fino" "$FINO_DEMO/examples/report/summary.fnl" "$FINO_DEMO/compiled/report/summary.lua" "$FINO_DEMO/examples/summarize.fnl" "$FINO_DEMO/compiled/summarize.lua"
 cp "$FINO_DEMO/examples/fino/cli.lua" "$FINO_DEMO/examples/fino/_argparse.lua" "$FINO_DEMO/compiled/fino/"
 cp "$FINO_DEMO/ARGPARSE-LICENSE" "$FINO_DEMO/ARGPARSE-README.md" "$FINO_DEMO/ARGPARSE-manifest.json" "$FINO_DEMO/compiled/"
+cp "$FINO_DEMO/examples/fino/json.lua" "$FINO_DEMO/examples/fino/_lunajson_decoder.lua" "$FINO_DEMO/examples/fino/_lunajson_encoder.lua" "$FINO_DEMO/compiled/fino/"
+cp "$FINO_DEMO/LUNAJSON-LICENSE" "$FINO_DEMO/LUNAJSON-README.md" "$FINO_DEMO/LUNAJSON-CHANGELOG.md" "$FINO_DEMO/LUNAJSON-manifest.json" "$FINO_DEMO/compiled/"
 fino "$FINO_DEMO/compiled/summarize.lua" notes.txt
 ```
 
@@ -212,9 +224,9 @@ expansion is real compile-time execution, so it can have effects; checking does
 not recursively validate runtime dependencies. The compiler task prints
 `Compiled 2 of 2 file(s).`; the generated entry prints the same file report.
 
-Both Fennel modules are supplied explicitly. The pure-Lua CLI adapter, pinned
-engine and notices are copied separately: compilation emits Lua, not a dependency
-bundle. Fino embeds those CLI modules, but ordinary Lua needs the files above
+Both Fennel modules are supplied explicitly. The pure-Lua CLI/JSON adapters, pinned
+engines and notices are copied separately: compilation emits Lua, not a dependency
+bundle. Fino embeds those CLI/JSON modules, but ordinary Lua needs the files above
 and an explicit `LUA_PATH=/absolute/path/to/compiled/?.lua` (see
 [delivery](reporting.md)). Named outputs preserve old destinations on compilation/write failure,
 but a batch is not a transaction: earlier completed files remain if a later pair

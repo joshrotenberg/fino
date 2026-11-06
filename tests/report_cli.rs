@@ -37,6 +37,8 @@ fn report_help_returns_no_values_and_never_loads_inputs_or_optional_modules() {
     for args in [
         vec!["--help".into()],
         vec!["missing input".into(), "-h".into()],
+        vec!["--help".into(), "--format".into(), "json".into()],
+        vec!["--format=text".into(), "--help".into()],
     ] {
         let runtime = guarded_runtime();
         let results = runtime.run_file(&script(), &args).unwrap();
@@ -65,6 +67,16 @@ fn report_rejects_bad_argv_and_missing_operands_before_input_effects() {
         (vec!["--help".into(), "--unknown".into()], "unknown option"),
         (vec!["-h".into(), "--help".into()], "must be used at most"),
         (vec!["--help=yes".into()], "does not take arguments"),
+        (
+            vec!["--format=yaml".into(), "--help".into()],
+            "--format must be text or json",
+        ),
+        (vec!["--format=".into()], "--format must be text or json"),
+        (vec!["--format".into()], "requires an argument"),
+        (
+            vec!["--format=text".into(), "--format=json".into()],
+            "must be used at most",
+        ),
     ] {
         let runtime = guarded_runtime();
         let error = runtime.run_file(&script(), &args).unwrap_err().to_string();
@@ -90,7 +102,11 @@ fn report_keeps_actual_workspace_and_ordered_literal_operands_in_embedding() {
     let first = dir.path().join("two words.txt");
     std::fs::write(&first, b"one two\n").unwrap();
     let runtime = Runtime::new().unwrap();
-    runtime.lua().load("print=function() end").exec().unwrap();
+    runtime
+        .lua()
+        .load("io.stdout={write=function(self) return self end, flush=function() return true end}")
+        .exec()
+        .unwrap();
     let name = first.to_str().unwrap().to_owned();
     let results = runtime
         .run_file(&script(), &["--".into(), name.clone(), name.clone()])

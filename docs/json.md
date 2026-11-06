@@ -148,4 +148,5 @@ unsafe sparse/mixed encoder defaults. Then exercise the public corpus in scripts
 static-metadata tasks, a real REPL, embedding and relocated ordinary Lua, plus
 actual typed interruption/metadata/lazy-loading checks. Keep check/compile and
 compile-time macro loading separate. Run the fresh full gate before C2 acceptance.
-Report --format json remains C3; it does not land implicitly with this library.
+The separate [C3 report consumer](report-json.md) adds explicit --format json;
+its acceptance is recorded independently from this library's C2 checkpoint.

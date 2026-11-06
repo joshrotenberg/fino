@@ -247,7 +247,7 @@ product priorities, not permission to implement every phase automatically.
 
 The user selected task-runner-first development and Lua ecosystem reuse. The
 existing task discovery, serial composition, process library and CLI parser are
-the foundation. T1 and C1/C2 are accepted; C3 is next. The project-automation
+the foundation. T1 and C1/C2/C3 are accepted; the selected queue is complete. The project-automation
 increment preceded the reusable JSON support sequence below.
 Do not repeat completed work or start unrelated capabilities.
 
@@ -255,7 +255,7 @@ Do not repeat completed work or start unrelated capabilities.
 | --- | --- | --- |
 | T1 | Use Fino for its own project automation | Complete November 5: [development check task](docs/development-tasks.md) under dev/, ordinary check/run functions, inherited output and live results. Own-project check plus fresh full gate passed: 132 Rust tests, 28 PTY suites, parser probe and strict Rust checks. |
 | C2 | Reuse a pinned pure-Lua JSON library | Complete November 5: [Lunajson/JSON boundary](docs/json.md), unchanged pin, lazy fino.json, explicit null, native mutable tables, limits and error policy; scripts/tasks/REPL/embedding and relocated ordinary Lua verified. Fresh full gate: 137 Rust tests, 29 PTY suites, two probes and strict Rust checks. |
-| C3 | JSON reporting through ordinary functions | Selected after C2. Retain the existing report caller and text default as evidence for the shared data library, including task composition and -i. |
+| C3 | JSON reporting through ordinary functions | Complete November 5: [whole-report JSON](docs/report-json.md), ordered rows/totals snapshots, lazy formatting, checked data write/flush, unchanged text default and positional APIs. Fresh full gate: 140 Rust tests, 30 PTY suites, two probes and strict Rust checks; copied/source-free ordinary-Lua delivery verified. |
 
 **T1 acceptance — a real task workflow before another standalone feature.**
 
@@ -288,7 +288,7 @@ Do not repeat completed work or start unrelated capabilities.
 The first scheduled chunk defined T1's [bounded contract](docs/development-tasks.md):
 one check task, two existing commands, explicit CARGO/ROOT, a dev-local manifest
 and the current process boundary. The first slice is accepted after its fresh
-gate and actual own-project invocation. C2 is also accepted; C3 is next. Do not expand
+gate and actual own-project invocation. C2 and C3 are also accepted. Do not expand
 the task workflow or wrap the full gate as a task. Resume partial selected work first. After
 T1, C2 and C3, stop for the next scope decision rather than expanding the toolbox
 or task system automatically. Broader P1–P5 remain capability areas.
@@ -421,17 +421,16 @@ queue puts T1 ahead of C2/C3; the acceptance criteria here remain in force.
 | Order | Increment | State / concrete caller |
 | --- | --- | --- |
 | C1 | Reusable script argument parsing and generated help | Complete October 23: [adapter and report integration](docs/cli.md), inert help/errors, literal filename boundaries, live values and complete ordinary-Lua delivery verified. Fresh full gate passed: 127 Rust tests, 27 PTY suites, parser probe and strict Rust checks. |
-| C2 | A pinned pure-Lua JSON library and documented data boundary | Selected, not implemented. Qualify the encoder/decoder for the next reporting consumer, with explicit null/container/number policies. |
-| C3 | Machine-readable reporting through the same live workspace | Selected after C1/C2. Add explicit --format json to the reporting command and prove shell/REPL/compiled workflows together. |
+| C2 | A pinned pure-Lua JSON library and documented data boundary | Complete November 5; see the current queue and [JSON contract](docs/json.md). |
+| C3 | Machine-readable reporting through the same live workspace | Complete November 5; see the current queue and [report JSON contract](docs/report-json.md). |
 
 **Why this order:** at selection, the report entry treated every argument as a filename,
-including --help; C1 now supplies explicit help/options. It still prints only a
-human text format. Its live workspace contains
-functions, so blindly serializing it is not an interchange format. Meanwhile the
-project has no selected runtime JSON library; schema preparation's Python JSON
-receipts do not establish one. These are concrete gaps in the current source and
-documentation, not new failures reproduced today. The sequence gives both small
-libraries a real consumer and exercises P1/P2/P4 without another host subsystem.
+including --help; C1 supplied explicit help/options. It printed only a human
+text format, and its live workspace contained functions, so blindly serializing
+it was not an interchange format. There was no selected runtime JSON library;
+schema preparation's Python JSON receipts did not establish one. These were
+source/documentation gaps that motivated C2/C3. The sequence gives both small
+libraries a real consumer and exercises P1/P2/P4 with ordinary modules.
 
 **C1 acceptance — ordinary argv parsing, inert help.**
 
@@ -985,8 +984,10 @@ authorized completion pause was applied instead. On October 23 the user requeste
 the next few items and re-enabled scheduling. C1 completed, and the user later
 paused the cadence. On November 5 the user resumed it and selected task-runner-
 first direction: T1, then the retained C2/C3 support work, is the current queue at
-the same 30-minute cadence. Broader planned phases and deferred tracks do not
-trigger new implementation automatically.
+the same 30-minute cadence. T1/C2/C3 completed November 5 with fresh gates.
+Pause at this checkpoint with saved cadence/settings retained; await a new scope
+selection. Broader planned phases and deferred tracks do not trigger new
+implementation automatically.
 
 1. Read this file, the progress log, applicable instructions, and the current
    source. Reconcile any unfinished increment and preserve user edits.
@@ -1038,6 +1039,7 @@ trigger new implementation automatically.
    python3 tests/development_tasks_pty.py
    python3 tests/json_design_probe.py
    python3 tests/json_pty.py
+   python3 tests/report_json_pty.py
    ```
 
    Include new relevant suites as they are added. Separate newly executed checks

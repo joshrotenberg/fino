@@ -28,7 +28,7 @@ def ask(shell, code, expected):
 
 def help_result(result):
     assert result.returncode == 0 and not result.stderr, result
-    assert result.stdout.startswith('Usage: summarize.fnl [-h] [FILE] ...\n'), result
+    assert result.stdout.startswith('Usage: summarize.fnl [-h] [--format FORMAT] [FILE] ...\n'), result
     assert '-h, --help' in result.stdout and '\n   FILE' in result.stdout, result
     assert '_fino_operands' not in result.stdout, result
     return result.stdout
@@ -76,7 +76,7 @@ def check():
                               (('--help', '--unknown'), 'unknown option'),
                               (('-h', '--help'), 'must be used at most'),
                               (('--help=yes',), 'does not take arguments'),
-                              (('--format', 'json'), 'unknown option')]:
+                              (('--format', 'yaml'), '--format must be text or json')]:
             failed = run(caller, script, *args)
             assert failed.returncode == 1 and not failed.stdout, failed
             assert message in failed.stderr and 'fnl[' not in failed.stderr, failed
@@ -103,6 +103,14 @@ def check():
         result = subprocess.run([str(script), 'first.txt', 'second.txt'], cwd=caller,
                                 env=env, capture_output=True, text=True, timeout=10)
         success(result, expected)
+        result = subprocess.run([str(script), '--format=json', 'first.txt', 'second.txt'],
+                                cwd=caller, env=env, capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0 and not result.stderr, result
+        json_expected = {'files': [
+            {'file': 'first.txt', 'bytes': 12, 'lines': 2, 'words': 3},
+            {'file': 'second.txt', 'bytes': 12, 'lines': 1, 'words': 2}],
+            'totals': {'bytes': 24, 'lines': 3, 'words': 5}}
+        assert json.loads(result.stdout) == json_expected, result
         result = subprocess.run([str(script), '-h'], cwd=caller, env=env,
                                 capture_output=True, text=True, timeout=10)
         success(result, help_text)
@@ -159,7 +167,14 @@ def check():
                         (ROOT / 'vendor/argparse/argparse.lua', 'fino/_argparse.lua'),
                         (ROOT / 'vendor/argparse/LICENSE', 'ARGPARSE-LICENSE'),
                         (ROOT / 'vendor/argparse/README.md', 'ARGPARSE-README.md'),
-                        (ROOT / 'vendor/argparse/manifest.json', 'ARGPARSE-manifest.json')]
+                        (ROOT / 'vendor/argparse/manifest.json', 'ARGPARSE-manifest.json'),
+                        (ROOT / 'lua/fino/json.lua', 'fino/json.lua'),
+                        (ROOT / 'vendor/lunajson/decoder.lua', 'fino/_lunajson_decoder.lua'),
+                        (ROOT / 'vendor/lunajson/encoder.lua', 'fino/_lunajson_encoder.lua'),
+                        (ROOT / 'vendor/lunajson/LICENSE', 'LUNAJSON-LICENSE'),
+                        (ROOT / 'vendor/lunajson/README.md', 'LUNAJSON-README.md'),
+                        (ROOT / 'vendor/lunajson/CHANGELOG.md', 'LUNAJSON-CHANGELOG.md'),
+                        (ROOT / 'vendor/lunajson/manifest.json', 'LUNAJSON-manifest.json')]
         for source, name in dependencies:
             shutil.copy2(source, artifact / name)
         relocated = root / 'relocated artifact'
@@ -168,6 +183,8 @@ def check():
         for source, name in dependencies:
             assert (relocated / name).read_bytes() == source.read_bytes(), name
         success(run(caller, relocated / 'summarize.lua', 'first.txt', 'second.txt'), expected)
+        result = run(caller, relocated / 'summarize.lua', '--format=json', 'first.txt', 'second.txt')
+        assert result.returncode == 0 and not result.stderr and json.loads(result.stdout) == json_expected, result
         # When available, ordinary Lua also runs the source-free artifact. Its
         # standard loader needs an explicit path; Fino supplies script-root lookup.
         lua = shutil.which('lua')
@@ -180,6 +197,10 @@ def check():
                                      'first.txt', 'second.txt'], cwd=caller,
                                     env=lua_env, capture_output=True, text=True, timeout=10)
             success(result, expected)
+            result = subprocess.run([lua, str(relocated / 'summarize.lua'), '--format=json',
+                                     'first.txt', 'second.txt'], cwd=caller,
+                                    env=lua_env, capture_output=True, text=True, timeout=10)
+            assert result.returncode == 0 and not result.stderr and json.loads(result.stdout) == json_expected, result
             for args, output in [(('--', '--help'), '--help: 5 bytes, 1 lines, 1 words\n'),
                                  (('-h',), help_text)]:
                 result = subprocess.run([lua, str(relocated / 'summarize.lua'), *args], cwd=caller,

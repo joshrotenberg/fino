@@ -617,6 +617,10 @@ a source is an ordinary REPL; `-i` after a source is a script argument.
 
 `examples/summarize.fnl FILE [FILE ...]` prints byte/line/word counts, with ordered
 rows and a total for multiple files, and returns a table with documented helpers.
+Add `--format json` for one document with ordered file rows and totals; text is
+the default. `(workspace.data)` snapshots current values and `(workspace.json)`
+encodes them without printing. See the [JSON report contract](docs/report-json.md).
+The entry checks data writes and flushes; closed readers fail with status 1.
 Its `--help`/`-h` shows generated help before loading report code or reading inputs;
 use `summarize.fnl -- --help` for a literal option-shaped filename. The ordinary
 report module and project task still accept positional filenames.
