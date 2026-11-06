@@ -4,9 +4,10 @@ Selected November 6, 2026: reusable TOML support from scripts, ordinary-function
 tasks, REPL and embedding. This is independent of static fino.toml project parsing
 and executable fino.fnl loading; neither project contract changes here.
 
-Status: **qualification checkpoint, not a public codec**. No fino.toml runtime
+Status: **partial compatibility proof, not a public codec**. No fino.toml runtime
 module, loader or example consumer is implemented yet. The unchanged preferred
-upstream baseline reproduces nine hazards that must be addressed before exposure.
+upstream baseline reproduces nine hazards. A separate numeric/error snapshot
+addresses five of them; container/temporal/key/size policies remain unresolved.
 The saved 30-minute schedule follows the bounded TL1 queue below.
 
 ## Upstream evidence and pin
@@ -88,8 +89,10 @@ before implementation, but the following policies are required:
   guessing, system clock dependency or handwritten date parser. Validate edits
   at encoding. This is a value codec, not a comment/format-preserving editor.
 - On qualified Lua 5.4/5.5, preserve native signed 64-bit integers and integer/
-  float distinctions; reject unrepresentable numeric tokens rather than wrapping,
-  rounding or dropping fields. Define finite float approximation, negative zero,
+  float distinctions; reject unrepresentable integer tokens rather than wrapping,
+  rounding or dropping fields. Finite float literals use native IEEE approximation
+  (including signed underflow to zero), but finite overflow must fail instead of
+  becoming an implicit infinity. Preserve negative zero; define
   infinities/NaNs, locale and long temporal-fraction policies through probes.
   Do not inherit JSON's safe-integer bound silently or promise arbitrary precision.
 - Require valid UTF-8. Preserve dotted/quoted/empty keys, mixed element types,
@@ -106,9 +109,9 @@ before implementation, but the following policies are required:
 1. **TL1-A — current qualification checkpoint:** primary-source comparison,
    immutable baseline/notices and reproducible cross-host hazard observations.
    Complete as a checkpoint; library compatibility is still unresolved.
-2. **TL1-B — next:** assess and prove a small compatibility patch for numeric
-   preservation, explicit temporal/container identity, correct key/float output
-   and error propagation. Keep upstream bytes unchanged, record the patch and
+2. **TL1-B — partial:** numeric/error patch proven below; next prove explicit
+   temporal/container identity and correct key/size handling. Keep upstream bytes
+   unchanged, record the patch and
    expand real positive/negative fixtures. No public loader until these policies
    are feasible. Re-select if this becomes a parser rewrite.
 3. **TL1-C:** implement the thin ordinary module/lazy Runtime adapter and actual
@@ -122,3 +125,27 @@ before implementation, but the following policies are required:
 
 Preserve the implemented JSON library and both project formats. No automatic
 TOML CLI mode, task DSL, new native loader, event loop, provider or D1–D4 work.
+
+## Numeric/error proof — TL1-B1
+
+[Compatibility source and exact patch](../vendor/tinytoml/compat/README.md) leave
+the original six upstream files byte-identical. `scripts/toml_compat.py` applies
+the patch in a fresh directory and verifies derived/source/patch hashes. Runtime
+delivery will use a qualified derived engine directly; no Git or patch tool is
+required by Lua consumers. No public loader is registered by this slice.
+
+`tests/toml_compat_probe.py` generates 693 deterministic valid/invalid integer
+tokens using Python's integer arithmetic as an independent range/representation
+oracle. It exercises both Lua hosts outside the checkout, integer round trips,
+invalid tokens nested in arrays/inline tables, float kinds/round trips, negative
+zero, finite overflow, explicit inf/nan, signed underflow, ordinary numeric strings,
+long temporal fractions, error objects and actual comma-locale rejection/recovery.
+These are focused observations, not the entire upstream conformance suite.
+
+Three Rust regressions verify no accidental public module/check/compile effects,
+actual unexpected-object identity and real native InterruptHandle errors inside
+the encoder's protected call and parser scanner, with prior effects and successful
+subsequent calls. The codec requires native signed int64 and dot-decimal numeric
+locale; it changes neither. Explicit nil-error handling follows each host's VM
+representation. Format/comment/order preservation and arbitrary precision remain
+outside this value codec. See progress for newly executed checks and limitations.

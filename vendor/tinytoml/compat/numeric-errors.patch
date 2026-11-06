@@ -1,0 +1,166 @@
+--- a/tinytoml.lua
++++ b/tinytoml.lua
+@@ -18,7 +18,18 @@
+ 
+ 
+ 
++-- Fino compatibility snapshot; immutable upstream source is ../tinytoml.lua.
++-- See numeric-errors.patch, manifest.json and README.md in this directory.
+ local tinytoml = {}
++assert(math.type and math.maxinteger == 0x7fffffffffffffff
++   and math.mininteger == -math.maxinteger - 1,
++   "Tinytoml compatibility requires native signed 64-bit Lua integers")
++tinytoml._FINO_COMPAT = "numeric-errors-1"
++local numeric_format = string.format
++local function check_numeric_locale()
++   assert(tostring(0.5) == "0.5" and numeric_format("%.1f", 0.5) == "0.5",
++      "TOML compatibility requires a dot-decimal numeric locale")
++end
+ 
+ 
+ 
+@@ -539,11 +550,11 @@
+ end
+ 
+ 
+-local function remove_underscores_number(sm, number, anchor)
++local function remove_underscores_number(sm, number, anchor, base)
+    if number:find("_") then
+       if number:find("__") then _error(sm, "Numbers cannot have consecutive underscores. Found " .. anchor .. ": '" .. number .. "'", anchor) end
+       if number:find("^_") or number:find("_$") then _error(sm, "Underscores are not allowed at beginning or end of a number. Found " .. anchor .. ": '" .. number .. "'", anchor) end
+-      if number:find("%D_%d") or number:find("%d_%D") then _error(sm, "Underscores must have digits on either side. Found " .. anchor .. ": '" .. number .. "'", anchor) end
++      if base ~= 16 and (number:find("%D_%d") or number:find("%d_%D")) then _error(sm, "Underscores must have digits on either side. Found " .. anchor .. ": '" .. number .. "'", anchor) end
+       number = number:gsub("_", "")
+    end
+    return number
+@@ -555,11 +566,29 @@
+    ["x"] = { "^0x([0-9a-fA-F_]+)$", 16 },
+ }
+ 
++-- Check an already validated integer token BEFORE Lua can round or wrap it.
++-- This is a range guard on upstream tokens, not another TOML tokenizer.
++local integer_limits = {
++   [2] = string.rep("1", 63),
++   [8] = string.rep("7", 21),
++   [10] = "9223372036854775807",
++   [16] = "7fffffffffffffff",
++}
++local function check_integer_range(sm, digits, base)
++   local negative = digits:sub(1, 1) == "-"
++   local limit = base == 10 and negative and "9223372036854775808" or integer_limits[base]
++   digits = digits:gsub("^[+-]", ""):gsub("^0+", ""):lower()
++   if #digits > #limit or (#digits == #limit and digits > limit) then
++      _error(sm, "Integer is outside native signed 64-bit range", "integer")
++   end
++end
++
+ local function validate_integer(sm, value)
+    sm._, sm._, sm.match = value:find("^([-+]?[%d_]+)$")
+    if sm.match then
+       if sm.match:find("^[-+]?0[%d_]") then _error(sm, "Integers can't start with a leading 0. Found integer: '" .. sm.match .. "'", "integer") end
+       sm.match = remove_underscores_number(sm, sm.match, "integer")
++      check_integer_range(sm, sm.match, 10)
+       sm.value = _tointeger(sm.match)
+       sm.value_type = "integer"
+       return true
+@@ -569,12 +598,21 @@
+       local pattern_bits = integer_match[value:sub(2, 2)]
+       sm._, sm._, sm.match = value:find(pattern_bits[1])
+       if sm.match then
+-         sm.match = remove_underscores_number(sm, sm.match, "integer")
++         sm.match = remove_underscores_number(sm, sm.match, "integer", pattern_bits[2])
++         check_integer_range(sm, sm.match, pattern_bits[2])
+          sm.value = tonumber(sm.match, pattern_bits[2])
+          sm.value_type = "integer"
+          return true
+       end
+    end
++end
++
++local function finite_float(sm, text)
++   local value = tonumber(text)
++   if value == math.huge or value == -math.huge then
++      _error(sm, "Finite float literal is outside native floating-point range", "float")
++   end
++   return value
+ end
+ 
+ local function validate_float(sm, value)
+@@ -586,12 +624,12 @@
+       if sm.ext ~= "" then
+          if sm.ext:find("^[eE][-+]?[%d_]+$") then
+             sm.ext = remove_underscores_number(sm, sm.ext, "float")
+-            sm.value = tonumber(sm.match .. sm.ext)
++            sm.value = finite_float(sm, sm.match .. sm.ext)
+             sm.value_type = "float"
+             return true
+          end
+       else
+-         sm.value = tonumber(sm.match)
++         sm.value = finite_float(sm, sm.match)
+          sm.value_type = "float"
+          return true
+       end
+@@ -601,7 +639,7 @@
+    if sm.match then
+       if sm.match:find("_[eE]") or sm.match:find("[eE]_") then _error(sm, "Underscores in floats cannot be before or after the e. Found float: '" .. sm.match .. sm.ext .. "'", "float") end
+       sm.match = remove_underscores_number(sm, sm.match, "float")
+-      sm.value = tonumber(sm.match)
++      sm.value = finite_float(sm, sm.match)
+       sm.value_type = "float"
+       return true
+    end
+@@ -1157,6 +1195,7 @@
+ local function generic_type_conversion(raw_value) return raw_value end
+ 
+ function tinytoml.parse(filename, options)
++   check_numeric_locale()
+    local sm = {}
+ 
+    local default_options = {
+@@ -1411,7 +1450,8 @@
+ 
+ 
+ local function float_to_string(x)
+-
++   if math.type(x) == "integer" then return tostring(x) end
++   if x == 0 and 1 / x == -math.huge then return "-0.0" end
+ 
+    if to_inf_and_beyound[tostring(x)] then
+       return tostring(x)
+@@ -1421,6 +1461,7 @@
+       local s = ('%%.%dg'):format(precision):format(x)
+ 
+       if tonumber(s) == x then
++         if not s:find("[.eE]") then s = s .. ".0" end
+          return s
+       end
+    end
+@@ -1497,15 +1538,17 @@
+          table.insert(encoded_string, " = ")
+          local status, error_or_encoded_element = pcall(encode_element, v, options.allow_multiline_strings)
+          if not status then
++            -- Keep native interruption and unexpected error values intact.
++            if type(error_or_encoded_element) ~= "string" then
++               error(error_or_encoded_element, 0)
++            end
+             local error_message = { "\n\nWhile encoding '" }
+-            local _
+             if #depth > 0 then
+                error_message[#error_message + 1] = table.concat(depth, ".")
+                error_message[#error_message + 1] = "."
+             end
+             error_message[#error_message + 1] = escape_key(k)
+             error_message[#error_message + 1] = "', received the following error message:\n\n"
+-            _, _, error_or_encoded_element = error_or_encoded_element:find(".-:.-: (.*)")
+             error_message[#error_message + 1] = error_or_encoded_element
+             error(table.concat(error_message))
+          end
+@@ -1532,6 +1575,7 @@
+ end
+ 
+ function tinytoml.encode(input_table, options)
++   check_numeric_locale()
+    options = options or {
+       allow_multiline_strings = false,
+    }

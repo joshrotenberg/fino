@@ -3359,3 +3359,100 @@ Snippet (actual newly executed qualification result):
 ```text
 TOML raw qualification passed in 2 hosts: unchanged pin/notices, 10 baseline cases and 9 reproduced hazards; no public codec accepted
 ```
+
+## 2026-11-06 09:55 PST — TL1-B1 verified: private TOML numeric/error compatibility
+
+State: one coherent numeric/error compatibility slice complete. TL1-B remains
+partial; no public fino.toml module, runtime loader or consumer is installed.
+The next bounded action is explicit container/temporal kinds and remaining key/
+size handling. Keep the 30-minute cadence active; do not accept general TOML yet.
+
+Preserved all six immutable vendor/tinytoml upstream files. Added a separate
+compat/tinytoml.lua derived snapshot and numeric-errors.patch, with original Git
+blob and upstream/derived/patch SHA-256 provenance. The reviewed delta is 55 added
+and 10 removed lines, reusing existing token parsing/date logic/number formatter,
+not another lexer or serializer. scripts/toml_compat.py applies the exact patch
+with git apply --no-index in a fresh non-repository temp directory and compares
+canonical diff/output/hashes. --write explicitly regenerates reviewed artifacts;
+Git is development-only, not a Lua runtime dependency. Original notices remain.
+
+Validated integer tokens are range-checked before Lua conversion, rejecting
+positive/negative decimal overflow and base-2/8/16 wrapping without losing valid
+int64 endpoints. Hex underscore validation now accepts valid letter/digit neighbors.
+Integer encoding uses exact native tostring, integral floats retain float syntax,
+and negative zero survives. Finite float overflow fails; explicit inf/nan remain
+supported, with normal IEEE approximation/signed underflow to zero documented.
+The derived engine requires native signed 64-bit integers and checks dot-decimal
+numeric locale on each operation without mutating it. The locale preflight uses
+a captured standard formatter so error-propagation injection still reaches the
+actual encoder protected call.
+
+The encoder rethrows unexpected non-string error values without coercion/getters
+and preserves entire string error messages with encoding context. Actual native
+InterruptHandle errors survive its inner pcall and parser scanner, retaining their
+Rust Interrupted type and earlier effects; the next operation works. Native
+nil-error differences between Lua hosts remain native rather than normalized.
+
+Remaining unqualified hazards: empty array/object kinds; explicit temporal values
+versus ordinary date-looking strings; inline-key escaping; string input size
+validation. Future adapter still needs raw type/cycle/depth validation, public
+arity/error contracts/lazy loaders/help and script/task/REPL/delivery acceptance.
+The unchanged raw baseline still reproduces all nine original hazards as evidence.
+
+Changed: vendor/tinytoml/compat/{tinytoml.lua,numeric-errors.patch,manifest.json,
+README.md}; scripts/toml_compat.py; tests/{toml_compat.rs,toml_compat_probe.py,
+fixtures/toml_numeric_probe.lua}; ROADMAP.md, docs/toml.md and this log. No
+production Rust runtime, project parsing, REPL/CLI or upstream baseline changed.
+
+New checks (eight commands, all passed in the final run):
+
+- Exact source+patch reconstruction and SHA-256 checks; no downloads/global installs.
+- Cross-host copied-engine proof in embedded Lua 5.4 and ordinary Lua 5.5 with
+  native/ambient module paths excluded: 693 deterministic integer cases generated
+  by independent Python integer arithmetic, including range edges, large tokens,
+  all bases/underscores and rejected tokens inside arrays/inline tables; native
+  integer/float round trips, negative zero, finite overflow/special floats/signed
+  underflow, numeric strings/long temporal fractions, error object/string identity,
+  simulated unsupported ABI, actual comma-locale rejection and dot recovery.
+  io.open is forbidden during codec calls. No full upstream conformance claim.
+- Three new Rust regressions: no public-module/check/compile side effects;
+  unexpected error identity; real native cancellation inside encoder pcall and
+  parser scanner, typed errors/prior effects/recovery. Full cargo test passed
+  151 Rust tests plus one rustdoc example, including those three new regressions.
+- Strict offline/locked all-target Clippy, formatting check, all-target build and
+  warnings-denied rustdoc passed. Owned documentation links/fences and diff checks
+  passed; source hashes were unchanged throughout final checks. A final staged
+  diff check reports only unified-diff blank context markers in the exact patch;
+  excluding that patch artifact, the staged whitespace check passes. Those
+  significant context markers remain intact for exact reproduction.
+- The unchanged raw probe still verified original bytes/notices and 19 raw
+  observations in both hosts. The full PTY gate was not rerun: no public runtime/
+  terminal/process behavior changed, and TL1 remains partial. The future full
+  ROADMAP gate now also lists the new compatibility probe; it is required before
+  TL1 acceptance, together with forthcoming API/PTY/delivery tests.
+
+Initial fixture failure retained: a nil-error assertion passed in Lua 5.4 but
+failed in Lua 5.5, which returns <no error object> natively. Corrected the test to
+respect the host's own error(nil) behavior. No failed final check. Local evidence:
+target/fino-toml-numeric-checks-20261106T095140/{results,source-before-checks,
+cross-host-numeric-observations,raw-baseline-observations}.json and 01–08.log;
+target/fino-toml-numeric-initial-failure.txt. Evidence is this macOS host and the
+stated Lua versions; no other platform/ABI/locale compatibility claim.
+
+Git: fetched clean main/origin/main e28b927; created
+feat/toml-numeric-compatibility before edits. Explicit reviewed-file commit,
+fast-forward integration and normal push follow verification; outcomes appear
+in chat/refs. No unrelated edits, providers/delegation, global packages, force
+push or history rewrite. No public library is claimed by this checkpoint.
+
+Decisions: the numeric/error fixes are bounded and reproducible, so continue the
+Lua-library approach with its remaining compatibility work. Blockers: none needing
+user input. Next bounded action: TL1-B2 container/temporal kind preservation,
+inline key escaping and input-size enforcement with cross-host proof, preserving
+this patch/error/numeric regression coverage. Only then proceed to public APIs.
+
+Snippet (actual newly executed result):
+
+```text
+TOML private numeric/error compatibility passed: 693 integer cases in 2 hosts; float/special/underflow/locale/error identity and exact patch verified; TL1 remains partial
+```

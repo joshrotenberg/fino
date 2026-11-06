@@ -1,0 +1,46 @@
+# Private numeric/error compatibility snapshot
+
+This is a partial Fino compatibility proof, **not an installed public TOML codec**.
+The immutable upstream source/license/provenance are one directory above.
+`numeric-errors.patch` is the reviewed source of changes; `tinytoml.lua` is its
+checked-in derived output. `manifest.json` hashes the upstream file, patch and
+derived bytes. Preserve `../LICENSE` with this MIT-derived code.
+
+From the repository root:
+
+```sh
+python3 scripts/toml_compat.py        # apply exact patch in a fresh temp directory and compare
+python3 scripts/toml_compat.py --write # regenerate snapshot/hashes after reviewing patch edits
+python3 tests/toml_compat_probe.py    # Python integer oracle, embedded/ordinary Lua processes
+cargo test --offline --locked --test toml_compat
+```
+
+Git applies the patch with no index/repository creation and no whitespace fixing.
+It is a development/provenance dependency, not a Lua runtime requirement. The
+probe copies derived Lua and license/provenance into a temporary directory and
+excludes native/ambient module paths. No new package install or download occurs.
+
+Changes reuse upstream token parsing and number formatting:
+
+- Compare already-validated integer digits against signed int64 limits before
+  Lua's conversion can round/wrap/drop them. Hexadecimal underscores accept valid
+  letter/digit neighbors; existing token syntax checks stay upstream-owned.
+- Require native signed 64-bit Lua integers. Qualified hosts are Fino Lua 5.4 and
+  installed Lua 5.5; an explicit unsupported-ABI guard is also simulated in tests.
+- Emit integers with native tostring, preserve float versus integer output and
+  negative zero, reject finite float literal overflow. Explicit inf/nan still
+  work; native IEEE rounding and signed underflow to zero remain documented limits.
+- Reject non-dot numeric locales on each operation without changing host locale;
+  both tostring and a captured standard formatter are checked. Locale probes run
+  in external processes, never concurrent Rust VMs in one process.
+- Rethrow non-string encoder errors without inspecting/coercing them. Preserve
+  useful string errors with encoding context, including messages without a source
+  prefix. Real InterruptHandle requests inside parser/encoder retain typed errors,
+  prior effects and next-operation recovery. Lua 5.4/5.5's different native nil-
+  error representation is respected, not normalized by the compatibility layer.
+
+Still unresolved: empty container kinds, explicit temporals/ordinary date-looking
+strings, inline-key escaping and string-input size enforcement. Other raw metadata,
+cycle/depth/type validation belongs to the future adapter. This snapshot may not
+be exposed as fino.toml until the remaining TL1 compatibility policies are proven.
+See [the current contract](../../../docs/toml.md) and progress log.

@@ -1,0 +1,18 @@
+{
+  "upstream_revision": "5517aa5d398ae0c992799decc460ec253a62552a",
+  "upstream_blob": "ef81455977faf10da76894b85a431252ba525da1",
+  "upstream_source": "../tinytoml.lua",
+  "derived_source": "tinytoml.lua",
+  "patch": "numeric-errors.patch",
+  "license": "MIT; retain ../LICENSE with source and generated snapshots",
+  "scope": "Partial qualification: native int64 range, float preservation, dot numeric locale, and encoder error identity. No public runtime registration.",
+  "remaining_hazards": [
+    "empty container kinds",
+    "date-looking string retyping / explicit temporal encoding",
+    "inline key escaping",
+    "string input size enforcement"
+  ],
+  "upstream_sha256": "0a0ad7edaac6b95f4da4c3312a24465390367dfeb68c57776fd70334b0f97858",
+  "derived_sha256": "00bac5435cf4c38a3b882d5daf546f4f752542e03193a064db315afd08bcd676",
+  "patch_sha256": "0ce99727c88d4e7846b0c365a07b925abc5c62a5ed51ccf8b978fd94944b0567"
+}
