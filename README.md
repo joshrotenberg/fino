@@ -57,6 +57,8 @@ At the prompt, `(h workspace.encode)`, `(i workspace.value)` and
 and explicit ordinary-Lua delivery are documented in the module walkthrough.
 The [fino.fnl project format](docs/fennel-project-loading.md) supplies executable
 configuration with ordinary task functions; general JSON/TOML data libraries remain useful independently.
+General TOML is [selected for qualification](docs/toml.md); no `fino.toml` data
+module is implemented yet. Its raw upstream hazards must be resolved before exposure.
 
 ```sh
 # Interactive shell, with an example startup toolkit

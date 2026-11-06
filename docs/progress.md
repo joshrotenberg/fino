@@ -3274,3 +3274,88 @@ Snippet (actual included CLI command; return stays available via workspace):
 ```fennel
 (workspace.greet) ; "Hello, Ada!"
 ```
+
+## 2026-11-06 09:05 PST — TL1-A qualification checkpoint: reusable TOML selected
+
+State: Josh selected general-purpose TOML through a Lua library and requested the
+existing schedule active again. TL1-A primary-source/raw-engine checkpoint done;
+compatibility is unresolved, so general TOML is NOT implemented/accepted yet.
+No fino.toml public module, lazy loader or consumer is installed by this chunk.
+The next interval must resolve the demonstrated value-preservation hazards before
+public integration. The selected schedule follows TL1-B/C/D, not completed FL1.
+
+Reviewed current roadmap/progress/Git and existing JSON lazy adapter/delivery.
+Compared primary source/docs for Tinytoml, toml2lua, jonstoler/lua-toml and native
+alternatives. Prefer qualifying FourierTransformer/tinytoml's architecture and
+existing TOML 1.1 parser/encoder, but its unchanged defaults are not acceptable.
+Pinned actual commit 5517aa5d398ae0c992799decc460ec253a62552a (August 16, 2026)
+with original source, MIT license, README, rockspec and two upstream harnesses.
+All six files match immutable Git blob IDs and SHA-256 manifest hashes. No
+native/global/test package installation; harness dependencies are not runtime
+requirements, and those upstream harnesses are not claimed executed.
+
+Reproducible raw probe ran outside the checkout in embedded Lua 5.4 and installed
+ordinary Lua 5.5 with ambient/native module paths excluded. After loading, io.open
+is forbidden. Ten baseline cases pass: common nested/inline/AOT/quoted/mixed data,
+int64 endpoints, all temporal callback kinds, special floats and six malformed
+classes. Nine hazards are deliberately reproduced and must not become public
+success policies: decimal overflow drops a value; negative overflow rounds; hex
+overflow wraps; empty kinds collapse; date-looking strings become dates; inline
+space-containing keys emit invalid TOML; integral floats lose kind; string input
+ignores max_filesize; internal encoder pcall loses unexpected error identity.
+The probe verifies these observations; it is not full conformance or API acceptance.
+
+The alternative toml2lua branch head was observed at
+4223ffb96680e98b12b0670ccca55b7a2f3febe6. Local raw checks also accepted oversized/
+wrapped integers, and empty-object encoding dropped a field; source converts
+numeric-looking keys into numeric Lua keys. Do not silently use it as fallback.
+Old lua-toml documents TOML 0.4/no dates; native bindings remain outside scope.
+The tomltools primary README appeared in cached web results, but repository API
+lookup returned 404, so no source/license pin was obtained. A generic repository
+search endpoint was unsupported, and a raw web file fetch missed cache; direct
+connected immutable file fetches supplied the actual Tinytoml bytes. Rejected
+candidate contents/early observations remain under ignored target only.
+
+Selected docs/toml.md defines the desired decode/encode result/error policy,
+mutable native values with explicit empty/temporal kinds, native signed int64/
+float preservation, UTF-8, raw validation, unsupported/cyclic rejection, limits,
+no implicit I/O/output/exit, actual error/interruption identity and portable
+licensed delivery. A narrowly reviewed compatibility patch/derived engine is
+allowed with immutable baseline and reproducible diff; if it requires replacing
+the parser/encoder wholesale, reselect before integration. Do not write another
+lexer/serializer or silently substitute Rust's existing manifest parser.
+
+Changed: vendor/tinytoml/{tinytoml.lua,LICENSE,README.md,
+tinytoml-1.0.0-1.rockspec,spec/encoder.lua,spec/decoder.lua,manifest.json}; new
+tests/{toml_design_probe.py,fixtures/toml_engine_probe.lua}, docs/toml.md;
+ROADMAP.md, README.md and this log. No Rust/runtime/Lua support-module behavior
+changed. The roadmap now includes the raw probe in future complete gates.
+
+New checks: primary source/pin/license/content review; raw probe in both hosts
+(19 observations each); owned source links/fences and diff checks. Initial new
+probe had a Lua long-string delimiter collision with TOML [[workers]], corrected
+to [=[...]=]. The full Rust/PTY gate was not rerun for unregistered vendoring,
+qualification tests and docs; FL1's prior 38-command gate is inherited baseline
+only. New upstream source remains byte-identical even where original whitespace
+needs exclusion from owned-style checks. Local evidence:
+target/toml-qualification/{observations.json,tinytoml.lua,toml2lua.lua,spec/},
+plus source-controlled raw fixtures and manifest for reproducibility.
+
+Git: fetched clean main/origin/main 5b67ca1 and created feat/toml-qualification
+before changes. Reviewed explicit-file checkpoint is ready for commit,
+fast-forward integration and normal push; final outcomes are in chat/refs.
+No unrelated edits, providers/delegation, global packages or history rewriting.
+
+Decisions: general TOML is an independent reusable library, with scripts/tasks/
+REPL/embedding consumers and unchanged TOML/Fennel project semantics. Keep current
+upstream hazards visible instead of exposing unsafe defaults. Blockers: no user
+input/permission blocker; compatibility remains in progress. Next bounded action:
+TL1-B proof of a small compatibility patch, starting with numeric preservation
+and then explicit kind/encoder/error handling; preserve baseline/diff evidence.
+Keep the 30-minute cadence active through TL1 acceptance.
+
+Snippet (actual newly executed qualification result):
+
+```text
+TOML raw qualification passed in 2 hosts: unchanged pin/notices, 10 baseline cases and 9 reproduced hazards; no public codec accepted
+```

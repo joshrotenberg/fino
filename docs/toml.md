@@ -1,0 +1,124 @@
+# General-purpose TOML — TL1 qualification and API contract
+
+Selected November 6, 2026: reusable TOML support from scripts, ordinary-function
+tasks, REPL and embedding. This is independent of static fino.toml project parsing
+and executable fino.fnl loading; neither project contract changes here.
+
+Status: **qualification checkpoint, not a public codec**. No fino.toml runtime
+module, loader or example consumer is implemented yet. The unchanged preferred
+upstream baseline reproduces nine hazards that must be addressed before exposure.
+The saved 30-minute schedule follows the bounded TL1 queue below.
+
+## Upstream evidence and pin
+
+Prefer [FourierTransformer/tinytoml](https://github.com/FourierTransformer/tinytoml)
+as the baseline to qualify. It is pure Lua generated from Teal, MIT licensed,
+and provides string parsing, temporal conversion hooks and a basic encoder.
+Pin the actual August 16, 2026 commit
+`5517aa5d398ae0c992799decc460ec253a62552a`, rather than a moving branch or the
+rockspec's release tag. The [manifest](../vendor/tinytoml/manifest.json) records
+original Git blob identities and SHA-256 hashes for the unchanged Lua source,
+license, README, rockspec and two upstream test harnesses. Those harnesses mention
+native test dependencies; they are provenance, not runtime requirements or tests
+we claim to have run. The raw engine requires no native extensions/global install.
+
+| Candidate | Evidence / decision |
+| --- | --- |
+| [Tinytoml pinned source](https://github.com/FourierTransformer/tinytoml/tree/5517aa5d398ae0c992799decc460ec253a62552a) | Recent Lua 5.5 CI update; documented TOML 1.1 parser/encoder, UTF-8 validation, bounded nesting and temporal conversion hooks. Prefer its parser architecture, but **not safe to expose unchanged** after our probes. Upstream conformance/speed claims are not our verification. |
+| [toml2lua](https://github.com/olegpustovit/toml2lua) | Pure Lua fork; observed commit 4223ffb96680e98b12b0670ccca55b7a2f3febe6. Raw tests also accept oversized/wrapped integers; source converts numeric-looking bare keys to numeric Lua keys, and encoding empty objects dropped a field. Do not select it as an automatic fallback. Rejected candidate remains only in ignored local observations, not bundled. |
+| [jonstoler/lua-toml](https://github.com/jonstoler/lua-toml) | Upstream documents TOML 0.4 and no dates; inadequate baseline for a new general-purpose codec. |
+| [LebJe/toml.lua](https://github.com/LebJe/toml.lua), toml-edit and tomlua | Native binding approaches; native module/ABI work is deferred. Do not reopen it or silently substitute the existing Rust manifest parser. |
+| [tomltools](https://github.com/mbfoss/tomltools) | Cached upstream docs describe a pure-Lua alternative; connected API returned 404 for this repository, so no immutable source/license pin was obtained. Do not infer compatibility from the cached README. |
+
+## Reproduced baseline observations
+
+`python3 tests/toml_design_probe.py` verifies exact unchanged contents, copies the
+tree outside the checkout, and runs it in Fino Lua 5.4 and installed ordinary Lua
+5.5 with ambient/native module paths excluded. String parsing/encoding runs with
+io.open forbidden after loading. The probe verifies ten baseline observations:
+normal nested/inline tables and table arrays, quoted keys, booleans/mixed arrays,
+native int64 endpoints, all four temporal hooks, special floats, and rejection of
+duplicate/trailing/invalid-date/invalid-UTF-8/repeated-table/malformed-array inputs.
+It also deliberately verifies these **upstream hazards**, not public success rules:
+
+1. Decimal 9223372036854775808 parses successfully but drops the value.
+2. Decimal -9223372036854775809 rounds to the signed minimum.
+3. Hex 0xffffffffffffffff wraps to -1.
+4. Empty arrays and empty tables lose their distinct kinds.
+5. Encoding an ordinary date-looking string changes it into a date token.
+6. An inline table inside an array with a space-containing key encodes invalid TOML.
+7. Encoding Lua float 1.0 reparses as an integer.
+8. max_filesize does not bound string-mode input.
+9. The encoder's internal pcall replaces an unexpected error object rather than
+   preserving it; typed cancellation must be tested through the actual adapter.
+
+Local output is in target/toml-qualification/observations.json. This is a small
+qualification corpus, not the entire upstream toml-test suite. Both successful
+and failed candidate observations must remain visible. The immutable baseline is
+not registered with Runtime and its defaults are not accepted for application use.
+
+## Public boundary to implement after compatibility qualification
+
+Use ordinary `require("fino.toml")`, with lazy Runtime loading and a portable
+pure-Lua adapter. Reuse a qualified upstream parser/encoder; do not write another
+TOML lexer, serializer, package resolver or schema framework. A narrowly reviewed
+compatibility patch is allowed when required for the demonstrated defects:
+preserve the original pin/notices, keep a separate reproducible patch/derived
+engine and verify its relationship to upstream. If fixing it requires replacing
+the parser/encoder wholesale, stop that approach and reselect before integration.
+
+Planned public functions are decode(text), encode(value), array(values?),
+object(values?) and temporal(kind,text). Names may receive a bounded API review
+before implementation, but the following policies are required:
+
+- decode/encode return exactly value,nil or nil,failure, with a plain kind/message
+  failure and real upstream location information only when available. Bad API
+  arity/types raise clear usage errors. No printing, file reads, host exit,
+  implicit project loading or callback hooks. Unexpected error values and actual
+  typed interruption must propagate unchanged.
+- Native mutable arrays and string-keyed tables; explicit empty-container kind
+  must survive decoding and later encoding without public length fields. Use
+  shallow-copy array/object helpers like fino.json. Root encoding requires an
+  object/document; nil means absent, with no fabricated TOML null. Reject sparse/
+  mixed-key/cyclic tables and unsupported functions/userdata/threads, with raw
+  validation and no user getters/iteration/encoding metamethods.
+- Preserve the four temporal kinds as explicit inspectable typed values; ordinary
+  strings remain strings, including date-looking ones. Use the existing engine's
+  temporal parsing for construction/validation; no timezone conversion, epoch
+  guessing, system clock dependency or handwritten date parser. Validate edits
+  at encoding. This is a value codec, not a comment/format-preserving editor.
+- On qualified Lua 5.4/5.5, preserve native signed 64-bit integers and integer/
+  float distinctions; reject unrepresentable numeric tokens rather than wrapping,
+  rounding or dropping fields. Define finite float approximation, negative zero,
+  infinities/NaNs, locale and long temporal-fraction policies through probes.
+  Do not inherit JSON's safe-integer bound silently or promise arbitrary precision.
+- Require valid UTF-8. Preserve dotted/quoted/empty keys, mixed element types,
+  nested/inline tables, arrays of tables and distinct empty kinds semantically.
+  No canonical ordering, comment preservation or byte-identical round trips.
+  A silent type/value change is never an accepted encode/decode result.
+- Start with explicit 16 MiB input/output and 128-container-depth adapter limits;
+  validate string length before parsing and raw structure before encoding.
+  Explain post-allocation/output checks and parser nesting limits honestly;
+  this is not a resource sandbox. Do not mutate the host's numeric locale.
+
+## Bounded scheduled queue
+
+1. **TL1-A — current qualification checkpoint:** primary-source comparison,
+   immutable baseline/notices and reproducible cross-host hazard observations.
+   Complete as a checkpoint; library compatibility is still unresolved.
+2. **TL1-B — next:** assess and prove a small compatibility patch for numeric
+   preservation, explicit temporal/container identity, correct key/float output
+   and error propagation. Keep upstream bytes unchanged, record the patch and
+   expand real positive/negative fixtures. No public loader until these policies
+   are feasible. Re-select if this becomes a parser rewrite.
+3. **TL1-C:** implement the thin ordinary module/lazy Runtime adapter and actual
+   function help metadata. Add a real file-inspection task/script returning an
+   editable workspace; help/listing do not run its body or initialize TOML.
+4. **TL1-D:** verify scripts, static/executable project tasks, REPL completion/
+   help/source/inspection, live -i/public embedding values, malformed errors and
+   actual cancellation/recovery; copied binary and complete source-free ordinary-
+   Lua dependency/license/patch delivery; fresh full ROADMAP gate plus new suites.
+   Only then accept general TOML support and stop for a new scope decision.
+
+Preserve the implemented JSON library and both project formats. No automatic
+TOML CLI mode, task DSL, new native loader, event loop, provider or D1–D4 work.
