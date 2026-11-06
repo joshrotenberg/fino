@@ -134,4 +134,11 @@ return task(table.unpack(args, 1, args.n))
 ]], label, module_name, export_name, args)
 end
 
+function modules.run_function(task, args, label)
+  return scoped(nil, diagnostics.run_lua, [[
+local task, args = ...
+return task(table.unpack(args, 1, args.n))
+]], label, task, args)
+end
+
 return modules

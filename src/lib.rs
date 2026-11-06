@@ -11,9 +11,12 @@
 //! `require("fino.fs")` provides explicit native directory creation.
 //! `require("fino.cli")` lazily loads pure-Lua argument parsing/help without host exit.
 //! `require("fino.json")` lazily loads pure-Lua JSON with explicit null/containers.
+//! [`ProjectFile`] selects a project without evaluation. [`FennelProject`] loads
+//! executable config explicitly and retains ordinary task closures in its Runtime.
 //! The embedding walkthrough is in `docs/embedding.md`; no provider is required.
 mod cli;
 pub mod diagnostic;
+pub mod fennel_project;
 mod fs;
 pub mod interrupt;
 mod json;
@@ -26,6 +29,7 @@ pub mod runtime;
 pub mod terminal;
 
 pub use diagnostic::{Diagnostic, DiagnosticError, SourceLocation, StackFrame};
+pub use fennel_project::{FennelProject, FennelTask, ProjectFile, ProjectFormat};
 pub use interrupt::{InterruptHandle, Interrupted};
 pub use object::{MemberKind, ObjectMember, ObjectType, ReplObject};
 pub use output::{Output, OutputConnection};

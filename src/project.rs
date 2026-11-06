@@ -39,12 +39,30 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-fn identifier(value: &str) -> bool {
+pub(crate) fn identifier(value: &str) -> bool {
     let mut bytes = value.bytes();
     bytes
         .next()
         .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+pub(crate) fn resolve_paths(root: &Path, paths: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    paths
+        .iter()
+        .map(|path| {
+            if path.as_os_str().is_empty() || path.is_absolute() {
+                return Err(invalid(
+                    "project module paths must be nonempty relative directories",
+                ));
+            }
+            let path = root.join(path);
+            if path.to_str().is_none() {
+                return Err(invalid("project module paths must be valid UTF-8"));
+            }
+            Ok(path)
+        })
+        .collect()
 }
 
 /// A validated `fino.toml`. Paths are rooted at the resolved manifest's parent;
@@ -96,25 +114,8 @@ impl Project {
             }
         }
         let root = manifest.parent().expect("canonical file has a parent");
-        let resolve = |paths: &[PathBuf]| -> io::Result<Vec<PathBuf>> {
-            paths
-                .iter()
-                .map(|path| {
-                    if path.as_os_str().is_empty() || path.is_absolute() {
-                        return Err(invalid(
-                            "project module paths must be nonempty relative directories",
-                        ));
-                    }
-                    let path = root.join(path);
-                    if path.to_str().is_none() {
-                        return Err(invalid("project module paths must be valid UTF-8"));
-                    }
-                    Ok(path)
-                })
-                .collect()
-        };
-        let paths = resolve(&data.paths)?;
-        let macro_paths = resolve(data.macro_paths.as_deref().unwrap_or(&data.paths))?;
+        let paths = resolve_paths(root, &data.paths)?;
+        let macro_paths = resolve_paths(root, data.macro_paths.as_deref().unwrap_or(&data.paths))?;
         Ok(Self {
             manifest,
             paths,

@@ -15,12 +15,22 @@ directly. The current lockfile builds mlua 0.12.2 with vendored Lua 5.4. Fennel 
 the support modules are compiled into the library with `include_str!`; no compiler
 download or system Lua/Fennel installation is required at runtime.
 
-For explicit project paths and ordinary-function tasks, use `Project::load` or
+For static TOML project paths and ordinary-function tasks, use `Project::load` or
 `Project::discover`, then `project.configure(&runtime)` before evaluating code or
 admitting a session. `tasks()` reads static metadata without a VM;
 `project.invoke(&runtime, name, args)` deliberately loads/calls the selected export
 and returns live values. See [projects and tasks](projects.md) for path precedence,
 argument/output ownership and the separation between discovery and execution.
+
+For executable Fennel configs, `ProjectFile::select/discover` performs filesystem
+selection without evaluation; `file.load_fennel(&runtime)` evaluates config setup
+and validates metadata without dispatching tasks. The returned `FennelProject`
+borrows its owning Runtime. Call `project.configure()` then
+`project.invoke(name, args)` to dispatch its original function values; inspect
+`config()`/`tasks()` without invoking them. Hosts retain signal/output ownership.
+See the [Fennel loading contract](fennel-project-loading.md) and rustdoc example.
+This embedding slice is implemented; command-line Fennel project integration
+remains the next FL1 chunk.
 
 ## Start with the runnable host
 

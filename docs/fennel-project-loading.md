@@ -1,8 +1,9 @@
 # Executable Fennel projects — FL1 contract
 
-Selected November 6, 2026. This defines the next implementation milestone;
-`fino.fnl` project loading is not implemented by this design checkpoint. The
-existing [TOML project API](projects.md) remains supported and data-only. The
+Selected November 6, 2026. FL1-B now provides file selection and explicit runtime
+loading/invocation for embedding; CLI integration and FL1 acceptance remain
+pending. This slice passed the fresh full gate: 148 Rust tests, one rustdoc
+example, 30 PTY suites, two probes and strict Rust checks. The existing [TOML project API](projects.md) remains supported and data-only. The
 earlier [assessment](project-config.md) established ordinary closures/metadata
 and the distinction between configuration effects and task calls.
 
@@ -86,6 +87,8 @@ Do not describe both formats collectively as static or effect-free.
   root and normal cache/preload/host fallback. Bootstrap helpers must be beside
   the config or use an explicit qualified import. Do not guess src/vendor roots,
   pre-read executable expressions or configure returned paths before validation.
+  Existing configured runtime roots/caches remain host state; loading does not
+  clear them to fabricate a fresh environment.
 - After validation, configure the declared runtime/macro roots using the existing
   loader. Defaults, literal relative paths, missing optional directories, cache/
   preload precedence and separate macro roots retain TOML semantics. Deferred
@@ -166,3 +169,34 @@ for status/failure/stop semantics; no live providers or new process subsystem.
 
 JSON/TOML data libraries, release/platform work and D1–D4 remain outside FL1.
 At acceptance, stop for the next scope decision and retain schedule settings.
+
+## Implemented embedding slice — FL1-B
+
+`ProjectFile::select(path)` or `discover(directory)` performs filesystem selection
+only. `format()` distinguishes Fennel/TOML; `manifest()` is the resolved file.
+The existing `Project::load/discover` APIs continue to parse/discover TOML only.
+The command-line frontend still uses those old APIs until FL1-C lands.
+
+`file.load_fennel(&runtime)` evaluates/validates Fennel, returns a
+`FennelProject` borrowing that Runtime, and restores prior global arg even on
+failure/interruption. Config uses ordinary zero-operand file argv/varargs;
+it does not synthesize a new arg.n field. Root configuration is a separate
+explicit `project.configure()` step after validation. `project.tasks()/task()`
+expose frozen display metadata and original function references; `config()`
+exposes the original returned table. `project.invoke(name,args)` uses its owning
+runtime, so no replacement/cross-VM Runtime parameter is accepted. Hosts still
+own one evaluator, output connections and signal policy as for ordinary scripts.
+
+```rust
+let runtime = fino::Runtime::new()?;
+let file = fino::ProjectFile::select(std::path::Path::new("fino.fnl"))?;
+let project = file.load_fennel(&runtime)?;
+let task = project.task("hello")?; // metadata/function inspection, no task call
+project.configure()?;
+let results = project.invoke("hello", &["Ada".into()])?;
+```
+
+This Rust fragment is illustrative inside a fallible host function. The API's
+rustdoc contains a complete compile-checked example. No new executable project
+format is yet exposed through CLI flags by this partial implementation. See
+[progress](progress.md) for actual fresh verification and remaining work.

@@ -145,6 +145,31 @@ impl Runtime {
         args: &[String],
     ) -> mlua::Result<MultiValue> {
         let _operation = self.interrupt.enter();
+        let arguments = self.task_arguments(label, args)?;
+        let result = self
+            .modules
+            .get::<Function>("run_task")?
+            .call((module, export, arguments, label))?;
+        self.script_result(result)
+    }
+
+    pub(crate) fn run_function(
+        &self,
+        function: &Function,
+        label: &str,
+        args: &[String],
+    ) -> mlua::Result<MultiValue> {
+        let _operation = self.interrupt.enter();
+        let arguments = self.task_arguments(label, args)?;
+        let result = self.modules.get::<Function>("run_function")?.call((
+            function.clone(),
+            arguments,
+            label,
+        ))?;
+        self.script_result(result)
+    }
+
+    fn task_arguments(&self, label: &str, args: &[String]) -> mlua::Result<Table> {
         let arguments = self.lua.create_sequence_from(args.iter().cloned())?;
         arguments.set("n", args.len())?;
         // Like script varargs, task parameters retain the invocation snapshot
@@ -153,11 +178,7 @@ impl Runtime {
         global_args.set(0, label)?;
         global_args.set("n", args.len())?;
         self.lua.globals().set("arg", global_args)?;
-        let result = self
-            .modules
-            .get::<Function>("run_task")?
-            .call((module, export, arguments, label))?;
-        self.script_result(result)
+        Ok(arguments)
     }
 
     /// Clone a thread-safe cancellation handle. A request acknowledges an active

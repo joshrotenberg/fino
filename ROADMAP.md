@@ -142,8 +142,8 @@ can stay deferred. No loader/discovery/default-format change was made.
 On November 6 the user selected actual fino.fnl project loading and resumed the
 30-minute cadence. The [FL1 contract](docs/fennel-project-loading.md) now defines
 precedence, paths, evaluation/effect timing, optional imports, lifetime and
-embedding boundaries. Its design checkpoint is complete; runtime/CLI loading is
-not implemented yet. Preserve the existing static TOML API and ordinary tasks.
+embedding boundaries. Its embedding loader is implemented; CLI integration and
+full milestone acceptance remain pending. Preserve the static TOML API and ordinary tasks.
 
 The user also reaffirmed general JSON and TOML support. Data-format libraries
 remain reusable task/script/REPL capabilities regardless of the project-file
@@ -255,8 +255,8 @@ implementation target; do not repeat the completed November 5 assessment/probe.
 | Chunk | Selected work | Checkpoint / next action |
 | --- | --- | --- |
 | FL1-A | Settle project schema, effect timing, discovery, paths and runtime ownership | Contract/source review complete November 6; documentation-only, no loader behavior claimed. |
-| FL1-B | File selection and explicit runtime-owned Fennel loading/direct-function invocation | Next. Preserve Project's TOML API; add focused embedding tests for validation, original closures/returns, argv cleanup, roots and typed cancellation. |
-| FL1-C | CLI queries/tasks/explicit project modes, separate Fennel example and executable docs | After the loader slice. Reuse existing dev ordinary functions lazily; verify real other-cwd, -i, public embedding, failure/output and Ctrl-C boundaries. |
+| FL1-B | File selection and explicit runtime-owned Fennel loading/direct-function invocation | Implemented November 6; explicit ProjectFile/FennelProject embedding APIs and focused validation/closure/argv/root/typed-cancellation fixtures. Fresh full gate: 148 Rust tests plus one rustdoc example, 30 PTY suites, two probes and strict Rust checks; CLI unchanged. |
+| FL1-C | CLI queries/tasks/explicit project modes, separate Fennel example and executable docs | Next. Reuse existing dev ordinary functions lazily; verify real other-cwd, -i, public embedding, failure/output and Ctrl-C boundaries. |
 | FL1-D | Complete acceptance | Fresh full current gate plus applicable new suites, then accept FL1 and stop for the next scope decision. |
 
 FL1 acceptance requires:

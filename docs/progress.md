@@ -3072,3 +3072,103 @@ Snippet (proposed project syntax; compiler checked, loader not implemented):
                  :args ["NAME"]
                  :run (fn [name] {:message (.. "Hello, " name)})}}}
 ```
+
+## 2026-11-06 07:03 PST — FL1-B verified: explicit Fennel project embedding loader
+
+State: FL1-B loader/invocation slice complete and verified. FL1 remains partial:
+CLI discovery/queries/task modes still use TOML; FL1-C is next. Keep the existing
+30-minute cadence active. No CLI Fennel project support or complete FL1 acceptance
+is claimed by this checkpoint.
+
+Added ProjectFile/ProjectFormat for filesystem-only explicit/nearest selection,
+with ambiguity errors before evaluation, nearest-invalid/nonregular rejection,
+requested-file format selection and canonical symlink-target roots. Existing
+Project::load/discover/tasks remains data-only TOML with the same behavior.
+
+ProjectFile::load_fennel and FennelProject::load explicitly evaluate in a supplied
+Runtime and validate one plain config/descriptor tree through raw table access.
+Unknown/invalid metadata, non-functions, metatables and mixed/sparse arrays fail
+without coercion/getter/iteration callbacks. Reuse current identifier/path rules,
+Fennel compiler, module-root loader and function metadata; no new parser/package.
+
+The live project borrows its Runtime and retains the original config/functions.
+Metadata/paths/dispatch references are snapshotted; mutating/replacing original
+config descriptors does not replace retained dispatch or reconfigure paths.
+configure() explicitly installs validated persistent roots. invoke(name,args)
+uses its bound evaluator and the existing protected diagnostics/interruption
+boundary, with the existing task argv snapshot and exact live returns. No other
+Runtime parameter is accepted, preventing cross-VM dispatch through this handle.
+Raw function references remain available to embedding hosts as usual.
+
+Config top-level/macros execute only on explicit loading; metadata inspection
+never dispatches tasks. Deferred optional imports stay lazy. Loading restores
+prior global arg on success, bad metadata, compile/runtime error and typed
+interruption; config uses ordinary empty file argv/varargs without inventing an
+arg.n field. Temporary config roots unwind, caches and earlier effects persist;
+validated persistent roots support later function/macro imports after configure.
+A fresh load evaluates again; there is no implicit reload cache or cwd/path-string
+rewrite. No global task registry, REPL-global project binding or manifest conversion.
+
+Changed: new src/fennel_project.rs and tests/fennel_project.rs; src/{lib,project,
+runtime}.rs, lua/modules.lua; ROADMAP.md, docs/{fennel-project-loading,embedding,
+project-config,projects,progress}.md. Public rustdoc includes a compile-checked
+embedding example. Existing module/export tasks share the extracted argv helper
+without changing their call/return policy.
+
+New verification:
+
+- Eight focused loader tests plus two existing TOML project tests passed. Cases
+  include inert/nearest/ambiguous/nonregular selection; symlink format/root rules;
+  config setup once and zero task calls during metadata/help; original closure,
+  function/table identity, state and nil/false/multiple returns; snapshot dispatch
+  after replacing source/config; missing optional dependencies; raw validation
+  with no metamethod callbacks; empty/default paths; bootstrap/runtime/macro
+  roots and ordinary preload/cache precedence; caller cwd/path-string stability;
+  validation/compile/runtime failure cleanup and retained earlier effects;
+  actual InterruptHandle requests inside config and task loops, typed propagation,
+  arg restoration and successful next invocation; independent VM isolation and
+  no config execution from source check/compile.
+- Final fresh full gate passed all 37 commands: 148 Rust tests plus one compiled
+  rustdoc example; offline/locked strict all-target Clippy, formatting, all-target
+  build and warnings-denied rustdoc; all 30 PTY suites and two probes. The existing
+  CLI/process/PTY fixtures passed unchanged, including public embedding and copied
+  release/relocation. These establish regression coverage, not new CLI support.
+  Source hashes were unchanged during this final gate; only verification/progress
+  documentation changed afterward. Changed source links/fences and diff checks pass.
+- Retained initial failures: a fixture put its result generic on Lua::load rather
+  than Chunk::eval; after compilation, one config assertion incorrectly expected
+  arg.n=0 instead of the existing empty-file argv contract. Corrected the fixture,
+  leaving script argv unchanged. Initial full gate stopped at strict Clippy's
+  redundant &Path borrow in the new selector; corrected it, reran strict Clippy
+  and the entire final gate successfully. Review also caught/fixed a nearest
+  candidate-directory descent before tests, covered by the nonregular fixture.
+
+Ignored local evidence: target/fino-fennel-project-checks-20261106T070143/{results,
+source-before-gate,onboarding-observation,engine-observations}.json and 01–37.log.
+Initial gate failure: target/fino-fennel-project-checks-20261106T065955/02.log;
+fixture failure notes: target/fino-fennel-project-initial-failure.txt. Evidence is
+this macOS host, embedded Lua 5.4 and installed ordinary Lua 5.5; no new platform
+or general Lua-package compatibility claim.
+
+Git: fetched and began from clean main/origin/main a834b7a; created
+feat/fennel-project-runtime before edits. Reviewed explicit-file commit,
+fast-forward merge and normal push follow verification; final outcomes are in
+chat/refs. No unrelated edits, provider/delegation, global installs, history
+rewrite, force push, default config changes or deferred-track work.
+
+Decisions: retain separate static selection and explicit live loading APIs;
+bind project dispatch to the owning Runtime; use existing protected execution,
+ordinary function identity and explicit root configuration. Blockers: none.
+Next bounded action: FL1-C CLI integration with existing output/signal ownership,
+Fennel-vs-TOML query distinctions, early Fennel-project check/compile rejection,
+separate lazy dev-task example and actual PTY/public-host fixtures. Split that
+chunk if needed. A future gate on the changed CLI is required before FL1 acceptance.
+
+Snippet (actual public API, also checked by rustdoc):
+
+```rust
+let project = fino::ProjectFile::select(std::path::Path::new("fino.fnl"))?
+    .load_fennel(&runtime)?;
+project.configure()?;
+let results = project.invoke("hello", &["Ada".into()])?;
+```
