@@ -1,0 +1,1 @@
+return require("finocchio.schema.core").schema

@@ -1,0 +1,2709 @@
+# REPL implementation progress
+
+Project: `/Users/joshrotenberg/Code/scratch/fennel-repl-spike`.
+Direction and acceptance criteria: [ROADMAP.md](../ROADMAP.md).
+
+## Current checkpoint — October 21, 2026, 08:16 PDT (America/Los_Angeles)
+
+The user authorized an hourly cadence in the existing chat to work through the
+ready roadmap. Agent integration, native-module/event-loop integration,
+JeeJah/nREPL, and an interactive Lua frontend remain deferred.
+
+R1–R6 are complete. Automation `fennel-repl-hourly-development` is PAUSED,
+confirmed by the app update result and persisted configuration after completion.
+The user directly requested script-runner work next; S1–S2 are now complete. This
+one-shot implementation did not resume or change the automation.
+
+| Item | State | Next bounded step |
+| --- | --- | --- |
+| R1 Paging | Complete | Explicit paging accepted; automatic paging omitted |
+| R2 External editor | Complete | Explicit review/submission, saved draft recovery, live session verified |
+| R3 Reload workflow | Complete | Module/cache semantics, chunk/live-scope files, metadata refresh and failure recovery verified |
+| R4 Source/discovery | Complete | Versioned source lookup, raw find, bounded docs/Rust metadata search verified |
+| R5 Rendering controls | Complete | Shared defaults, explicit detail, Unicode truncation and live values verified |
+| R6 Embedding/local polish | Complete | Public boundaries, script/host examples, clean release relocation verified |
+| S1 Script inputs | Complete | Stdin, inline code, extensionless scripts, explicit language and process boundaries verified |
+| S2 Module resolution | Complete | Scoped script-target runtime/macro imports, packages, cwd/host fallback, caches and cleanup verified |
+
+No increment or check is still running at this checkpoint. No ready item remains.
+Wait for a direct user decision before adding scope or starting deferred tracks.
+
+Fresh S2 verification: 79 integration tests, twelve Unix terminal suites, Clippy with
+warnings denied, formatting, and all-target builds passed offline with the lockfile.
+The suites also ran installed system `less` and Vim. Platform coverage: macOS.
+API documentation with warnings denied and copied-binary shebang checks also passed.
+R6's fresh-target release build/relocation/example checks remain earlier evidence;
+they were not rerun as a release build for S2. New S2 checks used the current debug
+all-target build, including a copied standalone executable.
+
+Due remains skipped by the user's earlier instruction. Work directly; do not
+substitute other model delegation. No provider calls are needed for the ready queue.
+
+## Run log
+
+Append a short entry after each increment: Pacific timestamp, roadmap item,
+behavior/files changed, newly executed verification, decisions/blockers, and the
+next bounded action. Distinguish partial work from accepted milestone completion.
+
+### 2026-10-20 23:41 PDT — R1 complete
+
+Implemented explicit `(page value)` / `repl.page` for help documents, inspection,
+and retained live values. The shared printer handles Rust summaries and document
+formatting; paging returns no values and does not change result numbering or
+identity. Requests are delivered as `Event::Page(String)` at the next safe form
+boundary, then resumed with Continue. Requests already made survive a later error;
+pending requests are limited to 32 per form. Formatting happens when requested,
+and evaluation effects remain after cancelling the pager.
+
+The terminal uses PAGER or `less -FRX`; empty PAGER disables it. Shell-style quoting
+separates executable arguments; `Command` executes directly with no shell or
+substitution. Spawn/configuration failures display plain output. Early pipe closure
+is a normal quit; nonzero exit codes are reported; children are waited/reaped.
+Unix terminal attributes are restored on exit/cancellation/failure. The bounded
+background output route waits while the child owns the screen and resumes through
+the external printer afterward. Paging starts between editor reads, avoiding
+takeover of an unfinished buffer. Scripts, piped REPLs, and startup files always
+print plainly, even when scripts/startup have a controlling terminal.
+
+Changed files: Cargo.toml/Cargo.lock (cached shell-words plus Unix rustix termios),
+src/presentation.rs (new pager service), src/lib.rs, src/runtime.rs, src/terminal.rs,
+lua/repl.lua, tests/presentation.rs (new), tests/paging_pty.py (new), tests/objects.rs,
+tests/terminal_pty.py (optional child environment), README.md, ROADMAP.md, and this log.
+Existing source and instructions were read before edits; no active partial work or
+conflicting user edits were found. No wrapper checkout or deferred track was changed.
+
+Newly executed final gate, all passed after the implementation changes:
+
+- `cargo test --offline --locked`: 44 integration tests passed (39 previous + 5 new).
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `python3 tests/terminal_pty.py`.
+- `python3 tests/live_pty.py`.
+- `python3 tests/objects_pty.py`.
+- `python3 tests/diagnostics_pty.py`.
+- `python3 tests/paging_pty.py`: help/inspection/live results; paths/args with spaces;
+  shell operators passed as literal argv; 2 MB early pipe closure; Ctrl-C; child
+  reaping; deliberately altered terminal settings; completion/multiline editing
+  afterward; missing/malformed/nonzero/disabled pagers; Lua/Fennel scripts and
+  startup under PTY; background output waiting and input redraw; real system less.
+
+Earlier fixture attempts failed because this host sandbox disallows changing
+terminal settings through a newly opened /dev/tty descriptor. The fixture now
+reads keys through /dev/tty and changes attributes through inherited terminal
+stdout; it deliberately leaves cbreak enabled so host restoration is exercised.
+System less also passed within the existing sandbox. This is a fixture constraint,
+not an unresolved pager failure. Other platforms remain unverified. No blockers.
+
+Due remained skipped; implementation and checks were direct, with no delegation,
+provider calls, A/B trials, remote publication, or schedule changes.
+
+Next bounded action: R2 external editor round trips. Reuse the safe process argv
+pattern, keep drafts recoverable on editor failures/cancellation, and submit returned
+source through the existing Session boundary rather than a native evaluator callback.
+
+### 2026-10-21 00:43 PDT — R2 complete
+
+Implemented terminal commands `,edit` (fresh file), `,edit last` (last submitted
+source in this session, including failed expressions), and `,edit draft` (most
+recent recoverable file). Commands/arguments complete with Tab and are documented
+in `(h)` and README. Commands are handled at the frontend Read boundary; there is
+no evaluator callback or nested evaluation. Previous locals, macros, Rust objects,
+retained identities/numbering, and diagnostics use the existing session.
+
+The first nonempty VISUAL / EDITOR setting selects the editor, defaulting to vi.
+The executable/arguments use the shared shell-words quoting parser, then Command
+invokes it directly with the draft path as one final argument. No shell expansion
+or execution. Editors inherit terminal I/O; the existing presentation gate defers
+background output while the editor owns the terminal. Unix termios is restored
+after exit/failure/cancellation, and children are waited/reaped.
+
+Successful nonempty UTF-8 editor output, including unchanged last/recovered source,
+returns to an editable Rustyline buffer. Enter validates/submits it through Session;
+incomplete forms remain editable. Ctrl-C cancels review, preserving the file last
+saved in the external editor. Unsaved inline review edits are intentionally discarded
+by Ctrl-C; this is documented. Empty drafts submit nothing and are removed. File
+replacement saves are supported. Editor errors/nonzero exit/Ctrl-C/read errors
+preserve the draft and report its path; code errors retain the submitted file and
+prior expression effects. Successful submission removes the file. Retained drafts
+survive process exit; starting another draft leaves previous failed files available
+by their printed paths for manual recovery/cleanup. No persisted-history indexing
+or external editor launch from scripts/startup/piped input was added.
+
+Changed files: Cargo.toml (promoted already locked/cached tempfile to a runtime
+dependency), src/presentation.rs (EditorDraft/ExternalEditor and shared command/wait
+helpers), src/terminal.rs (commands/completion/review/recovery), lua/repl.lua (help),
+tests/editor.rs and tests/editor_pty.py (new), README.md, ROADMAP.md, and this log.
+No unfinished prior increment or conflicting user edits were found. Cargo.lock
+needed no change. Other runtime/diagnostic/object implementations and deferred
+tracks were preserved.
+
+Newly executed final gate, all passed after the final implementation changes:
+
+- `cargo test --offline --locked`: 47 integration tests passed (44 prior + 3 new).
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `python3 tests/terminal_pty.py`.
+- `python3 tests/live_pty.py`.
+- `python3 tests/objects_pty.py`.
+- `python3 tests/diagnostics_pty.py`.
+- `python3 tests/paging_pty.py` (including actual system less).
+- `python3 tests/editor_pty.py`: explicit review and cancelled/unchanged/empty
+  buffers; live scope/macros/Rust objects; previous/recovered inputs; multiline
+  compile/runtime errors and retained partial effects; incomplete input; exit 7,
+  Ctrl-C and deliberately retained cbreak mode; quoted executable/argument/file
+  paths with spaces; literal shell operators; VISUAL precedence/EDITOR fallback;
+  malformed/missing editor; invalid UTF-8 recovery; child reaping; background
+  output; temporary-file cleanup/persistence; actual system Vim save/return/submit.
+- Rust editor tests separately verify initial Unix 0600 permissions, atomic file
+  replacement, Drop persistence and explicit discard, launch-failure source
+  preservation, and rejection of piped editor commands without parsing VISUAL.
+
+Initial compile/style issues were fixed before the final gate. A system Vim test
+initially assumed a short startup status line; long temporary paths trigger Vim's
+hit-enter prompt, so the fixture now handles that terminal behavior before typing.
+The actual Vim round trip passed afterward. These were resolved implementation/
+test issues, not outstanding blockers. Other platforms remain unverified.
+
+Due remained skipped: direct implementation/checks, no delegation, provider turns,
+A/B trials, remote publication, wrapper edits, or automation changes.
+
+Next bounded action: R3 reload/startup-tool workflow. Inspect Fennel's existing
+`,reload` behavior and package.loaded semantics first, then implement/document
+explicit file/module loading with honest old-reference and partial-effect behavior.
+Keep extension collision checks; do not silently replace registered exports.
+
+### 2026-10-21 01:49 PDT — R3 complete
+
+Implemented `repl.reload(name)` for runtime modules. It evicts the named cache
+entry, requires once, and returns the new value; existing aliases, old module
+tables, closures, and numbered results remain unchanged. On failure it restores
+the prior cache binding (including false/absent) before propagating the diagnostic.
+Global/old-table mutations, dependency loads, I/O, and other effects remain.
+Recursive reload is rejected, interruption preserves its distinct kind, and a
+later successful reload remains possible. Dependencies and macro-module caches
+are unchanged; this is explicitly a runtime module reload.
+
+Inspected pinned Fennel's native `,reload`: it mutates old module tables in place.
+Replaced that command using Fennel's supported REPL plugin-command hook, calling
+the same reload helper. It reports status without consuming result numbers;
+callers explicitly rebind with require. Registered `repl.use` extensions reject
+reload before execution, reporting unsupported replacement; their exports/docs/
+inspectors stay installed. Interpreter support namespaces reject reload too.
+Existing extension collision and idempotency rules remain intact.
+
+Added `repl.load_file(path)` for independent Lua/Fennel chunks, preserving nil/
+false/multiple returns, shebang coordinates, shared globals/host objects, and arg.
+Chunk locals/macros stay private and execution stops on an error. Protected loader
+errors preserve structured diagnostics through outer scripts and REPL errors using
+private diagnostic tokens. Fennel module searchers now retain help metadata, and
+loader-created globals refresh the REPL's allowed bindings/completion after both
+success and partial failure. New function values get their own docs; old aliases
+retain their original function metadata.
+
+Added terminal `,load [FILE.fnl]`, default `.repl.fnl`, for evaluating source in
+the actual REPL scope. It works with interactive and piped input, accepts quoted
+Unicode paths, retains/redefines locals/functions/macros, and restores the ordinary
+input filename after file evaluation. It supplies normal numbered results; input
+history records the load command and `,edit last` can reuse the loaded text.
+Incomplete files are rejected before execution and cannot consume the next input
+as a continuation. Missing/unsupported/read errors leave the session usable.
+
+Important documented behavior: live-scope loading follows the existing REPL's
+form-by-form recovery. Runtime errors can be followed by execution of later file
+forms, while parse/compile errors clear remaining input. Earlier effects remain.
+Unbuffered print output from a later form can appear before the queued diagnostic
+is delivered at a safe boundary. Use the independent chunk helper for stop-on-error
+execution. File-backed module diagnostics retain the existing current-disk excerpt
+limitation for older functions after edits; no stronger source guarantee is claimed.
+
+Changed files: lua/repl.lua, lua/diagnostics.lua, src/runtime.rs, src/terminal.rs,
+tests/loading.rs and tests/loading_pty.py (new), tests/terminal_pty.py (optional child
+cwd for isolated fixtures), README.md, ROADMAP.md, and this log. No dependencies,
+wrapper checkouts, or deferred tracks changed. No prior partial work/conflicting
+user edits were found at startup.
+
+Newly executed final gate, all passed after the final implementation changes:
+
+- `cargo test --offline --locked`: 54 integration tests passed (47 prior + 7 new).
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `python3 tests/terminal_pty.py`.
+- `python3 tests/live_pty.py`.
+- `python3 tests/objects_pty.py`.
+- `python3 tests/diagnostics_pty.py`.
+- `python3 tests/paging_pty.py` (system less also ran).
+- `python3 tests/editor_pty.py` (system Vim also ran).
+- `python3 tests/loading_pty.py`: repeated startup-file definitions/macros, old/new
+  closures/docs, Tab completion, Lua/Fennel modules, explicit rebinding, unchanged
+  comma-command numbering, cache restoration after errors, partial effects,
+  extension replacement rejection, independent chunk return arity, Unicode paths,
+  incomplete files, file diagnostics and following-input filename recovery.
+- Rust loading tests additionally cover false/missing/function/recursive cache
+  entries, fresh modules executed once, cooperative interruption and cache cleanup,
+  retained live result identities, independent chunk scope/arg preservation,
+  structured errors through outer Lua scripts, new-global refresh after failure,
+  interpreter support guards, and plain piped source loading.
+
+Focused checks caught missing Fennel module doc metadata and cancellation being
+reported as Runtime by the command path; both were fixed before the full gate.
+The PTY assertion for a later print was corrected to account for the existing
+queued-diagnostic boundary. No unresolved blockers. Actual platform coverage is
+macOS; other platforms remain unverified.
+
+Due remained skipped: direct implementation/checks, no delegation, provider turns,
+A/B trials, publication, or automation changes.
+
+Next bounded action: R4 source lookup/discovery. Inspect native `,find` and supported
+Fennel function/source metadata; reuse the bounded diagnostic source registry for
+recent REPL definitions. Search helper/object/member docs without evaluating
+candidate functions or userdata getters. Report missing/expired/native source
+honestly and distinguish macro/form docs from value lookup.
+
+### 2026-10-21 02:52 PDT — R4 complete
+
+Reproduced the existing native `,find` failure: attempt to call nil debug.getinfo.
+The VM deliberately exposes no full debug library. Added read-only Rust function
+information and replaced `,find` through the supported Fennel command hook. Raw
+name/path resolution sees saved locals/aliases, globals, plain table members, and
+described Rust members without expression evaluation, __index, or userdata getters.
+It leaves result numbers unchanged; errors remain recoverable. Macro/form names
+direct users to their distinct `,doc FORM` namespace.
+
+Added `(s value)` / `repl.source`, `(s object :member)`, and `repl.source_info`.
+Structured lookup returns available/location/native/expired/unavailable status,
+coordinates and a retained excerpt when reliable, or an honest reason. Formatting
+shows up to 80 mapped source lines with a truncation marker; columns/exact form
+spans are not claimed. Rust objects/members use static descriptors without borrows,
+methods/getters/summary/inspection. Source documents work with explicit paging.
+Source controls are escaped and invalid bytes displayed lossily; structured data
+retains the original source bytes.
+
+Extended the existing diagnostic registry to retain source snapshots, bounded to
+128 compiled chunks shared by REPL/startup/live file forms and observed file loads.
+Observed Fennel eval/dofile paths assign versioned chunk identities and freeze maps
+from the actual evaluated source. The dofile adapter mirrors the pinned loader
+body; per-coroutine Lua 5.4 close guards restore nested eval context without catching
+errors or losing stacks. Required Fennel modules and old aliases therefore keep
+their original source/diagnostics across edits, reloads, or file deletion, until
+eviction. Lua scripts/helper chunks are captured similarly, preserving syntax-error
+filenames. Failed Lua syntax compilation does not evict useful source records.
+Ordinary Lua require/loadfile may bypass capture; unobserved .lua functions report
+their actual definition location only, without reading possibly changed source.
+Internal/dynamic/unmapped functions explain unavailable source. Live values survive
+source expiration. No full Lua debug capability or native-module policy was added.
+
+Added `repl.search(text)`: literal ASCII-case-insensitive search over saved locals,
+globals, loaded module tables, and Rust type/member metadata, including docs. Raw
+next/rawget and raw metadata access avoid candidate function calls, getters,
+inspectors, pairs/index/tostring metamethods. Aliases remain visible; cycles stop.
+Results are sorted and label names/kinds/first documentation lines. Traversal is
+bounded to depth 3, 4096 entries and 60 matches with omission reporting. Registered
+types remain searchable even without an exposed instance, within those bounds.
+
+Changed files: src/diagnostic.rs, src/runtime.rs, lua/diagnostics.lua, lua/repl.lua,
+tests/discovery.rs and tests/discovery_pty.py (new), tests/objects.rs, README.md,
+ROADMAP.md, and this log. No dependency/vendor/wrapper/deferred-track changes.
+No prior partial increment or conflicting user edits were found at task start.
+
+Newly executed final gate, all passed after the final implementation changes:
+
+- `cargo test --offline --locked`: 61 integration tests passed (54 prior + 7 new).
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `python3 tests/terminal_pty.py`.
+- `python3 tests/live_pty.py`.
+- `python3 tests/objects_pty.py`.
+- `python3 tests/diagnostics_pty.py`.
+- `python3 tests/paging_pty.py` (actual system less also ran).
+- `python3 tests/editor_pty.py` (actual system Vim also ran).
+- `python3 tests/loading_pty.py`.
+- `python3 tests/discovery_pty.py`: Unicode/aliases, startup and versioned file
+  sources after deletion, raw find, doc search, paging, expiration while functions
+  stay callable, native bindings/objects, and macro/form distinction.
+- New Rust discovery/object cases additionally verify original file diagnostics
+  after reload/delete, Lua chunk snapshots and untracked location-only results,
+  invalid source byte/control display, raw traversal of hostile metamethod tables,
+  non-evaluation of expression requests, bounded search/excerpts, and static Rust
+  lookup/search during an exclusive mutable borrow with zero getters/inspectors.
+
+Focused checks caught raw lookup incorrectly reading Fennel's proxy environment
+rather than its saved-local table; resolution/search now read the underlying table
+directly. The PTY's repeated-value expectation was fixed to count ordinary line
+terminators correctly. All final checks passed; no unresolved blockers. Platform
+coverage remains macOS, with other platforms unverified.
+
+Due remained skipped: direct work, no delegation/provider turns/A-B trials,
+publication, wrapper edits, or automation changes.
+
+Next bounded action: R5 configurable rendering. Inspect pinned Fennel view options
+and the existing shared view/document/Rust-summary boundaries. Add documented
+depth/length controls plus explicit detail rendering, visibly marking truncation
+while preserving live values, nil/false/arity, result numbering, cycles, and Unicode.
+Keep completion and metadata lookup free of expensive object snapshots.
+
+### 2026-10-21 03:39 PDT — R5 complete
+
+Added VM-local rendering defaults (depth 4, display length 8000), read through a
+copy from `repl.render_options()` and atomically updated with
+`repl.configure_render(opts)`. Updates return no values, preserve omitted settings,
+and reject unknown keys/invalid values without partial changes. Depth accepts
+integers 1–128; length is a positive integer or false for unlimited display text.
+Defaults persist across sessions in the same VM; separate runtimes are independent.
+Preferences can be ordinary calls in startup files, without changing script startup.
+
+`repl.render(value, opts)`, `i(value, opts)`, and `page(value, opts)` support per-call
+expansion. Results, value help, inspection, source/search documents and paging use
+the shared printer/defaults. Native Fennel comma-command help, ordinary print,
+application output, and diagnostics are unchanged. Workspace `,find` uses the
+shared document renderer. Formatted document wrappers no longer consume a depth
+level; explicit document options survive the outer result printer. Documents retain
+their formatted snapshot depth and pre-length-cap `.text` for existing embedding
+uses; expand depth while creating an inspection rather than after its snapshot.
+
+Length counts displayed Unicode codepoints (including quotes/whitespace) per
+value/document. A separate marker explains truncation and how to expand it; valid
+multibyte characters remain whole. Fennel's normal depth and cycle/reference markers
+remain intact. Length clipping can leave incomplete textual syntax, so the docs
+explicitly do not promise readable code. These limits control presentation only:
+the pinned formatter can traverse the full table graph/build text before clipping;
+custom views/inspectors remain trusted application code. This increment does not
+claim evaluation, traversal, allocation, or per-collection-entry budgets.
+
+Retained tables/objects remain live original values; nil/false/multiple values,
+result numbering and 100-result expiry remain unchanged. Rust objects nested in
+tables/snapshots use summaries; only explicit inspection takes snapshots. Completion
+and configuration do not inspect objects. Paging a value with more detail does not
+consume a result slot. The existing 2 MB early-pipe fixture now explicitly disables
+the length cap so it still tests actual pipe backpressure/early closure.
+
+Unicode acceptance testing uncovered an existing diagnostic adapter bug: a bare
+string has start metadata without byteend, causing a nil/number comparison before
+evaluation. The source tracker now checks for an end coordinate before lookahead
+handling. Regression coverage verifies bare strings, following forms, and correct
+Unicode diagnostic columns. No parser/vendor change was needed.
+
+Changed files: lua/repl.lua, lua/diagnostics.lua, tests/rendering.rs (new),
+tests/rendering_pty.py (new), tests/diagnostics.rs, tests/paging_pty.py, README.md,
+ROADMAP.md, and this log. Existing source/checkpoint/instructions were reconciled
+before edits; no partial work or conflicting user edits were found. No Rust public
+API, dependency, vendor, wrapper, or deferred-track changes. The recent broader
+script-runner discussion remains a proposal, without expanding this ready increment.
+
+Newly executed final gate, all passed after the final source changes:
+
+- `cargo test --offline --locked`: 67 integration tests (61 prior + 5 rendering +
+  1 bare-string diagnostic regression).
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `python3 tests/terminal_pty.py`.
+- `python3 tests/live_pty.py`.
+- `python3 tests/objects_pty.py`.
+- `python3 tests/diagnostics_pty.py`.
+- `python3 tests/paging_pty.py` (installed system less also exercised).
+- `python3 tests/editor_pty.py` (installed system Vim also exercised).
+- `python3 tests/loading_pty.py`.
+- `python3 tests/discovery_pty.py`.
+- `python3 tests/rendering_pty.py`: startup preferences, depth/Unicode clipping,
+  explicit expansion, live retained identity, actual pager child/document capture,
+  unchanged numbering, configuration failure recovery, macro/completion continuity,
+  Lua/Fennel script helpers, unchanged print, and plain piped output.
+
+Focused test expectations were corrected for multiline pretty printing, four
+characters of `false`, and completion requiring a separating space before `{`.
+The bare-string failure was fixed in source before the final gate. No unresolved
+blockers; actual platform coverage remains macOS. Due remained skipped: direct
+implementation/checks, no delegation/provider turns/A-B trials, publication,
+wrapper edits, repository creation/moves, global installations or automation changes.
+
+Next bounded action: R6 embedding/local distribution polish. Review the public
+Runtime/Session/object/presentation boundaries against examples, document ownership,
+teardown and failure behavior, and add a focused script example and embedding
+walkthrough using the existing facilities. Verify examples/local builds and the
+full gate; do not implement new CLI/toolbox/package-manager scope or deferred tracks
+without a direct user decision.
+
+### 2026-10-21 04:37 PDT — R6 complete; ready queue finished
+
+Reviewed Runtime/Session, objects, output/interruption, presentation processes and
+terminal entry points against the working examples. Added Rust API documentation
+for evaluator-thread ownership, lack of implicit signals/terminal services, script
+value/arity/scope behavior, session admission/abandonment, event phase rules,
+recoverable language errors versus driver failure, filename/recording controls,
+and output/cancellation ownership. The runtime APIs and execution semantics remain
+unchanged. Existing runtime/session lifetime rules are documented rather than
+claiming a new close/reentry API or encoding lifetimes the Rust types do not express.
+
+Added `examples/summarize.fnl FILE`: a self-contained script that closes its file,
+prints byte/line/ASCII-whitespace word counts and returns a table with a documented
+closure over that same table. It reads the whole file, counts a nonempty final
+unterminated line, and explains bytes versus Unicode characters. No provider or
+extra library is required. The embed example can optionally run a supplied script,
+explicitly export its first actual return value as workspace, drain/detach script
+output, and start the terminal in the same VM. Lua tables/closures/false/nil remain
+actual values; locals/macros are private and zero/nil returns leave _G.workspace
+nil. The example opts out of startup/history, prints structured script errors and
+leaves signal policy to the host. The core interpreter CLI was not expanded.
+
+New docs/embedding.md walks through that complete example, host binding/object
+registration, Session protocol, error/side-effect semantics, module/reload scope,
+editor review/pager responsibilities, output queue admission/draining and cooperative
+interruption/shutdown. New docs/local-running.md documents offline/cache/build-tool
+prerequisites, a local executable copy, cwd/module/startup rules, shebang/argument
+semantics, script/piped-REPL differences and current limits. No installation,
+packaging system, project rename or release/publication was introduced. Broader
+script-runner CLI/toolbox ideas remain proposals for a direct user decision.
+
+Changed files: examples/embed.rs, examples/summarize.fnl (new), src/lib.rs and
+src/runtime.rs (API docs only), docs/embedding.md and docs/local-running.md (new),
+tests/embedding_pty.py (new), tests/terminal_pty.py (optional omission of CLI flags
+for example hosts, default unchanged), README.md, ROADMAP.md and this log. No
+unfinished increment/conflicting user edits were found before changing files.
+Dependencies, vendor sources, provider wrappers and deferred work were unchanged.
+
+Newly executed final gate after the final source changes, all passed:
+
+- `cargo test --offline --locked`: all 67 Rust integration tests passed.
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps`.
+- All ten suites: terminal_pty.py, live_pty.py, objects_pty.py, diagnostics_pty.py,
+  paging_pty.py, editor_pty.py, loading_pty.py, discovery_pty.py, rendering_pty.py,
+  and embedding_pty.py. Installed system less/Vim also ran in their existing suites.
+- The new embedding suite runs public script/host examples from an isolated cwd,
+  covering empty/trailing/unterminated/Unicode input, missing arguments/files,
+  false/nil/zero return exports, live mutation/closure identity, completion/help/
+  source, an actual editor review/submit, pager child/capture and old/new reloads.
+- Fresh output directory build:
+  `cargo build --offline --locked --release --all-targets --target-dir target/r6-clean-0i8ph3ci`.
+  Cargo rebuilt dependencies and vendored Lua from cached sources; no previous
+  target outputs were reused in that directory. Build artifacts remain under target.
+- Copied only the fresh release CLI plus user fixture scripts into an isolated
+  temporary directory outside the project. Builtin Fennel/repl modules, piped REPL,
+  Lua script, summary script and direct executable shebang all passed there, with
+  no companion compiler files. Temporary fixture copies were removed afterward.
+- Fresh release examples embed, objects and live, plus hello.fnl/hello.lua, ran
+  successfully with bounded piped input. The wrapper compatibility probe was built
+  with all targets but never executed; no provider was started.
+
+The initial API-doc build exposed an inherited unescaped arg[0] link warning;
+backticks fixed it and the final warnings-denied doc build passed. The pager
+assertion was corrected to allow the existing formatter's multiline key/value
+layout. No unresolved blockers. Actual platform: Darwin arm64, Rust/Cargo 1.99.0.
+No Windows/Linux/cross-version/static-link portability is claimed.
+
+R1–R6 now meet their acceptance criteria. The cadence's own pause is the only
+schedule change authorized at completion; no unrelated schedule is touched.
+Due remained skipped, with direct work/checks and no delegation/provider turns,
+A/B trials, remote reporting, global installs, repository creation/moves, publication,
+push or deployment. Final cadence status is recorded below after the tool result.
+
+Next bounded action: none in the ready queue. Stop automatic implementation and
+wait for the user's next scope decision; D1–D4 stay deferred. The general script
+runner discussion is available as design input, not automatic implementation scope.
+
+Cadence pause confirmed: the app returned status PAUSED for
+`fennel-repl-hourly-development`, and its saved configuration independently reads
+PAUSED. The existing prompt, hourly rule, name and target thread were preserved;
+no other automation changed. R1–R6 remain accepted and no work/check is running.
+
+### 2026-10-21 07:56 PDT — S1 complete: stdin, inline code, executable scripts
+
+Direct user request after the ready REPL queue completed. Read current roadmap,
+progress, source, instructions and Due policy before edits; no unfinished increment
+or conflicting user edits were found. Implemented directly, with Due still skipped.
+The existing cadence remains paused; no automation was changed or resumed.
+
+CLI now supports `-` for a whole script read from stdin until EOF, `-e CODE` for
+one inline chunk, and extensionless files (Fennel). `.fnl` and `.lua` inference is
+preserved; `--language fennel|lua` before the source explicitly overrides inference
+for all modes and supports other suffixes. No syntax/shebang guessing or interactive
+Lua frontend was introduced. No source keeps the original REPL, including piped
+form-by-form recovery. All script sources skip init/history/banner/pager and return
+no implicitly printed results. `print`/`io.write` remain explicit program output.
+
+Options stop at the filename, -, or code after -e. Remaining tokens are exact
+script args, including --help/--language/--/another -e. One inline chunk is supported,
+not chained -e evaluation. `-- FILE` handles dash-prefixed paths; use ./- for a
+literal file named -. `arg[0]` and diagnostics use the path, <stdin>, or <command>;
+arg[1..] and varargs preserve arguments. Empty source is valid; missing code and
+invalid/missing language options fail clearly. File/inline programs retain stdin;
+stdin-source programs see EOF after collection. Module resolution remains cwd-based.
+
+Introduced public ScriptLanguage, Runtime::run_source(bytes, name, language, args),
+and run_file_with_language. Existing run_file delegates to the same chunk evaluator.
+Live values, nil/false/arity, globals/module cache, shebang line coordinates, private
+locals/macros, structured DiagnosticError and Interrupted behavior are preserved.
+There is no new evaluation session or textual return-value conversion. As before,
+prior effects survive runtime failure/cancellation; macros can have compile-time
+effects. CLI application output is explicitly drained/closed on script completion.
+The Lua repl.load_file helper retains its existing .fnl/.lua scope; this increment
+changes the CLI and Rust script entry points, not the interactive loader vocabulary.
+
+Source collection happens before installing the evaluator's Unix SIGINT handler,
+so Ctrl-C while waiting for stdin EOF uses the OS default instead of an idle
+interrupt being swallowed. Evaluation still uses the existing cooperative hook
+and exit 130. Tests verify both boundaries. Terminal fixtures gained an opt-in
+close-on-exec pipe handshake for bannerless signal tests: terminal echo alone can
+arrive before the Python child execs the Rust executable. This resolved a fixture
+race that initially sent SIGINT into Python's post-fork setup. The stdin EOF fixture
+also now allows the terminal's echoed ^D/backspaces rather than assuming a leading
+newline before program output. Neither correction changes product behavior.
+
+Changed files: src/main.rs, src/runtime.rs, src/lib.rs, tests/runner.rs (new),
+tests/runner_pty.py (new), tests/terminal_pty.py (opt-in handshake, defaults unchanged),
+README.md, docs/embedding.md, docs/local-running.md, ROADMAP.md, and this log.
+No dependency/vendor/provider-wrapper changes, repository creation/moves, global
+installations, publication, provider turns, delegation or deferred-track work.
+
+Newly executed verification after the final source changes, all passed:
+
+- `cargo test --offline --locked`: 74 integration tests (67 prior plus 7 runner
+  CLI/runtime cases). New coverage includes whole-chunk failure, exact args,
+  skipped init, stdin availability, byte strings, empty programs, language/path
+  edge cases, live return identity/arity, virtual diagnostics and interruption.
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps`.
+- All eleven PTY suites: terminal, live, objects, diagnostics, paging, editor,
+  loading, discovery, rendering, embedding, runner. Existing suites also ran system
+  less/Vim, preserving the earlier terminal/output/cancellation/diagnostic surface.
+- New runner PTY suite executes extensionless Fennel/Lua and explicit-language
+  shebangs via actual OS exec, with a copied binary outside the project, Unicode/
+  spaced paths and literal shell-looking argv. It also verifies no evaluation
+  before stdin EOF, default SIGINT while collecting, program stdin for inline
+  code, and executing SIGINT/130 for stdin/inline in both languages.
+
+Actual platform remains macOS arm64. No non-Unix signal or env -S portability is
+claimed; extensionless Lua shebang examples require env -S support. No unresolved
+blockers or running checks. Roadmap S1 accepted; broader script-runner import paths,
+toolbox, check/compile CLI, run-then-REPL and package management remain future scope.
+Next bounded action: wait for the user's next runner priority; keep D1–D4 deferred
+and the hourly cadence paused.
+
+### 2026-10-21 08:16 PDT — S2 complete: script-local module resolution
+
+Direct user request to require modules beside a script regardless of launch cwd.
+Read the current checkpoint, roadmap, applicable instructions, Due policy, runtime
+and pinned Fennel loaders before editing; no prior partial increment or conflicting
+user edits were found. Work was direct, with Due still skipped and the cadence
+remaining paused. No wrapper/provider/deferred-track or automation changes.
+
+File entry points now derive an absolute import root beside the canonical script
+target, so symlink launchers use the target's siblings. Source/arg[0] still use
+the invocation path. A new VM-local runtime searcher runs after the preload slot
+and before normal file searchers: local NAME.lua, NAME/init.lua, NAME.fnl,
+NAME/init.fnl, then existing host paths/searchers. package.loaded still wins first.
+Thus local Fennel beats a cwd Lua copy, while local Lua wins local language ties.
+Dots map to directories; transitive imports and child coroutines resumed by the
+script use its entry root. Bare names do not rebase per imported module. No chdir,
+package.path/fennel.path/macro-path string edits, native-loader enablement or path
+CLI flag was added. Literal Unicode/spaces/semicolon/question-mark roots work
+without interpreting them as path-template syntax.
+
+Macro imports use a separate local searcher and the normal compiler environment/
+cache. Candidate priority matches pinned Fennel: .fnlm, /init.fnlm, .fnl,
+/init-macros.fnl, /init.fnl, then .lua and /init.lua. Lua macro helpers use the
+compiler's sym/list etc.; the compiler's restricted require('fennel') surface is
+unchanged. Runtime Fennel module functions retain docs and versioned source maps.
+Local Lua modules reuse the protected/versioned source loader, keeping original
+snapshots after deletion. A chosen module's error does not silently load another
+copy. Lua syntax diagnostics now prioritize the failed module's file even when
+only caller frames exist; caller frames remain contextual diagnostic information.
+
+A Lua 5.4 close guard scopes the active root to a file operation and restores it
+on normal return, runtime/compile/macro failure and cooperative interruption.
+The scope is VM-local to cover resumed child coroutines under the existing single-
+evaluator contract. Existing loaded modules and macro caches persist across runs;
+another file with the same name hits the cache until explicit application policy
+changes it. Cache entries, globals, user path edits and other prior effects are
+not rolled back. An uncached lazy import after run_file returns uses host paths;
+preload those dependencies during the file run or configure long-lived host paths.
+Raw run_source labels, -e/stdin and the REPL establish no file root. Interactive
+load helpers do not establish another root, but inherit one if called during a
+file run. Compiler include resolution is unchanged.
+
+Changed files: lua/modules.lua (new), lua/diagnostics.lua, src/runtime.rs,
+tests/resolution.rs and tests/resolution_pty.py (new), examples/hello.fnl and
+examples/hello.lua (sibling tools imports), README.md, docs/embedding.md,
+docs/local-running.md, ROADMAP.md and this log. No dependencies/vendor changes.
+The README documents precedence, namespaces, symlinks, scope and cache behavior;
+embedding/local-run guides now distinguish file roots from ordinary cwd-based I/O.
+
+New verification after final runtime changes, all passed:
+
+- `cargo test --offline --locked`: 79 Rust integration tests (74 prior plus 5 new
+  resolution cases). These cover mixed languages, package init/transitive imports,
+  macro formats/compiler environments, child coroutines, cwd/configured fallback,
+  preload/cache precedence across file roots, unchanged path strings/searcher
+  counts, explicit user path mutations, errors/interrupt cleanup, symlinks, source
+  snapshots after deletion, function docs and primary Lua syntax coordinates.
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps`.
+- All twelve Python PTY suites: terminal, live, objects, diagnostics, paging,
+  editor, loading, discovery, rendering, embedding, runner and resolution.
+  Installed system less/Vim also ran through their existing acceptance checks.
+- The resolution process suite verifies copied-binary extensionless Fennel/Lua
+  and symlink execution from a separate cwd, literal path punctuation, live
+  embedded completion/docs/source/cache, ended-root cleanup, and stdin/inline
+  fallback. After the hello script imports were changed, this affected suite was
+  rerun and passed with both shipped examples launched outside the project.
+
+Initial focused testing corrected a Lua macro fixture to use the normal compiler
+sym/list globals and added the Lua syntax-location fix above. No unresolved blockers.
+Actual coverage remains macOS arm64, with symlink/
+PTY checks on Unix only. R6's earlier fresh release-build evidence is not claimed
+as a new S2 release build. No check or implementation remains running.
+
+S2 accepted. Next bounded action: wait for the user's next runner priority; do not
+resume the cadence or start deferred integration, toolbox, package-management or
+other runner scope implicitly.
+
+## 2026-10-21 08:34 PDT — S3 complete: run then inspect with `-i`
+
+The user's direct request reopened run-then-REPL work. `-i` before a file, `-`, or
+`-e CODE` now enters the Fennel terminal after a successful script, using the same
+Runtime and live handles. `workspace` holds the first return (nil for zero/nil
+first returns); `script-results` is a packed 1-based table with exact `n`, including
+nil holes/trailing nils and false. Both are installed as globals and session locals
+before normal startup files; startup can reference or deliberately redefine them.
+Script locals/macros remain private. Seeding prints/numbers nothing; REPL result
+numbering starts at 1, `arg` remains intact, and live completion/help/source/
+inspection and mutation work normally. Script errors/interruption still exit
+1/130 without entering the prompt. Startup failures keep their named diagnostics
+and earlier script effects. Script output is closed/drained before attaching the
+terminal sink and evaluating startup.
+
+Changed `src/main.rs` (flag/handoff/help), `src/terminal.rs` (public
+`run_with_results` and shared startup-form driving), `src/lib.rs` (API guidance),
+`examples/embed.rs` (reuse the same all-return handoff), and `lua/repl.lua` (help).
+Added `tests/inspect_runner.rs` and `tests/inspect_runner_pty.py`; updated
+`tests/embedding_pty.py` for all returns and bare nil workspace. Updated README,
+embedding/local-running guides and ROADMAP with behavior, examples and limits.
+
+Newly executed verification after the final implementation/test changes:
+
+- `cargo test --offline --locked`: 85 Rust integration tests passed (79 prior plus
+  6 handoff cases). New coverage includes identity/mutable returned closures,
+  private locals/macros, nil/false/zero/exact arity, result history, script argv and
+  flag boundaries, Lua inline returns, sink transitions, startup access/order/
+  failure, project init opt-out, script failures, piped EOF and module-root unwind.
+  A subprocess fixture exercises public `terminal::run_with_results` with a
+  returned described Rust userdata: alias equality, method/help/inspection, and
+  mutation visible on the original Rust object after the terminal returns.
+- `cargo clippy --offline --locked --all-targets -- -D warnings` passed.
+- `cargo fmt --check` passed.
+- `cargo build --offline --locked --all-targets` passed.
+- `RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps` passed.
+- All thirteen Python PTY suites passed: terminal, live, objects, diagnostics,
+  paging, editor, loading, discovery, rendering, embedding, runner, resolution,
+  inspect_runner. The new suite verifies actual file/module/startup handoff,
+  completion/help/source/inspection, live mutation, exact prompt numbering, Lua
+  program stdin before the Fennel prompt, Ctrl-D source collection followed by
+  further terminal input, script failure and script SIGINT without a prompt.
+
+During focused verification, fixture expectations were corrected to match existing
+nil assignment results, zero-return emit behavior, diagnostic wording and numbered
+help/inspection documents. One test also assumed queued REPL output had a fixed
+order relative to its blank zero-return rendering; observed scheduling disproved
+that assumption. Its assertion now permits that blank-line ordering while still
+requiring all script-stage output to precede the first interactive result. The
+final full gate passed after these fixture corrections; no runtime workaround was
+needed and no check remains running.
+
+Limits are explicit: the REPL is Fennel even after Lua scripts; only returned
+values/globals carry over, not private chunk locals/macros. File roots still end
+at script return, so uncached later imports use host paths and loaded modules stay
+cached. `-i` after a source remains argv; without a source it is a normal REPL.
+`-i -` can continue reading new terminal input after Ctrl-D, but a consumed pipe
+stays at EOF and the following noninteractive REPL ends quietly. Platform evidence
+is macOS arm64 with Unix PTYs; earlier release-copy verification is inherited,
+not a new S3 release build.
+
+S3 accepted with no unresolved blockers. Next bounded action: wait for the user's
+next runner priority. The cadence remains paused, Due remains skipped, and no
+deferred/provider, native-module, editor-protocol or interactive-Lua track was begun.
+
+## 2026-10-21 10:26 PDT — S4 complete: compile-only `--check`
+
+The user's direct request reopened script checking. `--check` before a file, `-`,
+or `-e CODE` now checks a whole source chunk without calling its runtime body.
+Existing language inference/override, extensionless/shebang rules and option
+boundaries apply. A source is required and `-i` is rejected before reading input.
+Success exits 0 quietly unless compile-time code writes output; source/compile
+errors exit 1 with existing diagnostic rendering, and Unix compiler interruption
+exits 130. There is no prompt, startup loading, history or automatic pager. Runtime
+print/writes/loops/input reads and ordinary runtime require calls are not executed.
+File/inline checking does not read program stdin; explicit stdin source collects
+until EOF before checking.
+
+Fennel uses the real compiler with its known host globals plus runner-provided
+`arg`, catching unknown identifiers, invalid forms and macro failures. Emitted Lua
+is also loaded as text without calling it, catching invalid explicit `lua` forms.
+Lua checks load text without calling the chunk. Shared shebang stripping preserves
+source lines. Private loader keys keep names containing colon/digit components
+from being mistaken for Lua line numbers; diagnostics retain the original label.
+File checks scope the same resolved-target root for macro imports and unwind on
+success/failure/interruption; source labels create no roots. Host paths/cwd remain
+unchanged and ordinary runtime dependencies are not recursively checked.
+
+Fennel macros, macro imports and eval-compiler DO execute during compilation.
+Their output/effects/caches persist, including on failures; this is not a sandbox
+or side-effect-free parsing. These semantics are explicit in CLI help, README and
+the embedding/local-running guides. The executable attaches/drains the existing
+output sink around compilation. New public `Runtime::check_file`,
+`check_file_with_language` and `check_source` return structured errors and leave
+the host's `arg` unchanged. They are used outside a live session with one evaluator
+owner. Existing `Session::check_source` remains parse-only. Repeated checks share
+the Runtime's macro/compiler caches; a fresh Runtime supplies a clean context.
+
+Changed `src/main.rs` (option/validation/dispatch), `src/runtime.rs` (public checks,
+shared shebang/error handling), `src/lib.rs` (API guide), `lua/diagnostics.lua`
+(compile-only adapters/shared Lua syntax diagnostics), and `lua/modules.lua`
+(scoped macro checking). Added `tests/check_runner.rs` and
+`tests/check_runner_pty.py`; updated README, docs/embedding.md,
+docs/local-running.md and ROADMAP with semantics and acceptance commands.
+
+Newly executed checks after final implementation/test changes, all passed:
+
+- `cargo test --offline --locked`: 91 Rust integration tests (85 prior + 6 new).
+  New cases cover all source/language modes, runtime non-execution, absent output/
+  file writes/startup/history, runtime dependency exclusion, exact status/source/
+  Unicode/shebang/generated-Lua diagnostics, colon/digit source labels, flag and
+  language boundaries, empty/byte source, host callbacks not called, retained
+  arg/no exported runtime globals, private macros, sibling macro lookup from a
+  foreign cwd and symlink, actual compiler output/effects, cleanup after failure/
+  interruption, unchanged paths and VM recovery. Inline labels cannot grant roots.
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps`.
+- All fourteen Python PTY suites: terminal, live, objects, diagnostics, paging,
+  editor, loading, discovery, rendering, embedding, runner, resolution,
+  inspect_runner and check_runner. The new suite exercises actual EOF-delimited
+  terminal source, incomplete-source coordinates, skipped blocking program stdin,
+  unchanged OS SIGINT during collection, and cooperative compile-time SIGINT
+  returning 130 without opening a prompt. Existing terminal/process regressions
+  and installed system editor/pager acceptance checks passed too.
+- The CLI checked `examples/summarize.fnl`, `examples/hello.fnl` and
+  `examples/hello.lua` successfully with empty stdout/stderr.
+
+Focused verification corrected two fixture assumptions: imported macro-load
+failures retain Fennel's invocation location/cause (which may include an internal
+generated chunk name), rather than guaranteeing the macro module's filename in
+that wrapped message; and a terminal source ending with an open delimiter plus a
+newline reports EOF on the following line. Existing macro diagnostics were not
+rewritten for this feature. The private Lua loader key fix above was added and
+verified with a colon/digit source label. No unresolved implementation blockers or
+running operations remain. Actual evidence is macOS arm64/Unix PTYs; earlier
+release-copy evidence is inherited, not a new S4 release build.
+
+S4 accepted. Next bounded action: wait for the user's next runner priority. The
+cadence remains paused, Due remains skipped, and no deferred integrations or
+additional compiler/package/toolbox scope was started.
+
+## 2026-10-21 10:37 PDT — S5 complete: emit Lua with `--compile`
+
+The user's direct request reopened Lua emission. `--compile` before a file, `-`,
+or `-e CODE` now emits Lua source to stdout without calling the script body.
+Compile mode always reads Fennel, regardless of file suffix; an explicit
+`--language fennel` is accepted. It requires a source and rejects `-i`, `--check`
+and `--language lua` before source collection. Options still stop at the source;
+later arguments remain unevaluated, rather than starting more compilations. Files
+and inline code do not read program stdin; explicit stdin source collects until
+EOF. Startup/history/paging are skipped. Success emits only generated source with
+a final newline when needed; source/compile/I/O errors exit 1 and Unix compiler
+interruption exits 130. Compiler failures emit no partial Lua. Early downstream
+closure is reported as a write error, with no panic/hang.
+
+The shared Fennel check adapter now returns its validated code internally;
+`--check` discards that return and keeps its existing behavior. Public
+`Runtime::compile_file` and `compile_source` return exact `Vec<u8>` Lua bytes,
+preserving raw/non-UTF-8 Lua forms as well as ordinary Unicode, nil/false/return
+arity and varargs. They leave arg, input, process streams and output-sink ownership
+with the host, outside a live session. File compilation uses the resolved target
+root for sibling macros (including symlinks/path punctuation) and unwinds on
+success/error/interruption; source labels grant no root. Macro execution and
+compiler effects/caches remain the same as checking. The runtime body is not run.
+
+For artifact output isolation, the executable's Unix path atomically duplicates
+the original stdout with CLOEXEC, redirects process fd 1 to stderr before Runtime
+creation/producers, and writes the finished code to the saved output descriptor
+only after success and output-sink drain. Redirection remains through process exit
+so buffered native Lua stdout cannot leak into code. Library compilation never
+does this. Enabled rustix's existing `stdio` feature (no new crate or lockfile
+resolution); the non-Unix CLI reports unsupported instead of emitting mixed code
+and messages. Non-Unix embedding API compilation remains available without CLI
+descriptor isolation; no non-Unix behavior is claimed as tested.
+
+Runtime requires/host globals remain dependencies. Output is source validated by
+the embedded Lua 5.4 parser, not a bundle/bytecode/sourcemap export; runtime file
+diagnostics name the Lua artifact. Relocating the artifact does not retain the
+Fennel source's automatic module root. The new Lua file's own directory/host paths
+determine runtime lookup; preserve a module tree or configure paths. Macros are
+expanded, while explicit compiler include keeps its existing behavior. Compile-
+time code is trusted and can perform effects; no sandbox claim is made.
+
+Changed Cargo.toml, src/main.rs, src/runtime.rs, src/lib.rs,
+lua/diagnostics.lua and lua/modules.lua. Added tests/compile_runner.rs and
+tests/compile_runner_pty.py. Updated README, docs/embedding.md,
+docs/local-running.md and ROADMAP with usage, ownership, output/dependency/platform
+limits and acceptance commands. Cargo.lock remained unchanged.
+
+Newly executed verification after final implementation/test changes, all passed:
+
+- `cargo test --offline --locked`: 97 Rust integration tests (91 prior + 6 new).
+  New cases cover file/stdin/inline/arbitrary-suffix/extensionless/shebang modes,
+  runnable output in a plain mlua VM without loading Fennel, Unicode/empty/byte
+  output, nil/false/return arity and args equivalence with the original program,
+  runtime non-execution/no startup/history, untouched host arg/no runtime export,
+  structured errors and no partial output, flag/language boundaries, compiler
+  print separation on success/failure, Lua and Fennel macro lookup, symlinks,
+  literal path punctuation, unbundled dependencies and artifact-root behavior,
+  unchanged paths, source-label policy, cancellation cleanup and VM recovery.
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps`.
+- All fifteen Python PTY suites: terminal, live, objects, diagnostics, paging,
+  editor, loading, discovery, rendering, embedding, runner, resolution,
+  inspect_runner, check_runner and compile_runner. New checks cover actual
+  redirected output-file execution with arguments, buffered compiler stderr,
+  terminal source EOF, skipped blocking program input, default source-collection
+  SIGINT, cooperative compiler SIGINT, and an early-closed output pipe. Existing
+  terminal/process boundaries and installed system less/Vim checks passed too.
+- Compiled shipped examples/summarize.fnl into a temporary Lua artifact, ran both
+  original and artifact from a foreign cwd against the same Unicode-named input,
+  and verified matching successful stdout with empty stderr.
+
+Focused verification corrected fixture ownership/syntax assumptions: mlua values
+must keep their owning Lua instance alive during inspection, and raw Lua expression
+forms need the second expression argument instead of an extra statement `return`.
+PTY matching also accounts for the terminal's echoed Ctrl-D preceding compiler
+output on the same line. These were test fixes, not runtime workarounds. No checks
+or operations remain running and there are no unresolved implementation blockers.
+Actual platform evidence remains macOS arm64/Unix PTYs. Earlier release-copy
+verification is inherited; this was not a fresh S5 release build.
+
+S5 accepted. Next bounded action: wait for the user's next runner priority. The
+cadence remains paused and Due remains skipped. No deferred integrations, compiler
+target flags, bundling, output-file manager or package-management scope was started.
+
+## 2026-10-21 11:30 PDT — S6 complete: named output with `-o FILE`
+
+The user's direct request reopened compiler destination management. `-o FILE` and
+`--output FILE` before the source now write --compile output directly, for file,
+stdin and inline Fennel. They require --compile, an output filename and an existing
+parent; duplicate output options are errors. `-o -` keeps stdout output, while
+`-o ./-` names a literal dash file. Options still stop at source selection, so a
+later -o remains a script argument. Relative output paths use launch cwd. Successful
+file output is silent on stdout, with compiler messages/diagnostics on stderr and
+all S5 language/macro/cancellation/module semantics retained. Compiler/library APIs
+remain unchanged and return bytes; this is executable presentation/file policy.
+
+After successful compilation and output drain, a private temporary file is created
+in the destination directory. Generated bytes and final newline are written,
+flushed and synced before an atomic persist/rename replaces the destination.
+Existing regular-file permission bits are preserved; new files use tempfile's
+private 0600 mode subject to the Unix umask. Compile failures, interruption and
+staging-write errors retain an existing output or leave a new path absent.
+Failed staging files are removed on normal error return. This is atomic local
+replacement, without a directory-sync/crash-durability or concurrent-writer
+coordination guarantee. Compiler effects are still not rolled back.
+
+Destination validation happens before compilation/source collection and again at
+commit. Final symlinks (including dangling ones), directories/special targets,
+read-only files and input aliases are rejected; Unix device/inode comparison
+also catches hard links and input-side symlinks. Parent directories are not
+created. A destination changed during compilation is rechecked rather than
+blindly replacing a new directory/special target. CLI compilation still uses S5's
+Unix stdout isolation; this change does not claim non-Unix CLI support.
+
+Changed src/main.rs (parsing/validation/staging/shared output bytes), added
+tests/output_runner.rs, extended tests/compile_runner_pty.py, and updated README,
+docs/local-running.md, docs/embedding.md and ROADMAP. No runtime/library compiler
+changes, new dependencies, Cargo.lock changes or automation changes were needed.
+
+Newly executed verification after final implementation/test changes, all passed:
+
+- `cargo test --offline --locked`: 101 Rust integration tests (97 prior + 4 new).
+  Named-output cases verify every source mode and both option names, byte equality
+  with stdout, actual Lua values/Unicode/nil/false, empty code, literal dash paths,
+  explicit stdout, launch-relative nested paths, existing/new permissions, atomic
+  inode replacement with an old reader still observing old contents, preserved
+  output on parse/compile/generated-Lua/macro errors, compiler stderr separation,
+  self/hard-link/input-symlink aliases, final/dangling symlinks, read-only and
+  nonregular targets, missing/invalid parents, empty/repeated/missing options,
+  mode requirements, option boundaries and staging cleanup.
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps`.
+- All fifteen Python PTY suites: terminal, live, objects, diagnostics, paging,
+  editor, loading, discovery, rendering, embedding, runner, resolution,
+  inspect_runner, check_runner and compile_runner. The expanded compiler suite
+  verifies actual named artifacts and byte equality with redirected artifacts,
+  EOF committing only after complete input, cancellation retaining existing or
+  absent destinations, destination replacement by a directory while compilation
+  is blocked on a relative FIFO, FIFO destination rejection without blocking,
+  and an actual partial staging write followed by EFBIG using a child-only file
+  size limit. That write failure exits 1, retains the prior file and cleans staging.
+  Existing stdout/pipe/signal, terminal and installed system less/Vim checks passed.
+- Compiled shipped examples/summarize.fnl with -o into a temporary Lua file from
+  a foreign cwd, ran original/artifact against the same Unicode-named input, and
+  verified equal successful stdout with empty stderr.
+
+Focused PTY verification initially used /dev/stdin for a compiler gate, which
+Fennel's normal compiler environment rejects as an absolute filename. The fixture
+now uses an allowed relative FIFO; no compiler permissions were loosened. All
+checks passed afterward. No unresolved blockers, running checks or operations
+remain. Actual platform evidence is macOS arm64/Unix PTYs; this does not add a
+fresh release-build/copy or other-platform claim.
+
+S6 accepted. Next bounded action: wait for the user's next runner priority. The
+cadence remains paused and Due remains skipped; no deferred integrations, bundling,
+compiler target settings or package-management work was begun.
+
+## 2026-10-22 10:39 PDT — Product roadmap refresh and bb-playground target
+
+The user selected a broader direction: a first-class Fennel development and runner
+environment, using Babashka as the general product model and Lua as the library
+ecosystem. They then supplied joshrotenberg/bb-playground as a concrete workflow
+target where applicable. Updated ROADMAP.md and the README introduction to reflect
+that direction, with five next-phase priorities and acceptance criteria:
+
+- P1: real tools and self-checking examples, starting with the existing summarize
+  script as a multi-file report, reusable module, thin command entry and returned
+  REPL workspace. Record actual friction before committing to toolbox/config APIs.
+- P2: a small scripting toolbox, prioritizing filesystem, processes, CLI parsing
+  and data conversion from real usage, using suitable Lua libraries/Rust bindings.
+- P3: explicit project conventions, module paths and tasks as ordinary functions,
+  with discovery/help, serial composition and predictable initialization.
+- P4: reproducible Lua ecosystem access with version/capability evidence; native
+  ABI/loading and loop ownership remain planned, requiring D2 reopening to implement.
+- P5: local distribution/onboarding, supported-platform evidence and an executable
+  capability tour, with naming/repository/publication decisions still explicit.
+
+The roadmap now separates completed R1–R6/S1–S6 history from the next queue. It
+qualifies current compatible Fennel/pure-Lua loading, native-module limitations,
+event-loop ownership and Lua-version-specific libraries. The ambition is broad
+Lua ecosystem use; unrestricted compatibility is not claimed today. Agent APIs,
+connected editors and an interactive Lua frontend remain optional/deferred.
+The hourly cadence was not resumed or modified.
+
+Reference work was read-only. Consulted Babashka's official README/project goals
+and book (project/tasks/library model). The supplied GitHub repository fetch
+returned a cache miss, so reviewed its existing local checkout at
+/Users/joshrotenberg/Code/github.com/joshrotenberg/bb-playground, clean at commit
+f1ea9ea3b10367debab180491875364d97cf75e9. Read the full 18-level README tour,
+root/scripts bb.edn configuration, and selected script-demo, verification and
+README-consistency test sources. No bb tasks, downloads, provider calls or other
+checkout modifications ran. These are source observations at that snapshot, not
+new verification of the reference demos or their platform/version claims.
+
+Added an 18-level capability crosswalk directly to ROADMAP.md. It maps task
+composition, hooks, processes, incremental/parallel work, CLI metadata, dependency
+loading, native extensions, quality checks, connected development, packaging,
+standalone scripts, toolbox breadth, streams and optional integrations to the
+appropriate milestones. Important adaptations include safe module/command entry
+separation, optional-dependency isolation for help/listing, task/file precedence,
+isolated artifact tests with dynamic imports, general-pipeline failure behavior,
+and executable docs/fixtures. Existing -i/-o semantics are preserved; Babashka's
+streaming flags and Clojure/JVM/EDN/core.async mechanisms are not copied as language
+requirements or advertised as implemented features.
+
+Removed the obsolete instruction to read/run Due's caller workflow from ROADMAP:
+the user's replacement AGENTS.md disables that trial and its reporting/A/B workflow.
+No Due workflow or delegation was used for this refresh.
+
+Validation for this documentation-only increment: local Markdown link targets
+and code fences in ROADMAP.md/README.md passed; all 18 tour levels were mapped
+exactly once; five next-phase milestone headings exist; stale Due caller-policy
+instructions were removed. Rechecked the reference checkout's clean status/SHA.
+No runtime/source/dependency files changed and no Rust/PTY acceptance gate was
+rerun. The 101 Rust tests / 15 terminal suites remain inherited S6 evidence, not
+new verification for this documentation edit. No operations remain running.
+
+Next bounded implementation action is P1's multi-file report/module-entry pass,
+with fixture/PTY checks appropriate to any resulting code changes. The roadmap
+refresh itself implements no toolbox, task runner, dependency resolver, native
+module loading, connected-editor protocol, new Lua frontend or release workflow.
+
+## 2026-10-22 10:43 PDT — CLI choices reopened; Finocchio library reference
+
+State: documentation/design increment complete. The user explicitly allowed any
+interface changes, including justified flag renames, and pointed to the finocchio
+session. Removed ROADMAP.md's blanket requirement to preserve -i/-o meanings.
+Added a CLI review table: recommend retaining -i interactive continuation and -o
+artifact output on their merits, consider --interactive/--eval and explicit
+result printing, evaluate command forms and task/file collisions, and reconsider
+the no-source piped-REPL default. All additions/default changes remain proposals;
+no CLI code changed. Checked Lua's official standalone manual and Babashka's
+input/output documentation to ground the comparison.
+
+Read recent turns of the local finocchio session with read_thread (Trovador was
+not available), then reviewed the portable API/quickstart/package/design docs and
+second-consumer findings. Toolkit checkout was clean at
+bb0f0441dcf58481c813bef2e3df6ddb4264726d; consumer identity was
+8be8795529700eef09c04f55f7b713c053c2d7a9. No reference projects were edited,
+built, run or messaged. Their tests remain reported historical evidence.
+
+Added a Finocchio reference section and P1/P2 acceptance links. Useful concepts:
+opt-in portable schemas, exact callback argument/result contracts including nil,
+blame/effect ordering, structured paths, valid/invalid/incomplete distinctions,
+ordinary cross-field validation functions and reproducible package exports.
+Outlined a bounded pinned-export experiment after P1's initial report; adoption
+and bundling are not assumed. Public schema-form inspection and explicit contract
+metadata adapters are candidates. Inspected lua/diagnostics.lua: generic table
+errors currently pass through tostring, so schema diagnostics need an intentional
+adapter and tests. Older immutable JSON/compiler/host experiments stay separate;
+JSON null/missing, empty arrays/objects and numeric policies need an explicit
+future decision. Native/async, agents and connected editors remain deferred.
+
+Changed files: ROADMAP.md and docs/progress.md. Validation: checked local Markdown
+links/fences and roadmap structure; no runtime/dependency files changed, so no
+Cargo/PTY suite rerun. No Due, delegation, providers, installation, publishing,
+or automation changes. Next implementation action remains P1's multi-file report;
+the schema compatibility experiment is a subsequent candidate.
+
+## 2026-10-22 10:44 PDT — Fino naming selected
+
+The user accepted Fino as the product name, with `fino` as the selected command
+name. Updated README.md and ROADMAP.md to record the decision and remove naming
+as an open product question. Cargo package/executable, command examples and the
+checkout path still reflect the existing spike; a consistent implementation
+rename remains pending. No repository move, availability claim, publication or
+automation change is implied. Documentation checks passed; no runtime edits or
+Cargo/PTY checks in this increment.
+
+## 2026-10-22 11:45 PDT — Next implementation sequence selected
+
+State: roadmap review complete; no implementation started. Reviewed the current
+roadmap, progress handoff, Cargo manifest, single-file summarize example and
+rename references across source/tests/embedding/local-running docs. The REPL and
+runner foundation exists; product naming still stops at documentation, and P1's
+multi-file report/toolbox/project tasks have not been implemented.
+
+Added an immediate execution order to ROADMAP.md: (1) complete the consistent,
+behavior-preserving Fino package/library/binary rename, (2) P1 multi-file report,
+(3) one toolbox capability selected from actual friction, (4) pinned portable
+Finocchio compatibility with structured report/contract presentation, and (5)
+project/task conventions informed by those consumers. Toolbox/schema slices may
+exchange order if standard Lua already meets the tool's needs. Pulled rename
+work forward from P5; pure-Lua ecosystem qualification can precede tasks.
+Deferred native/loop/agent/editor/Lua-frontend tracks remain deferred. New CLI
+aliases/default changes are a separate bounded increment, not mixed into naming.
+
+Changed files: ROADMAP.md and docs/progress.md only. Markdown local-link/fence and
+roadmap-structure checks passed. No runtime changes or Cargo/PTY reruns; prior
+runtime gates remain inherited evidence. No reference checkout changes, Due,
+delegation, providers, repository move, install, publication or cadence changes.
+Next bounded implementation action: Fino rename across Cargo/help/examples/tests
+and active docs, preserving historical evidence/path, followed by full gates.
+
+## 2026-10-22 11:50 PDT — Fino rename complete; 30-minute cadence resumed
+
+Done: Cargo package, executable and Rust library are `fino`. CLI/REPL help and
+banner say Fino. Updated Rust imports, Cargo binary references, Python PTY binary
+paths, PATH/shebang fixtures, the summarize script and active README/embedding/
+local-running docs. The existing checkout stays at its original path. Reviewed
+the saved before/after snapshot: runtime/source changes are names/branding only;
+test differences beyond renaming are rustfmt reflow. Cargo.lock changes only the
+root package name, with no dependency/version changes. Historical progress and
+agent-spike evidence were preserved.
+
+Verified this increment on macOS arm64, all successful:
+
+- `cargo test --offline --locked`: 101 integration tests, no failures.
+- `cargo clippy --offline --locked --all-targets -- -D warnings`.
+- `cargo fmt --check`.
+- `cargo build --offline --locked --all-targets`.
+- `RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps`.
+- All 15 PTY suites: terminal, live, objects, diagnostics, paging, editor, loading,
+  discovery, rendering, embedding, runner, resolution, inspect_runner,
+  check_runner and compile_runner. These used `target/debug/fino`; pager/editor,
+  PATH/shebang, signals, handoff and output-artifact fixtures passed.
+- Active source/test/docs naming audit, dependency lock comparison and Markdown
+  links/fences/roadmap structure checks passed.
+
+Per-command status, duration and logs are retained in
+[the verification manifest](../target/fino-rename-checks-20261022T114957/results.json).
+All checks ran sequentially. No new language/runner behavior or tests asserting
+new behavior were introduced. No checks/provider runs in reference checkouts.
+
+Next: P1 multi-file reporting tool, starting from examples/summarize.fnl. Separate
+reusable functions from the CLI entry, accept explicit file inputs, return an
+inspectable workspace and collect concrete toolbox friction. Keep it one bounded
+increment; no project-task framework or schema integration in that first slice.
+
+Blockers: None. Full gate complete, no operations left running.
+
+Decisions: Preserve `fnl[n]>`, .repl.fnl, existing fennel-repl startup/history
+paths, all flags, script/init/module/output semantics and live-value identities.
+The shorter crate name changes embedding imports to `use fino::...`. No repository
+move or global install. User authorized intervals and requested quick reports;
+updated the existing heartbeat fennel-repl-hourly-development instead of creating
+a duplicate. Its name is now Fino development, ACTIVE every 30 minutes, attached
+to this same thread. Verified saved status/rule/thread. Prompt now follows the
+current immediate queue and full gate, resumes partial work, forbids overlapping
+chunks and deferred tracks, disables Due/delegation, and requests Done, Next,
+Blockers, Decisions and Snippet after every interval. Fifteen minutes was not
+chosen as a hard chunk deadline; longer work completes before another starts.
+No unrelated schedule was changed. OpenAI Docs skill was used for schedule setup
+with the official scheduled-task walkthrough; execution was through the app tool.
+
+Snippet from the updated embedding example:
+
+```rust
+use fino::{DiagnosticError, Runtime, terminal};
+```
+
+## 2026-10-22 12:25 PDT — P1 first consumer: multi-file report complete
+
+Done: examples/summarize.fnl is now a thin CLI entry over the ordinary Fennel
+module examples/report/summary.fnl. The module exports pure count, explicit read
+and report functions with native Fennel docstrings; importing it does not inspect
+argv, read inputs or launch the command. The CLI accepts ordered explicit file
+inputs, reads all before printing, and returns one live workspace containing
+files, totals, describe/format/refresh. Multiple inputs print rows plus TOTAL;
+single-file output, mutable top-level fields, describe text/help and embedding
+behavior remain compatible. Repeated arguments count repeatedly. Failed later
+reads leave report stdout empty and exit 1 with diagnostics; reads already made
+are not rolled back. Refresh recomputes current in-memory rows, not disk.
+
+Changed files: examples/summarize.fnl, new examples/report/summary.fnl, new
+tests/reporting_pty.py, new docs/reporting.md, README.md, docs/embedding.md,
+ROADMAP.md and this log. Core Rust/Lua runtime, dependencies, flags, startup,
+history, module roots, result identities and generic diagnostics were not changed.
+
+Verified freshly and sequentially on macOS arm64:
+
+- cargo test --offline --locked: 101 integration tests, no failures.
+- Strict offline/locked all-target Clippy, cargo fmt --check, all-target build
+  and rustdoc with warnings denied all passed.
+- All 16 listed PTY suites passed, including the new reporting suite and the
+  existing embedding suite's real editor/pager, live help/source and mutation.
+- New report fixtures cover Unicode, binary bytes/CRLF, empty files, unterminated
+  final lines, order/duplicates, usage, a later missing input with empty stdout,
+  pure module import, invalid empty input, real shebang/PATH and different cwd.
+- Real -i checks cover first result numbering, completion, help, source, row
+  inspection, retained result identity/arity, cached module reuse and mutable
+  row refresh. Both Fennel sources check/compile independently; the module tree
+  runs after relocation and removal of its source tree. The emitted Lua also
+  ran under installed ordinary Lua 5.5 with explicit LUA_PATH and no Fino APIs.
+- Documentation local links/fences and roadmap structure passed.
+
+Gate evidence: [21 command results](../target/fino-report-checks-20261022T122457/results.json).
+The new suite prints five local compiled-report subprocess wall observations:
+14.387, 14.359, 14.381, 14.377 and 14.487 ms in this final gate. These include
+startup/loader/I/O/test harness overhead and are neither a performance target
+nor a comparison. Earlier focused harness runs corrected a Tab fixture that
+appended text after completion and invalid Fennel setter syntax; final runs use
+the actual completed name and `(set (. workspace.files 1 :words) 7)`.
+
+Next: one pinned portable Finocchio compatibility slice, using a local export
+without upstream edits. Validate a configuration/report and callback under this
+host, preserve exact nil/result arity, inspect reports, and identify the smallest
+structured diagnostic adapter needed. Keep adoption/bundling and config/task APIs
+undecided until the experiment supplies evidence.
+
+Blockers: None. No operations remain running.
+
+Decisions: This completes only P1's first reporting consumer, not the whole P1
+milestone. Standard Lua I/O was enough; do not invent a filesystem/process API
+to fill a roadmap slot. Use the allowed toolbox/schema order exchange and qualify
+the real library next. Actual friction is manual module-tree checking/compilation,
+plus documenting script-root versus cwd and cached versus late imports. Keep
+those explicit rather than silently bundling or changing loader behavior. The
+report reads complete small files, has no directory walker/CLI options/streaming,
+uses byte-oriented counts and human text output, and does not enforce arbitrary
+table schemas. No Due, subagents, providers, network installs, reference-project
+edits, repository moves, publication or automation changes in this interval.
+
+Snippet (real workspace helper usage, verified in the PTY):
+
+```fennel
+(set (. workspace.files 1 :words) 7)
+(do (workspace.refresh) workspace.words) ; 9 in the two-file fixture
+```
+
+## 2026-10-22 12:57 PDT — Optional Finocchio compatibility slice complete
+
+Done: qualified the portable schema/contract library in Fino's Lua 5.4 host.
+Exported unchanged revision bb0f0441dcf58481c813bef2e3df6ddb4264726d to
+examples/schema/package using its official exporter and installed Lua, with
+manifest SHA256 6006c81ae79b71504787702c490b97b4f909c41176ee75112db133760fd3f4b5.
+The export has 18 content files plus manifest, 127447 bytes including licenses,
+Fennel sources, emitted Lua and preserved upstream guides/examples. Rechecked
+the reference checkout clean at the same revision; no upstream writes/builds,
+provider calls or package installations. The package is example-only, not added
+to Fino's embedded runtime or default imports.
+
+New prepare.py verifies the pinned manifest, exact package file set and all
+hashes before creating a new destination. It composes either source modules or
+unchanged upstream Lua plus three compiled local consumer modules, retains
+licenses/dependency provenance, and records composed file hashes. It rejects
+existing destinations and leaves partial effects on failure rather than retrying
+or replacing them. No new loader policy, search flags or global path edits.
+
+The portable consumer workspace validates a Config record and wraps an explicit
+service/lookup boundary. Capture retains exact success arity (including nils)
+or original error values by identity. Optional schema_repl adds known-handle
+inspection through public form, explicit wrapped-function help and report text
+through the upstream formatter; no globals are exported. Completion/inspection
+do not invoke callbacks or validate configuration. Rich errors remain explicit
+captured values. The CLI formats recognized failures and rethrows at its own
+presentation site; general core uncaught errors still use their short tostring
+diagnostics. Data paths are not inferred source spans. No core diagnostic or
+compiler changes were necessary.
+
+Changed files: new examples/schema/{prepare.py,schema_workspace.fnl,schema_repl.fnl,
+run.fnl,package/**}, new tests/schema_pty.py, new docs/schema-compatibility.md,
+README.md, ROADMAP.md and this log. Rust runtime, support Lua, dependencies and
+all CLI/script/init/history behavior remain unchanged.
+
+Verified freshly and sequentially:
+
+- cargo test --offline --locked: 101 integration tests, no failures.
+- Strict offline/locked all-target Clippy, cargo fmt --check, all-target build,
+  and rustdoc with warnings denied passed.
+- All 17 PTY suites passed, including the new schema suite. Both source and
+  emitted modes check CLI success/failure output/status, live completion/help,
+  public schema inspection, report inspection/text, recovery after uncaught
+  contract errors and unchanged callback effect counts during inspection.
+- Boundary fixtures verify zero/one-nil/two-result and extra-trailing-nil arity,
+  validation identity/mutation, invalid input before effects, callback blame,
+  effects before failure, validation limits without blame, caught arbitrary
+  error identity without tostring, and nil errors. Module imports run no callbacks.
+- Dependency files match upstream bytes in both composed modes. Relocated emitted
+  trees contain no Fennel sources. Ordinary installed Lua 5.5 also runs the emitted
+  entry. A tampered dependency is rejected before output-directory creation.
+- Documentation links/fences, roadmap structure and export hash checks passed.
+
+Gate evidence: [22 command results](../target/fino-schema-checks-20261022T125628/results.json).
+These are host qualification tests, not a rerun of upstream's complete suite.
+Initial focused harness corrections renamed reserved Fennel `case` to `fixture`
+and aligned expected canonical-form text with the actual quoted-string rendering;
+neither required library or host changes. No operations remain running.
+
+Next: bounded P3 project/task discovery design. Use the report and prepared module
+tree to specify discovery/explicit selection, path bases, data config versus
+executable startup, static task metadata and one serial ordinary-function call.
+Record concrete syntax and failure/side-effect rules before implementing dispatch;
+no task runtime implementation in this completed compatibility interval.
+
+Blockers: None.
+
+Decisions: Keep Finocchio optional and preserve native Lua tables/functions and
+point-in-time validation. Explicit protected calls, public forms, metadata and
+upstream formatting suffice for this example; postpone a general structured-error
+protocol until another consumer needs it. This completes only the bounded P2/P4
+qualification, not broader dependency management or P1. Native/async, agents,
+connected editors and Lua frontend remain deferred. No Due/delegation, repository
+move, publication, install, unrelated project edits or cadence changes.
+
+Snippet (verified live report formatting):
+
+```fennel
+(local bad (workspace.try :bad-callback))
+(print (workspace.error-text bad.report))
+;; contract violation: application at lookup.returns (provider)
+;;   lookup.returns[2]: expected-nil (expected nil)
+```
+
+## 2026-10-22 13:28 PDT — P3 project/task discovery and first invocation complete
+
+Done: implemented the user's direct request, including the contract and first
+running slice. Data-only fino.toml version 1 describes relative runtime/macro
+directories and static named task metadata (module, raw function key, description,
+argument labels). --tasks/--task-help return before VM construction, module
+initialization, startup or task bodies; absent optional dependencies do not
+break listing/help. Explicit --task NAME calls one ordinary table-exported Lua/
+Fennel function with positional strings and optional -i live-result handoff.
+No special task language, bare-name dispatch or metadata dependency engine.
+
+Task commands discover the nearest ancestor manifest from cwd; --project FILE/DIR
+selects exactly. Ordinary scripts/REPL/check/compile remain unchanged unless an
+explicit --project is supplied. Roots are manifest-relative literal directories,
+not rewritten path patterns. Cache/preload, then script-local, then ordered
+project, then ambient lookup precedence is retained; separate macro roots default
+to runtime roots. Missing directories are allowed for static help. Cwd/init/data
+bases and native loading remain unchanged, while configured project roots persist
+for late REPL/closure imports. Manifest symlinks use the resolved target parent.
+
+Added public Project/Task metadata APIs and explicit configure/invoke embedding
+methods, examples/project with hello/report ordinary functions, and docs/projects.md.
+The report task reuses the prior reporting module via a declared examples root.
+Changed files: Cargo.toml/Cargo.lock, src/{project.rs,lib.rs,runtime.rs,main.rs},
+lua/modules.lua, tests/{project.rs,project_pty.py}, examples/project/**,
+docs/{projects.md,embedding.md,progress.md}, README.md and ROADMAP.md.
+Added serde 1.0.229/toml 0.8.23 for data-only parsing, resolved entirely offline.
+Nine new lock entries (serde, toml and their added dependencies); no previous
+package/version entries were removed or upgraded. No network/global install.
+
+Verified freshly on macOS arm64, sequentially after the final argument fix:
+
+- cargo test --offline --locked: 103 integration tests, no failures (two new
+  project tests plus the existing 101).
+- Strict offline/locked all-target Clippy, cargo fmt --check, all-target build,
+  and rustdoc with warnings denied passed.
+- All 18 PTY suites passed, including the new project suite. It verifies inert
+  listing/help with missing dependencies and a visible module initializer,
+  nearest/explicit selection, unchanged caller cwd, argument forwarding, exact
+  live return arity/identity, completion/help/source, errors and real Ctrl-C 130.
+- Library tests cover strict/duplicate/version metadata errors, nearest invalid
+  manifest handling, literal semicolon/question-mark/Unicode roots, ordered roots,
+  separate macro paths, cache/script precedence and persistent late imports without
+  mutating host path strings. Explicit-project check/compile do not execute task
+  bodies; macro lookup works while normal compile-time effects remain explicit.
+- Documentation links/fences, roadmap structure and lockfile audit passed.
+
+Final gate: [23 command results](../target/fino-project-checks-20261022T132747/results.json).
+An earlier full gate passed before the argument review. A new regression then
+proved a real new-task issue: module initialization could rewrite the task's
+positional parameters through the aliased global arg table. The failing check
+observed changed-by-initializer instead of two words. Runtime now separates the
+invocation snapshot from mutable global arg, as scripts already do, and the full
+gate was rerun successfully. Earlier focused fixture corrections used TOML's
+escaped (rather than literal) newline and assigned Lua require's first return
+before printing, respecting Lua's loader-filename second result. No operations
+remain running; partial/failure evidence is retained in the conversation and logs.
+
+Next: one bounded serial-composition example/test using ordinary functions and
+real returned values. Demonstrate stop-on-failure and preserved earlier effects
+before deciding whether a metadata dependency model is justified. P3's first
+discovery/invocation slice is complete; its broader composition work remains open.
+
+Blockers: None.
+
+Decisions: static data configuration and explicit flags avoid eager code execution
+and script/task naming collisions. Argument labels are help only, with no parser,
+coercion or implicit arity enforcement. Initializers and task effects happen only
+on explicit invocation/require; these are trusted programs, not a sandbox. Task
+functions remain directly callable/inspectable from scripts and the REPL. No
+remote dependency resolver, native/event-loop work, agents, editor protocol,
+parallel scheduler, Due/delegation, publication, repository move or cadence change.
+
+Snippet (implemented and checked):
+
+```sh
+./target/debug/fino --project examples/project --tasks
+./target/debug/fino --project examples/project --task hello Ada
+# Hello, Ada!
+```
+
+## 2026-10-22 13:34 PDT — Serial composition with ordinary functions complete
+
+Done: examples/project now exposes compare LEFT RIGHT. It calls report once per
+input in order, passes both returned workspaces into pure compare-reports, prints
+right-minus-left byte/line/word deltas, and returns a live comparison. Inputs are
+retained by identity; deltas are explicit snapshots, with a documented describe
+closure. Exactly-two-input validation happens before either read. Missing first
+input produces no report; failure of the second retains the first printed report
+and skips comparison output. Repeated inputs deliberately run both calls. This
+proves a small serial dependency model with ordinary functions/locals, not a DSL,
+manifest graph, retries, deduplication or rollback.
+
+Changed files: examples/project/{fino.toml,src/tasks.fnl}, new
+tests/composition_pty.py, docs/projects.md, README.md, ROADMAP.md and this log.
+Core Rust/Lua runtime, CLI flags, dependencies and loader behavior were unchanged.
+
+Verified freshly and sequentially on macOS:
+
+- cargo test --offline --locked: 103 integration tests, no failures.
+- Strict offline/locked all-target Clippy, cargo fmt --check, all-target build and
+  rustdoc with warnings denied passed.
+- All 19 PTY suites passed, including the new composition suite. It exercises the
+  real included project from another cwd with positive/negative/zero deltas,
+  ordered output, first/second-step failures, arity before effects, static help
+  with a deliberately broken copied dependency, pure helper reuse and preserved
+  input identity. Real -i checks cover completion, help/source, inspection,
+  retained result identity, input mutation and explicit delta recomputation.
+- Both task and reporting modules were compiled to a source-free tree, original
+  sources removed, and success/failure behavior rechecked. Installed ordinary Lua
+  also called the compiled compare function without Fino/task runtime helpers.
+- Documentation links/fences, roadmap structure and file fingerprints passed.
+
+Evidence: [24 command results](../target/fino-composition-checks-20261022T133353/results.json).
+One focused plain-Lua harness run incorrectly treated the post-- argument as
+arg[1] for -e; it now uses a normal file launcher with explicit module paths.
+No language/runtime fix was needed, and the final suite passed. No operations
+remain running.
+
+Next: a bounded P2 argv subprocess contract design. Existing schema preparation
+and verification scripts use Python subprocess argv calls; a Fino local build/
+check task needs that interface without hand-built shell strings. Specify a
+small library's I/O, status/spawn-error, cwd/env, cancellation/cleanup contract
+and reuse options before implementing it. Native Lua modules/event loops stay
+deferred; ordinary host process support need not change those boundaries.
+
+Blockers: None.
+
+Decisions: initial P3 acceptance is met by the data-only discovery/path contract
+plus ordinary-function serial composition; do not build a graph engine merely
+to complete a tour checklist. Static listing still executes no task code, and
+failure behavior is normal program control flow with honest prior effects.
+This is count comparison, not a content diff; inputs stay live and derived deltas
+do not auto-refresh. P1's broader real-tool work and P2/P4/P5 remain ongoing.
+No Due/delegation, providers, reference-project edits, network/global install,
+publication, repository move or automation change in this chunk.
+
+Snippet (implemented composition):
+
+```fennel
+(local left (report left-file))
+(local right (report right-file))
+(local comparison (compare-reports left right))
+```
+
+## 2026-10-22 14:10 PDT — P2 subprocess contract selected; implementation next
+
+Done: completed the bounded argv process design in docs/process.md. The proposed
+ordinary fino.process module has literal argv, explicit child cwd/env, default
+stdin EOF or supplied bytes, bounded separate stdout/stderr capture, native exit/
+signal status and structured operational failures with partial capture. A focused
+Rust binding fits the existing evaluator/InterruptHandle boundaries; Lua shell
+strings cannot supply this argv interface, while luv would depend on deferred D2.
+No runtime module or new CLI behavior was added, and P2 remains incomplete.
+
+Changed files: new docs/process.md and standalone
+tests/fixtures/process_contract_probe.rs; ROADMAP.md, README.md and this log.
+Production Rust/Lua, Cargo dependencies, manifests and example behavior unchanged.
+Read the user's replacement AGENTS.md instruction and its referenced RTK.md;
+Due/delegation remain disabled.
+
+Verified freshly on macOS: standalone probe compiled with rustc edition 2024 and
+warnings denied; all six observations passed. Literal/empty/Unicode argv caused
+no shell expansion, child cwd/env changes left the parent unchanged, simultaneous
+256 KiB input/stdout/stderr preserved NUL/non-UTF8, spawn failure differed from
+exit 7, direct-child kill/reap reported signal 9, and a descendant wrote through
+inherited stdout only after the root was reaped. The latter uses a pipe handshake,
+not a timing assumption. Standalone rustfmt check and cargo fmt --check passed.
+Local documentation links, fences, whitespace, proposed-only status and final
+file fingerprints also passed the documentation check.
+Evidence: [four command results](../target/fino-process-design-20261022T141020/results.json).
+
+These are design/host-fixture checks, not production polling, group-kill, byte-cap
+or interruption verification. Full Rust/PTY acceptance was not rerun for this
+documentation/standalone-probe chunk; the previous 103-test/19-suite gate is
+inherited evidence only. The target directory was absent at the beginning of
+this run, so prior linked gate artifacts were unavailable locally. The first
+evidence-directory creation failed before compiling because its parent was
+missing; corrected to create parents, then retained both successful probe runs.
+No build/test/process operation remains running.
+
+Decisions: first implementation is Unix capture-only, with unsupported-before-
+spawn on other platforms. Budget defaults to 1 MiB combined, configurable to
+16 MiB; input ceiling is 16 MiB. Keep one synchronous owner with concurrent pipe
+progress and short interrupt polling. Own a separate process group while the
+root is unreaped; never signal a numeric process identity after reaping. Root
+exit is distinct from EOF: allow a bounded 250 ms drain then report partial
+failure, without hanging reader joins or claiming process-tree supervision.
+Interrupted capture is not automatically retained/printed; preserve existing
+typed interruption and prior external effects. Inherited/interactive stdio,
+streaming, process handles, pipelines, timeouts and parallel scheduling need
+separate increments. No D1–D4 reopening, provider/network calls, global installs,
+reference-project edits, repository moves, publication or cadence change.
+
+Blockers: None for the selected first slice. Broader P2 capture/inherit and real
+consumer acceptance remains open; this design is not a completed toolbox milestone.
+
+Next bounded action: implement the selected capture primitive and ordinary module
+metadata with focused binary I/O, error/status, limit, descendant-pipe and real
+CLI/embedding interruption fixtures. Run the full documented gate before accepting
+that implementation, then port one actual local compile/check call separately.
+
+Snippet (real probe output; proposed API is documented separately):
+
+```text
+PASS simultaneous 256 KiB stdin/stdout/stderr including NUL and non-UTF8
+PASS direct-child reaping and inherited-pipe EOF are separate events
+```
+
+## 2026-10-22 14:44 PDT — P2 bounded process capture implemented and verified
+
+Done: every Runtime now provides require("fino.process"). run(argv, options?)
+uses literal argv and child-only cwd/env, default stdin EOF or supplied bytes,
+concurrent bounded stdout/stderr capture, native code/signal status and ordinary
+result/failure tables. Nonzero exits are results; spawn/I/O/limit failures are
+separate and retain bounded partial capture where available. Input/options are
+validated and snapshotted through raw table entries before process effects.
+Help, Tab completion, table inspection and -i result identity/arity work through
+existing REPL boundaries. No CLI flags, task language or Lua loader policy changed.
+This completes the selected capture primitive, not broader P2 or its real consumer.
+
+Changed files: new src/process.rs, tests/process.rs and tests/process_pty.py;
+src/{lib.rs,runtime.rs}, Cargo.toml, README.md, docs/process.md, ROADMAP.md and
+this log. Cargo.toml enables fs/event/process features of the existing rustix
+version; Cargo.lock remains unchanged. No new package/version or native Lua module.
+
+Verified freshly and sequentially on macOS:
+
+- cargo test --offline --locked: 109 Rust tests passed, including six new tests.
+- Strict offline/locked all-target Clippy, cargo fmt --check, all-target build
+  and rustdoc with warnings denied passed.
+- All 20 PTY suites passed. New process checks include actual Tab/help/inspection,
+  retained table results, packed result+nil arity/identity after -i, script SIGINT
+  status 130 and REPL Ctrl-C recovery, and observed direct-child/descendant death
+  in the owned group. A live embedding host kept emitting heartbeats while the
+  evaluator captured a blocking child. Binary script output and piped REPL pass.
+- Library fixtures cover literal/empty/Unicode argv and paths, child env removal/
+  override, relative executable and PATH lookup, parent cwd/env isolation, default
+  EOF, 256 KiB simultaneous binary input/stdout/stderr, early stdin closure,
+  exact-fit and overflow budgets through 16 MiB, status/signal/spawn distinctions,
+  raw metatable-independent validation before effects, descendant-held pipe timeout,
+  and typed embedding interruption during quiet blocked input and noisy output.
+- The documented inline -i example was separately executed with piped follow-up
+  inspection; workspace contains captured hello and script-results.n is 2.
+  Documentation links/fences/whitespace and final file fingerprints were checked.
+
+Evidence: [25 full-gate command results](../target/fino-process-checks-20261022T144209/results.json)
+and [documentation smoke](../target/fino-process-checks-20261022T144209/documentation-smoke.json).
+Earlier focused failures are preserved in this conversation and summarized beside
+these results. The first Rust check rejected a mixed stdout/stderr handle array;
+separate reads fixed it. Strict Clippy prompted boxing partial capture in failure
+values and collapsing conditions. Code review also made failure-path drain
+conditional on successful nonblocking setup, so setup failure cannot enter a
+blocking read. Focused PTY failures were harness expectations: duplicate prompt
+consumption, an unsupported ,h spelling, long Unicode command entry without
+terminal draining, multiline string/table rendering and no-value result numbering.
+Final fixtures use existing (h)/(i), bracketed paste, precise prompts and actual
+rendering. Full gate passed after all code/test changes. No operations remain active.
+
+Decisions: capture-only Unix implementation verified on macOS; non-Unix branch
+returns unsupported (not cross-platform execution evidence). No signal handlers
+or terminal ownership installed by Runtime. A single evaluator pumps nonblocking
+pipes with at most 10 ms poll waits, using the existing interrupt token. New
+process group is killed on cancellation/overflow while its root is unreaped;
+root is explicitly reaped. No numeric PID/PGID signals after root reaping.
+A 250 ms post-exit drain budget avoids waiting indefinitely on inherited pipes;
+remaining bytes/status become pipe-open-after-exit partial failure. Escaped or
+post-root descendants are not supervised. Defaults/ceilings remain 1/16 MiB output
+and 16 MiB input. Interrupted capture is not implicitly printed or retained;
+external effects remain. No hard OS cleanup deadline, inherited/interactive stdio,
+streaming, async handles, pipelines, retries or automatic task failure assertion.
+No deferred tracks, Due/delegation, providers, global installs, unrelated checkout
+edits, repository moves, publication or automation changes.
+
+Blockers: None. Broader P2 acceptance still needs a real consumer and later stdio
+modes; no platform coverage beyond current macOS execution is claimed.
+
+Next bounded action: port one actual local Fino compile/check call into an ordinary
+Fennel function/task using fino.process, retaining status/output for -i and stopping
+later calls on explicit failure. Leave schema package hashing/copying/preparation
+entry intact. Verify useful failures and the existing full gate before accepting
+that consumer; do not start a scheduler, task graph or native event-loop work.
+
+Snippet (executed by the documented inline example):
+
+```fennel
+(local p (require :fino.process))
+(p.run ["/bin/echo" "hello"])
+```
+
+## 2026-10-22 15:09 PDT — Local compiler consumer complete; bounded cadence paused
+
+Done: examples/project now lists compile FINO SOURCE OUTPUT [SOURCE OUTPUT]...
+from static metadata. The ordinary build.compile function validates all supplied
+arguments before starting a compiler, invokes one explicit Fino compiler per pair
+through fino.process, retains argv and native process result/failure tables, and
+stops at the first failure. Its workspace includes success/total/completed/steps,
+a same-object failed step and a documented describe closure. It prints nothing.
+build.run supplies the task policy: summary and live return on success, formatted
+failure/exit 1 otherwise. Failed tasks do not enter -i; ordinary helper calls can
+return false workspaces for inspection through -i. Interruption remains typed
+and exits 130. No duplicate --check repeats compile-time effects.
+
+Changed files: new examples/project/src/build.fnl, tests/build_pty.py and
+docs/build-task.md; examples/project/fino.toml, README.md, docs/{projects,process}.md,
+ROADMAP.md and this log. Production Rust/Lua interpreter, Cargo files, native
+process implementation and schema preparation/export were unchanged.
+
+Verified freshly and sequentially on macOS:
+
+- cargo test --offline --locked: 109 Rust tests passed.
+- Strict offline/locked all-target Clippy, formatting, all-target build and
+  rustdoc with warnings denied passed.
+- All 21 PTY suites passed. The new build suite compiles the actual three schema
+  consumers with the unchanged emitted-Lua dependency export as a local fixture,
+  then runs the generated command from another cwd. It covers static listing/help
+  with a broken module; paths with spaces/Unicode and leading hyphen; captured
+  macro output exactly once; live returned identity, completion/help/source and
+  process inspection; failure workspace retention; stop-on-second-failure with
+  first artifact and old failed destination preserved; third step not started;
+  whole-request validation including nil/invalid UTF-8/NUL before effects; spawn
+  errors; typed SIGINT with no interactive handoff; actual Rust embedding reuse;
+  and relocated emitted build.lua after the source tool files are removed.
+- The documented reporting build was executed separately through the new task:
+  both ordinary reporting modules compiled, and the generated command reported
+  Cargo.toml correctly. Local doc links/fences/whitespace and final file hashes
+  were checked. No operation remains running.
+
+Evidence: [26 full-gate command results](../target/fino-build-checks-20261022T150647/results.json)
+and [report-build documentation smoke](../target/fino-build-checks-20261022T150647/documentation-smoke.json).
+The initial focused fixture attempted append-mode macro file I/O, which Fennel's
+existing compiler environment rejects. Changed that fixture to count captured
+compiler print effects instead; policy was not relaxed. A second fixture used
+bracketed paste for a Tab-completion expression, inserting a literal tab; it now
+sends real Tab keys separately. The final focused suite and full gate passed
+without production runtime fixes. Earlier failures remain in this conversation
+and are summarized alongside the gate results.
+
+Decisions: the first useful process consumer is explicit serial compilation,
+not a new build DSL or task graph. Compiler exit status is trusted; dependency
+bundling, directory creation and verification receipts remain separate. Source/
+output paths use caller cwd, executable is explicit, and all child options
+precede -- SOURCE. Named artifacts use existing atomic-output semantics; the batch
+has no transaction, rollback, retry, deduplication or caching. Successful compiler
+messages remain captured for inspection, not automatically mixed into task stdout.
+The ordinary helper lets callers choose failure policy, while the task wrapper
+supplies a useful shell status. Emitted tool code still requires Fino's native
+process module; no claim of a process implementation in ordinary Lua.
+The existing schema prepare.py and pinned package/license/receipt path were not
+modified or replaced. Deferred D1-D4 remain closed; no Due/delegation, provider
+turns, global installs, unrelated checkout edits or publication.
+
+Cadence: all six bounded immediate-queue items are complete, including the first
+process library and real consumer. Per the heartbeat's completed-queue instruction,
+paused only fennel-repl-hourly-development through the app tool. Fresh local
+configuration comparison confirms status PAUSED and only status/updated_at
+changed; the 30-minute interval, prompt, thread, name and all other fields remain.
+The OpenAI Docs skill was used for this scheduling action, with official docs
+retrieved; local tool/configuration evidence establishes the actual change.
+[Automation verification](../target/fino-build-checks-20261022T150647/automation-check.json).
+No broader P1/P2/P4/P5 milestone is marked complete merely because this queue ended.
+
+Blockers: None in the completed work. Further automatic implementation is paused
+at the authorized scope boundary, not because of a failing check or fixable bug.
+
+Next bounded action: select a next-phase scope before resuming this cadence.
+Suggested P5 slice: one local onboarding/distribution walkthrough using the report,
+project task, optional library and compiler workflow; verify it outside the checkout
+without publishing/installing globally. This is a proposal, not newly admitted
+implementation. Broader stdio/data/dependency facilities need their own selection.
+
+Snippet (new task output, executed during the reporting-build smoke):
+
+```text
+Compiled 2 of 2 file(s).
+Cargo.toml: 506 bytes, 18 lines, 78 words
+```
+
+## 2026-10-22 20:10 PDT — Cadence re-enabled by direct user request
+
+Done: re-enabled fennel-repl-hourly-development through the app tool. Verified
+status ACTIVE by rereading local configuration; only status and updated_at changed.
+The 30-minute interval, prompt, name, thread and all other settings remain intact.
+Updated ROADMAP.md with the proposed next slice as the resumed bounded queue:
+P5 local onboarding/distribution walkthrough covering report, project/task,
+optional prepared library and compiler workflow outside the checkout.
+
+Decisions: one coherent chunk per interval, resume partial work before starting
+another, and pause after this selected slice is verified. Other planned phases
+and D1-D4 remain outside automatic scope. No global install, publication, source
+repository move, providers or unrelated automation changes.
+
+Verified: automation status/configuration comparison and roadmap handoff. No code
+changed; no Rust/PTY checks were rerun for this scheduling-only action.
+Blockers: None. Next: begin the selected P5 walkthrough/fixture at the next interval.
+Snippet: automation status ACTIVE; interval 30 minutes.
+
+## 2026-10-22 20:54 PDT — P5 local onboarding/staging slice complete
+
+Done: docs/quickstart.md now walks from a locally copied release executable to a
+first script/reusable greeting module, live returned values, file reporting,
+static task discovery, a pinned prepared Lua dependency and emitted tools.
+The new tests/onboarding_pty.py executes the guide's marked staging/command blocks,
+then uses real PTYs for script/task/schema exploration outside the checkout.
+Staging is a documented shell recipe, not a new installer/package manager.
+
+Changed files: new docs/quickstart.md and tests/onboarding_pty.py; README.md,
+docs/local-running.md, ROADMAP.md and this log. Production Rust/Lua, Cargo files,
+application example modules, schema package and preparation recipe are unchanged.
+No global installation, network/provider calls, external checkout edits or release.
+
+Verified freshly and sequentially on macOS arm64:
+
+- Fresh target-directory release build passed offline/locked, using Rust/Cargo
+  1.99.0. The fixture copied only that executable and the explicitly listed
+  application files to a fresh directory outside the checkout. It compared exact
+  staged file sets/example bytes/binary hash and the pinned schema receipts,
+  licenses and dependency hashes. Replaying staging rejects existing directories.
+- cargo test --offline --locked passed all 109 Rust tests. Strict offline/locked
+  all-target Clippy, cargo fmt --check, all-target build and rustdoc with warnings
+  denied passed. All 22 PTY suites passed, including the new onboarding suite.
+- Staged CLI paths use only the local bin directory and system commands, with
+  ambient Lua/Fennel/native module paths excluded (actual package paths asserted)
+  and personal/project init sentinels plus history disabled. First script, shebang,
+  inline/stdin, report, static task help, real compiler task, prepared Lua library
+  and all documented command outputs passed. Real Tab/help/source/inspection,
+  returned table identity and callback non-execution were checked in PTYs.
+- The staged directory was moved, reporting sources discarded, and generated
+  report/schema tools rerun from a separate caller. Missing report input and an
+  invalid schema invocation exit 1 without success stdout or a -i prompt.
+  This proves explicit path/behavior isolation, not filesystem access denial.
+- Local documentation links, fences, whitespace, marked recipe blocks and final
+  file fingerprints checked; unchanged core/Cargo fingerprints audited.
+
+Evidence: [fresh release build](../target/fino-onboarding-checks-20261022T204646/release-build.json),
+[27 full-gate results](../target/fino-onboarding-checks-20261022T204646/results.json) and
+[platform/size/startup observations](../target/fino-onboarding-checks-20261022T204646/onboarding-observation.json).
+No build/test/process operation remains active.
+
+Observed release executable size: 2,817,568 bytes (about 2.69 MiB). Seven successive
+process launches after the functional workload took 8.429–8.894 ms with median
+8.683 ms for fino --no-init --no-history -e '(values)'. Times include process
+creation, VM initialization and expression compilation. This is a warm local
+workload observation, not a cold-start benchmark, target or general speed promise.
+otool reports libiconv.2.dylib and libSystem.B.dylib on macOS 27.0.1 arm64; do not
+claim static linking, other architectures/OS versions or wider platform support.
+
+Focused failure evidence: the first terminal fixture inherited TERM=dumb, so Tab
+was whitespace rather than interactive completion; set TERM=xterm-256color in
+its isolated environment. The next check exposed actual script metadata friction:
+a plain file-script function's docstring does not automatically populate (h),
+while imported Fennel modules retain metadata. The guide now puts greet in a
+reusable greeting.fnl module and documents that boundary. No runtime policy or
+metadata behavior changed. Focused rerun and final full gate passed after those
+fixture/guide fixes; the first failure is retained in focused-onboarding.json,
+with later failure output in this conversation and a summary beside the gate.
+
+Decisions: deliver an end-to-end tested private recipe, not another CLI surface.
+Keep dependencies/application files explicit, prepared package provenance intact,
+and current cwd/module/startup/return/diagnostic semantics. The copied binary does
+not bundle modules/data or remove host system-library dependencies. Broader P5
+platform, licensing/release/update and global installation work remains planned;
+D1-D4 remain closed. No delegated/provider runs, Due trial, repository moves or
+publication. The file-script help metadata gap is a concrete candidate for a
+future selected increment, not silently fixed in this documentation slice.
+
+Cadence: the selected row-7 scope and all currently bounded work are complete.
+The heartbeat lifecycle directive requested removing a finished schedule, but
+automatic approval review rejected deletion because it conflicts with the human
+request to re-enable scheduling; deletion did not occur. Used the safer completion
+pause explicitly allowed by the cadence instead. Tool and fresh configuration
+comparison confirm PAUSED; only status/updated_at changed. All schedule settings,
+including the 30-minute rule, prompt and thread, remain saved. No filesystem or
+indirect deletion workaround was used. The pre-action settings are preserved
+with these results. No approval request is needed for the completed safer pause.
+
+Blockers: None for the completed onboarding work. Automatic review blocked schedule
+deletion, and the approved pause resolved lifecycle handling while preserving it.
+
+Next bounded action: select another scope before resuming cadence. A proposed
+candidate is script-function help metadata, based on the exact friction above;
+broader platform/distribution work also remains open. No new implementation is
+admitted automatically after this checkpoint.
+
+Snippet (real new fixture output):
+
+```text
+Onboarding checks passed: documented staging/commands, copied release, isolated paths, first script/live values, tasks, pinned Lua dependency, compilation, relocation/source removal, failures and measurements
+```
+
+## 2026-10-22 21:08 PDT — Script-function help metadata complete; cadence active
+
+Done: Runtime's shared executed-Fennel script path now passes useMetadata=true
+to the pinned Fennel compiler, matching the REPL/module loader. Named/anonymous
+functions defined directly in file scripts, aliases, returned closures and
+macro-generated functions retain native argument lists/docstrings on the actual
+function values. The same run_source path covers inline/stdin source and embedding.
+Existing help/search/inspection/source boundaries consume that metadata without a
+second registry, wrapper handles, exporting private chunk locals or calling helpers.
+Metadata survives edits/deletion of the defining script while the value remains.
+Explicit repl.doc overrides still work; metadata does not keep discarded functions
+alive. Lua comments do not acquire inferred documentation.
+
+Changed files: src/runtime.rs; new tests/script_metadata.rs and
+tests/script_metadata_pty.py; tests/onboarding_pty.py, README.md,
+docs/{quickstart,local-running,embedding}.md, ROADMAP.md and this log.
+The quickstart now defines greet directly in hello.fnl, removing the workaround
+module, and the copied-release fixture verifies help/source on that exact script.
+No Cargo changes, new flags, compiler fork, global binding or external dependency.
+
+Verified freshly and sequentially on macOS:
+
+- Four new Rust regressions failed for missing function metadata before the change,
+  then passed with the existing compiler option enabled. They cover function identity,
+  varargs/nil/false arity, closures/macros, non-executing help, file edits/deletion,
+  private names, inline/stdin API execution, Lua's undocumented fallback, weak
+  lifetime, definitions retained after error, explicit doc overrides, and check/
+  emitted-Lua independence after metadata-bearing execution in the same VM.
+- cargo test --offline --locked: 113 Rust tests passed. Strict offline/locked
+  all-target Clippy, formatting, all-target build and rustdoc with warnings denied
+  passed. All 23 PTY suites passed, including the new script metadata suite.
+- Real CLI -i and the Rust embedding example both expose direct script docs,
+  Tab completion, signatures, alias/closure help, doc search and retained source.
+  Helpers are not called by introspection; old help/source survives changed/deleted
+  files; runtime failure recovers without losing the workspace or return identity.
+  Piped continuation and inline/stdin execution also render the new help.
+- Fresh offline/locked release build passed. The complete quickstart was rerun
+  with that copied binary outside the checkout and ambient module/startup paths
+  excluded. Its now-single-file greeting's live help/source passed along with the
+  report, task, prepared library, compiler, relocation and failure checks.
+- Local documentation links/fences/whitespace and final file hashes checked.
+  No build/test/process operation remains active.
+
+Evidence: [fresh release build](../target/fino-script-metadata-checks-20261022T210425/release-build.json),
+[28 full-gate command results](../target/fino-script-metadata-checks-20261022T210425/results.json)
+and [updated staged-release observations](../target/fino-script-metadata-checks-20261022T210425/onboarding-observation.json).
+The initial regression fixture had a missing Rust fn keyword and a macro introducing
+an unhygienic binding; corrected those before the four metadata regressions were
+observed failing. No language/macro policy was relaxed. Those outputs are retained
+in this conversation and summarized beside the gate. No full-gate failure occurred.
+
+Decisions: enable the pinned compiler's existing execution option, preserving native
+function identity and the same weak metadata table used by modules/REPL/help.
+Check/compile keep their existing options: no script body execution from --check,
+no added Fennel metadata dependency in emitted Lua, and no compiler-output flag or
+artifact-format change. Compilation is not a way to preserve these runtime docs
+automatically. Existing diagnostic/source snapshots, module roots, scope, macros,
+result numbering/identity, cancellation/output, script args and Lua behavior passed
+their complete gates. Source lookup remains separate from function documentation.
+No deferred tracks, Due/delegation, providers, global installs, unrelated checkout
+edits, publication or repository moves.
+
+Schedule: fulfilled the user's direct request to re-enable this cadence. Tool and
+fresh configuration comparison confirm ACTIVE every 30 minutes, with the same
+name/thread/interval and all other settings preserved. Only status, prompt and
+updated_at changed. The prompt now names the current metadata increment rather
+than replaying the completed historical queue. Because it is verified, the next
+scheduled chunk is a bounded read-only roadmap/friction review proposing concrete
+next options; it does not admit a new unselected feature. Leave the schedule active
+for that follow-up, as explicitly requested. No pause/deletion attempted this turn.
+
+Blockers: None. Next: scheduled read-only review of remaining roadmap evidence and
+next bounded choices. This selected metadata implementation is complete.
+
+Snippet (exercised in real script-to-REPL and embedding checks):
+
+```fennel
+(h workspace.greet)
+;; (function name ...)
+;; Say hello with the live call counter.
+```
+
+## 2026-10-22 21:33 PDT — Roadmap/friction review complete; next selection pending
+
+Done: reviewed remaining P1/P2/P4/P5 priorities against current source, the
+process/compiler consumer contracts and actual onboarding/preparation steps.
+Recorded three ranked, bounded proposals in ROADMAP.md: CLI-owned stdout failure
+handling first, foreground child-output design second, and one explicit directory
+creation primitive with a real preparation caller third. Corrected the outdated
+bb-playground crosswalk claim that no process toolbox exists. No implementation
+item was selected, no runtime/test/example source changed and no deferred track
+was reopened.
+
+New observation: using the existing debug executable with stdout attached to a
+pipe whose reader was closed before spawn, --help panicked with status 101.
+The CLI task listing/help source also uses println!, but those paths were not
+separately exercised. In the same bounded probe, 1,000 ordinary print calls and
+unchecked io.write calls exited 0 without diagnostics; checked io.write/flush
+exited 1 with a Broken pipe runtime diagnostic. Each child completed within its
+10-second bound and was reaped. These are observations of existing behavior,
+not a fresh-build gate or a promise about other pipe timings/platforms. They
+justify a narrow CLI-owned write fix and an explicit native-Lua-I/O boundary.
+
+Changed files: ROADMAP.md and this log; local review evidence under target.
+New checks: four finite closed-pipe subprocess probes, source/contract review,
+new-section link and changed-document fence/whitespace validation, and fresh
+schedule comparison. An initial whole-log link scan found a missing historical
+rename-results artifact; narrowed link validation to this increment's additions
+instead of claiming historical target artifacts still exist. No history rewritten.
+No Rust build/test/full gate was run for this review-only documentation chunk.
+The prior 113 Rust tests/23 PTY suites are inherited metadata-milestone evidence.
+Exact new outputs: [closed-pipe observations](../target/fino-roadmap-review-20261022T213218/closed-pipe-observations.json)
+and [schedule comparison](../target/fino-roadmap-review-20261022T213218/automation-check.json).
+
+Decisions: recommend fixing fallible CLI output before expanding the toolbox.
+Native Lua I/O, compile/pager/background routes and embedding ownership need
+distinct contracts, rather than a global stdout override. Capture-only process
+output and Python/shell preparation are documented limits; this review did not
+reproduce a failure of the existing small compiler workload or justify porting
+the entire dependency preparer. Broader platforms, additional Lua packages,
+stream modes and CLI aliases remain proposals.
+
+Schedule: remains ACTIVE every 30 minutes, preserving name/thread/cadence/status
+and other fields. Updated only its prompt/updated_at to recognize the completed
+metadata/review checkpoint and await the user's next selection. Future intervals
+must not replay this review/probe or start unselected work. No pause or deletion
+was attempted; the user's explicit active-schedule preference is preserved.
+
+Blockers: no technical blocker to the review. Implementation awaits selection
+of the next bounded scope. Next: CLI stdout failure handling if selected; do not
+begin it solely because another interval arrives.
+
+Snippet (real observation, existing debug binary and closed reader):
+
+```text
+--help: status 101, failed printing to stdout: Broken pipe (os error 32)
+checked io.write/flush: status 1, Runtime error: Broken pipe
+```
+
+## 2026-10-22 21:59 PDT — Waiting for the next selected scope
+
+Done: reconciled the latest roadmap/progress checkpoint and current script
+metadata source. No later human selection has arrived. The metadata increment
+and roadmap review remain complete; their probes/checks were not repeated.
+Only this progress log changed; runtime, examples, tests and roadmap are unchanged.
+
+New checks: read the current shared runtime metadata option and saved automation
+configuration. Confirmed this chat's cadence remains ACTIVE every 30 minutes
+with the same target thread. No builds, tests, probes or automation mutations
+were run; prior gate results remain inherited evidence.
+
+Decisions: preserve the waiting checkpoint and active cadence. A scheduled wake
+is not authorization to choose one of the proposed capabilities. No deferred
+track, delegation, provider call or unrelated project work was started.
+
+Blockers: next scope needs the user's selection. Next bounded action: implement
+CLI-owned stdout failure handling if selected, or the scope the user chooses.
+
+Snippet (read from current source, not newly executed behavior):
+
+```rust
+opts.set("useMetadata", true)?;
+```
+
+## 2026-10-22 22:02 PDT — CLI informational output fixed; approved queue resumed
+
+Done: the user approved the three proposals from the last status. Selected their
+documented order: CLI stdout failures first, foreground child output second,
+explicit directory creation with a real caller third. Completed only the first
+chunk this turn. Help, task listing and static task help now use fallible writes
+and an explicit flush. A closed stdout reader stops these informational commands
+quietly with status 0; other output failures retain status 1. Top-level error
+diagnostics are best effort if stderr is also closed, avoiding another panic.
+Static task queries still finish before VM/module/task initialization.
+
+Native Lua I/O, compiler artifacts, pager/background output and embedding host
+stdio were not replaced. Compiler writes still fail with status 1 on EPIPE.
+Lua scripts keep their existing explicit I/O error-checking semantics; status 0
+does not promise delivery when the script ignores write/flush errors.
+
+Changed files: src/main.rs; new tests/cli_output_pty.py;
+docs/local-running.md, docs/projects.md, ROADMAP.md and this log. No dependencies,
+new flags, library API, script/module/scope or result-history changes.
+
+New verification, executed serially on this macOS host:
+
+- The new process fixture failed against the old executable at closed-pipe
+  --help, reproducing the prior panic as a regression before the change.
+- Focused build and fixture passed after the change. It covers ordinary output
+  for all three informational commands, already-closed stdout, early downstream
+  closure after a first line, large static listing/help forcing partial writes,
+  non-pipe file-write failures, closed diagnostic stderr, native Lua checked/
+  unchecked writes, compiler EPIPE and actual PTY help/exit behavior. Optional
+  module/startup sentinels remain unexecuted.
+- The initial non-pipe fixture used a read-only fd, which this Rust stdout path
+  treated as successful; replaced that unreliable fixture with a child-only
+  zero file-size limit and ignored SIGXFSZ to obtain a real write failure.
+  Initial fmt check requested the helper signature layout; cargo fmt corrected
+  it before the full gate. These were fixture/format corrections, not relaxed
+  production behavior or failed full-gate checks.
+- Full gate: 113 Rust tests; strict offline/locked all-target Clippy; formatting;
+  all-target build; rustdoc with warnings denied; all 24 PTY/process suites.
+  All 29 commands passed, including compiler, process, pager, live output,
+  embedding, project, onboarding and script-metadata regressions. No operation
+  remains running. No new release build or cross-platform claim this turn.
+- Final changed-document formatting/new evidence links, fixture syntax and file
+  hashes checked. Schedule comparison confirms ACTIVE every 30 minutes, same
+  name/thread/settings, changing only prompt/updated_at to admit this approved
+  queue instead of waiting for selection.
+
+Evidence: [29 command results](../target/fino-cli-output-checks-20261022T220130/results.json)
+and their per-command logs. Decisions: quiet EPIPE success is restricted to
+informational CLI output; real artifacts keep explicit failure. Earlier effects
+are retained, and no terminal/process-wide signal disposition was changed by
+production code. The test's file-size limit applies only to its fixture child.
+
+Blockers: none. Next bounded action, next interval: design the explicit
+foreground stdout/stderr options and result fields for fino.process, then begin
+the smallest safe implementation slice. Preserve capture defaults, child stdin
+EOF/supplied bytes, interruption and owned-child cleanup; no interactive child
+or general native event loop. Directory creation follows that verified item.
+
+Snippet (real new fixture output):
+
+```text
+CLI output checks passed: help/listing, closed and early-exit pipes, terminal output, non-pipe failures, closed stderr and unchanged Lua/compiler contracts
+```
+
+## 2026-10-22 22:37 PDT — Explicit inherited child output complete
+
+Done: wrote the per-stream output contract before implementation, then extended
+fino.process.run with stdout/stderr options accepting capture (default) or
+inherit. Each mode is validated from raw entries before spawning. Inherited
+streams use host OS descriptors directly, appear as nil in normal/partial
+results and bypass capture budgets/Output routing. Default result shape/bytes
+remain unchanged. Child exit/signal, exact result/failure arity, supplied-byte/EOF
+stdin, typed interruption, new process group and direct-child reaping retain
+their existing boundaries. The pump only polls/sets nonblocking on owned pipes;
+it does not change inherited host descriptor flags or terminal ownership.
+
+Changed files: src/process.rs, src/lib.rs, tests/process.rs; new
+ tests/process_output_pty.py and docs/process-output.md; README.md,
+docs/process.md, docs/embedding.md, ROADMAP.md and this log.
+No dependencies, flags, asynchronous jobs, native modules, interactive stdin,
+callback stream routing or changes to the capture-default compiler consumer.
+
+Fresh checks, executed sequentially on macOS:
+
+- Focused Rust process suite passed after implementation and after adding exact
+  mode/partial/status/arity, raw invalid-options-before-effects, inherited stdin
+  EOF, embedding interruption and inherited-descriptor/root-exit regressions.
+- New actual-process fixtures observed binary stdout/stderr before releasing a
+  waiting child, then verified no capture/replay. Independent mixed modes passed;
+  more than 1 MiB per inherited stream passed with max-output=1. A child handled
+  a closed inherited pipe and returned its own exit 23 without a host I/O failure.
+- A child filled an unread inherited stdout pipe while supplied input also
+  blocked; CLI interruption returned 130 and the owned group/root/fixture
+  descendant were gone. The public embedding REPL showed child bytes and host
+  background events during a gated call, inert help/Tab, result inspection,
+  Ctrl-C recovery and retained earlier values. Actual -i preserved result identity
+  and the nil second return. A self-terminating descendant holding inherited
+  descriptors did not make the host wait for its EOF after reaping the root.
+- Full gate passed: 115 Rust tests; strict offline/locked all-target Clippy;
+  formatting; all-target build; rustdoc with warnings denied; all 25 PTY/process
+  suites. All 30 required commands passed, including defaults, compiler output,
+  CLI pipe errors, paging, background output, embedding, onboarding and metadata.
+- The first new REPL fixture used JSON ASCII Unicode escapes and a hyphenated
+  load helper. Corrected the fixture to literal Unicode and existing repl.load_file;
+  no runtime parsing/API change was needed. A documentation patch failed context
+  verification without applying any files; reconciled file state before applying
+  the corrected patch. Final documentation/link/fixture syntax/hashes checked.
+- Additional post-gate compiler probing failed before execution: eval-compiler's
+  require could not find fino.process. The exact same invocation against the
+  prior verified release failed identically, confirming an inherited compiler-
+  time module-lookup limitation. No inherited writes occurred in this probe;
+  it does not establish new compile-time process support. Both outputs retained.
+
+Evidence: [30 full-gate results](../target/fino-process-output-checks-20261022T223517/results.json),
+[additional compiler probe](../target/fino-process-output-checks-20261022T223517/compiler-inheritance-probe.json)
+and [prior-release comparison](../target/fino-process-output-checks-20261022T223517/compiler-probe-baseline.json).
+No check/process operation remains active. No fresh release build, Linux/Windows
+execution or broad platform/terminal-interactivity claim this turn.
+
+Decisions: synchronous inherit means direct descriptor use, not tee/callback
+streaming or terminal foreground-group transfer. Child buffering, write errors
+and inherited descendants remain child/OS behavior; host background bytes can
+interleave and inherited data has no retained count/delivery promise. Preserve
+capture defaults, existing limits/cleanup and the capture-default compiler tool.
+Schedule observed ACTIVE every 30 minutes for the already approved queue; no
+schedule settings changed this turn.
+
+Blockers: none for the completed runtime-output increment. The existing
+compile-time module lookup limitation is documented, not expanded into an
+unselected loader change. Next bounded action, next interval: define and implement
+one explicit directory-creation primitive with a real preparation caller,
+including existing-path/symlink/permissions/native errors. Do not implicitly
+create compiler parents or port the dependency preparer's copy/hash/JSON workflow.
+
+Snippet (exercised with a real child and live result inspection):
+
+```fennel
+(process.run ["/bin/echo" "visible now"] {:stdout :inherit :stderr :inherit})
+;; Child output appears directly; result.stdout and result.stderr are nil.
+```
+
+## 2026-10-22 23:08 PDT — Directory preparation complete; approved queue finished
+
+Done: defined the native directory contract first, then installed fino.fs.mkdir
+in every Runtime. It validates a nonempty UTF-8/NUL-free path and raw optional
+parents boolean before OS effects. Default creation is one strict directory;
+parents=true creates ancestors and accepts an existing directory. Success is
+exactly true,nil; operational failure is nil,failure with operation/path/kind/
+message/native os-code. Normal OS symlink/cwd/umask rules apply; no implicit
+expansion, chmod, created-count claim, rollback or race-proof containment.
+Interruption is checked before/after the synchronous call; blocked filesystem
+operations cannot be preempted and earlier creation effects remain.
+
+The ordinary prepare.directories function validates all requested paths before
+creation, prepares them in order, retains per-step results/failures, stops at
+first failure and returns a documented live workspace. A thin static prepare
+task prints its summary or raises. Requiring the module and listing/help perform
+no filesystem operation. The compiler tool and --compile still reject missing
+parents; preparation is explicitly selected as a separate ordinary function/task.
+
+Changed files: new src/fs.rs, tests/fs.rs, tests/fs_pty.py,
+examples/project/src/prepare.fnl and docs/filesystem.md; src/lib.rs,
+src/runtime.rs, examples/project/fino.toml, tests/onboarding_pty.py, README.md,
+docs/{quickstart,build-task,embedding}.md, ROADMAP.md and this log. No dependencies,
+new CLI flags or changes to schema/prepare.py, pinned libraries or wrapper checkouts.
+
+New verification, all sequential on macOS:
+
+- Three Rust embedding regressions passed: exact success/failure arity, native
+  missing-parent/file errors, recursive repeatability, unchanged cwd/file bytes,
+  whole-request raw validation without metamethods or effects, final/intermediate
+  directory symlinks, dangling/file symlinks and preserved existing permissions.
+- Actual compiler task failed with missing parents before preparation, then
+  succeeded after the new explicit prepare task; generated Lua returned answer
+  42. Repeating preparation succeeded. Caller paths were independent of project
+  roots. Inert imports and static discovery/help passed with a broken module.
+- Whole-list validation prevented the first creation on later invalid input;
+  operational failure retained earlier directories and the exact failed-step
+  reference, skipped later paths and preserved existing file bytes. The helper
+  returned inspectable failure data; its task wrapper exited 1 without an -i
+  prompt. Script/REPL and public Rust embedding checks covered Tab/help/source,
+  describe closures, native failure inspection and retained workspace identity.
+- Real child umask 027 produced 0750 ancestors/leaves, preserving a preexisting
+  0700 directory. The native permission-denied fixture was executed as a non-root user.
+  Explicit piped scripts and emitted preparation Lua after relocation/source
+  removal passed. Emitted Lua still depends on Fino's host primitive.
+- Full gate passed: 118 Rust tests; offline/locked strict all-target Clippy;
+  formatting; all-target build; rustdoc with warnings denied; all 26 PTY/process
+  suites. All 31 required commands passed. Onboarding rebuilt release and verified
+  the copied binary outside the checkout, the updated staged file set including
+  prepare.fnl, existing guides/libraries/artifacts and relocation behavior.
+  No full-gate or focused fixture failure occurred this increment.
+- Final changed-document links/fences/whitespace, Python fixture syntax, all gate
+  log targets, exact schedule state and changed-file hashes checked. Prior checks
+  are inherited evidence; the above checks were executed for these edits. No
+  overlapping build/test/process operation remains active.
+
+Evidence: [31 full-gate results](../target/fino-fs-checks-20261022T230523/results.json),
+[rebuilt release onboarding observations](../target/fino-fs-checks-20261022T230523/onboarding-observation.json)
+and [schedule comparison](../target/fino-fs-checks-20261022T230523/automation-check.json).
+Actual coverage remains this macOS host; no new Windows/Linux/OS-version policy.
+
+Decisions: one small host primitive and an ordinary reusable preparation caller,
+using native directory semantics. Do not broaden this into traversal/copy/hash/
+JSON or replace the dependency-preparation workflow. P1/P2/P4/P5 remain broader
+planned areas and D1–D4 remain deferred. All three items the user approved from
+last status are now complete and verified; no new implementation scope admitted.
+
+Schedule lifecycle: attempted removal at the completed-queue boundary as required
+by heartbeat lifecycle handling. Automatic approval review rejected deletion
+because it conflicts with the user's explicit active-cadence request; completion
+alone did not clearly authorize removal. No deletion, filesystem workaround or
+indirect deletion occurred. Applied the heartbeat's explicitly permitted safer
+completion pause instead. Tool and fresh configuration comparison confirm PAUSED,
+with only status/updated_at changed; name, prompt, interval, thread and other
+settings remain saved. No further approval is needed for this completed alternative.
+
+Blockers: none for the completed work. Automatic review blocked deletion; the
+approved pause preserves schedule settings and closes the completed queue safely.
+Next bounded action: the user selects another roadmap scope before resuming
+implementation. Do not automatically repeat the review or start deferred tracks.
+
+Snippet (actual task output exercised by the new compiler-preparation fixture):
+
+```text
+Prepared 1 of 1 directories.
+Compiled 1 of 1 file(s).
+```
+
+## 2026-10-23 08:09 PDT — Next data-tool queue selected; 30-minute cadence resumed
+
+Done: fulfilled the user's request to review the roadmap, pick the next few
+items and re-enable the schedule. Reviewed current roadmap/progress, reporting
+entry/module/task source, runtime dependency inventory and the executable
+onboarding guide. Selected C1-C3 in order: reusable script argv parsing/help with
+the existing report entry as caller; one pinned compatible pure-Lua JSON library;
+then explicit JSON report output that combines them with the same live workspace.
+ROADMAP.md now records bounded contracts, decisions to resolve and acceptance
+criteria for each. None of these capabilities is implemented by this planning pass.
+
+Evidence behind the choice: summarize.fnl still treats all script args as filenames,
+including --help; docs/reporting.md states that boundary. The module produces a
+human report and retains functions in its workspace, so a deliberate plain-data
+JSON view is needed. Cargo/source/vendor inventory shows no selected runtime JSON
+library. Python dependency receipts and the optional schema library do not imply
+one. These are current-source observations, not new failing runtime probes.
+
+Decisions: start C1 with a small contract and comparison of existing pure-Lua
+parsing versus a focused module. Reusable parsing/help must not exit/print or
+read input files. Define -- and option-shaped filenames explicitly, keeping
+interpreter/task argv boundaries separate. C2 qualifies an existing encoder/
+decoder with explicit null, containers, string/number/error limits, provenance,
+license and delivery; do not write another JSON parser or native loader. C3 adds
+--format json with text default, selected rows/totals, checked output and retained
+workspace identity. Whole-report JSON only; no streaming-mode/default redesign.
+Maintain ordinary-Lua relocation using the full dependency/notice tree if library
+requirements grow; compilation still does not bundle dependencies automatically.
+
+Changed files: ROADMAP.md and this log only, plus this chat's requested automation
+update. No runtime/example/tests, Cargo dependencies, pinned libraries or flags
+changed. No full gate was rerun for the planning/docs increment. The preceding
+118 Rust tests/26 PTY suites remain inherited evidence, not verification of future
+C1-C3 edits. Newly checked document links/fences/whitespace and schedule state.
+
+Schedule: tool and fresh saved-configuration comparison confirm ACTIVE every
+30 minutes with the same name and target chat. Only prompt/status/updated_at
+changed. Replaced the completed old queue in its prompt with C1-C3 and their
+scope/verification constraints; no duplicate automation, pause or deletion.
+The first scheduled implementation chunk is C1's contract/library comparison;
+resume partial selected work before advancing. Keep the cadence active for this
+queue and stop for a new scope decision after C3. The previous deletion rejection
+is history, not authorization to remove settings now.
+
+Checks/evidence: [schedule comparison](../target/fino-next-queue-20261023T080641/automation-check.json)
+and the saved pre-update configuration beside it. Also consulted the official
+[scheduling documentation](https://learn.chatgpt.com/docs/automations?surface=app)
+for schedule operations; actual active state is established by the tool and
+fresh local configuration. No provider turns, delegation, global installs,
+publication or changes to unrelated projects/automations. D1-D4 remain deferred.
+
+Blockers: none. Next bounded action: C1 contract and parser qualification grounded
+in report help/args; implement the smallest useful verified slice, not the whole
+queue in one interval. Library/package names and API shapes remain to be selected
+with primary-source compatibility evidence.
+
+Snippet (proposed eventual C3 usage, not implemented today):
+
+```sh
+fino examples/summarize.fnl --format json notes.txt
+```
+
+## 2026-10-23 08:49 PDT — C1 contract/parser qualification complete; implementation remains partial
+
+Done: compared an existing pure-Lua parser with a focused Lua/Fennel module and
+recorded the selected contract in docs/cli.md before any Runtime integration.
+Chose unchanged luarocks/argparse 0.7.2 behind a small safe adapter, pinned to
+commit a5ab54f8161f9f508b058411f64c2c72d974733b. Vendored only source, MIT license,
+README and content manifest as qualification assets. Fino owns the adapter's
+raw-input/data boundary and dependency qualification, rather than a second
+implementation of tokenization/help. No public fino.cli module, report options
+or runtime loader is implemented by this increment; C1 remains partial.
+
+Newly verified using actual local processes and the existing debug executable:
+
+- Exact upstream source Git blob and SHA-256 manifest/file contents checked;
+  source is 57,956 bytes / 2,100 lines. GitHub connector file reads used the
+  exact observed commit, not an unpinned runtime download. The tags endpoint
+  was unsupported; the allowed commits collection established the pin, then
+  all three files were fetched at that ref. No installer/network at test time.
+- Default help through pparse printed help and exited 0 without reaching the
+  following statement; default parse on an unknown option printed stderr and
+  exited 1. These are expected hazard observations in fixture children, not
+  production host termination or failed qualification assertions.
+- Automatic help disabled plus an ordinary help flag/get_help returned inert
+  values/text. Selected token forms passed: string/boolean options, short/long
+  aliases, clusters, attached/empty string values, --, interspersed operands,
+  Unicode, duplicates/order and argument-error cases. Guarded print/os.exit/
+  require/io.open/io.write/stderr paths were not invoked by the safe flow.
+- Raw engine input silently drops entries after a sparse argv hole; the contract
+  therefore requires strict raw shape validation and a private dense snapshot.
+  Upstream pparse also changes unexpected error identity. An identity-preserving
+  pcall bridge to this pin's private _parse entry returned expected argument
+  messages and rethrew an injected table by exact identity, without debug support.
+  The source remains unchanged; this pin-specific boundary needs requalification
+  on upgrades and actual typed-interruption integration checks next increment.
+- Safe relocated qualification passed inside Fino's Lua 5.4 and the installed
+  ordinary Lua 5.5.1, preserving notices/content. No claim of standalone Lua 5.4,
+  every Lua version or the upstream Busted suite. Repeated the probe only after
+  adding recorded evidence output and the new identity-boundary assertions.
+- Final own-document links/fences/whitespace, Python probe syntax, source pin,
+  evidence logs and unchanged production source checked. No Rust build/full gate
+  rerun: source/tests assets are not installed into Runtime and no implementation
+  milestone was accepted. The prior 118 Rust tests/26 PTY suites remain inherited
+  evidence. The probe is now listed as an additional check in the full gate.
+
+Changed files: docs/cli.md, ROADMAP.md, this log;
+vendor/argparse/{argparse.lua,LICENSE,README.md,manifest.json};
+tests/fixtures/cli_argparse_probe.lua and tests/cli_design_probe.py. No src,
+Cargo, existing report entry/module, startup paths or wrapper project changed.
+
+Evidence: [qualification observations](../target/fino-cli-design-20261023T084207/results.json)
+and [source/provenance observation](../target/fino-cli-design-20261023T084207/upstream-observation.json).
+Primary references and the focused-module tradeoff are linked in docs/cli.md.
+
+Decisions: selected fino.cli.parse(spec,argv) and help(spec) as ordinary functions;
+parse returns options/arguments or expected argument failure data, with no print
+or host exit. Shape/declaration errors raise before effects. Use raw copies,
+explicit argv, no conversion/action callbacks and fresh private engine state.
+Keep fixed result arity, absent flag=false/string=nil, -- filename escaping,
+strict duplicates and inert declared help. Lazy runtime registration avoids
+loading the engine for unrelated scripts; ordinary-Lua artifacts must carry
+adapter/engine/license files explicitly. C1's help-only report integration must
+not expose --format before C3 or change interpreter/task argument boundaries.
+
+Blockers: none. Next bounded action: implement the safe pure-Lua adapter and lazy
+Runtime registration, including raw shape/metadata/error/interruption regression
+checks. Then integrate report help/complete delivery fixtures and run a fresh
+full gate before accepting C1; do not advance to C2/C3 yet. Schedule remains
+ACTIVE every 30 minutes; only prompt/updated_at changed to resume the chosen
+adapter work rather than repeat qualification. Name/thread/interval/status and
+other settings were preserved and freshly compared. No delegation,
+providers, global installation, unrelated projects or deferred tracks.
+
+Snippet (actual probe output):
+
+```text
+CLI design probe passed: pinned bytes/license, relocated source, default exit hazards and effect-free configured parsing
+```
+
+## 2026-10-23 09:24 PDT — C1 adapter/lazy loading verified; report integration next
+
+Done: implemented ordinary pure-Lua fino.cli.parse(spec,argv) and help(spec),
+with lazy Runtime loaders for the adapter and unchanged pinned engine. Both
+validate raw declarations before constructing a parser. Parsing snapshots dense
+positive string argv, checks optional n, ignores ordinary nonpositive interpreter
+metadata, rejects holes/unknown fields/callback declarations, preserves input
+bytes/order and does not mutate inputs. Result/failure arity is exactly two;
+absent flags are false and strings nil. Generated help is returned as text.
+No implicit printing, host exit or side-effecting help action.
+
+The Fino engine loader gives upstream a private empty fallback arg instead of
+reading the host's arg metadata. The Lua adapter captures the pinned private
+Parser class once, makes fresh state per call and uses the previously qualified
+identity-preserving protected _parse bridge. Metadata attaches to the actual
+parse/help functions only when required. Neither adapter nor engine is loaded
+by ordinary startup, check or compilation of an unexecuted require. The pure-Lua
+module itself depends on neither repl nor Fennel; relocated ordinary-Lua delivery
+uses its explicit adapter/engine files plus license/provenance.
+
+Changed files: new lua/fino/cli.lua, src/cli.rs, tests/cli.rs,
+tests/cli_pty.py and tests/fixtures/cli_api.lua; src/lib.rs, src/runtime.rs,
+tests/cli_design_probe.py, tests/onboarding_pty.py, vendor/argparse/manifest.json,
+README.md, docs/{cli,local-running,quickstart}.md, ROADMAP.md and this log.
+The owned dependency manifest status now says it is bundled/lazy and its expected
+manifest hash was updated; upstream source/license/README bytes and revision are
+unchanged. Added ARGPARSE-LICENSE to local copy/quickstart recipes and exact staged
+file/license checks. No Cargo dependencies or current reporting source/task/flag
+behavior changed. C1 remains partial, not accepted or advanced to C2.
+
+New verification, run serially on this macOS host:
+
+- Six Rust integration tests passed: true lazy loading and separate-VM caches;
+  no host arg getter even on first require; no check/compile execution; exact
+  byte/options/operand/snapshot/result arity; raw/metamethod-free validation and
+  malformed inputs before engine construction; expected failures as data and
+  unexpected table-error identity; metadata on actual function values.
+- A real InterruptHandle request occurred inside the protected engine call;
+  the hook's interruption was returned as typed Interrupted and a next parse
+  completed with no stale request. This is embedding operation coverage, not a
+  new claim that arbitrary direct Lua evaluation owns interruption automatically.
+- A shared actual-process corpus guarded print/exit/require/file-open/write/
+  stderr and removed debug while exercising parse/help, shapes, boundaries and
+  returned failures. It passed in Fino Lua 5.4 and relocated ordinary Lua 5.5.1.
+  Real PTY and public embedding-host tests verified Tab/help/inspection, result
+  identity, nil/failure arity and piped source execution. An explicit regression
+  confirms report --help still names a file at this partial checkpoint.
+- Full current gate passed: 124 Rust tests; strict offline/locked all-target
+  Clippy, formatting, all-target build and rustdoc with warnings denied; all
+  27 PTY suites plus the parser design probe. All 33 required commands passed.
+  No focused or full-gate assertion failed. A documentation patch failed context
+  verification without applying files; reconciled state and corrected it before
+  the gate. No production behavior was changed to accommodate a fixture failure.
+- Onboarding rebuilt release and checked the copied binary and updated notice
+  set outside the checkout. A further copied-release CLI corpus excluded ambient
+  Lua/Fennel/native paths and all module companions; embedded adapter/engine
+  execution passed with just the binary, corpus script and parser notice.
+- Final document links/fences/whitespace, fixture syntax, source pin, result/log
+  targets and changed-file hashes checked. No build/test/process remains active.
+  These are new checks for this slice; future report edits need their own gate.
+
+Evidence: [33 gate command results](../target/fino-cli-adapter-checks-20261023T091941/results.json),
+[copied-release CLI check](../target/fino-cli-adapter-checks-20261023T091941/copied-release-cli.json)
+and [release onboarding observations](../target/fino-cli-adapter-checks-20261023T091941/onboarding-observation.json).
+Actual platform evidence is macOS and the stated Lua versions, not broader
+platform support or the entire upstream parser conformance suite.
+
+Decisions: keep the public surface small and raw-data-only, with expected
+argument failures distinct from malformed API calls and unexpected error objects.
+Keep upstream bytes unchanged, lazy startup, normal module caching and explicit
+standalone dependency contents/notices. No JSON API/record mode or interpreter
+flag/default change. Native/event-loop/agent/editor work and providers remain
+deferred; no delegation, global install, publication or unrelated project edits.
+
+Schedule: remains ACTIVE at the same 30-minute cadence. Updated only prompt/
+updated_at to resume report help integration instead of rebuilding this verified
+adapter; freshly compared name/thread/interval/status and other fields unchanged.
+[Schedule comparison](../target/fino-cli-adapter-checks-20261023T091941/automation-check.json).
+
+Blockers: none. Next bounded action: integrate help into summarize.fnl before
+loading report/JSON modules or reading files, maintain text/workspace behavior,
+handle no operands as a caller error, and complete relocated compiled dependency
+contents/docs. Update this slice's intentional old report --help assertion to
+new help plus literal-file -- --help semantics, together with reporting/onboarding
+fixtures. Do not expose --format before C3. Run a fresh complete gate before C1
+acceptance and then C2.
+
+Snippet (actual adapter corpus output):
+
+```text
+CLI_API: inert parse/help, explicit argv, fixed arity, returned failures, raw validation
+```
+
+## 2026-10-23 09:49 PDT — C1 reporting integration accepted; C2 qualification next
+
+Done: summarize.fnl now uses fino.cli before loading report.summary or reading
+inputs. Declared --help/-h renders generated help and returns zero script values;
+normal -i/public embedding continuation sees workspace=nil, script-results.n=0.
+Unknown/repeated options, attached flag values and missing operands fail on
+stderr before report/input effects. Parsing validates the whole request even
+when help is present; successful help skips the file requirement. -- protects
+literal option-shaped filenames, including --help; a lone - remains a filename.
+Default text counts/order/duplicates and the actual mutable returned workspace
+remain intact. The ordinary summary.report and positional project report task
+do not gain option parsing. No --format option or JSON library was added.
+
+Generated help now uses FILE for the Arguments label rather than exposing the
+adapter's private _fino_operands target. The adapter retains the explicit public
+usage label and private result target; upstream parser source is unchanged.
+Complete compiled/relocated delivery includes fino/cli.lua, fino/_argparse.lua,
+the unchanged parser license/README/content manifest, and report/summary.lua.
+Quickstart stages/copies those files explicitly and exercises help. Compilation
+still emits only the requested Lua file; no dependency discovery/bundling.
+
+Changed files: examples/summarize.fnl, lua/fino/cli.lua, new tests/report_cli.rs,
+tests/{reporting_pty,cli_pty,onboarding_pty}.py, tests/fixtures/cli_api.lua,
+README.md, docs/{cli,reporting,quickstart,build-task}.md, ROADMAP.md and this log.
+No Rust runtime/Cargo dependency, report library/task implementation, startup,
+interpreter flag, wrapper checkout or optional schema source changed.
+
+Newly executed verification:
+
+- Three Rust embedding regressions passed: guarded help/argument failures cannot
+  load report/JSON/process modules, open input files, launch processes or exit;
+  help returns zero values; successful reporting retains ordered operands and
+  the same mutable workspace after refresh. Existing parser identity/typed
+  interruption/raw-shape/metadata regressions also passed in the fresh full gate.
+- Expanded reporting/CLI fixtures passed with actual other-cwd/PATH invocation,
+  spaces/Unicode, -- --help, literal -, no-argument/invalid help requests,
+  positional task separation, -i and public embedding zero-return handoff, live
+  completion/help/source/inspection/mutation, and compiled source-free delivery.
+  Missing report-module checks establish that help/parse/no-operand errors need
+  no report dependency even after compilation. Ordinary Lua 5.5.1 checked the
+  complete relocated tree with explicit module paths and native paths excluded;
+  the pinned engine/adapter corpus also passed in Fino's Lua 5.4.
+- Focused checks initially exposed one fixture setup assumption (fino.process
+  is preinstalled by Runtime) and one help-usage regression while correcting the
+  private label. The isolated guard now removes preinstalled cache entries before
+  forbidding loads, and the adapter retains its explicit argname as well as its
+  public help name. Failed outputs/checkpoint and corrected checks are retained;
+  no failure was bypassed. One documentation patch was rejected before applying
+  and corrected. The generated help label issue was fixed without upstream edits.
+- Fresh full ROADMAP gate passed all 33 commands: 127 Rust tests; strict offline,
+  locked all-target Clippy, formatting, all-target build, rustdoc with warnings
+  denied; all 27 PTY suites and the parser design probe. The gate had no failed
+  command. Rebuilt release onboarding executes the actual documented blocks,
+  verifies copied files/notices/receipts, removes the report/CLI source tree,
+  relocates artifacts and runs them in Fino and installed ordinary Lua.
+- Final links/fences/whitespace, Python fixture syntax, hashes and schedule fields
+  checked. All build/test processes launched here finished. Results are macOS
+  arm64/Lua-version-specific evidence, not a wider platform or upstream-suite claim.
+
+Evidence: [33 full-gate results](../target/fino-report-cli-checks-20261023T094543/results.json),
+[focused failures](../target/fino-report-cli-checks-20261023T094543/focused-results.json),
+[corrected focused results](../target/fino-report-cli-checks-20261023T094543/focused-corrected-results.json),
+[initial guard observation](../target/fino-report-cli-checks-20261023T094543/initial-fixture-failure.txt)
+and [copied-release onboarding](../target/fino-report-cli-checks-20261023T094543/onboarding-observation.json).
+
+Decisions: accept C1 after its complete caller/delivery gate. Keep option parsing
+at the command entry, help as an ordinary successful zero-return script, and
+dependencies/notices explicit for portable Lua. Keep JSON/data-output-write
+policies for selected C2/C3 rather than extending this slice. No new capability
+was started beyond C1, and deferred tracks/providers/delegation remain untouched.
+
+Schedule remains ACTIVE every 30 minutes. Only prompt/updated_at changed to hand
+off to C2 qualification; fresh comparison preserved name/status/thread/interval
+and all other fields. [Schedule comparison](../target/fino-report-cli-checks-20261023T094543/automation-check.json).
+
+Blockers: none. Next bounded action: compare a small number of primary upstream
+pure-Lua JSON packages, define null/missing, empty containers, strings/UTF-8,
+numbers, malformed/trailing input, cycles/unsupported values and error policies,
+then pin/qualify one with complete notices and relocated Lua evidence before
+public integration. Do not start C3 reporting format in that qualification chunk.
+
+Snippet (actual generated help from the release onboarding commands):
+
+```text
+Usage: summarize.fnl [-h] [FILE] ...
+```
+
+## 2026-11-05 20:05 PST — task-runner-first queue and per-interval Git policy
+
+Done: updated the product model, roadmap and active scheduled instructions under
+the user's direct November 5 guidance: task runner first, tasks as ordinary
+functions, reuse Lua libraries wherever practical. T1 now precedes the remaining
+C2/C3 support work. Its first caller is Fino's own build/check workflow, using the
+existing static task metadata/loader and fino.process. The first scheduled chunk
+defines the bounded contract, manifest placement/discovery effects and first
+useful task selection before implementation. Tasks remain callable through
+require and the REPL; composition uses normal calls and live values. Package
+reuse is the default, with compatibility/license/delivery evidence before an
+adapter or host binding. No new task DSL, graph engine or scheduler was selected.
+
+The retained JSON library/report work follows T1. Updated current CLI/report
+documentation to reference that order instead of the earlier JSON-first handoff.
+C1 stays accepted; T1/C2/C3 remain unimplemented. Native/event-loop, connected
+editor, interactive Lua and agent/provider work remain deferred. Existing
+runtime behavior, verification gates and cadence boundaries are unchanged.
+
+The user also authorized committing and pushing after every interval. The
+roadmap/schedule now require appropriate verification, a durable progress entry,
+an explicit reviewed file list, a coherent commit or labeled partial checkpoint,
+and a normal push to the existing private Fino remote. Preserve unrelated user
+edits and prior effects, report the commit/push result, and avoid empty commits
+for unchanged intervals. No force push, history rewrite or automatic conflict
+resolution. Failures retain local work/commits and are reported honestly;
+partial checkpoints do not accept incomplete milestones.
+
+Repository inspection: this checkout is now a Git repository on main, with no
+local commits/upstream. origin is https://github.com/joshrotenberg/fino.git.
+The read-only remote heads check succeeded and returned no branches. Its first
+attempt could not resolve the host inside the restricted environment; the
+approved read-only retry succeeded. Source/manifests/docs/examples/tests/Lua/
+vendor files are untracked, while target and Python caches are ignored. The next
+scheduled interval must review the initial project snapshot and establish main
+tracking on origin; subsequent intervals stage only their attributable changes.
+No commit or push was performed in this planning turn.
+
+Changed files: ROADMAP.md, README.md, docs/cli.md, docs/reporting.md and this log;
+the existing Fino automation's saved prompt/updated_at only. Fresh comparison
+preserved ACTIVE status, the 30-minute interval, name, target chat and all other
+settings. The chat cwd is /Users/joshrotenberg; project commands use the unchanged
+/Users/joshrotenberg/Code/scratch/fennel-repl-spike checkout.
+
+Verification: read the applicable instructions/current roadmap and progress,
+checked Git root/status/branch/remote/upstream and remote heads, and compared the
+saved automation with its prior settings. Checked edited document formatting,
+current queue/order, ordinary-function/library-reuse policies and aligned Git
+authorization. These are planning/configuration edits; no runtime implementation
+or Rust/full gate was run for them. October 23's 127 Rust tests/27 PTY suites plus
+parser probe remain historical evidence. Earlier today the resume/status turn
+rebuilt the binary and ran five successful smoke examples; that does not replace
+a full gate for future implementation. Two broad documentation patch attempts
+failed context checks before applying; reapplied focused verified edits.
+
+Decisions: project automation drives the next increment; Lua ecosystem reuse
+precedes new implementations; the REPL develops real tasks. Retain the selected
+JSON support sequence after that workflow. Commit/push at interval completion is
+now authorized for this existing private remote, not a release/deployment or
+permission to alter unrelated repositories.
+
+Blockers: none. Next bounded action: inspect the existing build/check commands,
+define T1's first task contract/manifest placement, and create the reviewed
+initial Git snapshot at the end of that scheduled chunk. Keep the interval small
+and do not implement the full gate/task toolbox at once.
+
+Snippet (actual Git inspection):
+
+```text
+branch: main
+origin: https://github.com/joshrotenberg/fino.git
+local commits: none; upstream: none; remote heads: none
+```
+
+
+## 2026-11-05 20:08 PST — branch/work/merge/push interval refinement
+
+Updated the roadmap and existing automation under the user's latest instruction:
+branch, work/verify, commit, merge into main, then push. Each coherent increment
+uses a descriptive work branch; unfinished work resumes its existing branch.
+Only verified chunks merge into main. A partial/failing checkpoint can be pushed
+on its work branch without being merged or marked accepted. Reports include the
+branch, commit, integration outcome and pushed ref/status. Preserve unrelated
+edits, avoid empty commits, and retain work on Git/check failures. No forced
+pushes, history rewrites or automatic conflict resolution. No extra approval/PR
+step is introduced unless required by repository rules.
+
+The repository still has no initial commit. The next scheduled interval rechecks
+remote history, creates a reviewed initial snapshot on a bootstrap branch, and
+establishes main from that commit as the first integration before its initial
+push/tracking. Further task work uses the ordinary branch/merge cycle. This
+supersedes the earlier direct-commit-to-main interval wording without changing
+T1 -> C2 -> C3, task-runner priorities, library reuse or deferred scope.
+
+Changed files: ROADMAP.md and this log; the saved automation's prompt/updated_at
+only. Fresh comparison preserved ACTIVE status, the 30-minute cadence, name,
+target chat and all other fields. Verified current Git status/branch and missing
+HEAD, checked the edited document formatting/policy and read back the automation.
+Documentation/configuration only; no runtime changes, tests, branch creation,
+commits, merges or pushes performed in this planning turn. Full gates remain
+required for future milestone acceptance.
+
+Blockers: none. Next bounded action remains T1's contract/first task selection,
+with the reviewed initial Git snapshot and branch/integration workflow at the
+scheduled checkpoint.
+
+Snippet (selected workflow, not a command executed here):
+
+```text
+work branch -> work + checks -> commit -> merge into main -> push main
+```
+
+## 2026-11-05 20:31 PST — T1 contract selected; reviewed repository bootstrap
+
+Done: defined the first task in [development-tasks.md](development-tasks.md).
+The planned dev/fino.toml exposes one check task backed by ordinary
+fino_dev.check/run functions. It runs Cargo fmt --check, then strict offline/
+locked all-target Clippy, using explicit CARGO/ROOT arguments and inherited
+stdout/stderr. The reusable function returns live ordered step/result/failure
+tables, stops after the first failure and preserves native status/identity.
+The thin task wrapper chooses summary/error presentation using existing CLI
+failure/interruption behavior. No process API, task DSL or new dependency.
+
+Manifest placement is below dev/, preserving nearest-project behavior for the
+checkout root, sibling examples and tests. Selected validation/cwd/executable,
+output/EOF-stdin, results, failure and typed cancellation contracts before task
+implementation. Static task help/import remain inert. Reuse the current loader,
+process module and normal Lua/Fennel control flow; no new library algorithm is
+needed for two explicit calls. The contract includes focused fixture/real-Cargo,
+other-cwd, -i/embedding, source/compiled and interruption acceptance checks, with
+the full gate outside the task to avoid recursive verification.
+
+T1 remains partial: no dev manifest or task module was created. Next work is the
+bounded manifest/module implementation and focused tests, not another contract
+review, broader task engine or JSON work. C2/C3 and deferred tracks were not
+started. This interval also establishes the reviewed initial source repository.
+
+Changed files this interval: new docs/development-tasks.md; README.md, ROADMAP.md
+and this log. Initial snapshot additionally includes the pre-existing 131 project
+files: Rust/Lua/Fennel sources, Cargo manifest/lockfile, examples, tests, docs and
+vendor files/notices. Reviewed the complete path inventory (about 1.55 MB), with
+no symlink/large-binary/credential-named candidates; target/Python caches remain
+ignored. Verified pinned argparse/schema contents and required vendored notices.
+No runtime, task body, dependency pin or existing fixture source was modified.
+
+New verification: full current gate passed all 33 commands on this macOS host:
+127 Rust tests; strict offline/locked all-target Clippy, formatting, all-target
+build and rustdoc with warnings denied; 27 PTY suites and the parser design
+probe. Release onboarding rebuilt and exercised copied/relocated artifacts.
+No gate command failed. Git whitespace review found an owned final blank line
+(fixed) and three pre-existing trailing-space lines in the unchanged upstream
+argparse README. Retained the pinned upstream bytes/notices and checked owned
+files separately. Compared file hashes before/after the gate: source snapshot
+stayed unchanged. Checked new/edited document formatting, planned TOML
+syntax and that both dev/fino.toml and a root fino.toml remain absent. These are
+fresh checks of the bootstrap baseline, not acceptance of unimplemented T1.
+
+Local evidence (ignored build artifacts, not included in the source commit):
+target/fino-bootstrap-checks-20261105T203007/results.json and its per-command logs,
+reviewed-snapshot.json and onboarding-observation.json. These may be regenerated
+or cleaned; the recorded outcome above is the durable handoff, not a promise
+that ignored evidence is delivered by Git.
+
+Git: rechecked origin heads (empty), local unborn main and current files before
+edits; created bootstrap/fino-task-workflow. The reviewed snapshot and this
+checkpoint are ready for the initial commit, first integration into main and
+normal push with upstream tracking. Actual commit/integration/push results are
+reported in this interval's chat message and Git refs; a commit cannot contain
+its own ID. No force push, unrelated staging or history rewrite is authorized.
+
+Decisions: begin with one useful check task instead of wrapping the full gate;
+make Cargo/root explicit; use inherited process output and inspectable results;
+keep the task project below dev/ and tasks as ordinary functions. Full T1
+acceptance still needs implementation plus focused and fresh complete checks.
+
+Blockers: none at verification. Next bounded action: implement the selected
+dev/fino.toml and fino_dev.check/run contract with effect/argv/status/live-result
+fixtures on a work branch from the verified bootstrap main. Reconcile Git/push
+state before starting and preserve the selected per-interval branch workflow.
+
+Snippet (actual fresh gate result):
+
+```text
+Fresh baseline full gate passed; pinned dependency content/notices checked.
+```
