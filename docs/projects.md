@@ -1,15 +1,11 @@
 # Projects and ordinary-function tasks
 
-This page describes the implemented TOML format. The November 6 selected
-[fino.fnl loading contract](fennel-project-loading.md) adds an executable format
-in the current milestone. Its embedding loader is implemented; CLI integration
-and milestone acceptance remain pending. Fennel config setup may execute during
-queries; task bodies stay deferred.
-
-Fino reads a data-only `fino.toml`. It describes module directories and named
-module exports; it is never evaluated as Fennel/Lua. Listing and static help
+Fino supports executable `fino.fnl` and data-only `fino.toml`. Both select named
+ordinary functions with explicit module paths; neither introduces a task language.
+Fennel queries evaluate config setup but do not dispatch task bodies. TOML queries
 return before creating a VM, importing modules, running startup or calling tasks.
-Missing optional packages therefore don't break discovery of unrelated tasks.
+See the [Fennel loading contract](fennel-project-loading.md) for its function-valued
+schema and effects; the static TOML form remains:
 
 ```toml
 version = 1
@@ -53,16 +49,19 @@ fino --project /path/to/custom.toml --task report README.md
 
 `--tasks` prints the selected manifest and task names in lexical order, with
 descriptions and argument labels. `--task-help NAME` prints those fields plus the
-module/export and manifest location. They validate TOML and metadata only, so they
-cannot promise that a module exists or its export is callable. Descriptions and
+module/export or function descriptor and manifest location. TOML queries validate
+metadata only, so they cannot promise that a module exists or its export is
+callable. Fennel queries evaluate config and validate actual function values,
+without invoking task bodies; optional imports belong inside those bodies. Descriptions and
 argument labels are static display metadata, not a parser, coercion or arity check.
 Listing and static help stop quietly with status 0 if their stdout reader closes
 early. Other output errors exit 1; neither path imports modules or runs task code.
 
-Task commands discover the nearest `fino.toml` by walking from cwd up to filesystem
-root. An invalid/inaccessible nearest manifest is an error; Fino does not silently
-try a parent project. A discovered directory named `fino.toml` is also an error.
-`--project PATH` selects exactly a file or a directory containing `fino.toml`, with
+Task commands discover the nearest directory containing `fino.fnl` or `fino.toml`
+by walking from cwd up to filesystem root. If both names exist there, select a
+file explicitly; ambiguity fails before evaluating either. An invalid/inaccessible nearest manifest is an error; Fino does not silently
+try a parent project. A discovered directory named as either project file is also an error.
+`--project PATH` selects exactly a file or a directory containing one project file, with
 no parent search on failure. Relative explicit selections are cwd-relative. A
 manifest symlink resolves to its target; module paths use the target's parent.
 
@@ -124,10 +123,13 @@ rewritten. Relative data-file access and `.repl.fnl` stay cwd-based. Task execut
 skips interactive startup until a requested `-i` handoff; `--no-init` and other
 REPL options then apply normally.
 
-`--project PATH --check ...` and `--project PATH --compile ...` add explicit macro
+For TOML, `--project PATH --check ...` and `--project PATH --compile ...` add explicit macro
 search roots but do not initialize task modules, call tasks or load REPL startup.
 Normal Fennel compile-time code still executes. Checking is per requested source,
-not recursive verification of a project's tasks or dependencies. TOML rejects
+not recursive verification of a project's tasks or dependencies. Selecting a
+Fennel project with these operations fails before config evaluation; instead
+check/compile fino.fnl as an ordinary source, or use TOML project macro roots.
+TOML rejects
 unknown fields and duplicate keys; version must be 1. Task names are ASCII
 identifiers with letters/underscore followed by letters/digits/underscore/hyphen;
 module names use such segments separated by dots. Export names are nonempty
@@ -229,3 +231,34 @@ strict metadata, absent optional dependencies, literal and ordered roots, separa
 macro paths, cache/script precedence, persistent late imports, cwd/arguments,
 source and return identity/arity, no task effects in listing/help/check/compile,
 public-function help/source, and real Ctrl-C task interruption.
+
+## Executable Fennel projects
+
+The separate [example](../examples/project-fennel/fino.fnl) returns ordinary
+function descriptors and defers module/tool loading to task bodies:
+
+```sh
+./target/debug/fino --project examples/project-fennel --tasks
+./target/debug/fino --project examples/project-fennel --task-help check
+./target/debug/fino --no-init --no-history --project examples/project-fennel -i --task hello Ada
+./target/debug/fino --project examples/project-fennel --task check cargo /absolute/path/to/fino
+```
+
+The hello task returns a live workspace without automatic output. At its prompt,
+try `(workspace.greet)`, `(h workspace.hello)`, `(set workspace.name :Fino)` and
+`(workspace.greet)` again. The [greeter module](../examples/project-fennel/src/greeter.fnl)
+also exports its function for direct calls. The check task lazily reuses existing
+`dev/fino_dev.fnl` and its explicit CARGO/ROOT/status contract. Queries still work
+without that module/tool; importing it at config top level would change that.
+
+Config code/macros execute once per command, before metadata/task dispatch. Setup
+may print or fail; it is not sandboxed. The loader drains its Output connection
+before query/task/REPL output, including failure; native Lua io keeps its normal
+buffering/error contract, so explicitly check write/flush for ordered native I/O.
+`--no-init` skips interactive startup, not selected config. Config errors and
+interruption retain prior effects and prevent a successful `-i` handoff.
+
+`tests/fennel_project_pty.py` exercises actual config/task calls, CLI/help boundaries,
+other-cwd literal arguments, scripts/REPL, source check/compile exclusion, live
+closure/return identities through -i/public embedding, real output failures and
+Ctrl-C, and lazy dev tasks with recorded child argv/cwd/status and fail-fast cleanup.

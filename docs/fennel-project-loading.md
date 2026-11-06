@@ -1,10 +1,12 @@
 # Executable Fennel projects — FL1 contract
 
-Selected November 6, 2026. FL1-B now provides file selection and explicit runtime
-loading/invocation for embedding; CLI integration and FL1 acceptance remain
-pending. This slice passed the fresh full gate: 148 Rust tests, one rustdoc
-example, 30 PTY suites, two probes and strict Rust checks. The existing [TOML project API](projects.md) remains supported and data-only. The
-earlier [assessment](project-config.md) established ordinary closures/metadata
+Selected November 6, 2026. File selection, runtime loading, CLI queries/tasks,
+explicit project modes, examples and public embedding are complete and verified.
+FL1 is accepted after all 38 current gate commands: 148 Rust tests plus one
+rustdoc example, 31 PTY suites, two probes and strict Rust checks. See
+[progress](progress.md) for fresh results and limits.
+The existing [TOML project API](projects.md) remains supported and data-only.
+The earlier [assessment](project-config.md) established ordinary closures/metadata
 and the distinction between configuration effects and task calls.
 
 ## One executable project form
@@ -130,7 +132,9 @@ handle for config inspection; a new REPL-global project binding is outside this
 first slice. Config/load errors and cooperative interruption follow existing
 status 1/130 and typed-error rules, without success handoff or effect rollback.
 The CLI owns signal/output setup before evaluating config, including for queries;
-drain config output in order before metadata output and retain it on failure.
+drain its Output connection before metadata output and retain it on failure.
+Native Lua I/O keeps its existing buffering/error contract: config authors must
+check explicit write/flush calls when native output ordering/failures matter.
 
 ## Check and compile
 
@@ -175,7 +179,8 @@ At acceptance, stop for the next scope decision and retain schedule settings.
 `ProjectFile::select(path)` or `discover(directory)` performs filesystem selection
 only. `format()` distinguishes Fennel/TOML; `manifest()` is the resolved file.
 The existing `Project::load/discover` APIs continue to parse/discover TOML only.
-The command-line frontend still uses those old APIs until FL1-C lands.
+The CLI uses ProjectFile selection, preserves static TOML queries, and loads
+Fennel only in its explicit Runtime/output/signal stage.
 
 `file.load_fennel(&runtime)` evaluates/validates Fennel, returns a
 `FennelProject` borrowing that Runtime, and restores prior global arg even on
@@ -197,6 +202,14 @@ let results = project.invoke("hello", &["Ada".into()])?;
 ```
 
 This Rust fragment is illustrative inside a fallible host function. The API's
-rustdoc contains a complete compile-checked example. No new executable project
-format is yet exposed through CLI flags by this partial implementation. See
-[progress](progress.md) for actual fresh verification and remaining work.
+rustdoc contains a complete compile-checked example. The separate public host
+example admits the actual task returns into the REPL:
+
+```sh
+cargo run --offline --locked --example embed_project -- examples/project-fennel hello Ada
+```
+
+The host accepts PROJECT TASK [ARGS...] and deliberately installs no signal
+handlers, like embed.rs. Hosts own that policy; the CLI owns its SIGINT handler.
+CLI examples and effect distinctions are in [projects](projects.md); actual fresh
+verification and acceptance status are in [progress](progress.md).

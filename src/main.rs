@@ -2,7 +2,9 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
 use fino::terminal::{self, Color, Options};
-use fino::{DiagnosticError, Interrupted, Project, Runtime, ScriptLanguage};
+use fino::{
+    DiagnosticError, Interrupted, Project, ProjectFile, ProjectFormat, Runtime, ScriptLanguage,
+};
 
 const HELP: &str = "\
 Fino
@@ -29,11 +31,12 @@ Other suffixes require --language. Stdin and inline code default to Fennel.
                     Requires a source; no -i, --check, or --language lua
   -o, --output FILE  Write --compile output to FILE after success; - means stdout
   --language LANG   fennel or lua; overrides file suffixes too
-  --project PATH    Select a data-only fino.toml (or its directory); paths are
+  --project PATH    Select fino.fnl/fino.toml (or its directory); paths are
                     manifest-relative. Ordinary scripts/REPL opt in explicitly
-  --tasks           List static tasks from the nearest fino.toml; no module loads
-  --task-help NAME  Show static help without running initializers or task bodies
-  --task NAME       Call its module function with remaining positional strings;
+                    Fennel setup runs for queries; no --check/--compile with it
+  --tasks           List nearest project tasks without dispatching task bodies
+  --task-help NAME  Show metadata; Fennel config setup runs, TOML stays static
+  --task NAME       Call its ordinary function with remaining positional strings;
                     discovers nearest project unless --project was supplied
   --no-init          Skip user/project REPL startup files
   --init FILE        Load an extra Fennel REPL startup file (repeatable)
@@ -204,45 +207,43 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if output.is_some() && !compile {
         return Err("-o/--output requires --compile".into());
     }
-    let project = if let Some(path) = project_path {
-        Some(Project::load(&path)?)
+    let project_file = if let Some(path) = project_path {
+        Some(ProjectFile::select(&path)?)
     } else if task.is_some() || query.is_some() {
-        Some(Project::discover(&std::env::current_dir()?)?)
+        Some(ProjectFile::discover(&std::env::current_dir()?)?)
     } else {
         None
     };
-    // Static discovery returns before constructing a VM or loading any code.
-    if let Some(query) = query {
-        let project = project.as_ref().expect("project query loads a manifest");
-        match query {
-            ProjectQuery::List => {
-                write_cli_output(|output| {
-                    writeln!(output, "Project: {}", project.manifest().display())?;
-                    for (name, task) in project.tasks() {
-                        writeln!(output, "{name}{}  {}", task_args(task), task.description)?;
-                    }
-                    Ok(())
-                })?;
-            }
-            ProjectQuery::Help(name) => {
-                let task = project.task(&name)?;
-                write_cli_output(|output| {
-                    writeln!(
-                        output,
-                        "{name}{}\n{}\nFunction: {}.{}\nProject: {}",
-                        task_args(task),
-                        task.description,
-                        task.module,
-                        task.function,
-                        project.manifest().display()
-                    )
-                })?;
-            }
-        }
-        return Ok(());
+    if (check || compile)
+        && project_file
+            .as_ref()
+            .is_some_and(|file| file.format() == ProjectFormat::Fennel)
+    {
+        return Err("--project selecting Fennel cannot be combined with --check/--compile; check/compile fino.fnl as a source or select a TOML project".into());
     }
-    if let Some(name) = &task {
-        project.as_ref().expect("task loads a project").task(name)?;
+    let project = project_file
+        .as_ref()
+        .filter(|file| file.format() == ProjectFormat::Toml)
+        .map(|file| Project::load(file.manifest()))
+        .transpose()?;
+    // TOML queries retain the no-VM/no-initializer guarantee.
+    if let Some(project) = &project {
+        if let Some(query) = &query {
+            show_project_query(
+                project.manifest(),
+                project.tasks().iter().map(|(name, task)| QueryTask {
+                    name,
+                    args: &task.args,
+                    description: &task.description,
+                    function: format!("{}.{}", task.module, task.function),
+                }),
+                query,
+            )?;
+            return Ok(());
+        }
+        if let Some(name) = &task {
+            project.task(name)?;
+        }
     }
     let input_file = match &script {
         Some(Script::File(path)) => Some(path.clone()),
@@ -273,14 +274,50 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(unix)]
     let _signals = install_interrupts(runtime.interrupt_handle())?;
+    // Executable config has the same output/cancellation owner as scripts.
+    // Detach/drain its stage before query output, task output or REPL admission.
+    let fennel_project = if let Some(file) = project_file
+        .as_ref()
+        .filter(|file| file.format() == ProjectFormat::Fennel)
+    {
+        let connection = runtime.output().attach_stdout()?;
+        let result = file.load_fennel(&runtime);
+        let drained = connection.close();
+        let project = evaluated(result, &options)?;
+        drained?;
+        project.configure()?;
+        Some(project)
+    } else {
+        None
+    };
+    if let Some(query) = &query {
+        let project = fennel_project
+            .as_ref()
+            .expect("TOML queries returned before VM construction");
+        show_project_query(
+            project.manifest(),
+            project.tasks().iter().map(|(name, task)| QueryTask {
+                name,
+                args: &task.args,
+                description: &task.description,
+                function: format!("tasks.{name}.run"),
+            }),
+            query,
+        )?;
+        return Ok(());
+    }
     if script.is_some() || task.is_some() {
         let connection = runtime.output().attach_stdout()?;
         let mut generated = None;
         let result = if let Some(name) = &task {
-            project
-                .as_ref()
-                .expect("task loads a project")
-                .invoke(&runtime, name, &script_args)
+            if let Some(project) = &fennel_project {
+                project.invoke(name, &script_args)
+            } else {
+                project
+                    .as_ref()
+                    .expect("task loads a project")
+                    .invoke(&runtime, name, &script_args)
+            }
         } else if compile {
             let result = match script.as_ref().expect("compile source checked") {
                 Script::File(path) => runtime.compile_file(path),
@@ -330,22 +367,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         };
         let drained = connection.close();
-        let values = match result {
-            Ok(values) => values,
-            Err(error) => {
-                if let Some(report) = error.downcast_ref::<DiagnosticError>() {
-                    return Err(report
-                        .diagnostic
-                        .render(
-                            &report.kind,
-                            &report.message,
-                            options.color.enabled(std::io::stderr().is_terminal()),
-                        )
-                        .into());
-                }
-                return Err(error.into());
-            }
-        };
+        let values = evaluated(result, &options)?;
         drained?;
         if let Some(code) = generated {
             if let Some(path) = output_file {
@@ -377,11 +399,78 @@ fn write_cli_output(
     }
 }
 
-fn task_args(task: &fino::Task) -> String {
-    if task.args.is_empty() {
+fn evaluated<T>(
+    result: mlua::Result<T>,
+    options: &Options,
+) -> Result<T, Box<dyn std::error::Error>> {
+    result.map_err(|error| {
+        if let Some(report) = error.downcast_ref::<DiagnosticError>() {
+            report
+                .diagnostic
+                .render(
+                    &report.kind,
+                    &report.message,
+                    options.color.enabled(std::io::stderr().is_terminal()),
+                )
+                .into()
+        } else {
+            error.into()
+        }
+    })
+}
+
+struct QueryTask<'a> {
+    name: &'a str,
+    args: &'a [String],
+    description: &'a str,
+    function: String,
+}
+
+fn show_project_query<'a>(
+    manifest: &Path,
+    mut tasks: impl Iterator<Item = QueryTask<'a>>,
+    query: &ProjectQuery,
+) -> std::io::Result<()> {
+    match query {
+        ProjectQuery::List => write_cli_output(|output| {
+            writeln!(output, "Project: {}", manifest.display())?;
+            for task in tasks {
+                writeln!(
+                    output,
+                    "{}{}  {}",
+                    task.name,
+                    task_args(task.args),
+                    task.description
+                )?;
+            }
+            Ok(())
+        }),
+        ProjectQuery::Help(name) => {
+            let task = tasks.find(|task| task.name == name).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("unknown task: {name}"),
+                )
+            })?;
+            write_cli_output(|output| {
+                writeln!(
+                    output,
+                    "{name}{}\n{}\nFunction: {}\nProject: {}",
+                    task_args(task.args),
+                    task.description,
+                    task.function,
+                    manifest.display()
+                )
+            })
+        }
+    }
+}
+
+fn task_args(args: &[String]) -> String {
+    if args.is_empty() {
         String::new()
     } else {
-        format!(" {}", task.args.join(" "))
+        format!(" {}", args.join(" "))
     }
 }
 

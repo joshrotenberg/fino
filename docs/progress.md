@@ -3172,3 +3172,105 @@ let project = fino::ProjectFile::select(std::path::Path::new("fino.fnl"))?
 project.configure()?;
 let results = project.invoke("hello", &["Ada".into()])?;
 ```
+
+## 2026-11-06 07:35 PST — FL1-C/D complete: Fennel projects in the CLI and public host
+
+State: FL1 accepted after its fresh complete gate. The selected fino.fnl loading
+queue is complete; stop implementation for a new human scope selection. Do not
+start a TOML data library, new task engine or deferred track. Completion handling
+for the saved cadence is reported in this turn's chat/app state.
+
+CLI selection now uses ProjectFile for nearest/explicit Fennel/TOML discovery.
+Same-directory coexistence errors before evaluating either; exact files resolve
+ambiguity. Invalid/nonregular nearest candidates do not fall back. Existing TOML
+queries parse/display metadata before Runtime construction, with identical task
+formatting. Fennel queries evaluate setup once in a Runtime with signal/output
+ownership, then show snapshotted descriptors without dispatching task bodies or
+initializing their deferred dependencies/tools. Help identifies tasks.NAME.run.
+
+Fennel task calls use retained original functions and protected invocation.
+Literal positional argv, caller cwd, module roots/caches, source metadata,
+actual workspace/closure identity and nil/false/multiple-return arity survive
+-i and embedding. Config output connections drain/detach before metadata/task/
+REPL stages, including retained effects on failure; errors/interruption do not
+open successful -i. Metadata-only closed pipes remain quiet success, while
+config Output/native checked-I/O errors stay failures. Native Lua io keeps its
+existing buffering/error contract: callers explicitly check write/flush when
+ordering/detection matters. No hidden native-I/O checking/replay was added.
+
+Explicit Fennel projects work for file/inline/REPL runtime modes; unrelated scripts/
+REPL do not discover projects. Selecting Fennel with --check/--compile rejects
+before config effects/output destinations. Checking/compiling fino.fnl as an
+ordinary source remains available, with existing compile-time macro semantics.
+TOML project macro checking/compilation remains unchanged.
+
+Added a separate examples/project-fennel config and reusable greeter module.
+Its hello task returns editable data without output. check lazily delegates to
+existing dev/fino_dev.run with exact CARGO/ROOT/status/failure semantics. Existing
+dev/example manifests and root discovery are unchanged. Added embed_project,
+a public PROJECT TASK [ARGS...] host that drains effects and admits actual task
+returns, without altering the existing embed example. It deliberately installs
+no signal handlers, matching embed.rs; CLI signal ownership is tested separately.
+
+Changed: src/main.rs; examples/project-fennel/{fino.fnl,src/greeter.fnl},
+examples/embed_project.rs; new tests/fennel_project_pty.py; README.md, ROADMAP.md,
+docs/{fennel-project-loading,projects,project-config,embedding,progress}.md.
+No runtime/library/vendor dependencies changed in this CLI slice.
+
+New verification:
+
+- Fresh real-process/PTY suite passed other-cwd and nearest/explicit selection,
+  ambiguity/nonregular/malformed-nearest rejection; setup once and no task
+  dispatch for list/help (including absent optional tools); lexical metadata;
+  literal argv and cwd/data effects; live CLI/public-host workspace identity,
+  exact arity, closure state, completion/help/source/inspection and late imports;
+  explicit file/inline/bare-REPL projects and unrelated-source isolation;
+  source check/compile and early selected-project rejection, preserving an old
+  compiler destination; metadata EPIPE/non-pipe failures, config routed/native
+  checked-I/O failures and retained output on config/host error; global --help
+  without config evaluation; real Ctrl-C config/query/task status 130/no handoff.
+- The isolated included hello example works without dev tools. Actual dev
+  functions ran against a real fixture executable with recorded exact argv,
+  canonical cwd and EOF stdin. Success runs both steps; exit 7 in fmt/clippy
+  stops subsequent work and retains prior file/output effects. Ctrl-C reaps the
+  foreground child and never starts the next step. No real Cargo gate is invoked
+  recursively by this task fixture, and no provider calls occur.
+- Full fresh gate passed all 38 commands: 148 Rust tests plus one compiled rustdoc
+  example; offline/locked strict all-target Clippy, formatting/all-target build,
+  warnings-denied rustdoc; 31 PTY suites and both probes. New public host builds
+  under all-targets. Existing onboarding rebuilt/copied release and all old
+  runner/module/compiler/TOML/output/embedding fixtures passed. No full-gate command
+  failed. Source hashes stayed unchanged during the gate; only acceptance/progress
+  docs changed afterward. Changed source links/fences and diff checks passed.
+- Initial new-fixture failures were test assumptions: first Lua 5.4 require returns
+  both value and loader path. Corrected scalar callers with explicit bindings,
+  keeping native arity unchanged; a second bare-REPL occurrence was corrected too.
+  The child cwd assertion then needed caller.resolve() for macOS /var ->
+  /private/var naming. No production correction was needed for these observations.
+
+Ignored local evidence: target/fino-fennel-project-cli-checks-20261106T073218/
+{results,source-before-gate,onboarding-observation,engine-observations}.json,
+01–38.log; target/fino-fnl-cli-initial-failure.txt. Qualification is this macOS
+host, embedded Lua 5.4 and existing ordinary Lua 5.5 checks, not a new cross-platform
+claim. Executable Fennel config is trusted code; compile emits Lua but does not
+bundle config dependencies or add a Lua project-selector format.
+
+Git: fetched from clean main/origin/main 431d6ae; created feat/fennel-project-cli
+before edits. Reviewed explicit-file commit, fast-forward integration and normal
+private-origin push follow verification; final results are in chat/refs. No
+unrelated edits, delegation, global installs, force push or history rewrite.
+
+Decisions: accept FL1 after the full gate; keep executable setup distinct from
+query task dispatch and static TOML. Preserve ordinary function composition and
+existing native I/O/host ownership. Blockers: none. Next bounded action: stop at
+this accepted queue for the next human scope decision; do not invent capability.
+
+Snippet (actual included CLI command; return stays available via workspace):
+
+```sh
+./target/debug/fino --no-init --no-history --project examples/project-fennel -i --task hello Ada
+```
+
+```fennel
+(workspace.greet) ; "Hello, Ada!"
+```

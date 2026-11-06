@@ -142,8 +142,8 @@ can stay deferred. No loader/discovery/default-format change was made.
 On November 6 the user selected actual fino.fnl project loading and resumed the
 30-minute cadence. The [FL1 contract](docs/fennel-project-loading.md) now defines
 precedence, paths, evaluation/effect timing, optional imports, lifetime and
-embedding boundaries. Its embedding loader is implemented; CLI integration and
-full milestone acceptance remain pending. Preserve the static TOML API and ordinary tasks.
+embedding boundaries. Its embedding loader and CLI integration are implemented;
+FL1 is accepted after the fresh full gate below. Preserve the static TOML API and ordinary tasks.
 
 The user also reaffirmed general JSON and TOML support. Data-format libraries
 remain reusable task/script/REPL capabilities regardless of the project-file
@@ -248,16 +248,16 @@ product priorities, not permission to implement every phase automatically.
 ### Current execution queue — November 6, 2026
 
 The user selected **FL1 — fino.fnl project loading** next and requested that the
-scheduled work follow it. Keep the existing 30-minute cadence active for this
-bounded milestone. The [contract](docs/fennel-project-loading.md) is the durable
+scheduled work follow it. FL1 is accepted November 6 after its fresh full gate;
+stop this completed selected queue and wait for a new human scope decision. The [contract](docs/fennel-project-loading.md) is the durable
 implementation target; do not repeat the completed November 5 assessment/probe.
 
 | Chunk | Selected work | Checkpoint / next action |
 | --- | --- | --- |
 | FL1-A | Settle project schema, effect timing, discovery, paths and runtime ownership | Contract/source review complete November 6; documentation-only, no loader behavior claimed. |
 | FL1-B | File selection and explicit runtime-owned Fennel loading/direct-function invocation | Implemented November 6; explicit ProjectFile/FennelProject embedding APIs and focused validation/closure/argv/root/typed-cancellation fixtures. Fresh full gate: 148 Rust tests plus one rustdoc example, 30 PTY suites, two probes and strict Rust checks; CLI unchanged. |
-| FL1-C | CLI queries/tasks/explicit project modes, separate Fennel example and executable docs | Next. Reuse existing dev ordinary functions lazily; verify real other-cwd, -i, public embedding, failure/output and Ctrl-C boundaries. |
-| FL1-D | Complete acceptance | Fresh full current gate plus applicable new suites, then accept FL1 and stop for the next scope decision. |
+| FL1-C | CLI queries/tasks/explicit project modes, separate Fennel example and executable docs | Implemented November 6. Fennel queries execute setup once without task dispatch; TOML queries stay static; protected dispatch/live -i, separate lazy dev example/public host, real output/status/Ctrl-C fixtures. Fresh full gate passed: 148 Rust tests plus one rustdoc example, 31 PTY suites, two probes and strict Rust checks. |
+| FL1-D | Complete acceptance | Complete November 6: all 38 current gate commands passed, including the new Fennel project CLI/public-host/process suite. FL1 accepted; stop for a new scope selection. |
 
 FL1 acceptance requires:
 
@@ -1028,7 +1028,8 @@ paused the cadence. On November 5 the user resumed it and selected task-runner-
 first direction: T1, then the retained C2/C3 support work, is the current queue at
 the same 30-minute cadence. T1/C2/C3 completed November 5 with fresh gates.
 The cadence paused with settings retained, then the user resumed it and selected
-FL1 on November 6. Keep it active for that milestone, one bounded chunk per run.
+FL1 on November 6. That milestone completed with its fresh full gate; stop
+implementation here pending a new scope selection.
 Broader planned phases and deferred tracks do not trigger new implementation
 automatically.
 
@@ -1083,6 +1084,7 @@ automatically.
    python3 tests/json_design_probe.py
    python3 tests/json_pty.py
    python3 tests/report_json_pty.py
+   python3 tests/fennel_project_pty.py
    ```
 
    Include new relevant suites as they are added. Separate newly executed checks

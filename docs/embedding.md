@@ -29,8 +29,16 @@ borrows its owning Runtime. Call `project.configure()` then
 `project.invoke(name, args)` to dispatch its original function values; inspect
 `config()`/`tasks()` without invoking them. Hosts retain signal/output ownership.
 See the [Fennel loading contract](fennel-project-loading.md) and rustdoc example.
-This embedding slice is implemented; command-line Fennel project integration
-remains the next FL1 chunk.
+The CLI also supports Fennel projects. A separate host example leaves the
+existing script-oriented embed example unchanged:
+
+```sh
+cargo run --offline --locked --example embed_project -- examples/project-fennel hello Ada
+```
+
+It accepts PROJECT TASK [ARGS...], drains config/task output on success or
+failure, then admits the actual task returns to the REPL. Like embed.rs it
+deliberately installs no signal handlers; the host owns that policy.
 
 ## Start with the runnable host
 

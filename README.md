@@ -55,8 +55,8 @@ The [JSON example](examples/json/fino.toml) returns a live workspace:
 At the prompt, `(h workspace.encode)`, `(i workspace.value)` and
 `(workspace.encode)` explore the current value. JSON limits, number/UTF-8 policy
 and explicit ordinary-Lua delivery are documented in the module walkthrough.
-The separate [fino.fnl assessment](docs/project-config.md) explores project
-configuration; general JSON/TOML data libraries remain useful independently.
+The [fino.fnl project format](docs/fennel-project-loading.md) supplies executable
+configuration with ordinary task functions; general JSON/TOML data libraries remain useful independently.
 
 ```sh
 # Interactive shell, with an example startup toolkit
@@ -98,10 +98,17 @@ qualifies a pinned portable schema/contract library in scripts, the REPL and
 emitted Lua, with explicit error capture and presentation. It is not bundled into
 Fino's runtime or loaded automatically.
 
-[Project/task discovery](docs/projects.md) uses a data-only `fino.toml`, explicit
-module paths and ordinary function exports. `--tasks` and `--task-help NAME` read
-static metadata without loading modules or running task bodies; `--task NAME`
-invokes one function, with optional `-i` live-result inspection.
+[Project/task discovery](docs/projects.md) supports data-only `fino.toml` and
+executable `fino.fnl`, with explicit module paths and ordinary functions.
+`--tasks`/`--task-help NAME` never dispatch task bodies. TOML queries read static
+metadata; Fennel queries evaluate config setup. `--task NAME` invokes one function
+with optional `-i` live-result inspection. If both project files exist in one
+directory, select a file explicitly. Try:
+
+```sh
+./target/debug/fino --project examples/project-fennel --tasks
+./target/debug/fino --no-init --no-history --project examples/project-fennel -i --task hello Ada
+```
 The included comparison task composes reporting functions serially, passing live
 values and preserving prior output on failure; no dependency-graph DSL is required.
 The project-owned [development task](docs/development-tasks.md) runs formatting

@@ -8,7 +8,9 @@ On November 6 the user selected actual fino.fnl project loading next. The
 [FL1 loading contract](fennel-project-loading.md) supersedes the open choices
 below: executable setup may run for queries, task bodies remain deferred, and
 existing TOML APIs retain their data-only behavior. The explicit embedding loader
-is implemented in FL1-B; CLI integration and full milestone acceptance are pending.
+landed in FL1-B; FL1-C adds CLI loading/query/dispatch and separate examples.
+Acceptance evidence is in [progress](progress.md). The remaining assessment
+records the earlier choices, superseded by that loading contract.
 
 [Babashka's project/task documentation](https://book.babashka.org/#project-setup)
 shows why a project entry point matters: paths, dependency declarations, named
