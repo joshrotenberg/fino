@@ -24,7 +24,7 @@ local tinytoml = {}
 assert(math.type and math.maxinteger == 0x7fffffffffffffff
    and math.mininteger == -math.maxinteger - 1,
    "Tinytoml compatibility requires native signed 64-bit Lua integers")
-tinytoml._FINO_COMPAT = "keys-limits-3"
+tinytoml._FINO_COMPAT = "adapter-errors-4"
 -- Plain mutable values; weak metadata preserves kind without public length keys
 -- or user-visible metatables. Unmarked empty tables default to objects.
 local value_kinds = setmetatable({}, { __mode = "k" })
@@ -35,27 +35,35 @@ end
 function tinytoml.kind(value)
    return value_kinds[value]
 end
-local function container_shape(value, force)
-   assert(type(value) == "table" and getmetatable(value) == nil,
-      "TOML containers must be plain tables")
+-- Internal adapter failure channel; raw-engine calls retain their string errors.
+local function expect(condition, message, failure)
+   if not condition then
+      if failure then failure(message) end
+      error(message, 2)
+   end
+end
+local function container_shape(value, force, failure)
+   expect(type(value) == "table" and getmetatable(value) == nil,
+      "TOML containers must be plain tables", failure)
    local count, maximum, strings = 0, 0, 0
    for key in next, value do
       if type(key) == "string" then strings = strings + 1
       else
-         assert(type(key) == "number" and key >= 1 and key % 1 == 0,
-            "TOML array keys must be positive integers")
+         expect(type(key) == "number" and key >= 1 and key % 1 == 0,
+            "TOML array keys must be positive integers", failure)
          count = count + 1
          maximum = math.max(maximum, key)
       end
    end
    local kind = force or value_kinds[value] or (count > 0 and "array" or "object")
    if kind == "array" then
-      assert(strings == 0 and count == maximum, "TOML arrays must be dense with no object keys")
+      expect(strings == 0 and count == maximum, "TOML arrays must be dense with no object keys", failure)
    else
-      assert(kind == "object" and count == 0, "TOML object keys must be strings")
+      expect(kind == "object" and count == 0, "TOML object keys must be strings", failure)
    end
    return kind
 end
+tinytoml.shape = container_shape
 local function container_copy(value, kind)
    if value == nil then value = {} end
    container_shape(value, kind)
@@ -252,7 +260,11 @@ local function _error(sm, message, anchor)
       error_message[#error_message + 1] = " for more details"
    end
 
-   error(table.concat(error_message))
+   local message_text = table.concat(error_message)
+   if sm.options and sm.options.failure then
+      sm.options.failure(message_text, sm.filename and sm.line_number or nil)
+   end
+   error(message_text)
 end
 
 
@@ -1242,29 +1254,33 @@ for _, kind in ipairs({ "datetime", "datetime-local", "date-local", "time-local"
       return mark({ kind = kind, text = text }, "temporal")
    end
 end
-local function temporal_text(value)
-   assert(getmetatable(value) == nil, "TOML temporal values must be plain tables")
+local function temporal_text(value, failure)
+   expect(getmetatable(value) == nil, "TOML temporal values must be plain tables", failure)
    for key in next, value do
-      assert(key == "kind" or key == "text", "TOML temporal values contain only kind and text")
+      expect(key == "kind" or key == "text", "TOML temporal values contain only kind and text", failure)
    end
    local kind, text = rawget(value, "kind"), rawget(value, "text")
-   assert(type(kind) == "string" and temporal_conversions[kind], "Unknown TOML temporal kind")
-   assert(type(text) == "string", "TOML temporal text must be a string")
+   expect(type(kind) == "string" and temporal_conversions[kind], "Unknown TOML temporal kind", failure)
+   expect(type(text) == "string", "TOML temporal text must be a string", failure)
    -- Reuse the upstream date validator, keeping fractions/offsets as text and
    -- requiring the complete token to match the explicitly requested kind.
    local sm = { input = text, i = #text + 1, line_number = 1, line_number_char_index = 1,
-      options = { parse_datetime_as = "string", type_conversion = {
+      options = { failure = failure, parse_datetime_as = "string", type_conversion = {
          ["datetime"] = generic_type_conversion, ["datetime-local"] = generic_type_conversion,
          ["date-local"] = generic_type_conversion, ["time-local"] = generic_type_conversion,
       } } }
-   assert(validate_datetime(sm, text) and sm.value_type == kind,
-      "TOML temporal text must match its kind and contain one complete temporal token")
+   expect(validate_datetime(sm, text) and sm.value_type == kind,
+      "TOML temporal text must match its kind and contain one complete temporal token", failure)
    return sm.value
 end
-function tinytoml.temporal(kind, text)
+function tinytoml.temporal(kind, text, failure)
    local value = mark({ kind = kind, text = text }, "temporal")
-   value.text = temporal_text(value)
+   value.text = temporal_text(value, failure)
    return value
+end
+
+function tinytoml.temporal_copy(value, failure)
+   return mark({ kind = rawget(value, "kind"), text = temporal_text(value, failure) }, "temporal")
 end
 
 function tinytoml.parse(filename, options)
@@ -1587,7 +1603,7 @@ local function encoder(input_table, encoded_string, depth, options)
          local status, error_or_encoded_element = pcall(encode_element, v, options.allow_multiline_strings)
          if not status then
             -- Keep native interruption and unexpected error values intact.
-            if type(error_or_encoded_element) ~= "string" then
+            if options.preserve_errors or type(error_or_encoded_element) ~= "string" then
                error(error_or_encoded_element, 0)
             end
             local error_message = { "\n\nWhile encoding '" }

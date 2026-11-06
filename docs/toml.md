@@ -4,13 +4,12 @@ Selected November 6, 2026: reusable TOML support from scripts, ordinary-function
 tasks, REPL and embedding. This is independent of static fino.toml project parsing
 and executable fino.fnl loading; neither project contract changes here.
 
-Status: **private compatibility proof complete, not a public codec**. No fino.toml runtime
-module, loader or example consumer is implemented yet. The unchanged preferred
-upstream baseline reproduces nine hazards. A separate derived snapshot addresses
-all nine through the bounded numeric/kind/key/size patches below. The public
-adapter, resource/raw-type contracts and delivery remain unimplemented. No full
-TOML acceptance is claimed.
-The saved 30-minute schedule follows the bounded TL1 queue below.
+Status: **public codec boundary implemented; TL1 remains partial**. Ordinary
+`require("fino.toml")` is available with lazy Runtime loading and actual-function
+help metadata. The original six upstream files are unchanged, with a reproducible
+derived parser/encoder and focused cross-host evidence. The real script/task
+consumer and full interactive/copied/compiled delivery acceptance are next.
+The saved 30-minute schedule remains active for this selected queue.
 
 ## Upstream evidence and pin
 
@@ -60,7 +59,7 @@ qualification corpus, not the entire upstream toml-test suite. Both successful
 and failed candidate observations must remain visible. The immutable baseline is
 not registered with Runtime and its defaults are not accepted for application use.
 
-## Public boundary to implement after compatibility qualification
+## Public boundary — implemented slice, TL1-C1
 
 Use ordinary `require("fino.toml")`, with lazy Runtime loading and a portable
 pure-Lua adapter. Reuse a qualified upstream parser/encoder; do not write another
@@ -70,9 +69,8 @@ preserve the original pin/notices, keep a separate reproducible patch/derived
 engine and verify its relationship to upstream. If fixing it requires replacing
 the parser/encoder wholesale, stop that approach and reselect before integration.
 
-Planned public functions are decode(text), encode(value), array(values?),
-object(values?) and temporal(kind,text). Names may receive a bounded API review
-before implementation, but the following policies are required:
+Public functions are decode(text), encode(value), array(values?), object(values?)
+and temporal(kind,text), with these contracts:
 
 - decode/encode return exactly value,nil or nil,failure, with a plain kind/message
   failure and real upstream location information only when available. Bad API
@@ -115,9 +113,9 @@ before implementation, but the following policies are required:
    temporal and inline-key/string-size patches proven below. The immutable source
    and cumulative exact patch retain positive/negative cross-host evidence. This
    is bounded qualification, not full upstream conformance or public API acceptance.
-3. **TL1-C:** implement the thin ordinary module/lazy Runtime adapter and actual
-   function help metadata. Add a real file-inspection task/script returning an
-   editable workspace; help/listing do not run its body or initialize TOML.
+3. **TL1-C — partial:** public pure-Lua module/lazy loaders and actual function
+   metadata implemented. Next add a real file-inspection task/script returning an
+   editable workspace; help/listing must not run its body or initialize TOML.
 4. **TL1-D:** verify scripts, static/executable project tasks, REPL completion/
    help/source/inspection, live -i/public embedding values, malformed errors and
    actual cancellation/recovery; copied binary and complete source-free ordinary-
@@ -230,3 +228,62 @@ continues to reproduce its original hazards.
 Next: TL1-C's portable public adapter with strict arity and ordinary returned
 errors, raw validation/resources, lazy Runtime loaders/help and a real consumer,
 then the interactive/delivery/full-gate acceptance. No public module exists yet.
+
+
+## Public module contracts — TL1-C1
+
+```lua
+local toml = require("fino.toml")
+local value, failure = toml.decode('items=[]\nwhen=2024-02-29\ntext="2024-02-29"')
+assert(not failure)
+value.when.text = "2020-02-29"
+local text, encode_failure = toml.encode(value)
+```
+
+- `decode(text)` and `encode(value)` require exactly one argument. Decode requires
+  a string; bad arity/types raise a usage error. An unsupported encode value,
+  including explicit nil or a non-object root, is an ordinary encode failure.
+  Success/failure always returns exactly two values: `value,nil` or `nil,failure`.
+  Failures are plain `{kind="decode"|"encode", message=...}` with optional `line`
+  only when the upstream parser provides it; no invented source spans/columns.
+- `array(values?)` and `object(values?)` return one shallow copied tagged table.
+  No argument or explicit nil creates an empty container. Bad arity, keys, UTF-8
+  or metatables raise usage errors. Nested values are validated by encode, so
+  shallow helpers preserve original child identities. `temporal(kind,text)`
+  requires exactly two strings and returns one tagged plain kind/text value;
+  invalid text/kind raises a usage error. There is no TOML null or public engine
+  options/callbacks. The five functions are ordinary reusable Lua functions.
+- Raw snapshots reject metatables, cycles, unsupported types, invalid UTF-8 and
+  sparse/mixed arrays before encoding, without getters/iteration/length hooks.
+  Original caller tables and child identities are untouched. Decoded values are
+  mutable; future operations validate edits. Temporal field-name lookalikes remain
+  objects. The existing engine owns the one weak kind registry and date parsing.
+- Depth 128 counts the document root as the first container; temporal scalars do
+  not add a container. Encoding validates the entire graph before the serializer.
+  Decoding bounds the parser's separate array/inline stacks and validates combined
+  object/array depth afterward, including implicit dotted/header tables. This
+  post-decode check and post-allocation 16 MiB output bound are not memory limits.
+  Input is bounded at 16 MiB before UTF-8/parser work; locale is checked without
+  mutation. Existing native int64/float/special-float/underflow/negative-zero and
+  temporal fraction policies above remain unchanged.
+- Expected parser/shape/date failures use a private per-operation callback and
+  identity marker, with no string-message heuristics or global error-mode state.
+  Arbitrary unexpected errors, including strings resembling TOML failures,
+  propagate unchanged. Public encoding opts into preserving unexpected strings
+  through the engine's inner protected call. Raw private calls retain their older
+  diagnostic behavior. The exact upstream-derived patch documents these internal
+  hooks; they are not public options. Actual native interruption stays typed,
+  retaining earlier effects and allowing recovery.
+- Runtime creation registers lazy loaders only. Check/compile of a require does
+  not evaluate either module. Require follows ordinary cache/preload precedence
+  and each VM owns its values/registry. Help metadata is attached to the actual
+  functions on require; no new global or project discovery is introduced.
+
+`tests/toml_api.rs` exercises API corpus, lazy/cache/VM/metadata behavior,
+unexpected errors (including strings), native parser/encoder cancellation and
+recovery. `tests/toml_api_probe.py` runs that corpus against copied ordinary Lua
+modules in both hosts with complete original vendor/notices/patch evidence,
+ambient/native paths excluded, plus external comma-locale rejection/recovery.
+This focused boundary proof is not the remaining task/REPL/compiled/copy-delivery
+acceptance. The earlier sections describe historical private checkpoints; their
+no-public-module statements apply to those checkpoints, not this current slice.

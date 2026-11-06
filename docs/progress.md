@@ -3629,3 +3629,105 @@ Snippet (actual newly executed result):
 ```text
 TOML private keys/limits passed in 2 hosts: 54 keys, independent tomllib decoding, exact/over byte limits and pre-scanner rejection; TL1 remains partial
 ```
+
+## 2026-11-06 10:58 PST — TL1-C1 verified: public portable TOML boundary and lazy help
+
+State: public codec boundary implemented/verified; TL1-C remains partial and TL1
+is not accepted until the real consumer and interactive/compiled/copied delivery
+criteria pass. require("fino.toml") now exposes ordinary decode, encode, array,
+object and temporal functions. Keep cadence active for one real script/task
+workspace next; do not replay qualification/API work or silently broaden scope.
+
+Contract settled in docs/toml.md: decode/encode require exactly one argument and
+return exactly value,nil or nil,failure for expected data failures. Decode expects
+a string; unsupported encode data (including explicit nil/non-object roots) is a
+returned failure. Bad arity/decode type raises a usage error. Plain failures have
+kind/message and optional real upstream line only. Shallow array/object helpers
+accept zero/one table (explicit nil means empty), preserve child identities and
+return one value or raise; temporal requires kind/text strings and likewise returns
+one editable typed value or raises. No public callback/options or TOML null.
+
+Portable lua/fino/toml.lua reuses the existing engine kind registry, shape checks,
+date validator and serializer. Raw snapshots reject unsupported values, metatables,
+cycles, sparse/mixed keys and invalid UTF-8 without user hooks or mutating inputs.
+Native signed int64/floats, inf/nan/negative zero and temporal versus string kinds
+remain distinct. 16 MiB input is checked before parser/UTF-8 work; 16 MiB output is
+checked after encoding/allocation. Depth 128 includes the document root, treating
+temporals as scalars. Decode bounds separate parser array/inline stacks and then
+validates combined depth, including dotted/header objects; it is not a memory
+sandbox. Locale checks never mutate the host. No file reads, printing or host exit.
+
+Expected parser/shape/date failures use a private per-operation callback/identity
+marker, not error-message pattern matching or mutable global error-mode state.
+The reproducible derived engine exports shape and temporal-copy helpers with that
+optional channel; raw private calls retain normal string diagnostics. Public encode
+opts into preserve_errors through the inner protected call, keeping unexpected
+string errors exactly intact as well as objects/native interruption. The original
+six vendor files/notices remain unchanged and all patch/derived hashes verify.
+Actual native decoder/encoder interruption retains typed Interrupted values,
+earlier effects/edits and successful next-operation recovery.
+
+Runtime registers lazy loaders only; require caches the public module and engine
+per VM. Check/compile of require executes neither module. Rust metadata attaches
+help to the actual five functions, preserving identities. No global/project format,
+JSON library, startup or unrelated script/module behavior changed. The Rust module
+is named toml_codec to remain distinct from the static project TOML dependency.
+
+Changed: lua/fino/toml.lua; src/{toml_codec.rs,lib.rs,runtime.rs};
+tests/{toml_api.rs,toml_api_probe.py,toml_compat.rs,fixtures/toml_api.lua};
+vendor/tinytoml/compat/{tinytoml.lua,numeric-errors.patch,manifest.json,README.md};
+ROADMAP.md, docs/toml.md and this log. No new package download/global install,
+parser/serializer replacement, providers or delegated work.
+
+New verification: full current ROADMAP gate (43 commands: five Rust checks,
+31 PTY suites, seven probes) plus exact patch reconstruction (44 commands).
+Rust tests passed 158 tests plus one rustdoc example, strict offline/locked Clippy,
+format/build and warnings-denied rustdoc. All existing process/project/JSON/REPL
+suites passed; this is fresh evidence for the new runtime loader. Public API corpus
+covers exact return arity, expected failures/real lines, usage errors, mutable
+kinds/edits, int64/special floats, no hooks/I/O, input/output/depth boundaries and
+shallow identities. Five new Rust tests verify corpus, cache/lazy/VM/help identity,
+unexpected strings/objects (including actual encoder formatter errors), typed native
+decoder/encoder cancellation and recovery. Copied ordinary Lua modules plus the
+complete vendor/notices/patch tree run the corpus in Lua 5.4 and Lua 5.5 with
+ambient/native paths excluded; both exercised actual comma-locale rejection and
+recovery in external processes. All private numeric/kind/key/raw probes passed.
+An actual Fennel -e invocation printed date-local and the ordinary date string.
+This does not claim full upstream conformance or the remaining consumer/PTY/
+compiled/copied-executable acceptance; no other-platform claim.
+
+Failures/recovery retained: the old private test's no-preload assertion failed
+after intentional loader installation; updated it to assert lazy registered
+loaders but no module evaluation from check/compile. A new Rust closure initially
+had an invalid typed pattern; fixed/formatted before the full gate. Review caught
+an overly broad development text replacement in the encoder error branch; repaired
+it before the full gate and added real formatter-string identity coverage. The
+initial full gate passed its first 43 commands, then the new API locale fixture
+failed because dot-decimal was a Lua pattern, not a literal search. Corrected only
+the fixture to find(...,1,true); focused rerun passed in both hosts. No production
+hash changed after the gate; no unaffected tests were redundantly rerun. Original
+failure logs/results remain; results-final.json records the corrected gate result.
+Owned whitespace checks pass excluding significant unified-diff context markers.
+
+Evidence: target/fino-toml-api-checks-20261106T105424/
+{results,results-final,source-before-checks,source-after-fixture-correction,
+api-observations,key-observations,kind-observations,numeric-observations,
+raw-baseline-observations,runner-sample}.json, 01–44.log, 44-retry.log and
+initial-observations.txt. Runtime/check/probe effects are local fixtures only.
+
+Git: fetched clean main/origin/main 4cc81ea; created feat/toml-public-boundary
+before edits. Explicit reviewed-file commit, fast-forward merge and normal push
+follow final review; outcomes appear in chat/refs. No unrelated edits/staging,
+force pushes/history rewriting or repository moves. Decisions: private typed
+failure channel, ordinary single-value constructors and fixed two-value codecs;
+reuse one registry/validator and keep lazy module delivery. Blockers: none needing
+user input. Next bounded action: TL1-C2 real TOML file-inspection consumer exposing
+editable workspace values and encode helpers as ordinary documented functions,
+with script/static and executable project callers and inert task queries; then
+complete -i/REPL/embedding/compiled/copied delivery and final TL1 acceptance.
+
+Snippet (actual newly executed Fennel runner output):
+
+```text
+date-local	2024-02-29
+```

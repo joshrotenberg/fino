@@ -105,6 +105,7 @@ impl Runtime {
         crate::fs::install(&lua, interrupt.clone())?;
         crate::cli::install(&lua)?;
         crate::json::install(&lua)?;
+        crate::toml_codec::install(&lua)?;
         Ok(Self {
             lua,
             repl,

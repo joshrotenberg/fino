@@ -4,7 +4,7 @@ use mlua::{Function, Table, Value};
 const SOURCE: &str = include_str!("../vendor/tinytoml/compat/tinytoml.lua");
 
 #[test]
-fn private_engine_does_not_install_a_public_module_or_touch_check_compile() {
+fn check_compile_does_not_evaluate_either_toml_module() {
     let runtime = Runtime::new().unwrap();
     runtime
         .check_source(
@@ -18,7 +18,7 @@ fn private_engine_does_not_install_a_public_module_or_touch_check_compile() {
         .unwrap();
     runtime
         .lua()
-        .load("assert(package.preload['fino.toml']==nil and package.loaded['fino.toml']==nil)")
+        .load("assert(type(package.preload['fino.toml'])=='function' and package.loaded['fino.toml']==nil and package.loaded['fino._tinytoml']==nil)")
         .exec()
         .unwrap();
     let engine: Table = runtime
@@ -32,7 +32,7 @@ fn private_engine_does_not_install_a_public_module_or_touch_check_compile() {
         .lua()
         .load(
             r#"
-        assert(engine._FINO_COMPAT=='keys-limits-3')
+        assert(engine._FINO_COMPAT=='adapter-errors-4')
         local marker=setmetatable({}, {__tostring=function() error('STRINGIFIED') end})
         local format=string.format
         string.format=function() error(marker,0) end

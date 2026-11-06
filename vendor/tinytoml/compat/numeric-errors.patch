@@ -1,6 +1,6 @@
 --- a/tinytoml.lua
 +++ b/tinytoml.lua
-@@ -18,7 +18,58 @@
+@@ -18,7 +18,66 @@
  
  
  
@@ -10,7 +10,7 @@
 +assert(math.type and math.maxinteger == 0x7fffffffffffffff
 +   and math.mininteger == -math.maxinteger - 1,
 +   "Tinytoml compatibility requires native signed 64-bit Lua integers")
-+tinytoml._FINO_COMPAT = "keys-limits-3"
++tinytoml._FINO_COMPAT = "adapter-errors-4"
 +-- Plain mutable values; weak metadata preserves kind without public length keys
 +-- or user-visible metatables. Unmarked empty tables default to objects.
 +local value_kinds = setmetatable({}, { __mode = "k" })
@@ -21,27 +21,35 @@
 +function tinytoml.kind(value)
 +   return value_kinds[value]
 +end
-+local function container_shape(value, force)
-+   assert(type(value) == "table" and getmetatable(value) == nil,
-+      "TOML containers must be plain tables")
++-- Internal adapter failure channel; raw-engine calls retain their string errors.
++local function expect(condition, message, failure)
++   if not condition then
++      if failure then failure(message) end
++      error(message, 2)
++   end
++end
++local function container_shape(value, force, failure)
++   expect(type(value) == "table" and getmetatable(value) == nil,
++      "TOML containers must be plain tables", failure)
 +   local count, maximum, strings = 0, 0, 0
 +   for key in next, value do
 +      if type(key) == "string" then strings = strings + 1
 +      else
-+         assert(type(key) == "number" and key >= 1 and key % 1 == 0,
-+            "TOML array keys must be positive integers")
++         expect(type(key) == "number" and key >= 1 and key % 1 == 0,
++            "TOML array keys must be positive integers", failure)
 +         count = count + 1
 +         maximum = math.max(maximum, key)
 +      end
 +   end
 +   local kind = force or value_kinds[value] or (count > 0 and "array" or "object")
 +   if kind == "array" then
-+      assert(strings == 0 and count == maximum, "TOML arrays must be dense with no object keys")
++      expect(strings == 0 and count == maximum, "TOML arrays must be dense with no object keys", failure)
 +   else
-+      assert(kind == "object" and count == 0, "TOML object keys must be strings")
++      expect(kind == "object" and count == 0, "TOML object keys must be strings", failure)
 +   end
 +   return kind
 +end
++tinytoml.shape = container_shape
 +local function container_copy(value, kind)
 +   if value == nil then value = {} end
 +   container_shape(value, kind)
@@ -59,7 +67,20 @@
  
  
  
-@@ -539,11 +590,11 @@
+@@ -201,7 +260,11 @@
+       error_message[#error_message + 1] = " for more details"
+    end
+ 
+-   error(table.concat(error_message))
++   local message_text = table.concat(error_message)
++   if sm.options and sm.options.failure then
++      sm.options.failure(message_text, sm.filename and sm.line_number or nil)
++   end
++   error(message_text)
+ end
+ 
+ 
+@@ -539,11 +602,11 @@
  end
  
  
@@ -73,7 +94,7 @@
        number = number:gsub("_", "")
     end
     return number
-@@ -555,11 +606,29 @@
+@@ -555,11 +618,29 @@
     ["x"] = { "^0x([0-9a-fA-F_]+)$", 16 },
  }
  
@@ -103,7 +124,7 @@
        sm.value = _tointeger(sm.match)
        sm.value_type = "integer"
        return true
-@@ -569,12 +638,21 @@
+@@ -569,12 +650,21 @@
        local pattern_bits = integer_match[value:sub(2, 2)]
        sm._, sm._, sm.match = value:find(pattern_bits[1])
        if sm.match then
@@ -126,7 +147,7 @@
  end
  
  local function validate_float(sm, value)
-@@ -586,12 +664,12 @@
+@@ -586,12 +676,12 @@
        if sm.ext ~= "" then
           if sm.ext:find("^[eE][-+]?[%d_]+$") then
              sm.ext = remove_underscores_number(sm, sm.ext, "float")
@@ -141,7 +162,7 @@
           sm.value_type = "float"
           return true
        end
-@@ -601,7 +679,7 @@
+@@ -601,7 +691,7 @@
     if sm.match then
        if sm.match:find("_[eE]") or sm.match:find("[eE]_") then _error(sm, "Underscores in floats cannot be before or after the e. Found float: '" .. sm.match .. sm.ext .. "'", "float") end
        sm.match = remove_underscores_number(sm, sm.match, "float")
@@ -150,7 +171,7 @@
        sm.value_type = "float"
        return true
     end
-@@ -717,7 +795,7 @@
+@@ -717,7 +807,7 @@
  
  
        if sm.input:find("^ %d", sm.i) then
@@ -159,7 +180,7 @@
           value = value .. " " .. sm.match
           sm.end_seq = potential_end_seq
           sm.i = sm.end_seq + 1
-@@ -827,7 +905,8 @@
+@@ -827,7 +917,8 @@
     if sm.nested_arrays >= sm.options.max_nesting_depth then
        _error(sm, "Maximum nesting depth has exceeded " .. sm.options.max_nesting_depth .. ". If this larger nesting depth is required, feel free to set 'max_nesting_depth' in the parser options.")
     end
@@ -169,7 +190,7 @@
     sm.i = sm.i + 1
  end
  
-@@ -847,8 +926,9 @@
+@@ -847,8 +938,9 @@
     end
     sm.value = sm.arrays[sm.nested_arrays]
     sm.value_type = "array"
@@ -180,7 +201,7 @@
        return "assign"
     else
        return "inside_array"
-@@ -894,7 +974,7 @@
+@@ -894,7 +986,7 @@
     for i = 1, #sm.tables - 1 do
        if out_table[sm.tables[i]] == nil then
  
@@ -189,7 +210,7 @@
           out_table = out_table[sm.tables[i]]
  
           meta_out_table[sm.tables[i]] = { type = "auto-dictionary" }
-@@ -920,7 +1000,7 @@
+@@ -920,7 +1012,7 @@
  
     if sm.table_type == "table" then
        if out_table[final_table] == nil then
@@ -198,7 +219,7 @@
           meta_out_table[final_table] = { type = "dictionary" }
        elseif (meta_out_table[final_table]).type == "value" then
           _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
-@@ -937,7 +1017,7 @@
+@@ -937,7 +1029,7 @@
  
     elseif sm.table_type == "arrays_of_tables" then
        if out_table[final_table] == nil then
@@ -207,7 +228,7 @@
           meta_out_table[final_table] = { type = "array" }
        elseif (meta_out_table[final_table]).type == "value" then
           _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
-@@ -948,7 +1028,7 @@
+@@ -948,7 +1040,7 @@
        elseif (meta_out_table[final_table]).type == "value-dictionary" then
           _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
        end
@@ -216,7 +237,7 @@
        table.insert(meta_out_table[final_table], { type = "dictionary" })
        sm.current_table = out_table[final_table][#out_table[final_table]]
        sm.current_meta_table = meta_out_table[final_table][#meta_out_table[final_table]]
-@@ -979,7 +1059,7 @@
+@@ -979,7 +1071,7 @@
     local meta_out_table = sm.current_meta_table
     for i = 1, #sm.keys - 1 do
        if out_table[sm.keys[i]] == nil then
@@ -225,7 +246,7 @@
           meta_out_table[sm.keys[i]] = { type = "value-dictionary" }
        elseif (meta_out_table[sm.keys[i]]).type == "value" then
           _error(sm, "Cannot override existing value '" .. sm.keys[i] .. "' in '" .. table.concat(sm.keys, ".") .. "'")
-@@ -1038,7 +1118,7 @@
+@@ -1038,7 +1130,7 @@
  
     sm.inline_table_backup[sm.nested_inline_tables] = backup
  
@@ -234,7 +255,7 @@
     sm.meta_table = {}
     sm.keys = {}
  
-@@ -1156,7 +1236,39 @@
+@@ -1156,7 +1248,43 @@
  
  local function generic_type_conversion(raw_value) return raw_value end
  
@@ -244,29 +265,33 @@
 +      return mark({ kind = kind, text = text }, "temporal")
 +   end
 +end
-+local function temporal_text(value)
-+   assert(getmetatable(value) == nil, "TOML temporal values must be plain tables")
++local function temporal_text(value, failure)
++   expect(getmetatable(value) == nil, "TOML temporal values must be plain tables", failure)
 +   for key in next, value do
-+      assert(key == "kind" or key == "text", "TOML temporal values contain only kind and text")
++      expect(key == "kind" or key == "text", "TOML temporal values contain only kind and text", failure)
 +   end
 +   local kind, text = rawget(value, "kind"), rawget(value, "text")
-+   assert(type(kind) == "string" and temporal_conversions[kind], "Unknown TOML temporal kind")
-+   assert(type(text) == "string", "TOML temporal text must be a string")
++   expect(type(kind) == "string" and temporal_conversions[kind], "Unknown TOML temporal kind", failure)
++   expect(type(text) == "string", "TOML temporal text must be a string", failure)
 +   -- Reuse the upstream date validator, keeping fractions/offsets as text and
 +   -- requiring the complete token to match the explicitly requested kind.
 +   local sm = { input = text, i = #text + 1, line_number = 1, line_number_char_index = 1,
-+      options = { parse_datetime_as = "string", type_conversion = {
++      options = { failure = failure, parse_datetime_as = "string", type_conversion = {
 +         ["datetime"] = generic_type_conversion, ["datetime-local"] = generic_type_conversion,
 +         ["date-local"] = generic_type_conversion, ["time-local"] = generic_type_conversion,
 +      } } }
-+   assert(validate_datetime(sm, text) and sm.value_type == kind,
-+      "TOML temporal text must match its kind and contain one complete temporal token")
++   expect(validate_datetime(sm, text) and sm.value_type == kind,
++      "TOML temporal text must match its kind and contain one complete temporal token", failure)
 +   return sm.value
 +end
-+function tinytoml.temporal(kind, text)
++function tinytoml.temporal(kind, text, failure)
 +   local value = mark({ kind = kind, text = text }, "temporal")
-+   value.text = temporal_text(value)
++   value.text = temporal_text(value, failure)
 +   return value
++end
++
++function tinytoml.temporal_copy(value, failure)
++   return mark({ kind = rawget(value, "kind"), text = temporal_text(value, failure) }, "temporal")
 +end
 +
  function tinytoml.parse(filename, options)
@@ -274,7 +299,7 @@
     local sm = {}
  
     local default_options = {
-@@ -1164,12 +1276,7 @@
+@@ -1164,12 +1292,7 @@
        max_filesize = 100000000,
        load_from_string = false,
        parse_datetime_as = "string",
@@ -288,7 +313,7 @@
     }
  
     if options then
-@@ -1180,6 +1287,8 @@
+@@ -1180,6 +1303,8 @@
  
        if options.max_filesize ~= nil then
           assert(type(options.max_filesize) == "number", "the tinytoml option 'max_filesize' takes in a 'number'. You passed in the value '" .. tostring(options.max_filesize) .. "' of type '" .. type(options.max_filesize) .. "'")
@@ -297,7 +322,7 @@
        end
  
        if options.load_from_string ~= nil then
-@@ -1228,6 +1337,10 @@
+@@ -1228,6 +1353,10 @@
  
     sm.options = options
  
@@ -308,7 +333,7 @@
     if options.load_from_string == false then
        local file = io.open(filename, "r")
        if not file then error("Unable to open file: '" .. filename .. "'") end
-@@ -1241,7 +1354,8 @@
+@@ -1241,7 +1370,8 @@
     sm.i = 1
     sm.keys = {}
     sm.arrays = {}
@@ -318,7 +343,7 @@
     sm.meta_table = {}
     sm.line_number = 1
     sm.line_number_char_index = 1
-@@ -1254,7 +1368,7 @@
+@@ -1254,7 +1384,7 @@
     sm.current_meta_table = sm.meta_table
  
  
@@ -327,7 +352,7 @@
  
     local valid, line_number, line_number_start, message = validate_utf8(sm.input, true)
     if not valid then
-@@ -1269,7 +1383,7 @@
+@@ -1269,7 +1399,7 @@
     sm._, sm.i = sm.input:find("[^ \t]", sm.i)
  
  
@@ -336,7 +361,7 @@
  
     while sm.i <= sm.input_length do
        sm.byte = sbyte(sm.input, sm.i)
-@@ -1321,8 +1435,7 @@
+@@ -1321,8 +1451,7 @@
  
  
  local function is_array(input_table)
@@ -346,7 +371,7 @@
  end
  
  local short_sequences = {
-@@ -1339,33 +1452,6 @@
+@@ -1339,33 +1468,6 @@
  local function escape_string(str, multiline, is_key)
  
  
@@ -380,7 +405,7 @@
     local byte
     local found_newline = false
     local final_string = string.gsub(str, '[%z\001-\031\127\\"]', function(c)
-@@ -1378,7 +1464,7 @@
+@@ -1378,7 +1480,7 @@
              return short_sequences[byte]
           end
        else
@@ -389,7 +414,7 @@
        end
     end)
     if found_newline then
-@@ -1411,7 +1497,8 @@
+@@ -1411,7 +1513,8 @@
  
  
  local function float_to_string(x)
@@ -399,7 +424,7 @@
  
     if to_inf_and_beyound[tostring(x)] then
        return tostring(x)
-@@ -1421,6 +1508,7 @@
+@@ -1421,6 +1524,7 @@
        local s = ('%%.%dg'):format(precision):format(x)
  
        if tonumber(s) == x then
@@ -407,7 +432,7 @@
           return s
        end
     end
-@@ -1429,6 +1517,7 @@
+@@ -1429,6 +1533,7 @@
  end
  
  local function encode_element(element, allow_multiline_strings)
@@ -415,7 +440,7 @@
     if type(element) == "table" then
        local encoded_string = {}
        if is_array(element) then
-@@ -1452,7 +1541,7 @@
+@@ -1452,7 +1557,7 @@
           local remove_trailing_comma = false
           for k, v in pairs(element) do
              remove_trailing_comma = true
@@ -424,7 +449,7 @@
              table.insert(encoded_string, " = ")
              table.insert(encoded_string, encode_element(v, allow_multiline_strings))
              table.insert(encoded_string, ", ")
-@@ -1488,7 +1577,7 @@
+@@ -1488,7 +1593,7 @@
  local function encoder(input_table, encoded_string, depth, options)
     local printed_table_info = false
     for k, v in pairs(input_table) do
@@ -433,12 +458,12 @@
           if not printed_table_info and #depth > 0 then
              encode_depth(encoded_string, depth)
              printed_table_info = true
-@@ -1497,15 +1586,17 @@
+@@ -1497,15 +1602,17 @@
           table.insert(encoded_string, " = ")
           local status, error_or_encoded_element = pcall(encode_element, v, options.allow_multiline_strings)
           if not status then
 +            -- Keep native interruption and unexpected error values intact.
-+            if type(error_or_encoded_element) ~= "string" then
++            if options.preserve_errors or type(error_or_encoded_element) ~= "string" then
 +               error(error_or_encoded_element, 0)
 +            end
              local error_message = { "\n\nWhile encoding '" }
@@ -453,7 +478,7 @@
              error_message[#error_message + 1] = error_or_encoded_element
              error(table.concat(error_message))
           end
-@@ -1514,7 +1605,7 @@
+@@ -1514,7 +1621,7 @@
        end
     end
     for k, v in pairs(input_table) do
@@ -462,7 +487,7 @@
           if next(v) == nil then
              table.insert(depth, escape_key(k))
              encode_depth(encoded_string, depth)
-@@ -1532,6 +1623,8 @@
+@@ -1532,6 +1639,8 @@
  end
  
  function tinytoml.encode(input_table, options)

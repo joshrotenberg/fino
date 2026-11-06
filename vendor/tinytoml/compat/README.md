@@ -1,6 +1,7 @@
 # Private compatibility snapshot
 
-This is a bounded private Fino compatibility proof, **not an installed public TOML codec**.
+This is the qualified derived engine used by the portable fino.toml adapter.
+The complete TL1 consumer/interactive/delivery milestone is still incomplete.
 The cumulative patch retains its original `numeric-errors.patch` filename.
 The immutable upstream source/license/provenance are one directory above.
 `numeric-errors.patch` is the reviewed source of changes; `tinytoml.lua` is its
@@ -59,7 +60,11 @@ before UTF-8/parser scanning, including zero/exact/over limits, and rejects inva
 limits. The upstream private 100 MB default remains; the future adapter supplies
 16 MiB explicitly. Independent Python TOML decoding verifies key output.
 
-All nine selected baseline hazards now have focused corrected evidence. Public
-arity/error handling, raw cycle/depth/type/resources, lazy help/consumer and full
-interactive/delivery acceptance remain future work; no public module is installed.
+All nine selected baseline hazards have focused corrected evidence. The
+`adapter-errors-4` extension exposes shape/temporal snapshot helpers and an
+optional private expected-failure callback, retaining raw string-error behavior
+when absent. Public encoding opts into exact unexpected-string propagation through
+the inner protected call. No global error mode or heuristic classification. The
+portable adapter owns public arity/raw validation/resources and lazy help.
+Consumer and full interactive/delivery acceptance remain future work.
 See [the current contract](../../../docs/toml.md) and progress log.
