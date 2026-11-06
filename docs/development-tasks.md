@@ -1,6 +1,8 @@
-# Fino's own project tasks — T1 contract
+# Fino's own project tasks
 
-Status, November 5, 2026: design selected; task implementation is not present.
+Status, November 5, 2026: first task complete. Its own-project invocation and
+fresh full gate passed: 132 Rust tests, 28 PTY suites, parser probe and strict
+Rust checks. [progress.md](progress.md) records the actual checks and handoff.
 The [current roadmap](../ROADMAP.md) puts this project-automation slice before
 C2/C3. Existing examples already prove task discovery and ordinary-function
 composition; T1 makes those facilities useful for developing Fino itself.
@@ -21,14 +23,14 @@ Do not initially wrap tests, all PTY suites, documentation or the whole gate.
 The build command remains available directly through Cargo; a separate build
 task is not needed to prove this first slice.
 
-Place the planned manifest at `dev/fino.toml` and its ordinary module at
+The manifest lives at `dev/fino.toml` and its ordinary module at
 `dev/fino_dev.fnl`. No root manifest: nearest-ancestor discovery currently walks
 upward, so adding one at the checkout root would change existing no-project
 behavior in the root, tests and examples. A manifest below `dev/` does not affect
 its siblings or ancestors. Existing `examples/project/fino.toml` stays unchanged.
 Use explicit selection from the root or another cwd.
 
-Planned manifest, not an existing file:
+The [manifest](../dev/fino.toml) selects [fino_dev.run](../dev/fino_dev.fnl):
 
 ```toml
 version = 1
@@ -41,13 +43,32 @@ description = "Check formatting, then strict Clippy; stop on first failure."
 args = ["CARGO", "ROOT"]
 ```
 
-Planned invocation, not available until implementation:
+After building Fino, run from the checkout:
 
 ```sh
 ./target/debug/fino --project dev --tasks
 ./target/debug/fino --project dev --task-help check
 ./target/debug/fino --no-init --no-history --project dev -i --task check cargo "$PWD"
 ```
+
+At the REPL after success:
+
+```fennel
+workspace.completed                   ; 2
+(i (. workspace.steps 1 :result))
+(h workspace.describe)
+(= workspace (. script-results 1))     ; true
+(local dev (require :fino_dev))
+(h dev.check)
+(s dev.check)
+(workspace.describe)
+```
+
+To inspect a failure instead of raising through the task wrapper, call
+`dev.check` directly with your Cargo executable and project root. The returned
+workspace retains the failed step's code/signal or operational failure, even
+though a failed task invocation uses the interpreter's normal status 1.
+From another cwd, supply absolute paths to Fino, the dev project and ROOT.
 
 All interpreter options precede `--task check`. The task takes exactly two
 positional strings, `CARGO ROOT`, not a new options/subcommand grammar. Static
@@ -140,10 +161,14 @@ can load through ordinary paths but still needs the host's `fino.process` when
 called; compiling it does not turn it into a standalone ordinary-Lua process
 implementation or bundle dependencies.
 
-## Verification and next bounded action
+## Verification
 
-Implement just the manifest, `check`/`run` functions and focused tests next.
-Before accepting T1:
+`tests/development_tasks.rs` covers inert import/validation/help, exact commands,
+original result/failure identity, wrapper policy, typed interruption and
+ancestor discovery. `tests/development_tasks_pty.py` uses actual process/PTY and
+embedding boundaries, executable fixtures, a real tiny Cargo project and
+source-free relocated emitted Lua. Run the new process suite after building all
+targets, or use the full roadmap gate. Acceptance requires these checks:
 
 - Verify static listing/help and inert import with absent/broken process/Cargo
   dependencies; invalid arity/types must fail before a child starts.
@@ -160,5 +185,6 @@ Before accepting T1:
 - Run the full current roadmap gate outside the task under test. Keep gate/build
   operations serial; no concurrent Cargo or overlapping interval operations.
 
-This contract is not implementation acceptance. No manifest or task body is
-created by the design chunk, and C2/C3/deferred tracks do not start with it.
+This is the first bounded project-owned check workflow, not a replacement for
+the full verification gate or a generic task engine. C2/C3/deferred tracks do
+not begin as part of this implementation.

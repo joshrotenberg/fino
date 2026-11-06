@@ -2707,3 +2707,82 @@ Snippet (actual fresh gate result):
 ```text
 Fresh baseline full gate passed; pinned dependency content/notices checked.
 ```
+
+## 2026-11-05 21:05 PST — T1 development check task accepted
+
+Done: implemented [dev/fino.toml](../dev/fino.toml) and the ordinary
+[fino_dev.check/run module](../dev/fino_dev.fnl). The check task takes exactly
+CARGO ROOT, validates before process effects, runs fmt --check then strict
+offline/locked all-target Clippy with explicit child cwd and inherited output,
+and stops on first failure. The reusable check returns the actual mutable
+workspace and native process result/failure tables; run adds only the task's
+success summary/failure raise. Typed interruption remains separate from failed
+results. No Cargo/root guessing, new process API, command DSL or dependency.
+
+The dev-local manifest preserves ancestor/example task discovery. Listing/help
+and importing definitions remain inert with absent Cargo/process dependencies.
+The same function works through require, -i and the public embedding host, with
+normal help/source/completion/inspection. Emitted-module relocation works through
+the existing Fino process host; this is not a standalone Lua process library.
+No core runtime, existing task/example, Cargo dependency or library pin changed.
+
+Changed files: new dev/{fino.toml,fino_dev.fnl}, tests/development_tasks.rs and
+tests/development_tasks_pty.py; README.md, ROADMAP.md, docs/development-tasks.md
+and this log. Added the process suite to the full roadmap gate. The first useful
+T1 slice is complete; larger task mechanisms and C2/C3 did not begin here.
+
+New verification, all serial on this macOS host:
+
+- Five Rust integration tests passed: guarded import/argument validation/help
+  before process loading; exact command/cwd/output declarations and original
+  result identity; normal exit/signal/operational failure and partial-effect
+  separation; wrapper policy/unexpected error identity; actual typed interrupt
+  request/recovery; and ancestor discovery unaffected by the child dev manifest.
+  Test processes do not recursively run this project's Cargo verification.
+- The new actual-process/PTY suite passed: broken-module static help, direct
+  import without process availability, no effects for invalid task args, literal
+  argv/order/cwd/EOF stdin, absolute/relative/PATH executables, inherited output,
+  nonzero statuses and signals, skipped later work, retained effects, actual
+  spawn/cwd errors, live -i identity/help/source/completion/inspection, public
+  embedding, SIGINT CLI status 130/no success handoff, child cleanup and next
+  REPL check recovery. Real Cargo ran on a separate tiny fixture: formatting
+  failure skipped compilation; corrected formatting passed both steps. Compiled
+  Lua passed after source removal and relocation.
+- Ran the actual project-owned check against this Fino checkout: formatting and
+  strict Clippy succeeded, printing Checked 2 of 2 step(s). This is real caller
+  evidence, separate from fixtures and outside the acceptance test body.
+- Fresh complete roadmap gate passed all 34 commands: 132 Rust tests; strict
+  offline/locked all-target Clippy, formatting, all-target build and rustdoc with
+  warnings denied; 28 PTY suites and the parser design probe. Release onboarding
+  rebuilt and checked copied/relocated artifacts. No focused/full check failed.
+- Reviewed scoped source/docs/tests, checked formatting/links/TOML/fixture syntax
+  and Git whitespace. Historical results are not substituted for this new gate.
+
+Local ignored evidence: target/fino-dev-checks-20261105T210250/{results.json,
+focused-results.json,self-check.json,self-check.log}, per-command logs and the
+release onboarding observation. The durable results above remain in Git even
+if ignored build evidence is cleaned. Current evidence is macOS-specific.
+
+Git: began from clean main/origin/main at c48894c after fetching; created
+feat/development-check-task before editing. The reviewed eight-file chunk and
+this checkpoint are ready for commit, fast-forward integration into main and
+normal push to origin/main. Actual commit/merge/push results are reported in the
+interval message and Git refs. No unrelated files, force push or history rewrite.
+The preceding bootstrap snapshot was successfully pushed and tracks origin/main.
+
+Decisions: keep the single project-owned check task, explicit Cargo/root, normal
+function composition, inherited output and inspectable native results. Standard
+Lua/Fennel plus existing project/process facilities suffice; no package or host
+primitive was added. T1 is accepted after its caller and fresh complete gate.
+
+Blockers: none. Next bounded action: C2's JSON boundary and package qualification
+using primary upstream sources; compare a small number of compatible pure-Lua
+implementations, define the selected data/error policies, pin one with notices
+and qualify it before public integration. Do not repeat T1 or begin C3 yet.
+Keep the 30-minute cadence and branch/work/verify/merge/push workflow active.
+
+Snippet (actual own-project task output):
+
+```text
+Checked 2 of 2 step(s).
+```

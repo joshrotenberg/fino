@@ -1,0 +1,8 @@
+version = 1
+paths = ["."]
+
+[tasks.check]
+module = "fino_dev"
+function = "run"
+description = "Check formatting, then strict Clippy; stop on first failure."
+args = ["CARGO", "ROOT"]

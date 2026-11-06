@@ -234,7 +234,7 @@ Do not repeat completed work or start unrelated capabilities.
 
 | Order | Increment | State / concrete caller |
 | --- | --- | --- |
-| T1 | Use Fino for its own project automation | Partial: [first-task contract](docs/development-tasks.md) selected November 5. Planned dev/fino.toml and ordinary fino_dev.check/run perform fmt validation then strict Clippy with inherited output/live results. No task code yet; implementation and fresh acceptance gate next. |
+| T1 | Use Fino for its own project automation | Complete November 5: [development check task](docs/development-tasks.md) under dev/, ordinary check/run functions, inherited output and live results. Own-project check plus fresh full gate passed: 132 Rust tests, 28 PTY suites, parser probe and strict Rust checks. |
 | C2 | Reuse a pinned pure-Lua JSON library | Selected after T1. Existing JSON qualification criteria below remain; a reusable task/script capability, not a new parser or data language. |
 | C3 | JSON reporting through ordinary functions | Selected after C2. Retain the existing report caller and text default as evidence for the shared data library, including task composition and -i. |
 
@@ -268,8 +268,9 @@ Do not repeat completed work or start unrelated capabilities.
 
 The first scheduled chunk defined T1's [bounded contract](docs/development-tasks.md):
 one check task, two existing commands, explicit CARGO/ROOT, a dev-local manifest
-and the current process boundary. Implement and verify that first slice next;
-do not repeat design or wrap the full gate. Resume partial selected work first. After
+and the current process boundary. The first slice is accepted after its fresh
+gate and actual own-project invocation. C2 qualification is next; do not expand
+the task workflow or wrap the full gate as a task. Resume partial selected work first. After
 T1, C2 and C3, stop for the next scope decision rather than expanding the toolbox
 or task system automatically. Broader P1–P5 remain capability areas.
 
@@ -1015,6 +1016,7 @@ trigger new implementation automatically.
    python3 tests/fs_pty.py
    python3 tests/cli_design_probe.py
    python3 tests/cli_pty.py
+   python3 tests/development_tasks_pty.py
    ```
 
    Include new relevant suites as they are added. Separate newly executed checks
