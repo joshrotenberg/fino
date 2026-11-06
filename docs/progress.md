@@ -4113,3 +4113,91 @@ advance only to T3. Blockers: none requiring user input. Next: settle default/
 override arity, prove canonical config arg[0]/root closure semantics (including
 symlink/other cwd), then the separate opt-in dev/fennel/fino.fnl facade. No T4 work
 until T3 is verified.
+
+## 2026-11-06 15:44 PST — T3-A config context proven; defaults contract selected
+
+State: bounded design/context-proof slice verified. T3 remains partial: no actual
+dev/fennel/fino.fnl facade, default task arguments or verify-rust is implemented.
+Keep the existing 30-minute cadence active; next T3-B implements the selected
+facade rather than repeating context research or starting T4. T2's accepted
+9a15b76 build/test behavior and prior full gate remain inherited history.
+
+Source review: ProjectFile::from_file canonicalizes file selection; load_fennel
+passes that manifest to run_file_with_language, then restores the prior global
+arg on all exits. Config arg[0] therefore names the canonical selected target.
+This is a project-loader property; ordinary run_file can use the supplied name
+spelling for arg[0]. Task invocation replaces argv with <task:NAME>, so future
+facade closures capture root/tool strings during setup, not at dispatch. Config
+argv has no positive numeric entries/varargs and no n field; task argv separately has n.
+Runtime::new already registers fino.process: task-query inertness concerns calls/
+explicit imports, not a newly promised lazy native installation.
+
+Contract settled in docs/development-tasks.md: dev/fennel/fino.fnl will declare
+paths [".."] and ordinary documented check/test/build closures, lazily delegating
+the original dev module's run/run-test/run-build wrappers. Zero args select
+literal cargo plus the captured checkout root; one arg overrides CARGO only;
+two override CARGO ROOT. No ROOT-only/flag syntax; more than two rejects before
+module import, explicit nil/false/empty/invalid UTF-8/NUL values stay errors under
+existing validation. Root is the ancestor three levels above canonical config,
+using standard Lua string matching for this Unix nested checkout layout. File
+symlinks capture the target checkout, not alias parent. Overrides keep existing
+caller-relative root/child-relative executable rules. No path library/parser,
+new globals/host API/probes/cwd/env mutation or new dependency is needed.
+
+Output/failure ownership stays in original wrappers/process boundary: one exact
+workspace return and one success summary; original live result/failure/closure
+aliases; inherited child streams, EOF stdin, normal wrapper status 1/native
+status inspection, typed interruption/status 130 and existing prior-effect/reaping
+limits. Static dev/fino.toml and all explicit APIs remain unchanged. Config setup
+is executable, but future facade setup uses only strings/functions/tables; task
+listing/help must not dispatch bodies/optional imports or probe tools/startup.
+No root manifest/default discovery conversion, reload/registry, T4 or deferred
+track is added. No release/Windows path claim.
+
+Changed: docs/development-tasks.md, ROADMAP.md, this log,
+tests/development_defaults_context.rs,
+tests/fixtures/development_defaults_context.fnl and
+tests/development_defaults_context_probe.py. Fixture is explicitly a temporary
+context experiment, not the facade. Roadmap adds the new process probe to the
+future full gate (now 48 commands). Production src/, dev/ and runtime APIs are
+unchanged.
+
+New checks: all five final serial focused commands passed: cargo fmt --check;
+cargo test --offline --locked --test development_defaults_context --test
+fennel_project (9 tests across two suites); strict offline/locked all-target
+Clippy; the new 32-case real process probe; git diff --check. Source hashes
+stayed unchanged through these checks. No full gate or T3 acceptance is claimed
+for this context-only slice. Tests prove original config/root/function/table
+identity after arg restoration/replacement/repeated calls, exact nil/false arity,
+absolute/relative and renamed-file/directory symlink selection, nearest discovery,
+spaces/Unicode/percent/question-mark/literal-backslash paths, queries with missing
+Cargo/poisoned optional module, literal task argv, caller-relative data I/O and
+live piped -i captured context. Rust fixture explicitly removes/poisons process
+loading to prove no dependency import from config/metadata. No Cargo command is
+spawned by these context fixtures and no gate recursion occurs.
+
+Initial fixture failures were retained and corrected: assumed config arg.n=0
+(actual nil); assumed host process module absent (actual preinstalled); compared
+REPL quoted path values against native unquoted print output. No production bug
+or runtime fix was required. The final live probe compares captured-context and
+current-task-label equalities, while its native context output still checks exact
+canonical paths. Evidence: target/fino-development-defaults-context-20261106T154400/
+results.json, source-before.json, 01–05.log and initial-observations.txt. Initial
+full failed outputs remain in chat; observation notes are explicitly summaries,
+not fabricated historical logs.
+
+Actual probe output:
+
+```text
+Development defaults context passed: 32 process cases
+```
+
+Git: fetched clean main/origin/main 9a15b76, then created
+docs/development-defaults-context before edits. Explicit reviewed-file commit,
+fast-forward integration and normal origin/main push follow review; actual
+outcomes appear in chat/refs. No unrelated staging/delegation/providers/global
+installs/project moves/history rewrite. Decisions: standard lexical context plus
+zero/one/two literal override policy; T3-A complete, T3 partial. Blockers: none
+requiring human input. Next bounded action: implement the separate facade with
+focused default/override/lazy metadata/delegation/native failure/live identity
+fixtures, then fresh full-gate evidence before accepting T3.

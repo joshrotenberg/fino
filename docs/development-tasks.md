@@ -4,6 +4,115 @@ T2 build and test are accepted November 6, 2026 after their fresh full gate.
 Check/build/test remain ordinary explicit-CARGO/ROOT functions; the T3 defaults
 facade and T4 verify-rust composition are selected next but not implemented.
 
+## T3-A defaults contract and config-context proof — November 6, 2026
+
+Contract/context proof complete; the actual facade is the next implementation
+slice. No new default task/project behavior is shipped by this checkpoint.
+
+Put the opt-in facade at `dev/fennel/fino.fnl`, keeping `dev/fino.toml` and its
+explicit `CARGO ROOT` functions unchanged. Export `check`, `test` and `build` task
+descriptors containing ordinary documented closures. Each lazily calls the same
+project-owned `fino_dev.run`, `run-test` or `run-build` wrapper. Declare `paths`
+as `[".."]` so these imports resolve to the original checkout's `dev/` module,
+even when an overridden child ROOT selects a different project. Do not add a
+root manifest, convert examples/manifests or add a separate task/module system.
+
+### Default and override arguments
+
+Select optional arguments by actual vararg count, not truthiness or a new parser:
+
+| Supplied positional arguments | Effective CARGO | Effective ROOT |
+| --- | --- | --- |
+| None | Literal `cargo` | Captured checkout root |
+| `CARGO` | That one literal string | Captured checkout root |
+| `CARGO ROOT` | That literal first string | That literal second string |
+
+Reject more than two arguments before importing `fino_dev`. Explicit nil/false,
+empty, invalid UTF-8 or NUL arguments are invalid, never requests for defaults;
+the existing underlying function validates both selected values before process
+import/execution. There is no ROOT-only shorthand or arbitrary flag forwarding.
+Use display metadata `args = ["[CARGO]", "[ROOT]"]` and descriptions/docstrings
+that explain nested optionality: ROOT requires CARGO. These are help labels,
+not syntax interpreted by the runner. `--help` after `--task` stays a literal
+CARGO argument, not a help request. Use `--task-help` for metadata.
+
+The literal `cargo` name is captured without PATH/environment/file/tool probes
+at config load. Native process lookup happens only on task execution. An explicit
+relative ROOT resolves against caller cwd, and a CARGO path with separators
+resolves against the effective child ROOT, per the existing process contract.
+Do not rebase overrides to the config, shell-split strings or mutate parent cwd,
+environment, argv or module roots from a task closure.
+
+### Capturing the checkout root
+
+`ProjectFile::from_file` canonicalizes the selected manifest before
+`ProjectFile::load_fennel` passes that absolute path to `run_file_with_language`.
+The latter uses the supplied path as config `arg[0]`; this project-loading path
+therefore gives the canonical target filename. This is specific to the project
+loader: ordinary `run_file` can retain its supplied filename spelling in arg[0].
+Do not generalize the project observation into a new script argv contract.
+
+At top level, capture that string and derive the ancestor three levels above the
+file: CHECKOUT/dev/fennel/fino.fnl -> CHECKOUT. On this supported Unix process
+host, standard Lua string matching suffices; `/` is the separator, while a
+backslash is an ordinary filename character. The tested recipe is:
+
+```fennel
+;; Context recipe only; the real facade is not installed yet.
+(local config-file (. arg 0))
+(local checkout-root
+  (assert (string.match config-file "^(.*)/[^/]+/[^/]+/[^/]+$")
+          "expected the nested development config layout"))
+```
+
+This is a project-owned recipe for the fixed nested layout, not a general path
+library, Windows support claim or implicit Git-root lookup. Canonicalization
+already handles selected file/directory symlinks and `.`/`..`; filenames with
+spaces, Unicode, percent/question marks and literal backslashes stay intact.
+A renamed config symlink captures the target checkout, not the symlink parent.
+Moving/copying the whole checkout preserves the layout; copying only this facade
+without its module/tree is not standalone distribution.
+
+Capture root/tool strings in ordinary lexical closures during setup; do not read
+global `arg[0]` when a task later runs. Loading restores the previous global arg
+table, and task invocation installs `<task:NAME>` argv. A captured config arg
+table itself survives restoration, but production closures need only its original
+filename/root strings. Config setup has zero varargs and no positive numeric argv entries;
+unlike task argv, it has no `n` field. Hosts still own their existing global/module
+caches; no new project context global, reload/cache scheme or registry is needed.
+
+### Output, failure and query ownership
+
+The facade delegates the underlying wrapper's exact workspace and summary without
+copying, aggregating or printing a second summary. Child stdout/stderr stay
+inherited, stdin stays EOF, and all actual result/failure/closure aliases remain
+live. Expected command failures raise status 1 through existing wrapper policy;
+actual child code/signal remains on a direct underlying-function workspace.
+Typed interruption remains status 130 with existing reaping/prior-effect semantics.
+No retry, rollback or interrupted-result retrieval is added. Direct reusable
+`fino_dev.check/test/build(CARGO, ROOT)` remain available through the same declared
+module path for failure-data inspection from scripts, REPL and embedding hosts.
+
+Setup performs only the normal executable config load and string/closure/table
+construction. It does not require `fino_dev`, call task bodies, prepare optional
+dependencies, probe Cargo/process executables, run startup or change data cwd.
+The host's built-in `fino.process` table is already registered by Runtime::new;
+the promise is no task-level import/call during queries, not a new lazy native
+module installation guarantee. Fennel top-level code/macros retain their explicit
+effect policy. Static TOML queries retain their existing VM-free behavior.
+
+T3-A evidence: `tests/development_defaults_context.rs` proves canonical target
+paths, original arg restoration, closure/captured-table/live return identities,
+literal task args and exact nil/false arity after replacement/repeated calls.
+`tests/development_defaults_context_probe.py` uses a temporary config fixture,
+not a development facade: 32 real process cases prove other-cwd absolute/relative
+selection, renamed file/directory symlinks, nearest discovery, inert queries with
+an unavailable dependency/Cargo, unchanged caller-relative data I/O and live -i
+context. The fixtures use no Cargo subprocesses and no new runtime API. Actual
+facade default/override validation, delegation/output/status/cancellation and
+metadata/live identity checks remain T3-B work; T3 acceptance still needs its
+fresh complete roadmap gate.
+
 ## T2-B test contract — November 6, 2026
 
 Implemented ordinary `fino_dev.test(CARGO, ROOT)` and `run-test`, selected by the static

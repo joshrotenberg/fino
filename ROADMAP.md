@@ -257,7 +257,7 @@ adding new runner mechanisms or unrelated libraries.
 | Order | Increment | First bounded slice / resulting use |
 | --- | --- | --- |
 | T2 | Own-project build and test tasks | Complete November 6: ordinary build/test functions and static wrappers, native/live results and own-checkout invocations. Fresh 47-command gate plus provenance/own test passed: 167 Rust tests + rustdoc, 35 PTY suites, seven probes. Next T3; no defaults facade/composition yet. |
-| T3 | Convenient opt-in Fennel task defaults | Add dev/fennel/fino.fnl as a facade over the same functions, binding the checkout root from resolved config-file context and choosing the literal cargo name without probing it. No required CARGO ROOT at every invocation. Preserve dev/fino.toml and avoid a root manifest. |
+| T3 | Convenient opt-in Fennel task defaults | T3-A contract/context proof verified November 6: canonical config-root closures, other-cwd/symlink cases and zero/one/two literal argument policy in docs/development-tasks.md. No facade yet. Next T3-B: dev/fennel/fino.fnl lazily delegates the same functions with defaults; preserve dev/fino.toml and avoid a root manifest. T3 remains partial. |
 | T4 | Serial verify-rust workflow | Compose check, test and build with normal calls; stop on first failure, preserve original returned workspaces/statuses and expose an inspectable aggregate. This is the documented Rust workflow, not the entire acceptance gate. |
 
 **T2 acceptance.** Export documented ordinary build/test functions and thin task
@@ -1169,6 +1169,7 @@ automatically.
    python3 tests/development_tasks_pty.py
    python3 tests/development_build_pty.py
    python3 tests/development_test_pty.py
+   python3 tests/development_defaults_context_probe.py
    python3 tests/json_design_probe.py
    python3 tests/json_pty.py
    python3 tests/report_json_pty.py
