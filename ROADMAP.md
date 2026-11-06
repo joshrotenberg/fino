@@ -147,9 +147,9 @@ FL1 is accepted after the fresh full gate below. Preserve the static TOML API an
 
 The user also reaffirmed general JSON and TOML support. Data-format libraries
 remain reusable task/script/REPL capabilities regardless of the project-file
-syntax. JSON support is complete; general TOML is now selected as TL1 below.
-Qualify its actual Lua reader/writer before runtime integration. Rust-side TOML manifest parsing does not
-mean a public script-level TOML library already exists. This direction does not
+syntax. JSON and TL1 general TOML support are complete, each reusing a pinned
+Lua implementation with documented policies. Rust-side project TOML parsing
+remains separate from the public script-level codec. This direction does not
 automatically select a package resolver or replace either parser from scratch.
 
 ### CLI design review — open before stabilization
@@ -245,13 +245,77 @@ The completed R/S milestones provide the foundation. Project task workflows now
 supply the primary evidence for the scope/order of the later milestones. These are
 product priorities, not permission to implement every phase automatically.
 
+### Current execution queue — everyday project tasks, November 6, 2026
+
+Josh selected the next few priorities after TOML, reaffirming task runner first
+and re-enabling the existing 30-minute cadence. The next daily-use workload is
+Fino's own development. Code review shows dev/fino.toml exposes only check, and
+its check/run functions require explicit CARGO ROOT on each call. Reuse that
+verified process/result model and the existing executable project format before
+adding new runner mechanisms or unrelated libraries.
+
+| Order | Increment | First bounded slice / resulting use |
+| --- | --- | --- |
+| T2 | Own-project build and test tasks | Define the command/result contract, then add build first and test in a subsequent coherent slice. Ordinary explicit-CARGO/ROOT functions plus task wrappers under dev/; keep check unchanged. |
+| T3 | Convenient opt-in Fennel task defaults | Add dev/fennel/fino.fnl as a facade over the same functions, binding the checkout root from resolved config-file context and choosing the literal cargo name without probing it. No required CARGO ROOT at every invocation. Preserve dev/fino.toml and avoid a root manifest. |
+| T4 | Serial verify-rust workflow | Compose check, test and build with normal calls; stop on first failure, preserve original returned workspaces/statuses and expose an inspectable aggregate. This is the documented Rust workflow, not the entire acceptance gate. |
+
+**T2 acceptance.** Export documented ordinary build/test functions and thin task
+wrappers; preserve check/run's current behavior. Select exact argv before coding:
+build uses CARGO build --offline --locked --all-targets, test uses CARGO test
+--offline --locked, both with child cwd ROOT, inherited stdout/stderr and EOF
+stdin via fino.process. Validate exact nonempty UTF-8/no-NUL CARGO ROOT before
+effects; no arbitrary forwarded flags, shell strings, tool probes or implicit cwd
+changes. Reuse the T1 returned-status/failure/typed interruption policy, retaining
+the actual process result/failure and earlier effects. Import/help/listing must
+work without initializing the process module or finding Cargo. Verify literal
+argv/other-cwd invocation, real tiny Cargo fixtures, failure and native cancellation,
+-i/public embedding/help/source/identity, and explicit compiled host dependency.
+Do not execute this project's own build/test/gate recursively inside task tests;
+full gate and any actual own-project invocation run separately at top level.
+
+**T3 acceptance.** Settle config-root capture and optional argument policy in a
+bounded design/source check first. Existing Fennel loading executes the selected
+resolved manifest with ordinary file arg[0] and restores arg afterward; verify
+that context with other-cwd and symlink fixtures before relying on it. Capture
+root/tool defaults as ordinary closure values, lazily require dev functions only
+inside task bodies, and allow explicit literal overrides with documented arity.
+Keep runtime data cwd unchanged. No new context global, path library, root-file
+discovery/default, parser or CLI syntax unless evidence requires a separate
+material design decision. Put the facade below dev/fennel so dev/fino.toml remains
+unambiguous and root/example/test discovery is unchanged. Fennel config setup is
+executable; queries never dispatch bodies, load optional tools or probe executables.
+Verify defaults/overrides/help and actual live return/closure identities.
+
+**T4 acceptance.** Define deterministic check -> test -> build order and a small
+aggregate of the original returned workspaces, with success/completed/failed and
+an inert describe helper as useful. Use normal function calls/control flow; no
+manifest dependencies, graph engine, scheduler, retries, parallel execution or
+generic command-plan API. Stop after the first failure, retain earlier native
+statuses/results/effects, and propagate typed interruption instead of normalizing
+it. Callable through require, scripts, both task forms and the REPL. Verify order,
+skipped work, alias identity, statuses, clean output ownership, other-cwd use,
+live inspection and cancellation. Never launch the full PTY/gate suite from this
+function or its own acceptance fixtures; name/help must say Rust verification.
+
+One coherent chunk per interval; resume partial work before advancing T2 -> T3
+-> T4. Milestones may span runs. Before acceptance run the full current ROADMAP
+gate plus relevant new process/PTY suites. Prefer standard Lua tables/functions
+and existing fino.process/project/metadata APIs; no new package is needed for
+these explicit calls. If a real missing utility emerges, inspect standard Lua
+and compatible upstream packages before proposing an adapter or host primitive.
+No extra data formats, file utilities, shell completion/flag redesign, package
+resolver, release/platform work or D1–D4 track is selected by this queue. At T4
+completion stop for the next human scope decision with saved cadence retained.
+
 ### Completed general TOML queue — accepted November 6, 2026
 
 Josh selected reusable TOML data support and re-enabled the existing 30-minute
 cadence after FL1. The [TL1 contract/qualification](docs/toml.md) is current.
 Tasks remain ordinary functions; use a Lua library with explicit data/error
 policies. The static Rust TOML project reader and fino.fnl loader remain independent
-and unchanged. TL1 is accepted after the fresh full gate; no next scope is selected.
+and unchanged. TL1 is accepted after the fresh full gate; the later T2–T4
+selection above supersedes its completed-queue wait.
 
 | Chunk | Work | State / next bounded action |
 | --- | --- | --- |
@@ -260,9 +324,9 @@ and unchanged. TL1 is accepted after the fresh full gate; no next scope is selec
 | TL1-C | Public ordinary module/lazy loader and real consumer | Complete: public portable module/lazy actual-function help; ordinary file workspace with script and both task forms, inert queries, other-cwd/live embedding/error checks. |
 | TL1-D | Delivery/interaction/full-gate acceptance | Complete November 6: copied Fino and relocated compiled consumers in both Lua hosts, complete license/provenance/patch tree, two real in-codec Ctrl-C recoveries. Fresh 45-command gate plus reconstruction passed: 161 Rust tests + rustdoc, 33 PTY suites, seven probes and strict checks. TL1 accepted. |
 
-The selected TL1 queue is complete. Stop for the next human scope decision and
-pause the saved cadence with settings retained. No unselected implementation or
-deferred D1–D4 work is authorized. Preserve the original raw hazard probe and
+The selected TL1 queue is complete. Its completion pause was superseded by the
+T2–T4 task-workflow selection above; do not replay TOML work. No other unselected
+implementation or deferred D1–D4 work is authorized. Preserve the original raw hazard probe and
 exact upstream/derived patch provenance as regression evidence. The public value
 codec makes no full upstream conformance, comment/order preservation, arbitrary-
 precision, other-platform/ABI or asynchronous native-I/O cancellation promise.
@@ -408,7 +472,7 @@ connected editors and an interactive Lua frontend stay deferred.
 | --- | --- | --- |
 | P1 | Daily use on real tools | Reporting and local compiler consumers verified; broader daily-use/performance/friction evidence remains |
 | P2 | A small, dependable scripting toolbox | First argv capture library and real compiler consumer verified; broader toolbox remains planned |
-| P3 | Project conventions and tasks in ordinary code | Initial milestone complete: discovery, explicit paths, inert metadata and serial ordinary-function composition; T1 project-owned build/check workflow is next |
+| P3 | Project conventions and tasks in ordinary code | Discovery, both config formats, explicit paths, inert task bodies and ordinary composition complete; T1 check exists and T2–T4 extend everyday task use |
 | P4 | Reproducible access to more Lua libraries | First portable Finocchio qualification complete; broader dependency work planned and native/loop work still deferred |
 | P5 | A distributable daily development environment | Rename and local onboarding/isolated staging slice verified; broader platforms/release/update policy remain planned |
 
@@ -567,7 +631,7 @@ After the current T1/C2/C3 queue, stop for a new scope decision.
 ### P1 — Daily use on real tools
 
 Use Fino for real project automation, one bounded increment at a time. The next
-primary workload is this project's build/check workflow (T1); reporting and data
+primary workload extends this project's accepted T1 check workflow with T2–T4; reporting and data
 tools supply reusable task helpers. Prefer an actual project need over another
 syntax demo. Develop functions interactively, then save them as ordinary modules
 and expose useful entry points through static task metadata.

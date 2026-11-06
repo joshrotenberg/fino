@@ -3900,3 +3900,54 @@ Snippet (actual final delivery result):
 ```text
 TOML delivery passed: copied Fino, query/check/compile boundaries, two real in-codec SIGINT/recovery rounds, relocated compiled consumers in two Lua hosts, complete notices/patch tree and independent TOML output
 ```
+
+## 2026-11-06 14:06 PST — next task-runner queue selected; cadence resuming
+
+State: roadmap/planning-only increment complete. Josh requested the next few
+priorities with task runner first and asked to re-enable the saved schedule.
+TOML/TL1 remains accepted at 0a8d939; no implementation/probe/gate was replayed.
+Reviewed ROADMAP.md, latest progress, dev/fino.toml, dev/fino_dev.fnl,
+docs/development-tasks.md and current project/process contracts/source. Observed
+concrete daily-use gap: dev exposes only check; it requires CARGO ROOT explicitly,
+and build/test remain manual Cargo commands despite the existing argv/status API.
+
+Selected bounded T2 -> T3 -> T4 queue: own-project build/test ordinary functions
+and wrappers; separate opt-in dev/fennel/fino.fnl facade capturing project/tool
+defaults without process probes; serial verify-rust composition through normal
+calls retaining original workspaces and stopping on failure. Keep static dev
+manifest, cwd/discovery/global contracts and existing check/run intact. Root
+manifest/CLI redesign/schedulers/package resolver and deferred D1–D4 stay outside
+selection. Standard Lua functions/tables and existing process/project APIs suffice;
+no new library algorithm is justified. Any new real utility need requires a reuse
+review, not an automatic custom replacement.
+
+First next bounded action: T2-A command/result design and the single build task
+slice using explicit CARGO ROOT, offline/locked/all-target build, inherited output,
+EOF stdin and native status/error/cancellation behavior. Test follows as another
+coherent slice; do not wrap the whole gate or recursively run it in task tests.
+T3 must first verify config arg[0]/root/override semantics through existing resolved
+file execution and symlink/other-cwd fixtures. T4 is explicitly Rust verification,
+not a replacement for PTY/codec/release acceptance.
+
+Changed: ROADMAP.md and this log only. Checked actual source/manifest/docs and
+owned source/new Markdown links, fences and diff; no runtime behavior changed and no Rust/PTY gate
+is claimed or necessary for this planning-only increment. Baseline's 161 Rust
+tests/33 PTY/seven probes remain inherited until new implementation. Actual new
+checks/results recorded by this turn's diff/content review. Initial all-link checks
+found unchanged historical links to unavailable ignored target/ review artifacts;
+source/new links pass, and historical links remain intact rather than fabricating
+evidence. No implementation check failed, and there were no user edits or
+provider/delegation/global installs. Blockers: none. Decision:
+prioritize using Fino itself daily over adding an unrelated library/demo.
+
+Git: fetched clean main/origin/main 0a8d939 and created
+docs/task-runner-next-queue before edits. Explicit reviewed docs commit,
+fast-forward merge and normal push follow review. Saved 30-minute heartbeat is
+being re-enabled with the T2–T4 queue; preserve id/name/thread/cadence/preferences.
+Actual refs/schedule result appear in chat. No implementation began this turn.
+
+Snippet (planned T3 syntax, not implemented):
+
+```sh
+fino --project dev/fennel --task test
+```
