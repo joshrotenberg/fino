@@ -3951,3 +3951,83 @@ Snippet (planned T3 syntax, not implemented):
 ```sh
 fino --project dev/fennel --task test
 ```
+
+## 2026-11-06 14:47 PST — T2-A build slice verified, T2 remains partial
+
+State: first coherent implementation chunk after the T2–T4 planning checkpoint.
+Defined the exact build contract before coding and implemented ordinary
+fino_dev.build/run-build plus the static build CARGO ROOT task. No test task,
+defaults facade or verify-rust composition exists yet. Keep cadence active;
+next bounded action is T2-B's test task using the selected offline/locked argv.
+
+Behavior: build validates exactly two nonempty UTF-8/no-NUL arguments before
+requiring process support. It calls CARGO build --offline --locked --all-targets
+once, child cwd ROOT, stdout/stderr inherit, stdin EOF. No shell, forwarded flags,
+probes, new dependencies/host APIs, parent context changes or implicit root lookup.
+Native process/cwd/PATH/output/cleanup rules remain unchanged. One mutable
+workspace retains success, total=1, completed=1/0, a single build step, original
+argv/result/failure and failed alias when needed. Inert describe reads current
+retained state. build prints no host summary; run-build prints Built 1 of 1
+step(s). on success and returns the same workspace, or raises ordinary failure
+through CLI status 1. Native exit/signal/partial data remains inspectable; typed
+interruption remains Interrupted/status 130, preserving prior effects without
+retry or fabricated interrupted-workspace retrieval.
+
+Existing check/run definitions are byte-identical to the parent source; the
+old T1 behavioral suite still passes. Import/help/metadata and malformed requests
+do not initialize process support, find Cargo or start a child. The dev manifest
+remains under dev/, with both check/build and no root/config format change.
+Standard Lua functions/tables and existing fino.process are sufficient; no
+library algorithm was reimplemented. Test/helpers and examples remain general
+ordinary functions callable in scripts/REPL/embedding, not a new task protocol.
+
+Changed: dev/{fino_dev.fnl,fino.toml}, tests/{development_build.rs,
+development_build_pty.py,development_tasks.rs}, README.md,
+docs/development-tasks.md, ROADMAP.md and this checkpoint. The old metadata test
+now expects the intentionally added second task and validates new functions'
+inert malformed-argument behavior; no acceptance assertion was merely removed.
+
+Fresh verification: all 48 serial commands passed: complete current ROADMAP gate
+(46 commands: five strict Rust checks, 34 PTY suites, seven probes), exact patch
+reconstruction, and a separate top-level Fino own-checkout build invocation after
+the gate. cargo test --offline --locked passed 164 Rust tests plus one rustdoc
+example; strict all-target Clippy, fmt --check, all-target build, warnings-denied
+rustdoc and every listed PTY/probe passed. No failed initial/final checks. Source
+hashes stayed unchanged during checks; only status/documentation finalization
+followed. Owned diff whitespace checks pass. No recursive task/acceptance gate:
+Rust/process test bodies use mocks or tiny external Cargo fixtures; this project's
+own Cargo build was called only separately at orchestration top level.
+
+Three new Rust tests cover literal argv/options, one result/return identity,
+live describe edits, native exit/signal/spawn/partial failure data, wrapper policy,
+unexpected object identity and actual typed cancellation/recovery. Existing import
+poisoning now covers build/run-build too. New real process/PTY suite verifies
+other-cwd/relative/PATH executable behavior with spaces/Unicode/semicolon names,
+EOF and inherited streams, one native attempt, prior effects and status 1 on exit
+7/signal 15, spawn failures, no failure -i handoff, live return numbering/identity,
+help/source/completion/inspection, embedding, real CLI SIGINT/reaping and terminal
+Ctrl-C recovery. A real dependency-free Cargo fixture fails at an example target
+with native exit 101 (proving all-targets), then builds successfully. Compiled
+Fennel module relocation works in Fino; ordinary Lua can import the definitions
+but execution explicitly requires fino.process. No native loader/provider work.
+
+Own-project command succeeded against this checkout and printed:
+
+```text
+Built 1 of 1 step(s).
+```
+
+Local evidence: target/fino-development-build-20261106T144448/
+{results,source-before-checks}.json and 01–48.log (48.log is own-project build).
+These are this macOS/Unix host's actual checks; older TL1/T1 evidence remains
+history rather than verification of this increment. No release/platform claim.
+
+Git: fetched clean main/origin/main 3a2cedf and created
+feat/development-build-task before edits. Explicit reviewed-file commit,
+fast-forward integration and normal push follow review; actual outcomes appear
+in chat/refs. No unrelated staging, providers/delegation, global installs,
+repository moves, force pushes/history rewriting. Decisions: preserve the T1
+shape/status/output contract and add only the build function/task this interval.
+Blockers: none requiring user input. Next: T2-B test/run-test, exactly CARGO test
+--offline --locked with the same live/native boundary; verify before T2 acceptance
+and before advancing T3/T4. Do not replay build implementation or its old gate.

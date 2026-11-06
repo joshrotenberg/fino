@@ -256,7 +256,7 @@ adding new runner mechanisms or unrelated libraries.
 
 | Order | Increment | First bounded slice / resulting use |
 | --- | --- | --- |
-| T2 | Own-project build and test tasks | Define the command/result contract, then add build first and test in a subsequent coherent slice. Ordinary explicit-CARGO/ROOT functions plus task wrappers under dev/; keep check unchanged. |
+| T2 | Own-project build and test tasks | Build slice verified November 6: ordinary build/run-build, static task, native/live results and own-checkout invocation; fresh full gate passed. Next: test/run-test slice. T2 remains partial; no test task/default facade/composition yet. |
 | T3 | Convenient opt-in Fennel task defaults | Add dev/fennel/fino.fnl as a facade over the same functions, binding the checkout root from resolved config-file context and choosing the literal cargo name without probing it. No required CARGO ROOT at every invocation. Preserve dev/fino.toml and avoid a root manifest. |
 | T4 | Serial verify-rust workflow | Compose check, test and build with normal calls; stop on first failure, preserve original returned workspaces/statuses and expose an inspectable aggregate. This is the documented Rust workflow, not the entire acceptance gate. |
 
@@ -1167,6 +1167,7 @@ automatically.
    python3 tests/cli_design_probe.py
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
+   python3 tests/development_build_pty.py
    python3 tests/json_design_probe.py
    python3 tests/json_pty.py
    python3 tests/report_json_pty.py

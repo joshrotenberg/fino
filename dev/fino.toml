@@ -6,3 +6,9 @@ module = "fino_dev"
 function = "run"
 description = "Check formatting, then strict Clippy; stop on first failure."
 args = ["CARGO", "ROOT"]
+
+[tasks.build]
+module = "fino_dev"
+function = "run-build"
+description = "Build all Cargo targets offline/locked and retain the result."
+args = ["CARGO", "ROOT"]

@@ -125,10 +125,13 @@ directory, select a file explicitly. Try:
 ```
 The included comparison task composes reporting functions serially, passing live
 values and preserving prior output on failure; no dependency-graph DSL is required.
-The project-owned [development task](docs/development-tasks.md) runs formatting
-validation then strict Clippy using ordinary functions and live process results:
+The project-owned [development tasks](docs/development-tasks.md) include a check
+that runs formatting validation then strict Clippy using ordinary functions and live process results:
 `fino --project dev --task check cargo ROOT`. Select the dev project and child
 ROOT explicitly; static task discovery and existing example projects stay separate.
+`fino --project dev --task build cargo ROOT` builds all Cargo targets offline and
+locked, retaining its live result with the same output/status policy. The separate
+test task and later default-argument facade remain planned.
 The [local compiler task](docs/build-task.md) uses the process library to compile
 explicit source/output pairs, retain captured results for inspection and stop on
 failure while preserving earlier artifacts.

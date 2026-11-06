@@ -1,10 +1,68 @@
 # Fino's own project tasks
 
+## T2-A build contract — November 6, 2026
+
+The selected build slice implements `fino_dev.build(CARGO, ROOT)` and `run-build` plus a
+static `build CARGO ROOT` task. Existing check/run behavior stays unchanged. Test
+and the later config-default/verify-rust workflows are not implemented by this
+slice. Standard Lua functions/tables and existing fino.process suffice; no new
+library algorithm or host API is required.
+
+Build executes exactly `CARGO build --offline --locked --all-targets`, once, with
+child cwd ROOT, inherited stdout/stderr and EOF stdin. Validate exactly two
+nonempty UTF-8/no-NUL strings before importing process support or starting a
+child. No shell, forwarded flags, tool probes, parent cwd/env/arg mutation or
+implicit checkout lookup. Existing relative executable/PATH/cwd rules apply.
+
+`build` returns one ordinary workspace without a host summary, using the same
+shape as check: success, total=1, completed=1 or 0, one attempted step named build,
+failed referencing that same step only on failure, and an inert describe closure.
+The step retains the original argv/cwd and process result or failure by identity,
+including native exit/signal/partial fields. Describe reads current retained data;
+it does not rerun a build. Earlier child output/cache/filesystem effects remain.
+`run-build` calls build, prints `Built 1 of 1 step(s).` on success and returns the
+same workspace. Normal failure raises its build status/message through CLI status
+1; typed interruption remains Interrupted/status 130 with existing process cleanup,
+not a returned failure or retry. Interrupted workspace retrieval is not promised.
+
+Import/help/listing must work without Cargo or process initialization. Real Cargo
+checks use a tiny external fixture; this project's own gate is never launched by
+a task test. Any own-checkout build invocation runs separately at top level.
+Source/live/compiled host use still needs fino.process; it is not bundled into
+ordinary Lua by compiling this project module.
+
+After building Fino, from the checkout:
+
+```sh
+./target/debug/fino --project dev --task-help build
+./target/debug/fino --no-init --no-history --project dev -i --task build cargo "$PWD"
+```
+
+At the prompt, inspect `(i (. workspace.steps 1 :result))`, `(h workspace.describe)`
+or call `(workspace.describe)`. Requiring fino_dev and calling build directly
+returns failure data without the task wrapper's raise. T2 remains partial until
+the separate test task is implemented and the full T2 criteria pass.
+
+Verification is in tests/development_build.rs and tests/development_build_pty.py:
+raw validation/inert import/help, original argv/result/failure identities, wrapper
+summary/status, actual typed interruption/recovery, literal executable/cwd/EOF,
+real SIGINT/reaping and live REPL recovery, source/help/embedding, a real tiny
+Cargo project's all-targets failure/success and compiled module relocation. The
+compiled module imports in ordinary Lua but execution still needs fino.process.
+The accepted T1 check tests also run; full T2 acceptance awaits the test task.
+
+Build slice verification November 6: fresh full gate passed (164 Rust tests plus
+one rustdoc example, 34 PTY suites, seven probes and strict Rust checks), together
+with provenance reconstruction and a separate top-level own-checkout build task:
+48 commands total. No failed check. T2-B test/run-test is the next slice; T2 is
+not accepted as complete by this checkpoint.
+
+## Completed T1 check workflow
+
 Status, November 5, 2026: first task complete. Its own-project invocation and
 fresh full gate passed: 132 Rust tests, 28 PTY suites, parser probe and strict
 Rust checks. [progress.md](progress.md) records the actual checks and handoff.
-The [current roadmap](../ROADMAP.md) puts this project-automation slice before
-C2/C3. Existing examples already prove task discovery and ordinary-function
+The November 5 queue put this project-automation slice before C2/C3. Existing examples already prove task discovery and ordinary-function
 composition; T1 makes those facilities useful for developing Fino itself.
 
 ## First task and explicit project selection
