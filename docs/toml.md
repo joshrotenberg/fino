@@ -4,12 +4,12 @@ Selected November 6, 2026: reusable TOML support from scripts, ordinary-function
 tasks, REPL and embedding. This is independent of static fino.toml project parsing
 and executable fino.fnl loading; neither project contract changes here.
 
-Status: **public codec boundary implemented; TL1 remains partial**. Ordinary
+Status: **TL1 accepted November 6, 2026 after the fresh full gate**. Ordinary
 `require("fino.toml")` is available with lazy Runtime loading and actual-function
 help metadata. The original six upstream files are unchanged, with a reproducible
-derived parser/encoder and focused cross-host evidence. The ordinary script/task workspace now has source/live interaction coverage;
-compiled/relocated and copied-executable delivery acceptance is next.
-The saved 30-minute schedule remains active for this selected queue.
+derived parser/encoder and focused cross-host evidence. The ordinary script/task workspace has source/live interaction and compiled/
+relocated/copied-executable delivery coverage. The selected queue is complete;
+stop and pause the saved cadence for the next human scope decision.
 
 ## Upstream evidence and pin
 
@@ -104,23 +104,22 @@ and temporal(kind,text), with these contracts:
   Explain post-allocation/output checks and parser nesting limits honestly;
   this is not a resource sandbox. Do not mutate the host's numeric locale.
 
-## Bounded scheduled queue
+## Completed TL1 queue
 
-1. **TL1-A — current qualification checkpoint:** primary-source comparison,
-   immutable baseline/notices and reproducible cross-host hazard observations.
-   Complete as a checkpoint; library compatibility is still unresolved.
+1. **TL1-A — complete:** primary-source comparison, immutable baseline/notices
+   and reproducible cross-host raw hazards retained as regression evidence.
 2. **TL1-B — private compatibility proof complete:** numeric/error, container/
    temporal and inline-key/string-size patches proven below. The immutable source
    and cumulative exact patch retain positive/negative cross-host evidence. This
    is bounded qualification, not full upstream conformance or public API acceptance.
-3. **TL1-C — consumer slice implemented:** public pure-Lua module/lazy loaders,
-   actual function metadata and a real file-inspection workspace with script/two
-   task forms. Source/live/query tests pass; finish delivery/full gate in TL1-D.
-4. **TL1-D:** verify scripts, static/executable project tasks, REPL completion/
-   help/source/inspection, live -i/public embedding values, malformed errors and
-   actual cancellation/recovery; copied binary and complete source-free ordinary-
-   Lua dependency/license/patch delivery; fresh full ROADMAP gate plus new suites.
-   Only then accept general TOML support and stop for a new scope decision.
+3. **TL1-C — complete:** public pure-Lua module/lazy loaders, actual function
+   metadata and a real file-inspection workspace with script/two task forms,
+   source/live/query and native error/cancellation tests.
+4. **TL1-D — complete:** source/compiled scripts, static/executable tasks, live
+   REPL/help/source/completion/inspection and public embedding identities; real
+   signal/native typed cancellation/recovery; copied binary and complete explicit
+   ordinary-Lua artifact/license/patch delivery; fresh full gate passed. Stop
+   for new scope rather than implementing another capability.
 
 Preserve the implemented JSON library and both project formats. No automatic
 TOML CLI mode, task DSL, new native loader, event loop, provider or D1–D4 work.
@@ -319,7 +318,50 @@ PTYs for return identity, completion, help/source/inspection and mutable tempora
 round trips. Rust fixtures cover actual file embedding, original references,
 shallow closure behavior, I/O cleanup/errors and typed native read interruption.
 
-This is not final TL1 acceptance. Next verify compiled/relocated ordinary Lua
-consumer plus complete adapter/engine/license/provenance/patch tree, copied
-executable operation and remaining consumer-level cancellation/recovery boundaries,
-then run the fresh complete gate before accepting TL1 and stopping for new scope.
+That source/live checkpoint left compiled/relocated/copy delivery, remaining
+signal checks and the final gate for TL1-D, now completed below.
+
+
+## Delivery verification — TL1-D
+
+[Explicit artifact instructions](../examples/toml/README.md#explicit-ordinary-lua-delivery)
+include generated consumer Lua, the portable adapter/derived engine, and the
+complete original vendor/license/provenance/compatibility patch tree. Compilation
+does not bundle dependencies or create parents; no new project format is added.
+`tests/toml_delivery_pty.py` compiles and relocates temporary consumer artifacts,
+removes only temporary copied source examples, excludes ambient/native/checkout
+Lua paths, and verifies the same consumer under copied Fino and ordinary Lua.
+There are no Fennel source files in the artifact, and ordinary Lua loads no Fennel
+runtime. Original upstream files and every copied license/manifest/patch/engine
+byte match; the executable copy matches the built binary. No host checkout is
+moved/deleted or global package installed.
+
+The fixture exercises mutable temporal/container/string round trips, exact helper
+returns, replacement/invalid edits, malformed input lines, native missing-file
+failures and unchanged input files. Python tomllib independently confirms produced
+TOML types, including empty arrays/objects and date-looking strings. Compiled -i
+retains workspace/result identity. Copied-executable source/task/query/check/
+compile cases preserve effect boundaries; fresh full-gate source fixtures also
+exercise poisoned lazy codec/task/I/O/startup dependencies.
+
+Two real Ctrl-C rounds are synchronized inside the numeric serializer during an
+actual workspace encode, beneath the engine and public codec protected calls.
+The fixture restores the formatter, rethrows the original interruption, verifies
+earlier edits and performs a successful encode/decode afterward. This complements
+the native typed decoder/encoder/read callbacks in Rust tests; it does not promise
+async cancellation while standard native I/O blocks. Other-platform/ABI/full
+upstream-conformance and comment/order preservation claims remain outside scope.
+
+
+## Acceptance checkpoint — November 6, 2026
+
+All 45 current ROADMAP gate commands plus exact patch reconstruction passed in a
+fresh unchanged-source run: 161 Rust tests and one rustdoc example, strict locked/
+offline Clippy/fmt/build/warnings-denied rustdoc, all 33 PTY suites and seven probes.
+This includes both Lua-host API/locale/numeric/kind/key/raw evidence and the new
+source/live workspace and compiled/copy delivery suites. No failed final check or
+production code change was needed in the delivery slice. Evidence is recorded in
+`docs/progress.md`; acceptance is limited to the documented host/ABI/locale/value/
+resource contracts, not full upstream conformance or release/platform claims.
+The queue is complete; no new scope is selected and the cadence stops for a human
+scope decision with saved settings retained.

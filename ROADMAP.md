@@ -245,28 +245,27 @@ The completed R/S milestones provide the foundation. Project task workflows now
 supply the primary evidence for the scope/order of the later milestones. These are
 product priorities, not permission to implement every phase automatically.
 
-### Current execution queue — general TOML, November 6, 2026
+### Completed general TOML queue — accepted November 6, 2026
 
 Josh selected reusable TOML data support and re-enabled the existing 30-minute
 cadence after FL1. The [TL1 contract/qualification](docs/toml.md) is current.
 Tasks remain ordinary functions; use a Lua library with explicit data/error
-policies. The static Rust TOML project reader and fino.fnl loader are independent
-and must not change in this milestone.
+policies. The static Rust TOML project reader and fino.fnl loader remain independent
+and unchanged. TL1 is accepted after the fresh full gate; no next scope is selected.
 
 | Chunk | Work | State / next bounded action |
 | --- | --- | --- |
-| TL1-A | Compare/pin upstream and reproduce raw behavior | Qualification checkpoint complete: immutable Tinytoml source/notices, both Lua hosts, ten baseline cases and nine known hazards. No public codec installed or accepted. |
-| TL1-B | Prove a bounded compatibility patch or reselect | Private compatibility proof complete November 6: all nine baseline hazards addressed with exact cumulative patch and cross-host numeric/kind/key/size evidence. Public boundary now implemented in TL1-C; complete consumer/interaction/delivery before TL1 acceptance. No parser rewrite. |
-| TL1-C | Public ordinary module/lazy loader and real consumer | Implemented source/live consumer slice November 6: public API/lazy help, ordinary file reader/workspace with script and both task forms, inert queries, other-cwd/live embedding/error tests. TL1-D delivery/full-gate acceptance remains. |
-| TL1-D | Delivery/interaction/full-gate acceptance | Scripts/tasks/REPL/-i/embedding, typed cancellation, complete portable Lua/license/patch tree, copied executable and fresh full gate. Only then accept TL1. |
+| TL1-A | Compare/pin upstream and reproduce raw behavior | Complete: immutable Tinytoml pin/notices and both-host raw hazard evidence; original raw engine remains unexposed unchanged. |
+| TL1-B | Prove a bounded compatibility patch or reselect | Complete: all nine reproduced raw hazards addressed by a reproducible derived snapshot; original source retained. Cross-host numeric/kind/key/size proof, no parser rewrite. |
+| TL1-C | Public ordinary module/lazy loader and real consumer | Complete: public portable module/lazy actual-function help; ordinary file workspace with script and both task forms, inert queries, other-cwd/live embedding/error checks. |
+| TL1-D | Delivery/interaction/full-gate acceptance | Complete November 6: copied Fino and relocated compiled consumers in both Lua hosts, complete license/provenance/patch tree, two real in-codec Ctrl-C recoveries. Fresh 45-command gate plus reconstruction passed: 161 Rust tests + rustdoc, 33 PTY suites, seven probes and strict checks. TL1 accepted. |
 
-Keep this queue active, one coherent chunk per interval; resume partial selected
-work first. The raw baseline loses/corrupts values in reproduced cases and must
-not be shipped as a public codec unchanged. A thin adapter/compatibility patch
-must preserve or explicitly reject values; no silent loss. No new parser,
-resolver, project format/default, native/event loop, provider or deferred track.
-At verified TL1 completion stop for a new scope decision with cadence settings
-retained. FL1 and previous queues are complete; do not replay them.
+The selected TL1 queue is complete. Stop for the next human scope decision and
+pause the saved cadence with settings retained. No unselected implementation or
+deferred D1–D4 work is authorized. Preserve the original raw hazard probe and
+exact upstream/derived patch provenance as regression evidence. The public value
+codec makes no full upstream conformance, comment/order preservation, arbitrary-
+precision, other-platform/ABI or asynchronous native-I/O cancellation promise.
 
 ### Completed Fennel project queue — November 6, 2026
 
@@ -1114,6 +1113,7 @@ automatically.
    python3 tests/toml_keys_limits_probe.py
    python3 tests/toml_api_probe.py
    python3 tests/toml_workspace_pty.py
+   python3 tests/toml_delivery_pty.py
    ```
 
    Include new relevant suites as they are added. Separate newly executed checks

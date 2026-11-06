@@ -57,8 +57,20 @@ At the prompt, `(h workspace.encode)`, `(i workspace.value)` and
 and explicit ordinary-Lua delivery are documented in the module walkthrough.
 The [fino.fnl project format](docs/fennel-project-loading.md) supplies executable
 configuration with ordinary task functions; general JSON/TOML data libraries remain useful independently.
-General TOML is [selected for qualification](docs/toml.md); no `fino.toml` data
-module is implemented yet. Its raw upstream hazards must be resolved before exposure.
+The lazy [TOML data module](docs/toml.md), `require("fino.toml")`, reuses a pinned
+pure-Lua Tinytoml engine with a reproducible compatibility patch. Mutable empty
+arrays/objects and explicit temporal values survive round trips; date-looking
+strings stay strings. Expected failures return data and native interruption stays
+typed. The [file workspace example](examples/toml/README.md) works as a script,
+ordinary task function or live REPL value:
+
+```sh
+./target/debug/fino --no-init --no-history --project examples/toml -i --task inspect examples/toml/sample.toml
+```
+
+Edit `workspace.value`, then call `(workspace.encode)` to return TOML without
+writing the file. Source/task help is lazy; explicit ordinary-Lua artifact delivery
+and numeric/UTF-8/resource limits are documented in the walkthrough.
 
 ```sh
 # Interactive shell, with an example startup toolkit

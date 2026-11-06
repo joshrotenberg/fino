@@ -1,6 +1,7 @@
 # Editable TOML workspace
 
-Run from the Fino checkout (use absolute script/project paths from elsewhere):
+With fino on PATH, run from the checkout (use absolute script/project paths
+from elsewhere, or use ./target/debug/fino for a local build):
 
 ```sh
 fino examples/toml/inspect.fnl examples/toml/sample.toml
@@ -56,5 +57,49 @@ which defers tools/codec loading to the ordinary task function body. The runtime
 normal module cache applies; no implicit reload happens.
 
 The [public codec contracts](../../docs/toml.md) document numeric, temporal, UTF-8
-and resource limits. This consumer slice has script/task/live REPL/embedding checks;
-compiled/relocated and copied-executable delivery acceptance follows separately.
+and resource limits. Source/live interaction and delivery are checked separately
+by toml_workspace_pty.py and toml_delivery_pty.py.
+
+
+## Explicit ordinary-Lua delivery
+
+Compile only the consumer module/script:
+
+```sh
+fino --compile -o ARTIFACT/toml_tools.lua examples/toml/toml_tools.fnl
+fino --compile -o ARTIFACT/inspect.lua examples/toml/inspect.fnl
+```
+
+Create the artifact/parent directories explicitly first. The compiler does not
+create missing parents or bundle dependencies. Include this complete tree:
+
+```text
+ARTIFACT/
+  inspect.lua                  # generated consumer script
+  toml_tools.lua               # generated ordinary module
+  fino/toml.lua                # copy lua/fino/toml.lua
+  fino/_tinytoml.lua            # copy vendor/tinytoml/compat/tinytoml.lua
+  vendor/tinytoml/              # entire original + compatibility tree, unchanged
+```
+
+The vendor tree includes the MIT LICENSE, original source/README/rockspec/test
+harnesses/manifest, and compatibility source/README/manifest/cumulative patch.
+Keep it alongside generated artifacts; the loader uses the two files in fino/.
+The duplicate derived engine is byte-identical and its hash matches the manifest.
+Git/patch tools are development/provenance tools, not Lua runtime dependencies.
+Do not compile a project manifest into a new Lua project format.
+
+For ordinary Lua, point LUA_PATH (and the applicable versioned LUA_PATH variable)
+at the absolute `ARTIFACT/?.lua` path. Then `lua ARTIFACT/inspect.lua FILE` runs
+silently, or `require("toml_tools").read(FILE)` returns an editable workspace.
+Native signed-int64 Lua with standard UTF-8 support is required; Lua 5.4 in Fino
+and ordinary Lua 5.5 were qualified here. No Fennel compiler/runtime or native
+module is required by these compiled consumer files. A copied Fino binary embeds
+the codec; external ordinary Lua requires the explicit module/license tree above.
+
+The delivery fixture relocates only temporary artifacts, removes only temporary
+copied source examples, excludes ambient/native/checkout Lua paths and checks
+source-free consumer execution, independent TOML decoding and compiled -i identity.
+It also checks copied-executable script/task/query/check/compile behavior and two
+real Ctrl-C/recovery rounds inside the numeric serializer under both protected
+calls. That signal fixture exercises running Lua code, not blocked native file I/O.

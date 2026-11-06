@@ -51,7 +51,7 @@ def check():
     if destination:
         Path(destination).write_text(json.dumps(observations, indent=2) + '\n')
     print('TOML raw qualification passed in', len(observations),
-          'hosts: unchanged pin/notices, 10 baseline cases and 9 reproduced hazards; no public codec accepted')
+          'hosts: unchanged pin/notices, 10 baseline cases and 9 reproduced hazards; raw engine remains unexposed unchanged')
 
 
 if __name__ == '__main__':

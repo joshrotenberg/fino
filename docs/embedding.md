@@ -15,6 +15,13 @@ directly. The current lockfile builds mlua 0.12.2 with vendored Lua 5.4. Fennel 
 the support modules are compiled into the library with `include_str!`; no compiler
 download or system Lua/Fennel installation is required at runtime.
 
+Each Runtime lazily provides `require("fino.toml")` for general-purpose TOML data,
+independent of the Rust project-manifest parser. Its ordinary functions preserve
+mutable container/temporal kinds and return expected failures as data without I/O.
+The [TOML workspace example](../examples/toml/README.md) can run through this same
+host and return editable original values/helpers. See [codec contracts](toml.md)
+for arity, type/resource limits, error identity and explicit ordinary-Lua delivery.
+
 For static TOML project paths and ordinary-function tasks, use `Project::load` or
 `Project::discover`, then `project.configure(&runtime)` before evaluating code or
 admitting a session. `tasks()` reads static metadata without a VM;

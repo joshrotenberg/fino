@@ -51,7 +51,7 @@ def check():
     if destination:
         Path(destination).write_text(json.dumps(observations, indent=2)+'\n')
     print('TOML private kinds passed in', len(observations),
-          'hosts: mutable empty containers, explicit temporals, ordinary strings, edits/rejections/GC; Python tomllib agrees; TL1 remains partial')
+          'hosts: mutable empty containers, explicit temporals, ordinary strings, edits/rejections/GC; Python tomllib agrees')
 
 
 if __name__ == '__main__':

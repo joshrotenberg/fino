@@ -51,7 +51,7 @@ def check():
     if destination:
         Path(destination).write_text(json.dumps(observations, indent=2)+'\n')
     print('TOML private keys/limits passed in', len(observations), 'hosts:', len(keys),
-          'keys, independent tomllib decoding, exact/over byte limits and pre-scanner rejection; TL1 remains partial')
+          'keys, independent tomllib decoding, exact/over byte limits and pre-scanner rejection')
 
 
 if __name__ == '__main__':

@@ -3820,3 +3820,83 @@ Snippet (actual tested source-workspace interaction):
 (set workspace.value.when.text "2020-02-29")
 (workspace.encode)
 ```
+
+## 2026-11-06 11:55 PST — TL1-D accepted: explicit delivery, signal recovery and full gate
+
+State: TL1 general-purpose TOML is complete and accepted within docs/toml.md's
+stated value/host/resource contracts. No next implementation scope is selected.
+Stop scheduled work for the next human decision and pause the saved cadence with
+settings retained. Do not invent scope or begin deferred D1–D4 tracks.
+
+Added tests/toml_delivery_pty.py: copy built Fino and verify binary hash; exercise
+source script/both task forms and inert queries with a broken task module, plus
+source check/compile that never executes runtime requires. Compile only temporary
+consumer module/script into an explicit artifact, with public adapter, derived
+engine and complete original vendor/license/README/rockspec/harness/manifest plus
+compatibility source/README/manifest/cumulative patch tree. Relocate that artifact,
+remove only copied temporary source examples and exclude ambient/native/checkout
+Lua paths. The actual checkout is neither moved nor removed. No Fennel source
+files/runtime are needed by the ordinary-Lua consumer, and no Lua project format,
+implicit bundling or package resolver was added.
+
+Copied Fino and installed ordinary Lua run the compiled consumer from another cwd.
+The exercise preserves literal filename/return arity, original mutable workspace/
+closures, temporal edits and ordinary strings, replacement and invalid edits,
+malformed line/native file errors, and unchanged input files. Python tomllib
+independently verifies output date/string and empty array/object kinds, including
+quoted inline keys. Every artifact's original/license/provenance/engine/patch
+bytes match, with explicit derived/patch SHA-256 checks. Compiled -i retains live
+workspace/result identity. Copy delivery is this host/architecture, not a release
+or cross-platform guarantee.
+
+Two real terminal Ctrl-C rounds are synchronized inside a numeric formatter during
+workspace.encode, beneath the engine and public adapter protected calls. The
+fixture restores the formatter and rethrows the original interruption; earlier
+workspace edits remain, and subsequent encode/decode succeeds after each signal.
+Signal transcript is retained with artifact output evidence. This supplements the
+native typed parser/encoder/read callbacks in Rust tests; blocked native file I/O
+is not made asynchronously cancellable. No runtime/codec implementation changed.
+
+Changed: tests/toml_delivery_pty.py; existing TOML probe completion labels now
+describe their focused/raw observations without obsolete global partial-state
+claims; README.md, docs/{toml.md,embedding.md}, examples/toml/README.md,
+ROADMAP.md and this log. Root README's stale no-module statement is replaced with
+actual API/example usage. Explicit ordinary-Lua artifact instructions include all
+dependencies/notices and parent-directory ownership. Original source/derived
+engine/public API/consumer behavior remains unchanged.
+
+Fresh verification: all 46 commands passed in one unchanged-source run: exact
+patch reconstruction plus the 45-command complete current ROADMAP gate (five
+Rust checks, 33 PTY suites, seven probes). cargo test --offline --locked passed
+161 Rust tests plus one rustdoc example; strict all-target Clippy, fmt --check,
+all-target build and warnings-denied rustdoc passed. All existing/source/live/
+compiled delivery suites passed. Both Lua 5.4 and ordinary Lua 5.5 ran relocated
+API/consumer evidence; actual comma-locale rejection/recovery, native int64/float/
+negative-zero/resource/error/cancellation semantics and original raw hazards were
+freshly verified. No failed initial/final check in this slice. All source hashes
+were unchanged through checks; only acceptance/status documentation is finalized
+afterward. Owned diff whitespace checks pass; original upstream/patch context
+whitespace remains intact. No recursive acceptance through dev check task.
+
+Local evidence: target/fino-toml-acceptance-20261106T115254/
+{results,source-before-checks,delivery-observations,api-observations,
+key-observations,kind-observations,numeric-observations,
+raw-baseline-observations}.json and 01–46.log. Delivery evidence retains both
+independently decoded outputs and the two-round real signal transcript. Previous
+C1/C2 evidence remains inherited history, not substituted for these fresh checks.
+No full upstream-conformance, arbitrary-precision, canonical/comment editing,
+other-platform/ABI or native event-loop/provider claim.
+
+Git: fetched clean main/origin/main 8dd2509, created test/toml-delivery-acceptance
+before edits. Explicit reviewed-file commit, fast-forward integration and normal
+push follow final review; actual outcomes appear in chat/refs. No unrelated edits,
+providers/delegation, global installs, repository creation/moves, releases,
+force pushes or history rewriting. Decisions: retain explicit complete portable
+artifact delivery and the current core/project/JSON contracts. Blockers: none.
+Next bounded action: await Josh's next scope selection; cadence stopping here.
+
+Snippet (actual final delivery result):
+
+```text
+TOML delivery passed: copied Fino, query/check/compile boundaries, two real in-codec SIGINT/recovery rounds, relocated compiled consumers in two Lua hosts, complete notices/patch tree and independent TOML output
+```

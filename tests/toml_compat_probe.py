@@ -78,7 +78,7 @@ def check():
     destination=os.environ.get('FINO_TOML_COMPAT_EVIDENCE')
     if destination:Path(destination).write_text(json.dumps(observations,indent=2)+'\n')
     print('TOML private numeric/error compatibility passed:',len(cases),'integer cases in',
-          len(observations),'hosts; float/special/underflow/locale/error identity and exact patch verified; TL1 remains partial')
+          len(observations),'hosts; float/special/underflow/locale/error identity and exact patch verified')
 
 
 if __name__=='__main__':check()

@@ -1,4 +1,4 @@
-"""Focused portable TOML API corpus; later consumer/interactive delivery is separate."""
+"""Focused portable TOML API corpus; consumer/delivery has its own suites."""
 import json
 import os
 from pathlib import Path
@@ -60,7 +60,7 @@ print('TOML_API_LOCALE: comma-exercised='..tostring(comma))
     if destination:
         Path(destination).write_text(json.dumps(observations, indent=2)+'\n')
     print('TOML public boundary corpus passed in', len(observations),
-          'copied-source Lua hosts; consumer/interactive milestone remains partial')
+          'copied-source Lua hosts; focused boundary verified')
 
 
 if __name__ == '__main__':
