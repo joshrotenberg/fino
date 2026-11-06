@@ -1,0 +1,8 @@
+version = 1
+paths = ["."]
+
+[tasks.inspect]
+module = "toml_tools"
+function = "run"
+description = "Read one TOML FILE and return an editable workspace without printing."
+args = ["FILE"]

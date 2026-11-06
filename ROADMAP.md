@@ -257,7 +257,7 @@ and must not change in this milestone.
 | --- | --- | --- |
 | TL1-A | Compare/pin upstream and reproduce raw behavior | Qualification checkpoint complete: immutable Tinytoml source/notices, both Lua hosts, ten baseline cases and nine known hazards. No public codec installed or accepted. |
 | TL1-B | Prove a bounded compatibility patch or reselect | Private compatibility proof complete November 6: all nine baseline hazards addressed with exact cumulative patch and cross-host numeric/kind/key/size evidence. Public boundary now implemented in TL1-C; complete consumer/interaction/delivery before TL1 acceptance. No parser rewrite. |
-| TL1-C | Public ordinary module/lazy loader and real consumer | Partial November 6: decode/encode, explicit type helpers, raw/resource/error boundary and lazy loaders/actual help implemented. Next: real script/task workspace and query-inert consumer; then interaction/delivery. |
+| TL1-C | Public ordinary module/lazy loader and real consumer | Implemented source/live consumer slice November 6: public API/lazy help, ordinary file reader/workspace with script and both task forms, inert queries, other-cwd/live embedding/error tests. TL1-D delivery/full-gate acceptance remains. |
 | TL1-D | Delivery/interaction/full-gate acceptance | Scripts/tasks/REPL/-i/embedding, typed cancellation, complete portable Lua/license/patch tree, copied executable and fresh full gate. Only then accept TL1. |
 
 Keep this queue active, one coherent chunk per interval; resume partial selected
@@ -1113,6 +1113,7 @@ automatically.
    python3 tests/toml_kinds_probe.py
    python3 tests/toml_keys_limits_probe.py
    python3 tests/toml_api_probe.py
+   python3 tests/toml_workspace_pty.py
    ```
 
    Include new relevant suites as they are added. Separate newly executed checks

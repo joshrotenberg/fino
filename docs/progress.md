@@ -3731,3 +3731,92 @@ Snippet (actual newly executed Fennel runner output):
 ```text
 date-local	2024-02-29
 ```
+
+## 2026-11-06 11:25 PST — TL1-C2 verified: ordinary TOML file workspace
+
+State: one coherent consumer/source-live slice complete. TL1-C's ordinary module,
+script and both task callers now work; TL1 remains incomplete until TL1-D's
+compiled/relocated, copied-executable, remaining cancellation and fresh full-gate
+acceptance. Keep the saved 30-minute cadence active for that bounded next slice.
+
+Defined the example contract before implementation: toml_tools.read(path) requires
+exactly one nonempty filename and returns workspace,nil or nil,failure without
+output. run(path) is the script/task wrapper returning one workspace or raising
+an expected failure with literal path/message for CLI status 1. Invalid arity/types
+raise before I/O. Caller cwd determines literal data paths (including --help/-);
+script/project roots determine module imports. No new parser or CLI mode.
+
+Standard Lua binary file I/O reads at most 16 MiB plus one byte; close is attempted
+before codec initialization/decoding. Empty files produce empty TOML documents.
+Expected native file failures retain read kind, operation, path/message and code;
+expected codec failures retain kind/message/optional line plus path. A thrown read
+error remains primary even if close throws; otherwise unexpected close exceptions
+propagate. Expected read failures retain secondary close-message/close-code when
+close also fails. No decode after close failure, rollback or new async/native-I/O
+cancellation promise. Unexpected error objects and actual native interruption
+retain identity; the fixture confirms close-attempt effects and recovery.
+
+Workspace.value is the actual decoded mutable table. Its documented encode closure
+reads the current workspace.value, so nested edits and replacement are live and
+invalid edits return codec failures. No helper functions are serialized, files
+written/reread, automatic reload or display copy introduced. Normal scope/module
+cache/result numbering/diagnostics/return semantics are preserved.
+
+Added examples/toml/{toml_tools.fnl,inspect.fnl,fino.toml,sample.toml,README.md}
+and a separate examples/toml/fennel/fino.fnl. Both task forms call the same ordinary
+function; nested manifest placement avoids format ambiguity and preserves existing
+examples/root discovery. Import and query paths do not initialize TOML or read data;
+Fennel setup retains its explicit executable policy. No production Rust/runtime,
+public codec, JSON, engine bytes or project parser changed.
+
+Changed besides the example tree: tests/toml_workspace.rs,
+tests/toml_workspace_pty.py, ROADMAP.md, docs/toml.md and this log. The consumer
+README defines I/O/error/return ownership and usable script/task/REPL commands.
+
+New verification: seven final commands passed: full cargo test --offline --locked
+(161 Rust tests plus one rustdoc example), strict all-target Clippy, fmt --check,
+all-target build, warnings-denied rustdoc, new toml_workspace_pty.py suite and exact
+patch/provenance reconstruction. Three new Rust tests exercise actual-file public
+embedding, live original table/temporal/helper references, helper documentation,
+replacement/invalid edits, inert import, native read/close failures and precedence,
+strict arguments before I/O, unexpected object identity and actual typed native
+read interruption with close-attempt effects and recovery. Source hashes unchanged
+through final checks; owned diff whitespace checks pass. No failed check in this
+slice. Initial inspection tried a nonexistent historical example filename; used
+the discovered examples/project-fennel/fino.fnl reference without modifying it.
+
+New real process/PTY suite passes from another cwd for the script, static task and
+executable Fennel task: literal spaces/Unicode/option-shaped filenames; empty,
+missing, malformed, oversized input and wrong arity; no stdout on success/errors;
+check/compile source-only behavior; piped -i workspace identity/return count/cwd;
+actual script/both-task/public Rust embed PTYs with tab completion, actual function
+help, source lookup, temporal inspection, edits/invalid edits/encode round trips.
+Broken task module, poisoned codec/I/O and startup fixtures prove query boundaries.
+Original data remains unchanged after all encoding. This is source/live consumer
+coverage, not compiled ordinary-Lua/copy delivery acceptance. Earlier full C1 gate
+is inherited; existing broad PTY/probe suites were not redundantly rerun for this
+example-only slice. The full future ROADMAP gate now includes this suite (44
+commands before new delivery suites) and must pass again at TL1 acceptance.
+
+Local evidence: target/fino-toml-workspace-checks-20261106T112322/
+{results,source-before-checks}.json and 01–07.log. Checks are this macOS host and
+embedded Lua 5.4; the prior portable Lua 5.5 evidence is inherited, not verification
+of compiled example delivery. No providers/delegation/global installs.
+
+Git: fetched clean main/origin/main 1983e0d, created feat/toml-workspace-example
+before edits; explicit reviewed-file commit, fast-forward integration and normal
+push follow final review. Outcomes appear in chat/refs. No unrelated edits,
+force push/history rewrite or repository moves. Decisions: ordinary standard Lua
+I/O, explicit failure-data library versus raising wrapper, bounded read/close
+ownership, and live value closure; no new filesystem API/save/task machinery.
+Blockers: none requiring user input. Next bounded action: TL1-D compiled/relocated
+consumer plus complete ordinary-Lua dependency/license/provenance/patch tree,
+copied executable and remaining cancellation/interaction boundary fixtures; then
+fresh full acceptance gate and stop for the next human scope decision.
+
+Snippet (actual tested source-workspace interaction):
+
+```fennel
+(set workspace.value.when.text "2020-02-29")
+(workspace.encode)
+```

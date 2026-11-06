@@ -7,8 +7,8 @@ and executable fino.fnl loading; neither project contract changes here.
 Status: **public codec boundary implemented; TL1 remains partial**. Ordinary
 `require("fino.toml")` is available with lazy Runtime loading and actual-function
 help metadata. The original six upstream files are unchanged, with a reproducible
-derived parser/encoder and focused cross-host evidence. The real script/task
-consumer and full interactive/copied/compiled delivery acceptance are next.
+derived parser/encoder and focused cross-host evidence. The ordinary script/task workspace now has source/live interaction coverage;
+compiled/relocated and copied-executable delivery acceptance is next.
 The saved 30-minute schedule remains active for this selected queue.
 
 ## Upstream evidence and pin
@@ -113,9 +113,9 @@ and temporal(kind,text), with these contracts:
    temporal and inline-key/string-size patches proven below. The immutable source
    and cumulative exact patch retain positive/negative cross-host evidence. This
    is bounded qualification, not full upstream conformance or public API acceptance.
-3. **TL1-C — partial:** public pure-Lua module/lazy loaders and actual function
-   metadata implemented. Next add a real file-inspection task/script returning an
-   editable workspace; help/listing must not run its body or initialize TOML.
+3. **TL1-C — consumer slice implemented:** public pure-Lua module/lazy loaders,
+   actual function metadata and a real file-inspection workspace with script/two
+   task forms. Source/live/query tests pass; finish delivery/full gate in TL1-D.
 4. **TL1-D:** verify scripts, static/executable project tasks, REPL completion/
    help/source/inspection, live -i/public embedding values, malformed errors and
    actual cancellation/recovery; copied binary and complete source-free ordinary-
@@ -287,3 +287,39 @@ ambient/native paths excluded, plus external comma-locale rejection/recovery.
 This focused boundary proof is not the remaining task/REPL/compiled/copy-delivery
 acceptance. The earlier sections describe historical private checkpoints; their
 no-public-module statements apply to those checkpoints, not this current slice.
+
+
+## File-inspection consumer — TL1-C2
+
+[The TOML workspace example](../examples/toml/README.md) defines ordinary
+`toml_tools.read(path)` and `toml_tools.run(path)` functions. `read` returns exactly
+`workspace,nil` or `nil,failure`; usage mistakes raise before I/O. It opens a
+literal caller-relative filename in binary mode, reads at most 16 MiB plus one
+byte, and attempts close before codec loading/decoding. Expected file errors retain
+native message/code with a read kind, operation and path. Codec failures preserve
+their data contract plus the file path. Unexpected thrown values, including native
+interruption, propagate without coercion; the example documents read/close error
+priority and partial effects. Blocking native I/O has no new async-cancel promise.
+
+The workspace holds the actual decoded mutable value and literal input path.
+Its documented `encode()` closes over the workspace and reads its current value,
+so nested edits or replacement remain live. It returns the codec's exact two
+values; no file write, reread or automatic reload. `run` returns one workspace or
+raises expected failures for script/task status, keeping the reusable data-return
+function separate from presentation.
+
+`inspect.fnl`, a static `fino.toml` task and the separate nested `fennel/fino.fnl`
+task all call that same function. The nested manifest avoids format ambiguity;
+data cwd and module paths retain normal runner/project behavior. Import/help/
+listing do not initialize TOML or read data; the Fennel setup retains its explicit
+evaluation policy. Checks use broken task modules, poisoned codec loaders/I/O and
+startup files, plus other-cwd literal filenames, empty/malformed/missing/oversize
+inputs, source check/compile, piped -i, and actual script/both-task/public-host
+PTYs for return identity, completion, help/source/inspection and mutable temporal
+round trips. Rust fixtures cover actual file embedding, original references,
+shallow closure behavior, I/O cleanup/errors and typed native read interruption.
+
+This is not final TL1 acceptance. Next verify compiled/relocated ordinary Lua
+consumer plus complete adapter/engine/license/provenance/patch tree, copied
+executable operation and remaining consumer-level cancellation/recovery boundaries,
+then run the fresh complete gate before accepting TL1 and stopping for new scope.
