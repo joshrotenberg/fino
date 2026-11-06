@@ -10,7 +10,7 @@
 +assert(math.type and math.maxinteger == 0x7fffffffffffffff
 +   and math.mininteger == -math.maxinteger - 1,
 +   "Tinytoml compatibility requires native signed 64-bit Lua integers")
-+tinytoml._FINO_COMPAT = "kinds-2"
++tinytoml._FINO_COMPAT = "keys-limits-3"
 +-- Plain mutable values; weak metadata preserves kind without public length keys
 +-- or user-visible metatables. Unmarked empty tables default to objects.
 +local value_kinds = setmetatable({}, { __mode = "k" })
@@ -288,7 +288,27 @@
     }
  
     if options then
-@@ -1241,7 +1348,8 @@
+@@ -1180,6 +1287,8 @@
+ 
+       if options.max_filesize ~= nil then
+          assert(type(options.max_filesize) == "number", "the tinytoml option 'max_filesize' takes in a 'number'. You passed in the value '" .. tostring(options.max_filesize) .. "' of type '" .. type(options.max_filesize) .. "'")
++         assert(options.max_filesize >= 0 and options.max_filesize <= math.maxinteger
++            and options.max_filesize % 1 == 0, "max_filesize must be a finite nonnegative integer byte limit")
+       end
+ 
+       if options.load_from_string ~= nil then
+@@ -1228,6 +1337,10 @@
+ 
+    sm.options = options
+ 
++   if options.load_from_string then
++      assert(#sm.input <= options.max_filesize, "TOML string input exceeds max_filesize byte limit")
++   end
++
+    if options.load_from_string == false then
+       local file = io.open(filename, "r")
+       if not file then error("Unable to open file: '" .. filename .. "'") end
+@@ -1241,7 +1354,8 @@
     sm.i = 1
     sm.keys = {}
     sm.arrays = {}
@@ -298,7 +318,7 @@
     sm.meta_table = {}
     sm.line_number = 1
     sm.line_number_char_index = 1
-@@ -1254,7 +1362,7 @@
+@@ -1254,7 +1368,7 @@
     sm.current_meta_table = sm.meta_table
  
  
@@ -307,7 +327,7 @@
  
     local valid, line_number, line_number_start, message = validate_utf8(sm.input, true)
     if not valid then
-@@ -1269,7 +1377,7 @@
+@@ -1269,7 +1383,7 @@
     sm._, sm.i = sm.input:find("[^ \t]", sm.i)
  
  
@@ -316,7 +336,7 @@
  
     while sm.i <= sm.input_length do
        sm.byte = sbyte(sm.input, sm.i)
-@@ -1321,8 +1429,7 @@
+@@ -1321,8 +1435,7 @@
  
  
  local function is_array(input_table)
@@ -326,7 +346,7 @@
  end
  
  local short_sequences = {
-@@ -1339,33 +1446,6 @@
+@@ -1339,33 +1452,6 @@
  local function escape_string(str, multiline, is_key)
  
  
@@ -360,7 +380,16 @@
     local byte
     local found_newline = false
     local final_string = string.gsub(str, '[%z\001-\031\127\\"]', function(c)
-@@ -1411,7 +1491,8 @@
+@@ -1378,7 +1464,7 @@
+             return short_sequences[byte]
+          end
+       else
+-         return string.format("\\x%02x", byte)
++         return string.format("\\u%04x", byte)
+       end
+    end)
+    if found_newline then
+@@ -1411,7 +1497,8 @@
  
  
  local function float_to_string(x)
@@ -370,7 +399,7 @@
  
     if to_inf_and_beyound[tostring(x)] then
        return tostring(x)
-@@ -1421,6 +1502,7 @@
+@@ -1421,6 +1508,7 @@
        local s = ('%%.%dg'):format(precision):format(x)
  
        if tonumber(s) == x then
@@ -378,7 +407,7 @@
           return s
        end
     end
-@@ -1429,6 +1511,7 @@
+@@ -1429,6 +1517,7 @@
  end
  
  local function encode_element(element, allow_multiline_strings)
@@ -386,7 +415,16 @@
     if type(element) == "table" then
        local encoded_string = {}
        if is_array(element) then
-@@ -1488,7 +1571,7 @@
+@@ -1452,7 +1541,7 @@
+          local remove_trailing_comma = false
+          for k, v in pairs(element) do
+             remove_trailing_comma = true
+-            table.insert(encoded_string, k)
++            table.insert(encoded_string, escape_key(k))
+             table.insert(encoded_string, " = ")
+             table.insert(encoded_string, encode_element(v, allow_multiline_strings))
+             table.insert(encoded_string, ", ")
+@@ -1488,7 +1577,7 @@
  local function encoder(input_table, encoded_string, depth, options)
     local printed_table_info = false
     for k, v in pairs(input_table) do
@@ -395,7 +433,7 @@
           if not printed_table_info and #depth > 0 then
              encode_depth(encoded_string, depth)
              printed_table_info = true
-@@ -1497,15 +1580,17 @@
+@@ -1497,15 +1586,17 @@
           table.insert(encoded_string, " = ")
           local status, error_or_encoded_element = pcall(encode_element, v, options.allow_multiline_strings)
           if not status then
@@ -415,7 +453,7 @@
              error_message[#error_message + 1] = error_or_encoded_element
              error(table.concat(error_message))
           end
-@@ -1514,7 +1599,7 @@
+@@ -1514,7 +1605,7 @@
        end
     end
     for k, v in pairs(input_table) do
@@ -424,7 +462,7 @@
           if next(v) == nil then
              table.insert(depth, escape_key(k))
              encode_depth(encoded_string, depth)
-@@ -1532,6 +1617,8 @@
+@@ -1532,6 +1623,8 @@
  end
  
  function tinytoml.encode(input_table, options)

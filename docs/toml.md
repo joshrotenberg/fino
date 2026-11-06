@@ -4,11 +4,12 @@ Selected November 6, 2026: reusable TOML support from scripts, ordinary-function
 tasks, REPL and embedding. This is independent of static fino.toml project parsing
 and executable fino.fnl loading; neither project contract changes here.
 
-Status: **partial compatibility proof, not a public codec**. No fino.toml runtime
+Status: **private compatibility proof complete, not a public codec**. No fino.toml runtime
 module, loader or example consumer is implemented yet. The unchanged preferred
 upstream baseline reproduces nine hazards. A separate derived snapshot addresses
-seven of them, including container/temporal kinds; inline keys and input size
-remain unresolved. No public codec or full TOML acceptance is claimed.
+all nine through the bounded numeric/kind/key/size patches below. The public
+adapter, resource/raw-type contracts and delivery remain unimplemented. No full
+TOML acceptance is claimed.
 The saved 30-minute schedule follows the bounded TL1 queue below.
 
 ## Upstream evidence and pin
@@ -110,11 +111,10 @@ before implementation, but the following policies are required:
 1. **TL1-A — current qualification checkpoint:** primary-source comparison,
    immutable baseline/notices and reproducible cross-host hazard observations.
    Complete as a checkpoint; library compatibility is still unresolved.
-2. **TL1-B — partial:** numeric/error and container/temporal patches proven below;
-   next prove correct inline-key/size handling. Keep upstream bytes unchanged,
-   record the patch and
-   expand real positive/negative fixtures. No public loader until these policies
-   are feasible. Re-select if this becomes a parser rewrite.
+2. **TL1-B — private compatibility proof complete:** numeric/error, container/
+   temporal and inline-key/string-size patches proven below. The immutable source
+   and cumulative exact patch retain positive/negative cross-host evidence. This
+   is bounded qualification, not full upstream conformance or public API acceptance.
 3. **TL1-C:** implement the thin ordinary module/lazy Runtime adapter and actual
    function help metadata. Add a real file-inspection task/script returning an
    editable workspace; help/listing do not run its body or initialize TOML.
@@ -193,6 +193,40 @@ The numeric/error probe remains required; its long-fraction assertion now checks
 the explicit temporal fields. The original raw probe still verifies its original
 hazards unchanged. No full upstream conformance/other-platform claim is made.
 
-Next: inline key escaping and string-mode size enforcement, then the public
-adapter's arity/error/raw type-cycle-depth/resource contracts, lazy loading,
-help/consumer and complete interactive/delivery/full-gate acceptance.
+The later TL1-B3 proof below completes the selected private compatibility checks.
+Public adapter/resource and interactive/delivery acceptance are still required.
+
+
+## Inline keys and string-input limit proof — TL1-B3
+
+The private `keys-limits-3` snapshot extends the same reproducible cumulative patch:
+inline object keys now call upstream `escape_key`, sharing document-field quoting
+and UTF-8 rejection. String control escaping uses standard `\u00xx` rather than
+`\xhh`, so this output also decodes independently with Python's
+TOML 1.0 reader. Quoted/empty/dotted/control/Unicode keys retain literal identities
+inside arrays/inline objects and nested document paths; ordering is unspecified.
+
+String mode now enforces `max_filesize` in **bytes** before UTF-8 validation/parser
+scanning, accepting the exact boundary and rejecting one byte above it. An explicit
+limit must be a finite nonnegative integral number within native signed int64;
+zero accepts only empty input. This private engine retains its upstream 100 MB
+default. The future adapter will always supply its selected 16 MiB limit and still
+needs its own API/type/depth/cycle/output limits; this is not a memory sandbox.
+The input string is already allocated, and encoded-output length is checked after
+allocation in the future adapter. File-mode ownership is unchanged and will not
+be exposed by the public string codec.
+
+`tests/toml_keys_limits_probe.py` copies source/notices/patch outside the checkout,
+runs both Lua hosts with codec file reads forbidden, and independently checks
+emitted keys/values using Python tomllib. It covers 54 keys, repeated nested round
+trips, invalid UTF-8 keys, exact/over/zero/multibyte/16 MiB boundaries, invalid size
+options, pre-scanner rejection, unexpected key-serializer/scanner error identity
+and recovery. The Rust parser-cancellation regression now also proves the size
+failure occurs before the actual native scanner callback while the within-limit
+call still retains native Interrupted identity/prior effects/recovery. All earlier
+numeric/error/kind probes remain required; the unchanged raw baseline deliberately
+continues to reproduce its original hazards.
+
+Next: TL1-C's portable public adapter with strict arity and ordinary returned
+errors, raw validation/resources, lazy Runtime loaders/help and a real consumer,
+then the interactive/delivery/full-gate acceptance. No public module exists yet.

@@ -256,7 +256,7 @@ and must not change in this milestone.
 | Chunk | Work | State / next bounded action |
 | --- | --- | --- |
 | TL1-A | Compare/pin upstream and reproduce raw behavior | Qualification checkpoint complete: immutable Tinytoml source/notices, both Lua hosts, ten baseline cases and nine known hazards. No public codec installed or accepted. |
-| TL1-B | Prove a bounded compatibility patch or reselect | Partial November 6: numeric/error and container/temporal kinds proven privately in both Lua hosts, independent TOML output decoding and live embedding/typed recovery. Next: inline keys and size enforcement, then public adapter. Preserve raw pin/exact cumulative patch; no parser rewrite. |
+| TL1-B | Prove a bounded compatibility patch or reselect | Private compatibility proof complete November 6: all nine baseline hazards addressed with exact cumulative patch and cross-host numeric/kind/key/size evidence. Public TOML not installed/accepted. Next: portable adapter, lazy loaders/help and consumer; no parser rewrite. |
 | TL1-C | Public ordinary module/lazy loader and real consumer | After compatibility: decode/encode plus explicit type helpers, actual help metadata and script/task workspace. No codec initialization for task help/listing. |
 | TL1-D | Delivery/interaction/full-gate acceptance | Scripts/tasks/REPL/-i/embedding, typed cancellation, complete portable Lua/license/patch tree, copied executable and fresh full gate. Only then accept TL1. |
 
@@ -1111,6 +1111,7 @@ automatically.
    python3 tests/toml_design_probe.py
    python3 tests/toml_compat_probe.py
    python3 tests/toml_kinds_probe.py
+   python3 tests/toml_keys_limits_probe.py
    ```
 
    Include new relevant suites as they are added. Separate newly executed checks

@@ -24,7 +24,7 @@ local tinytoml = {}
 assert(math.type and math.maxinteger == 0x7fffffffffffffff
    and math.mininteger == -math.maxinteger - 1,
    "Tinytoml compatibility requires native signed 64-bit Lua integers")
-tinytoml._FINO_COMPAT = "kinds-2"
+tinytoml._FINO_COMPAT = "keys-limits-3"
 -- Plain mutable values; weak metadata preserves kind without public length keys
 -- or user-visible metatables. Unmarked empty tables default to objects.
 local value_kinds = setmetatable({}, { __mode = "k" })
@@ -1287,6 +1287,8 @@ function tinytoml.parse(filename, options)
 
       if options.max_filesize ~= nil then
          assert(type(options.max_filesize) == "number", "the tinytoml option 'max_filesize' takes in a 'number'. You passed in the value '" .. tostring(options.max_filesize) .. "' of type '" .. type(options.max_filesize) .. "'")
+         assert(options.max_filesize >= 0 and options.max_filesize <= math.maxinteger
+            and options.max_filesize % 1 == 0, "max_filesize must be a finite nonnegative integer byte limit")
       end
 
       if options.load_from_string ~= nil then
@@ -1334,6 +1336,10 @@ function tinytoml.parse(filename, options)
 
 
    sm.options = options
+
+   if options.load_from_string then
+      assert(#sm.input <= options.max_filesize, "TOML string input exceeds max_filesize byte limit")
+   end
 
    if options.load_from_string == false then
       local file = io.open(filename, "r")
@@ -1458,7 +1464,7 @@ local function escape_string(str, multiline, is_key)
             return short_sequences[byte]
          end
       else
-         return string.format("\\x%02x", byte)
+         return string.format("\\u%04x", byte)
       end
    end)
    if found_newline then
@@ -1535,7 +1541,7 @@ local function encode_element(element, allow_multiline_strings)
          local remove_trailing_comma = false
          for k, v in pairs(element) do
             remove_trailing_comma = true
-            table.insert(encoded_string, k)
+            table.insert(encoded_string, escape_key(k))
             table.insert(encoded_string, " = ")
             table.insert(encoded_string, encode_element(v, allow_multiline_strings))
             table.insert(encoded_string, ", ")

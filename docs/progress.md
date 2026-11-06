@@ -3551,3 +3551,81 @@ local decoded = parse(engine.encode({array=empty, object=engine.object(),
 -- decoded.array stays an array; decoded.object stays an object;
 -- decoded.date is temporal, decoded.text is an ordinary string.
 ```
+
+## 2026-11-06 10:20 PST — TL1-B3 verified: inline keys and string byte limits
+
+State: one coherent compatibility slice complete. The bounded private TL1-B proof
+now addresses all nine reproduced baseline hazards. No public fino.toml module,
+lazy loader or consumer is installed; general TOML/TL1 is not accepted. Keep the
+30-minute cadence active for the portable public adapter next, not another codec
+qualification pass or broader capability.
+
+Behavior: inline object keys now call upstream escape_key, sharing normal document
+key quoting/UTF-8 validation. Existing string escaping emits Unicode control
+escapes rather than x-escapes; Python tomllib independently accepts the output.
+Quoted/dotted/empty/space/punctuation/control/Unicode keys preserve literal values
+inside nested arrays/inline objects and document paths without new serialization
+logic. No ordering/comment/canonical-text promise.
+
+String mode enforces max_filesize bytes before UTF-8/scanner work. Exact limits
+pass, larger inputs fail, and zero accepts only empty input. Explicit invalid
+limits (negative, fractional, NaN/infinite, non-number) fail. Upstream private
+100 MB default and file-mode ownership remain unchanged. The future public adapter
+will pass its selected 16 MiB limit explicitly and still needs arity, ordinary
+errors, raw/cycle/depth/type validation and output bounds. The input already exists
+in memory; this is not a resource sandbox. No I/O/exit/output API was introduced.
+
+Changed: vendor/tinytoml/compat/{tinytoml.lua,numeric-errors.patch,manifest.json,
+README.md}; tests/{toml_compat.rs,toml_keys_limits_probe.py,
+fixtures/toml_keys_limits_probe.lua}; ROADMAP.md; docs/toml.md and this checkpoint.
+The engine delta for this slice is nine added and three removed lines (including
+version marker), reusing upstream serializer/size options. Original six upstream
+files/notices remain byte-identical; canonical patch/derived relationship and all
+SHA-256 hashes verified. numeric-errors.patch is the cumulative historical name.
+The existing Rust parser-interruption fixture now first rejects an oversized input
+before its actual native callback; a within-limit call still interrupts with
+original native type, prior effects and recovery. No production Rust changed.
+
+New final checks: ten commands passed: exact patch/hash reconstruction; new keys/
+limits probe; existing kind, numeric/error and original raw probes; cargo test;
+strict offline/locked all-target Clippy; fmt --check; all-target build; warnings-
+denied rustdoc. No failed initial or final check in this slice. No source hashes
+changed during the final run. Copied-engine fixtures run outside checkout with
+native/ambient paths excluded and codec io.open forbidden in embedded Lua 5.4 and
+ordinary Lua 5.5. Each host passed 1,057 key/limit assertions over 54 keys, including
+all ASCII controls/DEL, quotes/backslash, literal dotted/empty/Unicode keys and
+three repeated nested round trips. Python tomllib independently confirms the
+emitted complete nested key/value document. Invalid UTF-8 key rejection, native
+byte-count/multibyte/exact/over/zero/16 MiB-plus-one limits, invalid options,
+pre-scanner failure, unexpected key/scanner error identity and recovery passed.
+Earlier probes passed 1,180 kind assertions and 693 integer cases per host, with
+float/locale/error behavior unchanged; raw baseline still reproduced its original
+19 observations. Full cargo test passed 153 Rust tests plus one rustdoc example,
+including all five native compatibility regressions. Evidence remains this macOS
+host and Lua versions; no full upstream conformance or other-platform claim.
+Owned diff checks pass excluding significant blank unified-diff context markers.
+No full PTY gate rerun: no public runtime/terminal/process behavior changed and TL1
+remains incomplete. Future full ROADMAP gate now includes the new keys/limits
+probe (42 commands before future public/API suites).
+
+Local evidence: target/fino-toml-keys-checks-20261106T101938/
+{results,source-before-checks,key-observations,kind-observations,
+numeric-observations,raw-baseline-observations}.json and 01–10.log.
+
+Git: fetched clean main/origin/main 957e5d8 and created
+feat/toml-keys-input-limits before editing; final fetch/review, explicit-file
+commit, fast-forward integration and normal push follow verification. Actual
+outcomes appear in chat/refs. No unrelated staging, providers/delegation, installs,
+force pushes or history rewriting. Decisions: bounded upstream patch remains
+feasible; proceed to TL1-C rather than reselect. Blockers: none needing user input.
+Next bounded action: TL1-C1 settle exact adapter error/arity/kind/resource semantics
+against docs/toml.md, implement portable pure-Lua boundary with lazy Runtime
+loaders/actual function metadata and focused API/native-error tests. Split the
+real consumer and complete interaction/delivery gate into subsequent chunks;
+keep both project parsers and JSON unchanged.
+
+Snippet (actual newly executed result):
+
+```text
+TOML private keys/limits passed in 2 hosts: 54 keys, independent tomllib decoding, exact/over byte limits and pre-scanner rejection; TL1 remains partial
+```

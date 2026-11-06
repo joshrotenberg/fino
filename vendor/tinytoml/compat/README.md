@@ -1,6 +1,6 @@
-# Private numeric/error and kind compatibility snapshot
+# Private compatibility snapshot
 
-This is a partial Fino compatibility proof, **not an installed public TOML codec**.
+This is a bounded private Fino compatibility proof, **not an installed public TOML codec**.
 The cumulative patch retains its original `numeric-errors.patch` filename.
 The immutable upstream source/license/provenance are one directory above.
 `numeric-errors.patch` is the reviewed source of changes; `tinytoml.lua` is its
@@ -14,6 +14,7 @@ python3 scripts/toml_compat.py        # apply exact patch in a fresh temp direct
 python3 scripts/toml_compat.py --write # regenerate snapshot/hashes after reviewing patch edits
 python3 tests/toml_compat_probe.py    # Python integer oracle, embedded/ordinary Lua processes
 python3 tests/toml_kinds_probe.py     # kind round trips and independent Python TOML decoding
+python3 tests/toml_keys_limits_probe.py # quoted/empty/control/Unicode keys and byte limits
 cargo test --offline --locked --test toml_compat
 ```
 
@@ -52,7 +53,13 @@ time normalization. Private `kind` exposes the tag for qualification/adapter use
 Two narrow parser fixes restore an array's parent state inside inline tables and
 stop space-separated datetimes at existing token delimiters. No lexer replacement.
 
-Still unresolved: inline-key escaping and string-input size enforcement. Other raw metadata,
-cycle/depth/type validation belongs to the future adapter. This snapshot may not
-be exposed as fino.toml until the remaining TL1 compatibility policies are proven.
+The `keys-limits-3` extension routes inline keys through upstream escape_key and
+uses standard Unicode control escapes. String mode enforces max_filesize bytes
+before UTF-8/parser scanning, including zero/exact/over limits, and rejects invalid
+limits. The upstream private 100 MB default remains; the future adapter supplies
+16 MiB explicitly. Independent Python TOML decoding verifies key output.
+
+All nine selected baseline hazards now have focused corrected evidence. Public
+arity/error handling, raw cycle/depth/type/resources, lazy help/consumer and full
+interactive/delivery acceptance remain future work; no public module is installed.
 See [the current contract](../../../docs/toml.md) and progress log.

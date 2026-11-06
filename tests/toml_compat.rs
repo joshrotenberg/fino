@@ -32,7 +32,7 @@ fn private_engine_does_not_install_a_public_module_or_touch_check_compile() {
         .lua()
         .load(
             r#"
-        assert(engine._FINO_COMPAT=='kinds-2')
+        assert(engine._FINO_COMPAT=='keys-limits-3')
         local marker=setmetatable({}, {__tostring=function() error('STRINGIFIED') end})
         local format=string.format
         string.format=function() error(marker,0) end
@@ -170,6 +170,9 @@ fn actual_interruption_inside_parser_keeps_prior_effects_and_next_call_works() {
         .run_source(
             br#"
         trigger_parser=true
+        local oversized,e=pcall(engine.parse,'x=42',{load_from_string=true,max_filesize=0})
+        assert(not oversized and type(e)=='string' and e:find('exceeds max_filesize',1,true))
+        assert(prior_effect==nil) -- size guard precedes the native scanner callback
         local ok,e=pcall(engine.parse,'x=42',{load_from_string=true})
         trigger_parser=false
         assert(not ok)
