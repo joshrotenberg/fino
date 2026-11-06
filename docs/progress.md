@@ -2786,3 +2786,133 @@ Snippet (actual own-project task output):
 ```text
 Checked 2 of 2 step(s).
 ```
+
+## 2026-11-05 21:36 PST — C2 JSON accepted; Fennel project-file assessment
+
+Done: implemented ordinary lazy require("fino.json") for scripts, tasks, REPL
+and embedding. Reused unchanged Lunajson encoder/decoder factories pinned at
+e3a9666eb1275741e887e29926b144f8daee3bef with MIT license, README/changelog,
+source paths, SHA-256 and verified upstream Git blob identities. Compared rxi
+json.lua (decoded null loss), dkjson 2.11 (viable but permissive/customizable)
+and Lunajson through primary sources before selecting the strict factories.
+No new parser/encoder algorithm, native module or Cargo dependency.
+
+The pure-Lua adapter supplies encode/decode with exactly result,nil or nil,
+failure, explicit json.null, and shallow array/object constructors. It validates
+raw table shapes, UTF-8, finite/safe integral numbers, depth 128 and 16 MiB input/
+output bounds; errors retain no input values. Unsupported values/metatables,
+holes/mixed keys and cycles fail without data callbacks or silent truncation.
+Unexpected error objects and typed interruption are rethrown unchanged. Fresh
+engine contexts avoid retaining prior input/state. Compact object key order is
+unspecified; duplicate keys decode last-wins and floating approximation/underflow
+remain documented limits. Larger integral identifiers should be strings.
+
+Qualification exposed raw sparse/mixed encoder truncation, raw invalid UTF-8
+acceptance and overflowing numbers. The adapter addresses those at the data
+boundary. During implementation review, upstream's public [0] array length would
+become stale under normal table insertion/removal. Kept that engine representation
+internal instead: returned arrays are ordinary tables without metatables/length
+fields, with empty-array kind held in a weak-key identity map. Filling/clearing
+arrays works with table.insert/remove; a copied/reloaded empty array needs an
+explicit constructor to retain its kind. No new language collection/object model.
+
+A final source-review concern prompted an external numeric-locale probe after
+the initial passing gate. The pinned decoder raised an unexpected replacement-
+string error in an available comma-decimal locale. Added a clear returned failure
+before engine creation for non-dot numeric locales; never mutate the host's
+locale. Actual comma-locale rejection and dot-locale recovery passed in Fino
+Lua 5.4 and ordinary Lua 5.5.1. Locale tests run in separate processes to avoid
+process-global locale races between Rust test VMs. The upstream bytes remain
+unchanged; this compatibility limit is explicit in docs/json.md.
+
+Added the ordinary examples/json consumer as a script and static-metadata task.
+It returns editable data plus an encode helper with no automatic output; source
+help/completion/inspection and live identity work through -i and embedding.
+Delivery is explicit: adapter, two factories, notices and pin manifest for
+ordinary Lua; copied Fino binaries need the new third-party notice but no module
+companions. Quickstart/local-copy recipes and executable onboarding retain it.
+Report --format json is still C3 and was not implemented by this library slice.
+
+User steering: evaluated fino.fnl (correcting fino.lua) as a project entry point
+and recorded the bounded assessment in docs/project-config.md. An explicit
+temporary script returned config metadata, a function-valued task and captured
+state; loading ran a top-level effect while task calls stayed deferred, and the
+REPL called/helped the ordinary function. No new discovery/loader/schema was
+implemented. Further design must settle config effects, precedence, paths,
+optional imports, reload and embedding. Current data-only fino.toml semantics
+remain intact. Recorded general TOML reader/writer support as future Lua-library
+work, independently of project syntax; no general TOML data API is claimed.
+
+Changed files: new src/json.rs, lua/fino/json.lua, vendor/lunajson/{decoder.lua,
+encoder.lua,LICENSE,README.md,CHANGELOG.md,manifest.json}, tests/json.rs,
+tests/{json_design_probe,json_pty}.py, tests/fixtures/{json_api,json_engine_probe,
+json_locale_probe}.lua, examples/json/{fino.toml,json_tools.fnl,inspect.fnl} and
+docs/{json,project-config}.md; src/{lib,runtime}.rs, README.md, ROADMAP.md,
+docs/{local-running,quickstart}.md, tests/onboarding_pty.py and this log.
+
+New verification:
+
+- Raw factory qualification passed pin/content/notices and malformed/trailing
+  grammar, null/empty-container/Unicode/numeric/default-hazard observations in
+  Fino Lua 5.4 and relocated ordinary Lua 5.5.1, without ambient/native paths.
+- Five Rust regressions passed: lazy module loading/separate VMs and no check/
+  compile evaluation; shared public corpus; actual callable metadata; unexpected
+  error-table identity without stringification; a real InterruptHandle request
+  inside the decoder plus typed propagation and successful next evaluation.
+- Public corpus passed both hosts: null/false/empty-container round trips, normal
+  array insertion/removal and weak retention, unsupported/sparse/mixed/cyclic
+  values, no data metamethod callbacks or I/O, safe number/UTF-8/size/depth limits,
+  fixed result arity and API validation. An initial corpus assertion accidentally
+  forwarded Lua assert's two text,nil results into decode; corrected the caller
+  expression to select one value and retained the public arity contract.
+- Real process/PTY tests passed script/task/static help, malformed task failures,
+  -i false/failure arity, live returned identities/mutation, completion/help/source/
+  inspection and embedding. Compiled the consumer, removed its Fennel source,
+  relocated the complete dependency/license tree and ran it in ordinary Lua.
+  An independent Python JSON reader checked an actual produced document.
+- Final full gate passed all 36 commands: 137 Rust tests; strict offline/locked
+  all-target Clippy, formatting, all-target build, rustdoc with warnings denied;
+  29 PTY suites and two qualification probes. Updated release onboarding rebuilt
+  and checked embedded JSON in a copied binary with no JSON companion modules.
+  The first full gate also passed, then was superseded by the fresh final gate
+  after the locale guard. No final gate command failed. Hashes show source stayed
+  unchanged during that final gate; only acceptance docs changed afterward.
+- Reviewed owned changes/links/fences/fixture/TOML syntax and pin bytes. An early
+  wrong upstream repository lookup returned 404 and a connector tags request was
+  unsupported; used corrected primary repository/immutable commit contents.
+  A documentation patch failed context verification without applying and was
+  corrected. Initial fixture/locale observations are retained, not discarded.
+
+Local ignored evidence: target/fino-json-checks-20261105T212317/results.json,
+final-* logs, final-source-before-gate.json, final-onboarding-observation.json,
+final-engine-observations.json, initial-fixture-failure.txt,
+locale-before-guard.txt and fennel-config-observation.json. These are local
+build artifacts; the results above are the durable source-controlled handoff.
+Evidence is macOS and the stated Lua versions, not all platforms/locales or the
+entire upstream conformance suite. No speed/canonical JSON claim.
+
+Git: fetched and began from clean main/origin/main dddf58e; created
+feat/json-support before edits. The reviewed chunk is ready for commit,
+fast-forward integration and normal push. Final commit/merge/push results are
+reported in this turn's message and Git refs. No provider/delegation, global
+install, wrapper checkout edit, force push or history rewrite.
+
+Decisions: accept C2 after its fresh complete gate; keep serialization explicit,
+null distinct from nil, native mutable arrays, predictable returned errors and
+pure-Lua portable delivery. Keep numeric locale/number/resource limits visible.
+Preserve project-config behavior while evaluating fino.fnl; retain independent
+JSON/TOML toolbox direction and ordinary-function tasks.
+
+Blockers: none. Next bounded action: C3's explicit --format json report using
+plain rows/totals, preserving text defaults/live workspace identity, complete
+input/encoding before output and checked write/flush failures. Use the selected
+JSON library rather than another serializer. Further fino.fnl loader work and a
+general TOML library need their own bounded design/qualification increments;
+do not silently change project effects or expand the whole toolbox.
+
+Snippet (actual final cross-host locale checks):
+
+```text
+Fino Lua: JSON_LOCALE: dot-decimal recovery; comma locale exercised
+Ordinary Lua: JSON_LOCALE: dot-decimal recovery; comma locale exercised
+```

@@ -42,6 +42,22 @@ The lazy [script CLI module](docs/cli.md), `require("fino.cli")`, parses explici
 argv and generates help without printing or exiting the host. The reporting
 entry uses it for `--help`/`-h` and explicit `--` filename boundaries.
 
+The lazy [JSON module](docs/json.md), `require("fino.json")`, reuses pinned
+pure-Lua Lunajson factories with explicit null and array/object handling. It
+returns values/errors without output and works in scripts, tasks, the REPL and
+embedding. Empty arrays use `json.array()`; plain empty tables mean objects.
+The [JSON example](examples/json/fino.toml) returns a live workspace:
+
+```sh
+./target/debug/fino --no-init --no-history --project examples/json -i --task decode '{"items":[null,{},[],false]}'
+```
+
+At the prompt, `(h workspace.encode)`, `(i workspace.value)` and
+`(workspace.encode)` explore the current value. JSON limits, number/UTF-8 policy
+and explicit ordinary-Lua delivery are documented in the module walkthrough.
+The separate [fino.fnl assessment](docs/project-config.md) explores project
+configuration; general JSON/TOML data libraries remain useful independently.
+
 ```sh
 # Interactive shell, with an example startup toolkit
 cargo run --locked -- --no-init --init examples/init.fnl

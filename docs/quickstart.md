@@ -37,6 +37,7 @@ mkdir "$FINO_DEMO/examples/fino"
 cp "$FINO_BINARY" "$FINO_DEMO/bin/fino"
 cp "$FINO_SOURCE/vendor/FENNEL-LICENSE" "$FINO_DEMO/FENNEL-LICENSE"
 cp "$FINO_SOURCE/vendor/argparse/LICENSE" "$FINO_DEMO/ARGPARSE-LICENSE"
+cp "$FINO_SOURCE/vendor/lunajson/LICENSE" "$FINO_DEMO/LUNAJSON-LICENSE"
 cp "$FINO_SOURCE/vendor/argparse/README.md" "$FINO_DEMO/ARGPARSE-README.md"
 cp "$FINO_SOURCE/vendor/argparse/manifest.json" "$FINO_DEMO/ARGPARSE-manifest.json"
 cp "$FINO_SOURCE/lua/fino/cli.lua" "$FINO_DEMO/examples/fino/cli.lua"
@@ -65,6 +66,7 @@ demo/
   bin/fino
   FENNEL-LICENSE
   ARGPARSE-LICENSE
+  LUNAJSON-LICENSE
   ARGPARSE-README.md
   ARGPARSE-manifest.json
   examples/summarize.fnl

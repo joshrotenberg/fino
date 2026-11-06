@@ -1,0 +1,28 @@
+{
+  "repository": "https://github.com/grafi-tt/lunajson",
+  "revision": "e3a9666eb1275741e887e29926b144f8daee3bef",
+  "version": "1.2.3 lineage; pinned upstream commit snapshot",
+  "license": "MIT",
+  "source_paths": {
+    "decoder.lua": "src/lunajson/decoder.lua",
+    "encoder.lua": "src/lunajson/encoder.lua",
+    "LICENSE": "LICENSE",
+    "README.md": "README.md",
+    "CHANGELOG.md": "CHANGELOG.md"
+  },
+  "files": {
+    "decoder.lua": "5257c567492e7c0203ae1a463313fce6b8d082db093a4aa841ccec8dec164546",
+    "encoder.lua": "0399135bd58597f224b922f92cbed917957b0657ad14fea4e16c980b9c1b93d6",
+    "LICENSE": "7caaf803b0496776697d3456c53a0207bb5ea4a314ef34114039a896def9a7e8",
+    "README.md": "a8592d3b53df9a6a4d09735c109055d6493be39d849b79c8d858f66cc1669a6b",
+    "CHANGELOG.md": "2619cd86e7c54547fad037e506010f6cc06b7047fa56ea868427af7f865285ac"
+  },
+  "git_blobs": {
+    "decoder.lua": "98a0babc11b72339975e44520274638e54c5ff2a",
+    "encoder.lua": "606767a3e0aed8ac90d82077674940f844aaa83b",
+    "LICENSE": "64547378c68866300a4e4217a8be56da42597c23",
+    "README.md": "a5848fee7e24736b0cb482affe6c579de245b458",
+    "CHANGELOG.md": "eb2a19cbeceecd851af77cac0893fc2d86a36106"
+  },
+  "status": "unchanged decoder/encoder factories selected for fino.json; SAX/entry not required"
+}

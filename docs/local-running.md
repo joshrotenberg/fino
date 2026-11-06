@@ -30,6 +30,7 @@ mkdir -p target/local/bin
 cp target/release/fino target/local/bin/fino
 cp vendor/FENNEL-LICENSE target/local/FENNEL-LICENSE
 cp vendor/argparse/LICENSE target/local/ARGPARSE-LICENSE
+cp vendor/lunajson/LICENSE target/local/LUNAJSON-LICENSE
 ./target/local/bin/fino --no-init --no-history
 ```
 

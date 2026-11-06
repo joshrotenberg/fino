@@ -104,6 +104,7 @@ impl Runtime {
         crate::process::install(&lua, interrupt.clone())?;
         crate::fs::install(&lua, interrupt.clone())?;
         crate::cli::install(&lua)?;
+        crate::json::install(&lua)?;
         Ok(Self {
             lua,
             repl,

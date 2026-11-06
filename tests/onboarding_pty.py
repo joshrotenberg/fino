@@ -70,7 +70,7 @@ def check():
                                env=setup_env, capture_output=True, text=True, timeout=30)
         passed(setup)
         receipt = check_receipt(kit / 'schema')
-        expected = {'bin/fino', 'FENNEL-LICENSE', 'ARGPARSE-LICENSE', 'ARGPARSE-README.md',
+        expected = {'bin/fino', 'FENNEL-LICENSE', 'ARGPARSE-LICENSE', 'LUNAJSON-LICENSE', 'ARGPARSE-README.md',
                     'ARGPARSE-manifest.json', 'examples/fino/cli.lua', 'examples/fino/_argparse.lua',
                     'examples/summarize.fnl',
                     'examples/report/summary.fnl', 'examples/project/fino.toml',
@@ -91,6 +91,7 @@ def check():
         assert hashlib.sha256((kit / 'bin/fino').read_bytes()).digest() == hashlib.sha256(release.read_bytes()).digest()
         assert (kit / 'FENNEL-LICENSE').read_bytes() == (ROOT / 'vendor/FENNEL-LICENSE').read_bytes()
         assert (kit / 'ARGPARSE-LICENSE').read_bytes() == (ROOT / 'vendor/argparse/LICENSE').read_bytes()
+        assert (kit / 'LUNAJSON-LICENSE').read_bytes() == (ROOT / 'vendor/lunajson/LICENSE').read_bytes()
         retry = subprocess.run(['/bin/sh', '-eu', '-c', recipe['stage']], cwd=ROOT,
                                env=setup_env, capture_output=True, text=True, timeout=30)
         assert retry.returncode != 0
@@ -133,6 +134,15 @@ def check():
                                 'assert(package.path == "/fino-no-ambient/?.lua"); assert(package.cpath == "/fino-no-ambient/?.so")'],
                                cwd=work, env=env, capture_output=True, text=True, timeout=10)
         passed(paths, '')
+        json_probe = subprocess.run([str(executable), '--language', 'lua', '-e',
+            '''local j=require('fino.json')
+local text,e=j.encode({items=j.array({j.null,j.object(),j.array(),false})})
+assert(text,e and e.message)
+local value,failure=j.decode(text)
+assert(not failure and #value.items==4 and value.items[0]==nil and value.items[1]==j.null)
+assert(j.encode(value.items[2])=='{}' and j.encode(value.items[3])=='[]' and value.items[4]==false)'''],
+            cwd=work, env=env, capture_output=True, text=True, timeout=10)
+        passed(json_probe, '')
         shell = Shell('--color', 'never', '--no-history', '-i', 'hello.fnl', 'Ada',
                       executable=executable, cwd=work, env=env)
         try:

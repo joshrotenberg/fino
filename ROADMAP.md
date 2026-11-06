@@ -131,6 +131,25 @@ Specific lessons to carry into acceptance criteria:
   stabilizing them. Existing flags are not compatibility constraints during this
   unpublished phase; prefer a deliberate interface over copying individual flags.
 
+### Project file and data formats — November 5 clarification
+
+The user requested an evaluation of fino.fnl, correcting the initial fino.lua
+suggestion, as a Babashka-like project entry point. The bounded
+[assessment](docs/project-config.md) and explicit temporary-script probe show
+that ordinary functions, closures, metadata and live configuration values work
+with the existing interpreter. Top-level config effects also run; task bodies
+can stay deferred. No loader/discovery/default-format change was made.
+Further configuration work needs a reviewed design for precedence, paths,
+evaluation/effect timing, optional imports, reload and embedding boundaries.
+Keep the present data-only fino.toml behavior until that decision.
+
+The user also reaffirmed general JSON and TOML support. Data-format libraries
+remain reusable task/script/REPL capabilities regardless of the project-file
+syntax. JSON is current C2 work; qualify an existing Lua TOML reader/writer for
+a future bounded toolbox increment. Rust-side TOML manifest parsing does not
+mean a public script-level TOML library already exists. This direction does not
+automatically select a package resolver or replace either parser from scratch.
+
 ### CLI design review — open before stabilization
 
 The user explicitly reopened all interface choices on October 22. Renames and
@@ -228,14 +247,14 @@ product priorities, not permission to implement every phase automatically.
 
 The user selected task-runner-first development and Lua ecosystem reuse. The
 existing task discovery, serial composition, process library and CLI parser are
-the foundation. C1 is accepted; C2 has not begun. Move the following bounded
-project-automation increment ahead of the remaining C2/C3 support sequence.
+the foundation. T1 and C1/C2 are accepted; C3 is next. The project-automation
+increment preceded the reusable JSON support sequence below.
 Do not repeat completed work or start unrelated capabilities.
 
 | Order | Increment | State / concrete caller |
 | --- | --- | --- |
 | T1 | Use Fino for its own project automation | Complete November 5: [development check task](docs/development-tasks.md) under dev/, ordinary check/run functions, inherited output and live results. Own-project check plus fresh full gate passed: 132 Rust tests, 28 PTY suites, parser probe and strict Rust checks. |
-| C2 | Reuse a pinned pure-Lua JSON library | Selected after T1. Existing JSON qualification criteria below remain; a reusable task/script capability, not a new parser or data language. |
+| C2 | Reuse a pinned pure-Lua JSON library | Complete November 5: [Lunajson/JSON boundary](docs/json.md), unchanged pin, lazy fino.json, explicit null, native mutable tables, limits and error policy; scripts/tasks/REPL/embedding and relocated ordinary Lua verified. Fresh full gate: 137 Rust tests, 29 PTY suites, two probes and strict Rust checks. |
 | C3 | JSON reporting through ordinary functions | Selected after C2. Retain the existing report caller and text default as evidence for the shared data library, including task composition and -i. |
 
 **T1 acceptance — a real task workflow before another standalone feature.**
@@ -269,7 +288,7 @@ Do not repeat completed work or start unrelated capabilities.
 The first scheduled chunk defined T1's [bounded contract](docs/development-tasks.md):
 one check task, two existing commands, explicit CARGO/ROOT, a dev-local manifest
 and the current process boundary. The first slice is accepted after its fresh
-gate and actual own-project invocation. C2 qualification is next; do not expand
+gate and actual own-project invocation. C2 is also accepted; C3 is next. Do not expand
 the task workflow or wrap the full gate as a task. Resume partial selected work first. After
 T1, C2 and C3, stop for the next scope decision rather than expanding the toolbox
 or task system automatically. Broader P1–P5 remain capability areas.
@@ -477,7 +496,7 @@ For each accepted implementation milestone, run the complete gate below plus
 new applicable suites and update the durable progress checkpoint. The previous
 118 Rust tests/26 PTY suites are inherited evidence until rerun for new changes.
 The completed C1 pins its parser and adapter contract in docs/cli.md;
-C2's JSON package/API remains to be selected. D1–D4,
+C2's selected package/API is documented in docs/json.md. D1–D4,
 further filesystem/process features, shell completion and release/platform work
 remain outside this queue except the explicitly selected T1 workflow above.
 After the current T1/C2/C3 queue, stop for a new scope decision.
@@ -1017,6 +1036,8 @@ trigger new implementation automatically.
    python3 tests/cli_design_probe.py
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
+   python3 tests/json_design_probe.py
+   python3 tests/json_pty.py
    ```
 
    Include new relevant suites as they are added. Separate newly executed checks

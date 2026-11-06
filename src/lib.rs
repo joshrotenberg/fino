@@ -10,11 +10,13 @@
 //! or explicitly inherited host stdout/stderr. Child stdin is EOF or supplied bytes.
 //! `require("fino.fs")` provides explicit native directory creation.
 //! `require("fino.cli")` lazily loads pure-Lua argument parsing/help without host exit.
+//! `require("fino.json")` lazily loads pure-Lua JSON with explicit null/containers.
 //! The embedding walkthrough is in `docs/embedding.md`; no provider is required.
 mod cli;
 pub mod diagnostic;
 mod fs;
 pub mod interrupt;
+mod json;
 pub mod object;
 pub mod output;
 pub mod presentation;
