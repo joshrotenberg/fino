@@ -3001,3 +3001,74 @@ Snippet (actual command; JSON object order may differ):
 ```json
 {"files":[{"lines":2,"file":".gitignore","bytes":22,"words":2}],"totals":{"lines":2,"bytes":22,"words":2}}
 ```
+
+## 2026-11-06 06:30 PST — FL1-A complete: fino.fnl loading contract and selected schedule
+
+State: November 6 direct human instruction selects fino.fnl project loading and
+scheduled work, with ordinary functions and no task dispatch during listing/help.
+FL1-A design/source-review checkpoint complete; overall FL1 remains pending.
+No new loader/runtime/CLI code is implemented or claimed by this docs-only chunk.
+Keep the existing 30-minute cadence active for implementation/acceptance.
+
+Inspected src/project.rs, runtime task entry and lua/modules.lua protected task
+execution, main.rs query/VM sequencing, existing TOML/project/embedding docs/tests
+and dev/fino_dev.fnl. The current Project API is static Rust/TOML and queries
+return before VM creation; function-valued configs need a separate explicit VM
+step. Reuse current Fennel compiler, literal module roots, metadata, diagnostics,
+interrupt/output ownership and direct function values; no new parser/package or
+process API is needed for this scope.
+
+The selected contract is docs/fennel-project-loading.md. A Fennel config returns
+version/paths/macro-paths/tasks with plain descriptors containing actual run
+functions and explicit description/args. Validate raw metadata and retain original
+functions in their Runtime; snapshot dispatch metadata, load once per CLI operation,
+restore config argv and preserve task positional arguments, exact returns, live
+closures/identities, errors/interruption and earlier effects. Optional imports
+belong inside task functions. Listing/help do not dispatch bodies or check tools;
+executable config top-level/macros may run, including arbitrary calls made by its
+author. That effect distinction is explicit; TOML retains static no-VM queries.
+
+Nearest discovery considers both filenames. Both at one directory requires exact
+file selection before evaluating either; malformed nearest files do not fall back.
+Preserve symlink-target roots, literal paths, caller data cwd, existing TOML APIs
+and opt-in project use for ordinary scripts/REPL. Reject selected Fennel config
+with --check/--compile before evaluating it; ordinary source checking/compilation
+of fino.fnl remains available with existing compile-time macro semantics.
+No new global project binding, reload framework or lazy-reference task grammar.
+
+Changed: new docs/fennel-project-loading.md; ROADMAP.md and docs/{project-config,
+projects,progress}.md. Roadmap sets FL1-B runtime loader/embedding fixtures next,
+then FL1-C CLI/example/PTY integration, then FL1-D fresh full gate/acceptance.
+The example must use a separate directory, lazily reusing existing dev functions;
+do not add a root project file or convert existing dev/example manifests.
+
+Checks newly executed: source/contract review, new illustrative Fennel schema
+compiled quietly with target/debug/fino --check -, Markdown fences/source links
+and git diff --check passed. An initial broad link check stopped on an inherited
+absent ignored October 22 target evidence file. Rechecked source links, explicitly
+recording that historical local artifact as absent; no new source link is broken.
+Local evidence: target/fino-fennel-project-contract-checks.json. Full Rust/PTY gates
+were not rerun for documentation-only edits. C3's 140 Rust/30 PTY/two probes and
+strict Rust gate are inherited baseline evidence, not FL1 implementation checks.
+
+Git: fetched origin; began from clean main/origin/main 8715454; created
+docs/fennel-project-loading-contract before edits. Reviewed docs-only chunk is
+ready for explicit-file commit, fast-forward merge and normal push. Final Git and
+schedule readback results are in the chat/refs. No unrelated files/providers,
+delegation/global installs, force push or history rewriting.
+
+Decisions: executable Fennel project format alongside static TOML; ordinary
+function descriptors; explicit config effects rather than claiming inert code;
+separate discovery/evaluation ownership. Blockers: none. Next bounded action:
+FL1-B file selection plus runtime-owned load/validation/direct invocation with
+focused Rust embedding fixtures. Keep this selected queue active until accepted;
+then stop for a new scope decision with cadence settings retained.
+
+Snippet (proposed project syntax; compiler checked, loader not implemented):
+
+```fennel
+{:version 1 :paths ["src"]
+ :tasks {:hello {:description "Return a greeting."
+                 :args ["NAME"]
+                 :run (fn [name] {:message (.. "Hello, " name)})}}}
+```

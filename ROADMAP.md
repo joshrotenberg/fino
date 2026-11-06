@@ -131,7 +131,7 @@ Specific lessons to carry into acceptance criteria:
   stabilizing them. Existing flags are not compatibility constraints during this
   unpublished phase; prefer a deliberate interface over copying individual flags.
 
-### Project file and data formats — November 5 clarification
+### Project file and data formats — November 6 selection
 
 The user requested an evaluation of fino.fnl, correcting the initial fino.lua
 suggestion, as a Babashka-like project entry point. The bounded
@@ -139,13 +139,15 @@ suggestion, as a Babashka-like project entry point. The bounded
 that ordinary functions, closures, metadata and live configuration values work
 with the existing interpreter. Top-level config effects also run; task bodies
 can stay deferred. No loader/discovery/default-format change was made.
-Further configuration work needs a reviewed design for precedence, paths,
-evaluation/effect timing, optional imports, reload and embedding boundaries.
-Keep the present data-only fino.toml behavior until that decision.
+On November 6 the user selected actual fino.fnl project loading and resumed the
+30-minute cadence. The [FL1 contract](docs/fennel-project-loading.md) now defines
+precedence, paths, evaluation/effect timing, optional imports, lifetime and
+embedding boundaries. Its design checkpoint is complete; runtime/CLI loading is
+not implemented yet. Preserve the existing static TOML API and ordinary tasks.
 
 The user also reaffirmed general JSON and TOML support. Data-format libraries
 remain reusable task/script/REPL capabilities regardless of the project-file
-syntax. JSON is current C2 work; qualify an existing Lua TOML reader/writer for
+syntax. JSON support is complete; qualify an existing Lua TOML reader/writer for
 a future bounded toolbox increment. Rust-side TOML manifest parsing does not
 mean a public script-level TOML library already exists. This direction does not
 automatically select a package resolver or replace either parser from scratch.
@@ -243,7 +245,47 @@ The completed R/S milestones provide the foundation. Project task workflows now
 supply the primary evidence for the scope/order of the later milestones. These are
 product priorities, not permission to implement every phase automatically.
 
-### Current execution queue — November 5, 2026
+### Current execution queue — November 6, 2026
+
+The user selected **FL1 — fino.fnl project loading** next and requested that the
+scheduled work follow it. Keep the existing 30-minute cadence active for this
+bounded milestone. The [contract](docs/fennel-project-loading.md) is the durable
+implementation target; do not repeat the completed November 5 assessment/probe.
+
+| Chunk | Selected work | Checkpoint / next action |
+| --- | --- | --- |
+| FL1-A | Settle project schema, effect timing, discovery, paths and runtime ownership | Contract/source review complete November 6; documentation-only, no loader behavior claimed. |
+| FL1-B | File selection and explicit runtime-owned Fennel loading/direct-function invocation | Next. Preserve Project's TOML API; add focused embedding tests for validation, original closures/returns, argv cleanup, roots and typed cancellation. |
+| FL1-C | CLI queries/tasks/explicit project modes, separate Fennel example and executable docs | After the loader slice. Reuse existing dev ordinary functions lazily; verify real other-cwd, -i, public embedding, failure/output and Ctrl-C boundaries. |
+| FL1-D | Complete acceptance | Fresh full current gate plus applicable new suites, then accept FL1 and stop for the next scope decision. |
+
+FL1 acceptance requires:
+
+- Tasks are ordinary documented function values in plain descriptors, not a new
+  task language. List/help validate metadata without calling task bodies or
+  probing tools. Fennel config top-level/macros may execute for these queries;
+  disclose that distinction. TOML queries retain their no-VM/static guarantee.
+- Nearest discovery recognizes both names; same-directory coexistence requires
+  explicit file selection before evaluation. Invalid nearest files do not fall
+  back. Preserve literal roots, caller cwd/data paths, deferred optional imports,
+  cache precedence and opt-in project behavior for scripts/REPL.
+- Keep static Project load/discovery separate from VM evaluation; retain actual
+  functions/config values in the owning Runtime, snapshot validated metadata,
+  load once per CLI call and use protected invocation/typed cancellation. Preserve
+  task argv/return arity/live identities and existing error/output/status rules.
+- Do not evaluate a Fennel project for --project + --check/--compile: reject that
+  combination before effects. Ordinary --check/--compile fino.fnl remain source
+  operations with existing explicit compile-time macro semantics.
+- Prove these with focused Rust and real PTY/process fixtures, including config
+  effects once, zero task-body calls for queries, missing optional dependencies,
+  errors/interruption cleanup, live -i/embedding help/inspection and source paths.
+  Run the full gate before milestone acceptance. Partial verified slices may
+  merge while FL1 remains incomplete; keep actual evidence in progress.md.
+
+Do not begin a general TOML API, task graph, package resolver, reload framework,
+release/platform work or deferred D1–D4 as part of FL1.
+
+### Completed execution queue — November 5, 2026
 
 The user selected task-runner-first development and Lua ecosystem reuse. The
 existing task discovery, serial composition, process library and CLI parser are
@@ -290,8 +332,8 @@ one check task, two existing commands, explicit CARGO/ROOT, a dev-local manifest
 and the current process boundary. The first slice is accepted after its fresh
 gate and actual own-project invocation. C2 and C3 are also accepted. Do not expand
 the task workflow or wrap the full gate as a task. Resume partial selected work first. After
-T1, C2 and C3, stop for the next scope decision rather than expanding the toolbox
-or task system automatically. Broader P1–P5 remain capability areas.
+T1, C2 and C3, the cadence stopped for the next scope decision. FL1 above is the
+subsequent explicit selection; broader P1–P5 remain capability areas.
 
 ### Completed foundation order — October 22
 
@@ -985,9 +1027,10 @@ the next few items and re-enabled scheduling. C1 completed, and the user later
 paused the cadence. On November 5 the user resumed it and selected task-runner-
 first direction: T1, then the retained C2/C3 support work, is the current queue at
 the same 30-minute cadence. T1/C2/C3 completed November 5 with fresh gates.
-Pause at this checkpoint with saved cadence/settings retained; await a new scope
-selection. Broader planned phases and deferred tracks do not trigger new
-implementation automatically.
+The cadence paused with settings retained, then the user resumed it and selected
+FL1 on November 6. Keep it active for that milestone, one bounded chunk per run.
+Broader planned phases and deferred tracks do not trigger new implementation
+automatically.
 
 1. Read this file, the progress log, applicable instructions, and the current
    source. Reconcile any unfinished increment and preserve user edits.

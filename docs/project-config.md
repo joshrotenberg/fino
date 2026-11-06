@@ -4,6 +4,10 @@ On November 5 the user selected an evaluation of `fino.fnl` (correcting the
 initial `fino.lua` suggestion) as a Babashka-like project file. This is a bounded
 design/explicit-run experiment, not an implemented project-loader replacement.
 The current data-only fino.toml, paths and task behavior remain unchanged.
+On November 6 the user selected actual fino.fnl project loading next. The
+[FL1 loading contract](fennel-project-loading.md) supersedes the open choices
+below: executable setup may run for queries, task bodies remain deferred, and
+existing TOML APIs retain their data-only behavior. Implementation is pending.
 
 [Babashka's project/task documentation](https://book.babashka.org/#project-setup)
 shows why a project entry point matters: paths, dependency declarations, named
@@ -76,7 +80,7 @@ or changing the effect contract needs a concrete reviewed design after the spike
 `fino.fnl` is a project/workflow interface candidate. General JSON and TOML
 reading/writing remain useful for task inputs, application configuration, tool
 outputs and other systems. The user explicitly reaffirmed both. JSON is the
-current C2 implementation; TOML data APIs belong on the reusable-library roadmap
+completed C2 implementation; TOML data APIs belong on the reusable-library roadmap
 with existing Lua packages qualified before a replacement is written. The
 existing Rust TOML manifest reader is not a general script-level TOML library.
 

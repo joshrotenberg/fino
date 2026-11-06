@@ -1,5 +1,10 @@
 # Projects and ordinary-function tasks
 
+This page describes the implemented TOML format. The November 6 selected
+[fino.fnl loading contract](fennel-project-loading.md) adds an executable format
+in the next milestone; its runtime loader/CLI integration are not implemented
+yet. Fennel config setup may execute during queries; task bodies stay deferred.
+
 Fino reads a data-only `fino.toml`. It describes module directories and named
 module exports; it is never evaluated as Fennel/Lua. Listing and static help
 return before creating a VM, importing modules, running startup or calling tasks.
