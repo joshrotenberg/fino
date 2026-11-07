@@ -5947,3 +5947,135 @@ TR3-C2 test slice is verified, while whole TR3 remains partial. Next is the
 ordinary nine-operation build/run-build slice, splitting implementation and
 registration if necessary, followed by verify and complete delivery. The saved
 30-minute cadence stays ACTIVE with the next checkpoint updated.
+
+
+## November 7, 01:14 PST — TR3-C3A ordinary starter build workflow
+
+This selected bounded slice implements project_tasks.build/run-build through all
+nine declared operations. Build-task registration follows separately. TR3 stays
+partial through task wiring, verify and complete artifact delivery. Initial
+focused checks passed, with the full gate and required Claude review recorded
+below. Work is on feat/starter-build-workflow from clean main/origin 04a29cb.
+An authorized origin fetch succeeded and histories matched before edits.
+
+build validates exact FINO ROOT arity and nonempty UTF-8/no-NUL OS strings before
+optional imports/effects. One original automation.prepare.directories workspace
+prepares report/notices parents, followed by three literal compiler calls with
+ROOT-relative source/output, child cwd ROOT, inherited streams and EOF stdin,
+then five fixed notice copies. The quiet live ledger retains success,total=9,
+completed,steps,failed and inert describe. Failed aliases the attempted record.
+Preparation counts once, preserving its workspace. Compiles retain original
+argv/result/failure/code/signal/partial values. Copies retain literal source/
+output and true or operation/path/message/code failure data. All later operations
+stop on expected failure. Counts describe operations. The selected success
+summary is Built 9 of 9 operation(s).
+
+The private fixed-file helper uses standard rb/wb Lua I/O, reading each declared
+notice wholly into memory and closing the source before opening the destination.
+Each opened handle receives a close attempt. Method lookup/calls remain inside
+pcall cleanup boundaries. A primary thrown error is rethrown unchanged ahead of
+close errors. Unexpected close errors propagate ahead of returned I/O failures.
+Expected read/write failures retain an expected secondary close record under
+failure.close-failure. Thrown errors/actual Interrupted return no ledger or
+retrieval registry. Prior preparation/files/truncation/partial bytes remain.
+run-build calls build once, raises expected failures/status1 or checks one
+summary write/flush and returns the same successful ledger. Parent cancellation
+keeps status130 and existing process reaping. Existing standard facilities suffice.
+
+Existing check/test/run definitions and the complete config remain byte-identical
+to main. The exact eight-file staging shell block and frozen dependency contract
+also remain unchanged. The config still lists run/check/test. Source/count/test
+libraries, supplied automation.prepare and engine/vendor/pin bytes were untouched.
+README documents ordinary build invocation, live ledger/failure/copy ownership
+and its API-only scope. docs/starter.md/ROADMAP separate later task wiring and
+final source-free delivery. No new library/process/filesystem/context API, task
+engine, resolver, implicit bundle, project default or core behavior was added.
+
+Six new Rust tests passed. They cover inert import/help/source/validation, nine
+operations and original preparation/native/argv aliases, byte strings/empty
+files, literal '/', dot/relative/absolute/trailing-slash/backslash roots, all
+compile exit/signal/spawn cutoffs and all five copy positions across open/read/
+write/close failures. They verify source-before-destination ownership, close
+attempts, primary and secondary failure priority, table/string/false/nil errors,
+throwing method lookup, output-open errors, checked summary and actual native
+prepare/compile/read/source-close/write/output-close/summary interruption plus
+fresh recovery. The first run failed in a fixture's unused boolean-arithmetic
+expression. It was removed, the related path assertion made explicit, and all
+six tests passed. That failure is retained in target/starter-build/rust-first.log;
+new focused results are rust-focused.log. An empty documentation patch applied
+no writes before the actual scoped documentation update.
+
+The new real process/PTY suite passed at target/starter-build/process.json/log.
+It executes the original preparation block with copied Fino, then the exact new
+README build command with a relative ROOT outside checkout. Real compiles create
+three Lua files and five exact notice copies with an exact artifact inventory.
+Literal root/tool/cwd/argv/EOF/stream fixtures pass, including relative and
+trailing-root variants. Actual compiler failure keeps the earlier main.lua and
+skips later compiles/copies. Missing licenses, directory source/output and blocked
+preparation prove retained earlier effects and stop behavior. Direct failed
+ledgers preserve native 7/status1 and alias identity. Source-only public host
+imports return the original live build value. Successful -i, help/source/
+completion/edits, closed-reader summary failure after artifact effects, actual
+SIGINT130/group reaping and terminal recovery pass. Complete relocated ordinary-
+Lua execution remains the later TR3-D requirement. Only temporary copies changed.
+No recursive Rust/gate task was run from a fixture.
+
+Changed files are the ordinary task module, README, docs/starter.md, ROADMAP,
+new tests/starter_build.rs and starter_build_pty.py, and this progress entry.
+Next bounded action after verification/integration is lazy build-task registration
+using the existing argument/default closure, with focused task/query/live checks.
+Verify and final artifact acceptance follow. Current evidence is local macOS/
+Unix. Existing source notices and unselected project/distribution licensing stay
+explicit. The saved cadence remains active.
+
+
+The full current gate passed all 65 serial commands with stable source hashes at
+target/starter-build-gate-20261107T011428. Counts are 211 Rust tests
+plus one rustdoc example, 46 PTY suites, 12 probes, the five strict Rust checks
+and two exact provenance reconstructions. Every status, Rust result count and
+source digest was checked locally, as were owned whitespace and local links.
+The ordinary build API slice is verified. TR3 remains partial, with task wiring,
+verify and complete delivery following. Required read-only Claude review and its
+disposition precede integration. Only progress receipts change after this gate.
+
+
+### TR3-C3A Claude review disposition
+
+Claude kit run-20/session-12 found no blockers. It read the full ordinary module,
+new Rust/process fixtures, documentation diffs and this progress section. It
+checked gate statuses but did not read individual gate logs, recompute hashes/
+counts or review unchanged native/vendor helpers. Reads succeeded and no builds,
+tests, edits or provider/delegated calls were run. The raw receipt is
+target/starter-build/claude-review.json. Primary verification owns exact hashes,
+count totals and preserved original/config/staging/pin comparisons.
+
+Optional findings need no code changes in this slice. Secondary expected close
+failure remains available as the original structured failure.close-failure while
+the description presents the primary failure, as documented. The process suite
+already executes ./relative-tool from a trailing-slash ROOT, with no such tool
+in caller cwd, proving effective-child-cwd resolution. The script records exact
+compiler argv/cwd/EOF. The prebuilt embedding host, local English Broken pipe
+message and fixed timeouts are current local fixture limits. The full gate builds
+all targets before the PTY suites. Source config remains byte-identical and build
+task wiring follows separately. A bounded follow-up checks Rust totals/receipts
+and review disposition before integration. No source/test changes follow the
+passing gate or review.
+
+
+Claude follow-up run-21/session-12 confirmed all 65 status-0 commands, manually
+summed 211 Rust tests plus one doc test and confirmed 46 PTY commands. It found
+no blockers and verified the existing relative-FINO case. It raised a count
+ambiguity that local receipt enumeration resolves directly. The five strict
+Rust commands include cargo test itself, so 5 + 46 + 12 + 2 = 65. It reread
+progress only through line 6040 and did not examine the review disposition
+beginning at line 6042. Primary checks verified that staged section. It did
+not read later gate logs/source hashes/unchanged helpers, and reported no access
+denials. Raw follow-up receipt is target/starter-build/claude-review-followup.json.
+These review limits and corrected observations are retained explicitly.
+
+No implementation/test source changed after the passing gate or either review.
+Final source/hash/owned-whitespace/local-link/staged-file checks passed before
+normal commit/fast-forward integration and private origin/main push on
+feat/starter-build-workflow. TR3-C3A's ordinary API slice is verified. Build-task
+registration is the next bounded action, with the cadence remaining active.
+Whole TR3 stays partial through that wiring, verify and complete delivery.

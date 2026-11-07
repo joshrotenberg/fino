@@ -163,3 +163,52 @@ Parent Runtime cancellation uses status 130 and permits a fresh later call.
 Successful -i preserves the actual workspace and its functions for inspection.
 An extra operand such as --help is a literal task argument and fails arity before
 optional imports. Build/verify registration and complete compiled delivery follow.
+
+## Ordinary build functions
+
+project_tasks.build(FINO, ROOT) and run-build(FINO, ROOT) are available through
+require, scripts and the REPL. Both validate exactly two nonempty UTF-8 strings
+without NUL before optional imports or effects. Build-task registration follows
+this API slice. Use an absolute FINO for reproducible copies.
+
+<!-- fino-starter:build -->
+```sh
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" -e \
+  '(local p (require :project_tasks)) (p.run-build (. arg 1) (. arg 2))' \
+  "$FINO_BINARY" "$FINO_STARTER_OUT"
+```
+
+build returns a quiet mutable ledger with success, total=9, completed, steps,
+failed and an inert live describe(). Its nine operations are one existing
+automation.prepare.directories call for the report/notices parents, three Fino
+compiler calls, and five fixed notice copies. The compiler receives ROOT-relative
+source/output argv with child cwd ROOT, inherited streams and EOF stdin.
+Parent file/directory paths join literal ROOT once. Relative ROOT uses caller
+cwd, `/` keeps one leading slash, and trailing slashes remain literal.
+
+The target/textstats directory receives main.lua, textstats.lua and
+report/summary.lua. Its notices directory receives NOTICE.md plus the four
+supplied source-library licenses. Compilation emits ordinary Lua with explicit
+dependencies. Complete relocated ordinary-Lua execution is the later delivery
+slice. The source project retains its selected optional test-engine evidence.
+
+Each attempted prepare/compile/copy record is retained. Preparation keeps its
+original workspace. Compiles keep argv/cwd/source/output and original native
+result/failure tables. Copies keep literal source/output and true or a failure
+with operation/path/message/code. A secondary expected close failure is stored
+as failure.close-failure. failed aliases its actual record. completed counts
+successful operations, with preparation counting once for its two directories.
+
+Fixed copies read whole files in binary mode and close the source before opening
+the destination in wb mode. Every opened handle gets a close attempt. Primary
+thrown errors outrank close errors, while an unexpected close error propagates
+ahead of an expected returned I/O failure. Expected read/write failures retain
+secondary expected close data. Prior files, truncated destinations and partial
+bytes remain after failure, following native filesystem/symlink behavior.
+
+run-build calls build once, raises on expected failure or checks one summary
+write/flush and returns the original successful ledger. Its success summary is
+`Built 9 of 9 operation(s).` Child code/signal remain inspectable through the
+data function. Unexpected errors and Runtime interruption propagate with earlier
+effects retained. Normal wrapper failure exits 1 and parent cancellation exits
+130. Helpers read current retained fields, and successful -i keeps the live value.

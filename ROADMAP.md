@@ -266,7 +266,8 @@ TR2 is accepted. TR3-A selects the [starter contract](docs/starter.md) for a sma
 textstats FILE tool. TR3-B now implements the source tool, ordinary case factory
 and explicit frozen fresh-copy recipe. TR3-C1 adds executable project setup and
 ordinary run/check tasks. TR3-C2 adds ordinary test/run-test and a lazy test task.
-Build/verify follow in bounded slices, with
+TR3-C3A adds ordinary nine-operation build/run-build functions. Build-task
+integration and verify follow in bounded slices, with
 complete interaction/delivery and final acceptance afterward.
 Complete one coherent chunk per interval and resume partial selected work.
 
@@ -274,7 +275,7 @@ Complete one coherent chunk per interval and resume partial selected work.
 | --- | --- | --- |
 | TR1 | Tool identity with --version | Complete November 6. Cargo-derived package version, existing early help/query output handling, literal source/task boundaries, copied release identity. Fresh 52-command gate plus provenance/copy passed with 176 Rust tests + rustdoc, 39 PTY suites and eight probes. Contract in docs/cli-identity.md. |
 | TR2 | Reuse a Lua test library for Fennel tasks | Complete November 6. Project-owned Test.Builder-backed ordinary check/run functions, static TOML/executable Fennel tasks, copied Fino and complete relocated compiled Lua/engine/notices/patch delivery. Fresh 59-command gate plus two provenance checks passed with 191 Rust tests + rustdoc, 42 PTY suites and 12 probes. Contract and limits in docs/testing.md. |
-| TR3 | Copyable Fennel project starter and verify workflow | Partial. TR3-B adds ordinary source count/read/run, seven cases, original editable rows/helpers and a frozen fresh-copy recipe. TR3-C1 adds executable config plus run/check tasks and a live ten-file check ledger. TR3-C2 adds ordinary current-VM tests and lazy task registration. Build/verify and final interaction/compiled delivery follow docs/starter.md. |
+| TR3 | Copyable Fennel project starter and verify workflow | Partial. Source/preparation, run/check tasks and current-VM tests are verified. TR3-C3A adds ordinary build/run-build with original nine-operation ledgers. Build-task registration, verify and final interaction/compiled delivery follow docs/starter.md. |
 
 Josh requested Claude review through kit before merges. Apply it to the current
 branch and each subsequent coherent chunk. Finish and verify changes, obtain a
@@ -1313,6 +1314,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/starter_source_pty.py
    python3 tests/starter_project_pty.py
    python3 tests/starter_test_pty.py
+   python3 tests/starter_build_pty.py
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
    python3 tests/development_build_pty.py

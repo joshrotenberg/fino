@@ -71,4 +71,108 @@
   (local cases (test-cases))
   ((. (require :testing.test_tools) :run) cases))
 
-{: check : run-check : test : run-test}
+(fn join-root [root relative]
+  (.. root (if (= root "/") "" "/") relative))
+
+(fn copy-failure [operation path message code]
+  {: operation : path : message : code})
+
+(fn copy-file [source output]
+  ;; The source is closed before opening the destination. Each handle has one owner.
+  (local (input open-error open-code) (io.open source :rb))
+  (if (not input) (values nil (copy-failure :open source open-error open-code))
+      (do
+        (local (read-ok text read-error read-code) (pcall (fn [] (input:read :a))))
+        (local (close-ok closed close-error close-code) (pcall (fn [] (input:close))))
+        (when (not read-ok) (error text 0))
+        (when (not close-ok) (error closed 0))
+        (if (not text)
+            (let [failure (copy-failure :read source read-error read-code)]
+              (when (not closed)
+                (set failure.close-failure (copy-failure :close source close-error close-code)))
+              (values nil failure))
+            (not closed) (values nil (copy-failure :close source close-error close-code))
+            (let [(destination output-error output-code) (io.open output :wb)]
+              (if (not destination)
+                  (values nil (copy-failure :open output output-error output-code))
+                  (do
+                    (local (write-ok written write-error write-code)
+                           (pcall (fn [] (destination:write text))))
+                    (local (closed-ok finished finish-error finish-code)
+                           (pcall (fn [] (destination:close))))
+                    (when (not write-ok) (error written 0))
+                    (when (not closed-ok) (error finished 0))
+                    (if (not written)
+                        (let [failure (copy-failure :write output write-error write-code)]
+                          (when (not finished)
+                            (set failure.close-failure (copy-failure :close output finish-error finish-code)))
+                          (values nil failure))
+                        (not finished) (values nil (copy-failure :close output finish-error finish-code))
+                        (values true nil)))))))))
+
+(fn build [fino root ...]
+  "Build exactly FINO ROOT with explicit directory preparation, three compiles and five notice copies. Return a quiet mutable nine-operation ledger with original results and stop on failure. Parent I/O joins ROOT once, while child paths stay ROOT-relative with cwd ROOT and EOF stdin."
+  (assert (= 0 (select :# ...)) "build expects exactly FINO ROOT")
+  (path-argument fino :FINO)
+  (path-argument root :ROOT)
+  (local ledger {:success true :total 9 :completed 0 :steps []})
+  (fn describe []
+    "Describe current live build records without I/O or rerunning operations. Counts are preparation, compile and copy operations."
+    (if ledger.success
+        (string.format "Built %d of %d operation(s)." ledger.completed ledger.total)
+        (let [step ledger.failed
+              detail (if (= step.kind :prepare) (step.workspace.describe)
+                         (= step.kind :copy)
+                         (string.format "%s %s (%s)" step.failure.operation
+                                        step.failure.path step.failure.message)
+                         (let [result step.result failure step.failure]
+                           (if failure (.. failure.kind ": " failure.message)
+                               result.signal (.. "signal " result.signal)
+                               (.. "exit " result.code))))]
+          (string.format "Build stopped at %s (%s), %d of %d operation(s) completed."
+                         (or step.source step.kind) detail ledger.completed ledger.total))))
+  (set ledger.describe describe)
+  (fn record [step success]
+    (table.insert ledger.steps step)
+    (if success (set ledger.completed (+ ledger.completed 1))
+        (do (set ledger.success false) (set ledger.failed step))))
+  (local prepared ((. (require :automation.prepare) :directories)
+                   (join-root root "target/textstats/report")
+                   (join-root root "target/textstats/notices")))
+  (record {:kind :prepare :workspace prepared} prepared.success)
+  (when ledger.success
+    (local process (require :fino.process))
+    (each [_ pair (ipairs [["src/main.fnl" "target/textstats/main.lua"]
+                           ["src/textstats.fnl" "target/textstats/textstats.lua"]
+                           ["src/report/summary.fnl" "target/textstats/report/summary.lua"]])]
+      (when ledger.success
+        (local (source output) (values (. pair 1) (. pair 2)))
+        (local argv [fino "--compile" "--output" output "--" source])
+        (local (result failure) (process.run argv {:cwd root :stdout :inherit :stderr :inherit}))
+        (record {:kind :compile : source : output : argv :cwd root : result : failure}
+                (and result result.success)))))
+  (each [_ pair (ipairs [["NOTICE.md" "NOTICE.md"]
+                         ["notices/FENNEL-LICENSE" "FENNEL-LICENSE"]
+                         ["notices/ARGPARSE-LICENSE" "ARGPARSE-LICENSE"]
+                         ["notices/LUNAJSON-LICENSE" "LUNAJSON-LICENSE"]
+                         ["notices/TINYTOML-LICENSE" "TINYTOML-LICENSE"]])]
+    (when ledger.success
+      (local source (join-root root (. pair 1)))
+      (local output (join-root root (.. "target/textstats/notices/" (. pair 2))))
+      (local (result failure) (copy-file source output))
+      (record {:kind :copy : source : output : result : failure} result)))
+  ledger)
+
+(fn run-build [fino root ...]
+  "Build exactly FINO ROOT once. Raise on expected failure or check one summary write/flush and return the original successful live ledger. Native interruption and unexpected errors retain identity and prior effects."
+  (local ledger (build fino root ...))
+  (assert ledger.success (ledger.describe))
+  (local (written write-error) (io.stdout:write (.. (ledger.describe) "\n")))
+  (when (not written)
+    (error (if (= write-error nil) "build output write failed" write-error) 0))
+  (local (flushed flush-error) (io.stdout:flush))
+  (when (not flushed)
+    (error (if (= flush-error nil) "build output flush failed" flush-error) 0))
+  ledger)
+
+{: check : run-check : test : run-test : build : run-build}
