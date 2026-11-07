@@ -146,7 +146,7 @@ def check():
         dependency.write_bytes(original_report)
 
         # A fixture-owned TOML host supplies roots for direct ordinary calls.
-        # The starter's actual project configuration is a later slice.
+        # Keep direct source-case coverage independent of project task dispatch.
         host = project/'host-probe.toml'
         host.write_text('version = 1\npaths = ["src","tests","lib","vendor/testmore/compat"]\n')
         exercise = '''local tool=require('textstats')

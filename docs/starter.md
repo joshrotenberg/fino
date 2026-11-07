@@ -1,8 +1,9 @@
 # Copyable Fennel starter — TR3 contract
 
 TR3-A selects the design below. TR3-B implements the source tool, ordinary cases
-and frozen fresh-copy recipe under examples/starter. Project setup/workflows,
-complete delivery and milestone acceptance follow in bounded increments.
+and frozen fresh-copy recipe under examples/starter. TR3-C1 adds executable
+project setup plus ordinary run/check tasks. Test/build/verify, complete delivery
+and milestone acceptance follow in bounded increments.
 The selected tool is `textstats FILE`, a small
 whole-file byte/line/word counter with an editable returned row.
 
@@ -56,8 +57,8 @@ This requires no additional library or Rust binding. There is no public copy API
 
 ## Layout and explicit preparation
 
-The complete planned starter layout is below. Config and task-module integration
-follow the source slice.
+The source/config layout below is implemented. The task module currently exports
+only check/run-check. Remaining task functions follow in bounded increments.
 
 ```text
 examples/starter/
@@ -313,3 +314,10 @@ Every chunk uses local implementation, focused checks, Claude kit review and the
 normal branch/commit/merge/push cycle. TR1/TR2 and the prior audit are inherited
 foundations. TR3-B verifies the source/preparation slice. Project/workflow and
 full delivery acceptance follow in TR3-C/D.
+
+TR3-C1 implements only run/check registration. The reusable check returns the
+ledger described above and its success presentation is `Checked 10 of 10 file(s).`
+Both task closures validate selected arguments before optional module imports.
+The config captures `/` for `/fino.fnl` and preserves literal backslashes in the
+canonical parent. No test/build/verify placeholders are advertised. The README
+preparation recipe copies the eight declared starter-owned files explicitly.

@@ -1,8 +1,8 @@
 # textstats source starter
 
-This slice supplies ordinary source functions, seven test cases and explicit
-fresh-copy preparation. Project configuration and check/test/build/verify task
-integration follow the TR3 contract in the Fino checkout's docs/starter.md.
+This slice supplies ordinary source functions, seven test cases, project run/check
+tasks and explicit fresh-copy preparation. Test/build/verify task integration and
+complete delivery follow the TR3 contract in the Fino checkout's docs/starter.md.
 
 ## Prepare a local copy
 
@@ -30,7 +30,7 @@ test ! -e "$FINO_STARTER_OUT"
 test ! -L "$FINO_STARTER_OUT"
 (cd "$FINO_SOURCE" && shasum -a 256 -c examples/starter/dependencies.sha256)
 mkdir "$FINO_STARTER_OUT"
-for file in README.md NOTICE.md dependencies.sha256 src/main.fnl src/textstats.fnl tests/textstats_tests.fnl; do
+for file in README.md NOTICE.md dependencies.sha256 src/main.fnl src/textstats.fnl tests/textstats_tests.fnl fino.fnl tasks/project_tasks.fnl; do
   mkdir -p "$FINO_STARTER_OUT/$(dirname "$file")"
   cp "$FINO_SOURCE/examples/starter/$file" "$FINO_STARTER_OUT/$file"
 done
@@ -100,4 +100,44 @@ For direct calls in a configured host, import textstats from src, textstats_test
 from tests and testing.test_tools from lib. The engine root is
 vendor/testmore/compat. Ordinary require/cache/preload behavior stays host-owned.
 The source and test factories are inert on import, and optional libraries load
-inside calls. Host workflow/project-task integration is the next slice.
+inside calls. Source config and compiled-runtime delivery remain separate.
+
+## Project run and check tasks
+
+The prepared fino.fnl declares src/tests/tasks/lib and the supplied test engine
+roots. Its setup captures the canonical config parent and literal tool name fino.
+Setup constructs ordinary tables/functions. It does not import task modules,
+probe tools or run task bodies. General executable Fennel setup retains its
+normal trusted-code effect policy. Help/listing work before preparation too.
+
+```sh
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" --tasks
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" --task-help check
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" --task run notes.txt
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" --task check "$FINO_BINARY"
+```
+
+run takes exactly one literal FILE, using caller cwd, and returns the same live
+row as the source function. check accepts zero arguments for fino/config-root
+defaults, one FINO override, or FINO ROOT. ROOT requires FINO. Selected values
+must be nonempty UTF-8 strings without NUL and validate before optional imports.
+Relative ROOT uses caller cwd. FINO containing a separator resolves against child
+ROOT, and bare names use child PATH. Use an absolute executable for reproducible
+copies. An operand --help stays literal after --task.
+
+The ordinary project_tasks.check(FINO, ROOT) checks ten explicitly listed source
+files with literal argv [FINO, "--check", "--", SOURCE], child cwd ROOT, inherited
+stdout/stderr and EOF stdin. It skips runtime bodies, while compile-time macros
+may run. It does not recursively check require targets. It returns one quiet
+mutable ledger with success, total=10, completed, steps, failed and describe().
+Only attempted records appear. Each retains source/argv/cwd and the original
+native result/failure objects. failed aliases the failed record, and completed
+counts successful file checks. describe reads current fields without I/O.
+
+run-check adds one checked summary write/flush, returns the original successful
+ledger or raises on a failed check. The task's normal failure status is 1, with
+native child code/signal retained in the data function's ledger. Parent Runtime
+interruption follows status 130, stops later commands and preserves prior effects.
+Unexpected errors propagate. A thrown error returns no ledger or retrieval handle.
+Successful -i retains the original return as workspace and script-results[1].
+No test/build/verify task is registered in this slice.
