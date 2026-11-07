@@ -140,6 +140,10 @@ runner's handling of assertion-disabled test scripts separately. Existing gate
 receipts were run under the normal interpreter, so this reproduction does not
 invalidate their recorded results.
 
+AR4-B1 implements explicit provenance exceptions and optimized-interpreter
+regressions. Acceptance-entry guards follow the separately recorded policy.
+[Verification policy](verification.md)
+
 ## Usability, test gaps and API questions
 
 - **Failed task diagnostics.** [test_tools.fnl](../examples/testing/test_tools.fnl#L78)

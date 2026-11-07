@@ -258,7 +258,7 @@ Lua-library reuse, and use existing host facilities for demonstrated CLI gaps.
 | --- | --- | --- |
 | AR2 | CLI signal/output reliability, audit A1/A2 | Verified output and signal implementation. Checked terminal stdout/best-effort diagnostics, command/plain idle exit130, process-lifetime callback and protected both-TTY frontend scope. Actual unread-pipe, active recovery, mixed-TTY and child-cleanup evidence plus the fresh full gate cover acceptance. Contract and cancellation limits in docs/cli-reliability.md. |
 | AR3 | Bounded TOML diagnostics, audit A3 | Verified implementation and full gate. The bounded-errors-5 derived snapshot limits source/message/path copies, uses bounded plain newline lookup and linear diagnostic locators, and preserves real line/error/native interruption contracts. Cross-host large-input, copied delivery, private component and typed embedding evidence are in docs/toml-diagnostics.md and progress. |
-| AR4 | Notices/provenance hardening, audit A4/A5 | Partial. A4 recipes now stage all four declared embedded Fennel/Lua source notices, including Tinytoml, with exact command/byte/inventory and copied delivery checks. Next: explicit provenance invariants under optimized Python and PYTHONOPTIMIZE, then fresh full acceptance. Separate local slices as needed. |
+| AR4 | Notices/provenance hardening, audit A4/A5 | Partial. A4 source notices and A5 unconditional provenance checks have focused evidence. Both tools reject tampered trees under normal/optimized Python and preserve regeneration/write ownership. Acceptance-entry optimization guards and fresh full acceptance follow the recorded policy in docs/verification.md. |
 
 Before accepting each milestone run the fresh complete current gate plus new
 applicable fixtures and provenance reconstruction. Keep failure/partial-effect
@@ -1336,6 +1336,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/lua_test_design_probe.py
    python3 tests/lester_design_probe.py
    python3 tests/testbuilder_design_probe.py
+   python3 tests/provenance_probe.py
    python3 tests/testing_functions_probe.py
    python3 tests/testing_tasks_pty.py
    python3 tests/testing_fennel_project_pty.py

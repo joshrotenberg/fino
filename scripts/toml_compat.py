@@ -22,31 +22,38 @@ def digest(data):
 def check(write=False):
     upstream = (COMPAT.parent / 'tinytoml.lua').read_bytes()
     blob = hashlib.sha1(b'blob ' + str(len(upstream)).encode() + b'\0' + upstream).hexdigest()
-    assert blob == 'ef81455977faf10da76894b85a431252ba525da1', 'immutable upstream source changed'
+    if blob != 'ef81455977faf10da76894b85a431252ba525da1':
+        raise ValueError('immutable upstream source changed')
     patch = (COMPAT / 'numeric-errors.patch').read_bytes()
     manifest = json.loads((COMPAT / 'manifest.json').read_text())
-    assert manifest['upstream_revision'] == '5517aa5d398ae0c992799decc460ec253a62552a'
-    assert manifest['upstream_blob'] == blob
+    if manifest['upstream_revision'] != '5517aa5d398ae0c992799decc460ec253a62552a':
+        raise ValueError('unexpected upstream revision')
+    if manifest['upstream_blob'] != blob:
+        raise ValueError('upstream blob mismatch')
     with tempfile.TemporaryDirectory(prefix='fino TOML patch café ') as tmp:
         root = Path(tmp)
         (root / 'tinytoml.lua').write_bytes(upstream)
         result = subprocess.run(['git', 'apply', '--no-index', '--whitespace=nowarn', '--', str(COMPAT / 'numeric-errors.patch')],
                                 cwd=root, capture_output=True, text=True, timeout=15)
-        assert result.returncode == 0, result
+        if result.returncode != 0:
+            raise ValueError(f'patch application failed ({result.stderr.strip()})')
         derived = (root / 'tinytoml.lua').read_bytes()
     canonical = ''.join(difflib.unified_diff(
         upstream.decode().splitlines(keepends=True), derived.decode().splitlines(keepends=True),
         fromfile='a/tinytoml.lua', tofile='b/tinytoml.lua')).encode()
-    assert patch == canonical, 'patch differs from the exact source-to-snapshot diff'
+    if patch != canonical:
+        raise ValueError('patch differs from the exact source-to-snapshot diff')
     expected = {'upstream_sha256': digest(upstream), 'derived_sha256': digest(derived),
                 'patch_sha256': digest(patch)}
     if write:
         (COMPAT / 'tinytoml.lua').write_bytes(derived)
         manifest.update(expected)
         (COMPAT / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    assert (COMPAT / 'tinytoml.lua').read_bytes() == derived, 'derived snapshot needs regeneration'
+    if (COMPAT / 'tinytoml.lua').read_bytes() != derived:
+        raise ValueError('derived snapshot needs regeneration')
     for name, value in expected.items():
-        assert manifest[name] == value, name
+        if manifest[name] != value:
+            raise ValueError(f'compatibility hash mismatch ({name})')
     return expected
 
 

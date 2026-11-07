@@ -7407,3 +7407,113 @@ claude-review.json and claude-review-followup.json in the evidence directory.
 Main/origin remain 0e77f4e after fetch, so this reviewed slice can fast-forward.
 Final results/hashes/links/whitespace are recorded locally; no full AR4
 acceptance or optimized-Python assertion protection is claimed.
+
+## AR4-B1 — unconditional provenance checks, November 7, 2026, 12:00 PST
+
+Work on fix/provenance-invariants started from clean main/origin 15148c0.
+Both scripts now enforce their 21 required invariants with explicit conditions
+and ValueError exceptions. Direct commands return status 1 on a mismatch.
+Existing file/JSON/key/native I/O exceptions propagate. TOML preserves its
+immutable engine blob and revision/relationship/canonical-diff/hash checks.
+Test.Builder preserves its immutable manifest, six original files, symlink
+checks, references, two-line scope and exact canonical relationship checks.
+The imported check() hash return and --write ordering remain under the same
+owners. Reviewed writes can repair derived files and relationship hashes.
+An expected manifest write failure retains the earlier derived write.
+
+The initial version of tests/provenance_probe.py copied supplied package trees and both
+scripts to temporary paths outside the checkout. It runs normal Python, -O,
+-OO, PYTHONOPTIMIZE=1 and PYTHONOPTIMIZE=2, verifying actual optimization levels
+before invocation. Its first passing version records 430 script/helper processes
+plus five mode preflights. The review refinements below supersede that version.
+Cases include genuine check/write/imported returns,
+changed original source and all five other Builder originals, original manifest,
+symlinks, invalid/noncanonical/scope-exceeding patches, derived snapshots,
+missing files/hashes, relationship references/policy/hashes, regeneration and
+an injected manifest-write error. Rejected operations preserve package files.
+The fixture uses explicit checks and also passed under an optimized parent.
+
+The first fixture pass retained at probe-first.{json,log} failed its assumption
+that reintroducing a missing hash key restores the exact original JSON key
+order. Existing dict update semantics append that key. The corrected fixture
+compares restored manifest values and exact other file bytes. Genuine --write
+still proves complete canonical byte identity. The passing normal and optimized
+parent runs are probe-second.{json,log} and probe-optimized.{json,log} under
+target/provenance-invariants. Existing TOML numeric, kinds, key/limit and
+Test.Builder probes all passed serially, exercising actual subprocess and
+imported callers in Fino Lua5.4 and ordinary Lua5.5. callers.json and named
+logs retain their statuses. Source AST checks found zero remaining assert
+statements in either tool or the new probe. Owned whitespace passed.
+
+docs/verification.md records tool boundaries, write/error ownership and the
+acceptance policy selected before guard implementation. The initial documented
+gate had 66 Python entries. A top-level import inventory found 65 reaching
+terminal_pty.py and one independent development_defaults_context_probe.py.
+No existing optimization guards were found. The follow-up will reject optimized
+execution in those two entry modules and verify every listed entry. The new
+explicit-check provenance probe supports optimized execution independently.
+The gate now includes that probe. Existing acceptance entries still require
+assertion-enabled execution until the follow-up lands.
+
+Runtime/vendor/source/license/patch/manifest/example/dev bytes match main.
+This coherent script/fixture/policy slice keeps AR4 partial. Fresh full milestone
+acceptance follows the entry guards. Read-only Claude kit review of the six-file
+diff precedes integration. The next bounded action is AR4-B2 acceptance-entry
+guards, actual optimized-entry failure checks and final full AR4 gate.
+Saved 30-minute cadence remains ACTIVE.
+
+Claude run-44/session-23 found no production blockers after reading the staged
+diff and new probe. It identified exit-code-only negative checks and a global
+write mock as useful fixture refinements. It sampled callers but did not inspect
+raw receipts, the acceptance inventory or vendor bytes. Primary verified those
+local statuses and unchanged trees. The review's assertion split was inaccurate.
+AST counting gives seven TOML and fourteen Builder assertions, totaling 21.
+The raw review is target/provenance-invariants/claude-review.json.
+
+Refined cases now require the expected exception class/message, cover every
+Builder original-file symlink and a missing revision reference, and inject both
+derived and manifest write failures at their exact paths. The first narrow
+write-mock run, retained at probe-final.{json,log}, exposed the fixture's /var
+versus /private/var alias mismatch against the tools' resolved roots. Canonical
+temporary roots corrected the fixture. Passing reviewed normal and optimized
+parent runs are probe-reviewed.{json,log} and probe-reviewed-optimized.{json,log}.
+Each records 510 script/helper processes with 150 successes and 360 expected
+rejections, plus five actual optimization-level preflights. Expected write
+repair semantics and prior-effect/error ownership passed across all five modes.
+The provenance-tool bytes are identical to the first reviewed passing slice,
+so the four existing caller results remain applicable. The historical A5 audit
+now links its implemented response and the pending acceptance-entry policy.
+
+Both tools validate working package inputs under their existing anchored
+contracts. This permits a coherently reviewed derived patch before commit.
+TOML's six-file original-manifest checks remain owned by its design probe.
+Source pins, canonical bytes and caller results were verified locally. Other Python
+acceptance scripts still require assertions enabled. A read-only follow-up
+reviews the final seven-file diff before integration, with AR4-B2 and full
+milestone acceptance still pending.
+
+Claude follow-up run-45/session-23 found no blockers in the seven-file diff.
+It confirmed the expanded cases/counts and partial-write states, accepted the
+corrected 7/14 assertion split and read the updated contract/audit/progress.
+It did not inspect receipts, vendor bytes or the acceptance-entry inventory.
+Primary verified those local artifacts. Its remaining fixture comments led to
+resolved-path comparisons in the write injection, full retained filenames for
+symlink cases and required error matching on the final stderr line. The initial
+430-process evidence is now labeled as superseded by the review refinements.
+Final normal and optimized parent matrix runs both passed, still 510 recorded
+script/helper results each, at probe-final-normal.{json,log} and
+probe-final-optimized.{json,log}. Write-failure evidence uses explicitly injected
+path-owned errors. Existing caller controls and both verifier bytes remain
+identical. Final narrow read-only review and hash/whitespace checks precede
+integration, with AR4-B2 still the next bounded action.
+
+Final Claude follow-up run-46/session-23 cleared integration after reading the
+three final fixture refinements and staged/unstaged stats. It did not reopen
+raw receipts, production scripts or documentation prose. Primary verified the
+final 510/150/360 matrix results, all owned hashes, unchanged verifiers and
+existing caller inputs, links and whitespace. The mocked I/O faults and working
+package-tree baseline remain explicit coverage choices. Review receipts are
+claude-review.json, claude-review-followup.json and claude-review-final.json.
+Only this receipt/disposition follows review. Main/origin remain 15148c0 after
+fetch, allowing fast-forward integration of the reviewed branch. AR4 remains
+partial through entry guards and the fresh full milestone gate.
