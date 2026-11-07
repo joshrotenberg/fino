@@ -111,12 +111,16 @@ if state=='hold:'+source:
             for name in ('src','tasks','tests','lib','vendor'):
                 original=project/name;backup=root/('saved-'+name);original.rename(backup);hidden.append((original,backup))
             for selected in (project,alias,directory_alias):
-                for query in [('--tasks',),('--task-help','check'),('--task-help','run')]:
+                for query in [('--tasks',),('--task-help','check'),('--task-help','run'),('--task-help','test')]:
                     result=invoke(*query,selected=selected,environment=dict(env,PATH=''))
                     assert result.returncode==0 and not result.stderr,result
                     assert ('check [FINO] [ROOT]' in result.stdout if query[0]=='--tasks' else 'Function:' in result.stdout),result
-                    assert 'verify' not in result.stdout and 'build' not in result.stdout and 'test ' not in result.stdout,result
-            for args in [('check','',''),('check','tool','root','extra'),('run',),('run','')]:
+                    assert 'verify' not in result.stdout and 'build' not in result.stdout,result
+                    if query[0]=='--tasks':
+                        assert 'run FILE' in result.stdout and '\ntest  Run current-VM tests' in result.stdout,result
+                    if query==('--task-help','test'):
+                        assert result.stdout.startswith('test\n') and 'zero arguments' in result.stdout,result
+            for args in [('check','',''),('check','tool','root','extra'),('run',),('run',''),('test','--help')]:
                 bad=invoke('--task',*args)
                 assert bad.returncode==1 and not bad.stdout and 'module' not in bad.stderr.lower(),bad
             nested=project/'nested';nested.mkdir()

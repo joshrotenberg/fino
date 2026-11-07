@@ -55,4 +55,20 @@
     (error (if (= flush-error nil) "check output flush failed" flush-error) 0))
   ledger)
 
-{: check : run-check}
+(fn test-cases []
+  (local textstats (require :textstats))
+  ((. (require :textstats_tests) :cases) textstats.count))
+
+(fn test [...]
+  "Test exactly zero arguments using current-VM source functions and explicit cases. Return the original quiet live workspace with stats().success and captured output. Expected assertion failures are data."
+  (assert (= 0 (select :# ...)) "test expects zero arguments")
+  (local cases (test-cases))
+  ((. (require :testing.test_tools) :check) cases))
+
+(fn run-test [...]
+  "Run exactly zero arguments using current-VM tests once. Reuse checked summary output and return the original successful workspace or raise on test failure. Unexpected errors and interruption propagate."
+  (assert (= 0 (select :# ...)) "run-test expects zero arguments")
+  (local cases (test-cases))
+  ((. (require :testing.test_tools) :run) cases))
+
+{: check : run-check : test : run-test}

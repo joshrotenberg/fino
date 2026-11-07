@@ -5803,3 +5803,147 @@ file checks passed before normal commit/fast-forward integration and private
 origin/main push on feat/starter-project-check. The next bounded action is the
 ordinary current-VM test/run-test slice and lazy test registration. The saved
 30-minute cadence stays ACTIVE for the remaining selected TR3 work.
+
+
+## November 7, 00:42 PST — TR3-C2 ordinary starter tests and task registration
+
+The selected slice adds ordinary project_tasks.test()/run-test() and a lazy
+zero-argument test closure/descriptor. TR3 remains partial through build/verify
+and complete artifact delivery. At this initial checkpoint focused embedding and
+process/PTY checks passed, with the full gate and Claude review recorded below.
+The work branch is feat/starter-test-task from clean main/origin 83ae3d8.
+An authorized origin fetch succeeded and histories matched before edits.
+
+Both data/presentation functions validate actual zero arity before optional
+imports. A small private ordinary case helper selects current-VM textstats.count
+and constructs textstats_tests.cases once. test tail-delegates the existing
+Test.Builder-backed tools.check and returns exactly its original quiet workspace.
+Expected assertions remain data with stats().success and no new success scalar.
+run-test tail-delegates tools.run, keeping checked summary/flush, original success
+return, normal expected failure/status 1 before summary, original unexpected
+error objects and parent Interrupted/status 130. Later cases stop on thrown
+errors and earlier values/effects remain. The config validates before requiring
+the task module and preserves exact delegated return arity/identities. There are
+no new task/parser/runtime/engine APIs, implicit tool probes or reload semantics.
+
+Existing config setup/default/arguments/run/check definitions and the reusable
+check/run-check prefix were compared to main and are byte-identical. The exact
+README preparation shell block and eight owned filenames remain byte-identical.
+Source/case libraries, 18 frozen dependencies/notices and complete selected
+engine/provenance/patch tree remain unchanged. Existing run/check metadata/
+cutoff/native-cancellation assertions stay in place, with precise additions for
+the third task. README/docs/starter.md/ROADMAP distinguish implemented tests from
+later build/verify. No core, vendor, dev project or root discovery was altered.
+
+Five new Rust tests passed alongside the five existing starter project tests.
+They exercise lazy import/help/source/arity before effects, exact config delegate
+returns, real source/case/engine operations, one factory/count execution per call,
+original workspace/case/child/function/chunk aliases, editable helpers and
+independent repeated builders with shared module caches. Genuine failed/corrected
+cases, unexpected table/string/false/nil errors, checked output error identity
+and actual native case/write/flush interruption with fresh task recovery pass.
+The final explicit protected-task recovery assertion is included in the full
+gate below. Evidence is target/starter-test-task/rust-focused.log.
+
+New copied-project process/PTY evidence passed at target/starter-test-task/
+process.json/log. It executes the exact preparation recipe outside checkout with
+copied Fino and ambient/native lookup excluded. It proves missing-library/tool
+queries, zero-arity/literal --help rejection before imports, nearest/explicit/
+relative/symlink selection, actual failed-99/corrected-7 Fennel cases, quiet
+failure data/status0 versus task status1, current caller data cwd, source check/
+compile laziness, independent public-host source imports, original live -i
+workspace aliases/help/source/completion/edits, a real pipe consumer, closed
+readers/output limits and running-case SIGINT130 with skipped later effects.
+Terminal interruption retains the earlier child assertion and recovers in a
+fresh call without replacing the earlier script workspace. The fixture-only
+public-host tree contains source modules, with no compiled-delivery claim.
+The updated existing starter project process/PTY suite also passed at
+check-process.json/log, preserving actual ten-file checks/argv/cwd/EOF/native
+failures and process reaping. No recursive Rust/acceptance task was launched.
+
+Initial process-first/second receipts retain the same fixture mistake combining
+Fennel --project with check/compile. The fixture now uses ordinary source modes
+without project selection, preserving that existing rejection. The third
+receipt retains a dynamic-set expression rejected by Fennel. The REPL fixture
+now binds the original child data to a local before mutation. Earlier unused
+parenthesized dot expressions were corrected before reaching that fixture step.
+No production behavior changed for these fixture corrections. A documentation
+patch context mismatch applied no writes before the corrected patch.
+
+Changed files are examples/starter/fino.fnl, tasks/project_tasks.fnl, README,
+tests/starter_project.rs, tests/starter_project_pty.py, new tests/starter_test.rs
+and starter_test_pty.py, docs/starter.md, ROADMAP and this log. The current local
+Unix preparation/tool and licensing limits remain explicit. Next bounded action
+after verification/integration is the nine-operation ordinary build/run-build
+slice, with verify and full compiled/copied delivery following separately.
+
+
+The first full current gate passed all 64 serial commands with stable hashes at
+target/starter-test-task-gate-20261107T004213. Counts are 205 Rust tests plus
+one rustdoc example, 45 PTY suites and 12 probes, strict Rust checks and the two
+exact provenance reconstruction scripts. Primary verification checked every
+status, summed Rust result lines and compared every recorded source digest.
+Public help/readme wording was then simplified around positive current-VM scope
+and stats().success, with no execution/schema/return changes. Focused checks
+precede Claude review, and a final gate follows any review changes.
+
+
+### TR3-C2 Claude review and final verification
+
+Claude kit run-18/session-11 found no blockers after reading source changes and
+new Rust/process fixtures. It ran no builds/tests and made no changes. It did
+not carefully read docs/starter.md, the progress additions or named gate/focused
+receipts, and did not independently compare unchanged source/pins. The raw
+receipt is target/starter-test-task/claude-review.json. A follow-up will inspect
+final statuses/Rust results and the final diff after verification.
+
+I addressed bounded findings in this new slice. The task metadata now states
+checked summary output and raising on test failure, matching the README's
+already-explicit data/status distinction. The new process fixture anchors absent
+build/verify checks to task-list lines, so matching path/description substrings
+are irrelevant. Its output-limit check now requires native File too large,
+status1, no panic and an empty output file, with native receipt data retained.
+The focused process/PTY suite passed again after these changes.
+
+The forbidden Lua I/O/environment/print stubs intentionally stay installed during
+FennelProject::load in that isolated Runtime. They enforce setup's no-task-I/O
+contract and do not leak to other tests. A comment makes that intent explicit.
+The native callback assertion verifies a running operation before requesting
+real cancellation, consistent with existing actual-interruption fixtures. The
+build-first public embed binary and normal interpreter path are current local
+fixture prerequisites. The full gate builds all targets before suites. Broader
+fixture/portability changes remain separate scope. Current tests/README and
+review disclosures retain their local macOS/Unix limits.
+
+
+The final gate passed all 64 serial commands after review-driven changes, with
+stable source hashes at target/starter-test-task-gate-20261107T004710.
+The results.json, source-before.json and 01–64.log preserve the exact evidence.
+Counts are 205 Rust tests plus one rustdoc example, 45 PTY suites, 12 probes,
+five strict Rust checks and two exact provenance reconstruction scripts.
+Primary verification checked every status/digest, summed Rust counts, checked
+local links and compared preserved function prefixes and the frozen input
+manifest to main. Only subsequent progress receipt text changes after this gate.
+A final read-only Claude follow-up precedes normal integration. TR3-C2 is a
+verified bounded slice, with full TR3 acceptance still pending build/verify and
+complete artifact delivery. The cadence stays active.
+
+
+Claude follow-up run-19/session-11 found no blockers. It read all 64 final
+results entries, Rust result lines in 01.log, this progress section and the final
+config/new-Rust/new-PTY diff. It confirmed the bounded review corrections and
+passing statuses, but did not independently total Rust tests, hash sources,
+compare pinned bytes or read later gate logs/focused receipts. It did not closely
+re-read README/design prose. Primary source/link/status/count/hash comparisons
+verify those locally. The receipt is target/starter-test-task/
+claude-review-followup.json. No access limitation was reported in this pass.
+The native receipt's zero-byte field records the preceding asserted empty-file
+property. English native I/O wording stays a disclosed local fixture limit.
+
+No code/test source changed after the final gate/reviews. Final owned whitespace,
+local references and staged file checks passed before normal commit/fast-forward
+integration and private origin/main push on feat/starter-test-task. The selected
+TR3-C2 test slice is verified, while whole TR3 remains partial. Next is the
+ordinary nine-operation build/run-build slice, splitting implementation and
+registration if necessary, followed by verify and complete delivery. The saved
+30-minute cadence stays ACTIVE with the next checkpoint updated.

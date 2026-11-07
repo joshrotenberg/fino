@@ -44,7 +44,7 @@ fn config_queries_validation_defaults_and_direct_delegation_preserve_original_va
         .unwrap();
     let project = FennelProject::load(&runtime, &manifest()).unwrap();
     project.configure().unwrap();
-    assert_eq!(project.tasks().len(), 2);
+    assert_eq!(project.tasks().len(), 3);
     let functions = runtime.lua().create_table().unwrap();
     for (name, task) in project.tasks() {
         functions
@@ -68,6 +68,7 @@ fn config_queries_validation_defaults_and_direct_delegation_preserve_original_va
         .unwrap();
     assert_eq!(project.tasks()["check"].args, ["[FINO]", "[ROOT]"]);
     assert_eq!(project.tasks()["run"].args, ["FILE"]);
+    assert!(project.tasks()["test"].args.is_empty());
     runtime
         .lua()
         .load(
@@ -83,9 +84,10 @@ fn config_queries_validation_defaults_and_direct_delegation_preserve_original_va
       assert(not pcall(tasks.check,'fino','root',nil))
       assert(not pcall(tasks.run) and not pcall(tasks.run,nil))
       assert(not pcall(tasks.run,'file',nil) and effects==0)
+      assert(not pcall(tasks.test,nil) and not pcall(tasks.test,'--help') and effects==0)
       local shared={};local seen
       local function delegate(...) seen=table.pack(...);return shared,delegate,nil,false,nil end
-      package.loaded.project_tasks={['run-check']=delegate}
+      package.loaded.project_tasks={['run-check']=delegate,['run-test']=delegate}
       package.loaded.textstats={run=delegate}
       arg={ [0]='<task:changed>' }
       local values=table.pack(tasks.check())
@@ -97,6 +99,8 @@ fn config_queries_validation_defaults_and_direct_delegation_preserve_original_va
       assert(seen[1]=='literal ; tool' and seen[2]=='../literal\\ root/')
       values=table.pack(tasks.run('--help'))
       assert(values.n==5 and rawequal(values[1],shared) and seen.n==1 and seen[1]=='--help')
+      values=table.pack(tasks.test())
+      assert(values.n==5 and rawequal(values[1],shared) and seen.n==0)
       local marker=setmetatable({}, {__tostring=function() error('COERCION') end})
       package.loaded.project_tasks['run-check']=function() error(marker,0) end
       local ok,e=pcall(tasks.check);assert(not ok and rawequal(e,marker))

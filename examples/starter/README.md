@@ -1,7 +1,7 @@
 # textstats source starter
 
-This slice supplies ordinary source functions, seven test cases, project run/check
-tasks and explicit fresh-copy preparation. Test/build/verify task integration and
+This slice supplies ordinary source functions, seven test cases, project run/check/test
+tasks and explicit fresh-copy preparation. Build/verify task integration and
 complete delivery follow the TR3 contract in the Fino checkout's docs/starter.md.
 
 ## Prepare a local copy
@@ -102,7 +102,7 @@ vendor/testmore/compat. Ordinary require/cache/preload behavior stays host-owned
 The source and test factories are inert on import, and optional libraries load
 inside calls. Source config and compiled-runtime delivery remain separate.
 
-## Project run and check tasks
+## Project run, check and test tasks
 
 The prepared fino.fnl declares src/tests/tasks/lib and the supplied test engine
 roots. Its setup captures the canonical config parent and literal tool name fino.
@@ -115,6 +115,7 @@ normal trusted-code effect policy. Help/listing work before preparation too.
 "$FINO_BINARY" --project "$FINO_STARTER_OUT" --task-help check
 "$FINO_BINARY" --project "$FINO_STARTER_OUT" --task run notes.txt
 "$FINO_BINARY" --project "$FINO_STARTER_OUT" --task check "$FINO_BINARY"
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" --task test
 ```
 
 run takes exactly one literal FILE, using caller cwd, and returns the same live
@@ -140,4 +141,25 @@ native child code/signal retained in the data function's ledger. Parent Runtime
 interruption follows status 130, stops later commands and preserves prior effects.
 Unexpected errors propagate. A thrown error returns no ledger or retrieval handle.
 Successful -i retains the original return as workspace and script-results[1].
-No test/build/verify task is registered in this slice.
+
+test takes exactly zero arguments and uses this VM's selected source/test
+functions and normal module caches. It loads optional libraries only in the
+body, constructs the seven ordinary cases once and delegates Test.Builder
+accounting/output to the existing testing.test_tools caller.
+
+The ordinary project_tasks.test() returns the exact quiet live test workspace.
+Expected assertion failures stay data, so the calling script can still exit 0.
+Read passing state through workspace.stats().success. Cases retain
+the original definition/run/data values, and builder/chunks/stats/describe/output
+remain editable live values. Independent calls create independent builders while
+normal module caches remain shared. Helpers inspect current data without reruns.
+
+project_tasks.run-test() and the test task delegate the existing tools.run once.
+Success prints `Checked 7 of 7 case(s), 0 failed, 12 assertion(s).` with checked
+write/flush and returns the same original workspace. Expected test failures raise
+before summary output and exit 1. Unexpected errors and native interruption keep
+their identity and earlier effects, stop later cases, and return no workspace.
+Parent Runtime cancellation uses status 130 and permits a fresh later call.
+Successful -i preserves the actual workspace and its functions for inspection.
+An extra operand such as --help is a literal task argument and fails arity before
+optional imports. Build/verify registration and complete compiled delivery follow.

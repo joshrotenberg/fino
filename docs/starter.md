@@ -2,7 +2,8 @@
 
 TR3-A selects the design below. TR3-B implements the source tool, ordinary cases
 and frozen fresh-copy recipe under examples/starter. TR3-C1 adds executable
-project setup plus ordinary run/check tasks. Test/build/verify, complete delivery
+project setup plus ordinary run/check tasks. TR3-C2 adds ordinary test/run-test and
+lazy zero-argument test registration. Build/verify, complete delivery
 and milestone acceptance follow in bounded increments.
 The selected tool is `textstats FILE`, a small
 whole-file byte/line/word counter with an editable returned row.
@@ -58,7 +59,7 @@ This requires no additional library or Rust binding. There is no public copy API
 ## Layout and explicit preparation
 
 The source/config layout below is implemented. The task module currently exports
-only check/run-check. Remaining task functions follow in bounded increments.
+check/run-check and test/run-test. Remaining task functions follow in bounded increments.
 
 ```text
 examples/starter/
@@ -315,9 +316,20 @@ normal branch/commit/merge/push cycle. TR1/TR2 and the prior audit are inherited
 foundations. TR3-B verifies the source/preparation slice. Project/workflow and
 full delivery acceptance follow in TR3-C/D.
 
-TR3-C1 implements only run/check registration. The reusable check returns the
+TR3-C1 implemented run/check registration. The reusable check returns the
 ledger described above and its success presentation is `Checked 10 of 10 file(s).`
 Both task closures validate selected arguments before optional module imports.
 The config captures `/` for `/fino.fnl` and preserves literal backslashes in the
-canonical parent. No test/build/verify placeholders are advertised. The README
+canonical parent. TR3-C2 adds test, while build/verify remain later slices. The README
 preparation recipe copies the eight declared starter-owned files explicitly.
+
+TR3-C2's ordinary test and run-test validate exact zero arity before optional
+imports. Both construct cases once with the owning VM's current textstats.count
+and textstats_tests.cases. test tail-delegates tools.check and returns its exact
+quiet live workspace. run-test tail-delegates tools.run, preserving its checked
+summary/status policy and original success return. The task closure validates
+before importing project_tasks. Existing run/check functions and defaults remain
+byte-identical. New tests prove real failed/corrected assertions, captured output,
+original aliases, independent builders, cached source functions, prior effects
+and unexpected/typed interruption identity. Full milestone acceptance follows
+build/verify and complete delivery.

@@ -31,8 +31,15 @@
   (local (fino root) (arguments ...))
   ((. (require :project_tasks) :run-check) fino root))
 
+(fn test [...]
+  "Run exactly zero arguments using current-VM tests with lazy optional imports. Return the original live workspace after checked output or raise on test failure. Source functions belong to this VM."
+  (assert (= 0 (select :# ...)) "test expects zero arguments")
+  ((. (require :project_tasks) :run-test)))
+
 {:version 1 :paths ["src" "tests" "tasks" "lib" "vendor/testmore/compat"]
  :tasks {:run {:run run :args ["FILE"]
                :description "Read one literal FILE using caller cwd and return the original editable row."}
          :check {:run check :args ["[FINO]" "[ROOT]"]
-                 :description "Check ten files with fino/config root defaults. ROOT requires FINO. FINO paths use child ROOT, bare names child PATH. Use absolute FINO for reproducible copies."}}}
+                 :description "Check ten files with fino/config root defaults. ROOT requires FINO. FINO paths use child ROOT, bare names child PATH. Use absolute FINO for reproducible copies."}
+         :test {:run test :args []
+                :description "Run current-VM tests with zero arguments. Check summary output and return the original successful workspace or raise on test failure."}}}
