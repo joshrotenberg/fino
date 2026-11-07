@@ -178,9 +178,10 @@ where practical, with documented pins, notices and delivery boundaries.
 ## Before a first release
 
 Reusable Lua-backed test tasks and their explicit compiled delivery are available.
-The next task-runner work is a copyable Fennel project starter. The roadmap
-separates local increments
-from publishing, installation and platform expansion.
+The [copyable Fennel starter](examples/starter/README.md) supplies a textstats
+command, ordinary tests and explicit check/test/build/verify tasks, with separate
+source-project and compiled-command delivery. The roadmap separates these local
+increments from publishing, installation and platform expansion.
 
 A project license has not been selected or added yet. Third-party notices are
 retained under `vendor/`; they do not choose a license for Fino's own code.

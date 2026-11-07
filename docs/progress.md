@@ -6461,3 +6461,139 @@ The verified slice is ready for explicit commit and fast-forward integration
 from feat/starter-verify-task. No unresolved registration blocker remains. Next
 is TR3-D complete copied/compiled delivery and final acceptance. The existing
 30-minute cadence remains ACTIVE with its saved settings retained.
+
+
+## November 7, 03:12 PST — TR3-D copied-source and compiled-command delivery
+
+Work began on test/starter-delivery from clean main/origin cb7f1c9 after a
+successful authorized fetch. No unrelated edits or unfinished work were displaced.
+The explicit delivery boundary was recorded in docs/starter.md before fixtures.
+No production code, config/workflow/source APIs, pins or dependency bytes changed.
+
+The complete source project is its 26 declared files. It carries all task/test/
+preparation helpers plus the complete original/derived Test.Builder source,
+COPYRIGHT, docs, manifests and patch tree. The independent command runtime is
+exactly three emitted Lua files plus five source-library/provenance notices.
+README's fresh-destination deployment block checks all eight inputs before
+creating output and copies only those files. Partial copy failure keeps earlier
+files. The exact source preparation and build/verify definitions remain intact.
+
+The new process/PTY suite executes exact README preparation, verify-task,
+runtime-stage and runtime-run blocks with copied Fino from another cwd. It
+checks frozen supply mappings and the complete source tree, retains a separate
+relocated source-project copy, verifies genuine failed/corrected source tests,
+relocates the eight-file runtime and removes only the temporary source path
+that built it. Runtime lookup excludes the separately archived source project
+and actual checkout, with ambient paths/init/native lookup excluded and an
+explicit simple lookup symlink for Lua path-template characters. Caller-relative
+data and literal --help filenames remain original.
+
+Focused evidence passed at target/starter-delivery/process.json and process-fifth.log
+using actual Fino Lua 5.4 and ordinary Lua 5.5. Fresh-destination/broken-symlink
+and missing-input guards reject before effects. A controlled cp failure retains
+main.lua and skips later files. Exact notices/engine original/derived/patch
+hashes survive relocation. The portable Lua fixture checks lazy optional
+dependencies, original row/closure/cache aliases, raw bytes, edits/retyped fields,
+checked one-write/flush behavior and unexpected objects/strings/false/native nil
+errors. Standard Lua 5.5 normalizes error(nil) to its native <no error object>
+string; the fixture compares against each host's raw pcall(error,...) result.
+
+Copied Fino and the copied public embedding host retain original main.lua return
+values in workspace/script-results. Native closed reader and file-output limits
+fail with status1. Live -i completion/inspection, mutable row/help/source and
+compiled-call SIGINT with prior effects and fresh recovery pass. Emitted Lua
+uses ordinary function metadata: h is undocumented and s shows captured Lua
+source. The source project retains its authored Fennel docs. This is an explicit
+compiler/delivery boundary, with no metadata or runtime behavior change.
+
+Initial fixture failures remain in process-first through process-fourth.log.
+The first compared differing project-query headers across source roots. The
+second overrode io.open used by Fino's module loader; the guard now permits
+Lua/Fennel module reads while rejecting other io.open paths during import/invalid
+calls. This scoped guard covers the selected filename-based boundary. The third
+assumed Lua 5.5 error(nil) retained a nil object, corrected to raw-host semantics.
+The fourth assumed authored Fennel help survived ordinary Lua emission, corrected
+to the actual generic help and retained Lua source contract. The fifth passed.
+No production defect or historical diagnostic fix was introduced.
+
+Changed files are the starter/root README, docs/starter.md, ROADMAP, new
+tests/starter_delivery_pty.py and tests/fixtures/starter_delivery.lua plus this
+log. The full fresh gate and required Claude review follow. TR3 acceptance and
+pausing this same saved cadence follow only after all criteria pass; audit and
+release/license/platform proposals still await human scope selection.
+
+
+The first full gate passed all 69 serial commands with stable hashes at
+target/starter-delivery-gate-20261107T031232: 219 Rust tests plus one rustdoc,
+50 PTY suites, 12 probes, strict Rust checks and two exact provenance scripts.
+Every prior source/task/default/override/identity/cancellation corpus passed fresh.
+All documented TR3 criteria are covered by the current suites and delivery
+evidence. Final post-review verification and integration follow below.
+
+Claude run-28/session-16 found no merge blocker after reading the full staged
+seven-file diff, with sampled README context. It did not inspect production
+source, helper implementations or target receipts/logs/hashes. Its bounded
+suggestions added explicit runtime variable/data-file instructions, a clear
+all-target build prerequisite, observed host-version output, source-restore hash
+checks and a missing-parent negative fixture. Native stderr assertions now use
+a child-only C locale, with current macOS/Unix scope retained. The source-byte
+copy assertion remains explicit evidence of the selected copied executable.
+
+Primary review verified the dangling-link case specifically reaches test ! -L:
+a dangling link already passes test ! -e. Its original link stays intact. The
+controlled cp shim matches the current exact source/destination argument form;
+any changed flags preventing its exit9 would fail its status/partial-file checks.
+The selected shasum output count pins the declared 18-input recipe. Broad I/O
+side-effect or cross-platform claims are outside these scoped fixtures. The
+README's literal --task operand contract remains covered by the fresh existing
+task suites. Review receipt is target/starter-delivery/claude-review.json.
+
+TR3 acceptance covers source/query/script/task/live/embedding behavior, normal
+cache/ROOT ownership, failure/skip/prior effects/native interruption and complete
+explicit source/runtime dependency/notices delivery. The new artifact adds
+ordinary Lua 5.5 evidence alongside the embedded Lua 5.4 baseline. Metadata/help
+limits, Lua template lookup setup, whole-file I/O, cooperative native I/O and
+license/platform/distribution scope remain explicit. The selected TR1–TR3 queue
+is complete. Following final verification/review and push, pause this same saved
+automation pending Josh's next scope, preserving its other settings.
+
+
+The final post-review gate passed all 69 commands with stable source hashes at
+target/starter-delivery-gate-20261107T031556. Primary verification checked every
+status/hash, independently counted 219 Rust tests plus one rustdoc, 50 PTY suites
+and 12 probes, and confirmed actual Lua 5.4/Lua 5.5 from the delivery log. Strict
+Rust and both exact provenance scripts passed. Original production functions,
+config, frozen manifest and all five previous tagged recipes remain byte-
+identical. Local README/design links passed. The earlier complete pass is
+retained at target/starter-delivery-gate-20261107T031232.
+
+Only final progress/roadmap acceptance disposition changes after this receipt.
+The audit paragraph now records the completed TR3 queue and paused-for-scope
+cadence, matching the current queue table. Claude follow-up reviews final
+corrections/evidence before integration. The source and runtime deliverables
+fulfill the selected contract, with observed metadata/native-host/path/locale/
+license limits retained. No release, new platform or broad audit-fix acceptance
+is claimed.
+
+
+Claude run-29/session-16 found no blockers. It read final README/Python/roadmap/
+progress diffs, early result entries and the observed-version delivery log,
+then used read-only grep to confirm 69 entries and no nonzero statuses. It
+sampled Rust result lines and did not independently sum Rust/PTY/probe counts
+or compare hashes/remaining logs. No file access was denied, and it ran no
+builds/tests/scripts or edits. Primary verification covered all counts/hashes.
+Receipts are target/starter-delivery/claude-review.json and
+claude-review-followup.json.
+
+The reviewer read the roadmap's 67-command gate plus two provenance checks as a
+count contradiction. Primary confirmed that sums to 69. The row now states
+69 total explicitly with its 67+2 breakdown. This prose clarification changes
+no gate/receipt/acceptance criterion. Optional copyable-variable and broad
+platform assertion hardening remain outside this completed local evidence.
+
+All selected TR3 criteria passed, with source/runtime boundaries and metadata/
+license limits disclosed. The slice is ready for reviewed commit and normal
+fast-forward integration from test/starter-delivery. After successful push,
+pause the existing heartbeat with the 30-minute cadence/name/thread/settings
+retained. No next implementation scope is selected. Audit proposals and release
+decisions await Josh's instruction.

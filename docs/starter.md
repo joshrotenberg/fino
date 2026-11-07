@@ -5,8 +5,9 @@ and frozen fresh-copy recipe under examples/starter. TR3-C1 adds executable
 project setup plus ordinary run/check tasks. TR3-C2 adds ordinary test/run-test and
 lazy zero-argument test registration. TR3-C3A adds ordinary build/run-build and
 TR3-C3B adds its lazy task. TR3-C4A adds ordinary verify/run-verify. TR3-C4B registers its lazy task.
-Complete delivery
-and milestone acceptance follow in bounded increments.
+TR3-D verifies the complete source-project and independent compiled-command
+delivery. TR3 is accepted through the fresh full gate and review recorded in
+docs/progress.md. The selected queue is complete pending new human scope.
 The selected tool is `textstats FILE`, a small
 whole-file byte/line/word counter with an editable returned row.
 
@@ -268,8 +269,9 @@ source/output/result/failure. These describe completed/attempted ordinary calls.
 The runtime artifact has main.lua, textstats.lua, report/summary.lua and the five
 notice files. The selected runtime counting path uses those three Lua files.
 The source project retains its complete optional test-engine evidence tree.
-The intended runtime path requires no test engine, process binding or external
-Fennel compiler. TR3-D must prove that claim after implementation. Plain Lua
+TR3-D verifies this counting path in ordinary Lua using only standard libraries
+and the three explicit Lua files. The optional source test/project APIs retain
+their declared host/dependency requirements. Plain Lua
 receives an explicit search template through a simple
 lookup path when the real artifact directory contains Lua template characters.
 Source config and compiled-runtime delivery remain separate documented boundaries.
@@ -379,3 +381,38 @@ plus child ROOT/PATH tool resolution and absolute executable reproducibility.
 All prior config definitions, the full ordinary workflow module and frozen
 preparation inputs remain unchanged. Complete delivery and milestone acceptance
 follow in TR3-D.
+
+
+## TR3-D delivery boundary
+
+The prepared source project is the complete copyable task-runner example. Its
+26 explicitly supplied files retain the eight starter-owned inputs, four
+ordinary library inputs, ten-file Test.Builder original/derived/license/docs/
+manifest/patch tree and four source-library notices. It requires a Fino host for
+project/process/filesystem workflows. The Fennel config stays executable source.
+
+The independent command runtime is exactly main.lua, textstats.lua,
+report/summary.lua and notices/{NOTICE.md,FENNEL-LICENSE,ARGPARSE-LICENSE,
+LUNAJSON-LICENSE,TINYTOML-LICENSE}. The README's fresh-destination deployment
+block copies these existing build outputs explicitly, after checking all eight
+inputs before creating the destination. It retains partial copy effects. No
+additional compiler/engine/module bundling occurs. Standard Lua runs its counting
+path using an explicit package.path. Only the count/read/run command path is
+claimed by this artifact. Optional JSON formatting in the reused report module
+retains its separate optional dependency.
+
+Delivery fixtures retain a complete separately relocated source-project copy
+with frozen dependency/evidence bytes. They relocate the independent runtime,
+remove only the temporary application source path that built it and exclude
+the source-project archive from all runtime lookup. Only the runtime's eight
+files are visible through its explicit module template. A simple lookup symlink
+supplies ordinary Lua templates when the real path contains semicolons/question
+marks. A copied public embedding host and Fino keep actual returned rows/helpers.
+Emitted Lua uses ordinary function metadata. h reports an undocumented function,
+and s displays the retained Lua snapshot in Fino. Source-project Fennel functions
+keep their authored metadata. Returned rows and callable values remain live.
+
+Neither deliverable settles complete binary distribution licensing, platform
+support or the project's unselected license. The source/command/notices evidence
+remains local macOS arm64/Unix. Final acceptance requires the new delivery suite
+and a fresh full current gate plus provenance reconstruction.

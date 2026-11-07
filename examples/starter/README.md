@@ -2,7 +2,8 @@
 
 This slice supplies ordinary source functions, seven test cases, project run/check/test/build/verify
 tasks and explicit fresh-copy preparation. Ordinary serial verification is available.
-Complete delivery follows the TR3 contract in the Fino checkout's docs/starter.md.
+The complete source-project and independent command-runtime recipes are below.
+The TR3 contract is recorded in the Fino checkout's docs/starter.md.
 
 ## Prepare a local copy
 
@@ -163,7 +164,7 @@ their identity and earlier effects, stop later cases, and return no workspace.
 Parent Runtime cancellation uses status 130 and permits a fresh later call.
 Successful -i preserves the actual workspace and its functions for inspection.
 An extra operand such as --help is a literal task argument and fails arity before
-optional imports. Complete compiled delivery follows.
+optional imports. The independent compiled command is staged below.
 
 ## Ordinary build functions
 
@@ -208,8 +209,8 @@ cwd, `/` keeps one leading slash, and trailing slashes remain literal.
 The target/textstats directory receives main.lua, textstats.lua and
 report/summary.lua. Its notices directory receives NOTICE.md plus the four
 supplied source-library licenses. Compilation emits ordinary Lua with explicit
-dependencies. Complete relocated ordinary-Lua execution is the later delivery
-slice. The source project retains its selected optional test-engine evidence.
+dependencies. The runtime deployment section verifies relocated ordinary-Lua
+execution. The source project retains its selected optional test-engine evidence.
 
 Each attempted prepare/compile/copy record is retained. Preparation keeps its
 original workspace. Compiles keep argv/cwd/source/output and original native
@@ -270,8 +271,8 @@ verify, stopping later workflows while retaining earlier original results/effect
 run-verify raises expected failures/status1 before summary output. Unexpected
 errors and parent Runtime interruption propagate unchanged with earlier effects
 retained. Parent cancellation uses status130. A thrown error returns no aggregate.
-Successful -i retains the original value and live helpers for inspection. Complete
-relocated ordinary-Lua artifact execution follows in the delivery slice.
+Successful -i retains the original value and live helpers for inspection. The
+runtime deployment section covers the separate source-free counting command.
 
 
 The verify task uses zero/one/two literal overrides through the same arguments
@@ -292,5 +293,76 @@ VM's source functions and caches, as help and every success/failure description
 state. Relative ROOT uses caller cwd. Tool paths containing separators resolve
 against child ROOT, bare names use child PATH, and an absolute FINO makes copied
 execution reproducible. Literal --help after --task is a FINO operand. The
-registry is exactly run/check/test/build/verify. Complete relocated artifact
-delivery and final TR3 acceptance remain the next bounded slice.
+registry is exactly run/check/test/build/verify. The deployment section defines
+the independent runtime artifact and its separate source-project evidence.
+
+
+## Deploy the compiled command
+
+The prepared source project contains all 26 declared files for source tasks,
+tests, optional Test.Builder and provenance. Keep that complete project when
+using check/test/build/verify. Project/process/filesystem workflows use Fino, and
+fino.fnl stays executable source.
+
+The independent command runtime uses the three Lua files and five notices
+already produced by build or verify. First set FINO_STARTER_RUNTIME_OUT to a
+fresh absolute destination with an existing parent. FINO_STARTER_OUT remains the
+prepared source project from the setup section. Then run this block. All eight inputs are checked before the
+destination is created. A later copy failure retains earlier files.
+
+<!-- fino-starter:runtime-stage -->
+```sh
+(
+set -eu
+test ! -e "$FINO_STARTER_RUNTIME_OUT"
+test ! -L "$FINO_STARTER_RUNTIME_OUT"
+for file in main.lua textstats.lua report/summary.lua notices/NOTICE.md \
+  notices/FENNEL-LICENSE notices/ARGPARSE-LICENSE notices/LUNAJSON-LICENSE notices/TINYTOML-LICENSE; do
+  test -f "$FINO_STARTER_OUT/target/textstats/$file"
+done
+mkdir "$FINO_STARTER_RUNTIME_OUT"
+mkdir "$FINO_STARTER_RUNTIME_OUT/report" "$FINO_STARTER_RUNTIME_OUT/notices"
+for file in main.lua textstats.lua report/summary.lua notices/NOTICE.md \
+  notices/FENNEL-LICENSE notices/ARGPARSE-LICENSE notices/LUNAJSON-LICENSE notices/TINYTOML-LICENSE; do
+  cp "$FINO_STARTER_OUT/target/textstats/$file" "$FINO_STARTER_RUNTIME_OUT/$file"
+done
+)
+```
+
+Relocate that complete runtime directory freely. Its counting path uses only
+ordinary Lua and these explicit modules. The optional JSON formatter in the
+reused report library keeps its separate dependency. The test engine and
+project workflows stay with the complete source project. The runtime notices
+retain provenance and source-library licenses. Complete binary distribution
+licensing and Fino's project license remain separate release decisions.
+
+Set FINO_RUNTIME_MODULES to an absolute module lookup directory. Lua interprets
+semicolons and question marks in package.path as template syntax. When the real
+runtime path contains those characters, create a symlink with a simple path and
+use it for FINO_RUNTIME_MODULES. Caller data paths keep caller cwd. With an
+absolute LUA_BINARY and FINO_BINARY, run the deployed command from another cwd.
+Set LUA_BINARY to your ordinary Lua executable and retain FINO_BINARY from the
+setup section. Set FINO_STARTER_RUNTIME_OUT to the relocated runtime directory
+and FINO_RUNTIME_MODULES to its simple lookup path. Create notes.txt in the
+calling directory with printf 'one two\n' as in the source-command section.
+
+<!-- fino-starter:runtime-run -->
+```sh
+(
+set -eu
+unset LUA_INIT LUA_INIT_5_4 LUA_INIT_5_5
+export LUA_PATH="$FINO_RUNTIME_MODULES/?.lua"
+export LUA_PATH_5_4="$LUA_PATH" LUA_PATH_5_5="$LUA_PATH"
+export LUA_CPATH="" LUA_CPATH_5_4="" LUA_CPATH_5_5=""
+"$LUA_BINARY" "$FINO_STARTER_RUNTIME_OUT/main.lua" notes.txt
+"$FINO_BINARY" --no-init --no-history "$FINO_STARTER_RUNTIME_OUT/main.lua" notes.txt
+)
+```
+
+Both print `notes.txt: 8 bytes, 1 lines, 2 words.` for the source example's
+notes.txt. Fino -i and public embedding retain the actual row and live describe
+helper. Emitted Lua has ordinary function metadata. h shows an undocumented
+function, and s displays retained Lua source in Fino. The source project keeps
+its authored Fennel help metadata. The source
+project's complete dependency hashes/engine/notices evidence travels with that
+separate source copy, with source-supply paths retained in dependencies.sha256.
