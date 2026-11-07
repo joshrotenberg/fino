@@ -4795,3 +4795,95 @@ stays ACTIVE. Blockers are none. Next bounded action is TR2-C immutable
 Test.Builder source/pin qualification, settling import-time buffering ownership
 and proving actual output/data/error/native cancellation/cleanup semantics
 before choosing the project caller adapter.
+
+
+## 2026-11-06 20:29 PST — TR2-C Test.Builder pin and supported-boundary qualification
+
+TR2 remains partial. This checkpoint selects the standalone Test.Builder engine
+with a reproducible two-line host-stream patch. The next chunk implements the
+ordinary Fennel caller and real suite. The selected factory/output/live-data/error
+contract is recorded in docs/testing.md before public caller implementation.
+
+I resolved primary Framagit revision f770bd642bac24d381d648ffec330c1f9e1110e5,
+January 3, 2026, in the 0.3.7 lineage. vendor/testmore retains original Builder,
+MIT/X11 COPYRIGHT, README, CHANGES, API documentation and release rockspec.
+Each source/notice file matches its upstream Git blob and SHA-256 identity.
+The immutable manifest digest is independently checked. The selected standalone
+module uses the available standard Lua facilities and optional debug branch.
+Its current upstream commit includes Lua 5.5 support.
+
+The host owns standard-stream buffering. compat/host-streams.patch removes
+exactly the two import-time stdout/stderr setvbuf calls. All remaining engine
+bytes match upstream. scripts/testbuilder_compat.py verifies all pin files,
+reconstructs with git apply in a temporary tree, enforces this exact two-line
+scope, compares the canonical diff and verifies relationship/derived hashes.
+Runtime delivery requires only Lua plus the complete source/license/patch
+evidence tree. This selected compatibility change was made within the authorized
+qualification scope and is explicit for review.
+
+The supported boundary uses create() per operation, with all three output
+channels bound before assertions/plans. A caller-owned capture writer appends
+chunks and returns itself, raising on failure. Upstream puts ignores a writer's
+returned nil/error pair. The probe retains that limitation and proves thrown
+writer errors preserve identity/partial output. External task presentation will
+check its own writes/flushes. The engine owns assertion state, grouping, plans
+and TAP rendering. Each case is an ordinary function taking the actual builder,
+with expected false assertions updating data and ordinary thrown errors escaping.
+Root and child data/function/chunk identities stay live. Counts distinguish
+completed cases from assertions. Each subsequent operation uses a fresh factory.
+
+New tests/testbuilder_design_probe.py and fixtures/testbuilder_probe.lua relocate
+the complete selected tree and real compiled report.summary.count module. Eight
+external processes run on Fino Lua 5.4 and ordinary Lua 5.5 with ambient init/
+module/native paths excluded. Two API processes verify five ordered cases,
+intentional failing/corrected assertions, empty/newline/UTF-8/invalid input,
+original data edits/aliases and independent factories/cache. Unexpected hostile
+table/string/false/nil errors retain host-native identity. subtest restores parent
+data while retaining unfinished child_name/child state on an unexpected error.
+Earlier effects remain and later calls stay unexecuted. A fresh operation recovers.
+
+Four real pipe processes explicitly set their own stdout to full buffering, load
+the raw/derived engine, write a marker, signal readiness through stderr and wait
+for input. Raw import makes output immediately visible. Derived import preserves
+the buffer until release/flush. Both hosts pass. Two separate processes verify
+explicit BAIL_OUT exits 255 before later code. Engine API output is captured
+through supported writer objects during the successful/failing-case checks.
+
+New tests/testbuilder_qualification.rs and fixtures/testbuilder_native.lua inject
+actual native Interrupted from a case body and an output writer. The same Lua
+error value survives each engine boundary and downcasts to Interrupted in Rust.
+Original parent/child/root references, partial chunks and prior effects are kept.
+Failure during a write can increment the count before finishing assertion state.
+The fixture records that partial state. Subsequent protected runtime calls
+recover with independent builders and idle interruption remains ignored.
+
+Changed files are ROADMAP.md, docs/testing.md, this log, the compatibility script,
+Python/Rust probes, two Lua fixtures and the original/derived/provenance vendor
+tree. The full roadmap gate adds testbuilder_design_probe.py, reaching 55 commands.
+The public Fennel caller, suite, tasks, live user-facing integration and final
+full acceptance gate remain later TR2 work.
+
+All fresh final checks passed. The source/patch verifier and eight-process probe
+passed before and after the full Rust checks. All 179 Rust tests plus one rustdoc
+example passed, with strict all-target Clippy, fmt --check, all-target build and
+warnings-denied rustdoc. The focused native test, local documentation link checks
+and reviewed owned-file whitespace passed. Source hashes stayed stable through
+checks. Review expanded the fixture case bodies for readability, then reran all
+final Rust/probe checks. The initial format check requested a multiline
+run_source call and cargo fmt applied it before successful focused/full checks. Every executed behavior
+check passed. The complete PTY/probe gate remains for final TR2 acceptance.
+Receipts live under target/testbuilder-qualification, including source-before.json,
+observations.json, probe-final.log, provenance.log, native.log, rust-tests.log,
+clippy.log, fmt.log, build.log and rustdoc.log. Immutable upstream whitespace
+and significant unified-diff context markers are covered by exact content checks.
+
+I fetched clean main/origin/main 3c47988 and created feat/testbuilder-qualification
+before changes. The pre-integration refresh shares that base. Explicit reviewed
+files will be committed, reviewed, fast-forward integrated and normally pushed
+to origin/main, with actual outcomes in chat/refs. The saved 30-minute cadence
+stays ACTIVE. Blockers are none. Next bounded action is TR2-D1. Finalize exact
+case/return/workspace names and path/dependency setup, then implement only the
+ordinary project-owned Fennel caller and report.summary.count suite using this
+qualified module. Keep imports/help inert and validation before optional engine
+initialization. Task/live/delivery integration and the full gate follow in
+separate coherent increments.

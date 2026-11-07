@@ -252,17 +252,16 @@ and resumption of the saved 30-minute cadence. The T2–T4 queue below is comple
 The selected queue is **TR1 -> TR2 -> TR3**. Its initial documentation checkpoint
 reworked the README around a first project/task/live value and moved the detailed
 manual to docs/runtime-reference.md. TR1 is accepted. TR2-A/B's caller contract and
-raw LuaUnit/Lester qualification are verified. Both unchanged runners fail the
-selected direct-host requirements. Lester's failure reporter requires debug even
-with tracebacks disabled. The next bounded chunk qualifies Test.Builder's
-supported object/output API and settles its import-time stream-buffer ownership
-against [the recorded requirements](docs/testing.md) before choosing an adapter.
+raw LuaUnit/Lester qualification are verified. TR2-C now qualifies Test.Builder's
+supported object/output API with a reproducible two-line stream-ownership patch.
+The next bounded chunk implements its ordinary project-owned caller and real
+Fennel suite against [the recorded contract](docs/testing.md).
 Complete one coherent chunk per interval and resume partial selected work.
 
 | Order | Increment | Purpose / first bounded action |
 | --- | --- | --- |
 | TR1 | Tool identity with --version | Complete November 6. Cargo-derived package version, existing early help/query output handling, literal source/task boundaries, copied release identity. Fresh 52-command gate plus provenance/copy passed with 176 Rust tests + rustdoc, 39 PTY suites and eight probes. Contract in docs/cli-identity.md. |
-| TR2 | Reuse a Lua test library for Fennel tasks | Partial. Caller contract and immutable LuaUnit 3.5/Lester 0.1.5 baselines are verified. Both unchanged runners fail required error/reporting behavior. Qualify Test.Builder's supported object/output API next, then add one ordinary project-owned caller. |
+| TR2 | Reuse a Lua test library for Fennel tasks | Partial. Test.Builder's per-operation factory, captured output, live data and error/native interruption boundary are qualified. Implement the ordinary project-owned Fennel caller/suite next, followed by task/live delivery and fresh acceptance. |
 | TR3 | Copyable Fennel project starter and verify workflow | Apply TR2 to a small actual Fennel command with separate source/test/task modules and explicit check -> test -> build calls. A source-tree starter and documented copy recipe, not an init generator or resolver. |
 
 **TR1 acceptance.** Select the exact standalone --version output using Cargo's
@@ -1272,6 +1271,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/cli_design_probe.py
    python3 tests/lua_test_design_probe.py
    python3 tests/lester_design_probe.py
+   python3 tests/testbuilder_design_probe.py
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
    python3 tests/development_build_pty.py

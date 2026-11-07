@@ -164,20 +164,99 @@ python3 tests/lester_design_probe.py
 cargo test --offline --locked --test lua_test_qualification
 ```
 
-## Next bounded source qualification
+## TR2-C selected Builder boundary, November 6
 
-Review lua-TestMore's lower-level Test.Builder API. Its current primary source
-has create/output/failure_output methods, an optional debug branch for failed
-assertions and a subtest error path that rethrows the original error after
-restoring parent data. Those are concrete source leads for ordinary live test
-functions. Its module import also changes stdout/stderr buffering, which needs
-an explicit ownership decision and actual proof before adoption. Test.More's
-documented global injection makes the lower-level object API the relevant lead.
-[Primary project documentation](https://fperrad.frama.io/lua-TestMore/), [reviewed source](https://framagit.org/fperrad/lua-TestMore/-/blob/master/src/Test/Builder.lua)
+Select the standalone Test.Builder module from lua-TestMore revision
+f770bd642bac24d381d648ffec330c1f9e1110e5, January 3, 2026, in its 0.3.7 lineage.
+The original module, MIT/X11 COPYRIGHT, README, CHANGES, Builder documentation
+and release rockspec carry SHA-256/upstream Git blob identities. Its single
+module has the standard Lua dependency surface used by the qualified hosts.
+The upstream snapshot includes a Lua 5.5 support update. Pinning this commit
+keeps upgrades explicit. [Content manifest](../vendor/testmore/manifest.json), [primary project](https://fperrad.frama.io/lua-TestMore/), [immutable source](https://framagit.org/fperrad/lua-TestMore/-/blob/f770bd642bac24d381d648ffec330c1f9e1110e5/src/Test/Builder.lua)
 
-This review used unpinned primary source. The next increment must first resolve
-an immutable revision and license/content tree, then qualify its supported API,
-output setup, error/cancellation/cleanup, repeated calls and relocated hosts.
-Any necessary compatibility change must be narrowly reviewed and reproducible
-against original bytes. Public caller/task implementation follows compatibility
-proof. TR2 remains partial.
+### Stream ownership and the compatibility patch
+
+The host owns standard-stream buffering. The derived module removes exactly the
+two import-time setvbuf calls on stdout/stderr. The remaining source is identical
+to the pin. Original bytes, a canonical unified diff, the derived module and
+relationship hashes are retained. scripts/testbuilder_compat.py reconstructs
+the source with git apply and enforces the exact two-line scope. Git is a
+development-time verifier. Runtime delivery uses the derived Lua file and its
+complete upstream/notice/patch evidence tree. [Reviewed patch](../vendor/testmore/compat/host-streams.patch), [relationship manifest](../vendor/testmore/compat/manifest.json)
+
+Use engine.create() for each operation, then bind output, failure_output and
+todo_output to a caller-owned capture writer before invoking any assertion or
+plan method. The writer appends complete chunks to an editable table and returns
+itself. Writer exceptions propagate unchanged. Upstream's puts ignores a writer's
+returned nil/error pair, so the selected capture writer raises on failure.
+External presentation belongs to the separate task wrapper, with write/flush
+errors checked at that boundary.
+
+### Ordinary case and live-data model
+
+Each selected case is an ordinary named function taking the actual builder.
+Expected assertions call builder:ok(condition, label). False conditions update
+its assertion state and emit captured diagnostics. Ordinary thrown errors remain
+unexpected and propagate. The engine owns assertion accounting, subtest grouping,
+plans and TAP rendering. The caller selects explicit cases and invokes their
+functions serially through subtest.
+
+The operation retains the original root builder/data, the original case functions,
+the actual child data tables captured during each case, and the output chunk
+table. Root counts describe completed cases. Each child's count describes
+assertions. Workspace helpers read these live values. A fresh factory instance
+keeps repeated checks independent while ordinary require caching retains the
+module. The shared new() singleton is an explicit lower-level API.
+
+On an unexpected case error, subtest restores parent data and rethrows the original
+value. Its parent child_name remains active and the child remains unfinished.
+The caller propagates that error and abandons the failed operation. A later
+check uses a fresh instance. Earlier effects and references retained by user code
+remain inspectable. Explicit skip_all/BAIL_OUT retain their low-level exit behavior. The task wrapper
+owns its normal success/failure presentation through the existing runtime boundary.
+
+The public check/workspace/task function names and validated descriptor spelling
+will be finalized in the next caller implementation slice. Suite setup and
+optional requires belong inside task bodies so static help/listing stays inert.
+
+### Verified qualification evidence
+
+The relocated probe copies the complete selected pin/derived/notice tree, a
+compiled real report.summary.count module and its fixture. Fino Lua 5.4 and
+ordinary Lua 5.5 run without ambient init/native/checkout search paths.
+
+- Five explicit cases cover empty input, line counts, multibyte bytes, trailing
+  newlines and invalid text. The intentional wrong count fails, then the same
+  functions pass with corrected expectations and a fresh root. Child/root data
+  identities, edits, order, earlier effects and independent cached-module instances
+  are checked. Captured engine output stays out of stdout/stderr.
+- Unexpected hostile table, string, false and nil errors retain native-host
+  identity through subtest. Parent data restores, later calls stay unexecuted,
+  and incomplete child state is retained honestly.
+- A writer that appends then raises preserves its error object and partial chunk.
+  The builder count has already incremented while failure state remains unfinished.
+  A nil-return writer demonstrates the upstream limitation behind the selected
+  raising-writer contract.
+- Four real pipe processes prove buffer ownership. The fixture selects full
+  buffering on its own stdout, loads the module, writes a marker and blocks on
+  input. Upstream makes the marker visible immediately. The derived module keeps
+  it buffered until the fixture releases and flushes. Both hosts behave alike.
+- Two separate exit processes prove explicit BAIL_OUT exits 255 before later
+  caller code. The two API processes exercise all the live/data/error checks.
+- A native Rust fixture injects actual Interrupted from a case body and an output
+  writer. The same original Lua error value survives the engine boundary and
+  downcasts to Interrupted in Rust. Parent/child data, partial output and earlier
+  effects remain. Fresh protected operations recover with independent builders.
+
+Run the focused checks
+
+```sh
+python3 scripts/testbuilder_compat.py
+python3 tests/testbuilder_design_probe.py
+cargo test --offline --locked --test testbuilder_qualification
+```
+
+TR2-C qualifies this bounded engine boundary. TR2 remains partial. Next implement
+one project-owned ordinary Fennel test caller and genuine suite using the selected
+module, preserving lazy setup and live results. Public task/REPL/copy delivery and
+the fresh full acceptance gate follow that implementation.
