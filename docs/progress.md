@@ -6207,3 +6207,142 @@ feat/starter-build-task. TR3-C3B is a verified bounded slice. The next action is
 ordinary serial verify/run-verify with explicit command ROOT/current-VM test
 scope, followed by task registration and complete artifact delivery. Whole TR3
 remains partial. The saved cadence stays active with its next checkpoint updated.
+
+
+## November 7, 02:14 PST — TR3-C4A ordinary scope-aware serial verification
+
+This bounded slice implements project_tasks.verify/run-verify as ordinary
+functions. Verify-task registration and complete artifact delivery follow in
+separate increments. TR3 stays partial. Work is on feat/starter-serial-verify
+from clean main/origin 833fcaa, after successful authorized remote reconciliation.
+No user edits or unfinished work were displaced. At this checkpoint focused
+Rust/process/PTY checks passed, with full gate and Claude review recorded below.
+
+Before implementation the exact summary was selected in docs/starter.md.
+Success reads Verified N of 3 workflow(s) for ROOT ROOT_VALUE with current-vm
+tests. Failure identifies stopped workflow, ROOT, current-vm tests and completed
+workflow count before the original failed workspace description. Both scopes
+are present on success and expected failure. describe reads mutable root,
+test-scope, completed/total and failure fields, with no I/O/reruns.
+
+verify validates exactly FINO ROOT before effects/imports, then calls original
+lexical check -> test -> build data functions. The aggregate retains success,
+total=3,completed,workspaces,failed,failed-name,fino,root,test-scope=current-vm,
+test-function and describe. Workspaces are actual returned values, failed aliases
+the original failing workspace and test-function is the original lexical test
+value used. Test success uses stats().success. Expected operational/assertion
+failure stops later workflows. Counts are successful workflows. Native results/
+argv/failures/partial fields and test builder/case/function/chunk identities stay
+original. run-verify calls verify once, checks one summary write/flush and
+returns the same successful aggregate, or raises expected failure/status1 before
+summary output. Unexpected original errors/Interrupted propagate with prior
+effects and no aggregate/retrieval registry, retaining parent status130/reaping.
+
+ROOT selects filesystem check/build targets while tests use the owning VM's
+selected source/functions/roots and module caches. Literal fino/root strings
+are retained. Source reload/cwd/env changes and new context/CLI/process/task-engine
+APIs were unnecessary. Prior ordinary functions, the complete config and exact
+eight-file staging shell block were byte-compared to main and stay unchanged.
+The CLI registry remains run/check/test/build. Frozen helpers/source/cases/
+engine/pins, core/dev projects and prior deferred/audit scope remain untouched.
+README documents the exact ordinary verify command and explicit mixed scope.
+
+Four new Rust tests passed with real Fennel source/cases/Test.Builder and original
+preparation logic, with native process/fs and notice I/O fixtures. They prove
+lexical calls despite exported-table rebinding, original workspace/helper/native/
+argv/test-function aliases, independent builder/cache behavior, mutable live
+aggregate fields, all 13 command exit/signal/spawn cutoffs, expected test/prepare/
+copy failures, quiet data vs one wrapper summary, invalid input/help/source before
+optional imports, table/string/false/nil error identity, output failures and
+actual native check/test/build/summary-write/summary-flush interruption with fresh
+recovery. Evidence is target/starter-verify/rust-focused.log. No focused check
+failed. Fixture Lua callbacks use explicit in-memory names and scoped I/O,
+retaining the separately recorded pre-existing diagnostic edge as future scope.
+
+The new process/PTY suite passed at target/starter-verify/process.json/log. It
+prepares two complete temporary trees using the exact README recipe and copied
+Fino. Tree A marks its loaded test source, while B's textstats runtime body raises.
+Actual verify with A's project checks/compiles B, succeeds using A's tests, stores
+the correct lexical function/scope and emits B's differing body in its artifact.
+The exact new README invocation also runs with the copied binary. Literal argv/
+cwd/EOF, relative/absolute/trailing/dot roots, real expected assertion failure,
+check/build native failure/signal/spawn, failure aliases, earlier artifact effects
+and skipped later work pass. Data failures exit0 and presentation failures exit1.
+The source-only public host returns actual scope-aware aggregates. Live -i shows
+original script-results identity, editable descriptions, help/source/completion,
+process SIGINT130/group reaping and running-Lua test interruption/prior child data/
+skipped later cases, followed by fresh recovery while preserving the earlier
+script aggregate. Closed-reader summary failure is checked. Only temporary source
+was mutated. No own-checkout Rust/gate runs recursively inside a task fixture.
+
+Changed files are the ordinary workflow module, README, docs/starter.md, ROADMAP,
+new tests/starter_verify.rs/starter_verify_pty.py and this log. The next bounded
+action after verification/integration is lazy verify-task registration with the
+same explicit ROOT/current-VM help and output policy, followed by complete source-
+free artifact delivery and final acceptance. Current local macOS/Unix/tool and
+license/distribution limits remain explicit. The cadence stays active.
+
+
+The current full gate passed all 67 serial commands with stable source hashes at
+target/starter-verify-gate-20261107T021453. Counts are 217 Rust tests
+plus one rustdoc example, 48 PTY suites, 12 probes, five strict Rust commands
+including cargo test, and two exact provenance reconstruction scripts. Primary
+verification checked all statuses/digests, summed Rust counts and verified owned
+whitespace/local links. The ordinary verify API slice is verified. TR3 remains
+partial through lazy task wiring and complete delivery. Required read-only Claude
+review/disposition precedes integration. Only progress receipt text changes after
+this gate.
+
+
+### TR3-C4A Claude review disposition
+
+Claude kit run-24/session-14 found no blockers after reading the full staged
+diff, workflow source, both new fixtures and docs changes. It checked early
+gate statuses and the doc-test result but did not count all entries/sum Rust
+results or verify source hashes. Its attempted Bash counting script was denied
+by the read-only review profile. No builds/tests/mutations or permission bypasses
+occurred. The raw receipt is target/starter-verify/claude-review.json. A follow-up
+uses direct receipt reading, with primary counts/hash checks retained locally.
+
+Two bounded suggestions were addressed. README now spells out exactly two
+nonempty UTF-8 strings without NUL. The Rust test's existing assertion/preparation/
+copy failure matrix now also runs the presentation wrapper, checks failure scope,
+zero summary/flush and exact stopped command counts. The four focused Rust tests
+passed again at target/starter-verify/rust-reviewed.log. Execution logic remains
+unchanged from the first passing gate. The final full gate follows these test/doc
+changes before integration.
+
+The mixed-tree success behavior is the explicitly selected contract, with actual
+ROOT/current-vm fields, lexical test-function and scope-aware summary on every
+expected outcome. The source-only public-host binary is built by the all-target
+command before suites in the full gate. Local environment/prebuilt-host limits
+and final delivery's pending status stay documented. The initial checkpoint's
+pending review statements are chronological and resolved by this disposition.
+The pre-existing diagnostic-source edge remains separately scoped.
+
+
+The final post-review gate passed all 67 commands again at
+target/starter-verify-gate-20261107T021942, with all recorded source hashes
+unchanged. Primary receipt validation confirmed every exit status and 217 Rust
+tests plus one rustdoc example. The gate includes 48 PTY suites, 12 probes,
+strict Rust checks and exact TOML/Test.Builder reconstruction. No final gate
+check failed. The final Claude follow-up reviews this receipt and bounded
+test/documentation corrections before integration.
+
+
+Claude run-25/session-14 completed the read-only final follow-up with no blockers
+or new bugs. It directly read all 67 final status entries and manually summed
+217 Rust tests plus the rustdoc example, and checked the strict argument wording
+and added wrapper failure assertions. It did not independently tally the PTY/
+probe split or inspect source hashes, later suite logs or focused receipts.
+Primary local checks verified those statuses/counts/hashes. The final receipt
+is target/starter-verify/claude-review-followup.json. No review builds, tests,
+edits or permission bypasses occurred. The final acceptance receipt for this
+ordinary API slice is the post-review 021942 gate above. The 021453 gate is
+retained as the earlier passing evidence.
+
+The slice is ready for reviewed commit and fast-forward integration from
+feat/starter-serial-verify. No unresolved slice blocker remains. Verify-task
+help will retain current-VM scope in its next bounded registration slice.
+Complete artifact delivery and TR3 acceptance remain pending, with cadence ACTIVE.
+Only this progress disposition changed after the final code/test/docs gate.

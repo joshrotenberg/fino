@@ -4,7 +4,8 @@ TR3-A selects the design below. TR3-B implements the source tool, ordinary cases
 and frozen fresh-copy recipe under examples/starter. TR3-C1 adds executable
 project setup plus ordinary run/check tasks. TR3-C2 adds ordinary test/run-test and
 lazy zero-argument test registration. TR3-C3A adds ordinary build/run-build and
-TR3-C3B adds its lazy task. Verify, complete delivery
+TR3-C3B adds its lazy task. TR3-C4A adds ordinary verify/run-verify. Verify-task
+registration, complete delivery
 and milestone acceptance follow in bounded increments.
 The selected tool is `textstats FILE`, a small
 whole-file byte/line/word counter with an editable returned row.
@@ -61,7 +62,8 @@ This requires no additional library or Rust binding. There is no public copy API
 
 The source/config layout below is implemented. The task module currently exports
 check/run-check, test/run-test and build/run-build. The config registers
-run/check/test/build. Verify functions follow in a bounded increment.
+run/check/test/build. The module also exports ordinary verify/run-verify, with
+verify-task registration following separately.
 
 ```text
 examples/starter/
@@ -275,6 +277,13 @@ Source config and compiled-runtime delivery remain separate documented boundarie
 
 ### verify and task presentation
 
+The selected ordinary API summary reads `Verified N of 3 workflow(s) for ROOT
+ROOT_VALUE with current-vm tests.` Failure reads `Verification stopped at NAME
+for ROOT ROOT_VALUE with current-vm tests (N of 3 workflow(s) completed).` followed
+by the original failed workspace's description. ROOT and test-scope are read
+from the mutable aggregate. Counts record successful workflows. This text
+retains both filesystem and owning-VM scopes before any failure detail.
+
 Call the ordinary lexical check -> test -> build functions in order. Return one
 aggregate with success, total=3, completed, workspaces, failed, failed-name, fino,
 root, test-scope="current-vm", test-function and inert describe(). test-function
@@ -354,3 +363,10 @@ both the direct presentation function and the task entry. Lazy queries, defaults
 symlink capture, raw arity, original live ledger/native aliases and parent typed
 interruption/recovery retain their existing ownership. Verify and complete
 artifact acceptance remain later selected increments.
+
+TR3-C4A implements ordinary verify/run-verify with the scope-aware summary above.
+The aggregate records its literal fino/root and original lexical test-function,
+and retains original check/test/build workspaces. Its helpers read the mutable
+counts, root and test-scope fields. A two-tree fixture keeps code/tests owned by
+A while checking/compiling target B, whose runtime body intentionally differs.
+The CLI registry stays run/check/test/build pending the next bounded task slice.

@@ -175,4 +175,48 @@
     (error (if (= flush-error nil) "build output flush failed" flush-error) 0))
   ledger)
 
-{: check : run-check : test : run-test : build : run-build}
+(fn verify [fino root ...]
+  "Verify exactly FINO ROOT through lexical check, current-VM test and build calls. ROOT selects filesystem targets, while tests use this VM's source functions and caches. Return original workspaces in a quiet mutable aggregate, stopping on failure."
+  (assert (= 0 (select :# ...)) "verify expects exactly FINO ROOT")
+  (path-argument fino :FINO)
+  (path-argument root :ROOT)
+  (local aggregate {:success true :total 3 :completed 0 :workspaces []
+                    : fino : root :test-scope :current-vm :test-function test})
+  (fn describe []
+    "Describe current workflow results, command ROOT and owning-VM test scope without I/O or rerunning work."
+    (if aggregate.success
+        (string.format "Verified %d of %d workflow(s) for ROOT %s with %s tests."
+                       aggregate.completed aggregate.total aggregate.root aggregate.test-scope)
+        (string.format "Verification stopped at %s for ROOT %s with %s tests (%d of %d workflow(s) completed). %s"
+                       aggregate.failed-name aggregate.root aggregate.test-scope
+                       aggregate.completed aggregate.total (aggregate.failed.describe))))
+  (set aggregate.describe describe)
+  (fn record [name workspace success]
+    (table.insert aggregate.workspaces workspace)
+    (if success (set aggregate.completed (+ aggregate.completed 1))
+        (do (set aggregate.success false)
+            (set aggregate.failed workspace)
+            (set aggregate.failed-name name))))
+  (local checked (check fino root))
+  (record :check checked checked.success)
+  (when aggregate.success
+    (local tested (test))
+    (record :test tested (. (tested.stats) :success)))
+  (when aggregate.success
+    (local built (build fino root))
+    (record :build built built.success))
+  aggregate)
+
+(fn run-verify [fino root ...]
+  "Verify exactly FINO ROOT once and return the original successful aggregate after one checked summary, or raise on failure. Summary identifies command ROOT and current-VM tests. Unexpected errors and interruption propagate with prior effects."
+  (local aggregate (verify fino root ...))
+  (assert aggregate.success (aggregate.describe))
+  (local (written write-error) (io.stdout:write (.. (aggregate.describe) "\n")))
+  (when (not written)
+    (error (if (= write-error nil) "verify output write failed" write-error) 0))
+  (local (flushed flush-error) (io.stdout:flush))
+  (when (not flushed)
+    (error (if (= flush-error nil) "verify output flush failed" flush-error) 0))
+  aggregate)
+
+{: check : run-check : test : run-test : build : run-build : verify : run-verify}

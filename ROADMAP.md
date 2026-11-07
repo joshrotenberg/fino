@@ -267,7 +267,8 @@ textstats FILE tool. TR3-B now implements the source tool, ordinary case factory
 and explicit frozen fresh-copy recipe. TR3-C1 adds executable project setup and
 ordinary run/check tasks. TR3-C2 adds ordinary test/run-test and a lazy test task.
 TR3-C3A adds ordinary nine-operation build/run-build functions and TR3-C3B
-registers the lazy build task. Verify follows in a bounded slice, with
+registers the lazy build task. TR3-C4A adds ordinary scope-aware verify/run-verify.
+Verify registration follows in a bounded slice, with
 complete interaction/delivery and final acceptance afterward.
 Complete one coherent chunk per interval and resume partial selected work.
 
@@ -275,7 +276,7 @@ Complete one coherent chunk per interval and resume partial selected work.
 | --- | --- | --- |
 | TR1 | Tool identity with --version | Complete November 6. Cargo-derived package version, existing early help/query output handling, literal source/task boundaries, copied release identity. Fresh 52-command gate plus provenance/copy passed with 176 Rust tests + rustdoc, 39 PTY suites and eight probes. Contract in docs/cli-identity.md. |
 | TR2 | Reuse a Lua test library for Fennel tasks | Complete November 6. Project-owned Test.Builder-backed ordinary check/run functions, static TOML/executable Fennel tasks, copied Fino and complete relocated compiled Lua/engine/notices/patch delivery. Fresh 59-command gate plus two provenance checks passed with 191 Rust tests + rustdoc, 42 PTY suites and 12 probes. Contract and limits in docs/testing.md. |
-| TR3 | Copyable Fennel project starter and verify workflow | Partial. Source/preparation, run/check tasks, current-VM tests and the lazy nine-operation build task are verified slices. Serial verify and final interaction/compiled delivery follow docs/starter.md. |
+| TR3 | Copyable Fennel project starter and verify workflow | Partial. Source/preparation and run/check/test/build tasks are verified slices. TR3-C4A adds ordinary serial verify with explicit ROOT/current-VM scope and original workspaces. Verify-task registration and final interaction/compiled delivery follow docs/starter.md. |
 
 Josh requested Claude review through kit before merges. Apply it to the current
 branch and each subsequent coherent chunk. Finish and verify changes, obtain a
@@ -1316,6 +1317,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/starter_test_pty.py
    python3 tests/starter_build_pty.py
    python3 tests/starter_build_tasks_pty.py
+   python3 tests/starter_verify_pty.py
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
    python3 tests/development_build_pty.py

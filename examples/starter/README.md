@@ -1,7 +1,8 @@
 # textstats source starter
 
 This slice supplies ordinary source functions, seven test cases, project run/check/test/build
-tasks and explicit fresh-copy preparation. Verify integration and
+tasks and explicit fresh-copy preparation. Ordinary serial verification is available.
+Verify-task integration and
 complete delivery follow the TR3 contract in the Fino checkout's docs/starter.md.
 
 ## Prepare a local copy
@@ -231,3 +232,44 @@ write/flush and returns the original successful ledger. Its success summary is
 data function. Unexpected errors and Runtime interruption propagate with earlier
 effects retained. Normal wrapper failure exits 1 and parent cancellation exits
 130. Helpers read current retained fields, and successful -i keeps the live value.
+
+## Ordinary serial verification
+
+project_tasks.verify(FINO, ROOT) validates exactly two nonempty UTF-8 strings
+without NUL before effects,
+then calls the original lexical check, test and build functions in order. Each
+is the quiet data function, with child-owned output passing through normally.
+run-verify adds one checked summary and returns the original successful aggregate,
+or raises on failure. Verify-task registration follows this API slice.
+
+<!-- fino-starter:verify -->
+```sh
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" -e \
+  '(local p (require :project_tasks)) (p.run-verify (. arg 1) (. arg 2))' \
+  "$FINO_BINARY" "$FINO_STARTER_OUT"
+```
+
+The mutable aggregate has success, total=3, completed, workspaces, failed,
+failed-name, fino, root, test-scope="current-vm", test-function and describe().
+Its ordered workspaces retain the actual check ledger, test workspace and build
+ledger. failed aliases the first unsuccessful workspace and failed-name records
+check/test/build. completed counts successful workflows. Test success is read
+through stats().success, retaining original cases, builders, functions and chunks.
+test-function is the original lexical function used by this composition.
+
+ROOT selects the filesystem checks and build outputs. Tests use the owning VM's
+selected module roots, source functions and normal caches. An override remains
+an explicit filesystem target, with current-VM tests identified in both success
+and failure descriptions. Selecting another tree's test code requires its config
+and appropriate owning runtime. The aggregate stores the literal provided FINO
+and ROOT values, and describe reads current mutable counts and scope fields.
+
+Success reads `Verified 3 of 3 workflow(s) for ROOT ROOT_VALUE with current-vm tests.`
+Failure identifies the workflow, command ROOT, current-VM tests and the original
+failure description. Expected operational or assertion failures return data in
+verify, stopping later workflows while retaining earlier original results/effects.
+run-verify raises expected failures/status1 before summary output. Unexpected
+errors and parent Runtime interruption propagate unchanged with earlier effects
+retained. Parent cancellation uses status130. A thrown error returns no aggregate.
+Successful -i retains the original value and live helpers for inspection. Complete
+relocated ordinary-Lua artifact execution follows in the delivery slice.
