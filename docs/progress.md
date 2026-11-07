@@ -4709,3 +4709,89 @@ Blockers are none. Next bounded action is TR2-B alternative engine source/pin
 qualification, starting with Lester, proving actual assertion diagnostics,
 unexpected/native interruption propagation, output/exit/global/cache ownership
 and cross-host delivery before selecting an adapter.
+
+
+## 2026-11-06 19:58 PST — TR2-B Lester source and compatibility checkpoint
+
+TR2 remains partial. This coherent source-qualification slice rejects the
+unchanged Lester runner for the selected reusable direct-host caller. The
+ordinary caller requirements remain in docs/testing.md. Next qualification
+targets lua-TestMore's lower-level Test.Builder object/output API.
+
+I pinned Lester 0.1.5 at 334482cba6d7938c7f98ade951017e0d9ee7ecec, upstream's
+October 18, 2023 release commit. vendor/lester retains original lester.lua,
+LICENSE, README.md and tests.lua. Each matches its upstream Git blob and SHA-256
+digest. The fixture also pins the manifest digest. This is a raw qualification
+baseline. Direct engine import preserves the tested globals and print/os.exit
+identities. Normal require caching shares its private counters/configuration.
+
+New tests/lester_design_probe.py and tests/fixtures/lester_probe.lua compile the
+real report.summary.count source and relocate it with the engine. Eight external
+processes cover Fino Lua 5.4 and ordinary Lua 5.5 in default, quiet/no-trace,
+success-exit and failure-exit modes. Ambient engine/init settings and dependency
+paths are excluded. Intentional failing then corrected line counts, empty/UTF-8
+inputs, explicit order, retained effects, filters/disabled cases, cache/fresh
+state, unexpected object/string errors, output and native exit are exercised.
+
+Lester's default error handler requires debug.traceback. Disabling tracebacks
+still calls debug.getinfo while printing every failure. Fino fails in that
+reporter, with earlier effects retained and later describe-body cases skipped.
+Ordinary Lua keeps assertion diagnostics and runs later cases. Quiet mode writes
+progress characters/failure text. it returns zero values, and report prints
+text and returns only a boolean. Original table errors are stringified with
+tracebacks disabled. Failed describe cleanup leaves private nesting state
+unfinished. A fresh module supplies the corrected-case proof. Explicit exit
+ends the process with 0/1, before later caller code.
+
+The new Rust test in tests/lua_test_qualification.rs delivers actual native
+Interrupted in both traceback modes. An inner pcall observes the replacement
+missing-debug string while a retained reference proves the original typed error
+arrived. Runtime's outer uncaught-error policy still returns typed Interrupted.
+Subsequent protected operations recover and prior effects remain. The test checks
+both inner engine behavior and the host's normal uncaught-cancellation behavior.
+
+Initial fixture failures are retained in the work history here. The Python
+probe first expected a contiguous quiet-mode character and failure label. Actual
+output includes a newline between them; the assertion was corrected. Its initial
+failed receipt is target/lester-qualification/probe.log. The first native test
+incorrectly expected Runtime's uncaught result to lose typed cancellation.
+Source review showed script_result restores Interrupted whenever a failed
+operation has an outstanding request. The corrected test inspects the raw inner
+error and separately checks that outer policy. A following formatting check
+requested a multiline assert chain; cargo fmt applied that formatting before
+the focused and final successful checks. Production runtime code was untouched.
+
+A bounded comparison reviewed u-test revision
+113259fd238ec1684250da7dd3842e85616608d6, with immutable/current source bytes
+compared equal. Its import parses global argv and ordinary case registration
+requires debug.getinfo. This remains source-only rejection evidence. A focused
+next lead is Test.Builder, whose current primary source exposes create/output/
+failure_output, optional debug handling and original-error rethrow after parent
+data restoration. It also changes stdout/stderr buffering on import. Its exact
+pin, complete notices, ownership decision and compatibility remain next work.
+The original GitHub location returned 404; the primary project now points to
+Framagit. System curl read that primary source successfully.
+
+Changed files are ROADMAP.md, docs/testing.md, this log, the two new probe files,
+the extended Rust qualification test and five vendor/lester files. The full
+roadmap gate now includes lester_design_probe.py, bringing it to 54 commands.
+Public caller/task integration and full TR2 acceptance remain pending.
+
+Fresh final checks passed the eight-process cross-host probe, all five Rust gate
+commands, local documentation link checks and reviewed owned-file whitespace.
+All 178 Rust tests plus one rustdoc example passed, as did strict all-target
+Clippy, fmt --check, all-target build and warnings-denied rustdoc. Focused native
+tests also passed after the fixture corrections. Source hashes stayed stable
+through the checks. The complete PTY/probe gate remains for final TR2 acceptance.
+Receipts are under target/lester-qualification with raw.json, probe-final.log,
+native-final.log, rust-tests.log, clippy.log, fmt.log, build.log, rustdoc.log and
+source-before.json. Upstream pin bytes remain protected by exact content checks.
+
+I fetched clean main/origin/main de4a44a and created feat/lester-qualification
+before preparation. A second refresh found the same integration base. Reviewed
+explicit-file commit, fast-forward main integration and normal origin/main push
+follow review, with actual results in chat/refs. The saved 30-minute cadence
+stays ACTIVE. Blockers are none. Next bounded action is TR2-C immutable
+Test.Builder source/pin qualification, settling import-time buffering ownership
+and proving actual output/data/error/native cancellation/cleanup semantics
+before choosing the project caller adapter.

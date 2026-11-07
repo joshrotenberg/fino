@@ -39,14 +39,14 @@ and preserve the normal Lua loaded/preload cache policy.
 ## TR2-A qualification checkpoint, November 6
 
 The caller contract and raw-engine evidence are verified. Runner selection
-remains open. The next bounded increment qualifies Lester against these same
-requirements, starting from its actual source and immutable pin. Its documented
-single-file design makes it a source-review lead. [Lester upstream](https://github.com/edubart/lester)
+remains open. TR2-B below records the subsequent Lester qualification.
 
 | Candidate | Evidence | Outcome |
 | --- | --- | --- |
 | LuaUnit 3.5 | Single pure-Lua file, BSD two-condition license, explicit named instances and NIL output. Actual Fino/ordinary-Lua fixtures below | Reject the unchanged runner for direct-host adoption after diagnostic and native-error identity loss |
+| Lester 0.1.5 | Single pure-Lua file, MIT, explicit describe/it functions and pattern filtering. Actual fixtures below | Reject the unchanged runner after missing-debug failure reporting, with tracebacks enabled or disabled |
 | Busted | The reviewed rockspec requires lua_cliargs, luasystem, dkjson, say, luassert, lua-term, penlight and mediator_lua | Larger preparation/dependency surface than the initial project-local caller needs. Retain as a comparison, with engine compatibility unqualified |
+| u-test | Source revision 113259fd238ec1684250da7dd3842e85616608d6 parses global argv on import and calls debug.getinfo while registering ordinary cases | Source-only rejection for this boundary. Runtime behavior remains unqualified |
 
 The Busted comparison uses immutable Git blob
 7e6e79c76f42ce8e2d6f67233b125f327f4c13be from its primary repository. Dependencies
@@ -108,3 +108,76 @@ cargo test --offline --locked --test lua_test_qualification
 The Python probe deliberately asserts the retained baseline hazards. It belongs
 in the full gate as a regression/evidence check. Public caller, task, live REPL,
 copied executable and final artifact acceptance remain later TR2 work.
+
+## TR2-B Lester qualification checkpoint, November 6
+
+Lester 0.1.5 is pinned at 334482cba6d7938c7f98ade951017e0d9ee7ecec, the upstream
+October 18, 2023 release commit. The original library, MIT license, README and
+test suite remain byte-identical. SHA-256/upstream Git blob identities cover all
+four files, and the probe pins the manifest digest. Its age and small footprint
+are maintenance tradeoffs. The pin supplies a reproducible baseline for future
+comparison. [Content evidence](../vendor/lester/manifest.json), [upstream snapshot](https://github.com/edubart/lester/tree/334482cba6d7938c7f98ade951017e0d9ee7ecec)
+
+tests/lester_design_probe.py relocates those files, the real compiled Fennel
+summary module and the raw fixture. Eight external processes cover default,
+quiet/no-trace, successful exit and failed exit modes in Fino Lua 5.4 and
+ordinary Lua 5.5. Ambient init/engine settings and native/checkout search paths
+are excluded. Each case mode deliberately fails a line count, then corrects it
+with a fresh engine. Explicit order, prior effects, filter selection, disabled
+cases, original module caching and fresh private state are checked.
+
+- Import preserves the global environment and the original print/os.exit
+  functions. Normal require caching shares the private counters/configuration.
+- A passing case runs in Fino. Both default and no-trace failed cases throw on
+  debug.getinfo during failure presentation. The no-trace setting only avoids
+  the separate debug.traceback handler. describe cleanup is skipped when that
+  error escapes, so the corrected proof uses a fresh module instance.
+- Ordinary Lua retains the intentional assertion message and runs later cases.
+  Fino retains effects through the failing case and aborts its describe block.
+- Quiet mode prints progress characters, failure names and summaries. The it
+  function returns zero values. report prints aggregate text and returns a
+  boolean. Structured per-case failure data and caller-selected output sinks
+  would require another boundary.
+- With tracebacks disabled, unexpected table/string errors become formatted
+  failures in ordinary Lua. The table's tostring handler runs. In Fino these
+  paths fail in the same missing-debug reporter.
+- Explicit exit ends its owning process with 0 after success and 1 after a
+  failure. Caller code after exit stays unexecuted. The reusable caller needs
+  to own that presentation/status boundary.
+
+The Rust embedding fixture delivers actual native Interrupted for both traceback
+settings. An inner protected call observes the replacement missing-debug string
+while retaining a separate reference to the original typed error. Later cases
+stay unexecuted and earlier effects remain. An uncaught invocation still becomes
+typed Interrupted through Runtime's existing cancellation policy. The next
+runtime operation recovers. This distinction is checked directly. Lester's raw
+failure-presentation API remains incompatible with the selected reusable caller.
+
+The u-test source comparison used its immutable revision and identified eager
+argv handling plus mandatory debug access during registration. The library was
+reviewed as a source-only comparison. [Reviewed u-test source](https://github.com/IUdalov/u-test/blob/113259fd238ec1684250da7dd3842e85616608d6/u-test.lua)
+
+Run the offline baseline checks
+
+```sh
+python3 tests/lester_design_probe.py
+cargo test --offline --locked --test lua_test_qualification
+```
+
+## Next bounded source qualification
+
+Review lua-TestMore's lower-level Test.Builder API. Its current primary source
+has create/output/failure_output methods, an optional debug branch for failed
+assertions and a subtest error path that rethrows the original error after
+restoring parent data. Those are concrete source leads for ordinary live test
+functions. Its module import also changes stdout/stderr buffering, which needs
+an explicit ownership decision and actual proof before adoption. Test.More's
+documented global injection makes the lower-level object API the relevant lead.
+[Primary project documentation](https://fperrad.frama.io/lua-TestMore/), [reviewed source](https://framagit.org/fperrad/lua-TestMore/-/blob/master/src/Test/Builder.lua)
+
+This review used unpinned primary source. The next increment must first resolve
+an immutable revision and license/content tree, then qualify its supported API,
+output setup, error/cancellation/cleanup, repeated calls and relocated hosts.
+Any necessary compatibility change must be narrowly reviewed and reproducible
+against original bytes. Public caller/task implementation follows compatibility
+proof. TR2 remains partial.
