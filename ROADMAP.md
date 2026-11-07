@@ -262,14 +262,16 @@ whole-project Claude audit and locally verified findings in
 delivery was selected pending human reprioritization. TR2-D3 added the separate
 opt-in executable Fennel test project through the same ordinary wrapper. TR2-D4
 completes explicit copied/compiled delivery and the fresh final acceptance gate.
-TR2 is accepted. TR3's bounded starter contract is next.
+TR2 is accepted. TR3-A selects the [starter contract](docs/starter.md) for a small
+textstats FILE tool. No starter implementation exists at this checkpoint. Next
+implement the source tool/test factory and explicit fresh-copy dependency recipe.
 Complete one coherent chunk per interval and resume partial selected work.
 
 | Order | Increment | Purpose / first bounded action |
 | --- | --- | --- |
 | TR1 | Tool identity with --version | Complete November 6. Cargo-derived package version, existing early help/query output handling, literal source/task boundaries, copied release identity. Fresh 52-command gate plus provenance/copy passed with 176 Rust tests + rustdoc, 39 PTY suites and eight probes. Contract in docs/cli-identity.md. |
 | TR2 | Reuse a Lua test library for Fennel tasks | Complete November 6. Project-owned Test.Builder-backed ordinary check/run functions, static TOML/executable Fennel tasks, copied Fino and complete relocated compiled Lua/engine/notices/patch delivery. Fresh 59-command gate plus two provenance checks passed with 191 Rust tests + rustdoc, 42 PTY suites and 12 probes. Contract and limits in docs/testing.md. |
-| TR3 | Copyable Fennel project starter and verify workflow | Apply TR2 to a small actual Fennel command with separate source/test/task modules and explicit check -> test -> build calls. A source-tree starter and documented copy recipe, not an init generator or resolver. |
+| TR3 | Copyable Fennel project starter and verify workflow | Partial. TR3-A defines textstats FILE, explicit source/test/task/dependency layout, live row and workflow results, defaults/ROOT ownership, checked output and serial check -> test -> build. Source implementation and copy/interaction/compiled delivery plus the final fresh gate follow. Contract in docs/starter.md. |
 
 Josh requested Claude review through kit before merges. Apply it to the current
 branch and each subsequent coherent chunk. Finish and verify changes, obtain a

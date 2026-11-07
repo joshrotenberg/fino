@@ -5404,3 +5404,149 @@ partial files. No code/fixture change followed the passing final gate and review
 Current evidence is local macOS arm64/Unix shell and the two actual Lua hosts.
 The verified milestone is ready for normal commit/fast-forward integration and
 private origin/main push. TR3's design is next, with the cadence active.
+
+## November 06, 2026 23:12 PST — TR3-A starter contract and source/API review
+
+State is selected design, with no starter implementation or TR3 acceptance. I
+read the current roadmap/progress/testing contracts, project loading, process/fs
+APIs and relevant source helpers, fetched clean main/origin/main fbaeadf and
+created docs/fennel-starter-contract. No partial work or human edits required
+reconciliation. TR1/TR2 and the audit remain inherited foundations. The kit skill
+and current Claude review tool apply before merge, with local/direct work.
+
+New docs/starter.md selects textstats FILE, reusing actual report.summary count/
+read behavior and the qualified TR2 case factory/caller/engine. Its ordinary
+count/read functions return the original row with a documented describe closure
+reading editable fields. run adds checked stdout write/flush and returns that
+same row. The one-file tool uses caller-relative data and native whole-file I/O.
+Script/task argument boundaries retain literal option-shaped filenames. The
+starter lives under examples/starter with separate source/tests/tasks, one
+executable fino.fnl and explicit prepared dependencies and provenance/notices.
+No new library is needed. Standard Lua facilities suffice for the fixed build
+notice-copy operation, while process/fs/preparation reuse existing boundaries.
+
+The contract settles ten explicit source/config/engine checks, nine build steps
+(one original preparation workspace, three compiler calls, five fixed copies)
+and a three-workflow check -> test -> build aggregate. Native argv/cwd/result/
+failure and test builder/case/chunk/workspace aliases stay original. Expected
+failures stop later workflows and retain data/effects. Actual interruption and
+unexpected errors propagate. Thin task wrappers own checked success output and
+normal status 1/130, while reusable functions retain live data without host
+summaries. The test result keeps its original stats/describe/output API.
+
+Config captures canonical parent ROOT and literal fino defaults, with actual
+zero/one/two FINO/ROOT overrides for check/build/verify, zero args for test and one
+FILE for run. ROOT selects command/filesystem targets. In-process tests use the
+functions in their owning VM's normal module roots/caches. That distinction is
+explicit in task/API help requirements and planned two-tree tests, avoiding an
+implicit cache/reload mechanism. Other-project code selection belongs to that
+project's config/runtime. Unix root-parent derivation covers filesystem root and
+literal backslashes. Queries stay independent of task bodies/optional libraries/
+tool probes, with executable author setup effects retaining the general policy.
+
+I reviewed existing compiler/preparation/dev helpers. prepare.directories fits
+explicit parent preparation and original workspace retention. The existing
+build.compile helper lacks explicit child cwd, so it remains an ownership
+reference for the new root-owned compiler calls. No global path/context/process
+API, resolver, scheduler or init generator is selected. The copyable source tree
+and complete compiled runtime/notice tree have explicit separate preparation
+and delivery roles. Native blocking I/O and release/platform/licensing limits
+remain documented.
+
+Fresh focused checks used the current process binding to run the proposed
+literal --check -- argv against a real Fennel config and the selected Lua engine,
+with child cwd/root, inherited streams and successful original native results.
+A pure string probe covered /fino.fnl -> / and a Unicode/space/semicolon/question-
+mark/literal-backslash parent. A real report.summary row probe produced the
+selected format and observed edits without recounting. The receipt is
+target/starter-design/contract-probe.json. This was a temporary existing-API
+probe, with no starter code written. Source/reference/doc checks and whitespace
+are recorded alongside target/starter-design/source-before.json.
+
+The prior full 61-command/191-Rust/rustdoc/42-PTY/12-probe gate is inherited only.
+A docs-only design increment does not rerun that gate or claim implemented task
+behavior. Changed files are docs/starter.md, ROADMAP.md and this log. No runtime,
+examples, tests or vendor implementation changed. Decisions and verification
+criteria are now explicit. Blockers are none at this design checkpoint. Next
+bounded action is TR3-B source tool, ordinary test factory and explicit fresh-copy
+dependency recipe, before host workflow integration. Cadence remains ACTIVE.
+Claude review/disposition follows before integration.
+
+### TR3-A Claude review and contract corrections
+
+Claude kit run-12/session-8 read the staged design/queue/progress diff, selected
+report/preparation/testing sources and the narrow receipts. It identified material
+ambiguities in relative ROOT, mixed filesystem/VM scope, interrupted-result
+promises, module names, validation ownership and copy effects. It did not run
+checks or deeply inspect process/fs bindings and TR2 internals. The raw receipt
+is target/starter-design/claude-review.json.
+
+I clarified that children receive fixed ROOT-relative SOURCE/OUTPUT argv with
+cwd=ROOT, while parent-side mkdir/io joins ROOT exactly once. The contract now
+lists the two preparation directories, raw-copy overwrite/partial/symlink/native
+permission behavior and distinct prepare/compile/copy result records. Module
+names and require responsibilities are explicit. The wrapper owns LABEL/FILE
+validation, underlying count retains its text argument error, and row describe
+uses ordinary formatting with native errors for retyped numeric fields.
+
+verify now explicitly records fino/root, test-scope=current-vm and its original
+lexical test-function. Its success/failure descriptions and task help identify
+both command ROOT and current-VM tests. Success covers that declared mixed-context
+composition. It makes no promise to load an overridden tree's tests. A thrown
+error/Interrupted returns no new ledger; only expected operational failures return
+failure workspaces. Already-retained references and external effects survive.
+The compiled-runtime dependency claim is explicitly an implementation target for
+TR3-D to prove. The frozen input baseline is fbaeadf, independently of later docs
+commits. Its nine selected input file hashes now appear in doc-checks.json and
+were compared byte-for-byte against git show fbaeadf:PATH.
+
+A new tiny temporary existing-API probe used relative ROOT with literal spaces,
+semicolon/question mark and Unicode. It reused actual prepare.directories,
+checked and compiled one synthetic Fennel source with parent/child path rules,
+and copied binary notice bytes via standard Lua io. The runtime body would error
+if executed. Native child calls succeeded, the output landed at the expected
+single-root path, and the parent copy matched exactly. Full source and results
+are saved in target/starter-design/relative-root-probe.lua/.json. This is evidence
+for API/path feasibility on one synthetic file. It does not exercise the planned
+ten-source/nine-step starter, whose files still do not exist. Contract list
+counts are static checks, not implemented-workflow verification.
+
+An initial doc-correction patch had one mismatched context line and applied no
+writes; the corrected patch succeeded. Source/reference/whitespace checks follow
+these design edits, with the full gate still inherited. Final Claude follow-up
+checks the clarified contract before commit/integration. No starter implementation
+was added and TR3 remains partial.
+
+Claude follow-up run-13/session-8 found no blocking contradictions in the clarified
+contract. It read the design/progress/receipts, suite source and process contract,
+with bindings/hash recomputation and broad runtime docs unexamined. The saved
+review is target/starter-design/claude-review-followup.json. Its remaining
+implementation obligations are recorded explicitly rather than treated as code
+already proved by a design probe.
+
+Final refinements keep trailing slashes literal, state parent/child path forms
+and require task help to explain FINO's effective-child-cwd base. Source-tree
+preparation explicitly uses the README's mkdir/cp recipe, including cp -R for the
+complete selected vendor tree. I verified/hash-recorded all ten vendor/testmore
+files against fbaeadf in doc-checks.json, alongside the earlier nine selected
+library/notice inputs. New path-variants-probe.lua/path-variants.json exercise
+relative, trailing-slash, absolute and dot ROOT on one synthetic file, with a
+pure filesystem-root join assertion. They require the actual copied helper as
+automation.prepare, matching the planned namespace. Each check/compile and parent
+binary copy succeeded. No root filesystem writes occurred. The first inline
+variant runner had a Python syntax error before execution; the corrected ignored
+path_probe.py ran the cases successfully.
+
+I checked current process.rs status/cancellation cleanup paths and process tests.
+The contract now distinguishes an ordinary child's nonzero/signal result retained
+in a failure ledger from parent Runtime cancellation that raises Interrupted
+after existing cleanup/reaping. The review's older unverified-loop note is a
+historical design observation, not the current implemented process behavior.
+Optional row/ROOT/success details remain explicit in the contract. The aggregate
+records its current-VM test scope and literal command root in fields and summary.
+
+Several doc patch context mismatches applied no writes and were corrected.
+Final owned whitespace/link/count checks and tracked source hashes pass. The full
+Rust/PTY gate stays inherited, with no TR3 implementation claim. This design-only
+chunk is ready for normal commit/fast-forward/push. Next is the bounded source
+counter/test factory/fresh-copy recipe slice, with the cadence active.
