@@ -58,7 +58,7 @@ if state=='hold':
         module.write_text('(error :OPTIONAL_MODULE_MUST_NOT_LOAD)')
         reset()
         for target in [project, alias, directory_alias]:
-            for query in [('--tasks',),('--task-help','check'),('--task-help','test'),('--task-help','build')]:
+            for query in [('--tasks',),('--task-help','check'),('--task-help','test'),('--task-help','build'),('--task-help','verify-rust')]:
                 result = invoke(*query,selected=target,environment=dict(env,PATH=''))
                 assert result.returncode==0 and not result.stderr and '[CARGO] [ROOT]' in result.stdout,result
                 assert records()==[]
@@ -69,6 +69,8 @@ if state=='hold':
         plans = {'check':[['fmt','--check'],['clippy','--offline','--locked','--all-targets','--','-D','warnings']],
                  'test':[['test','--offline','--locked']], 'build':[['build','--offline','--locked','--all-targets']]}
         summaries = {'check':'Checked 2 of 2 step(s).\n','test':'Tested 1 of 1 step(s).\n','build':'Built 1 of 1 step(s).\n'}
+        plans['verify-rust']=plans['check']+plans['test']+plans['build']
+        summaries['verify-rust']='Verified 3 of 3 Rust workflow(s).\n'
         for name, plan in plans.items():
             for target, args, expected_cwd in [(project,[],checkout),(alias,[literal],checkout),
                                                (directory_alias,[literal,'.'],caller)]:

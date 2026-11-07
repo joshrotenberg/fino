@@ -135,6 +135,11 @@ if state=='hold:'+name:
         relocated=root/'relocated';dev.rename(relocated);dev=relocated;script=dev/'verify.lua'
         reset();result=invoke('wrapper')
         assert result.returncode==0 and result.stdout.endswith(summary) and len(records())==4,result
+        for project in [dev,dev/'fennel']:
+            reset()
+            result=subprocess.run([str(EXE),'--project',str(project),'--task','verify-rust',str(cargo),str(caller)],
+                                  cwd=caller,env=env,text=True,capture_output=True,timeout=15)
+            assert result.returncode==0 and result.stdout.endswith(summary) and len(records())==4,result
         lua=shutil.which('lua');assert lua
         result=subprocess.run([lua,'-',str(dev/'fino_dev.lua')],cwd=caller,
                               input="""package.path='/missing/?.lua';package.cpath='/missing/?.so'

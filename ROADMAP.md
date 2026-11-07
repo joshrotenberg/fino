@@ -250,7 +250,7 @@ product priorities, not permission to implement every phase automatically.
 Josh selected the next few priorities after TOML, reaffirming task runner first
 and re-enabling the existing 30-minute cadence. The next daily-use workload is
 Fino's own development. The initial review found only check under dev/;
-T2 now provides check/build/test, each requiring explicit CARGO ROOT. Reuse that
+T2 now provides check/build/test, and T4 composes them as verify-rust. Reuse that
 verified process/result model and the existing executable project format before
 adding new runner mechanisms or unrelated libraries.
 
@@ -258,7 +258,11 @@ adding new runner mechanisms or unrelated libraries.
 | --- | --- | --- |
 | T2 | Own-project build and test tasks | Complete November 6: ordinary build/test functions and static wrappers, native/live results and own-checkout invocations. Its fresh 47-command gate plus provenance/own test passed: 167 Rust tests + rustdoc, 35 PTY suites, seven probes. |
 | T3 | Convenient opt-in Fennel task defaults | Complete November 6: dev/fennel/fino.fnl lazily delegates check/test/build with captured cargo/checkout defaults and zero/one/two literal override args. Original dev APIs/manifest unchanged. Fresh 49-command gate plus provenance/other-cwd own check passed: 172 Rust tests + rustdoc, 36 PTY suites, eight probes. T4 work is tracked below. |
-| T4 | Serial verify-rust workflow | T4-A ordinary verify-rust/run-verify-rust functions implemented with explicit serial calls, original workspaces and stop-on-failure. Contract in docs/development-tasks.md. Task manifests remain unchanged; next T4-B integrates static/default tasks and final acceptance. T4 remains partial; this is Rust verification, not the entire gate. |
+| T4 | Serial verify-rust workflow | Complete November 6: ordinary serial functions plus static/default tasks, original workspaces/native statuses and stop-on-failure. Fresh 51-command gate plus provenance/other-cwd own workflow passed: 176 Rust tests + rustdoc, 38 PTY suites, eight probes. Real Cargo test failure 101 retained check data/skipped build; corrected test completed all four commands. |
+
+The selected T2–T4 queue is verified complete. Pause the saved 30-minute cadence
+at this checkpoint and wait for a new human scope decision; broader roadmap and
+deferred tracks are not newly authorized by queue completion.
 
 **T2 acceptance.** Export documented ordinary build/test functions and thin task
 wrappers; preserve check/run's current behavior. Select exact argv before coding:
@@ -1172,6 +1176,7 @@ automatically.
    python3 tests/development_defaults_context_probe.py
    python3 tests/development_defaults_pty.py
    python3 tests/development_verify_pty.py
+   python3 tests/development_verify_tasks_pty.py
    python3 tests/json_design_probe.py
    python3 tests/json_pty.py
    python3 tests/report_json_pty.py

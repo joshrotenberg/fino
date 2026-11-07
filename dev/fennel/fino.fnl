@@ -26,10 +26,17 @@
   (local (cargo root) (arguments ...))
   ((. (require :fino_dev) :run-build) cargo root))
 
+(fn verify-rust [...]
+  "Verify Rust with serial check, test and build, not the full acceptance gate. Optional CARGO overrides the tool; optional ROOT requires CARGO. Return the original live workspace aggregate."
+  (local (cargo root) (arguments ...))
+  ((. (require :fino_dev) :run-verify-rust) cargo root))
+
 {:version 1 :paths [".."]
  :tasks {:check {:run check :args ["[CARGO]" "[ROOT]"]
                  :description "Check formatting then Clippy; default cargo/checkout, ROOT requires CARGO."}
          :test {:run test :args ["[CARGO]" "[ROOT]"]
                 :description "Run tests offline/locked; default cargo/checkout, ROOT requires CARGO."}
          :build {:run build :args ["[CARGO]" "[ROOT]"]
-                 :description "Build all targets offline/locked; default cargo/checkout, ROOT requires CARGO."}}}
+                 :description "Build all targets offline/locked; default cargo/checkout, ROOT requires CARGO."}
+         :verify-rust {:run verify-rust :args ["[CARGO]" "[ROOT]"]
+                       :description "Verify Rust: check, test, build, not the full gate; default cargo/checkout, ROOT requires CARGO."}}}

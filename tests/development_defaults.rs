@@ -83,7 +83,7 @@ fn ordinary_closures_delegate_literal_overrides_exact_returns_and_unexpected_err
         .load(
             r#"
       local shared={};local seen={};local module={}
-      for _,name in ipairs({'run','run-test','run-build'}) do
+      for _,name in ipairs({'run','run-test','run-build','run-verify-rust'}) do
         module[name]=function(...)
           assert(select('#',...)==2)
           seen={...};return shared,module[name],nil,false,nil
@@ -92,7 +92,7 @@ fn ordinary_closures_delegate_literal_overrides_exact_returns_and_unexpected_err
       package.loaded.fino_dev=module
       print=function() error('FACADE_MUST_NOT_PRINT') end
       arg={ [0]='<task:replaced>' }
-      local names={check='run',test='run-test',build='run-build'}
+      local names={check='run',test='run-test',build='run-build',['verify-rust']='run-verify-rust'}
       for name,f in pairs(tasks) do
         local values=table.pack(f())
         assert(values.n==5 and rawequal(values[1],shared) and values[2]==module[names[name]])
@@ -140,7 +140,7 @@ fn selected_values_validate_before_process_calls_and_original_workspaces_stay_li
       end}
       -- Retain the underlying function's actual workspace, not just child aliases.
       local d=require('fino_dev')
-      for _,name in ipairs({'run','run-test','run-build'}) do
+      for _,name in ipairs({'run','run-test','run-build','run-verify-rust'}) do
         local original=d[name]
         d[name]=function(...) saved=original(...);return saved end
       end
@@ -168,6 +168,26 @@ fn selected_values_validate_before_process_calls_and_original_workspaces_stay_li
         )
         .exec()
         .unwrap();
+    let values = project.invoke("verify-rust", &[]).unwrap();
+    assert_eq!(values.len(), 1);
+    let saved: Table = runtime.lua().globals().get("saved").unwrap();
+    assert_eq!(values[0].as_table().unwrap(), &saved);
+    runtime
+        .lua()
+        .load(
+            r#"
+      assert(#printed==4 and printed[4]=='Verified 3 of 3 Rust workflow(s).')
+      assert(saved.success and saved.completed==3 and #saved.workspaces==3 and #results==8)
+      assert(rawequal(saved.workspaces[1].steps[1].result,results[5]))
+      assert(rawequal(saved.workspaces[1].steps[2].result,results[6]))
+      assert(rawequal(saved.workspaces[2].steps[1].result,results[7]))
+      assert(rawequal(saved.workspaces[3].steps[1].result,results[8]))
+      saved.workspaces[2].completed=0
+      assert(saved.workspaces[2].describe()=='Tested 0 of 1 step(s).')
+    "#,
+        )
+        .exec()
+        .unwrap();
 }
 
 #[test]
@@ -191,7 +211,7 @@ fn protected_invocation_propagates_typed_interruption_and_recovers() {
                 .unwrap(),
         )
         .unwrap();
-    for name in ["check", "test", "build"] {
+    for name in ["check", "test", "build", "verify-rust"] {
         runtime.lua().load("package.loaded['fino.process']={run=function() prior_effect=true;stop_defaults() end}").exec().unwrap();
         let error = project.invoke(name, &[]).unwrap_err();
         assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");

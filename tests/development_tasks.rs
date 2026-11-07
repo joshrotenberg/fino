@@ -220,7 +220,9 @@ fn dev_manifest_does_not_change_ancestor_discovery() {
         before
     );
     let project = Project::load(&temp.path().join("dev")).unwrap();
-    assert_eq!(project.tasks().len(), 3);
+    assert_eq!(project.tasks().len(), 4);
+    assert_eq!(project.tasks()["verify-rust"].function, "run-verify-rust");
+    assert_eq!(project.tasks()["verify-rust"].args, ["CARGO", "ROOT"]);
     assert_eq!(project.tasks()["build"].function, "run-build");
     assert_eq!(project.tasks()["test"].function, "run-test");
     assert_eq!(project.tasks()["check"].module, "fino_dev");

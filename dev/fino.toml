@@ -7,6 +7,12 @@ function = "run"
 description = "Check formatting, then strict Clippy; stop on first failure."
 args = ["CARGO", "ROOT"]
 
+[tasks.verify-rust]
+module = "fino_dev"
+function = "run-verify-rust"
+description = "Verify Rust serially: check, test, build; not the full acceptance gate."
+args = ["CARGO", "ROOT"]
+
 [tasks.build]
 module = "fino_dev"
 function = "run-build"

@@ -4383,3 +4383,95 @@ run-verify-rust CARGO ROOT and the existing opt-in zero/one/two default closure;
 verify task metadata/defaults/identities/native failure/cancellation and a real
 tiny Cargo workflow, then fresh complete gate before accepting T4. Keep the
 queue active until that checkpoint, then stop for new human scope.
+
+## 2026-11-06 17:17 PST — T4 task delivery accepted; T2–T4 queue complete
+
+State: T4 verified complete. Both static and executable project forms now expose
+verify-rust using the already verified ordinary serial functions. The selected
+T2–T4 queue is finished; pause this saved 30-minute heartbeat after integration,
+preserving its settings for a future human scope decision. No broader/deferred
+phase is selected or begun. T4-A function evidence is inherited history; this
+entry records fresh task/final acceptance evidence.
+
+Changes: dev/fino.toml adds verify-rust CARGO ROOT -> fino_dev.run-verify-rust.
+dev/fennel/fino.fnl adds one documented lazy closure using the unchanged optional
+argument helper and captured defaults, plus its descriptor. It retains original
+aggregate/return identities and exact summary/failure/status/cancellation policy,
+without task-body imports during queries. Original default helper/check/test/
+build definitions are byte-identical, proven by source-prefix comparison. The
+entire dev/fino_dev.fnl ordinary function module and production Rust/core/runner/
+process APIs are unchanged. No root manifest, graph/dependency DSL, scheduler,
+parallel/retry layer, new context/global/parser/process API or library added.
+
+Tests extend exact task/dispatch maps for the fourth task while keeping the old
+check/test/build assertions. Static metadata now expects exactly four tasks and
+the new wrapper/args. Existing default Rust coverage adds exact delegate arity/
+nil/false/error identity, validation, original aggregate/child result aliases,
+live nested describe and actual typed interruption/recovery for verify-rust.
+Existing default process suite adds actual zero/one/two override calls, symlink
+root selection, literal argv/cwd/EOF/output and failure/validation cases for the
+new task. Existing compiled relocation suite now invokes both task forms with
+the source-free copied ordinary dev module. No old assertion was weakened.
+
+New development_verify_tasks_pty.py covers static/Fennel/renamed-symlink listing
+and help with unavailable Cargo/poisoned optional module/startup, exact invalid
+arity before effects, both wrappers' test failure/native 7 with earlier check
+effects/stop/no failed -i admission, and real task SIGINT at test with earlier
+fmt/Clippy effects, status 130, child reaping and no build/summary. CLI static,
+CLI Fennel and public Fennel host live sessions retain actual aggregate/results/
+closure owners and exercise completion/help/source/inspection/nested edits,
+one summary, literal special-character tool argv/cwd and EOF. Function-level
+terminal recovery and typed interruption remain exercised in the same fresh gate.
+
+A real temporary dependency-free Cargo crate passes actual fmt/strict Clippy,
+executes a test body writing test-body, then fails its assertion with native 101.
+Proxy argv receipts prove production flags and only fmt -> clippy -> test; build
+is absent. Direct data API -i retains completed=1, two original workspaces, the
+failed-workspace alias/native 101 and earlier check.completed=2. After correcting
+the assertion, static CLI and Fennel public host both run all four commands, the
+test body passes and the exact single aggregate summary is printed. Every Cargo
+fixture targets the temporary external crate, never this checkout's tests/gate.
+The tracing proxy only logs and execs the real Cargo without changing argv.
+
+Changed files: dev/fino.toml, dev/fennel/fino.fnl,
+tests/development_defaults.rs, tests/development_defaults_pty.py,
+tests/development_tasks.rs, tests/development_verify_pty.py,
+tests/development_verify_tasks_pty.py, README.md, docs/development-tasks.md,
+ROADMAP.md and this log. Roadmap adds the new suite and marks T4/selected queue
+accepted only after all criteria and checks below. The project itself retains
+the same checkout/name/startup/history/interpreter/module/pipe contracts.
+
+Fresh verification: all 53 final serial commands passed. Full current ROADMAP
+gate is 51 commands: 176 Rust tests plus one rustdoc example, strict all-target
+Clippy, fmt --check, all-target build, warnings-denied rustdoc, all 38 PTY suites
+and eight probes. Exact TOML pin/patch reconstruction also passed. The final
+command separately invoked the actual own-checkout default verify-rust task
+from another cwd, after the gate: fmt, Clippy, Cargo tests and all-target build
+succeeded with one summary. Its repeated Rust tests are extra caller evidence,
+not an inflated unique-test count. No overlapping Cargo/gate operations or gate
+recursion from a task test. Source/pin/manifest hashes stayed unchanged through
+all checks; only acceptance/status docs changed afterward. No failed initial or
+final check this increment. Focused 13 Rust tests/new task/default/compiled process
+suites also passed before the final run.
+
+Actual separate own-checkout task output ended with:
+
+```text
+Verified 3 of 3 Rust workflow(s).
+```
+
+Evidence: /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-verify-task-acceptance-20261106T171429/
+results.json, source-before.json and 01–53.log; 53.log is the separate actual
+workflow. No historical ignored evidence was fabricated or upstream bytes
+rewritten. Current evidence is this macOS/Unix host; no release/Windows claim.
+
+Git: fetched clean main/origin/main 2e964d4 and created
+feat/verify-rust-project-tasks before changes. Explicit reviewed-file commit,
+preferred fast-forward main integration and normal origin/main push follow
+review; actual outcomes in chat/refs. No unrelated staging/projects, delegation/
+providers/global installs/repositories created/moved/history rewriting. Decisions:
+T4 and selected queue accepted; retain ordinary function composition and all
+output/native identity/error ownership. Blockers: none requiring user input.
+Next bounded action: pause this existing heartbeat with saved settings retained,
+then wait for Josh's next scope selection. Do not continue broader/deferred work
+or replay the completed queue on an unselected wake.

@@ -2,8 +2,45 @@
 
 T2 build and test are accepted November 6, 2026 after their fresh full gate.
 Check/build/test remain ordinary explicit-CARGO/ROOT functions. The opt-in T3
-defaults facade is implemented below. T4's ordinary function slice is implemented;
-task wiring and final acceptance remain separate.
+defaults facade and serial Rust verification tasks are implemented below.
+
+## T4-B project-task integration — November 6, 2026
+
+T4 and the selected T2–T4 queue are accepted. Fresh verification passed the full
+51-command roadmap gate, provenance reconstruction and a separate top-level own
+workflow from another cwd: 53 successful commands, 176 Rust tests plus rustdoc,
+all 38 PTY suites, eight probes and strict Rust checks. Pause the saved cadence
+for the next human scope decision; no broader roadmap phase starts automatically.
+
+Both project forms now expose `verify-rust`, delegating the same ordinary
+run-verify-rust wrapper without adding graph/dependency machinery. The static
+task takes exactly CARGO ROOT; the opt-in Fennel closure uses the unchanged
+zero/one/two override helper and captured cargo/checkout defaults. Listing/help
+does not import the dev module, dispatch task bodies or probe executables.
+All prior functions/tasks/defaults retain their existing behavior; no core or
+process API changed.
+
+```sh
+./target/debug/fino --project dev/fennel --task-help verify-rust
+./target/debug/fino --project dev/fennel -i --task verify-rust
+./target/debug/fino --project dev --task verify-rust cargo "$PWD"
+```
+
+After successful -i, workspace is the same aggregate as script-results[1].
+Inspect workspace.workspaces for the original check/test/build values; changing
+a nested workspace is visible to its own describe closure. Task failures raise
+normally and do not enter -i. To inspect failure data, call the ordinary
+verify-rust function directly as in the T4-A example below.
+
+tests/development_verify_tasks_pty.py covers both task forms, poisoned optional
+module/tool queries, exact statuses/stop effects, original CLI/public-host live
+aggregates, help/source/completion/inspection and real task SIGINT/reaping.
+A real temporary Cargo crate passes fmt/Clippy, executes a failing test body,
+retains native 101 and earlier check data, and skips build. After fixing that
+assertion, both task forms complete all four commands. Existing Rust/default
+fixtures extend exact registry/delegate maps for the fourth task while preserving
+old check/test/build assertions. Final acceptance evidence and counts are in the
+progress log. This Rust workflow does not run the full PTY/codec gate.
 
 ## T4-A serial Rust verification contract — November 6, 2026
 
@@ -58,12 +95,12 @@ gate. Meaningful function/mock/real-process fixtures must never recursively run
 this checkout's Cargo tests/gate. Any actual own-checkout workflow runs separately
 at top level after checks, with no overlap.
 
-Scope of this first slice: implement/export the two functions and verify their
+Historical scope of the first slice: implement/export the two functions and verify their
 data/output/error/native boundary through require, script, REPL and public host
-calls. T4 remains partial until separate static/default-facade task wiring, real
-task/interaction evidence and the fresh full roadmap gate pass. Proposed later
+calls. That checkpoint left static/default-facade task wiring, real
+task/interaction evidence and the fresh full roadmap gate for T4-B above. Selected
 metadata is `verify-rust CARGO ROOT` in dev/fino.toml and the established optional
-zero/one/two override closure in dev/fennel/fino.fnl; neither is shipped by this
+zero/one/two override closure in dev/fennel/fino.fnl; neither was shipped by that
 function-only slice. No scheduler/graph/parallel/retry/command-plan abstraction.
 
 The two functions are now implemented in the project-owned module. Existing
@@ -80,19 +117,19 @@ select `--project dev` for ordinary module paths, then use:
 
 This runs Cargo against the explicitly supplied child root. The aggregate is a
 live value, while `run-verify-rust` is the summary/raise convenience function.
-Neither manifest has a verify-rust task yet. Focused tests are in
+The first slice left manifest wiring for T4-B above. Focused function tests are in
 tests/development_verify.rs and tests/development_verify_pty.py: original live
 workspaces/native aliases, all command failure cutoffs, exact process boundary,
 script/public-host REPL help/source/completion/inspection, real SIGINT/terminal
 recovery and relocated compiled use with an explicit host process dependency.
-These checks do not substitute for T4's later task integration and full gate.
+Those function checks alone do not substitute for task integration and the full gate.
 
 ## T3-B opt-in defaults facade — November 6, 2026
 
 T3 accepted after a fresh 49-command roadmap gate, provenance reconstruction and
 a separate own-checkout default check from another cwd: 51 successful commands.
 The gate passed 172 Rust tests plus one rustdoc example, all 36 PTY suites, eight
-probes and strict Rust checks. T4 is the next selected increment.
+probes and strict Rust checks. The later T4 integration is documented above.
 
 `dev/fennel/fino.fnl` now supplies the T3-A contract: ordinary documented
 check/test/build closures with zero/one/two literal override arguments. Persistent
