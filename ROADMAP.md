@@ -256,8 +256,10 @@ raw LuaUnit/Lester qualification are verified. TR2-C now qualifies Test.Builder'
 supported object/output API with a reproducible two-line stream-ownership patch.
 TR2-D1 now implements its ordinary Fennel check/case functions, live workspace
 and real summary suite against [the recorded contract](docs/testing.md). TR2-D2
-adds the ordinary checked wrapper and static test task. Next run the planned
-project-wide Claude audit, then resume remaining task/live/artifact delivery.
+adds the ordinary checked wrapper and static test task. AR1 now records the
+whole-project Claude audit and locally verified findings in
+[docs/project-audit.md](docs/project-audit.md). Remaining task/live/artifact
+delivery stays selected pending human reprioritization.
 Complete one coherent chunk per interval and resume partial selected work.
 
 | Order | Increment | Purpose / first bounded action |
@@ -271,24 +273,22 @@ branch and each subsequent coherent chunk. Finish and verify changes, obtain a
 read-only Claude kit review, check its claims, address actionable findings and
 rerun affected checks before integration. Implementation stays local/direct.
 
-### Planned whole-project Claude audit
+### Whole-project Claude audit — assessment complete
 
-Josh also requested a larger project review. Queue a separate read-only kit/Claude
-audit after the current TR2-D2 wrapper lands and before the next feature chunk.
-Cover the full runtime/CLI/REPL/project/task surface, embedding boundaries,
-cancellation/output/error ownership, dependency delivery, tests and release-facing
-documentation. Review blind spots, concrete bugs and task-runner-first feature
-opportunities. Use current source and durable evidence to distinguish verified
-behavior from assumptions and missing coverage.
+AR1 assessed baseline 791369e through two read-only kit/Claude Sonnet reviews,
+with a full/sampled/unexamined coverage inventory and disclosed tool denials.
+Local process fixtures confirmed CLI idle/drain SIGINT gaps, a plain-REPL
+closed-reader panic, expensive/oversized TOML diagnostics and optimized-Python
+provenance-check bypass. Source review confirmed incomplete copied-binary notice
+recipes. The [audit report](docs/project-audit.md) records exact observations,
+limitations, API-question dispositions, test gaps and ranked bounded responses.
+No production changes or pins were modified by the assessment.
 
-Ask for prioritized findings with file/line references, reproduction or evidence,
-impact and a bounded suggested response. Separate confirmed defects, test gaps,
-architecture/API questions and feature proposals. The local agent verifies
-findings and brings back ranked roadmap options for human selection. This audit
-is assessment scope. The existing selected TR2/TR3 queue remains recorded.
-Seed the audit with the verified summary-only failed-task presentation and the
-reviewer's fixture-hardening suggestions. Include a source/test/docs coverage
-inventory and disclose access denials or unexamined areas.
+Proposed next choices are CLI signal/output reliability, bounded TOML error
+construction, then notice/provenance hardening. These proposals await human scope
+selection. Existing remaining TR2 executable Fennel task/artifact delivery and TR3
+starter remain selected. Keep the cadence active and Claude review before merges.
+Do not automatically implement audit proposals or reopen deferred tracks.
 
 **TR1 acceptance.** Select the exact standalone --version output using Cargo's
 package version before coding (initial target: fino 0.1.0 plus newline, derived

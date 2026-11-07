@@ -5080,3 +5080,86 @@ an explicit coverage/access-limits inventory.
 No functional change was required after review. Documentation now records this
 receipt/disposition and the planned audit seeds. The full gate's implementation
 and test source remains identical to the reviewed/verified tree.
+
+## November 06, 2026 21:46 PST — AR1 whole-project Claude audit
+
+State is assessment complete, implementation unchanged. On clean main/origin/main
+791369e I created docs/project-audit. Two read-only kit Claude Sonnet runs,
+run-4/session-3 and run-5/session-4, covered all Rust implementation files, core
+Lua/adapters, main task/workspace examples and selected docs/tests/dependency
+paths. Coverage is explicitly sampled outside those fully read areas. Each run
+reported a denied Bash request and used permitted reads without bypass. No
+reviewer ran tests, builds, edits or recursive delegation. Detailed coverage and
+prior D2 access-limit distinctions are in docs/project-audit.md.
+
+Local process checks reproduced plain-REPL closed stdout panic/status 101, idle
+non-TTY SIGINT survival with subsequent evaluation, and queued-output draining
+surviving SIGINT until the reader drained 6,000,100 bytes/status 0. The stdin-source
+control exited on SIGINT (-2). TOML malformed no-newline lines of 4,098/16,386 bytes
+returned 8,335/32,911-byte messages in 0.089/1.122 seconds. The first 1 MiB attempt
+timed out at 20 seconds and was killed. A 65,539-byte newline-terminated control
+returned a 131,215-byte message in 0.042 seconds. Timings are single observations,
+not benchmark claims. Source ties the cost to diagnostic construction's pattern
+search and unbounded source/caret content, requiring an explicit bounded policy.
+
+Both provenance scripts rejected altered temporary derived-source copies under
+normal Python, then printed success under python3 -O/status 0. All actual pins
+remained untouched. Source checks confirmed copied-binary recipes and onboarding
+expectations omit the embedded Tinytoml MIT notice. The embedded Fennel SHA-256
+matches its documented pin. Offline locked cargo metadata reports dependency
+rust-version floors up to 1.88, matching the let-chain language lower bound.
+The local compiler is 1.99.1. No MSRV build or toolchain installation was run.
+
+Raw receipts, source hashes and exact reproduction outcomes are retained under
+target/project-audit-20261106T213203. The first timeout is preserved as failed
+observation. The audit report separates five confirmed reliability/delivery/tool
+findings from usability/test gaps and API questions. Project::discover's TOML-only
+behavior is intentional compatibility, and the immutable raw Tinytoml manifest
+continues to describe its qualification baseline. No pin metadata was rewritten.
+Summary-only failed-task presentation remains the selected D2 behavior, with a
+bounded improvement proposed. Reviewer test-coverage caveats were checked against
+existing contracts rather than treated as automatic regressions.
+
+Changed files are docs/project-audit.md, ROADMAP.md and this log. No new runtime,
+codec or task capability was implemented. Fresh checks cover audit reproductions,
+offline metadata, documentation references/whitespace and unchanged implementation
+hashes. The prior 57-command/188-Rust/40-PTY/12-probe gate is inherited evidence and
+was not rerun for this documentation-only assessment. Final report Claude review
+and integration disposition follow below before merge.
+
+Decisions are to rank CLI signal/output reliability, bounded TOML diagnostics and
+notice/provenance hardening for human selection. The existing remaining TR2/TR3
+queue stays selected until reprioritized. Blockers are none for this assessment;
+coverage limits and unverified platforms/MSRV/upstream conformance are explicit.
+Next bounded action is the remaining opt-in executable Fennel test-task form,
+unless Josh selects an audit fix first. The cadence stays ACTIVE.
+
+### AR1 final report review and documentation checks
+
+Claude kit review run-6/session-5 reported no merge blockers. It checked the
+reproduction numbers/source and the preserved queue, with a denied Bash JSON
+parse handled through permitted reads. It did not inspect the original two raw
+audit receipts, Cargo.lock or independently hash the compiler. Those remain local
+primary checks or stated coverage limits. Its initial directory view preceded
+the doc-checks.json receipt being written. The receipt now records 257 unchanged
+tracked-file comparisons except ROADMAP/progress, plus 14 existing new-report
+local links. The first whole-roadmap link sweep stopped at an existing missing
+ignored historical receipt. No historical evidence was fabricated. Checks were
+then bounded to new report links and the new roadmap link.
+
+I corrected references to the precise print/signal/join/failure/copy sites and
+softened the first timeout row to about 1 MiB, matching the receipt's recorded
+case label. Review found the production diff documentation-only and confirmed
+new proposals await selection. Staged whitespace and implementation hashes are
+checked again after these report-only corrections. The read-only final review
+receipt is target/project-audit-20261106T213203/claude-report-review.json.
+
+Claude follow-up run-7/session-5 read the corrections and doc-checks receipt and
+again reported no blockers. It verified the receipt's contents, with hash/link
+execution remaining primary-agent checks. The original timeout command parameters
+are now explicitly recorded in additional-reproductions.json without rerunning
+the timed-out operation. The follow-up is retained as claude-report-followup.json.
+A sandboxed origin refresh initially failed DNS resolution. The authorized
+network-capable retry succeeded, and main/origin/main remained at the reviewed
+baseline. This docs-only reviewed chunk is ready for normal commit, fast-forward
+integration and push. No source integration/reverification was needed.
