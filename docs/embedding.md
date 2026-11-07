@@ -193,7 +193,7 @@ It unwinds after return/error/interruption. Cache/preload hits still win; cached
 modules and application path changes persist. Uncached imports made later by an
 exported closure or the REPL use host paths, so preload dependencies during the file
 run or configure `package.path` and Fennel `path`/`macro-path` for a long-lived
-workspace. See [the resolution rules](../README.md#script-local-modules).
+workspace. See [the resolution rules](runtime-reference.md#script-local-modules).
 
 `Runtime::run_source(bytes, name, ScriptLanguage, args)` supplies the same evaluator
 for code collected by your host, including stdin or inline code. It reads no input

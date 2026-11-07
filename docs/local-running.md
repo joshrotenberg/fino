@@ -43,7 +43,7 @@ beside the resolved script target first, then use normal host search paths/cwd.
 This does not change the process directory: relative data-file I/O and project
 `.repl.fnl` remain cwd-based. Inline/stdin sources have no automatic file root.
 Use absolute script paths when launching from another directory. See
-[script-local modules](../README.md#script-local-modules) for precedence, symlinks
+[script-local modules](runtime-reference.md#script-local-modules) for precedence, symlinks
 and cache/scope rules. Automatic user init/history locations
 still follow the documented XDG/HOME policy; `--no-init --no-history` gives an
 unconfigured interactive session. The script stage always skips REPL startup files;
@@ -67,7 +67,7 @@ stdin; stdin-source mode consumes it. All tokens after the selected file, `-`, o
 inline code are script arguments, including `--help`. `-- FILE` handles a
 dash-prefixed filename; `./-` names a literal file called `-`. Piped input without
 a source selector stays a REPL session with form-by-form recovery, not a batch
-chunk. See the [script reference](../README.md#scripts) for arguments and labels.
+chunk. See the [script reference](runtime-reference.md#scripts) for arguments and labels.
 
 `--check` before a source compiles it without calling its runtime body. It supports
 files, `-`, `-e CODE` and `--language`; success exits 0, syntax/compile errors exit 1
@@ -75,7 +75,7 @@ with source diagnostics, and Unix compilation interruption exits 130. It require
 a source and rejects `-i`. Startup/history are skipped. Fennel macro imports and
 other compile-time code still execute and may produce effects/output; ordinary
 runtime dependencies are not recursively checked. See
-[check mode](../README.md#check-a-script-without-running-its-body) for the boundary.
+[check mode](runtime-reference.md#check-a-script-without-running-its-body) for the boundary.
 
 On Unix, `fino --compile script.fnl > script.lua` emits Lua source;
 `--compile -` and `--compile -e CODE` accept stdin/inline Fennel too. This mode always
@@ -86,7 +86,7 @@ Output is Lua 5.4-compatible source, with runtime requires/host helpers remainin
 dependencies; module paths are not bundled or rewritten. Keep modules beside the
 compiled file or configure paths when relocating it. The CLI stdout-isolation
 implementation requires Unix; embedding compiler APIs leave streams host-owned.
-See [compile mode](../README.md#compile-fennel-to-lua) for details.
+See [compile mode](runtime-reference.md#compile-fennel-to-lua) for details.
 
 Use `--compile -o script.lua script.fnl` to write directly, or
 `--compile --output script.lua -e CODE` for inline source. Output options go before
@@ -104,7 +104,7 @@ startup/history options apply to the following REPL; failures/interruption exit
 without a prompt. `-i` after the source is a script argument. With `-i -`, terminal
 Ctrl-D completes source collection and new input reaches the prompt; a pipe remains
 at EOF and ends the session. Loaded modules remain cached, but the automatic file
-root ends at script return. See the [handoff details](../README.md#run-a-script-then-inspect-it).
+root ends at script return. See the [handoff details](runtime-reference.md#run-a-script-then-inspect-it).
 
 Functions defined directly in executed Fennel scripts retain their argument lists
 and docstrings for `(h workspace.helper)`, including aliases, returned closures

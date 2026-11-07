@@ -4475,3 +4475,89 @@ output/native identity/error ownership. Blockers: none requiring user input.
 Next bounded action: pause this existing heartbeat with saved settings retained,
 then wait for Josh's next scope selection. Do not continue broader/deferred work
 or replay the completed queue on an unselected wake.
+
+## 2026-11-06 18:17 PST — Task-runner next queue selected; product README reorganized
+
+State: documentation/planning increment complete. Josh requested the next few
+task-runner-first priorities, resumption of the saved schedule and a README
+closer to a first-release product page. Selected TR1 -> TR2 -> TR3 in ROADMAP.md:
+(1) --version identity through existing informational-output boundary; (2) qualify
+and reuse a pure-Lua test library for ordinary Fennel tasks; (3) copyable Fennel
+project starter with source/tests/tools and ordinary check/test/build composition.
+No new CLI/test engine/starter capability is implemented or accepted in this
+checkpoint. T2–T4 remain complete. Re-enable existing 30-minute cadence at TR1
+after Git integration; later direct instructions still take precedence.
+
+Rationale: Fino now automates its own Rust project well, but lacks basic tool
+identity and an equally useful language-level test/starter path for a Fennel user.
+These local increments join existing task/process/REPL/library boundaries before
+adding another execution model. TR1 first settles exact output, precedence and
+side-effect-free version queries; TR2 first qualifies an existing engine's actual
+required globals/debug, output/exit/error/cancellation and delivery policy before
+pinning/adapting; TR3 uses those ordinary functions for a concrete tool workflow.
+No task DSL/implicit graph, scheduler/parallel/retry engine, package resolver,
+new filesystem/process/context API or D1–D4 reopening is selected. LuaUnit's
+primary upstream README/versioned docs were read as a single-file/dependency-free
+assertion/runner candidate; no pin/download/vendor/API/compatibility acceptance
+or mandatory dependency choice was made. Record provenance/notices only after
+actual qualification under TR2; do not fake missing facilities or rewrite a
+framework. The roadmap records the source links and bounded acceptance criteria.
+
+README changed from 1,091 to 182 lines, leading with purpose, actual
+source build, two exact first-task files, commands and an editable returned
+workspace. It explains literal task argv, executable-config setup effects vs
+static TOML queries, ordinary composition, scripts/REPL/libraries and links to
+the detailed guides. It removes private-checkout history from the product pitch
+without claiming a release or feature parity. Detailed REPL/runner/embedding
+semantics are retained in docs/runtime-reference.md (938 lines), with relative
+links rebased, six incoming manual anchors moved, and its obsolete partial gate
+list replaced by the authoritative roadmap gate. Technical body preservation
+was checked against HEAD outside those explicit link/validation-list changes.
+
+Release framing remains honest: unreleased source builds, current macOS arm64/
+Unix evidence, no blanket native/event-loop Lua compatibility. No root project
+license or release artifact/CI/distribution policy exists; license selection and
+publication/platform decisions remain human scope, not a license chosen here.
+No release/tag/visibility/global installation/publishing work is authorized by
+this README pass. Those decisions do not block TR1–TR3 local work.
+
+Changed: README.md, ROADMAP.md, docs/runtime-reference.md, docs/local-running.md,
+docs/embedding.md and this log. Production/runtime/Lua/vendor/dev/example/test
+source and manifests are unchanged. No new permanent mirror tests were added
+for prose; meaningful executable example checks are recorded instead.
+
+New checks: cached offline/locked release build passed; exact marked README
+project/module/REPL snippets executed with a copied release binary outside the
+checkout, ambient Lua paths excluded. Lazy help with poisoned optional module,
+literal --help task arg, bad arity, other-cwd invocation, live name mutation/
+closure ownership, actual terminal completion/help/source and interactive exit,
+inline/stdin/check/compile passed. All 48 local links/anchors in the changed
+reader docs resolve. Existing onboarding_pty.py passed using FINO_ONBOARDING_EXE
+to avoid a duplicate build: its marked staging/commands, isolated source-free
+artifacts/dependencies/notices, live values and error paths remain valid. Its
+size/timing output is a local observation, not a new performance guarantee.
+No full Rust/PTY milestone gate was needed/run for this planning/prose-only
+slice; a6ddfb6's 176 Rust + rustdoc/38 PTY/eight probes/strict gate remains inherited
+implementation evidence. TR1–TR3 acceptance each requires its own fresh full gate.
+
+Initial fixture observation: appending an extra ,exit after the commented piped
+README REPL block produced an unquote diagnostic. The exact documented block
+with EOF passed; separate interactive comma-exit passed. No runtime fix is
+claimed. Retain this as unselected piped-command friction for a later decision.
+A patch-format conflict rejected an initial README write; corrected write
+succeeded with no source data loss. Evidence: /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-docs-direction-20261106T181542/
+onboarding.log, onboarding-result.json, readme-smoke.py and observations.txt.
+Failed output is in chat; notes are explicitly observations rather than invented
+raw logs. Final owned diff whitespace checks are run before staging.
+
+Git: fetched clean main/origin/main a6ddfb6, created
+docs/task-runner-release-direction before edits. Explicit reviewed-file commit,
+fast-forward integration and normal origin/main push follow review; actual
+outcomes in chat/refs. No unrelated files/projects, providers/delegation/global
+packages, repositories moved/created or history rewritten. Decisions: task-runner
+identity -> Lua-backed tests -> copyable real project, product README plus linked
+reference, no publication/license assumption. Blockers: none for local queue;
+project license/release policy are pending before publication. Next bounded action:
+TR1-A CLI version contract/source review, then version behavior and focused pipe/
+argument fixtures before full-gate acceptance. Keep cadence active for TR1–TR3,
+then pause with saved settings retained for a new human scope decision.

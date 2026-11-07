@@ -245,7 +245,98 @@ The completed R/S milestones provide the foundation. Project task workflows now
 supply the primary evidence for the scope/order of the later milestones. These are
 product priorities, not permission to implement every phase automatically.
 
-### Current execution queue — everyday project tasks, November 6, 2026
+### Current execution queue — task-runner onboarding, November 6, 2026
+
+Josh requested the next few task-runner-first items, a release-oriented README,
+and resumption of the saved 30-minute cadence. The T2–T4 queue below is complete.
+The selected next queue is **TR1 -> TR2 -> TR3**. This planning/documentation
+checkpoint rewrites the README around a first project/task/live value and moves
+its detailed manual to docs/runtime-reference.md; it implements none of these
+new capabilities. One coherent chunk per interval; resume partial selected work.
+
+| Order | Increment | Purpose / first bounded action |
+| --- | --- | --- |
+| TR1 | Tool identity with --version | Make a built Fino identifiable for task logs and bug reports. Define the CLI contract, then add package-version output through the existing informational-output boundary. No VM/config/startup/tool probes. |
+| TR2 | Reuse a Lua test library for Fennel tasks | Give ordinary Fennel modules a useful test task rather than only testing Fino through Cargo. First qualify/pin an existing pure-Lua engine and define output/error/exit/cancellation ownership; then add one ordinary project-owned caller. |
+| TR3 | Copyable Fennel project starter and verify workflow | Apply TR2 to a small actual Fennel command with separate source/test/task modules and explicit check -> test -> build calls. A source-tree starter and documented copy recipe, not an init generator or resolver. |
+
+**TR1 acceptance.** Select the exact standalone --version output using Cargo's
+package version before coding (initial target: fino 0.1.0 plus newline, derived
+from package metadata rather than another hardcoded version). Review flag/query/
+source combination and option-boundary policy explicitly in a short contract.
+Keep scripts/tasks receiving literal --version after their boundary. Use existing
+CLI-owned stdout handling: quiet success for a closed reader; status 1 for other
+write/flush failures, best-effort stderr. It must work without evaluating a VM,
+Fennel config/macros, task dependencies or startup, including malformed nearby
+projects. Do not add a public Lua version module, Git/dirty build metadata,
+network/update probes, alias/flag redesign, or release publishing machinery.
+Update help/docs and verify actual pipe/process boundaries plus the fresh gate.
+
+**TR2 acceptance.** First define one real Fennel-module test caller and compare
+existing compatible Lua libraries before implementation. LuaUnit is a candidate:
+its [primary upstream README](https://github.com/bluebird75/luaunit) describes a
+single-file dependency-free library and assertion use; its
+[versioned documentation](https://luaunit.readthedocs.io/en/luaunit_v3_5/) describes
+runner objects. This is a source-review lead, not a selected pin or compatibility
+claim. Qualify required globals (especially debug), Lua version, explicit test
+selection, output/capture, globals/caches, returned failures vs thrown errors,
+host exit and native typed interruption before adopting. Pin exact immutable
+source/license/content hashes and document maintenance/delivery tradeoffs. Reject
+incompatible engines or choose a small documented adapter/process boundary;
+do not expose debug/native loading, fake missing facilities, rewrite a framework
+or add a dependency resolver to force a candidate through.
+
+Use ordinary documented functions taking explicit cases/options and returning a
+useful live summary/failure value, with a separate task presentation/status policy.
+Keep import/list/help independent of test bodies/optional engine initialization.
+Prove a genuine failing then passing Fennel test, prior effects, status and actual
+interruption/recovery, scripts/direct require/tasks/REPL/embedding as applicable,
+and complete relocated dependency/license delivery. Do not automatically bundle
+the engine into the core: a project-owned pinned library and caller suffice.
+Any new engine preparation is local/reproducible, with no global install/native
+module/network resolution during task listing or normal execution. New pinned
+pure-Lua preparation inside this project is authorized for this selected caller.
+
+**TR3 acceptance.** Define the small tool's inputs, literal path/cwd bases, output,
+returned live values, fail-fast semantics and optional FINO/root overrides before
+coding. Use existing fino.fnl loading and ordinary modules, the qualified TR2
+test function, and fino.process only where real source-check/compile commands
+need a host boundary. Check explicitly listed sources with --check; it is not
+recursive runtime-dependency validation and macros retain compile-time effects.
+Compose check/test/build with ordinary calls, retaining original results and
+stopping later work after failure. Keep the existing dev project unchanged.
+No root manifest, init/template engine, graph/scheduler/retries, new context global,
+path/process API or implicit dependency bundler. The README's minimal greeting
+is an introduction; the starter must exercise a concrete tool/test/build workflow.
+
+Verify a copied starter with a copied Fino executable outside the source checkout,
+from another cwd and via symlinks/literal paths, with no ambient module paths.
+List/help must work before optional library/tool preparation. Demonstrate success,
+real failure/skip/prior effects, native interruption, direct ordinary calls and
+live -i/help/source/completion/inspection. Explicitly stage all compiled tool
+modules/dependencies/notices; --compile alone remains a Lua emitter. Preserve
+script/task argument boundaries and normal caller-relative data I/O. Full gate
+and new applicable suites precede each milestone acceptance; avoid recursive
+own-project gates in task fixtures. Split each milestone into bounded chunks.
+
+**Release preparation boundary.** The README now serves new users: source build,
+first task, live development, actual library support and documentation index.
+Detailed behavior is retained in docs/runtime-reference.md with incoming links
+updated. Current evidence is macOS arm64/Unix; source builds, no published package
+or cross-platform/static-linking claim. No project license is present; Josh must
+select one before publication. Do not choose a project license, create release
+artifacts/tags/CI publishing, change repository visibility/location, push releases
+or install globally under this queue. Existing third-party notices stay intact.
+A release-oriented README is not release authorization. Runtime identity/testing/
+starter work are local product preparation, not the whole P5 phase.
+
+Re-enable the existing 30-minute heartbeat for TR1–TR3, keeping its name/thread/
+notification preferences. Keep branch -> work/verify -> commit -> merge -> push.
+After verified TR3, pause with saved settings retained and ask for new scope;
+do not begin broader P1–P5 or D1–D4 by default. Publication/license/platform
+choices remain separate human decisions and do not block these local increments.
+
+### Completed queue — everyday project tasks, November 6, 2026
 
 Josh selected the next few priorities after TOML, reaffirming task runner first
 and re-enabling the existing 30-minute cadence. The next daily-use workload is
@@ -260,9 +351,9 @@ adding new runner mechanisms or unrelated libraries.
 | T3 | Convenient opt-in Fennel task defaults | Complete November 6: dev/fennel/fino.fnl lazily delegates check/test/build with captured cargo/checkout defaults and zero/one/two literal override args. Original dev APIs/manifest unchanged. Fresh 49-command gate plus provenance/other-cwd own check passed: 172 Rust tests + rustdoc, 36 PTY suites, eight probes. T4 work is tracked below. |
 | T4 | Serial verify-rust workflow | Complete November 6: ordinary serial functions plus static/default tasks, original workspaces/native statuses and stop-on-failure. Fresh 51-command gate plus provenance/other-cwd own workflow passed: 176 Rust tests + rustdoc, 38 PTY suites, eight probes. Real Cargo test failure 101 retained check data/skipped build; corrected test completed all four commands. |
 
-The selected T2–T4 queue is verified complete. Pause the saved 30-minute cadence
-at this checkpoint and wait for a new human scope decision; broader roadmap and
-deferred tracks are not newly authorized by queue completion.
+The selected T2–T4 queue is verified complete. Its completion pause is superseded
+by the TR1–TR3 selection above. Do not replay this implementation or gate; broader
+roadmap and deferred tracks are not newly authorized by queue completion.
 
 **T2 acceptance.** Export documented ordinary build/test functions and thin task
 wrappers; preserve check/run's current behavior. Select exact argv before coding:
@@ -634,9 +725,10 @@ After the current T1/C2/C3 queue, stop for a new scope decision.
 
 ### P1 — Daily use on real tools
 
-Use Fino for real project automation, one bounded increment at a time. The next
-primary workload extends this project's accepted T1 check workflow with T2–T4; reporting and data
-tools supply reusable task helpers. Prefer an actual project need over another
+Use Fino for real project automation, one bounded increment at a time. The
+accepted T1/T2–T4 workflows automate Fino's own development; TR1–TR3 above
+now target identity, Lua-backed tests and a copyable Fennel project. Reporting
+and data tools supply reusable task helpers. Prefer an actual project need over another
 syntax demo. Develop functions interactively, then save them as ordinary modules
 and expose useful entry points through static task metadata.
 
@@ -1122,6 +1214,9 @@ FL1 on November 6. That milestone completed with its fresh full gate; stop
 implementation here pending a new scope selection.
 Broader planned phases and deferred tracks do not trigger new implementation
 automatically.
+On November 6 T2–T4 completed and paused, then Josh selected TR1–TR3 and
+explicitly re-enabled this 30-minute cadence. The current queue above is the
+authoritative next work; older queue-specific pause instructions are historical.
 
 1. Read this file, the progress log, applicable instructions, and the current
    source. Reconcile any unfinished increment and preserve user edits.
