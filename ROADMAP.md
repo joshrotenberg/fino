@@ -249,14 +249,14 @@ product priorities, not permission to implement every phase automatically.
 
 Josh requested the next few task-runner-first items, a release-oriented README,
 and resumption of the saved 30-minute cadence. The T2–T4 queue below is complete.
-The selected next queue is **TR1 -> TR2 -> TR3**. This planning/documentation
-checkpoint rewrites the README around a first project/task/live value and moves
-its detailed manual to docs/runtime-reference.md; it implements none of these
-new capabilities. One coherent chunk per interval; resume partial selected work.
+The selected queue is **TR1 -> TR2 -> TR3**. Its initial documentation checkpoint
+reworked the README around a first project/task/live value and moved the detailed
+manual to docs/runtime-reference.md. TR1 is now accepted and TR2 qualification is
+next. Complete one coherent chunk per interval and resume partial selected work.
 
 | Order | Increment | Purpose / first bounded action |
 | --- | --- | --- |
-| TR1 | Tool identity with --version | Make a built Fino identifiable for task logs and bug reports. Define the CLI contract, then add package-version output through the existing informational-output boundary. No VM/config/startup/tool probes. |
+| TR1 | Tool identity with --version | Complete November 6. Cargo-derived package version, existing early help/query output handling, literal source/task boundaries, copied release identity. Fresh 52-command gate plus provenance/copy passed with 176 Rust tests + rustdoc, 39 PTY suites and eight probes. Contract in docs/cli-identity.md. |
 | TR2 | Reuse a Lua test library for Fennel tasks | Give ordinary Fennel modules a useful test task rather than only testing Fino through Cargo. First qualify/pin an existing pure-Lua engine and define output/error/exit/cancellation ownership; then add one ordinary project-owned caller. |
 | TR3 | Copyable Fennel project starter and verify workflow | Apply TR2 to a small actual Fennel command with separate source/test/task modules and explicit check -> test -> build calls. A source-tree starter and documented copy recipe, not an init generator or resolver. |
 
@@ -1261,6 +1261,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/onboarding_pty.py
    python3 tests/script_metadata_pty.py
    python3 tests/cli_output_pty.py
+   python3 tests/version_pty.py
    python3 tests/process_output_pty.py
    python3 tests/fs_pty.py
    python3 tests/cli_design_probe.py

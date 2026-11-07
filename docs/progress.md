@@ -4561,3 +4561,77 @@ project license/release policy are pending before publication. Next bounded acti
 TR1-A CLI version contract/source review, then version behavior and focused pipe/
 argument fixtures before full-gate acceptance. Keep cadence active for TR1–TR3,
 then pause with saved settings retained for a new human scope decision.
+
+## 2026-11-06 18:57 PST — TR1 version identity accepted
+
+TR1 is complete after contract selection, minimal CLI implementation and
+fresh full verification. fino --version prints fino 0.1.0 followed by a newline,
+using Cargo's CARGO_PKG_VERSION at compile time. Keep the saved 30-minute cadence
+active for TR2 -> TR3. Next is qualification of a pure-Lua test engine for a real
+Fennel-module test task. Earlier task/README gates are inherited history.
+
+The contract selected before implementation follows the existing early-return help
+policy. The first --help/-h/--version reached during option parsing supplies its
+response. Earlier parse errors take precedence, while tokens after the response
+are skipped. Parsed valid project/check/compile/query/startup options reach this
+return before selection/evaluation/validation. Source/task boundaries and option
+values consume --version literally. The explicit contract and invocation table
+are recorded in docs/cli-identity.md. This interpretation was selected from the
+existing parser, with process cases covering the decision.
+
+src/main.rs adds the informational flag branch and help
+line, reusing write_cli_output and its write/flush policy. The version branch
+returns before project selection, source collection, artifact validation, VM
+construction, signal handlers and startup. Package identity travels with a copied
+executable. Closed-reader output is quiet success. Other writes/flush failures
+return status 1 with best-effort stderr. Version reporting is through the CLI's
+existing presentation boundary and compile-time package metadata.
+
+Changed files include src/main.rs, tests/version_pty.py, docs/cli-identity.md, README.md,
+docs/local-running.md, ROADMAP.md and this log. README build commands now show
+--version and link its contract. Local-running includes version output in the
+informational policy. Roadmap accepts TR1 and adds the new suite, bringing the
+current full gate to 52 commands. Implementation is one CLI branch
+and a help line, with real process coverage for the specific new boundaries.
+
+All 54 final checks passed. The full 52-command roadmap
+gate passed 176 Rust tests plus one rustdoc example, strict all-target Clippy,
+fmt --check, all-target build, warnings-denied rustdoc, all 39 PTY suites and
+eight probes. Exact TOML pin/patch reconstruction also passed. The gate's existing
+onboarding suite built the release executable. A final copied/renamed release
+executable returned the exact package-derived version outside the checkout amid
+poisoned/ambiguous project/startup files. Source hashes stayed stable through
+checks. Acceptance/status docs were finalized afterward. Focused version suite
+and build/format checks also passed before the final run.
+
+The new suite covers exact Cargo-derived bytes, first informational flag, earlier
+invalid options, ignored trailing tokens, prior valid options and opaque values,
+Fennel/Lua/file/inline/stdin/task argument boundaries and literal -- filename.
+Poisoned Fennel config, malformed neighboring TOML, init, history and preserved
+artifact checks verify effect timing. A process exits while its stdin writer
+stays open. Real closed/early readers and closed stderr succeed, native file
+write limits fail with status 1, and real terminal output exits cleanly. Debug
+and release copies both retain package identity. Existing CLI pipe/Lua/compiler
+and all interpreter/task/data suites passed in this same run.
+
+Actual copied release output was
+
+```text
+fino 0.1.0
+```
+
+Receipts are stored under /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-version-final-20261106T185843/
+results.json, source-before.json and 01–54.log. 54.log records the release-copy
+stdout/stderr/status. The initial combined documentation patch was rejected on
+a stale README context before application, then corrected. Review removed one unused fixture import,
+then the full gate passed again against final source. The earlier passing receipts
+remain under target/fino-version-20261106T185439. Every executed behavior check passed. These receipts reflect this macOS/Unix host.
+
+I fetched clean main/origin/main f067c85 and created feat/cli-version before
+edits. Explicit reviewed-file commit, fast-forward integration and normal
+origin/main push follow review, with actual outcomes in chat/refs. Decisions
+follow the selected TR1 contract and existing informational-output handling.
+Blockers are recorded as none. TR2-A is next and defines the concrete
+test caller and qualifies/pins a suitable pure-Lua engine against required
+globals, output/exit/errors/native cancellation and delivery before integration.
+Keep the 30-minute cadence active and continue to TR3 after TR2 acceptance.

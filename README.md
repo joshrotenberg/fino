@@ -19,6 +19,7 @@ tools for vendored Lua:
 ```sh
 cargo build --locked --release --bin fino
 ./target/release/fino --help
+./target/release/fino --version
 export PATH="$PWD/target/release:$PATH"
 fino -e '(print (+ 20 22))'
 # 42
@@ -27,8 +28,9 @@ fino -e '(print (+ 20 22))'
 Cargo may fetch the locked dependencies on a first build. Add `--offline` when
 they are already cached. The PATH change above is local to your shell.
 Running Fino needs no separate Lua or Fennel installation: Fennel 1.6.1, Lua 5.4
-and the interpreter support modules are embedded. Application files remain
-ordinary files. See [local builds and copies](docs/local-running.md) for details.
+and the interpreter support modules are embedded. `fino --version` prints the
+built package version. Application code and data live in ordinary files.
+See [local builds and copies](docs/local-running.md) for details.
 
 ## Your first project task
 
@@ -162,6 +164,7 @@ where practical, with documented pins, notices and delivery boundaries.
 - [End-to-end quickstart](docs/quickstart.md): copied executable, scripts, tasks,
   live values, prepared libraries and compiled tools outside the checkout.
 - [Project/task guide](docs/projects.md) and [Fennel project format](docs/fennel-project-loading.md).
+- [Version identity](docs/cli-identity.md) covers informational flags and argument boundaries.
 - [REPL and interpreter reference](docs/runtime-reference.md): startup, errors,
   paging, editors, rendering, reloads, script semantics and native objects.
 - [Real tool walkthroughs](docs/reporting.md): reporting, [JSON output](docs/report-json.md)
@@ -172,8 +175,8 @@ where practical, with documented pins, notices and delivery boundaries.
 
 ## Before a first release
 
-The next task-runner work covers tool identity, reusable Lua-backed tests and a
-copyable Fennel project starter. The roadmap separates those local increments
+The next task-runner work covers reusable Lua-backed tests and a copyable Fennel
+project starter. The roadmap separates those local increments
 from publishing, installation and platform expansion.
 
 A project license has not been selected or added yet. Third-party notices are

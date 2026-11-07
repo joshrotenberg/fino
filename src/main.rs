@@ -44,6 +44,7 @@ Other suffixes require --language. Stdin and inline code default to Fennel.
   --history FILE     Use a specific history file
   --color MODE       auto, always, or never
   -- SCRIPT          End option parsing; use ./- for a file named -
+  --version          Show the Fino package version
   -h, --help         Show this help";
 
 enum Script {
@@ -91,6 +92,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut task = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--version" => {
+                write_cli_output(|output| writeln!(output, "fino {}", env!("CARGO_PKG_VERSION")))?;
+                return Ok(());
+            }
             "--help" | "-h" => {
                 write_cli_output(|output| writeln!(output, "{HELP}"))?;
                 return Ok(());

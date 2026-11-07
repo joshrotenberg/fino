@@ -17,6 +17,7 @@ From the project root:
 ```sh
 cargo build --offline --locked --release --bin fino
 ./target/release/fino --help
+./target/release/fino --version
 ./target/release/fino --no-init --no-history
 ./target/release/fino examples/summarize.fnl README.md
 ```
@@ -118,7 +119,7 @@ and `--compile` continues emitting Lua without an added Fennel metadata dependen
 The CLI does not print returned script values. Explicit stdout is available to
 shell pipelines; diagnostics go to stderr. Normal success exits 0, script failures
 exit 1, and interrupted scripts on Unix exit 130. Trusted scripts can also choose
-process exit themselves. Informational CLI output (`--help`, `--tasks` and
+process exit themselves. Informational CLI output (`--help`, `--version`, `--tasks` and
 `--task-help`) stops quietly with status 0 when its reader closes the pipe;
 other write failures exit 1. Diagnostics are best effort if stderr is also closed.
 Compiler artifact writes retain their error/status-1 contract on a closed pipe.
