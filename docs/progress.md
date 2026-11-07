@@ -4635,3 +4635,77 @@ Blockers are recorded as none. TR2-A is next and defines the concrete
 test caller and qualifies/pins a suitable pure-Lua engine against required
 globals, output/exit/errors/native cancellation and delivery before integration.
 Keep the 30-minute cadence active and continue to TR3 after TR2 acceptance.
+
+
+## 2026-11-06 19:30 PST — TR2-A caller contract and raw LuaUnit qualification
+
+TR2 remains partial. This coherent checkpoint defines the real ordinary-module
+caller and records a reproducible rejected direct-host engine baseline.
+The first suite targets the existing report.summary.count function. A future
+project-local examples/testing caller will separate reusable live data returns
+from task output/status. Exact public API selection follows engine qualification.
+Requirements and comparative source evidence are in docs/testing.md.
+
+I pinned original LuaUnit 3.5 at LUAUNIT_V3_5 /
+9678c933e71cb26adcdfa6cf1baceb926398eb48. vendor/luaunit contains the unchanged
+source, README and two-condition BSD license, with Git blob and SHA-256 evidence
+for every upstream file. The probe independently pins the manifest digest.
+Busted's immutable primary rockspec was compared for its larger dependency set.
+Lester is the next bounded source-review lead for its documented small pure-Lua
+shape. Adoption remains contingent on actual error/cancellation evidence.
+
+New tests/lua_test_design_probe.py and tests/fixtures/luaunit_probe.lua compile
+the actual Fennel summary module, relocate the pin/module/fixture and run five
+explicit cases under embedded Lua 5.4 and ordinary Lua 5.5. Ambient Lua init,
+LuaUnit settings and dependency paths are excluded. The intentional wrong count
+fails and the corrected count passes with prior effects/order retained. Expected
+invalid input, empty input, missing/trailing newlines and UTF-8 byte counts run.
+The original engine's NIL reporter keeps engine output quiet. Observed hazards
+are asserted as raw-baseline evidence.
+
+Import replaces shared os.exit. Cache reuse preserves that wrapper and a fresh
+import wraps it again. Fino assertion errors become ERROR / error in error
+handling because the raw handler uses unavailable debug.traceback. Ordinary Lua
+retains assertion diagnostics. Unexpected table errors lose identity in both
+hosts. Reusing the same runner after a suite throws on nil currentClassNode and
+leaves suite registration active. A separate process proves import-time argv
+capture survives later arg replacement, prints usage and exits 255 before the
+body/caller cleanup. The first probe failed on the runner-reuse assumption at
+luaunit.lua:2957. The fixture now records that hazard, explicitly unregisters
+the failed instance and uses fresh runners for later observations. This is an
+upstream observation retained by the qualification fixture.
+
+New tests/lua_test_qualification.rs delivers actual native Interrupted through
+a Rust callback, retains the original typed error reference and proves the raw
+engine loses it, then executes the next test. Prior effects remain and the next
+protected Runtime call recovers. This rejects the unchanged LuaUnit runner for
+the selected direct-host caller. The pin serves as reproducible compatibility evidence.
+
+Changed files are ROADMAP.md, docs/testing.md, this log, the new Rust/Python/Lua
+qualification fixtures and the four vendor/luaunit evidence files. The roadmap
+adds the raw probe to its gate, bringing it to 53 commands for future milestone
+acceptance.
+
+Fresh final checks passed the cross-host probe, all five Rust gate commands
+(cargo test --offline --locked, strict all-target Clippy, fmt --check, all-target
+build and warnings-denied rustdoc), local documentation link checks and reviewed
+owned-file whitespace. All 177 Rust tests plus one rustdoc example passed.
+The new focused Rust test and formatting also passed before the all-Rust run.
+Qualification source hashes stayed stable through checks. The full PTY/probe
+gate remains pending final TR2 acceptance. Receipts are under
+target/lua-test-qualification with source-before.json, raw.json, probe-final.log,
+rust-tests.log, clippy.log, fmt.log, build.log and rustdoc.log. Earlier successful
+raw output is retained in probe.log. The initial failed runner-reuse observation
+is described above. Retrieval initially encountered DNS/Python TLS failures and
+a guessed candidate URL returned 404. System curl with normal TLS trust fetched
+the immutable upstream bytes successfully.
+
+I started from clean main/origin/main e0882ed and created
+feat/lua-test-qualification. Origin refreshed successfully before integration
+and still shares the same base. Explicit reviewed-file commit, fast-forward
+integration and normal origin/main push follow this checkpoint review, with
+actual Git results in chat/refs. The saved 30-minute cadence remains ACTIVE.
+Blockers are none. Next bounded action is TR2-B alternative engine source/pin
+qualification, starting with Lester, proving actual assertion diagnostics,
+unexpected/native interruption propagation, output/exit/global/cache ownership
+and cross-host delivery before selecting an adapter.

@@ -251,13 +251,17 @@ Josh requested the next few task-runner-first items, a release-oriented README,
 and resumption of the saved 30-minute cadence. The T2–T4 queue below is complete.
 The selected queue is **TR1 -> TR2 -> TR3**. Its initial documentation checkpoint
 reworked the README around a first project/task/live value and moved the detailed
-manual to docs/runtime-reference.md. TR1 is now accepted and TR2 qualification is
-next. Complete one coherent chunk per interval and resume partial selected work.
+manual to docs/runtime-reference.md. TR1 is accepted. TR2-A's caller contract and
+raw LuaUnit qualification are verified. Direct-host LuaUnit adoption was rejected
+after real diagnostic/native-interruption loss, global exit replacement and
+runner-reuse failures. The next bounded chunk qualifies another small pure-Lua
+engine against [the recorded requirements](docs/testing.md) before choosing an
+adapter. Complete one coherent chunk per interval and resume partial selected work.
 
 | Order | Increment | Purpose / first bounded action |
 | --- | --- | --- |
 | TR1 | Tool identity with --version | Complete November 6. Cargo-derived package version, existing early help/query output handling, literal source/task boundaries, copied release identity. Fresh 52-command gate plus provenance/copy passed with 176 Rust tests + rustdoc, 39 PTY suites and eight probes. Contract in docs/cli-identity.md. |
-| TR2 | Reuse a Lua test library for Fennel tasks | Give ordinary Fennel modules a useful test task rather than only testing Fino through Cargo. First qualify/pin an existing pure-Lua engine and define output/error/exit/cancellation ownership; then add one ordinary project-owned caller. |
+| TR2 | Reuse a Lua test library for Fennel tasks | Partial. Caller contract and immutable LuaUnit 3.5 baseline/probe are verified. Its runner loses native cancellation and Fino failure diagnostics. Qualify a compatible alternative next, then add one ordinary project-owned caller. |
 | TR3 | Copyable Fennel project starter and verify workflow | Apply TR2 to a small actual Fennel command with separate source/test/task modules and explicit check -> test -> build calls. A source-tree starter and documented copy recipe, not an init generator or resolver. |
 
 **TR1 acceptance.** Select the exact standalone --version output using Cargo's
@@ -277,8 +281,8 @@ existing compatible Lua libraries before implementation. LuaUnit is a candidate:
 its [primary upstream README](https://github.com/bluebird75/luaunit) describes a
 single-file dependency-free library and assertion use; its
 [versioned documentation](https://luaunit.readthedocs.io/en/luaunit_v3_5/) describes
-runner objects. This is a source-review lead, not a selected pin or compatibility
-claim. Qualify required globals (especially debug), Lua version, explicit test
+runner objects. The raw 3.5 pin and rejected direct-host observations are now in
+docs/testing.md. Qualify required globals (especially debug), Lua version, explicit test
 selection, output/capture, globals/caches, returned failures vs thrown errors,
 host exit and native typed interruption before adopting. Pin exact immutable
 source/license/content hashes and document maintenance/delivery tradeoffs. Reject
@@ -1265,6 +1269,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/process_output_pty.py
    python3 tests/fs_pty.py
    python3 tests/cli_design_probe.py
+   python3 tests/lua_test_design_probe.py
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
    python3 tests/development_build_pty.py
