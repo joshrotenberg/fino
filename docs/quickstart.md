@@ -31,6 +31,8 @@ partial effects for inspection and choose a fresh demo directory for a new run.
 
 <!-- fino-onboarding:stage -->
 ```sh
+(
+set -eu
 test -x "$FINO_BINARY"
 mkdir "$FINO_DEMO/bin" "$FINO_DEMO/examples" "$FINO_DEMO/work"
 mkdir "$FINO_DEMO/examples/fino"
@@ -38,6 +40,7 @@ cp "$FINO_BINARY" "$FINO_DEMO/bin/fino"
 cp "$FINO_SOURCE/vendor/FENNEL-LICENSE" "$FINO_DEMO/FENNEL-LICENSE"
 cp "$FINO_SOURCE/vendor/argparse/LICENSE" "$FINO_DEMO/ARGPARSE-LICENSE"
 cp "$FINO_SOURCE/vendor/lunajson/LICENSE" "$FINO_DEMO/LUNAJSON-LICENSE"
+cp "$FINO_SOURCE/vendor/tinytoml/LICENSE" "$FINO_DEMO/TINYTOML-LICENSE"
 cp "$FINO_SOURCE/vendor/argparse/README.md" "$FINO_DEMO/ARGPARSE-README.md"
 cp "$FINO_SOURCE/vendor/argparse/manifest.json" "$FINO_DEMO/ARGPARSE-manifest.json"
 cp "$FINO_SOURCE/lua/fino/cli.lua" "$FINO_DEMO/examples/fino/cli.lua"
@@ -63,6 +66,7 @@ cat > "$FINO_DEMO/work/hello.fnl" <<'FENNEL'
 {: name : greet}
 FENNEL
 chmod +x "$FINO_DEMO/work/hello.fnl"
+)
 ```
 
 The resulting layout is:
@@ -73,6 +77,7 @@ demo/
   FENNEL-LICENSE
   ARGPARSE-LICENSE
   LUNAJSON-LICENSE
+  TINYTOML-LICENSE
   ARGPARSE-README.md
   ARGPARSE-manifest.json
   examples/summarize.fnl
@@ -84,6 +89,10 @@ demo/
   schema/                 # prepared Lua modules, notices and receipts
   work/{hello.fnl,notes.txt}
 ```
+
+The executable's four vendored-source notices follow the local-running inventory.
+Project licensing and embedded Lua/Rust distribution review remain separate
+release decisions. [Embedded-source notice inventory](local-running.md)
 
 Only this shell's PATH is changed below. Paths, including spaces and Unicode,
 remain quoted. Personal startup/history are disabled for the REPL steps so the

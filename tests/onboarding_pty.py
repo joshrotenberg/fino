@@ -13,6 +13,91 @@ import time
 
 from terminal_pty import ROOT, Shell
 
+EMBEDDED_SOURCES = {
+    'vendor/fennel-1.6.1.lua': 'FENNEL-LICENSE',
+    'vendor/argparse/argparse.lua': 'ARGPARSE-LICENSE',
+    'vendor/lunajson/decoder.lua': 'LUNAJSON-LICENSE',
+    'vendor/lunajson/encoder.lua': 'LUNAJSON-LICENSE',
+    'vendor/tinytoml/compat/tinytoml.lua': 'TINYTOML-LICENSE',
+}
+EMBEDDED_NOTICES = {
+    'FENNEL-LICENSE': 'vendor/FENNEL-LICENSE',
+    'ARGPARSE-LICENSE': 'vendor/argparse/LICENSE',
+    'LUNAJSON-LICENSE': 'vendor/lunajson/LICENSE',
+    'TINYTOML-LICENSE': 'vendor/tinytoml/LICENSE',
+}
+
+
+def check_local_copy(root, release):
+    embedded = set()
+    for source in (ROOT / 'src').rglob('*.rs'):
+        text = source.read_text()
+        paths = re.findall(r'include_str!\(\s*"([^"]+)"\s*\)', text)
+        # Fail for new nonliteral forms so the inventory cannot silently miss them.
+        assert len(paths) == len(re.findall(r'\binclude_str!\s*\(', text)), source
+        for path in paths:
+            relative = (source.parent / path).resolve().relative_to(ROOT.resolve()).as_posix()
+            if relative.startswith('vendor/'):
+                embedded.add(relative)
+    assert embedded == set(EMBEDDED_SOURCES), embedded
+    assert set(EMBEDDED_SOURCES.values()) == set(EMBEDDED_NOTICES)
+    text = (ROOT / 'docs/local-running.md').read_text()
+    recipe = re.findall(r'<!-- fino-local:copy -->\n```sh\n(.*?)\n```', text, re.S)
+    assert len(recipe) == 1
+    source = root / 'local source ; ? café'
+    (source / 'target/release').mkdir(parents=True)
+    for name in EMBEDDED_NOTICES.values():
+        destination = source / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / name, destination)
+    binary = source / 'target/release/fino'
+    shutil.copy2(release, binary)
+
+    def stage():
+        return subprocess.run(['/bin/sh', '-c', recipe[0]], cwd=source,
+                              capture_output=True, text=True, timeout=10)
+
+    passed(stage(), '')
+    copied = source / 'target/local'
+    files = {p.relative_to(copied).as_posix(): p.read_bytes() for p in copied.rglob('*') if p.is_file()}
+    assert set(files) == {'bin/fino'} | set(EMBEDDED_NOTICES)
+    assert {p.relative_to(copied).as_posix() for p in copied.rglob('*')} == {'bin'} | set(files)
+    assert files['bin/fino'] == release.read_bytes()
+    for name, original in EMBEDDED_NOTICES.items():
+        assert files[name] == (ROOT / original).read_bytes()
+    assert stage().returncode != 0
+    assert files == {p.relative_to(copied).as_posix(): p.read_bytes() for p in copied.rglob('*') if p.is_file()}
+    assert {p.relative_to(copied).as_posix() for p in copied.rglob('*')} == {'bin'} | set(files)
+    caller = root / 'notice caller'
+    caller.mkdir()
+    env = dict(os.environ)
+    for key in list(env):
+        if key.startswith(('LUA_INIT', 'LUA_PATH', 'LUA_CPATH')):
+            del env[key]
+    for key in ('LUA_PATH', 'LUA_PATH_5_4', 'LUA_PATH_5_5', 'LUA_CPATH',
+                'LUA_CPATH_5_4', 'LUA_CPATH_5_5', 'FENNEL_PATH', 'FENNEL_MACRO_PATH'):
+        env[key] = '/missing-notice-delivery/?.lua'
+    result = subprocess.run([str(copied / 'bin/fino'), '--no-init', '--no-history', '--language', 'lua', '-e',
+        "assert(require('fennel').version=='1.6.1');"
+        "assert(require('fino.cli').parse({name='notices',options={},operand='FILE'},{}));"
+        "assert(require('fino.json').decode('{\"x\":1}').x==1);assert(require('fino.toml').decode('x=1').x==1)"],
+        cwd=caller, env=env, capture_output=True, text=True, timeout=10)
+    passed(result, '')
+    shutil.rmtree(copied)  # Only the temporary fixture copy.
+    # This declared order copies Tinytoml last; the first three notices must remain.
+    tinytoml = source / EMBEDDED_NOTICES['TINYTOML-LICENSE']
+    tinytoml.unlink()
+    assert stage().returncode != 0
+    partial = {p.relative_to(copied).as_posix(): p.read_bytes() for p in copied.rglob('*') if p.is_file()}
+    assert partial == {name: data for name, data in files.items() if name != 'TINYTOML-LICENSE'}
+    assert {p.relative_to(copied).as_posix() for p in copied.rglob('*')} == {'bin'} | set(partial)
+    shutil.rmtree(copied)
+    copied.symlink_to(source / 'missing destination', target_is_directory=True)
+    assert stage().returncode != 0 and copied.is_symlink() and not copied.exists()
+    copied.unlink()
+    binary.unlink()
+    assert stage().returncode != 0 and not copied.exists()
+
 
 def blocks():
     text = (ROOT / 'docs/quickstart.md').read_text()
@@ -63,14 +148,19 @@ def check():
     with tempfile.TemporaryDirectory(prefix='fino onboarding café ') as tmp:
         root = Path(tmp)
         assert not root.resolve().is_relative_to(ROOT.resolve())
+        check_local_copy(root, release)
         kit = root / 'private demo'
         kit.mkdir()
         setup_env = dict(os.environ, FINO_SOURCE=str(ROOT), FINO_BINARY=str(release), FINO_DEMO=str(kit))
-        setup = subprocess.run(['/bin/sh', '-eu', '-c', recipe['stage']], cwd=ROOT,
+        missing = dict(setup_env, FINO_BINARY=str(root / 'missing executable'))
+        rejected = subprocess.run(['/bin/sh', '-c', recipe['stage']], cwd=ROOT,
+                                  env=missing, capture_output=True, text=True, timeout=10)
+        assert rejected.returncode != 0 and not list(kit.iterdir())
+        setup = subprocess.run(['/bin/sh', '-c', recipe['stage']], cwd=ROOT,
                                env=setup_env, capture_output=True, text=True, timeout=30)
         passed(setup)
         receipt = check_receipt(kit / 'schema')
-        expected = {'bin/fino', 'FENNEL-LICENSE', 'ARGPARSE-LICENSE', 'LUNAJSON-LICENSE', 'ARGPARSE-README.md',
+        expected = {'bin/fino', 'FENNEL-LICENSE', 'ARGPARSE-LICENSE', 'LUNAJSON-LICENSE', 'TINYTOML-LICENSE', 'ARGPARSE-README.md',
                     'ARGPARSE-manifest.json', 'examples/fino/cli.lua', 'examples/fino/_argparse.lua',
                     'examples/fino/json.lua', 'examples/fino/_lunajson_decoder.lua',
                     'examples/fino/_lunajson_encoder.lua', 'LUNAJSON-README.md',
@@ -99,10 +189,9 @@ def check():
                              ('vendor/lunajson/manifest.json', 'LUNAJSON-manifest.json')]:
             assert (kit / name).read_bytes() == (ROOT / source).read_bytes(), name
         assert hashlib.sha256((kit / 'bin/fino').read_bytes()).digest() == hashlib.sha256(release.read_bytes()).digest()
-        assert (kit / 'FENNEL-LICENSE').read_bytes() == (ROOT / 'vendor/FENNEL-LICENSE').read_bytes()
-        assert (kit / 'ARGPARSE-LICENSE').read_bytes() == (ROOT / 'vendor/argparse/LICENSE').read_bytes()
-        assert (kit / 'LUNAJSON-LICENSE').read_bytes() == (ROOT / 'vendor/lunajson/LICENSE').read_bytes()
-        retry = subprocess.run(['/bin/sh', '-eu', '-c', recipe['stage']], cwd=ROOT,
+        for name, original in EMBEDDED_NOTICES.items():
+            assert (kit / name).read_bytes() == (ROOT / original).read_bytes()
+        retry = subprocess.run(['/bin/sh', '-c', recipe['stage']], cwd=ROOT,
                                env=setup_env, capture_output=True, text=True, timeout=30)
         assert retry.returncode != 0
         assert check_receipt(kit / 'schema') == receipt
@@ -249,6 +338,9 @@ assert(j.encode(value.items[2])=='{}' and j.encode(value.items[3])=='[]' and val
         observation = {
             'platform': platform.platform(), 'machine': platform.machine(),
             'binary_bytes': exe.stat().st_size, 'binary_sha256': hashlib.sha256(exe.read_bytes()).hexdigest(),
+            'embedded_source_notices': {
+                name: {'source': original, 'sha256': hashlib.sha256((moved / name).read_bytes()).hexdigest()}
+                for name, original in EMBEDDED_NOTICES.items()},
             'dependency_revision': receipt['dependency_revision'],
             'workload': 'seven successive process launches after functional tests: fino --no-init --no-history -e (values)',
             'milliseconds': samples, 'median_ms': statistics.median(samples),
@@ -267,7 +359,7 @@ assert(j.encode(value.items[2])=='{}' and j.encode(value.items[3])=='[]' and val
         if destination:
             Path(destination).write_text(json.dumps(observation, indent=2) + '\n')
         print('Onboarding observation:', json.dumps({k: observation[k] for k in ['machine', 'binary_bytes', 'median_ms']}))
-    print('Onboarding checks passed: documented staging/commands, copied release, isolated paths, first script/live values, tasks, pinned Lua dependency, compilation, relocation/source removal, failures and measurements')
+    print('Onboarding checks passed: documented staging/commands, copied release/four source notices, fresh destination guards, isolated paths, first script/live values, tasks, pinned Lua dependency, compilation, relocation/source removal, failures and measurements')
 
 
 if __name__ == '__main__':

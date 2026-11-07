@@ -24,16 +24,41 @@ cargo build --offline --locked --release --bin fino
 
 The executable contains Fennel 1.6.1, Lua 5.4 and interpreter support modules.
 No companion fennel.lua or Lua installation is required. To keep a second local
-copy under this project without installing anything globally:
+copy in a fresh `target/local` directory under this project:
 
+<!-- fino-local:copy -->
 ```sh
-mkdir -p target/local/bin
+(
+set -eu
+test -x target/release/fino
+mkdir target/local
+mkdir target/local/bin
 cp target/release/fino target/local/bin/fino
 cp vendor/FENNEL-LICENSE target/local/FENNEL-LICENSE
 cp vendor/argparse/LICENSE target/local/ARGPARSE-LICENSE
 cp vendor/lunajson/LICENSE target/local/LUNAJSON-LICENSE
-./target/local/bin/fino --no-init --no-history
+cp vendor/tinytoml/LICENSE target/local/TINYTOML-LICENSE
+)
 ```
+
+An existing destination, including a broken symlink, causes the block to fail.
+Copy failures retain earlier files for inspection. Inspect a retained directory,
+then move it aside before retrying. Run the staged executable with
+`./target/local/bin/fino --no-init --no-history`.
+
+These notices accompany the four vendored Fennel/Lua source libraries embedded by the
+current loaders. Preserve their canonical bytes alongside the executable.
+
+| Embedded source | Loader | Copied notice |
+| --- | --- | --- |
+| vendor/fennel-1.6.1.lua | src/runtime.rs | FENNEL-LICENSE from vendor/FENNEL-LICENSE |
+| vendor/argparse/argparse.lua | src/cli.rs | ARGPARSE-LICENSE from vendor/argparse/LICENSE |
+| vendor/lunajson/decoder.lua and encoder.lua | src/json.rs | LUNAJSON-LICENSE from vendor/lunajson/LICENSE |
+| vendor/tinytoml/compat/tinytoml.lua | src/toml_codec.rs | TINYTOML-LICENSE from vendor/tinytoml/LICENSE |
+
+Project licensing and distribution review for embedded Lua and Rust dependencies
+remain separate release decisions. Optional project libraries have their own
+explicit dependency/notice delivery trees.
 
 The copy works outside the source directory too. Interpreter/CLI support needs
 no companion implementation file; retain the included third-party notices.

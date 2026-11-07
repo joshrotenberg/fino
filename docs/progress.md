@@ -7314,3 +7314,96 @@ fix/toml-bounded-diagnostics commit to fast-forward without a moved base.
 Next bounded action is AR4-A copied-binary embedded-source notice inventory
 and the concrete recipe/fixture correction, followed separately by provenance
 invariants under optimized Python. Saved cadence remains ACTIVE for AR4.
+
+## AR4-A — copied-binary source notices, November 7, 2026, 11:31 PST
+
+Work branch: docs/copied-binary-notices from clean main/origin 0e77f4e.
+AR4 remains partial; this slice addresses audit A4. The literal vendored
+include_str loaders embed five files from four library groups: Fennel in
+src/runtime.rs, argparse in src/cli.rs, Lunajson decoder/encoder in src/json.rs
+and derived Tinytoml in src/toml_codec.rs. The canonical notices are
+vendor/FENNEL-LICENSE and vendor/{argparse,lunajson,tinytoml}/LICENSE.
+No core loader embeds Test.Builder, LuaUnit or Lester.
+
+docs/local-running.md records this inventory and stages the missing
+TINYTOML-LICENSE beside the other three. Its tagged copy block uses a fresh
+exclusive target/local directory, checks the executable before creation and
+retains partial files on failure. docs/quickstart.md also stages Tinytoml's
+notice and lists it in the resulting tree. Both exact blocks own their
+subshell/set-eu behavior when pasted into an ordinary shell. Project licensing
+and embedded Lua/Rust distribution review remain separate release decisions;
+these four source notices do not establish complete binary licensing clearance.
+All runtime, dependency, original source/license, patch and manifest bytes
+remain unchanged. Ordinary-Lua source dependency delivery remains explicit.
+
+tests/onboarding_pty.py executes both tagged recipes with /bin/sh -c, without
+adding hidden errexit options. It checks the literal embedded-source set,
+exact four notice bytes, full staged inventory and copied binary identity.
+The local recipe runs in an isolated temporary supply tree with a literal
+space/semicolon/question-mark/Unicode path. The copied executable exercises
+Fennel, CLI parsing, JSON and TOML from another cwd with explicit unavailable
+Lua/native/Fennel paths and startup/history disabled. It checks existing and
+broken-symlink destination rejection, missing executable before output creation,
+and actual partial copy failure after the first three notices. Quickstart
+also rejects a missing executable without staging files and retains its
+existing retry/schema, scripts/tasks/live REPL, compile/relocate and source
+removal assertions. Only temporary fixture copies are removed or mutated.
+
+Focused serial checks passed: the full onboarding suite with an actual
+cargo build --offline --locked --release --bin fino, unchanged
+tests/testing_delivery_pty.py, unchanged tests/starter_delivery_pty.py, exact
+TOML reconstruction and exact Test.Builder reconstruction. Both delivery
+controls executed copied Fino Lua5.4 and ordinary Lua5.5 with their complete
+declared dependency/notices/evidence trees; both already included all four
+notices. Onboarding records the copied notice source names/hashes and release
+binary hash. Receipts are target/copied-binary-notices/{onboarding,
+testing-delivery,starter-delivery}.json and the corresponding .log files,
+plus toml-provenance.log and testbuilder-provenance.log. Owned whitespace
+and new documentation links are checked before review. No new full Rust/PTY
+gate or AR4 milestone acceptance is claimed for this docs/fixture slice.
+The AR3 full gate remains inherited evidence. Python assertion-disable policy
+and optimized provenance tampering are unverified here and belong to AR4-B.
+
+Read-only Claude kit review of the explicit five-file staged diff follows
+before integration. The next bounded action is AR4-B: inspect both provenance
+scripts/callers, replace mandatory assert invariants with explicit errors and
+prove genuine/tampered temporary trees under normal/optimized Python, while
+recording acceptance-runner policy separately. Saved cadence remains ACTIVE.
+
+Claude run-42/session-22 found no blockers and confirmed the actual loader
+inventory and recipe scope. It did not read receipts, byte-compare canonical
+licenses, inspect terminal_pty.py or independently verify CLI flags. Primary
+verified receipt statuses, exact canonical license/binary bytes, all four
+actual embedded module calls and unchanged production/vendor/example trees.
+Its claim that receipts were excluded by instruction is inaccurate: the
+assignment allowed reading them but prohibited running scripts/builds/tests.
+The raw review is target/copied-binary-notices/claude-review.json.
+
+Review refinements add inspect/move-aside retry guidance and change "cover" to
+"accompany" in the notice inventory. The fixture resolves literal include
+paths relative to each Rust source and rejects unrecognized include_str forms,
+including a future concat expression, rather than silently skipping them. It
+also checks local copy directory inventory and documents Tinytoml-last partial
+failure ordering. Assertions on retry retain exact state without relying on
+localized native error text. Other walkthrough blocks keep their existing
+outer-shell fixture options; only the two staging recipes are changed here.
+The full onboarding suite passed again with the exact refined recipes and
+fresh release-build command at onboarding-final.{json,log}. Prior passing
+delivery/provenance controls remain applicable with their inputs unchanged.
+Final whitespace/link/hash checks and read-only follow-up precede integration;
+AR4-B and the fresh full milestone gate remain pending.
+
+Claude follow-up run-43/session-22 found no substantive blockers in the final
+code/recipe refinements. It did not examine receipts, final progress/roadmap,
+terminal_pty.py, upstream license equality or flags at runtime. Primary checked
+the complete five-file staged diff, actual successful process receipts and
+canonical copy identities; upstream pin evidence is unchanged and both exact
+reconstruction checks passed. The scan intentionally fails loudly on future
+nonliteral/out-of-tree embedding forms or a matching comment, requiring
+inventory review. This is a literal-source guard, not a linked dependency audit.
+The first continuation request rejected redundant provider/cwd fields; the
+session-only retry retained Claude and this checkout. Review receipts are
+claude-review.json and claude-review-followup.json in the evidence directory.
+Main/origin remain 0e77f4e after fetch, so this reviewed slice can fast-forward.
+Final results/hashes/links/whitespace are recorded locally; no full AR4
+acceptance or optimized-Python assertion protection is claimed.
