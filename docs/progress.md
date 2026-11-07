@@ -4201,3 +4201,86 @@ zero/one/two literal override policy; T3-A complete, T3 partial. Blockers: none
 requiring human input. Next bounded action: implement the separate facade with
 focused default/override/lazy metadata/delegation/native failure/live identity
 fixtures, then fresh full-gate evidence before accepting T3.
+
+## 2026-11-06 16:16 PST — T3 defaults facade verified and accepted
+
+State: T3 complete after T3-A's prior contract/context proof and this coherent
+implementation/full verification. dev/fennel/fino.fnl now exposes ordinary
+documented check/test/build closures with captured literal cargo/canonical
+checkout defaults. Zero args use both defaults; one overrides CARGO; two override
+CARGO ROOT. Count, rather than truthiness, selects defaults; explicit nil/false/
+empty/invalid UTF-8/NUL are errors under existing validation. More than two args
+reject before module import. Help metadata labels remain display-only. No flags/
+ROOT-only shorthand or parser. Keep the cadence active; T4 is next, not implemented.
+
+Implementation: strings/ordinary functions/plain metadata at config setup,
+paths [".."], then lazy original fino_dev.run/run-test/run-build calls inside
+task bodies. Root uses the proven canonical nested Unix config path recipe and
+is captured before task argv replaces global arg. Relative override ROOT remains
+caller-relative and CARGO follows existing effective-child-cwd/PATH rules. No
+probes/startup/data I/O/cwd/env changes from facade setup. Original workspace/
+result/failure/closure values and full delegate return arity are retained; the
+facade prints no second summary. Inherited child streams, EOF stdin, normal
+wrapper status 1/native status inspection, typed Interrupted/status 130 and
+prior effects/reaping remain unchanged. Existing dev/fino_dev.fnl and dev/fino.toml
+are byte-identical; no production Rust/process/project/core API changed. No new
+library, DSL, task graph, registry/reload/context global or root manifest.
+
+Changed: dev/fennel/fino.fnl, tests/development_defaults.rs,
+tests/development_defaults_pty.py, README.md, docs/development-tasks.md,
+ROADMAP.md and this log. The opt-in directory keeps static manifest selection
+unambiguous and root/example/test discovery intact. Docs give actual commands,
+zero/one/two overrides and live inspection. Roadmap accepts T3 only after the
+fresh gate below and adds the new PTY suite (49 current gate commands).
+
+New verification: all 51 serial commands passed: full 49-command ROADMAP gate,
+exact TOML pin/patch reconstruction, and a separate top-level actual own-checkout
+default check task from a temporary other cwd. Gate passed 172 Rust tests plus
+one rustdoc example, strict all-target Clippy, fmt --check, all-target build,
+warnings-denied rustdoc, all 36 PTY suites and eight probes. Source hashes stayed
+unchanged through the full run; only acceptance/status docs were finalized after
+it. No final-gate failure. Own-checkout check was outside task tests, never a
+recursive gate/test invocation. The tests use literal executable fixtures rather
+than launching this project's Cargo from within its own test bodies.
+
+Four new Rust tests cover inert setup/help/source/metadata with poisoned optional
+modules and native effects, extra-arg validation before import, exact zero/one/two
+literal delegation and original return/table/function/nil/false arity, unexpected
+error object identity, actual selected-value validation before process calls,
+original live workspace/child-result/argv aliases and one summary, plus actual
+typed native interruption/recovery of each protected retained facade function.
+The real process/PTY suite covers unavailable Cargo/poisoned module queries,
+renamed-file/directory symlink target roots, all task default/override argv/cwd/
+EOF/output, caller-relative ROOT and child-relative tool paths, literal --help
+as a task argument, missing executable/root, native exit 7/signal 15 with earlier
+effects/stop/no failed -i admission, successful CLI/public-host live -i results/
+completion/help/source/inspection/editable describe, and CLI SIGINT status 130
+with child reaping. Protected invocation recovery is separately proved in Rust;
+no asynchronous native file-I/O or new terminal-handoff promise is added.
+
+Initial fixture failure: inherited TERM=dumb overrode Shell's terminal type, so
+tab was inserted literally and workspace.comp evaluated nil. Corrected only the
+fixture environment to TERM=xterm-256color; focused rerun and full gate pass.
+No production completion change. Failed full output is retained in chat, with an
+explicit observation summary in /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-development-defaults-20261106T161436/initial-observations.txt.
+Other evidence: source-before.json, results.json and 01–51.log there. Prior T3-A
+and T2 gates remain history, not substitutes for this run. Platform evidence is
+this macOS/Unix host; no general path-library or Windows/release claim.
+
+Actual own-checkout invocation from another cwd ended with:
+
+```text
+Checked 2 of 2 step(s).
+```
+
+Git: fetched clean main/origin/main 8ffc96c and created
+feat/development-task-defaults before changes. Explicit reviewed-file commit,
+preferred fast-forward integration and normal origin/main push follow review;
+actual outcomes appear in chat/refs. No unrelated staging/projects, providers/
+delegation, global packages, repository moves or rewritten history. Decisions:
+T3 accepted with ordinary lazy closures and original ownership/status contracts.
+Blockers: none requiring user input. Next bounded action: settle T4's exact
+aggregate/workspace/describe/wrapper contract, then implement explicit serial
+check -> test -> build calls retaining original returned workspaces and stopping
+on first failure. T4 is Rust verification, not the full acceptance gate; no
+graph/scheduler/parallel/retry/process abstraction. Do not replay T3.

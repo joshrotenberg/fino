@@ -1,13 +1,53 @@
 # Fino's own project tasks
 
 T2 build and test are accepted November 6, 2026 after their fresh full gate.
-Check/build/test remain ordinary explicit-CARGO/ROOT functions; the T3 defaults
-facade and T4 verify-rust composition are selected next but not implemented.
+Check/build/test remain ordinary explicit-CARGO/ROOT functions. The opt-in T3
+defaults facade is implemented below; T4 verify-rust composition is still planned.
+
+## T3-B opt-in defaults facade — November 6, 2026
+
+T3 accepted after a fresh 49-command roadmap gate, provenance reconstruction and
+a separate own-checkout default check from another cwd: 51 successful commands.
+The gate passed 172 Rust tests plus one rustdoc example, all 36 PTY suites, eight
+probes and strict Rust checks. T4 is the next selected increment.
+
+`dev/fennel/fino.fnl` now supplies the T3-A contract: ordinary documented
+check/test/build closures with zero/one/two literal override arguments. Persistent
+module paths select the original dev functions; setup captures the canonical
+checkout root and literal cargo name, without task imports, tools or data I/O.
+The explicit `dev/fino.toml` and all six `fino_dev` functions stay byte-identical.
+No Rust/runtime/project-loader changes are required.
+
+```sh
+./target/debug/fino --project dev/fennel --tasks
+./target/debug/fino --project dev/fennel --task-help test
+./target/debug/fino --project dev/fennel --task test
+./target/debug/fino --project dev/fennel -i --task build /absolute/path/to/cargo
+./target/debug/fino --project dev/fennel --task check cargo /another/project
+```
+
+From another cwd, select the facade with an absolute path; omitted ROOT still
+selects its resolved checkout. Explicit relative ROOT stays caller-relative.
+Renamed file/directory symlinks retain target-root defaults. All outputs/statuses
+and actual live workspaces come from the existing wrappers; inspect workspace,
+script-results, original native step results or workspace.describe after success.
+Requiring fino_dev still offers its explicit reusable functions for failure data.
+
+Verification is in tests/development_defaults.rs and
+tests/development_defaults_pty.py, alongside the earlier context proof. These
+exercise actual facade functions, exact delegate return/closure identities and
+nil/false arity, strict validation/lazy metadata, actual native interruption and
+recovery, default/override literal process boundaries, failure/status/stop effects,
+symlink roots and CLI/public-host REPL completion/help/source/inspection. The real
+CLI SIGINT fixture verifies status 130 and child reaping; protected retained
+function recovery is verified separately in Rust. No task fixture runs this
+checkout's Cargo gate recursively. Final milestone verification is recorded in
+the progress log; defaults do not add a graph engine or complete-gate task.
 
 ## T3-A defaults contract and config-context proof — November 6, 2026
 
-Contract/context proof complete; the actual facade is the next implementation
-slice. No new default task/project behavior is shipped by this checkpoint.
+Historical context checkpoint: contract/context proof was complete before the
+facade implementation above. It shipped no default task/project behavior itself.
 
 Put the opt-in facade at `dev/fennel/fino.fnl`, keeping `dev/fino.toml` and its
 explicit `CARGO ROOT` functions unchanged. Export `check`, `test` and `build` task
@@ -58,7 +98,7 @@ host, standard Lua string matching suffices; `/` is the separator, while a
 backslash is an ordinary filename character. The tested recipe is:
 
 ```fennel
-;; Context recipe only; the real facade is not installed yet.
+;; Context recipe used by the facade; not a general path library.
 (local config-file (. arg 0))
 (local checkout-root
   (assert (string.match config-file "^(.*)/[^/]+/[^/]+/[^/]+$")
@@ -110,8 +150,8 @@ selection, renamed file/directory symlinks, nearest discovery, inert queries wit
 an unavailable dependency/Cargo, unchanged caller-relative data I/O and live -i
 context. The fixtures use no Cargo subprocesses and no new runtime API. Actual
 facade default/override validation, delegation/output/status/cancellation and
-metadata/live identity checks remain T3-B work; T3 acceptance still needs its
-fresh complete roadmap gate.
+metadata/live identity checks were left for T3-B above. T3 acceptance requires
+the fresh complete roadmap gate, separately from this context-only evidence.
 
 ## T2-B test contract — November 6, 2026
 

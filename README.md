@@ -132,8 +132,10 @@ ROOT explicitly; static task discovery and existing example projects stay separa
 `fino --project dev --task build cargo ROOT` builds all Cargo targets offline and
 locked, retaining its live result with the same output/status policy.
 `fino --project dev --task test cargo ROOT` runs Cargo tests offline/locked with
-the same inspectable results. The default-argument facade and composed Rust
-verification workflow remain planned.
+the same inspectable results. The opt-in `fino --project dev/fennel --task test`
+facade defaults to `cargo` and the resolved checkout root. Supply one literal
+argument to override Cargo, or two to override Cargo and root; help/listing does
+not load task dependencies. The composed Rust verification workflow remains planned.
 The [local compiler task](docs/build-task.md) uses the process library to compile
 explicit source/output pairs, retain captured results for inspection and stop on
 failure while preserving earlier artifacts.
