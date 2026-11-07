@@ -125,6 +125,9 @@ fixture update, checking the embedded dependency inventory. Ordinary-Lua deliver
 has its separate explicit dependency/evidence tree and was not found defective
 by this observation.
 
+AR4-A corrects both copied-executable recipes and verifies the declared source
+notice inventory and exact bytes. [Source notice inventory](local-running.md)
+
 ### A5 — Optimized Python bypasses provenance validation
 
 **Priority medium for verification integrity.** Both
@@ -141,7 +144,8 @@ receipts were run under the normal interpreter, so this reproduction does not
 invalidate their recorded results.
 
 AR4-B1 implements explicit provenance exceptions and optimized-interpreter
-regressions. Acceptance-entry guards follow the separately recorded policy.
+regressions. AR4-B2 guards assertion-dependent acceptance entries under the
+recorded policy. Milestone acceptance results are in the progress log.
 [Verification policy](verification.md)
 
 ## Usability, test gaps and API questions

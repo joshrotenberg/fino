@@ -245,7 +245,7 @@ The completed R/S milestones provide the foundation. Project task workflows now
 supply the primary evidence for the scope/order of the later milestones. These are
 product priorities, not permission to implement every phase automatically.
 
-### Current execution queue — audit reliability, November 7, 2026
+### Completed execution queue — audit reliability, November 7, 2026
 
 Josh selected the confirmed audit findings next, starting with CLI signal/output
 reliability, and re-enabled the saved 30-minute cadence. The selected queue is
@@ -258,7 +258,7 @@ Lua-library reuse, and use existing host facilities for demonstrated CLI gaps.
 | --- | --- | --- |
 | AR2 | CLI signal/output reliability, audit A1/A2 | Verified output and signal implementation. Checked terminal stdout/best-effort diagnostics, command/plain idle exit130, process-lifetime callback and protected both-TTY frontend scope. Actual unread-pipe, active recovery, mixed-TTY and child-cleanup evidence plus the fresh full gate cover acceptance. Contract and cancellation limits in docs/cli-reliability.md. |
 | AR3 | Bounded TOML diagnostics, audit A3 | Verified implementation and full gate. The bounded-errors-5 derived snapshot limits source/message/path copies, uses bounded plain newline lookup and linear diagnostic locators, and preserves real line/error/native interruption contracts. Cross-host large-input, copied delivery, private component and typed embedding evidence are in docs/toml-diagnostics.md and progress. |
-| AR4 | Notices/provenance hardening, audit A4/A5 | Partial. A4 source notices and A5 unconditional provenance checks have focused evidence. Both tools reject tampered trees under normal/optimized Python and preserve regeneration/write ownership. Acceptance-entry optimization guards and fresh full acceptance follow the recorded policy in docs/verification.md. |
+| AR4 | Notices/provenance hardening, audit A4/A5 | Verified. Complete declared source notices, unconditional provenance checks and guards for all 66 assertion-dependent gate entries passed focused and fresh full acceptance. The 75-check gate includes 221 Rust tests plus one rustdoc, 52 process/PTY suites, 16 probes and both exact provenance reconstructions. Policy and coverage are in docs/verification.md and progress. |
 
 Before accepting each milestone run the fresh complete current gate plus new
 applicable fixtures and provenance reconstruction. Keep failure/partial-effect
@@ -267,6 +267,9 @@ Keep this existing schedule active for the selected queue. Pause after verified
 AR2–AR4 completion for the next human scope decision, preserving other settings.
 Optional usability/feature proposals, licensing/release/platform decisions and
 deferred integration tracks require later scope.
+
+AR2–AR4 are accepted. Pause this saved heartbeat after verified integration
+and wait for a new human scope selection.
 
 ### Completed queue — task-runner onboarding, November 6, 2026
 
@@ -1337,6 +1340,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/lester_design_probe.py
    python3 tests/testbuilder_design_probe.py
    python3 tests/provenance_probe.py
+   python3 tests/acceptance_optimization_probe.py
    python3 tests/testing_functions_probe.py
    python3 tests/testing_tasks_pty.py
    python3 tests/testing_fennel_project_pty.py

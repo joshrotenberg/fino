@@ -1,4 +1,7 @@
 """Unix terminal acceptance checks; run after cargo build (no third-party Python deps)."""
+if not __debug__:
+    raise SystemExit("Acceptance checks require enabled Python assertions. Remove -O/-OO and set PYTHONOPTIMIZE=0.")
+
 import errno
 import fcntl
 import os

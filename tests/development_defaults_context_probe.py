@@ -1,4 +1,7 @@
 """T3-A process proof of existing config context, before facade implementation."""
+if not __debug__:
+    raise SystemExit("Acceptance checks require enabled Python assertions. Remove -O/-OO and set PYTHONOPTIMIZE=0.")
+
 import os
 from pathlib import Path
 import subprocess

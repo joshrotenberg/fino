@@ -7517,3 +7517,104 @@ claude-review.json, claude-review-followup.json and claude-review-final.json.
 Only this receipt/disposition follows review. Main/origin remain 15148c0 after
 fetch, allowing fast-forward integration of the reviewed branch. AR4 remains
 partial through entry guards and the fresh full milestone gate.
+
+## AR4-B2 — acceptance optimization guards, November 7, 2026, 12:29 PST
+
+Work on test/acceptance-optimization-guards started from clean main/origin
+44f9fde. Source/import review confirmed 65 gate entries reaching terminal_pty.py
+and one independent development_defaults_context_probe.py. Both now check
+__debug__ immediately after their docstring. Optimized execution raises
+SystemExit with status 1 and the exact enabling-assertions diagnostic recorded
+in docs/verification.md. Normal execution and PYTHONOPTIMIZE=0 retain their
+existing owners. The provenance and optimization probes use explicit checks.
+
+The new assert-free acceptance_optimization_probe.py derives the current gate
+entries, validates their assertion/import policy and invokes each guarded
+script directly. Normal and optimized parent passes each recorded 269 child
+entry processes. These comprise 264 guard exits across -O/-OO/environment1/2,
+four normal controls covering both entry modules with unset/zero optimization
+and one real audit canary. Every guarded exit had the exact status 1, empty
+stdout, exact stderr diagnostic and zero monitored fixture-effect events.
+Normal controls executed actual existing terminal/context fixtures. The canary
+performed real writes, directory creation, fork/reaping and subprocess work.
+
+A private sitecustomize recorder observes selected Python write/preparation
+and process-launch audit events in those child processes. The hook records
+event names, suppresses only its own final report write and changes no tested
+operation. Bytecode writes are disabled. The source guard precedes fixture
+setup/imports, while normal pre-guard imports in dependent entries retain their
+Python ownership. This is documented gate/selected-event coverage. The two
+explicit-check probes are separately checked for assert-free ASTs.
+
+Focused receipts are target/acceptance-optimization/probe-first.{json,log}
+and probe-optimized.{json,log}. Whitespace passed. The first tool submission
+failed JavaScript parsing around literal Markdown fence text before any
+filesystem action. The applied regex represents those fence bytes with hex
+escapes. No process/fixture failure occurred in either executed focused run.
+Core/runtime/vendor/provenance-tool/example/dev bytes remain identical to main.
+The gate now has 73 commands plus both exact provenance checks, pending fresh
+full execution. Read-only Claude review precedes the final gate and acceptance
+disposition. The saved cadence stays ACTIVE until verified AR4 completion.
+
+Claude run-47/session-24 found no merge blockers after reading the guards,
+new probe and verification contract. It did not inspect raw receipts, the
+65-entry import inventory or progress/audit in detail. Primary verified the
+269 records and zero monitored effects for all 264 guard exits in both parent
+modes. Review refinements add a prebuilt-executable prerequisite, 90s normal
+control/15s guard deadlines, preserved timeout output and startup diagnostics
+including the completed child result. Python home/startup/safe-path variables
+are removed from child fixture environments alongside explicit optimization
+selection and the private Python path.
+
+The graph now handles plain and from imports at module level. Late/conditional
+or dynamic imports remain an explicit policy-review case because their source
+presence alone does not establish an early guard. Such entries fail the probe's
+classification. Every currently covered entry is also executed directly under
+all four optimized settings. Audit coverage remains the declared selected event
+set, with four real canary event kinds. The TOML table wording intentionally
+names the actual upstream_revision/upstream_blob relationship fields.
+Reviewed normal and optimized parent passes both succeeded at
+probe-reviewed.{json,log} and probe-reviewed-optimized.{json,log}. The fresh
+full 75-check gate follows these refinements, then Claude receipt/disposition
+review before final integration.
+
+Fresh AR4 acceptance passed all 75 serial commands at
+target/acceptance-optimization-gate-20261107T123519. Actual counts parsed from
+the receipts are 221 Rust tests plus one rustdoc example, 52 process/PTY suites
+and 16 probes, strict Clippy/fmt/all-target build/warnings-denied rustdoc and
+both exact provenance reconstructions. All 299 recorded input hashes stayed
+stable throughout the gate. gate-verification.json records primary status,
+count and hash verification. The complete results.json/source-before.json and
+01-75.log files are retained. Refined focused normal/optimized parent receipts
+remain under target/acceptance-optimization.
+
+All selected A4/A5 criteria are verified. Full onboarding reran exact copied
+binary/source-notice recipes, compiled/copied consumers retained complete
+explicit dependency/evidence trees and both immutable derivations reconstructed.
+The guard corpus covered all 66 assertion-dependent entries with exact failures,
+zero selected audit events, live canary and normal/unset-zero controls.
+Provenance tamper/repair/error ownership ran again in the full gate. The current
+68 Python entries comprise 66 guarded and two unconditional-check probes.
+Real filesystem fault coverage for provenance writes remains injected, and
+audit event coverage remains explicitly selected. Licensing/release/platform
+and optional audit proposals retain their separate human scope.
+
+AR4 and the selected AR2–AR4 queue are accepted. The final changes after the
+stable-hash gate are the ROADMAP acceptance annotation and this progress
+disposition. Runtime, fixture, executed recipe and immutable dependency bytes
+remain identical to gate inputs. Final Claude follow-up precedes the explicit
+commit, fast-forward integration and normal main push. Then pause the same
+heartbeat with all other settings retained and stop for human scope selection.
+
+Claude follow-up run-48/session-24 found no blockers. It read final results.json
+statuses and the new guard log41, confirmed the refined code and accepted queue
+annotation. It did not read Rust log01, provenance logs74/75, focused JSON or
+the 299 hashes and detailed 221/52/16 counts. Primary verified each of those.
+The import-graph limits, selected event set and control deadlines remain
+explicit. Review receipts are claude-review.json and claude-review-followup.json
+under target/acceptance-optimization. No implementation changed after the full
+gate. The executed command list is checked against the final ROADMAP block.
+A committed-tree guard probe will verify the final annotation before push.
+Only acceptance/progress annotations followed the stable-hash gate. The normal
+private-origin integration will then be followed by pausing the existing
+heartbeat, preserving its prompt, cadence, name, target and other settings.
