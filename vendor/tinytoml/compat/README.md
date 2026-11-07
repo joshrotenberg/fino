@@ -1,7 +1,8 @@
 # Private compatibility snapshot
 
 This is the qualified derived engine used by the portable fino.toml adapter.
-The complete TL1 consumer/interactive/delivery milestone is still incomplete.
+TL1 consumer/interactive/delivery is accepted. AR3 adds bounded diagnostics with
+fresh error-boundary and copied-source checks, followed by its milestone gate.
 The cumulative patch retains its original `numeric-errors.patch` filename.
 The immutable upstream source/license/provenance are one directory above.
 `numeric-errors.patch` is the reviewed source of changes; `tinytoml.lua` is its
@@ -66,5 +67,17 @@ optional private expected-failure callback, retaining raw string-error behavior
 when absent. Public encoding opts into exact unexpected-string propagation through
 the inner protected call. No global error mode or heuristic classification. The
 portable adapter owns public arity/raw validation/resources and lazy help.
-Consumer and full interactive/delivery acceptance remain future work.
+The accepted TL1 consumer/interactive/delivery evidence remains in the current
+contract and progress log, alongside the AR3 follow-up verification.
 See [the current contract](../../../docs/toml.md) and progress log.
+
+The `bounded-errors-5` extension bounds diagnostic source windows, fragments,
+paths, filenames and prose before assembly. The source window is at most162 bytes,
+with160 retained raw content bytes and existing control escaping. Fragments/paths
+retain80 bytes, prose1024, and the assembled syntax-failure payload stays within
+4096 bytes. Existing real line metadata and private marker/error ownership apply.
+The two diagnostic locators use single linear character-class searches, retaining
+native no-match errors with bounded copied text. UTF-8 clipping keeps code points
+whole for valid fragments and preserves pre-existing byte-oriented echoes.
+All four key/table path joins use a bounded traversal. The exact contract and
+cross-host/embedding evidence are in [AR3](../../../docs/toml-diagnostics.md).

@@ -257,7 +257,7 @@ Lua-library reuse, and use existing host facilities for demonstrated CLI gaps.
 | Order | Increment | Bounded scope |
 | --- | --- | --- |
 | AR2 | CLI signal/output reliability, audit A1/A2 | Verified output and signal implementation. Checked terminal stdout/best-effort diagnostics, command/plain idle exit130, process-lifetime callback and protected both-TTY frontend scope. Actual unread-pipe, active recovery, mixed-TTY and child-cleanup evidence plus the fresh full gate cover acceptance. Contract and cancellation limits in docs/cli-reliability.md. |
-| AR3 | Bounded TOML diagnostics, audit A3 | Partial. AR3-A selects source/message budgets and caller construction scope in docs/toml-diagnostics.md. Next implement plain newline search over a bounded source window and bounded token/key-path messages in the reproducible derived engine. Preserve original pin, actual line-only locations, expected-error identities and native interruption. |
+| AR3 | Bounded TOML diagnostics, audit A3 | Verified implementation and full gate. The bounded-errors-5 derived snapshot limits source/message/path copies, uses bounded plain newline lookup and linear diagnostic locators, and preserves real line/error/native interruption contracts. Cross-host large-input, copied delivery, private component and typed embedding evidence are in docs/toml-diagnostics.md and progress. |
 | AR4 | Notices/provenance hardening, audit A4/A5 | After AR3. Complete declared copied-binary source notices and exact fixtures, then explicit provenance invariants under optimized Python and PYTHONOPTIMIZE. Separate local slices as needed. |
 
 Before accepting each milestone run the fresh complete current gate plus new
@@ -1365,6 +1365,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/toml_kinds_probe.py
    python3 tests/toml_keys_limits_probe.py
    python3 tests/toml_api_probe.py
+   python3 tests/toml_diagnostics_probe.py
    python3 tests/toml_workspace_pty.py
    python3 tests/toml_delivery_pty.py
    ```

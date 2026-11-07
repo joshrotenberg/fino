@@ -5,9 +5,10 @@
   "derived_source": "tinytoml.lua",
   "patch": "numeric-errors.patch",
   "license": "MIT; retain ../LICENSE with source and generated snapshots",
-  "scope": "Qualified derived parser/encoder with optional internal expected-failure channel for portable adapter. Original raw error behavior retained; public acceptance/delivery tracked separately.",
+  "scope": "Qualified derived parser/encoder with private expected-failure channel and bounded syntax diagnostics. Source/message/path copies are bounded before assembly, with single linear diagnostic locators and preserved native no-match errors.",
   "remaining_hazards": [],
   "upstream_sha256": "0a0ad7edaac6b95f4da4c3312a24465390367dfeb68c57776fd70334b0f97858",
-  "derived_sha256": "a39aebae0fd2fe9c7e4976de13f3e3cb056921ee0874547829e5667fa055c5af",
-  "patch_sha256": "f84954371610d0d5f337407dc1cbbcff423451dd56f6e13da0f67dbb789a5337"
+  "derived_sha256": "98488164ddd41c823465527dbd49b09b894482e9f3f15b4a2167fcf5cae85021",
+  "patch_sha256": "d529cb6d149636e2fe47783c5996ebc5cf827bce4e788e927acf38b8a2e7b89a",
+  "compat_revision": "bounded-errors-5"
 }

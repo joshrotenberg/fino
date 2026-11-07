@@ -1,16 +1,18 @@
 # Bounded TOML diagnostics — AR3
 
 AR3 addresses audit A3 for the existing `fino.toml` codec. This is the selected
-contract and source scope for implementation. The current engine still has the
-reported long-line behavior. AR3 acceptance follows implementation, cross-host
-regressions, exact provenance reconstruction and the fresh full ROADMAP gate.
+contract and source scope. The `bounded-errors-5` implementation applies the
+selected source/message/path limits. Fresh cross-host regressions, exact
+provenance reconstruction and the full ROADMAP gate passed. Review disposition
+and acceptance evidence are recorded in progress.
 
 ## Existing ownership and source evidence
 
 The immutable Tinytoml revision is
 `5517aa5d398ae0c992799decc460ec253a62552a`. Its original Lua SHA-256 is
 `0a0ad7edaac6b95f4da4c3312a24465390367dfeb68c57776fd70334b0f97858`.
-The current derived source declares `adapter-errors-4`.
+The design baseline derived source declared `adapter-errors-4`. The implementation
+declares `bounded-errors-5`.
 [Its manifest](../vendor/tinytoml/compat/manifest.json) records source/patch hashes. The cumulative
 `numeric-errors.patch`, generated Lua and hashes remain the reproducible delivery
 relationship checked by [toml_compat.py](../scripts/toml_compat.py).
@@ -204,3 +206,18 @@ locale, input/depth limits and lazy module behavior from [the codec contract](to
 AR3-A is this contract/source scope. AR3-B implements the first coherent engine
 and error-boundary slice. Acceptance/delivery may span later reviewable chunks.
 The completed CLI signal/output work remains the inherited runtime baseline.
+
+## Implemented evidence
+
+The shared actual-engine corpus covers all four path-conflict callers, short
+layout, byte/CRLF/control/Unicode boundaries, marker aliases and legacy no-match
+exceptions. Rust embedding checks retain actual typed Interrupted values through
+four formatting phases and recover in a fresh same-sized decode. Both relocated
+Lua hosts exercise near16 MiB malformed input and multi-MiB locator failures, with
+ambient/native/init lookup excluded and complete Tinytoml evidence copied.
+
+Private helper coverage loads exact helper source bytes separately to exercise
+the defensive prose cap and bounded traversal proxy. Public engine execution
+remains a separate part of the same process suite. Existing TOML consumer,
+compiled/copied delivery and all other ROADMAP suites passed in the fresh gate.
+The detailed receipts, failures and read-only Claude coverage are in progress.

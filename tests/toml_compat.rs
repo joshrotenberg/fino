@@ -32,7 +32,7 @@ fn check_compile_does_not_evaluate_either_toml_module() {
         .lua()
         .load(
             r#"
-        assert(engine._FINO_COMPAT=='adapter-errors-4')
+        assert(engine._FINO_COMPAT=='bounded-errors-5')
         local marker=setmetatable({}, {__tostring=function() error('STRINGIFIED') end})
         local format=string.format
         string.format=function() error(marker,0) end

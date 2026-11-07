@@ -24,7 +24,7 @@ local tinytoml = {}
 assert(math.type and math.maxinteger == 0x7fffffffffffffff
    and math.mininteger == -math.maxinteger - 1,
    "Tinytoml compatibility requires native signed 64-bit Lua integers")
-tinytoml._FINO_COMPAT = "adapter-errors-4"
+tinytoml._FINO_COMPAT = "bounded-errors-5"
 -- Plain mutable values; weak metadata preserves kind without public length keys
 -- or user-visible metatables. Unmarked empty tables default to objects.
 local value_kinds = setmetatable({}, { __mode = "k" })
@@ -234,29 +234,67 @@ local function replace_control_chars(s)
    end)
 end
 
+local SOURCE_BYTES, FRAGMENT_BYTES, PROSE_BYTES = 160, 80, 1024
+
+local function diagnostic_prefix(text, limit)
+   limit = limit or FRAGMENT_BYTES
+   -- Keep existing nil/non-string concatenation behavior at error callers.
+   if type(text) ~= "string" or #text <= limit then return text end
+   if limit == 0 then return "..." end
+   -- A valid UTF-8 code point needs at most three continuation bytes. Existing
+   -- short byte-oriented fragments pass through above without normalization.
+   local position = limit + 1
+   local byte = sbyte(text, position)
+   local floor = math.max(1, limit - 2)
+   while position > floor and byte >= 128 and byte <= 191 do
+      position = position - 1
+      byte = sbyte(text, position)
+   end
+   if position <= limit and byte >= 194 and byte <= 244 then limit = position - 1 end
+   return text:sub(1, limit) .. "..."
+end
+
+local function diagnostic_path(keys)
+   local parts, used = {}, 0
+   for index = 1, #keys do
+      if index > 1 then
+         if used == FRAGMENT_BYTES then return table.concat(parts) .. "..." end
+         parts[#parts + 1] = "."
+         used = used + 1
+      end
+      local remaining = FRAGMENT_BYTES - used
+      parts[#parts + 1] = diagnostic_prefix(keys[index], remaining)
+      if #keys[index] > remaining then return table.concat(parts) end
+      used = used + #keys[index]
+   end
+   return table.concat(parts)
+end
+
 local function _error(sm, message, anchor)
    local error_message = {}
 
 
 
    if sm.filename then
-      error_message = { "\n\nIn '", sm.filename, "', line ", sm.line_number, ":\n\n  " }
+      error_message = { "\n\nIn '", diagnostic_prefix(sm.filename, SOURCE_BYTES), "', line ", sm.line_number, ":\n\n  " }
 
-      local _, end_line = sm.input:find(".-\n", sm.line_number_char_index)
+      local source = sm.input:sub(sm.line_number_char_index, sm.line_number_char_index + SOURCE_BYTES + 1)
+      local end_line = source:find("\n", 1, true)
+      if end_line then source = source:sub(1, end_line - 1) end
       error_message[#error_message + 1] = sm.line_number
       error_message[#error_message + 1] = " | "
-      error_message[#error_message + 1] = replace_control_chars(sm.input:sub(sm.line_number_char_index, end_line))
-      error_message[#error_message + 1] = (end_line and "\n" or "\n\n")
+      error_message[#error_message + 1] = replace_control_chars(diagnostic_prefix(source, SOURCE_BYTES))
+      error_message[#error_message + 1] = "\n\n"
    end
 
-   error_message[#error_message + 1] = message
+   error_message[#error_message + 1] = diagnostic_prefix(message, PROSE_BYTES)
    error_message[#error_message + 1] = "\n"
 
    if anchor ~= nil then
       error_message[#error_message + 1] = "\nSee https://toml.io/en/v"
       error_message[#error_message + 1] = TOML_VERSION
       error_message[#error_message + 1] = "#"
-      error_message[#error_message + 1] = anchor
+      error_message[#error_message + 1] = diagnostic_prefix(anchor)
       error_message[#error_message + 1] = " for more details"
    end
 
@@ -412,7 +450,7 @@ local function handle_backslash_escape(sm)
    if sm.match then
       local codepoint_to_insert = _utf8char(tonumber(sm.ext, 16))
       if not validate_utf8(codepoint_to_insert) then
-         _error(sm, "Escaped UTF-8 sequence not valid UTF-8 character: '\\" .. sm.match .. sm.ext .. "'", "string")
+         _error(sm, "Escaped UTF-8 sequence not valid UTF-8 character: '\\" .. diagnostic_prefix(sm.match) .. diagnostic_prefix(sm.ext) .. "'", "string")
       end
       sm.i = sm.end_seq
       return codepoint_to_insert, false
@@ -426,7 +464,7 @@ local function handle_backslash_escape(sm)
    if sm.match then
       local codepoint_to_insert = _utf8char(tonumber(sm.ext, 16))
       if not validate_utf8(codepoint_to_insert) then
-         _error(sm, "Escaped UTF-8 sequence not valid UTF-8 character: '\\" .. sm.match .. sm.ext .. "'", "string")
+         _error(sm, "Escaped UTF-8 sequence not valid UTF-8 character: '\\" .. diagnostic_prefix(sm.match) .. diagnostic_prefix(sm.ext) .. "'", "string")
       end
       sm.i = sm.end_seq
       return codepoint_to_insert, false
@@ -472,7 +510,11 @@ local function close_string(sm)
          if escape ~= nil then
             output[#output + 1] = escape
          else
-            sm._, sm._, sm.match = sm.input:find("(.-[^'\"])", sm.i + 1)
+            local finish = sm.input:find("[^'\"]", sm.i + 1)
+            sm.match = nil
+            if finish then
+               sm.match = diagnostic_prefix(sm.input:sub(sm.i + 1, math.min(finish, sm.i + FRAGMENT_BYTES + 1)))
+            end
             _error(sm, "TOML only allows specific escape sequences. Invalid escape sequence found: '\\" .. sm.match .. "'", "string")
          end
 
@@ -597,16 +639,20 @@ local function close_bare_string(sm)
       sm.value = sm.match
       sm.value_type = "string"
    else
-      _error(sm, "Bare keys can only contain 'a-zA-Z0-9-_'. Invalid bare key found: '" .. sm.input:sub(sm.input:find("[^ #\r\n,]+", sm.i)) .. "'", "keys")
+      local first = sm.input:find("[^ #\r\n,]", sm.i)
+      -- A nil first keeps the original native substring argument failure.
+      local sample = sm.input:sub(first, first and first + FRAGMENT_BYTES)
+      local _, finish = sample:find("^[^ #\r\n,]+")
+      _error(sm, "Bare keys can only contain 'a-zA-Z0-9-_'. Invalid bare key found: '" .. diagnostic_prefix(sample:sub(1, finish)) .. "'", "keys")
    end
 end
 
 
 local function remove_underscores_number(sm, number, anchor, base)
    if number:find("_") then
-      if number:find("__") then _error(sm, "Numbers cannot have consecutive underscores. Found " .. anchor .. ": '" .. number .. "'", anchor) end
-      if number:find("^_") or number:find("_$") then _error(sm, "Underscores are not allowed at beginning or end of a number. Found " .. anchor .. ": '" .. number .. "'", anchor) end
-      if base ~= 16 and (number:find("%D_%d") or number:find("%d_%D")) then _error(sm, "Underscores must have digits on either side. Found " .. anchor .. ": '" .. number .. "'", anchor) end
+      if number:find("__") then _error(sm, "Numbers cannot have consecutive underscores. Found " .. anchor .. ": '" .. diagnostic_prefix(number) .. "'", anchor) end
+      if number:find("^_") or number:find("_$") then _error(sm, "Underscores are not allowed at beginning or end of a number. Found " .. anchor .. ": '" .. diagnostic_prefix(number) .. "'", anchor) end
+      if base ~= 16 and (number:find("%D_%d") or number:find("%d_%D")) then _error(sm, "Underscores must have digits on either side. Found " .. anchor .. ": '" .. diagnostic_prefix(number) .. "'", anchor) end
       number = number:gsub("_", "")
    end
    return number
@@ -638,7 +684,7 @@ end
 local function validate_integer(sm, value)
    sm._, sm._, sm.match = value:find("^([-+]?[%d_]+)$")
    if sm.match then
-      if sm.match:find("^[-+]?0[%d_]") then _error(sm, "Integers can't start with a leading 0. Found integer: '" .. sm.match .. "'", "integer") end
+      if sm.match:find("^[-+]?0[%d_]") then _error(sm, "Integers can't start with a leading 0. Found integer: '" .. diagnostic_prefix(sm.match) .. "'", "integer") end
       sm.match = remove_underscores_number(sm, sm.match, "integer")
       check_integer_range(sm, sm.match, 10)
       sm.value = _tointeger(sm.match)
@@ -670,8 +716,8 @@ end
 local function validate_float(sm, value)
    sm._, sm._, sm.match, sm.ext = value:find("^([-+]?[%d_]+%.[%d_]+)(.*)$")
    if sm.match then
-      if sm.match:find("%._") or sm.match:find("_%.") then _error(sm, "Underscores in floats must have a number on either side. Found float: '" .. sm.match .. sm.ext .. "'", "float") end
-      if sm.match:find("^[-+]?0[%d_]") then _error(sm, "Floats can't start with a leading 0. Found float: '" .. sm.match .. sm.ext .. "'", "float") end
+      if sm.match:find("%._") or sm.match:find("_%.") then _error(sm, "Underscores in floats must have a number on either side. Found float: '" .. diagnostic_prefix(sm.match) .. diagnostic_prefix(sm.ext) .. "'", "float") end
+      if sm.match:find("^[-+]?0[%d_]") then _error(sm, "Floats can't start with a leading 0. Found float: '" .. diagnostic_prefix(sm.match) .. diagnostic_prefix(sm.ext) .. "'", "float") end
       sm.match = remove_underscores_number(sm, sm.match, "float")
       if sm.ext ~= "" then
          if sm.ext:find("^[eE][-+]?[%d_]+$") then
@@ -689,7 +735,7 @@ local function validate_float(sm, value)
 
    sm._, sm._, sm.match = value:find("^([-+]?[%d_]+[eE][-+]?[%d_]+)$")
    if sm.match then
-      if sm.match:find("_[eE]") or sm.match:find("[eE]_") then _error(sm, "Underscores in floats cannot be before or after the e. Found float: '" .. sm.match .. sm.ext .. "'", "float") end
+      if sm.match:find("_[eE]") or sm.match:find("[eE]_") then _error(sm, "Underscores in floats cannot be before or after the e. Found float: '" .. diagnostic_prefix(sm.match) .. diagnostic_prefix(sm.ext) .. "'", "float") end
       sm.match = remove_underscores_number(sm, sm.match, "float")
       sm.value = finite_float(sm, sm.match)
       sm.value_type = "float"
@@ -699,24 +745,24 @@ end
 
 local max_days_in_month = { 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
 local function validate_seconds(sm, sec, anchor)
-   if sec > 60 then _error(sm, "Seconds must be less than 61. Found second: " .. sec .. " in: '" .. sm.match .. "'", anchor) end
+   if sec > 60 then _error(sm, "Seconds must be less than 61. Found second: " .. sec .. " in: '" .. diagnostic_prefix(sm.match) .. "'", anchor) end
 end
 
 local function validate_hours_minutes(sm, hour, min, anchor)
-   if hour > 23 then _error(sm, "Hours must be less than 24. Found hour: " .. hour .. " in: '" .. sm.match .. "'", anchor) end
-   if min > 59 then _error(sm, "Minutes must be less than 60. Found minute: " .. min .. " in: '" .. sm.match .. "'", anchor) end
+   if hour > 23 then _error(sm, "Hours must be less than 24. Found hour: " .. hour .. " in: '" .. diagnostic_prefix(sm.match) .. "'", anchor) end
+   if min > 59 then _error(sm, "Minutes must be less than 60. Found minute: " .. min .. " in: '" .. diagnostic_prefix(sm.match) .. "'", anchor) end
 end
 
 local function validate_month_date(sm, year, month, day, anchor)
-   if month == 0 or month > 12 then _error(sm, "Month must be between 01-12. Found month: " .. month .. " in: '" .. sm.match .. "'", anchor) end
+   if month == 0 or month > 12 then _error(sm, "Month must be between 01-12. Found month: " .. month .. " in: '" .. diagnostic_prefix(sm.match) .. "'", anchor) end
    if day == 0 or day > max_days_in_month[month] then
       local months = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
-      _error(sm, "Too many days in the month. Found " .. day .. " days in " .. months[month] .. ", which only has " .. max_days_in_month[month] .. " days in: '" .. sm.match .. "'", anchor)
+      _error(sm, "Too many days in the month. Found " .. day .. " days in " .. months[month] .. ", which only has " .. max_days_in_month[month] .. " days in: '" .. diagnostic_prefix(sm.match) .. "'", anchor)
    end
    if month == 2 then
       local leap_year = (year % 4 == 0) and not (year % 100 == 0) or (year % 400 == 0)
       if leap_year == false then
-         if day > 28 then _error(sm, "Too many days in month. Found " .. day .. " days in February, which only has 28 days if it's not a leap year in: '" .. sm.match .. "'", anchor) end
+         if day > 28 then _error(sm, "Too many days in month. Found " .. day .. " days in February, which only has 28 days if it's not a leap year in: '" .. diagnostic_prefix(sm.match) .. "'", anchor) end
       end
    end
 end
@@ -909,7 +955,7 @@ local function close_other_value(sm)
       end
    end
 
-   _error(sm, "Unable to determine type of value for: '" .. value .. "'", "keyvalue-pair")
+   _error(sm, "Unable to determine type of value for: '" .. diagnostic_prefix(value) .. "'", "keyvalue-pair")
 end
 
 local function create_array(sm)
@@ -993,7 +1039,7 @@ local function close_table(sm)
          meta_out_table = meta_out_table[sm.tables[i]]
       else
          if (meta_out_table[sm.tables[i]]).type == "value" then
-            _error(sm, "Cannot override previously definied value '" .. sm.tables[i] .. "' with new table definition: '" .. table.concat(sm.tables, ".") .. "'")
+            _error(sm, "Cannot override previously definied value '" .. diagnostic_prefix(sm.tables[i]) .. "' with new table definition: '" .. diagnostic_path(sm.tables) .. "'")
          end
 
          local next_table = out_table[sm.tables[i]][#out_table[sm.tables[i]]]
@@ -1015,13 +1061,13 @@ local function close_table(sm)
          out_table[final_table] = mark({}, "object")
          meta_out_table[final_table] = { type = "dictionary" }
       elseif (meta_out_table[final_table]).type == "value" then
-         _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
+         _error(sm, "Cannot override existing value '" .. diagnostic_prefix(sm.value) .. "' with new table")
       elseif (meta_out_table[final_table]).type == "dictionary" then
-         _error(sm, "Cannot override existing table '" .. sm.value .. "' with new table")
+         _error(sm, "Cannot override existing table '" .. diagnostic_prefix(sm.value) .. "' with new table")
       elseif (meta_out_table[final_table]).type == "array" then
-         _error(sm, "Cannot override existing array '" .. sm.value .. "' with new table")
+         _error(sm, "Cannot override existing array '" .. diagnostic_prefix(sm.value) .. "' with new table")
       elseif (meta_out_table[final_table]).type == "value-dictionary" then
-         _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
+         _error(sm, "Cannot override existing value '" .. diagnostic_prefix(sm.value) .. "' with new table")
       end
       (meta_out_table[final_table]).type = "dictionary"
       sm.current_table = out_table[final_table]
@@ -1032,13 +1078,13 @@ local function close_table(sm)
          out_table[final_table] = mark({}, "array")
          meta_out_table[final_table] = { type = "array" }
       elseif (meta_out_table[final_table]).type == "value" then
-         _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
+         _error(sm, "Cannot override existing value '" .. diagnostic_prefix(sm.value) .. "' with new table")
       elseif (meta_out_table[final_table]).type == "dictionary" then
-         _error(sm, "Cannot override existing table '" .. sm.value .. "' with new table")
+         _error(sm, "Cannot override existing table '" .. diagnostic_prefix(sm.value) .. "' with new table")
       elseif (meta_out_table[final_table]).type == "auto-dictionary" then
-         _error(sm, "Cannot override existing table '" .. sm.value .. "' with new table")
+         _error(sm, "Cannot override existing table '" .. diagnostic_prefix(sm.value) .. "' with new table")
       elseif (meta_out_table[final_table]).type == "value-dictionary" then
-         _error(sm, "Cannot override existing value '" .. sm.value .. "' with new table")
+         _error(sm, "Cannot override existing value '" .. diagnostic_prefix(sm.value) .. "' with new table")
       end
       table.insert(out_table[final_table], mark({}, "object"))
       table.insert(meta_out_table[final_table], { type = "dictionary" })
@@ -1052,7 +1098,7 @@ local function assign_key(sm)
    if sm.multiline_string == false then
       sm.keys[#sm.keys + 1] = sm.value
    else
-      _error(sm, "Cannot have multi-line string as keys. Found key: '" .. tostring(sm.value) .. "'", "keys")
+      _error(sm, "Cannot have multi-line string as keys. Found key: '" .. diagnostic_prefix(tostring(sm.value)) .. "'", "keys")
    end
 
 
@@ -1074,11 +1120,11 @@ local function assign_value(sm)
          out_table[sm.keys[i]] = mark({}, "object")
          meta_out_table[sm.keys[i]] = { type = "value-dictionary" }
       elseif (meta_out_table[sm.keys[i]]).type == "value" then
-         _error(sm, "Cannot override existing value '" .. sm.keys[i] .. "' in '" .. table.concat(sm.keys, ".") .. "'")
+         _error(sm, "Cannot override existing value '" .. diagnostic_prefix(sm.keys[i]) .. "' in '" .. diagnostic_path(sm.keys) .. "'")
       elseif (meta_out_table[sm.keys[i]]).type == "dictionary" then
-         _error(sm, "Cannot override existing table '" .. sm.keys[i] .. "' in '" .. table.concat(sm.keys, ".") .. "'")
+         _error(sm, "Cannot override existing table '" .. diagnostic_prefix(sm.keys[i]) .. "' in '" .. diagnostic_path(sm.keys) .. "'")
       elseif (meta_out_table[sm.keys[i]]).type == "array" then
-         _error(sm, "Cannot override existing array '" .. sm.keys[i] .. "' in '" .. table.concat(sm.keys, ".") .. "'")
+         _error(sm, "Cannot override existing array '" .. diagnostic_prefix(sm.keys[i]) .. "' in '" .. diagnostic_path(sm.keys) .. "'")
       end
       out_table = out_table[sm.keys[i]]
       meta_out_table = meta_out_table[sm.keys[i]]
@@ -1088,7 +1134,7 @@ local function assign_value(sm)
    local last_table = sm.keys[#sm.keys]
 
    if out_table[last_table] ~= nil then
-      _error(sm, "Cannot override previously defined key '" .. sm.keys[#sm.keys] .. "'")
+      _error(sm, "Cannot override previously defined key '" .. diagnostic_prefix(sm.keys[#sm.keys]) .. "'")
    end
 
    out_table[last_table] = output

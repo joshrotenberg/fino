@@ -7182,3 +7182,135 @@ only. No runtime fix or fresh full milestone gate is claimed. Main/origin remain
 the required Claude review. Next is AR3-B's narrow derived implementation
 and focused actual regressions, keeping AR3 partial until full acceptance.
 The existing30-minute cadence remains ACTIVE for AR3–AR4.
+
+
+## AR3-B — bounded derived TOML diagnostics — November 07, 2026, 11:00 PST
+
+Work branch fix/toml-bounded-diagnostics starts from clean main/origin 3b4426d.
+The derived engine now declares bounded-errors-5. Its private UTF-8-aware
+prefix and bounded key-path helpers apply the selected source160/fragment80/
+prose1024 budgets before assembly. The source window is at most162 bytes with
+plain LF search, CR counting/escaping and the selected two-LF layout. All four
+path joins and dynamic key/value/number/escape echoes are bounded. The two
+diagnostic locators use single linear character-class searches and bounded
+copies, preserving real nil-substring/nil-concat no-match exceptions.
+The cumulative patch, generated source and manifest reconstruct exactly from
+immutable original bytes. Owned compat docs/revision metadata track this slice.
+
+New tests/toml_diagnostics.rs and shared fixtures/toml_diagnostics.lua exercise
+actual public/engine failure channels, exact short layout,159/160/161-byte
+LF/CRLF/EOF edges, control expansion, UTF-8 clipping/legacy partial bytes,
+early/late errors, all four named path-conflict branches, duplicate keys, empty
+paths, private marker/callback aliases and recovery. Primitive instrumentation
+separates bounded source slices/escaping/join operands from the two linear
+locator scans. Unexpected hostile objects/strings/false/nil preserve actual
+host error values across four formatting phases. Native Rust fixtures retain
+actual Interrupted values, prior effects and fresh same-sized decode recovery
+from prefix-byte/source-copy/control-escape/path-join phases.
+
+tests/toml_diagnostics_probe.py copies the executable, actual engine/adapter,
+complete11-file Tinytoml source/license/patch/manifest evidence and corpus outside
+the checkout. It excludes ambient/native paths and Lua init hooks. Both hosts
+exercise2MiB/near16MiB malformed input, multi-MiB comma/quote no-match tails
+and private long-filename errors. A separate exact-source private helper chunk
+covers the otherwise defensive1024 prose limit, UTF-8 edge/zero budgets and
+bounded traversal of an empty-key proxy. Those private helper checks are
+identified separately from actual unmodified engine/adapter execution.
+The first large run observed9.354s in copied Fino Lua5.4 and1.572s in ordinary
+Lua5.5. These are single-run observations, with60s external cutoffs.
+
+Retained focused receipts are under target/toml-diagnostics. lua-first.log
+records an overbroad fixture assertion that accidentally counted the160-byte
+source excerpt against an80-byte prose limit. lua-second.log retains doubled
+counter expectations from invoking decode twice for arity. The fixture now
+packs exactly one invocation and checks prose separately. fmt-first.log retains
+ordinary new Rust formatting corrections. No production failure was hidden.
+Initial12 Rust cases and both relocated hosts passed, including four native
+phases. Final focused/full verification and read-only Claude review follow
+before milestone acceptance/integration. Runtime host APIs remain their existing
+owners. Original upstream files and other vendor pins/patches stay byte-identical.
+
+
+The standard diff whitespace check flags canonical unified-patch blank context
+lines as trailing spaces. Exact patch reconstruction passes. Owned whitespace
+is therefore checked excluding only numeric-errors.patch, whose bytes remain
+the exact canonical upstream-to-derived diff. Its required context is retained.
+The actual component/payload bounds and two-host/private-helper tests pass.
+Fresh full current73-command acceptance now includes the new diagnostics probe
+and all existing regression/delivery suites plus exact provenance reconstruction.
+
+
+The first fresh complete gate passed73 serial commands with stable296 recorded
+file hashes at target/toml-diagnostics-gate-20261107T110153. Actual counts are
+221 Rust tests plus one rustdoc,52 process/PTY suites and14 probes, strict
+all-target Clippy/fmt/all-target build/warnings-denied rustdoc, followed by
+exact TOML/Test.Builder reconstruction. New cross-host diagnostics and existing
+TOML API/resource/kind/consumer/compiled delivery suites all passed. The new
+large process corpus has35 ordinary failure cases per host plus native error,
+filename, defensive private-helper and scan/copy metrics. The first32 shared
+cases also run through public embedding. Typed interruption covers four actual
+native phases, and16 unexpected-value injections cover four formatter phases.
+Primary counted all statuses/cases and verified every recorded digest.
+Read-only Claude review of the explicit12-file diff follows before integration.
+
+
+Claude run-40/session-21 read the complete derived diff, new Lua/Rust/Python
+tests, manifest/docs and sampled failure callback, finding no blockers. It
+confirmed UTF-8 walk-back, zero-budget/path bounds, source-window/CR/layout
+math and both linear locator/no-match operations. It did not read the full
+canonical patch, adapter or receipts/counts/hashes/provenance, leaving those
+claims for primary verification. Its source-prefix usability comment is the
+explicit selected tradeoff already documented in the contract. Raw private
+file-open/option errors stay outside the syntax-payload boundary.
+
+Primary traced lua/modules.lua script-local roots and ordinary Lua paths. The
+probe now explicitly sets its staged package.path/native path, disables Fennel
+paths in the VM and removes Fennel path environment hooks, strengthening the
+isolation claim independently of inherited ambient settings. Private helper
+extraction now includes the exact actual sbyte binding/dependencies and records
+a fragment hash, with no injected byte-binding shim. The Rust test explains its
+lazy capture ordering. These are fixture/comment refinements, with production
+engine/patch bytes unchanged from the passing full gate.
+The two-host test intentionally requires ordinary Lua for this explicit
+cross-host acceptance. The60s cutoff and local9.354s/1.572s observations are
+local evidence, with slower-host behavior unqualified. Copy/scan counters cover
+selected actual error paths, alongside source bounds for all53 callers. The
+defensive prose cap remains explicitly private-helper evidence. Native
+interruption samples four formatter phases. A fresh final73-command gate
+covers the review-driven refinements before follow-up and integration.
+
+
+Final review-driven full acceptance passed all73 serial checks with stable296
+recorded hashes at toml-diagnostics-gate-20261107T111105. Counts were parsed as221
+Rust tests plus one rustdoc,52 process/PTY suites and14 probes, strict checks
+and both exact reconstruction scripts. The first full pass remains at110153.
+Production engine/patch bytes match the initial reviewed/full passing inputs.
+The final copied-source probe uses exact actual helper binding/dependencies
+and explicit Lua/Fennel/native/init isolation. Results, source-before and
+01-73.log are the raw final gate evidence. Only this progress receipt/disposition
+follows the stable-hash checkpoint. Required Claude follow-up precedes acceptance
+integration, then the selected AR4 notice/provenance queue.
+
+
+Claude follow-up run-41/session-21 found no remaining substantive blockers.
+It reread refined Rust/Python fixtures, inspected final results by grep and
+read final delivery log71 plus diagnostics log markers. Log69 is the new
+diagnostics process probe. It did not re-read production engine/patch or
+recompute hashes,221+1/52/14 counts, timing or provenance. Primary verified
+all73 zero statuses, full counts/digests, exact reconstruction and the original
+six upstream hashes. Production engine/patch bytes match the first reviewed
+full passing gate. Only progress receipt/disposition changed after the final
+stable-hash gate. Review receipts are target/toml-diagnostics/claude-review.json
+and claude-review-followup.json, with exact read/unexamined limits retained.
+
+AR3 is accepted. Expected syntax payloads stay within4096 bytes, with source
+prefix/fragment truncation and real line metadata. A late error can be outside
+the first160 displayed bytes, as selected. Defensive prose cap coverage is
+private-helper evidence, and native interruption samples four formatter phases.
+Raw private file-open/option errors keep their own boundary. Performance and
+timeout evidence remains local macOS/Unix Lua5.4/5.5 qualification.
+Main/origin still equal3b4426d before integration, allowing the reviewed
+fix/toml-bounded-diagnostics commit to fast-forward without a moved base.
+Next bounded action is AR4-A copied-binary embedded-source notice inventory
+and the concrete recipe/fixture correction, followed separately by provenance
+invariants under optimized Python. Saved cadence remains ACTIVE for AR4.
