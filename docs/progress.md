@@ -4887,3 +4887,93 @@ ordinary project-owned Fennel caller and report.summary.count suite using this
 qualified module. Keep imports/help inert and validation before optional engine
 initialization. Task/live/delivery integration and the full gate follow in
 separate coherent increments.
+
+
+## 2026-11-06 21:05 PST — TR2-D1 ordinary Fennel test caller and real suite
+
+TR2-D1's source-function slice is complete and verified. TR2 remains partial.
+The exact validation/return/live-data/dependency contract was added to
+docs/testing.md before implementation. Next add checked presentation and the
+first static project task, keeping later live/artifact acceptance separate.
+
+examples/testing/test_tools.fnl exports check(cases). It validates exactly one
+nonempty dense plain array of plain name/run records before requiring the optional
+engine or executing cases. Names are nonempty UTF-8/no-NUL strings and run values
+are actual functions. Raw next/rawget traversal rejects holes, extra keys and
+metatables without invoking hooks. All metadata/functions snapshot before effects,
+while original definition references remain retained. Duplicate names preserve
+positions. Optional Test.Builder uses normal cache/preload/path behavior.
+
+The one returned workspace retains the actual builder, original run functions/
+definitions, actual child data and captured chunks. Expected false assertions
+return data and let later cases run. Unexpected original errors stop later cases
+and propagate. stats() computes fresh live success/total/completed/failed/
+assertion counts. describe() formats them and output() joins current chunks.
+These helpers are documented actual functions and run no tests. Each operation
+uses create() and three capture writers, keeping repeated/nested calls independent.
+The original engine owns subtests/assertions/plans/TAP.
+
+examples/testing/summary_tests.fnl exports cases(count), receiving the actual
+report.summary.count function explicitly. It builds five ordinary documented
+closures with eight assertions for empty text, missing/trailing newlines, UTF-8
+bytes and invalid arguments. Its expected-input-error case rethrows unexpected
+objects/strings, including native interruption, while checking the known argument
+error. Constructing the list executes zero cases and loads zero optional engines.
+
+examples/test-summary.fnl accepts zero args and returns the workspace quietly.
+Expected assertion failures intentionally return data with status 0 in this
+source entry. The next presentation wrapper owns status 1 and checked output.
+Source-relative testing/report imports use the examples root. The README gives
+an explicit LUA_PATH command for the optional pinned compat module. Caller cwd,
+paths and caches retain their existing ownership. Test fixtures explicitly copy
+the engine beside their source tree or preload its exact qualified source.
+
+New tests/testing_functions.rs adds four public-embedding tests for inert imports/
+help/source metadata, raw validation before optional effects, original aliases/
+current edits, exact arity, expected failures/no-assertion cases, nested/fresh roots,
+normal caching and metadata snapshots even when input definitions mutate.
+Unexpected table/string/false/nil errors retain identity with earlier effects.
+Native callbacks inject actual Interrupted from a case, an output writer and
+the suite's expected-invalid-input path. Lua identity and Rust downcasts survive,
+later cases stay unexecuted, partial state remains, and fresh operations recover.
+
+New tests/testing_functions_probe.py exercises real source scripts from another
+cwd with literal semicolon/question-mark/Unicode project paths, unavailable
+ambient/native module paths and poisoned startup. A real Fennel assertion is
+changed from expected 2 to 99, producing exactly one failed case and eight
+assertions. Restoring the source passes all five cases. The data entry remains
+quiet/status 0 for expected failure. Caller-relative file reads, ordinary
+preload precedence, inert help/validation with a poisoned engine, literal --help
+as an invalid script argument and check/compile laziness pass.
+
+An initial smoke run surfaced a Fennel iterator mistake in raw validation.
+Calling next(cases) supplied the first key as the iterator. The source now uses
+(values next cases), compiling to the required iterator/state pair. The smoke
+and source checks then passed. Review removed an unused Rust Table import and
+added nested/no-assertion regressions before the final checks. The initial
+iterator failure is retained in this log and the chat's tool transcript.
+
+Changed files are ROADMAP.md, docs/testing.md, this log, the three source modules/
+entry, examples/testing/README.md and two new test files. ROADMAP adds the new
+process probe, bringing the current full gate to 56 commands. Engine source,
+patch and notices are verified through the existing reconstruction script.
+
+All final checks passed. Fresh all-Rust verification ran 183 tests plus one
+rustdoc example, strict all-target Clippy, fmt --check, all-target build and
+warnings-denied rustdoc. The four focused embedding tests, direct process probe,
+qualified engine reconstruction, local documentation link checks and reviewed
+owned-file whitespace passed. Source hashes stayed stable through the final
+Rust/process checks. The complete PTY/probe gate and task/status/artifact delivery
+remain for subsequent TR2 acceptance. Receipts are under target/testing-functions
+with source-before.json, process.json, process-final.log, rust-tests.log,
+clippy.log, fmt.log, build.log and rustdoc.log.
+
+I fetched clean main/origin/main 87a679d and created feat/fennel-test-caller
+before edits. A later refresh still shares that base. Explicit reviewed-file
+commit, fast-forward integration and normal origin/main push follow review,
+with actual outcomes in chat/refs. The 30-minute cadence stays ACTIVE. Blockers
+are none. Next bounded action is TR2-D2. Design and implement ordinary checked
+presentation plus the first static test task with explicit source/dependency
+roots, inert queries and native/error/output status coverage. Keep optional
+Fennel task form, full live terminal and compiled/copied dependency delivery
+for following coherent slices before final TR2 acceptance.

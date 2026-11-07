@@ -260,3 +260,52 @@ TR2-C qualifies this bounded engine boundary. TR2 remains partial. Next implemen
 one project-owned ordinary Fennel test caller and genuine suite using the selected
 module, preserving lazy setup and live results. Public task/REPL/copy delivery and
 the fresh full acceptance gate follow that implementation.
+
+## TR2-D1 ordinary caller contract
+
+examples/testing/test_tools.fnl exports check(cases), taking exactly one nonempty
+dense plain array of plain records containing exactly name and run. Names are
+nonempty UTF-8 strings without NUL. Runs are actual functions. Duplicate names
+retain their input positions. Validate the complete array and snapshot names/run
+references before requiring the optional engine or invoking any case. Raw next/
+rawget traversal and metatable rejection keep validation independent of getters,
+iteration/length hooks and optional dependency availability. Validation raises a
+usage error. Metadata mutation during execution affects the retained definition
+reference while dispatch uses the validated snapshot.
+
+check returns exactly one plain workspace containing builder, cases and chunks.
+builder is the original per-operation Test.Builder object. Each ordered case
+record retains name/run snapshots, definition pointing at its original input
+record and data pointing at the actual child data table. chunks is the actual
+captured output array. Expected false assertions continue through all cases and
+return that workspace. Unexpected errors propagate with original identity, stop
+later cases and retain earlier effects. Subsequent calls use fresh builders.
+
+Three documented zero-input helpers use ordinary dot calls. stats() returns one
+fresh count snapshot with success, total, completed, failed and assertions.
+total counts current case records, completed reads the root builder's counter,
+failed counts child is_passing=false values, and assertions sums child counters.
+success requires the root's passing flag, all current cases completed and zero
+failed children. The current live data drives every call. describe() formats
+those counts. output() concatenates current chunks. Helpers perform memory reads
+and formatting. Engine identities and historical data remain directly editable.
+The workspace carries the engine's actual values alongside its computed views.
+
+summary_tests.fnl exports cases(count), taking exactly one function. It constructs
+five ordinary documented cases for empty input, missing/trailing newlines, UTF-8
+byte counts and invalid text. Cases capture the supplied function. The invalid
+input case recognizes that function's expected argument error and rethrows other
+errors, including native interruption. Constructing the suite runs zero cases.
+
+examples/test-summary.fnl is a zero-argument script that imports source-relative
+testing modules and report.summary, calls the ordinary functions and returns the
+workspace quietly. These modules live under the existing examples script root.
+The optional engine uses ordinary package.loaded/preload and Lua search paths.
+For checkout use, explicitly supply the qualified compat root via LUA_PATH. The
+library changes neither cwd nor path/cache configuration. Fixtures may explicitly
+copy Test/Builder.lua beside the script or preload the same qualified source.
+Explicit package preparation and task registration follow in later slices.
+
+The task presentation function follows later. It will own checked output and
+ordinary failure status. D1 establishes quiet data-returning source functions,
+metadata, direct script and public embedding behavior.
