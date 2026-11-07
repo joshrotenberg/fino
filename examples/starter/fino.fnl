@@ -36,10 +36,17 @@
   (assert (= 0 (select :# ...)) "test expects zero arguments")
   ((. (require :project_tasks) :run-test)))
 
+(fn build [...]
+  "Build with [FINO] [ROOT] defaults and return the original successful live ledger after checked output, or raise on failure. ROOT requires FINO. Tool paths containing separators resolve in child ROOT, bare names use child PATH. Use an absolute FINO for reproducible copies."
+  (local (fino root) (arguments ...))
+  ((. (require :project_tasks) :run-build) fino root))
+
 {:version 1 :paths ["src" "tests" "tasks" "lib" "vendor/testmore/compat"]
  :tasks {:run {:run run :args ["FILE"]
                :description "Read one literal FILE using caller cwd and return the original editable row."}
          :check {:run check :args ["[FINO]" "[ROOT]"]
                  :description "Check ten files with fino/config root defaults. ROOT requires FINO. FINO paths use child ROOT, bare names child PATH. Use absolute FINO for reproducible copies."}
          :test {:run test :args []
-                :description "Run current-VM tests with zero arguments. Check summary output and return the original successful workspace or raise on test failure."}}}
+                :description "Run current-VM tests with zero arguments. Check summary output and return the original successful workspace or raise on test failure."}
+         :build {:run build :args ["[FINO]" "[ROOT]"]
+                 :description "Build with fino/config root defaults. Return the original successful ledger after checked output or raise on failure. ROOT requires FINO. Tool paths containing separators use child ROOT. Bare names use child PATH. Use absolute FINO for reproducible copies."}}}

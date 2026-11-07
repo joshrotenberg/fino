@@ -57,7 +57,8 @@ def check():
                 for query in [('--tasks',),('--task-help','test')]:
                     result=invoke(*query,selected=selected,environment=dict(env,PATH=''))
                     assert result.returncode==0 and not result.stderr and 'current-VM' in result.stdout,result
-                    assert not re.search(r'^(?:build|verify)(?:\s|$)',result.stdout,re.M),result
+                    assert not re.search(r'^verify(?:\s|$)',result.stdout,re.M),result
+                    if query[0]=='--tasks': assert 'build [FINO] [ROOT]' in result.stdout,result
                 result=invoke('--task','test','--help',selected=selected)
                 assert result.returncode==1 and not result.stdout and 'expects zero arguments' in result.stderr,result
                 assert 'module' not in result.stderr.lower() and 'STARTUP_RAN' not in result.stderr,result

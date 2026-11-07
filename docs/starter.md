@@ -3,8 +3,8 @@
 TR3-A selects the design below. TR3-B implements the source tool, ordinary cases
 and frozen fresh-copy recipe under examples/starter. TR3-C1 adds executable
 project setup plus ordinary run/check tasks. TR3-C2 adds ordinary test/run-test and
-lazy zero-argument test registration. TR3-C3A adds ordinary build/run-build.
-Build-task registration, verify, complete delivery
+lazy zero-argument test registration. TR3-C3A adds ordinary build/run-build and
+TR3-C3B adds its lazy task. Verify, complete delivery
 and milestone acceptance follow in bounded increments.
 The selected tool is `textstats FILE`, a small
 whole-file byte/line/word counter with an editable returned row.
@@ -60,8 +60,8 @@ This requires no additional library or Rust binding. There is no public copy API
 ## Layout and explicit preparation
 
 The source/config layout below is implemented. The task module currently exports
-check/run-check, test/run-test and build/run-build. Task registration for build
-and the verify functions follow in bounded increments.
+check/run-check, test/run-test and build/run-build. The config registers
+run/check/test/build. Verify functions follow in a bounded increment.
 
 ```text
 examples/starter/
@@ -337,10 +337,20 @@ and unexpected/typed interruption identity. Full milestone acceptance follows
 build/verify and complete delivery.
 
 TR3-C3A implements the ordinary nine-operation build/run-build APIs. The config
-continues to register run/check/test. The reusable build's success description is
+registered run/check/test in that slice. The reusable build's success description is
 `Built 9 of 9 operation(s).` Copy failure.close-failure stores a secondary expected
 close record with operation/path/message/code. The source closes before opening
 the destination, and both method lookup and calls stay inside protected cleanup
 boundaries. Copies read these declared notice files wholly into memory. Existing
 function definitions, staging filenames and frozen dependencies remain unchanged.
 Build-task integration and full artifact delivery receive their own fixtures.
+
+TR3-C3B adds a documented ordinary build closure, tail-delegating run-build after
+the existing arguments helper selects and validates zero/one/two FINO/ROOT
+values. All prior config/default/task definitions and the full ordinary workflow
+module remain byte-identical. Metadata states child ROOT/PATH resolution and
+absolute-tool copy reproducibility. Its shared complete build corpus runs through
+both the direct presentation function and the task entry. Lazy queries, defaults,
+symlink capture, raw arity, original live ledger/native aliases and parent typed
+interruption/recovery retain their existing ownership. Verify and complete
+artifact acceptance remain later selected increments.

@@ -1,7 +1,7 @@
 # textstats source starter
 
-This slice supplies ordinary source functions, seven test cases, project run/check/test
-tasks and explicit fresh-copy preparation. Build/verify task integration and
+This slice supplies ordinary source functions, seven test cases, project run/check/test/build
+tasks and explicit fresh-copy preparation. Verify integration and
 complete delivery follow the TR3 contract in the Fino checkout's docs/starter.md.
 
 ## Prepare a local copy
@@ -102,7 +102,7 @@ vendor/testmore/compat. Ordinary require/cache/preload behavior stays host-owned
 The source and test factories are inert on import, and optional libraries load
 inside calls. Source config and compiled-runtime delivery remain separate.
 
-## Project run, check and test tasks
+## Project run, check, test and build tasks
 
 The prepared fino.fnl declares src/tests/tasks/lib and the supplied test engine
 roots. Its setup captures the canonical config parent and literal tool name fino.
@@ -116,6 +116,7 @@ normal trusted-code effect policy. Help/listing work before preparation too.
 "$FINO_BINARY" --project "$FINO_STARTER_OUT" --task run notes.txt
 "$FINO_BINARY" --project "$FINO_STARTER_OUT" --task check "$FINO_BINARY"
 "$FINO_BINARY" --project "$FINO_STARTER_OUT" --task test
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" --task-help build
 ```
 
 run takes exactly one literal FILE, using caller cwd, and returns the same live
@@ -162,14 +163,32 @@ their identity and earlier effects, stop later cases, and return no workspace.
 Parent Runtime cancellation uses status 130 and permits a fresh later call.
 Successful -i preserves the actual workspace and its functions for inspection.
 An extra operand such as --help is a literal task argument and fails arity before
-optional imports. Build/verify registration and complete compiled delivery follow.
+optional imports. Verify registration and complete compiled delivery follow.
 
 ## Ordinary build functions
 
 project_tasks.build(FINO, ROOT) and run-build(FINO, ROOT) are available through
 require, scripts and the REPL. Both validate exactly two nonempty UTF-8 strings
-without NUL before optional imports or effects. Build-task registration follows
-this API slice. Use an absolute FINO for reproducible copies.
+without NUL before optional imports or effects. The lazy build task uses the
+same zero/one/two FINO/ROOT defaults as check. Use an absolute FINO for
+reproducible copies. Tool paths containing separators resolve against child ROOT,
+and bare names use child PATH. Task setup/help/listing constructs metadata before
+optional task/preparation/process/engine imports or tool lookup.
+
+<!-- fino-starter:build-task -->
+```sh
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" --task build \
+  "$FINO_BINARY" "$FINO_STARTER_OUT"
+```
+
+Zero arguments use literal fino and the captured canonical config parent. One
+FINO overrides the tool, while FINO ROOT overrides both. Selected values validate
+before imports. Task-time argv stays separate from setup context. The task
+tail-delegates run-build and returns its actual successful live ledger after one
+checked summary, or raises on failure. -i retains that original value for
+inspection. Relative ROOT uses caller cwd and module caches belong to the owning VM.
+
+The data/presentation functions are also ordinary callable module exports.
 
 <!-- fino-starter:build -->
 ```sh
