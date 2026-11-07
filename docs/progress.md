@@ -6722,3 +6722,162 @@ AR2-A is ready for reviewed commit and fast-forward integration from
 fix/terminal-checked-output. AR2 is partial, with AR2-B signal phase/design and
 actual idle/drain fixtures next. The saved 30-minute schedule is ACTIVE and its
 name/cadence/thread/other settings match the saved paused configuration.
+
+
+## November 7, 09:25 PST — AR2-B1 CLI signal phase contract and mechanism proof
+
+Work began on docs/cli-signal-phase-policy from clean main/origin 1300f2b after
+a successful authorized fetch. All production Rust/Lua/config/source/vendor/
+Cargo bytes stay identical. AR2 remains partial. This bounded chunk selects the
+CLI phase policy and proves the existing exit primitive/current controls before
+AR2-B2 production implementation. The active audit cadence is retained.
+
+Source review of main/interrupt/output/terminal/presentation and the pinned local
+Rust dependencies found a private executable design with no public lifecycle
+bridge. signal-hook 0.3.18 low_level::exit calls libc::_exit directly and is
+signal-safe. InterruptHandle.request already uses atomics and ignores idle
+requests. signal-hook-registry 1.4.8 documents that unregister leaves its handler
+installed, potentially ignoring later signals, so the selected callback lives
+for the executable process through final diagnostics and stdio cleanup.
+
+The selected policy observes the current operation first. Active observations
+keep cooperative typed cancellation, child-group cleanup and operation IDs.
+Command/plain idle observations exit130 immediately, retaining committed effects
+and delivered bytes while discarding pending output/normal cleanup work. A
+subsequent signal observing idle during a post-cancellation drain takes that
+branch. Native blocking callbacks retain cooperative limits. Earlier source
+collection/static-query phases retain OS defaults. The handler emits no text,
+as a stdio lock can already be held by the blocked output worker.
+
+A scoped private flag protects the complete TTY frontend, including startup,
+raw input, unsupported-terminal fallback, external editor/pager and teardown.
+Both TTY descriptors select that frontend scope, restored to command scope on
+return/error before outer cleanup. Cargo's actual default rustyline19 feature
+graph leaves its signal-hook feature disabled. Its raw reader temporarily owns
+SIGINT, disables termios ISIG by default and translates direct signals into
+input cancellation. Editor/pager children share the parent foreground group.
+An unconditional idle hard exit would kill that parent before reaping/restoring
+its child. The protected scope deliberately preserves existing TTY cancellation
+behavior, with command/plain idle/drain termination as this selected change.
+
+The new cli_signal_policy_probe.py compiles a tiny standalone Rust mechanism
+fixture against the exact Cargo-identified cached signal-hook artifact. Cargo's
+offline locked library metadata selects the current compiler/profile, and rustc
+runs in the repository toolchain context with warnings denied. This avoids
+guessing a cached rlib when several profiles/compiler artifacts exist. The
+mechanism fixture has no Runtime phase classifier. It proves exit130 while
+waiting on stdin and while stdout/stderr are locked by a six-million-byte writer.
+The parent waits for exit before reading any pipe bytes. This host retained
+65,536-byte prefixes in each blocked-output case, with prefix length explicitly
+an observation. A separate unregister control stayed alive after SIGINT until
+stdin arrived, matching the selected registration-lifetime policy.
+
+The probe also runs the actual current CLI. Keyboard and PID-directed raw input
+cancellation, active Lua interruption and subsequent use of the same binding
+pass. Real editor/pager fixtures receive group Ctrl-C, leave cbreak mode, and
+are reaped while the parent survives and the binding stays live. Cleanup kills
+the owned PTY group on fixture failure. These are preservation controls, with
+production idle/drain changes and their actual CLI acceptance pending AR2-B2.
+Evidence is target/cli-signal-policy/probe.json and probe-lifetime.log. All probe
+runs passed. No new compatibility failure or production bug was fabricated.
+
+Focused Rust tests passed 14 cases across interactive_services (6) and process
+(8), including idle request semantics and typed/native cleanup/recovery. Strict
+all-target Clippy, Cargo fmt and standalone probe rustfmt passed. The original
+AR2-A 70-command full gate is inherited evidence. ROADMAP now adds the new
+mechanism/control probe, making 71 commands with both provenance checks before
+future production suites. This design slice does not accept AR2 or claim a new
+full gate. Fresh final focused receipts and Claude review follow below.
+
+Changed files are ROADMAP, docs/cli-reliability.md, this log and the new Python/
+Rust mechanism fixtures. Next bounded action is AR2-B2 implementation of the
+private process-lifetime callback and protected frontend guard, followed by real
+CLI idle/drain/presentation/compiler/diagnostic fixtures and the full fresh gate.
+No public Runtime/terminal/OutputConnection/InterruptHandle API, source contract,
+engine/pin or unrelated project was edited.
+
+
+Claude run-32/session-18 read the staged design/probe and selected main/interrupt
+source, with output/helper-name searches. It reported design boundaries and
+probe refinements, with no outright defect. It did not read terminal/presentation,
+pinned dependency source, raw receipts or feature graph, and ran no checks.
+Primary had read those sources and retained focused evidence.
+
+The active-backpressure point is now explicit. Raw native Lua print/io.write can
+block while active and retain cooperative cancellation limits. The recorded A1
+queued-output case drained after evaluation; bounded Output.emit admission uses
+try_send. No force escalation while active was selected, preserving native child
+cleanup. Protected fallback-TTY waits explicitly ignore idle SIGINT without
+owner-specific handling. The new hard-exit target is command/plain idle/drain.
+Native -SIGINT versus numeric130 wait status, pre-install Runtime/TOML configure
+window, per-frontend-call scope and process-lifetime registration ID handling
+are spelled out. Named compiler output can leave .fennel-compile-* residue
+before atomic persist, an accepted hard-cancellation partial effect.
+
+The unregister negative-timeout control was replaced with a positive kernel
+sigaction disposition check using the already-locked libc dependency. The first
+revised probe correctly rejected an assumption of one libc artifact: Cargo emits
+std and extra_traits variants of the same C ABI. The probe now selects a current
+Cargo-reported C-ABI artifact. probe-reviewed.log retains the assertion, and
+probe-reviewed-second.log passed all modes. A buffered-stdout mode also confirms
+zero delivered bytes on hard exit. No dependency manifest/pin or production API
+changed. Cargo's library metadata command may rebuild stale artifacts, while
+the actual CLI controls require a prebuilt all-target binary.
+
+Receipt roles are explicit: probe.json is optional raw observations selected by
+the evidence environment variable, probe-*.log is captured command output,
+results.json is the focused runner status list and source-before.json its hash
+manifest. Earlier successful focused receipts are retained under first-checks
+before the final rerun. This remains contract/mechanism evidence, with actual
+production phase classification/race fixtures pending AR2-B2.
+
+
+The final seven focused checks passed with stable hashes, including 14 Rust
+cases, strict all-target Clippy, both format checks, the refined probe, feature
+graph and owned whitespace. Final raw/control observations are probe.json,
+check-5.log and checks-final-console.log, with command statuses in results.json
+and source hashes in source-before.json. Earlier focused receipts remain under
+first-checks. Production src/lua/vendor/Cargo/example diffs against main are
+empty. Full AR2 acceptance and the new 71-command gate remain pending actual
+CLI implementation. Required Claude follow-up precedes integration.
+
+
+Claude run-33/session-18 found no blocker for the docs/probe slice and confirmed
+queue/backpressure and retained-policy statements. It read the final contract,
+full Rust fixture, probe lines20-119 and selected runtime/lock source. It did
+not read final progress/roadmap, the remainder of the probe, terminal/presentation,
+pinned dependency source or raw receipts/counts/hashes. Primary source/receipt
+checks cover those claims. No review builds/tests/scripts/edits were run.
+
+The contract now makes before-terminal-setup/raw-mode/child-spawn ordering
+explicit, with a separate guard for every frontend call. Main's same both-TTY
+predicate matches terminal::run_inner; mixed-TTY -i uses plain read_line, with
+both directions named for AR2-B2 process proof. Native fino.process groups are
+synchronously reaped during active callbacks, while independently detached
+Lua/native children remain caller-owned. No global child registry was selected.
+The final production callback lifetime/race/diagnostic fixtures remain B2 work.
+
+The direct libc C calls intentionally exchange no Rust libc values with
+signal_hook. An explicit comment guards this boundary between Cargo feature
+variants. The 60s library build limit and prebuilt-binary requirement remain
+explicit local prerequisites, with stale-library rebuilds allowed by this check.
+Optional evidence-file parent creation remains caller-owned as documented in
+the focused command. The unregister positive disposition and primitive-only
+buffer discard support mechanism qualification, not actual CLI acceptance.
+
+Only final doc/fixture comments and receipts changed after the last focused
+pass. The final verification below covers those inputs before commit. No AR2
+implementation/full-gate acceptance is claimed. The cadence remains ACTIVE.
+
+
+Final reviewed focused verification passed all seven commands with stable input
+hashes. Primary verified all statuses, the 14 Rust cases, raw five-mode exit/
+disposition observations, and empty production/API/vendor/Cargo/example diffs.
+The reviewed receipt set is results.json, source-before.json, check-1 through
+check-7.log and probe.json under target/cli-signal-policy. Only this final
+progress disposition changes after that stable-hash checkpoint.
+
+The coherent policy/proof slice is ready for commit and fast-forward integration
+from docs/cli-signal-phase-policy after read-only Claude review/disposition.
+Next is AR2-B2 actual executable changes and real CLI phase acceptance. The
+existing saved cadence remains active for the selected AR2–AR4 queue.

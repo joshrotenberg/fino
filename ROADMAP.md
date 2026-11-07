@@ -256,7 +256,7 @@ Lua-library reuse, and use existing host facilities for demonstrated CLI gaps.
 
 | Order | Increment | Bounded scope |
 | --- | --- | --- |
-| AR2 | CLI signal/output reliability, audit A1/A2 | Partial. AR2-A verifies checked terminal stdout and best-effort diagnostics with actual pipe/native failure regressions. AR2-B settles CLI idle/drain SIGINT phase/status/partial-output policy and implements verified cancellation. Contract in docs/cli-reliability.md. |
+| AR2 | CLI signal/output reliability, audit A1/A2 | Partial. AR2-A verifies checked terminal stdout and best-effort diagnostics with actual pipe/native failure regressions. AR2-B1 selects command/plain exit130 and a protected TTY/process-lifetime callback design, with a pinned primitive and current-control probe. AR2-B2 implements actual CLI cancellation and acceptance. Contract in docs/cli-reliability.md. |
 | AR3 | Bounded TOML diagnostics, audit A3 | After AR2. Plain newline search and bounded line/caret construction in the reproducible derived engine, preserving original pin, real lines, expected-error identities and native interruption. |
 | AR4 | Notices/provenance hardening, audit A4/A5 | After AR3. Complete declared copied-binary source notices and exact fixtures, then explicit provenance invariants under optimized Python and PYTHONOPTIMIZE. Separate local slices as needed. |
 
@@ -1304,6 +1304,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps
    python3 tests/terminal_pty.py
    python3 tests/terminal_output_pty.py
+   python3 tests/cli_signal_policy_probe.py
    python3 tests/live_pty.py
    python3 tests/objects_pty.py
    python3 tests/diagnostics_pty.py
