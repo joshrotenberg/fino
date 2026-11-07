@@ -6597,3 +6597,128 @@ fast-forward integration from test/starter-delivery. After successful push,
 pause the existing heartbeat with the 30-minute cadence/name/thread/settings
 retained. No next implementation scope is selected. Audit proposals and release
 decisions await Josh's instruction.
+
+
+## November 7, 08:38 PST — AR2-A checked terminal-owned output
+
+Josh selected confirmed audit responses next, starting with CLI signal/output
+reliability, and re-enabled the saved 30-minute cadence with Claude review before
+merges. The selected queue is AR2 A1/A2, then AR3 A3 and AR4 A4/A5. Optional
+features/deferred tracks and license/release/platform choices retain separate
+scope. The existing automation was updated through its app action to ACTIVE;
+other saved settings are verified below. The completed-queue pause is superseded.
+
+Work began on fix/terminal-checked-output from clean main/origin 7836cc9 after
+a successful authorized fetch. No human edits were displaced. The short contract
+in docs/cli-reliability.md selected status1 for fatal terminal stdout write/flush
+errors, best-effort stderr and unchanged recoverable language/editor behavior.
+AR2 remains partial through the separate idle/drain CLI SIGINT policy and proof.
+
+The new actual process fixture first reproduced the unmodified A2 panic/status101
+at target/terminal-output/baseline.json/log. It now passes with checked results
+and document/page output using existing output::write_stdout, plus checked banner/
+input-cleared/editor notices. Every terminal-owned eprintln site now uses one
+best-effort report_diagnostic helper. Editor notice errors retain editor/draft
+recovery policy. All source/Runtime/process/project/embedding APIs, signal request
+semantics and output queue/router contracts retain their ownership. The CLI
+informational closed-reader success policy is separately tested.
+
+The first editing script's strict site-count guard stopped before writing. A
+subsequent broad macro rewrite malformed match-arm delimiters and cargo fmt
+rejected it. The file was restored from the clean baseline and the intended
+changes were applied explicitly. A build then caught the diagnostic field
+shadowing the initial helper name; naming it report_diagnostic resolved that.
+The retained build-fixed.log records this compiler failure, build-second.log
+passed and process-first.log/json passed the focused fixture. No production
+failure or failed check was hidden. A final connected-diagnostic control was
+added before the current full gate.
+
+The real pipe/file corpus checks connected output, closed stdout, simultaneous
+closed stderr, recoverable diagnostic stderr errors, native file-size write/flush
+failures, original prior effects and skipped later forms, document pages, public
+terminal embedding and colors. CLI static help still accepts a closed reader.
+Temporary files and copied executables keep checks separate from the checkout.
+No recursive own-project gate runs inside a task fixture. Existing full PTY
+suites cover interactive cancellation, paging, editor/draft and output routing.
+
+Changed files are src/terminal.rs, the new process fixture and CLI contract,
+ROADMAP/audit/runtime-reference docs and this log. Fresh full gate and required
+Claude review follow before integration. The next bounded action is AR2-B's
+explicit CLI idle/drain signal policy, preserving typed active interruption and
+public embedding's idle request semantics. Ordinary fixable bugs remain in
+progress, and the cadence stays active.
+
+
+The first current full gate passed all 70 serial checks with stable hashes at
+target/terminal-output-gate-20261107T083810. Counts are 219 Rust tests plus one
+rustdoc, strict Rust checks, 51 process/PTY suites, 12 probes and two exact provenance
+reconstruction scripts. Existing live/editor/pager/source/task/cancellation
+corpora passed. AR2-A's core fix is verified; AR2 remains partial through A1.
+
+Claude run-30/session-17 found no core blocker after reading the full staged
+diff and relevant terminal/output ownership. It did not inspect main.rs, fixture
+helpers or raw gate/focused receipts. The review raised early-error cleanup,
+editor recovery and interactive failure coverage questions. Primary source
+checks confirmed the primary-error RAII path already applies to early errors;
+the baseline panic skipped normal history append as well. Normal-completion
+history/draft reporting and secondary Drop errors are now explicit in the
+contract. Persisted drafts survive. Editor notice errors were selected as
+recoverable before coding and retain that policy, including a kept empty draft
+when its notice fails. No broad cleanup or editor API change was needed.
+
+Coverage text now distinguishes actual plain-terminal pipe/file failure tests
+from healthy interactive PTY compatibility. The fixture adds prior-effect and
+later-form cutoff proof for document output and checks the actual C-locale
+File too large error for a native stdout size failure. reporting_pty.success
+checks status0 and empty stderr in addition to exact stdout, verified locally.
+The asynchronous background queue retains its documented teardown policy; its
+output may fail after later forms have run. One diagnostic write_all would
+still permit partial writes, so best-effort writeln matches main's current
+policy without an atomicity claim. The existing external-printer route remains
+owned by its current presentation code. These are explicit scoped decisions.
+
+The required review receipt is target/terminal-output/claude-review.json. No
+review builds/tests/scripts/edits or permission bypasses occurred. The final
+fresh gate follows these documentation/fixture refinements; src/terminal.rs
+is unchanged from the first passing gate. The next bounded action stays AR2-B
+CLI idle/drain signal policy and actual process evidence, with cadence ACTIVE.
+
+
+The final post-review gate passed all 70 serial checks with stable recorded
+hashes at target/terminal-output-gate-20261107T084253. Primary verification
+confirmed every status/hash, independently counted 219 Rust tests plus one
+rustdoc, 51 process/PTY suites and 12 probes, and verified the retained baseline101
+panic. Both full passes include strict Rust checks and exact TOML/Test.Builder
+reconstruction. The earlier pass remains at
+target/terminal-output-gate-20261107T083810. Final Claude follow-up and reviewed
+integration follow below. AR2 stays partial through CLI idle/drain SIGINT work.
+
+An initial local all-link validation stopped at a pre-existing missing ignored
+October receipt referenced by ROADMAP. The scoped check then verified all newly
+introduced local links and recorded pre-existing missing links separately at
+target/terminal-output/local-links.json. No historical artifact was fabricated,
+link changed or unrelated scope added. No gate or production behavior failed
+after the documented corrections.
+
+
+Claude run-31/session-17 found no merge blocker and confirmed the explicit fatal/
+recoverable policy matches the code. It read the final contract/fixture diffs and
+verified reporting_pty.success, with prior terminal/output source review retained.
+It did not read main.rs, latest roadmap/progress or raw gate/hash/baseline receipts
+and did not independently verify counts. Primary verified all statuses/hashes/
+counts, the exact fixture entry at gate07 and best-effort main error/status
+handling locally. No denied access was reported. No review builds/tests/scripts
+or mutations occurred. Both review receipts remain under target/terminal-output.
+
+The failed-interactive-writer branches remain source-reviewed, with healthy
+interactive compatibility checked by the full existing PTY suites. Actual failure
+regressions cover plain terminal pipe/file output, its values/documents and
+public embedding. Native partial diagnostics and normal-completion history
+append are explicit existing policies. These coverage/behavior limits are not
+new blocking findings. Only this progress disposition changed after the final
+70-check stable-hash gate.
+
+AR2-A is ready for reviewed commit and fast-forward integration from
+fix/terminal-checked-output. AR2 is partial, with AR2-B signal phase/design and
+actual idle/drain fixtures next. The saved 30-minute schedule is ACTIVE and its
+name/cadence/thread/other settings match the saved paused configuration.

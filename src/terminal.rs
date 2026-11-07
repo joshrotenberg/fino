@@ -48,6 +48,11 @@ pub struct Options {
     pub history_file: Option<PathBuf>,
 }
 
+// Terminal diagnostics are best effort, including when stderr is disconnected.
+fn report_diagnostic(message: std::fmt::Arguments<'_>) {
+    let _ = writeln!(io::stderr().lock(), "{message}");
+}
+
 struct Closing(Arc<AtomicBool>);
 impl Drop for Closing {
     fn drop(&mut self) {
@@ -92,12 +97,14 @@ fn present(text: String, interactive: bool) -> io::Result<()> {
         {
             Ok(Some(status)) => {
                 if !status.success() && status.code().is_some() {
-                    eprintln!("Pager exited with {status}.");
+                    report_diagnostic(format_args!("Pager exited with {status}."));
                 }
                 return Ok(());
             }
             Ok(None) => {}
-            Err(error) => eprintln!("Pager: {error}; displaying plain output."),
+            Err(error) => {
+                report_diagnostic(format_args!("Pager: {error}; displaying plain output."))
+            }
         }
     }
     crate::output::write_stdout(format!("{text}\n"))
@@ -164,10 +171,10 @@ fn load_source(session: &Session, path: &std::path::Path, color: bool) -> Result
 
 fn saved_draft(draft: &Option<EditorDraft>) {
     if let Some(draft) = draft {
-        eprintln!(
+        report_diagnostic(format_args!(
             "Draft saved: {} (reopen with ,edit draft)",
             draft.path().display()
-        );
+        ));
     }
 }
 
@@ -175,7 +182,7 @@ fn discard_draft(draft: &mut Option<EditorDraft>) {
     if let Some(current) = draft
         && let Err(error) = current.discard()
     {
-        eprintln!("Draft cleanup: {error}");
+        report_diagnostic(format_args!("Draft cleanup: {error}"));
         saved_draft(draft);
         return;
     }
@@ -205,22 +212,26 @@ fn edit(
         let current = draft
             .as_ref()
             .ok_or_else(|| io::Error::other("no saved draft"))?;
-        println!("Editing draft: {}", current.path().display());
+        crate::output::write_stdout(format!("Editing draft: {}\n", current.path().display()))?;
         let status = {
             let _pause = gate.pause()?;
             ExternalEditor::from_env()?.edit(current)?
         };
         if !status.success() {
-            eprintln!("Editor ended with {status}; nothing submitted.");
+            report_diagnostic(format_args!(
+                "Editor ended with {status}; nothing submitted."
+            ));
             return Ok(None);
         }
         let source = current.read()?;
         if source.trim().is_empty() {
-            println!("Empty draft; nothing submitted.");
+            crate::output::write_stdout("Empty draft; nothing submitted.\n".into())?;
             discard_draft(draft);
             return Ok(None);
         }
-        println!("Draft ready: Enter submits; Ctrl-C cancels and keeps the saved file.");
+        crate::output::write_stdout(
+            "Draft ready: Enter submits; Ctrl-C cancels and keeps the saved file.\n".into(),
+        )?;
         // Editors conventionally append a final newline. Leave inner newlines
         // intact, and let the normal input boundary supply the terminating one.
         Ok(Some(
@@ -235,7 +246,7 @@ fn edit(
         Ok(Some(source)) => Some(source),
         other => {
             if let Err(error) = other {
-                eprintln!("Editor: {error}; nothing submitted.");
+                report_diagnostic(format_args!("Editor: {error}; nothing submitted."));
             }
             saved_draft(draft);
             None
@@ -413,10 +424,10 @@ fn run_inner(
             match editor.load_history(path) {
                 Ok(()) => {}
                 Err(ReadlineError::Io(err)) if err.kind() == io::ErrorKind::NotFound => {}
-                Err(err) => eprintln!("History: {err}"),
+                Err(err) => report_diagnostic(format_args!("History: {err}")),
             }
         }
-        println!("Fino · Lua 5.4 · (h) for help · ,exit to leave");
+        crate::output::write_stdout("Fino · Lua 5.4 · (h) for help · ,exit to leave\n".into())?;
         Some(editor)
     } else {
         None
@@ -461,7 +472,10 @@ fn run_inner(
                     if depth != 0 {
                         // A file must never consume the next terminal expression
                         // as an accidental continuation, even after comma commands.
-                        eprintln!("load {}: incomplete input cleared.", path.display());
+                        report_diagnostic(format_args!(
+                            "load {}: incomplete input cleared.",
+                            path.display()
+                        ));
                         event = session.advance(Submission::CancelInput)?;
                         continue;
                     }
@@ -496,7 +510,7 @@ fn run_inner(
                                         initial =
                                             edit(request, last_input.as_deref(), &mut draft, &gate)
                                     }
-                                    Err(message) => eprintln!("{message}"),
+                                    Err(message) => report_diagnostic(format_args!("{message}")),
                                 }
                                 event = Event::Read { depth };
                                 continue;
@@ -505,7 +519,9 @@ fn run_inner(
                                 if let Some(current) = &draft
                                     && let Err(error) = current.save(&line)
                                 {
-                                    eprintln!("Draft save: {error}; nothing submitted.");
+                                    report_diagnostic(format_args!(
+                                        "Draft save: {error}; nothing submitted."
+                                    ));
                                     initial = Some(line);
                                     event = Event::Read { depth };
                                     continue;
@@ -519,7 +535,7 @@ fn run_inner(
                             Some(format!("{line}\n"))
                         }
                         Err(ReadlineError::Interrupted) => {
-                            println!("Input cleared.");
+                            crate::output::write_stdout("Input cleared.\n".into())?;
                             if reviewing.is_some() {
                                 saved_draft(&draft);
                             }
@@ -539,9 +555,9 @@ fn run_inner(
                         None
                     } else {
                         if depth == 0 && edit_request(&line).is_some() {
-                            eprintln!(
+                            report_diagnostic(format_args!(
                                 "External editor requires an interactive terminal; nothing submitted."
-                            );
+                            ));
                             event = Event::Read { depth };
                             continue;
                         }
@@ -563,7 +579,7 @@ fn run_inner(
                                     input = source;
                                 }
                                 Err(error) => {
-                                    eprintln!("{error}");
+                                    report_diagnostic(format_args!("{error}"));
                                     if submitted_draft {
                                         draft_failed = true;
                                     }
@@ -578,7 +594,7 @@ fn run_inner(
                 }
             }
             Event::Values(values) => {
-                println!("{}", paint(&values.join("\t"), color));
+                crate::output::write_stdout(format!("{}\n", paint(&values.join("\t"), color)))?;
                 session.advance(Submission::Continue)?
             }
             Event::Page(text) => {
@@ -597,9 +613,12 @@ fn run_inner(
                     draft_failed = true;
                 }
                 if kind == "Interrupted" {
-                    eprintln!("Evaluation interrupted.");
+                    report_diagnostic(format_args!("Evaluation interrupted."));
                 } else if kind != "InputCancelled" {
-                    eprintln!("{}", diagnostic.render(&kind, &message, color));
+                    report_diagnostic(format_args!(
+                        "{}",
+                        diagnostic.render(&kind, &message, color)
+                    ));
                 }
                 session.advance(Submission::Continue)?
             }

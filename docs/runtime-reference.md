@@ -936,3 +936,17 @@ license is retained in vendor/FENNEL-LICENSE from upstream tag 1.6.1.
 References: [Fennel API](https://github.com/bakpakin/Fennel/blob/1.6.1/api.md),
 [mlua](https://docs.rs/mlua/0.12.2/mlua/),
 [rustyline](https://docs.rs/rustyline/19.0.0/rustyline/).
+
+
+### Terminal output failures
+
+The terminal frontend checks result/document stdout writes and flushes. A failure
+returns an I/O error to the owner and makes the CLI exit 1, preserving already
+evaluated effects and written bytes while stopping later input. Terminal
+diagnostics use best-effort stderr, so a closed diagnostic reader keeps ordinary
+recoverable error/next-form behavior. Interactive notices use checked writes,
+with editor notice failures using recoverable draft handling. Healthy interactive
+compatibility is verified by the PTY suites, and pipe/file failures by the plain-
+terminal regression corpus. Public embedding owns
+its returned error policy. The CLI phase/signal work is tracked separately in
+[cli-reliability.md](cli-reliability.md).

@@ -212,3 +212,15 @@ The 57-command gate with 188 Rust tests plus rustdoc, 40 PTY suites and 12 probe
 belongs to the inherited D2 checkpoint. This documentation-only assessment does
 not rerun that gate or establish upstream codec conformance, full dependency
 correctness, MSRV compatibility, platform support or release readiness.
+
+
+## November 7 selection
+
+After completed TR1–TR3, Josh selected the confirmed audit findings next,
+starting with CLI signal/output reliability, and re-enabled the saved cadence.
+The current queue is AR2 (A1/A2), AR3 (A3), then AR4 (A4/A5), with read-only
+Claude review before each merge. The CLI output contract and bounded first slice
+are in [cli-reliability.md](cli-reliability.md). AR2 remains partial until its
+idle/drain signal policy and current full acceptance gate pass. The original
+observations above remain baseline evidence. Optional usability/features and
+release/license/platform proposals await later scope.

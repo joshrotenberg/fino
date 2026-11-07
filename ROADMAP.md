@@ -245,7 +245,30 @@ The completed R/S milestones provide the foundation. Project task workflows now
 supply the primary evidence for the scope/order of the later milestones. These are
 product priorities, not permission to implement every phase automatically.
 
-### Current execution queue — task-runner onboarding, November 6, 2026
+### Current execution queue — audit reliability, November 7, 2026
+
+Josh selected the confirmed audit findings next, starting with CLI signal/output
+reliability, and re-enabled the saved 30-minute cadence. The selected queue is
+**AR2 -> AR3 -> AR4**. This supersedes the completed onboarding queue's pause.
+Implementation remains local/direct, with read-only Claude review through kit
+before every merge. Preserve task-runner-first ordinary functions and compatible
+Lua-library reuse, and use existing host facilities for demonstrated CLI gaps.
+
+| Order | Increment | Bounded scope |
+| --- | --- | --- |
+| AR2 | CLI signal/output reliability, audit A1/A2 | Partial. AR2-A verifies checked terminal stdout and best-effort diagnostics with actual pipe/native failure regressions. AR2-B settles CLI idle/drain SIGINT phase/status/partial-output policy and implements verified cancellation. Contract in docs/cli-reliability.md. |
+| AR3 | Bounded TOML diagnostics, audit A3 | After AR2. Plain newline search and bounded line/caret construction in the reproducible derived engine, preserving original pin, real lines, expected-error identities and native interruption. |
+| AR4 | Notices/provenance hardening, audit A4/A5 | After AR3. Complete declared copied-binary source notices and exact fixtures, then explicit provenance invariants under optimized Python and PYTHONOPTIMIZE. Separate local slices as needed. |
+
+Before accepting each milestone run the fresh complete current gate plus new
+applicable fixtures and provenance reconstruction. Keep failure/partial-effect
+receipts honest. Complete a coherent slice per interval, with intervals as cadence.
+Keep this existing schedule active for the selected queue. Pause after verified
+AR2–AR4 completion for the next human scope decision, preserving other settings.
+Optional usability/feature proposals, licensing/release/platform decisions and
+deferred integration tracks require later scope.
+
+### Completed queue — task-runner onboarding, November 6, 2026
 
 Josh requested the next few task-runner-first items, a release-oriented README,
 and resumption of the saved 30-minute cadence. The T2–T4 queue below is complete.
@@ -270,8 +293,8 @@ TR3-C3A adds ordinary nine-operation build/run-build functions and TR3-C3B
 registers the lazy build task. TR3-C4A adds ordinary scope-aware verify/run-verify.
 TR3-C4B registers the lazy scope-aware verify task.
 TR3-D verifies explicit copied-source and relocated ordinary-Lua delivery.
-The selected TR1–TR3 queue is complete. Stop for the next human scope decision
-and retain the saved cadence in its paused state.
+The TR1–TR3 queue completed and its cadence was paused. The November 7 audit
+queue above now supplies the current selection.
 Complete one coherent chunk per interval and resume partial selected work.
 
 | Order | Increment | Purpose / first bounded action |
@@ -298,9 +321,9 @@ No production changes or pins were modified by the assessment.
 
 Proposed next choices are CLI signal/output reliability, bounded TOML error
 construction, then notice/provenance hardening. These proposals await human scope
-selection. TR2 and TR3 subsequently completed. The saved cadence is paused
-for the next human scope decision. Keep Claude review before future merges.
-Do not automatically implement audit proposals or reopen deferred tracks.
+selection. TR2 and TR3 subsequently completed. Josh selected the confirmed
+A1–A5 responses on November 7 through AR2–AR4 above. Keep Claude review before
+merges. Optional proposals and deferred tracks require later selection.
 
 **TR1 acceptance.** Select the exact standalone --version output using Cargo's
 package version before coding (initial target: fino 0.1.0 plus newline, derived
@@ -1280,6 +1303,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    cargo build --offline --locked --all-targets
    RUSTDOCFLAGS='-D warnings' cargo doc --offline --locked --no-deps
    python3 tests/terminal_pty.py
+   python3 tests/terminal_output_pty.py
    python3 tests/live_pty.py
    python3 tests/objects_pty.py
    python3 tests/diagnostics_pty.py
