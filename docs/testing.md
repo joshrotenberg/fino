@@ -341,3 +341,26 @@ Successful task -i and public embedding retain the actual returned workspace.
 Failed task invocation follows existing status-1/130 handling and its existing
 interactive-entry policy. Executable Fennel task registration and complete
 compiled/copied dependency delivery follow as separate TR2 slices.
+
+## TR2-D3 executable Fennel registration
+
+The opt-in example is examples/testing/fennel/fino.fnl, separate from the static
+manifest. Its version-1 config declares literal paths ["../..",
+"../../../vendor/testmore/compat"], selecting the same examples modules and
+qualified engine relative to its canonical manifest root. It has one ordinary
+documented test closure with empty display args. The closure validates exactly
+zero arguments before requiring testing.tasks, then delegates directly to that
+module's existing test function. Explicit nil/false/--help are arguments and fail
+validation. The facade adds no output or result transformation.
+
+Config setup constructs tables/functions only. Listing/help evaluates this trusted
+Fennel setup under the existing executable-config policy, with no task dispatch,
+optional imports, input reads, tool probes or startup. The static TOML query
+contract remains unchanged. Task execution inherits existing checked summary,
+failure/status-1, native interruption/status-130 and live workspace/helper identity
+ownership. Caller data paths remain caller-relative. Normal cache/preload rules,
+argv restoration, explicit project selection and nearest discovery remain owned
+by the project loader. No new project format or runtime API is required.
+
+The executable form is one bounded TR2 slice. Complete compiled/copied source-free
+dependency/notices delivery and fresh final acceptance remain separate work.

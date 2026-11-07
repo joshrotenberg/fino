@@ -1,4 +1,4 @@
-"""Static test task, real pipes/statuses, signal handling and live PTY returns."""
+"""Test-task forms, real pipes/statuses, signal handling and live PTY returns."""
 import json
 import os
 from pathlib import Path
@@ -16,7 +16,7 @@ from terminal_pty import EXE, ROOT, Shell
 SUMMARY = 'Checked 5 of 5 case(s), 0 failed, 8 assertion(s).\n'
 
 
-def check():
+def check(*, fennel=False):
     observations = []
     with tempfile.TemporaryDirectory(prefix='fino test task café ') as tmp:
         root = Path(tmp)
@@ -33,7 +33,12 @@ def check():
         dependency.mkdir(parents=True)
         shutil.copy2(ROOT / 'vendor/testmore/compat/Test/Builder.lua', dependency / 'Builder.lua')
         manifest = project / 'fino.toml'
-        alias = root / 'selected manifest.toml'
+        if fennel:
+            config = project / 'fennel'
+            config.mkdir()
+            manifest = config / 'fino.fnl'
+            shutil.copy2(ROOT / 'examples/testing/fennel/fino.fnl', manifest)
+        alias = root / ('selected manifest.fnl' if fennel else 'selected manifest.toml')
         alias.symlink_to(manifest)
         (caller / '.repl.fnl').write_text('(error :STARTUP_RAN)')
         env = dict(os.environ, TERM='xterm-256color')
@@ -51,10 +56,10 @@ def check():
                                  'stdout': result.stdout, 'stderr': result.stderr})
             return result
 
-        for selection in (manifest, alias, Path(os.path.relpath(project, caller))):
+        for selection in (manifest, alias, Path(os.path.relpath(manifest.parent, caller))):
             result = invoke('--task', 'test', selection=selection)
             assert result.returncode == 0 and result.stdout == SUMMARY and not result.stderr, result
-        nested = project / 'nested'
+        nested = manifest.parent / 'nested'
         nested.mkdir()
         discovered = subprocess.run([str(EXE), '--task', 'test'], cwd=nested, env=env,
                                     capture_output=True, text=True, timeout=10)
@@ -112,7 +117,7 @@ def check():
         fixed = invoke('--task', 'test')
         assert fixed.returncode == 0 and fixed.stdout == SUMMARY and not fixed.stderr, fixed
 
-        # Help/listing remains static even with task code and all dependencies absent.
+        # Queries work with task code and all optional dependencies absent.
         saved = root / 'saved source'
         saved.mkdir()
         for name in ('tasks.fnl', 'test_tools.fnl', 'summary_tests.fnl'):
@@ -172,13 +177,17 @@ def check():
             shell.send('(workspace.descr\t)\r')
             shell.expect('"Checked 5 of 5 case(s), 0 failed, 8 assertion(s)."')
             shell.expect('fnl[3]> ')
+            shell.send('(values (type (. (repl.help workspace.describe) :text)) (type (. (repl.source workspace.describe) :text)))\r')
+            shell.expect('"string"\t"string"\r\n')
+            shell.expect('fnl[4]> ')
             shell.close()
         finally:
             shell.cleanup()
     destination = os.environ.get('FINO_TESTING_TASKS_EVIDENCE')
     if destination:
         Path(destination).write_text(json.dumps(observations, indent=2) + '\n')
-    print('Fennel test task passed: inert static metadata, live return, real failure-1/correction, checked pipes/files, literal roots/cwd, SIGINT-130 and PTY continuation')
+    form = 'executable Fennel' if fennel else 'static TOML'
+    print(form + ' test task passed: inert queries, live return, real failure-1/correction, checked pipes/files, literal roots/cwd, SIGINT-130 and PTY continuation')
 
 
 if __name__ == '__main__':

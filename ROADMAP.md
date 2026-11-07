@@ -259,13 +259,14 @@ and real summary suite against [the recorded contract](docs/testing.md). TR2-D2
 adds the ordinary checked wrapper and static test task. AR1 now records the
 whole-project Claude audit and locally verified findings in
 [docs/project-audit.md](docs/project-audit.md). Remaining task/live/artifact
-delivery stays selected pending human reprioritization.
+delivery stays selected pending human reprioritization. TR2-D3 adds the separate
+opt-in executable Fennel test project through the same ordinary wrapper.
 Complete one coherent chunk per interval and resume partial selected work.
 
 | Order | Increment | Purpose / first bounded action |
 | --- | --- | --- |
 | TR1 | Tool identity with --version | Complete November 6. Cargo-derived package version, existing early help/query output handling, literal source/task boundaries, copied release identity. Fresh 52-command gate plus provenance/copy passed with 176 Rust tests + rustdoc, 39 PTY suites and eight probes. Contract in docs/cli-identity.md. |
-| TR2 | Reuse a Lua test library for Fennel tasks | Partial. Ordinary check/run functions now back a static test task with inert queries, checked output, live success returns and failure status 1. Fennel task/artifact delivery and final acceptance follow the planned audit. |
+| TR2 | Reuse a Lua test library for Fennel tasks | Partial. Ordinary check/run functions back static TOML and executable Fennel task forms with inert task queries, checked output, live success returns and failure status 1. Complete compiled/copied artifact delivery and final acceptance remain. |
 | TR3 | Copyable Fennel project starter and verify workflow | Apply TR2 to a small actual Fennel command with separate source/test/task modules and explicit check -> test -> build calls. A source-tree starter and documented copy recipe, not an init generator or resolver. |
 
 Josh requested Claude review through kit before merges. Apply it to the current
@@ -1300,6 +1301,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/testbuilder_design_probe.py
    python3 tests/testing_functions_probe.py
    python3 tests/testing_tasks_pty.py
+   python3 tests/testing_fennel_project_pty.py
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
    python3 tests/development_build_pty.py

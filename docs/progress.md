@@ -5163,3 +5163,112 @@ A sandboxed origin refresh initially failed DNS resolution. The authorized
 network-capable retry succeeded, and main/origin/main remained at the reviewed
 baseline. This docs-only reviewed chunk is ready for normal commit, fast-forward
 integration and push. No source integration/reverification was needed.
+
+## November 06, 2026 22:07 PST — TR2-D3 opt-in executable Fennel test project
+
+State is verified coherent task-form slice, with TR2 still partial pending complete
+compiled/copied source-free artifact/notices delivery and final acceptance. I
+started from clean main/origin/main 5319cda, fetched the private origin and created
+feat/fennel-test-project. No partial work or human edits required reconciliation.
+The kit skill/current Claude review tool remains the required pre-merge workflow.
+Audit proposals remain unselected and no audit reproduction/fix was replayed.
+
+The settled contract in docs/testing.md precedes implementation. New
+examples/testing/fennel/fino.fnl returns one version-1 config with literal paths
+["../..", "../../../vendor/testmore/compat"]. Its ordinary documented test closure
+checks exactly zero arguments before requiring testing.tasks, then tail-delegates
+to that module's unchanged test. The facade adds no output/result conversion.
+Setup constructs only tables/functions. Query evaluation retains trusted Fennel
+config effects in the general contract, with this config importing no optional
+code and running no cases. Static examples/testing/fino.toml and existing
+caller/suite/task functions remain byte-identical. Source roots follow the
+resolved manifest, data uses caller cwd, and normal cache/preload/argv semantics
+stay with the existing loader. No Rust runtime or process API changed.
+
+Three new Rust embedding tests verify setup/help/source and strict arity before
+poisoned imports, cached lazy delegation, exact nil/false/multiple-return arity,
+original hostile-error identity and original config function references. Actual
+project invocation retains the real returned workspace, original case/functions/
+child data/chunks and live helpers across edits and independent repeated runs.
+Expected failed assertions keep prior effects and skip wrapper output. Actual
+native Interrupted retains its typed identity through project invocation, then
+a fresh operation succeeds and the handle is idle again.
+
+The shared process/PTY corpus now selects static TOML by default or the nested
+Fennel config explicitly. A small new executable suite calls that same corpus
+for Fennel, preserving every existing static task assertion. Both verify literal
+other-cwd/directory/file/relative/symlink roots, nearest discovery, original live
+-i returns, connected/closed readers and native file-output failure, genuinely
+failed-99/corrected-2 cases, invalid literal --help before suite import, task
+queries with modules/engine absent and poisoned startup, caller-relative reads,
+SIGINT/status 130 and real terminal continuation/completion/help/source. Temporary
+fixture copies own all source mutations and renames. The nested config avoids
+same-directory ambiguity and leaves all existing manifests intact.
+
+Fresh focused checks passed three Rust tests and both task process/PTY suites.
+The full current 58-command ROADMAP gate then passed, followed by both exact
+provenance reconstruction checks, 60 serial commands total. Results include
+191 Rust tests plus one rustdoc example, strict all-target Clippy, fmt, all-target
+build, warnings-denied rustdoc, 41 PTY suites and 12 probes. All implementation/
+test/docs hashes stayed stable throughout that gate. Receipts are at
+/Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/testing-fennel-project-gate-20261106T220418
+with source-before.json, results.json and 01–60.log. Earlier gates are inherited
+only. No behavior check failed. An initial multi-file patch had a README context
+mismatch and applied no writes; correcting the anchor applied the intended patch.
+
+Changed files are the new config, docs/testing.md, examples/testing/README.md,
+ROADMAP.md, tests/testing_fennel_project.rs, shared testing_tasks_pty.py, its new
+Fennel entry suite and this log. Partial TR2 is recorded explicitly. The useful
+command is target/debug/fino --project examples/testing/fennel --task test,
+printing Checked 5 of 5 case(s), 0 failed, 8 assertion(s). and returning the
+original workspace on success. Test failures remain status 1, interruption 130.
+
+Decisions are to reuse ordinary wrapper functions and the existing process/PTY
+corpus, with no new dependency, DSL or runtime support. Blockers are none at the
+verification checkpoint. Next bounded action is complete explicit compiled/
+copied source-free test caller/task dependency and notices delivery. The cadence
+stays ACTIVE. Claude review receipt/disposition follows before integration.
+
+### TR2-D3 Claude review receipt and disposition
+
+Claude kit run-8/session-6 completed on the configured Sonnet review profile and
+reported no blockers or concrete bugs in the staged implementation/tests. It
+checked validation/tail delegation, roots, workspace aliases, preserved static
+assertions and shared real-output/signal coverage. It ran no checks or edits and
+did not inspect gate receipts or read the docs diff line by line. I locally
+verified 60 successful command statuses, 191 Rust tests plus one rustdoc and
+stable gate source hashes except this subsequent progress entry. The receipt is
+target/testing-fennel-project/claude-review.json. Its documented coverage limit
+is addressed by a bounded follow-up on docs/results before integration.
+
+The reviewer suggested exact stderr/traceback formatting assertions and noted
+shared-fixture coupling. Status 1 is already asserted directly for invalid
+arguments in both forms. Both the original TOML target and Fennel facade use
+Fennel assert for that check; the review's Rust-origin distinction is inaccurate.
+Exact diagnostic formatting is not selected behavior here. The Rust inertness
+stubs guard Lua side effects, with no claim that Rust filesystem loading is
+absent for executable configs. New lower-level write-failure mocks are unnecessary
+because unchanged-wrapper mocks plus shared real-process failures already cover
+that boundary. Existing coverage was retained.
+
+I verified the Fennel fixture keeps the static manifest in its parent testing
+directory and the sole fino.fnl in the nested directory. Nearest discovery and
+directory selection pass in that concrete layout. Same-directory ambiguity
+coverage belongs to the existing loader suites, which also passed. README now
+explicitly states this example still uses source modules/engine on disk, with
+complete compiled/copied source-free delivery deferred. No functional correction
+was needed after review. These final changes are documentation-only.
+
+Claude follow-up run-9/session-6 read all four staged docs diffs and results.json/
+01.log, confirmed 60 status-0 commands and 191 Rust plus one rustdoc, and reported
+no blockers or inconsistencies. It acknowledged the two corrected assumptions.
+It relied on result statuses for logs 02–60 and did not hash sources or reconstruct
+provenance independently. I verified those locally and explicitly counted 41 PTY
+and 12 probe commands. The follow-up receipt is in
+target/testing-fennel-project/claude-review-followup.json.
+No implementation/test source changed after the passing gate. Only this progress
+entry and the README's delivery limitation changed. A separate checkout task
+smoke command printed the expected five-case/eight-assertion success summary.
+The review continuation initially rejected redundant provider/cwd arguments
+without starting a run; using the existing Claude session alone succeeded.
+The verified slice is ready for the normal commit/fast-forward/push workflow.

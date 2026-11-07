@@ -33,6 +33,34 @@ The manifest's literal paths select the examples source root and pinned optional
 engine relative to the resolved manifest directory. Absolute --project paths
 work from another cwd. Data paths in ordinary cases stay caller-relative.
 
+## Executable Fennel project
+
+A separate opt-in config delegates to the same ordinary testing.tasks.test
+function. Select it explicitly from the checkout
+
+```sh
+target/debug/fino --project examples/testing/fennel --tasks
+target/debug/fino --project examples/testing/fennel --task-help test
+target/debug/fino --project examples/testing/fennel --task test
+target/debug/fino --no-init --project examples/testing/fennel -i --task test
+```
+
+It accepts zero task arguments and returns the original successful workspace
+with the same checked output and status-1/130 policy. Config setup defines only
+tables/functions. Listing/help evaluates this trusted Fennel setup without
+importing task modules, initializing the optional engine or running cases.
+Executable configs retain the general policy that author-written setup can have
+effects. Static TOML queries keep their no-VM behavior.
+
+The nested directory avoids a same-directory format ambiguity. Its literal paths
+select the same examples source root and pinned engine relative to the resolved
+config. An absolute --project selection works from another cwd, with caller data
+paths unchanged. Passing --help after --task is a literal task argument and fails
+zero-argument validation before optional imports.
+
+This example currently uses its source modules and pinned engine on disk. Complete
+compiled/copied source-free delivery is a later TR2 slice.
+
 ## Data-returning scripts and functions
 
 The quiet data script returns assertion failures as live data with process
