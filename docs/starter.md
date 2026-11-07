@@ -1,8 +1,9 @@
 # Copyable Fennel starter — TR3 contract
 
-TR3-A selects the design below. The starter is planned under examples/starter.
-Implementation, preparation/delivery fixtures and milestone acceptance follow in
-separate bounded increments. The selected tool is `textstats FILE`, a small
+TR3-A selects the design below. TR3-B implements the source tool, ordinary cases
+and frozen fresh-copy recipe under examples/starter. Project setup/workflows,
+complete delivery and milestone acceptance follow in bounded increments.
+The selected tool is `textstats FILE`, a small
 whole-file byte/line/word counter with an editable returned row.
 
 ## Tool and reuse
@@ -55,7 +56,8 @@ This requires no additional library or Rust binding. There is no public copy API
 
 ## Layout and explicit preparation
 
-The checked-in starter contains the following ordinary source files.
+The complete planned starter layout is below. Config and task-module integration
+follow the source slice.
 
 ```text
 examples/starter/
@@ -72,7 +74,8 @@ The README's explicit fresh-destination recipe copies that tree, then supplies
 the following existing files. It rejects existing destinations and retains
 partial effects after failure. It runs no network or package resolution.
 Use the README's explicit Unix shell mkdir/cp recipe for this source-tree
-preparation, including cp -R of the complete vendor/testmore directory. Verify
+preparation, copying the declared starter files and complete selected ten-file
+vendor/testmore tree by explicit filenames. Verify
 every selected file against the baseline tree and its content/relationship
 manifests. This preparation is separate from the fixed-file build copies below.
 
@@ -308,5 +311,5 @@ child cleanup/reaping. Keep that distinction and the original native fields.
 
 Every chunk uses local implementation, focused checks, Claude kit review and the
 normal branch/commit/merge/push cycle. TR1/TR2 and the prior audit are inherited
-foundations. No starter implementation or milestone acceptance is claimed by
-this design checkpoint.
+foundations. TR3-B verifies the source/preparation slice. Project/workflow and
+full delivery acceptance follow in TR3-C/D.

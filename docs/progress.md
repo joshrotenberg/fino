@@ -5550,3 +5550,136 @@ Final owned whitespace/link/count checks and tracked source hashes pass. The ful
 Rust/PTY gate stays inherited, with no TR3 implementation claim. This design-only
 chunk is ready for normal commit/fast-forward/push. Next is the bounded source
 counter/test factory/fresh-copy recipe slice, with the cadence active.
+
+## November 06, 2026 23:45 PST — TR3-B source counter, ordinary cases and frozen copy recipe
+
+State is verified source/preparation slice, with TR3 still partial through project
+setup/host workflows and full interaction/compiled delivery acceptance. I read
+current roadmap/progress/starter contracts and source, fetched clean
+main/origin/main b160b94 and created feat/starter-source-tool. No partial work or
+human edits required reconciliation. The settled design and previous milestones
+were carried forward without replaying their probes or qualification work.
+
+New examples/starter/src/textstats.fnl exports documented ordinary count/read/run.
+Import defines functions. Arity/label/path checks precede optional imports and
+I/O, with invalid text delegated to the existing report.summary count argument
+error. count/read augment and return that dependency's exact original plain row.
+Its describe closure reads current fields, retains live edits and performs no
+reread/output; ordinary numeric formatting errors stay visible. run reads once,
+checks one stdout write and flush, preserves returned/thrown error objects
+including false, and returns that exact row. Source main.fnl validates one FILE
+before imports and treats --help as a literal filename. File data uses caller cwd.
+
+New tests/textstats_tests.fnl constructs seven ordinary cases without running
+bodies or loading the engine. It reuses five existing cases with actual
+textstats.count, then adds mutable-description and binary/literal-label cases.
+The TR2 engine/caller/case functions remain byte-identical. Every case receives
+the actual builder. Expected failures stay data in check and status 1 in the
+existing run wrapper. Project config and workflow tasks are not implemented yet.
+
+The README's exact explicit shell staging recipe rejects existing destinations/
+symlinks, verifies frozen source bytes with local shasum, then mkdir/copies the
+source tree, four Fino-owned helper modules, complete ten-file Test.Builder tree
+and four vendored-source notices. dependencies.sha256 fixes all 18 selected input
+files to the design's fbaeadf baseline. NOTICE.md records source/engine provenance
+and licensing scope. Local shell cp/mkdir/shasum are preparation requirements,
+with no new runtime/library/binding/resolver. Source execution requires Fino and
+its copied module tree. Source/build artifacts are not published and no project
+license is selected. The source README is usable after copying and describes
+pending project/workflow integration explicitly.
+
+Four new Rust embedding tests cover inert metadata/help/source and invalid
+requests before dependencies/I/O, actual row/helper/function/definition aliases,
+live edits and normal formatting errors, seven real passing cases and genuine
+failure/correction with independent builders, read-once/checked write+flush,
+returned/thrown string/table/false/nil errors and earlier effects. Actual native
+Interrupted injected from read/write/flush stays typed by identity and a fresh
+operation recovers. No automatic error/result normalization or repeated reads.
+
+The new starter_source_pty.py executes the exact README recipe in a temporary
+supply/caller/prepared tree with spaces/semicolon/question mark/Unicode paths,
+compares every input/staged hash and the exact vendor tree, tests fresh-directory/
+broken-symlink guards and rejects changed dependency bytes before output creation.
+Only temporary fixture source is mutated. A copied Fino with ambient/native/init
+paths poisoned runs the source from another cwd and a symlinked entry, including
+binary files and a literal --help filename. Arity rejects before poisoned report
+imports, check/compile skip runtime bodies, missing files and actual closed-reader/
+file-output failures return status 1 without panic. A fixture-owned host-probe.toml
+supplies module roots for direct calls, without pretending the starter has a
+project manifest. A genuine expected-99 case fails then passes after correcting
+the temporary source. Construction/help remain inert with a poisoned engine.
+Piped -i and a real PTY retain original row identity, edits, help/source/completion/
+inspection, actual SIGINT prior effects and recovery after restoring the dependency.
+
+Focused source checks and all four Rust tests/the new process-PTY suite passed.
+The fresh full current 60-command ROADMAP gate then passed, plus both provenance
+reconstruction checks, 62 serial commands total. Counts are 195 Rust tests plus
+one rustdoc example, strict all-target Clippy/fmt/build/warnings-denied rustdoc,
+43 PTY suites and 12 probes. Implementation/test/docs hashes stayed stable through
+the gate. No behavior check failed. Final source-slice status wording in
+README/ROADMAP/docs was reviewed separately from runtime verification. Receipts
+are at /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/starter-source-gate-20261106T235241
+with source-before.json, results.json and 01–62.log, plus focused process.json/log
+under target/starter-source. Prior gate results are inherited only.
+
+Changed files are the six-file starter source/docs/manifest tree, tests/
+starter_source.rs, tests/starter_source_pty.py, ROADMAP.md, docs/starter.md and this
+log. No core/runtime/vendor implementation changed. Blockers are none at this
+verification checkpoint. Next bounded action is TR3-C project setup and explicit
+check task integration, then the remaining workflows in reviewable slices.
+The cadence stays ACTIVE. Claude review/disposition follows before integration.
+
+### TR3-B Claude review and copy-recipe correction
+
+Claude kit run-14/session-9 found no blockers in the source/API design, and
+reported incomplete recipe/coverage details. It read only the first 120 PTY
+fixture lines and did not inspect full gate receipts or unchanged report/tool
+sources. An attempted shasum check was denied by its read-only profile, with no
+execution or changes. The raw result is target/starter-source/claude-review.json.
+Primary verification owns the actual checks and byte comparisons. A bounded
+follow-up reads the remaining fixture and exact receipt paths before integration.
+
+I addressed the recursive-copy finding by copying only the six declared starter
+files and exact ten selected vendor files. Frozen source manifests still cover
+all 18 incoming dependency/notice inputs. The fixture plants stray vendor/source
+files, including a shadowing textstats.lua and .DS_Store, then proves exclusion
+and exact vendor inventory. The retained dependencies.sha256 is now explicitly
+described as supply-root provenance, with destination mapping in the copy
+commands. Local Unix shasum/tool requirements and current macOS evidence are
+explicit. A missing-tool process rejects before output creation. An injected
+missing owned NOTICE proves cp failure stops while retaining the already-copied
+README; later source/lib files remain absent. Temporary input is restored.
+
+Source row decoration is already explicit in README/contract and is intentional.
+Idle InterruptHandle.request returns false before arming any cancellation, as
+src/interrupt.rs specifies, so the existing post-recovery assertion is valid.
+run owns arity validation and delegates to read's full path guard; the dependency
+retains its own string assertion. No source function change was required. Numeric
+field coercions/errors remain ordinary formatting behavior. Additional platforms
+and helper APIs retain their separate scope.
+
+A first multi-file documentation patch had a mismatched context and applied no
+writes, then the corrected patch succeeded. After recipe/fixture changes, all 62
+final gate commands passed again with stable source hashes at
+target/starter-source-gate-20261106T235241. The first full passing gate remains at
+target/starter-source-gate-20261106T234158. Counts are again 195 Rust tests plus
+one doc test, 43 PTY suites, 12 probes and strict checks. Final focused evidence
+also passed. This is still TR3-B only, with project/config workflows pending.
+
+Claude follow-up run-15/session-9 read the full remaining PTY fixture and exact
+final results.json/01.log, confirmed 62 status-0 commands and 195 Rust plus one
+doc test, and found no blockers. It checked explicit file inventory, all copy/
+missing-tool/changed-byte/partial-failure guards, native output failures and live
+REPL/SIGINT recovery. It did not hash source or read later gate logs/focused
+process.json, and only sampled the larger contract/progress diff. Those checks
+remain locally verified. The receipt is
+target/starter-source/claude-review-followup.json. Ordinary hash/copy steps are
+separate local operations, with no transaction guarantee against concurrent
+source changes. Fixed timeouts and platform-native error wording are scoped to
+the current local acceptance environment, with no new platform claim.
+
+No implementation/test source changed after the final passing gate and review.
+The source APIs/copy recipe now satisfy the selected TR3-B scope. TR3 remains
+partial. Final owned whitespace/reference/hash checks passed before normal
+commit/fast-forward integration and private origin/main push. Next is the
+separate config/run/check integration slice, with the cadence active.
