@@ -169,14 +169,17 @@ where practical, with documented pins, notices and delivery boundaries.
   paging, editors, rendering, reloads, script semantics and native objects.
 - [Real tool walkthroughs](docs/reporting.md): reporting, [JSON output](docs/report-json.md)
   and an editable [TOML workspace](examples/toml/README.md).
+- [Ordinary test tasks](examples/testing/README.md) reuse a pinned Lua engine, with
+  [live result and delivery contracts](docs/testing.md).
 - [Embed Fino in Rust](docs/embedding.md): public APIs, ownership and shutdown.
 - [Roadmap](ROADMAP.md) and [development tasks](docs/development-tasks.md): selected
   work and the separate full acceptance gate.
 
 ## Before a first release
 
-The next task-runner work covers reusable Lua-backed tests and a copyable Fennel
-project starter. The roadmap separates those local increments
+Reusable Lua-backed test tasks and their explicit compiled delivery are available.
+The next task-runner work is a copyable Fennel project starter. The roadmap
+separates local increments
 from publishing, installation and platform expansion.
 
 A project license has not been selected or added yet. Third-party notices are

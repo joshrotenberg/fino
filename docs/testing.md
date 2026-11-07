@@ -1,5 +1,10 @@
 # Ordinary Fennel test tasks
 
+TR2 is accepted. The [runnable example](../examples/testing/README.md) covers the
+ordinary caller, both project forms and explicit compiled delivery. The sections
+below retain the initial requirements and qualification history, followed by the
+implemented contracts and final acceptance evidence.
+
 TR2-A begins with source qualification for a project-owned test caller. The first
 suite will exercise report.summary.count, an existing ordinary Fennel function
 used by the reporting command. Cases cover empty input, trailing and missing
@@ -362,5 +367,67 @@ ownership. Caller data paths remain caller-relative. Normal cache/preload rules,
 argv restoration, explicit project selection and nearest discovery remain owned
 by the project loader. No new project format or runtime API is required.
 
-The executable form is one bounded TR2 slice. Complete compiled/copied source-free
-dependency/notices delivery and fresh final acceptance remain separate work.
+The executable form was one bounded TR2 slice. Compiled/copied delivery and final
+acceptance followed in TR2-D4 below.
+
+## TR2-D4 explicit delivery boundary
+
+The portable artifact mirrors the relevant checkout layout. Compile exactly
+test-summary.fnl, testing/test_tools.fnl, testing/summary_tests.fnl,
+testing/tasks.fnl and report/summary.fnl under an examples directory, retaining
+their relative module names and changing the suffix to .lua. Copy the unchanged
+examples/testing/fino.toml so its literal paths still select those modules and
+vendor/testmore/compat. Copy the complete vendor/testmore tree, including original
+source, COPYRIGHT, documentation, immutable manifests, derived source and patch.
+The runtime engine remains optional, project-owned and resolved by ordinary require.
+
+An ordinary Lua host receives an explicit LUA_PATH containing only the artifact's
+examples/?.lua and vendor/testmore/compat/?.lua, with no default-path expansion.
+Lua interprets semicolons and question marks in package.path as syntax. The
+relocation fixture therefore uses a simple directory symlink for its lookup
+templates while retaining those literal characters in the real artifact name.
+Path setup stays an explicit host responsibility.
+Native module lookup and ambient init/Fennel paths are excluded in the delivery
+fixture. A copied Fino can run the same Lua modules/scripts or dispatch the copied
+static manifest. The existing executable fino.fnl remains source configuration
+and is checked separately with the source example and copied Fino. No Lua project
+config format or automatic bundling is introduced. Compiled artifact diagnostics
+use Lua locations and normal emitted-Lua metadata behavior.
+
+Source-copy and artifact-copy verification run from a separate caller cwd.
+Only temporary example source copies are removed after compilation, then the
+artifact is relocated. No checkout source is removed or moved. Every copied
+Test.Builder pin/notice/patch file is checked byte-for-byte, and runtime engine
+and patch hashes must match the relationship manifest. A copied Fino is checked
+against its input executable and accompanied by notices for the four vendored
+Fennel/Lua sources (Fennel, argparse, Lunajson and Tinytoml). This local fixture
+does not establish release licensing or distribution readiness.
+
+Quiet compiled data scripts retain expected-failure status 0. The ordinary task
+wrapper and copied static task retain failed-assertion status 1, checked output,
+actual successful workspace identities and editable helpers. Each invocation uses
+a fresh builder. Unexpected errors and native host I/O remain host-owned. Fino's
+protected execution retains typed interruption/status 130 and REPL recovery.
+Ordinary Lua owns its process signals. No general asynchronous cancellation of
+blocking native I/O is claimed.
+
+### TR2 acceptance — November 6
+
+The ordinary caller, real summary suite, quiet script, static TOML and executable
+Fennel task forms, public embedding/live inspection and explicit portable delivery
+are verified. The final gate passed all 59 listed commands plus both compatibility
+reconstruction checks, with 191 Rust tests and one rustdoc example, strict Rust
+checks, 42 PTY suites and 12 probes. The delivery fixture requires both actual Lua
+hosts and checks their copied dependency/notice/patch bytes. It executes the exact
+README stage block, rejects existing directories and broken symlinks before
+mutation, then proves failure/correction, relocation and live compiled values.
+It rejects missing/non-executable hosts and retains completed files after an
+injected mid-stage compile failure.
+
+The first delivery attempt failed because an absolute LUA_PATH contained literal
+semicolon/question-mark characters. A simple explicit lookup symlink resolves
+that standard path-template constraint. The original artifact path retains those
+characters, spaces and Unicode. Evidence and the failed attempt are recorded in
+docs/progress.md. TR2 acceptance covers these selected boundaries and host versions.
+It does not establish all upstream test-engine APIs or release/platform readiness.
+TR3's starter design follows as the next selected increment.

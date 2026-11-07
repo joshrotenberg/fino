@@ -5272,3 +5272,135 @@ smoke command printed the expected five-case/eight-assertion success summary.
 The review continuation initially rejected redundant provider/cwd arguments
 without starting a run; using the existing Claude session alone succeeded.
 The verified slice is ready for the normal commit/fast-forward/push workflow.
+
+## November 06, 2026 22:42 PST — TR2-D4 compiled delivery and final acceptance
+
+State is verified delivery slice and TR2 acceptance, with required Claude review
+before integration. I read current roadmap/progress/testing contracts and source,
+fetched clean main/origin/main ee37bd7 and created test/compiled-test-delivery.
+No partial work or human edits required reconciliation. This increment completes
+the selected test-library/task milestone. It does not select audit proposals or
+begin TR3 implementation in the same interval.
+
+The settled delivery contract in docs/testing.md defines five explicit compiled
+application files, mirrored examples/module names, unchanged static manifest,
+complete optional Test.Builder tree and separate source-Fennel config evidence.
+The new README staging block performs ordinary shell/compile/copy operations,
+uses a failure-stopping subshell and rejects existing directories or symlinks.
+Its input executable/tool/source/output values are explicit. Failed preparation
+retains partial files. Lua module templates and caller data cwd remain host-owned.
+No runtime/CLI/process/module-loader/library or vendor source was changed.
+
+New testing_delivery_pty.py executes that exact README block with a copied Fino
+and temporary source tree outside the checkout. Source tasks work through both
+project forms, and queries with poisoned task code and absent optional engine
+work before preparation. Poisoning the source engine proves ordinary check and
+compile do not execute it. The recipe compiles test-summary, test_tools,
+summary_tests, tasks and the actual report.summary, copies the original static
+manifest and all ten Test.Builder source/license/docs/manifest/patch/derived
+files, plus notices for Fennel/argparse/Lunajson/Tinytoml. Exact bytes and derived/
+patch hashes are checked. These notices are scoped local delivery evidence,
+without selecting a project license or distribution/platform policy.
+
+An actual Fennel expected-99 assertion is compiled, then quiet data calls return
+status 0 with one failed case, while ordinary task calls and the copied static
+task exit 1. Restoring expected 2 and recompiling gives success. Only the
+temporary source copy is removed, and the complete artifact is relocated. No
+actual checkout source is deleted or moved. The corrected compiled script/task
+and ordinary-function corpus run in Fino Lua 5.4 and ordinary Lua 5.5 with explicit
+module templates and ambient/init/native/source-checkout lookup excluded. The
+fixture requires the ordinary Lua host, checks no .fnl remains in the artifact,
+and confirms ordinary Lua has no loaded Fennel compiler.
+
+The portable Lua corpus proves lazy imports/validation/preload precedence, exact
+one-workspace returns, original definition/function/child/chunk aliases, editable
+counts/output, independent new builders, expected failure data, original hostile
+error identity, prior effects and stop-on-unexpected-error, returned write/flush
+errors and caller-relative file reads. Compiled copied-Fino task output also
+handles an actual closed reader as status 1. Piped -i retains the original quiet
+script return. A real copied-Fino PTY starts from the compiled static task, edits
+its original child counts, interrupts inside a separate engine-protected case,
+retains that case's prior effect and original workspace edit, then runs a fresh
+task successfully. Ordinary Lua retains its own signal/process policy.
+
+The first focused delivery attempt failed after relocation because a literal
+semicolon/question-mark directory name was interpolated into Lua's standard
+search-template syntax. Its trace is retained in
+target/testing-delivery/process-attempt1.log. I corrected the fixture's host path
+setup with a simple lookup symlink, retaining the awkward real artifact name,
+and documented that limit. Subsequent focused runs passed, including exact docs
+staging, existing-directory/broken-symlink rejection and unchanged staged bytes
+on rejection. Process receipts checkpoint each call in
+target/testing-delivery/process.json. No production correction was needed.
+
+The fresh full current 59-command ROADMAP gate passed, followed by both exact
+TOML/Test.Builder reconstruction checks, 61 serial commands total. Counts are
+191 Rust tests plus one rustdoc example, strict all-target Clippy/fmt/build/
+warnings-denied rustdoc, 42 PTY suites and 12 probes. All source/test/docs hashes
+stayed stable through the gate. Receipts are at
+/Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/testing-delivery-gate-20261106T224441
+with source-before.json, results.json and 01–61.log. Earlier gates remain
+inherited evidence only. Acceptance docs/README queue wording changed afterward,
+with implementation/fixture hashes checked again before integration.
+
+Changed files are tests/testing_delivery_pty.py, tests/fixtures/testing_delivery.lua,
+examples/testing/README.md, docs/testing.md, README.md, ROADMAP.md and this log.
+TR2's source/live/embedding/static/Fennel/task/error/cancellation/dependency/delivery
+criteria now pass with the full fresh gate. Optional engine APIs outside this
+selected boundary, extra platforms, release licensing and deferred tracks retain
+their separate scope. Blockers are none at this verification checkpoint.
+Next bounded action is TR3's copyable Fennel starter contract/design, choosing its
+concrete command and explicit check/test/build inputs/paths/returns before code.
+The 30-minute cadence stays ACTIVE. Claude review/disposition follows before merge.
+
+### TR2-D4 Claude review and final gate disposition
+
+Claude kit run-10/session-7 completed with no blockers. It reviewed the fixtures
+and surrounding docs, source-removal safety, artifact paths, status/identity/
+cancellation ownership and scoped notices. It did not open gate receipts or
+unchanged runtime/vendor sources beyond the static manifest, and ran no checks.
+The receipt is target/testing-delivery/claude-review.json. I verified the gate
+statuses/counts/hashes locally, and a bounded follow-up checks the final changes.
+
+Review found a stale D3 future-tense delivery sentence. I changed it to historical
+wording and searched current roadmap queue statements for stale pending TR2
+claims. Earlier dated qualification checkpoints retain their history, while the
+current introduction/queue and final acceptance are explicit. New README code-
+block lead-ins now have complete sentence punctuation. A first documentation
+patch had an unrelated context line and applied no writes, then a corrected
+patch applied the intended wording.
+
+I addressed the useful partial-stage coverage gap with an actual syntax error
+in the temporary second module. The staged first compiled script and notices/
+engine remain, failed/later modules are absent and the subshell exits 1. Missing
+and non-executable Fino inputs also reject before output creation. These are
+fixture-only changes, with copied sources restored before subsequent checks.
+The focused receipt now records the expected partial-stage error explicitly.
+Other suggestions concern diagnostic/OS wording, dirty source-tree extras and
+the illustrative default output directory. Those are scoped limits of ordinary
+shell copying/local Unix evidence, without a clean-distribution or platform claim.
+The four named notices cover vendored Fennel/Lua source libraries. Embedded Lua
+and Rust dependency licensing require a separate release/distribution review.
+
+After these fixture/doc corrections the entire final 61-command gate passed
+again with stable hashes at target/testing-delivery-gate-20261106T224441. The
+first complete pass is retained at target/testing-delivery-gate-20261106T223852.
+The final focused delivery process receipt also passed. No production or vendor
+source changed. Blockers remain none, with final Claude follow-up before merge.
+
+Claude follow-up run-11/session-7 reviewed the new guards and partial-compile
+fixture, docs corrections and final results.json/01.log. It confirmed 61 passing
+statuses and 191 Rust plus one doc test, with no remaining code/doc/acceptance
+blockers. It did not read later logs, process.json or source hashes, or execute
+checks. Those remain primary-agent verification. The saved follow-up is at
+target/testing-delivery/claude-review-followup.json. Local final comparison
+confirms implementation/fixture hashes match the last full gate.
+
+The review's optional suggestion about an absent partial-output manifest would
+contradict the documented stage order, which copies that manifest before any
+compile. Earlier files correctly remain after the injected second-module error.
+The acceptance summary now explicitly mentions binary rejection and retained
+partial files. No code/fixture change followed the passing final gate and review.
+Current evidence is local macOS arm64/Unix shell and the two actual Lua hosts.
+The verified milestone is ready for normal commit/fast-forward integration and
+private origin/main push. TR3's design is next, with the cadence active.

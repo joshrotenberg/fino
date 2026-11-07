@@ -259,14 +259,16 @@ and real summary suite against [the recorded contract](docs/testing.md). TR2-D2
 adds the ordinary checked wrapper and static test task. AR1 now records the
 whole-project Claude audit and locally verified findings in
 [docs/project-audit.md](docs/project-audit.md). Remaining task/live/artifact
-delivery stays selected pending human reprioritization. TR2-D3 adds the separate
-opt-in executable Fennel test project through the same ordinary wrapper.
+delivery was selected pending human reprioritization. TR2-D3 added the separate
+opt-in executable Fennel test project through the same ordinary wrapper. TR2-D4
+completes explicit copied/compiled delivery and the fresh final acceptance gate.
+TR2 is accepted. TR3's bounded starter contract is next.
 Complete one coherent chunk per interval and resume partial selected work.
 
 | Order | Increment | Purpose / first bounded action |
 | --- | --- | --- |
 | TR1 | Tool identity with --version | Complete November 6. Cargo-derived package version, existing early help/query output handling, literal source/task boundaries, copied release identity. Fresh 52-command gate plus provenance/copy passed with 176 Rust tests + rustdoc, 39 PTY suites and eight probes. Contract in docs/cli-identity.md. |
-| TR2 | Reuse a Lua test library for Fennel tasks | Partial. Ordinary check/run functions back static TOML and executable Fennel task forms with inert task queries, checked output, live success returns and failure status 1. Complete compiled/copied artifact delivery and final acceptance remain. |
+| TR2 | Reuse a Lua test library for Fennel tasks | Complete November 6. Project-owned Test.Builder-backed ordinary check/run functions, static TOML/executable Fennel tasks, copied Fino and complete relocated compiled Lua/engine/notices/patch delivery. Fresh 59-command gate plus two provenance checks passed with 191 Rust tests + rustdoc, 42 PTY suites and 12 probes. Contract and limits in docs/testing.md. |
 | TR3 | Copyable Fennel project starter and verify workflow | Apply TR2 to a small actual Fennel command with separate source/test/task modules and explicit check -> test -> build calls. A source-tree starter and documented copy recipe, not an init generator or resolver. |
 
 Josh requested Claude review through kit before merges. Apply it to the current
@@ -287,8 +289,8 @@ No production changes or pins were modified by the assessment.
 
 Proposed next choices are CLI signal/output reliability, bounded TOML error
 construction, then notice/provenance hardening. These proposals await human scope
-selection. Existing remaining TR2 executable Fennel task/artifact delivery and TR3
-starter remain selected. Keep the cadence active and Claude review before merges.
+selection. TR2 subsequently completed, and the selected TR3 starter is next.
+Keep the cadence active and Claude review before merges.
 Do not automatically implement audit proposals or reopen deferred tracks.
 
 **TR1 acceptance.** Select the exact standalone --version output using Cargo's
@@ -1302,6 +1304,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/testing_functions_probe.py
    python3 tests/testing_tasks_pty.py
    python3 tests/testing_fennel_project_pty.py
+   python3 tests/testing_delivery_pty.py
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
    python3 tests/development_build_pty.py
