@@ -7046,3 +7046,139 @@ The reviewed fix/cli-idle-sigint chunk is ready for explicit commit, fast-forwar
 main integration and normal private-origin push. Next bounded action is AR3-A
 diagnostic contract/source scope using the existing immutable TOML inputs.
 Saved cadence remains ACTIVE for AR3–AR4.
+
+
+## AR3-A — bounded TOML diagnostic contract — November 07, 2026, 10:23 PST
+
+Work branch docs/toml-diagnostic-policy starts from clean main/origin 3ad3826.
+docs/toml-diagnostics.md selects the engine diagnostic budgets and narrow caller
+scope. ROADMAP points to the design and docs/toml.md links the selected follow-up.
+Implementation and AR3 acceptance remain pending. Production Rust/Lua, examples,
+vendor source/patches/manifests and dependency bytes are untouched.
+
+Source inventory found 53 _error callers. The common formatter copies a complete
+line after an unanchored pattern search, and its callers can already concatenate
+full tokens, values, keys and four table.concat key/table paths. The selected fix
+must bound these expressions before concatenation. It uses a plain newline
+search inside at most 162 source bytes, retaining first160 source bytes,80-byte
+token/key/path/anchor fragments,160-byte filename and1024-byte prose prefixes,
+with omission suffixes, UTF-8-safe prefix boundaries and a4096-byte assembled
+engine/public syntax-failure payload bound. Source escaping follows clipping.
+Two legacy diagnostic locators retain one linear suffix search while copied
+text and empty-key path traversal stay bounded.
+
+The current engine renders no TOML-input caret or public column. sm.i can be
+after a token or still1 during UTF-8 validation, while actual line/start metadata
+is set separately. The design therefore retains real upstream line information
+and the existing plain failure shape. Runtime call-site caret ownership remains
+separate. This corrects the audit description of a TOML caret without changing
+the A3 slow-search/full-text amplification finding. Existing messages remain
+unchanged on disk until the selected derived implementation.
+
+target/toml-diagnostic-design/source-inventory.json records original/derived
+formatter source, every call site and baseline hashes. probe.py copies exact
+engine/adapter source and the executable outside the checkout, excludes ambient
+and native module paths, then checks seven small current failure/location cases
+in Fino Lua5.4 and ordinary Lua5.5. It verifies exact private marker identity,
+one callback, matching public messages/line metadata, raw string-error context,
+plain failure fields and fresh valid decode. Input remains small, with no replay
+of the audit's expensive malformed-input timeout. probe-first.log/probe.json
+retain the passing two-host observations. These are baseline/source-contract
+proof, with future long-input/boundary/cancellation/delivery acceptance specified
+in the design. Focused checks and read-only Claude review follow before merge.
+
+
+Four focused serial checks passed with stable source/proof hashes. They are
+exact current TOML patch reconstruction, the relocated two-host small-error
+probe,10 Rust tests across toml_compat/toml_api and staged whitespace. New
+contract links also resolve. The Rust cases include actual native parser,
+encoder and temporal interruption/error identity plus later recovery.
+Receipts are target/toml-diagnostic-design/results.json, source-before.json,
+check-1 through check-4.log and probe.json. No failed focused check occurred.
+No full gate is claimed for this documentation/source-scope increment, and
+AR3 remains partial. The previous AR2 full gate is inherited evidence only.
+Read-only Claude review of these four staged documentation files follows.
+
+
+Claude run-37/session-20 confirmed the line-only location and marker/channel
+contracts and found reviewable source-scope gaps. Primary verified the missed
+fourth path join at line996, plus escape echoes415/429/476 and their token
+acquisition. The design now inventories sm.tables as well as sm.keys joins and
+all value/string echoes. It pins exact two-LF source layout, suffix placement,
+CR counting/escaping and159/160/161-byte LF/CRLF/EOF boundaries. Filename and
+filename-free temporal ownership, defensive prose clipping and the actual
+manifest/tag relationship are explicit.
+
+Small relocated source probes verified comma-only bare keys currently throw
+a native nil-substring argument error through the public unexpected path. An
+invalid backslash followed only by quotes throws a nil-concatenation error,
+while adding a non-quote produces the ordinary returned codec failure. The
+escape locator itself uses another diagnostic-only unanchored non-greedy search.
+The design therefore selects one linear character-class suffix search for each
+locator branch, bounded prefix copies and preservation of its genuine no-match
+native error operation. This replaces the draft's fixed-window-only discovery
+rule, which could mistake an unseen later match for a no-match. Retained text,
+source windows and key-path traversal stay fixed-budget. Successful parsing
+algorithms and existing error classification remain under their current owner.
+
+bare-key-first.json retains the first observation runner's literal-backslash
+control spellings. bare-key-final.log/bare-key.json use actual tab/newline
+characters and assert both legacy exception cases on both hosts. This is
+small source-boundary evidence and adds no production implementation. The
+original seven-case runner remains separate. No expensive audit replay occurred.
+The first review sampled source and read docs but did not read receipt contents,
+hashes, reconstruction script or Rust tests. Primary checks cover those.
+Five final focused checks now cover the refined design/proof before follow-up.
+
+
+Final five focused commands passed with stable296-file source/proof hashes.
+The exact reconstruction, original two-host seven-case probe,10 targeted Rust
+cases, two-host legacy-error/escape observations and staged whitespace all
+passed. New contract links resolve. Only this progress disposition changes
+after that recorded check. results.json/source-before.json/check-1..5.log and
+probe.json/bare-key.json are the final receipt set. Source/runtime/vendor/patch
+bytes remain at3ad3826. Required Claude follow-up reviews the corrected design
+before integration. Next is bounded AR3-B implementation, with full milestone
+acceptance still pending its actual long-input/cancellation/delivery evidence.
+
+
+Claude follow-up run-38/session-20 found no design blocker and verified the
+corrected inventory, exact layout and equivalent linear escape endpoint search.
+It read results/bare-key JSON and reconstruction/Rust logs, confirming10 Rust
+cases, while leaving hashes, source inventory, baseline probe and some logs
+unexamined. Primary verifies those. Its acceptance comments are now explicit
+about bounded copied bytes/path traversal versus the two linear scans, large
+no-match tails, reachable file-mode filename tests and honest source/private
+helper evidence for defensive prose limits. Omission uses content length before
+LF, including CR. Native exceptions compare operation and thrown shape while
+allowing host-added source-line prefixes to shift with derived code.
+
+The contract also retains pre-existing partial UTF-8 byte echoes in invalid
+escape/state messages. Clipping valid text is code-point safe, while existing
+one-byte fragments keep their bytes. The final small probe adds EOF directly
+after backslash and immediate/quote-prefixed non-ASCII escape cases. These are
+classification/location baselines, with future long-input caps still unimplemented.
+
+
+Final Claude run-39/session-20 found no blockers and approved the AR3-A
+documentation checkpoint. It read the revised design/acceptance text, full
+legacy-error JSON and five zero-status results, confirming EOF/partial-UTF8
+observations and matching derived hashes. Earlier review read provenance/Rust
+logs and confirmed10 tests. Hash count, source inventory, some probe/log inputs,
+script and Rust source were unexamined by Claude. Primary verified all296
+recorded source/proof digests and actual statuses/counts. No reviewer executed
+checks or edited files. Receipts are claude-review.json,
+claude-review-followup.json and claude-review-final.json in the local target
+folder. These ignored scripts/receipts are local evidence. This durable contract
+and progress record preserve the source locations, inputs, outcomes and limits.
+
+The prose cap precedes assembly as specified.4096 is the checked aggregate
+bound derived from bounded components. Future tests must distinguish reachable
+payload cases from private/source evidence for defensive cap branches. The
+five final focused commands passed with stable296 recorded hashes, then only
+this progress disposition was appended. Four staged files are documentation
+only. No runtime fix or fresh full milestone gate is claimed. Main/origin remain
+3ad3826 before integration. AR3-A is ready for commit/fast-forward/push after
+the required Claude review. Next is AR3-B's narrow derived implementation
+and focused actual regressions, keeping AR3 partial until full acceptance.
+The existing30-minute cadence remains ACTIVE for AR3–AR4.

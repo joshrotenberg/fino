@@ -11,6 +11,11 @@ derived parser/encoder and focused cross-host evidence. The ordinary script/task
 relocated/copied-executable delivery coverage. The selected queue is complete;
 stop and pause the saved cadence for the next human scope decision.
 
+The November 7 audit follow-up is selected in the current ROADMAP queue.
+[AR3's bounded diagnostic contract](toml-diagnostics.md) defines the next derived
+engine change. AR3-A records design/source scope. The existing long-line error
+behavior remains pending implementation and fresh acceptance.
+
 ## Upstream evidence and pin
 
 Prefer [FourierTransformer/tinytoml](https://github.com/FourierTransformer/tinytoml)

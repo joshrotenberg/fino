@@ -257,7 +257,7 @@ Lua-library reuse, and use existing host facilities for demonstrated CLI gaps.
 | Order | Increment | Bounded scope |
 | --- | --- | --- |
 | AR2 | CLI signal/output reliability, audit A1/A2 | Verified output and signal implementation. Checked terminal stdout/best-effort diagnostics, command/plain idle exit130, process-lifetime callback and protected both-TTY frontend scope. Actual unread-pipe, active recovery, mixed-TTY and child-cleanup evidence plus the fresh full gate cover acceptance. Contract and cancellation limits in docs/cli-reliability.md. |
-| AR3 | Bounded TOML diagnostics, audit A3 | Next. Select the bounded diagnostic contract, then plain newline search and bounded line/caret construction in the reproducible derived engine, preserving original pin, real lines, expected-error identities and native interruption. |
+| AR3 | Bounded TOML diagnostics, audit A3 | Partial. AR3-A selects source/message budgets and caller construction scope in docs/toml-diagnostics.md. Next implement plain newline search over a bounded source window and bounded token/key-path messages in the reproducible derived engine. Preserve original pin, actual line-only locations, expected-error identities and native interruption. |
 | AR4 | Notices/provenance hardening, audit A4/A5 | After AR3. Complete declared copied-binary source notices and exact fixtures, then explicit provenance invariants under optimized Python and PYTHONOPTIMIZE. Separate local slices as needed. |
 
 Before accepting each milestone run the fresh complete current gate plus new
