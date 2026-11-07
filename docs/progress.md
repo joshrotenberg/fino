@@ -6881,3 +6881,168 @@ The coherent policy/proof slice is ready for commit and fast-forward integration
 from docs/cli-signal-phase-policy after read-only Claude review/disposition.
 Next is AR2-B2 actual executable changes and real CLI phase acceptance. The
 existing saved cadence remains active for the selected AR2–AR4 queue.
+
+
+## AR2-B2 — actual CLI idle/drain SIGINT — November 07, 2026, 09:54 PST
+
+Work branch fix/cli-idle-sigint starts from e21e4ab. Private executable Signals
+now retains an Arc atomic command-scope flag, requests active cancellation first
+and calls the qualified signal-safe exit130 only on an idle command/plain
+observation. The registry retains the callback through final diagnostics and
+stdio teardown. A separate RAII guard protects each both-TTY frontend call
+before setup/startup/presentation and restores command scope on return/error.
+No public Runtime/InterruptHandle/OutputConnection/terminal API or library,
+Lua, process, compiler, project, dependency or example implementation changes.
+
+tests/cli_signals_pty.py adds actual copied-executable process boundaries.
+Idle stdin, connected unread inline/script/task/config queues, plain result/page
+output, compiler artifact stdout and final diagnostics exit130 before pipe
+readers drain. Full healthy queues deliver all 6,000,100 bytes and normal
+compiler artifacts finish. Prior marker effects remain and later REPL forms or
+-i startup stay unexecuted after fatal output cancellation. Both mixed-TTY -i
+directions exit130. Both frontend entries survive an idle signal while startup
+page output blocks before Rustyline setup. A protected frontend error restores
+command scope before final diagnostics after Runtime teardown.
+
+Actual active cancellation emits the typed interruption diagnostic, preserves a
+fresh plain evaluation returning42 and then permits idle exit130. Native process
+root/descendant cleanup precedes the next form/idle continuation. Sixteen real
+operation-completion races accept natural0 or cancelled130. Early stdin source
+collection retains native -SIGINT. Existing Rust/public embedding and protected
+raw input/editor/pager controls remain in the full gate. Timing cases use body
+markers/OS output readiness plus a bounded settling interval. No production
+phase-observation hook was added. Scope/lifetime ordering also has source proof.
+
+Initial fixture failures remain under target/cli-signals. process-first hit the
+existing 8000-byte rendering cap and advanced a later form, so the fixture now
+explicitly disables that cap. process-second exposed None output for a TTY
+descriptor and now normalizes it for receipt lengths. process-fourth retained
+a rejected JSON Unicode escape in Fennel fixture code, corrected with literal
+UTF-8. process-sixth retained a rejected compiler-time repl require. Compile-time
+environments do not expose that runtime module, so the unsupported fixture was
+removed without changing compiler scope. Actual compiler artifact drain remains
+covered. process-third/fifth/final logs and JSON preserve successful boundaries.
+No production failure was hidden or compiler environment bypass introduced.
+
+Hard idle cancellation deliberately bypasses flushing/destructors/history and
+can discard output or leave compile staging files before atomic persist. Active
+native I/O remains cooperative. The complete both-TTY frontend keeps its existing
+owner policy, including unsupported-terminal fallback. These settled limits
+remain in docs/cli-reliability.md. Fresh verification and Claude review follow
+before integration or AR2 acceptance. Cadence remains ACTIVE for AR2–AR4.
+
+
+The first complete AR2-B2 gate passed all 72 serial commands with stable
+recorded source hashes at target/cli-signals-gate-20261107T095434. Its
+results.json has 72 zero statuses and source-before.json covers 292 files.
+Actual counts are 219 Rust tests plus one rustdoc, strict all-target Clippy,
+fmt/all-target build/warnings-denied rustdoc, 52 process/PTY suites and 13
+probes, followed by exact TOML/Test.Builder provenance reconstruction.
+The actual CLI suite passed as gate command09. Existing A2 output, public
+embedding idle=false, active cooperative native/process cancellation and
+protected interactive/editor/pager controls all passed again. Claude review
+of the staged five-file diff is required before AR2 acceptance/integration.
+
+
+Claude run-34/session-19 read the complete new fixture, main/contract diffs and
+selected terminal/interrupt source, finding no blockers. It proposed fixture
+hardening for mixed-TTY behavior, race coupling and buffered output. These are
+addressed with unchanged termios before/after both mixed directions, explicit
+,edit/page plain behavior and non-launched editor/pager sentinels, an actual
+native Lua short unflushed write discarded on idle cancellation versus delivered
+on normal EOF, and empty stderr required for race status0. A fixture first
+expected page to omit its ordinary empty-values newline. process-reviewed.log
+retains the exact-output failure, corrected without production changes.
+process-reviewed-final.log/json passes all strengthened cases.
+
+The race sample intentionally permits all-natural outcomes under the selected
+completion policy. Separate infinite-loop active recovery and known idle waits
+are the positive cancellation controls, so requiring a cancelled race sample
+would add timing dependence. Callback request-first ordering has both source
+proof and actual plain infinite-loop recovery. Timing-targeted drain/setup
+cases still carry scheduler-delay flake risk, now explicit in the contract.
+The same one-line both-TTY predicate is private in main and terminal, covered
+by both real mixed directions. A shared public lifecycle helper is outside
+this selected private binary change. Each actual call has its own non-nested
+guard. Python script imports use Python's script-directory lookup and the
+documented root-relative invocation works as the gate demonstrates.
+
+The reviewer did not read gate/raw receipts, hashes, progress/roadmap or
+existing regression suites and made no claims on them. Primary checks verified
+all72 statuses,219+1 cases,52/13 suite counts and stable292-file hashes.
+Native buffered output now has actual CLI evidence beyond the primitive probe.
+Named-file idle staging/persist cancellation remains source-reviewed with the
+explicit accepted residue policy, alongside existing actual named-output
+active-cancel/atomic-persist compiler fixtures. No asynchronous native file-I/O
+promise or private phase instrumentation was introduced.
+
+The production main.rs bytes remain exactly those of the first full passing
+gate. A fresh final72-command gate now covers review-driven fixture/doc changes
+before the required Claude follow-up and integration. AR2 completes after that
+verification/review. Next is AR3's bounded diagnostic contract and source scope,
+using existing immutable Tinytoml/derived reconstruction. Cadence stays ACTIVE.
+
+
+Final review-driven verification passed all72 serial checks with stable292-file
+hashes at target/cli-signals-gate-20261107T100219.
+The raw set is results.json/source-before.json/01-72.log. Counts were verified
+locally as219 Rust tests plus one rustdoc,52 process/PTY suites and13 probes,
+strict all-target Clippy/fmt/build/warnings-denied rustdoc and both exact
+provenance reconstructions. The earlier full gate at095434 remains intact.
+The final CLI suite, all protected interactive controls and A2 output corpus
+passed again. Only this progress receipt/disposition changes after the final
+stable-hash gate. Required Claude follow-up reviews strengthened fixtures and
+final report/receipts before integration. AR2 acceptance advances the selected
+queue to AR3 bounded TOML diagnostics.
+
+
+Claude follow-up run-35/session-19 found no blockers, read final fixture/queue/
+progress changes and selected receipts. It confirmed the72-command zero-status
+list and actual CLI receipt, while disclosing unexamined hashes, most logs,
+219+1/52/13 counts and existing suites. Those remain primary-verified.
+Its startup-readiness caveat led to one further fixture improvement. The suite
+now reads/asserts only the actual page prefix before signaling. Presentation
+has begun after Session::advance returned, and almost1MB remains unread, so
+the later banner/readline handler is unreachable. This replaces the pre-signal
+startup sleep. The short post-signal survival interval still uses OS scheduling.
+process-startup-reviewed.log/json records the passing complete focused suite.
+
+Primary checked Shell.close, which waits/reaps and asserts the actual exit0
+before the startup receipt records0. That field has an observed-status
+assertion behind it. The comment permitting natural race0 or130 remains
+accurate under the selected contract. Positive infinite-loop/idle controls
+cover cancellation while race samples exercise transitions. The four TTY
+combinations are covered across plain, mixed, and protected-startup/error cases.
+The main implementation still matches both prior reviews/gates byte-for-byte.
+A final full gate covers the tightened page-readiness fixture before integration.
+
+
+Final startup-readiness gate passed all72 checks at cli-signals-gate-20261107T100742
+with stable292-file hashes,219 Rust tests plus one rustdoc,52 process/PTY
+suites,13 probes, strict checks and both exact provenance reconstructions.
+Primary parsed all statuses/counts and compared every recorded digest before
+this progress addition. Main.rs matches the original reviewed/passing gate.
+Earlier full passes remain at095434 and100219. The final receipt set is
+results.json/source-before.json/01-72.log under target/cli-signals-gate-20261107T100742.
+Only this final progress receipt/disposition follows the stable-hash gate.
+AR2 output plus actual idle/drain SIGINT acceptance is ready for final
+read-only Claude disposition and integration, then AR3 contract work.
+
+
+Final Claude run-36/session-19 found no blockers and verified the page-prefix
+startup readiness fix, real Shell.close wait-status assertion and scoped
+race disposition. It read final focused JSON, gate09.log and final zero-status
+72-command grep. It did not re-read unchanged main.rs, latest two-line contract
+addition/progress tail, hashes,219+1/52/13 counts or other gate logs. Primary
+verified those and every digest, with only progress receipt/disposition changed
+after the final full gate. All three read-only reviews ran no tests/builds or
+edits. Exact receipts are target/cli-signals/claude-review.json,
+claude-review-followup.json and claude-review-final.json.
+
+AR2 is accepted with the documented hard-cancel output/temp/history limits,
+protected TTY owner policy and cooperative active native-I/O boundary. Final
+origin/main fetch still equals e21e4ab, so no moved-base integration is needed.
+The reviewed fix/cli-idle-sigint chunk is ready for explicit commit, fast-forward
+main integration and normal private-origin push. Next bounded action is AR3-A
+diagnostic contract/source scope using the existing immutable TOML inputs.
+Saved cadence remains ACTIVE for AR3–AR4.

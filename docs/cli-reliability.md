@@ -42,9 +42,10 @@ The immediate next-form cutoff here applies to terminal result/document output.
 
 ## Idle input and output drain — AR2-B
 
-AR2-B1 selects the policy below. Production implementation follows as AR2-B2.
-The new probe qualifies the existing exit primitive and retained interactive
-controls. It supplies no production idle/drain behavior change.
+AR2-B1 selected the policy below. AR2-B2 implements it in the executable's
+private Signals state and frontend guards. The standalone probe qualifies the
+exit primitive and retained controls. Actual CLI behavior is checked separately
+by tests/cli_signals_pty.py.
 
 | Scope when SIGINT is delivered | Selected behavior |
 | --- | --- |
@@ -61,8 +62,8 @@ editor/pager spawn, and restores command scope on success or error before outer
 runtime/CLI cleanup. Plain and mixed-TTY streams use the command/plain exit policy.
 This matches terminal::run_inner's stdin.is_terminal && stdout.is_terminal
 predicate. With redirected stdout under -i, it constructs no Rustyline editor
-and uses plain read_line. AR2-B2 must verify both mixed-TTY directions and
-scope-before-setup ordering in real processes. Direct
+and uses plain read_line. The executable suite verifies both mixed-TTY directions
+and scope-before-setup ordering in real processes. Direct
 PID signals during Rustyline input continue through its temporary SIGINT handler.
 Keyboard Ctrl-C still clears input and keeps earlier bindings/result numbering.
 In protected fallback input or TTY output waits, an idle callback returns after
@@ -133,12 +134,12 @@ change addresses inactive drains and plain input; active native I/O keeps its
 explicit cooperation requirement.
 
 fino.process.run owns synchronous groups, and its active-operation cleanup/reap
-finishes before returning. AR2-B2 must assert owned root/descendant cleanup before
+finishes before returning. The process suites assert owned root/descendant cleanup before
 idle continuation. Trusted Lua/native code can independently manage detached
 children through its existing facilities; those lifetimes remain caller-owned.
 A general detached-child registry is outside this selected CLI policy.
 
-### Qualification and next implementation
+### Mechanism and executable evidence
 
 The current local mechanism probe compiles a tiny standalone Rust fixture
 against the exact cached signal-hook version named in Cargo.lock, using Cargo
@@ -162,21 +163,42 @@ idle with zero delivered bytes, demonstrating buffered-byte discard.
 The same probe exercises the actual current CLI's keyboard and direct-SIGINT raw
 input handling, active Lua interruption/recovery and same-process-group editor/
 pager Ctrl-C. Parent bindings survive and owned children are reaped. These are
-preservation controls. Production plain-idle/drain implementation and acceptance
-are still pending. The probe's standalone exit handler implements no Runtime
+preservation controls. The probe's standalone exit handler implements no Runtime
 classification or CLI phase bridge.
 
-AR2-B2 implements the private process-lifetime callback and protected-terminal
-scope. Add actual CLI fixtures for connected unread command/config/script/task
-output drain, plain input/result/document output, compiler artifact output and
-final diagnostics where applicable. Wait for termination before reading output,
-verify 130 and prior effects/later-stage cutoff, and retain healthy drain controls.
-Repeat the protected frontend controls plus typed child-group cleanup and public
-embedding idle-request tests. Exercise actual callback request-before-idle ordering
-with real Runtime transitions and a repeated boundary-stress fixture, allowing
-natural completion to win its documented race. Verify early native signal versus
-installed numeric130 statuses separately. The current A1 audit observations remain baseline
-failure evidence. Finish the fresh full gate before AR2 acceptance.
+The actual CLI suite uses a copied executable and connected unread pipes for
+command/config/script/task drains, plain input/result/document output, compiler
+artifact output and final diagnostics. It waits for process termination before
+reading output, checks 130, retained effects and later-form/frontend cutoff, and
+keeps healthy full-drain controls. Active cancellation recovers into a new plain
+evaluation, then an idle signal exits130. A native process root and descendant
+are gone before idle continuation. Sixteen real Runtime completion races allow
+natural success or cancellation. Public embedding idle-request behavior and
+interactive child cleanup remain covered by the existing Rust and PTY suites.
+
+Both mixed-TTY -i directions take the plain exit path. Both frontend entry points
+are protected before startup page output, before Rustyline can install a handler.
+The test reads only the first 1024 bytes of the actual million-byte page before
+signaling, proving that presentation began while keeping the remainder blocked.
+A both-TTY frontend error restores command scope before a blocked final stderr
+diagnostic. Source collection retains native -SIGINT. These process cases use
+readiness markers/output availability followed by a bounded settling interval
+to target inactive waits. They observe external behavior without a private phase
+instrumentation API. The active-request recovery and boundary races independently
+exercise actual Runtime transitions. The current A1 audit observations remain
+baseline failure evidence. Full milestone acceptance requires the fresh gate.
+
+The mixed-TTY cases exercise ,edit and page, assert the plain editor diagnostic,
+check that configured editor/pager sentinels never execute, and compare termios
+before and after cancellation. Native Lua stdio's unflushed short output is
+discarded on idle cancellation and delivered on normal EOF. Race success0 must
+have empty stderr. The race sample accepts natural completion, while separate
+positive active/idle controls require actual cancellation. Timing-based phase
+targeting can fail under severe scheduler delay. Repeated local process runs
+and the full gate check reproducibility without adding a private phase hook.
+Named compiler atomic-persist/active-cancel behavior has the existing compiler
+suite. An idle signal during a regular-file staging write remains source-reviewed,
+with its temporary-file residue policy explicit above.
 
 
 The local focused command is

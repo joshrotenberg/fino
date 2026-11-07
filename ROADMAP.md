@@ -256,8 +256,8 @@ Lua-library reuse, and use existing host facilities for demonstrated CLI gaps.
 
 | Order | Increment | Bounded scope |
 | --- | --- | --- |
-| AR2 | CLI signal/output reliability, audit A1/A2 | Partial. AR2-A verifies checked terminal stdout and best-effort diagnostics with actual pipe/native failure regressions. AR2-B1 selects command/plain exit130 and a protected TTY/process-lifetime callback design, with a pinned primitive and current-control probe. AR2-B2 implements actual CLI cancellation and acceptance. Contract in docs/cli-reliability.md. |
-| AR3 | Bounded TOML diagnostics, audit A3 | After AR2. Plain newline search and bounded line/caret construction in the reproducible derived engine, preserving original pin, real lines, expected-error identities and native interruption. |
+| AR2 | CLI signal/output reliability, audit A1/A2 | Verified output and signal implementation. Checked terminal stdout/best-effort diagnostics, command/plain idle exit130, process-lifetime callback and protected both-TTY frontend scope. Actual unread-pipe, active recovery, mixed-TTY and child-cleanup evidence plus the fresh full gate cover acceptance. Contract and cancellation limits in docs/cli-reliability.md. |
+| AR3 | Bounded TOML diagnostics, audit A3 | Next. Select the bounded diagnostic contract, then plain newline search and bounded line/caret construction in the reproducible derived engine, preserving original pin, real lines, expected-error identities and native interruption. |
 | AR4 | Notices/provenance hardening, audit A4/A5 | After AR3. Complete declared copied-binary source notices and exact fixtures, then explicit provenance invariants under optimized Python and PYTHONOPTIMIZE. Separate local slices as needed. |
 
 Before accepting each milestone run the fresh complete current gate plus new
@@ -1305,6 +1305,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/terminal_pty.py
    python3 tests/terminal_output_pty.py
    python3 tests/cli_signal_policy_probe.py
+   python3 tests/cli_signals_pty.py
    python3 tests/live_pty.py
    python3 tests/objects_pty.py
    python3 tests/diagnostics_pty.py

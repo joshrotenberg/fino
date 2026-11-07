@@ -383,9 +383,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if inspect {
+            #[cfg(unix)]
+            let _scope = _signals.frontend_scope();
             terminal::run_with_results(&runtime, options, &values)?;
         }
     } else {
+        #[cfg(unix)]
+        let _scope = _signals.frontend_scope();
         terminal::run(&runtime, options)?;
     }
     Ok(())
@@ -589,20 +593,49 @@ fn compiler_stdout() -> std::io::Result<std::fs::File> {
 // with their own signal/event system; Runtime and terminal::run install none.
 #[cfg(unix)]
 fn install_interrupts(handle: fino::InterruptHandle) -> std::io::Result<Signals> {
-    // SAFETY: request uses only lock-free atomics, with no allocation or I/O.
-    let id = unsafe {
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    let command_scope = Arc::new(AtomicBool::new(true));
+    let idle_exit = Arc::clone(&command_scope);
+    // SAFETY: request and the scope load use only lock-free atomics. The idle
+    // branch calls signal-hook's signal-safe _exit wrapper without stdio/cleanup.
+    unsafe {
         signal_hook::low_level::register(signal_hook::consts::SIGINT, move || {
-            handle.request();
+            if !handle.request() && idle_exit.load(std::sync::atomic::Ordering::Acquire) {
+                signal_hook::low_level::exit(130);
+            }
         })
     }?;
-    Ok(Signals(id))
+    // The registry owns the callback through final diagnostics and stdio teardown.
+    // Unregistering would leave its handler installed without an action.
+    Ok(Signals { command_scope })
 }
 
 #[cfg(unix)]
-struct Signals(signal_hook::SigId);
+struct Signals {
+    command_scope: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
 #[cfg(unix)]
-impl Drop for Signals {
+impl Signals {
+    fn frontend_scope(&self) -> FrontendScope<'_> {
+        // Match terminal::run_inner before setup can enter raw mode or spawn a
+        // presentation child. Mixed-TTY frontends use ordinary line input.
+        let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+        self.command_scope
+            .store(!interactive, std::sync::atomic::Ordering::Release);
+        FrontendScope(self)
+    }
+}
+
+#[cfg(unix)]
+struct FrontendScope<'a>(&'a Signals);
+
+#[cfg(unix)]
+impl Drop for FrontendScope<'_> {
     fn drop(&mut self) {
-        signal_hook::low_level::unregister(self.0);
+        self.0
+            .command_scope
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 }
