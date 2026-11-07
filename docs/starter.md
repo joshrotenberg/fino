@@ -4,8 +4,8 @@ TR3-A selects the design below. TR3-B implements the source tool, ordinary cases
 and frozen fresh-copy recipe under examples/starter. TR3-C1 adds executable
 project setup plus ordinary run/check tasks. TR3-C2 adds ordinary test/run-test and
 lazy zero-argument test registration. TR3-C3A adds ordinary build/run-build and
-TR3-C3B adds its lazy task. TR3-C4A adds ordinary verify/run-verify. Verify-task
-registration, complete delivery
+TR3-C3B adds its lazy task. TR3-C4A adds ordinary verify/run-verify. TR3-C4B registers its lazy task.
+Complete delivery
 and milestone acceptance follow in bounded increments.
 The selected tool is `textstats FILE`, a small
 whole-file byte/line/word counter with an editable returned row.
@@ -62,8 +62,7 @@ This requires no additional library or Rust binding. There is no public copy API
 
 The source/config layout below is implemented. The task module currently exports
 check/run-check, test/run-test and build/run-build. The config registers
-run/check/test/build. The module also exports ordinary verify/run-verify, with
-verify-task registration following separately.
+run/check/test/build/verify. The module also exports ordinary verify/run-verify.
 
 ```text
 examples/starter/
@@ -369,4 +368,14 @@ The aggregate records its literal fino/root and original lexical test-function,
 and retains original check/test/build workspaces. Its helpers read the mutable
 counts, root and test-scope fields. A two-tree fixture keeps code/tests owned by
 A while checking/compiling target B, whose runtime body intentionally differs.
-The CLI registry stays run/check/test/build pending the next bounded task slice.
+At C4A the CLI registry stayed run/check/test/build pending task registration.
+
+
+TR3-C4B registers the ordinary verify closure through the unchanged arguments
+helper and run-verify presentation. Zero/one/two literal FINO/ROOT overrides
+validate before imports. Its descriptor and function help identify filesystem
+check/build ROOT and current-VM source/functions/caches, including ROOT overrides,
+plus child ROOT/PATH tool resolution and absolute executable reproducibility.
+All prior config definitions, the full ordinary workflow module and frozen
+preparation inputs remain unchanged. Complete delivery and milestone acceptance
+follow in TR3-D.

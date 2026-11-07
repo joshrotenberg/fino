@@ -1,9 +1,8 @@
 # textstats source starter
 
-This slice supplies ordinary source functions, seven test cases, project run/check/test/build
+This slice supplies ordinary source functions, seven test cases, project run/check/test/build/verify
 tasks and explicit fresh-copy preparation. Ordinary serial verification is available.
-Verify-task integration and
-complete delivery follow the TR3 contract in the Fino checkout's docs/starter.md.
+Complete delivery follows the TR3 contract in the Fino checkout's docs/starter.md.
 
 ## Prepare a local copy
 
@@ -103,7 +102,7 @@ vendor/testmore/compat. Ordinary require/cache/preload behavior stays host-owned
 The source and test factories are inert on import, and optional libraries load
 inside calls. Source config and compiled-runtime delivery remain separate.
 
-## Project run, check, test and build tasks
+## Project run, check, test, build and verify tasks
 
 The prepared fino.fnl declares src/tests/tasks/lib and the supplied test engine
 roots. Its setup captures the canonical config parent and literal tool name fino.
@@ -164,7 +163,7 @@ their identity and earlier effects, stop later cases, and return no workspace.
 Parent Runtime cancellation uses status 130 and permits a fresh later call.
 Successful -i preserves the actual workspace and its functions for inspection.
 An extra operand such as --help is a literal task argument and fails arity before
-optional imports. Verify registration and complete compiled delivery follow.
+optional imports. Complete compiled delivery follows.
 
 ## Ordinary build functions
 
@@ -233,14 +232,14 @@ data function. Unexpected errors and Runtime interruption propagate with earlier
 effects retained. Normal wrapper failure exits 1 and parent cancellation exits
 130. Helpers read current retained fields, and successful -i keeps the live value.
 
-## Ordinary serial verification
+## Serial verification
 
 project_tasks.verify(FINO, ROOT) validates exactly two nonempty UTF-8 strings
 without NUL before effects,
 then calls the original lexical check, test and build functions in order. Each
 is the quiet data function, with child-owned output passing through normally.
 run-verify adds one checked summary and returns the original successful aggregate,
-or raises on failure. Verify-task registration follows this API slice.
+or raises on failure. The lazy verify task delegates this same function.
 
 <!-- fino-starter:verify -->
 ```sh
@@ -273,3 +272,25 @@ errors and parent Runtime interruption propagate unchanged with earlier effects
 retained. Parent cancellation uses status130. A thrown error returns no aggregate.
 Successful -i retains the original value and live helpers for inspection. Complete
 relocated ordinary-Lua artifact execution follows in the delivery slice.
+
+
+The verify task uses zero/one/two literal overrides through the same arguments
+helper as check/build. Zero selects literal fino and the canonical config parent.
+One overrides FINO, and FINO ROOT overrides both. It validates selected strings
+before importing project_tasks, then tail-delegates run-verify and returns the
+original successful aggregate after one checked scope-aware summary. Help/listing
+works with task/source/engine/preparation libraries and tools unavailable.
+
+<!-- fino-starter:verify-task -->
+```sh
+"$FINO_BINARY" --project "$FINO_STARTER_OUT" --task verify \
+  "$FINO_BINARY" "$FINO_STARTER_OUT"
+```
+
+ROOT overrides select filesystem check/build targets. Tests retain the owning
+VM's source functions and caches, as help and every success/failure description
+state. Relative ROOT uses caller cwd. Tool paths containing separators resolve
+against child ROOT, bare names use child PATH, and an absolute FINO makes copied
+execution reproducible. Literal --help after --task is a FINO operand. The
+registry is exactly run/check/test/build/verify. Complete relocated artifact
+delivery and final TR3 acceptance remain the next bounded slice.

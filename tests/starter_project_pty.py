@@ -111,19 +111,26 @@ if state=='hold:'+source:
             for name in ('src','tasks','tests','lib','vendor'):
                 original=project/name;backup=root/('saved-'+name);original.rename(backup);hidden.append((original,backup))
             for selected in (project,alias,directory_alias):
-                for query in [('--tasks',),('--task-help','check'),('--task-help','run'),('--task-help','test'),('--task-help','build')]:
+                for query in [('--tasks',),('--task-help','check'),('--task-help','run'),('--task-help','test'),('--task-help','build'),('--task-help','verify')]:
                     result=invoke(*query,selected=selected,environment=dict(env,PATH=''))
                     assert result.returncode==0 and not result.stderr,result
                     assert ('check [FINO] [ROOT]' in result.stdout if query[0]=='--tasks' else 'Function:' in result.stdout),result
-                    assert not re.search(r'^verify(?:\s|$)',result.stdout,re.M),result
+                    if query[0]=='--tasks':
+                        assert 'verify [FINO] [ROOT]' in result.stdout,result
+                    else:
+                        usage={'run':'run FILE','check':'check [FINO] [ROOT]','test':'test',
+                               'build':'build [FINO] [ROOT]','verify':'verify [FINO] [ROOT]'}
+                        assert result.stdout.startswith(usage[query[1]]+'\n'),result
                     if query[0]=='--tasks':
                         assert 'run FILE' in result.stdout and '\ntest  Run current-VM tests' in result.stdout,result
                         assert 'build [FINO] [ROOT]' in result.stdout,result
                     if query==('--task-help','test'):
                         assert result.stdout.startswith('test\n') and 'zero arguments' in result.stdout,result
+                    if query==('--task-help','verify'):
+                        assert result.stdout.startswith('verify [FINO] [ROOT]\n') and 'current-VM source functions and caches' in result.stdout and 'filesystem check/build' in result.stdout,result
                     if query==('--task-help','build'):
                         assert result.stdout.startswith('build [FINO] [ROOT]\n') and 'child ROOT' in result.stdout,result
-            for args in [('check','',''),('check','tool','root','extra'),('run',),('run',''),('test','--help'),('build',''),('build','tool','root','extra')]:
+            for args in [('check','',''),('check','tool','root','extra'),('run',),('run',''),('test','--help'),('build',''),('build','tool','root','extra'),('verify',''),('verify','tool','','extra'),('verify','tool','root','extra')]:
                 bad=invoke('--task',*args)
                 assert bad.returncode==1 and not bad.stdout and 'module' not in bad.stderr.lower(),bad
             nested=project/'nested';nested.mkdir()

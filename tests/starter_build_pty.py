@@ -92,7 +92,7 @@ if state=='hold:'+source:
                         result=invoke(*query,selected=selected,environment=dict(env,PATH=''))
                         assert result.returncode==0 and not result.stderr and 'build [FINO] [ROOT]' in result.stdout,result
                         assert 'child ROOT' in result.stdout and 'child PATH' in result.stdout and 'absolute FINO' in result.stdout,result
-                        assert not re.search(r'^verify(?:\s|$)',result.stdout,re.M),result
+                        assert ('verify [FINO] [ROOT]' in result.stdout if query[0]=='--tasks' else result.stdout.startswith('build [FINO] [ROOT]\n')),result
                     for args in [('',),(tool,''),(tool,project,'extra')]:
                         result=run_build(*args,selected=selected)
                         assert result.returncode==1 and not result.stdout and 'module' not in result.stderr.lower(),result

@@ -6346,3 +6346,118 @@ feat/starter-serial-verify. No unresolved slice blocker remains. Verify-task
 help will retain current-VM scope in its next bounded registration slice.
 Complete artifact delivery and TR3 acceptance remain pending, with cadence ACTIVE.
 Only this progress disposition changed after the final code/test/docs gate.
+
+
+## November 7, 02:38 PST — TR3-C4B lazy scope-aware verify task
+
+Work began on feat/starter-verify-task from clean main/origin 817bff0. The first
+default-network fetch could not resolve GitHub; the authorized network-enabled
+fetch succeeded and confirmed matching history. No user work was displaced.
+TR3 remains partial through complete artifact delivery and final acceptance.
+
+The source config now registers exactly run/check/test/build/verify. Its new
+ordinary documented verify closure selects actual zero/one/two FINO/ROOT values
+through the unchanged arguments helper, validates before imports, then tail-
+delegates project_tasks.run-verify. Defaults remain canonical setup-root and
+literal fino. Function/descriptor help identifies filesystem check/build ROOT
+and current-VM source/functions/caches even with ROOT overrides, plus child
+ROOT/PATH tool resolution and absolute FINO for reproducible copies. Setup only
+constructs metadata/functions. Existing trusted executable setup effects retain
+their separate policy.
+
+All older config functions/defaults and the entire verified ordinary workflow/
+copy module remain byte-identical, as does the exact eight-owned-file staging
+block. Source, frozen supply hashes, engine, notices and pins are unchanged.
+README adds a tagged exact verify-task block. Original aggregate/workspace/
+engine/native/result/argv/test-function aliases and one checked scope-aware
+summary are preserved. Normal failure remains 1 and parent interruption 130.
+
+Focused Rust suites passed all 11 tests (five project, six verify), including two
+new public embedding tests. They invoke the actual config with real source/
+cases/Test.Builder and original ordinary functions under scoped host fixtures,
+retain exact aggregate/nested values and partial prior case data, prove expected
+test/prepare/copy wrapper failures and actual typed interruption/recovery.
+Precise registry/stub maps now include verify without dropping prior task
+assertions. Actual raw return arity, nil/false/invalid selected inputs, literal
+--help and canonical root/backslash capture are checked before optional imports.
+
+The shared complete verify process/PTY corpus now runs independently through the
+ordinary APIs and the new task, retaining direct data failure/status0 coverage.
+Task-focused evidence passed at target/starter-verify-task/process.json and
+process-third.log. It proves missing-directory/tool queries, defaults/one/two
+overrides, file/directory symlinks, nearest/relative/literal ROOT, exact argv/cwd/
+EOF, copied Fino, the exact README block and A-owned tests against B filesystem
+check/build targets with distinct runtime bodies. Original live -i returns and
+mutable helpers, genuine failed/corrected assertions, native exit/signal/spawn
+cutoffs, closed stdout, process SIGINT130/reaping and real running-Lua task
+SIGINT130 before build pass. Fresh REPL calls recover with earlier retained data.
+Public-host source setup remains explicitly source-only.
+
+Initial fixture failures are retained. rust-first.log caught an over-broad edit
+that inserted task-stub assertions into the unrelated quiet-check test. The
+extra insertion was removed, preserving old coverage, and rust-second.log passed.
+process-first.log caught a macOS /var versus canonical /private/var default-root
+expectation. Expected default strings now match canonical captured ROOT while
+explicit provided ROOT strings stay literal. process-second/third passed, the
+third adding actual Lua task-boundary interruption. No production behavior
+failure was found. The pre-existing missing-source diagnostic edge stays scoped
+separately, with explicit callback chunk names and owned-path I/O fixtures.
+
+Changed files are config/README, docs/starter.md, ROADMAP, existing precise
+project/build/test/verify fixtures, new starter_verify_tasks_pty.py and this log.
+Fresh full gate and mandatory Claude review follow before integration. Next
+bounded scope after this slice is TR3-D explicit complete copied/compiled
+delivery, followed by final milestone acceptance. Cadence remains ACTIVE.
+
+
+The first full gate passed all 68 serial commands with stable recorded hashes at
+target/starter-verify-task-gate-20261107T023831. Counts are 219 Rust tests plus
+one rustdoc example, 49 PTY suites, 12 probes and strict Rust/provenance checks.
+
+Claude run-26/session-15 read the full staged twelve-file diff and found no
+production bug. It flagged a stale C4A-era registry sentence, now explicitly
+historical. Query help assertions now check the selected task's usage, keeping
+all prior run/check/test/build assertions. The fixture PATH override is scoped
+to defaults/literal --help/nearest invocations, and a direct effects==0 assertion
+follows verify validation. The new Lua-interruption check derives the expected
+check prefix from SOURCES. Original fixed operation counts remain assertions of
+the selected ten-check/nine-build contract.
+
+Primary review confirmed re is still used by preparation/README regexes in
+both Python files the reviewer queried, so those imports remain. The initial
+review sampled surrounding fixture code and did not inspect gate receipts,
+workflow hashes or later logs. No builds/tests/scripts/edits or denied actions
+were attempted by that review. Receipt is target/starter-verify-task/claude-review.json.
+The final gate and Claude follow-up cover these bounded docs/fixture changes.
+No execution code changed after the first passing gate.
+
+
+The final post-review gate passed all 68 commands with unchanged recorded hashes
+at target/starter-verify-task-gate-20261107T024130. Primary verification checked
+every status/hash and independently counted 219 Rust tests plus one rustdoc
+example, 49 PTY suites and 12 probes, plus strict Rust and exact provenance
+checks. Local starter links and old config/workflow byte-identity claims passed.
+This is the final receipt for the task-registration slice; 023831 is retained as
+the earlier full passing checkpoint. Final Claude follow-up/disposition precedes
+integration. TR3 remains partial through copied/compiled delivery acceptance.
+
+
+Claude run-27/session-15 found no blockers in the final staged state. It checked
+the historical sentence, precise project query usage map, explicit effects guard,
+scoped default_env and derived new interruption prefix. It did not re-read the
+latest progress disposition, two older query files, gate receipts/logs/counts or
+source hashes. It relied on primary verification for those. Primary independently
+verified all final statuses/counts/hashes and confirmed both older query files
+already check exact selected help usage, resolving its conditional suggestion.
+
+Fixed Rust ten-check/thirteen-command assertions pin the selected operation
+contract. The new dynamic prefix covers the new interruption fixture. Broader
+prose-lint and timeout hardening remain optional and unselected. No review builds,
+tests, scripts, edits or permission bypasses occurred. Receipts are
+target/starter-verify-task/claude-review.json and claude-review-followup.json.
+Only this progress receipt changed after the final stable-hash gate.
+
+The verified slice is ready for explicit commit and fast-forward integration
+from feat/starter-verify-task. No unresolved registration blocker remains. Next
+is TR3-D complete copied/compiled delivery and final acceptance. The existing
+30-minute cadence remains ACTIVE with its saved settings retained.

@@ -319,3 +319,146 @@ fn actual_native_interruption_in_each_workflow_and_summary_retains_prior_effects
         assert!(!runtime.interrupt_handle().request());
     }
 }
+
+#[test]
+fn verify_task_returns_original_aggregate_and_nested_workspaces_after_one_scoped_summary() {
+    let runtime = Runtime::new().unwrap();
+    let project = fino::FennelProject::load(
+        &runtime,
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/starter/fino.fnl"),
+    )
+    .unwrap();
+    project.configure().unwrap();
+    load(&runtime);
+    runtime
+        .lua()
+        .load(HOST)
+        .set_name("=starter-verify-task-host")
+        .exec()
+        .unwrap();
+    runtime
+        .lua()
+        .load(
+            r#"
+      lexical_test=p.test
+      local original=p['run-verify']
+      p['run-verify']=function(...) retained=original(...);return retained end
+    "#,
+        )
+        .set_name("=starter-verify-task-retain")
+        .exec()
+        .unwrap();
+    let values = project
+        .invoke("verify", &["literal ; fino".into(), "other ROOT/".into()])
+        .unwrap();
+    assert_eq!(values.len(), 1);
+    let retained: Table = runtime.lua().globals().get("retained").unwrap();
+    assert_eq!(values[0].as_table().unwrap(), &retained);
+    runtime.lua().load(r#"
+      assert(retained.success and retained.completed==3 and #retained.workspaces==3)
+      assert(retained.fino=='literal ; fino' and retained.root=='other ROOT/' and retained['test-scope']=='current-vm')
+      assert(rawequal(retained['test-function'],lexical_test))
+      assert(rawequal(retained.workspaces[2],retained_test))
+      assert(rawequal(retained.workspaces[1].steps[1].result,results[1]))
+      assert(rawequal(retained.workspaces[3].steps[2].argv,argvs[11]))
+      assert(calls==13 and factory_calls==1 and count_calls==7 and closes==10)
+      assert(#writes==1 and flushes==1 and writes[1]=='Verified 3 of 3 workflow(s) for ROOT other ROOT/ with current-vm tests.\n')
+      retained.workspaces[2].cases[1].data.curr_test=8
+      assert(retained.workspaces[2].stats().assertions==17)
+      retained.completed=2;assert(retained.describe():find('Verified 2 of 3',1,true))
+      assert(arg[0]=='<task:verify>' and arg.n==2)
+    "#).set_name("=starter-verify-task-aliases").exec().unwrap();
+    for (mode, name) in [
+        ("assertion", "test"),
+        ("prepare", "build"),
+        ("copy", "build"),
+    ] {
+        runtime
+            .lua()
+            .load(HOST)
+            .set_name("=starter-verify-task-host")
+            .exec()
+            .unwrap();
+        runtime.lua().globals().set("mode", mode).unwrap();
+        let error = project
+            .invoke("verify", &["fino".into(), "ROOT".into()])
+            .unwrap_err();
+        assert!(
+            error.to_string().contains(&format!(
+                "stopped at {name} for ROOT ROOT with current-vm tests"
+            )),
+            "{error}"
+        );
+        runtime
+            .lua()
+            .load("assert(#writes==0 and flushes==0)")
+            .set_name("=starter-verify-task-failure")
+            .exec()
+            .unwrap();
+    }
+}
+
+#[test]
+fn verify_task_native_interruption_keeps_prior_case_data_and_recovers() {
+    let runtime = Runtime::new().unwrap();
+    let project = fino::FennelProject::load(
+        &runtime,
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/starter/fino.fnl"),
+    )
+    .unwrap();
+    project.configure().unwrap();
+    load(&runtime);
+    runtime
+        .lua()
+        .load(HOST)
+        .set_name("=starter-verify-task-host")
+        .exec()
+        .unwrap();
+    let handle = runtime.interrupt_handle();
+    runtime
+        .lua()
+        .globals()
+        .set(
+            "native_stop",
+            runtime
+                .lua()
+                .create_function(move |_, ()| {
+                    assert!(handle.request());
+                    handle.check()?;
+                    Ok(())
+                })
+                .unwrap(),
+        )
+        .unwrap();
+    runtime
+        .lua()
+        .load(
+            r#"
+      suite.cases=function() return {
+        {name='interrupt',run=function(t) prior=t.data;t:ok(true,'prior');native_stop() end},
+        {name='later',run=function() later=true end}}
+      end
+    "#,
+        )
+        .set_name("=starter-verify-task-stop")
+        .exec()
+        .unwrap();
+    let error = project
+        .invoke("verify", &["fino".into(), "ROOT".into()])
+        .unwrap_err();
+    assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+    runtime.lua().load("assert(prior.curr_test==1 and not later and calls==10 and #writes==0 and closes==0);suite.cases=original_cases")
+        .set_name("=starter-verify-task-prior").exec().unwrap();
+    let values = project
+        .invoke("verify", &["fino".into(), "ROOT".into()])
+        .unwrap();
+    assert_eq!(values.len(), 1);
+    assert!(
+        values[0]
+            .as_table()
+            .unwrap()
+            .get::<bool>("success")
+            .unwrap()
+    );
+    assert!(!runtime.interrupt_handle().request());
+}

@@ -44,7 +44,7 @@ fn config_queries_validation_defaults_and_direct_delegation_preserve_original_va
         .unwrap();
     let project = FennelProject::load(&runtime, &manifest()).unwrap();
     project.configure().unwrap();
-    assert_eq!(project.tasks().len(), 4);
+    assert_eq!(project.tasks().len(), 5);
     let functions = runtime.lua().create_table().unwrap();
     for (name, task) in project.tasks() {
         functions
@@ -70,6 +70,7 @@ fn config_queries_validation_defaults_and_direct_delegation_preserve_original_va
     assert_eq!(project.tasks()["run"].args, ["FILE"]);
     assert!(project.tasks()["test"].args.is_empty());
     assert_eq!(project.tasks()["build"].args, ["[FINO]", "[ROOT]"]);
+    assert_eq!(project.tasks()["verify"].args, ["[FINO]", "[ROOT]"]);
     runtime
         .lua()
         .load(
@@ -78,21 +79,26 @@ fn config_queries_validation_defaults_and_direct_delegation_preserve_original_va
       assert(repl.help(tasks.check).text:find('child ROOT',1,true))
       assert(repl.source(tasks.run).text:find('(fn run',1,true))
       assert(repl.help(tasks.build).text:find('child ROOT',1,true))
+      assert(repl.help(tasks.verify).text:find('current-VM source functions and caches',1,true))
+      assert(repl.source(tasks.verify).text:find('(fn verify',1,true))
       for _,bad in ipairs({false,42,'','\255','bad\0path'}) do
         assert(not pcall(tasks.check,bad));assert(not pcall(tasks.check,'fino',bad))
         assert(not pcall(tasks.run,bad))
         assert(not pcall(tasks.build,bad));assert(not pcall(tasks.build,'fino',bad))
+        assert(not pcall(tasks.verify,bad));assert(not pcall(tasks.verify,'fino',bad))
       end
       assert(not pcall(tasks.check,nil) and not pcall(tasks.check,'fino',nil))
       assert(not pcall(tasks.check,'fino','root',nil))
       assert(not pcall(tasks.build,nil) and not pcall(tasks.build,'fino',nil))
       assert(not pcall(tasks.build,'fino','root',nil))
+      assert(not pcall(tasks.verify,nil) and not pcall(tasks.verify,'fino',nil))
+      assert(not pcall(tasks.verify,'fino','root',nil) and effects==0)
       assert(not pcall(tasks.run) and not pcall(tasks.run,nil))
       assert(not pcall(tasks.run,'file',nil) and effects==0)
       assert(not pcall(tasks.test,nil) and not pcall(tasks.test,'--help') and effects==0)
       local shared={};local seen
       local function delegate(...) seen=table.pack(...);return shared,delegate,nil,false,nil end
-      package.loaded.project_tasks={['run-check']=delegate,['run-test']=delegate,['run-build']=delegate}
+      package.loaded.project_tasks={['run-check']=delegate,['run-test']=delegate,['run-build']=delegate,['run-verify']=delegate}
       package.loaded.textstats={run=delegate}
       arg={ [0]='<task:changed>' }
       local values=table.pack(tasks.check())
@@ -113,11 +119,20 @@ fn config_queries_validation_defaults_and_direct_delegation_preserve_original_va
       tasks.build('--help');assert(seen[1]=='--help' and seen[2]==expected_root)
       tasks.build('literal ; tool','../literal\\ root/')
       assert(seen[1]=='literal ; tool' and seen[2]=='../literal\\ root/')
+      values=table.pack(tasks.verify())
+      assert(values.n==5 and rawequal(values[1],shared) and values[2]==delegate
+        and values[3]==nil and values[4]==false and values[5]==nil)
+      assert(seen.n==2 and seen[1]=='fino' and seen[2]==expected_root)
+      tasks.verify('--help');assert(seen[1]=='--help' and seen[2]==expected_root)
+      tasks.verify('literal ; tool','../literal\\ root/')
+      assert(seen[1]=='literal ; tool' and seen[2]=='../literal\\ root/')
       local marker=setmetatable({}, {__tostring=function() error('COERCION') end})
       package.loaded.project_tasks['run-check']=function() error(marker,0) end
       local ok,e=pcall(tasks.check);assert(not ok and rawequal(e,marker))
       package.loaded.project_tasks['run-build']=function() error(marker,0) end
       local ok,e=pcall(tasks.build);assert(not ok and rawequal(e,marker))
+      package.loaded.project_tasks['run-verify']=function() error(marker,0) end
+      local ok,e=pcall(tasks.verify);assert(not ok and rawequal(e,marker))
     "#,
         )
         .exec()
@@ -147,8 +162,8 @@ fn config_capture_handles_filesystem_root_and_literal_backslashes() {
             .load(
                 r#"
           local delegate=function(f,r) assert(f=='fino' and r==expected_root) end
-          package.loaded.project_tasks={['run-check']=delegate,['run-build']=delegate}
-          arg={};config.tasks.check.run();config.tasks.build.run()
+          package.loaded.project_tasks={['run-check']=delegate,['run-build']=delegate,['run-verify']=delegate}
+          arg={};config.tasks.check.run();config.tasks.build.run();config.tasks.verify.run()
         "#,
             )
             .exec()
