@@ -124,4 +124,38 @@
   (print (workspace.describe))
   workspace)
 
-{: check : run : build : run-build : test : run-test}
+(fn verify-rust [cargo root ...]
+  "Verify Rust with serial check, test and build calls; stop on failure and retain original workspaces without a host summary. Counts are workflows, not test cases; this is not the full acceptance gate."
+  (assert (= 0 (select :# ...)) "verify-rust expects exactly CARGO ROOT")
+  (path-argument cargo :CARGO)
+  (path-argument root :ROOT)
+  (local aggregate {:success true :total 3 :completed 0 :workspaces []})
+  (fn describe []
+    "Describe current Rust verification and retained failure data without I/O or rerunning workflows."
+    (if aggregate.success
+        (string.format "Verified %d of %d Rust workflow(s)."
+                       aggregate.completed aggregate.total)
+        (string.format "Rust verification stopped at %s (%d of %d workflow(s) completed): %s"
+                       aggregate.failed-name aggregate.completed aggregate.total
+                       (aggregate.failed.describe))))
+  (set aggregate.describe describe)
+  (fn record [name workspace]
+    (table.insert aggregate.workspaces workspace)
+    (if workspace.success
+        (set aggregate.completed (+ aggregate.completed 1))
+        (do (set aggregate.success false)
+            (set aggregate.failed workspace)
+            (set aggregate.failed-name name))))
+  (record :check (check cargo root))
+  (when aggregate.success (record :test (test cargo root)))
+  (when aggregate.success (record :build (build cargo root)))
+  aggregate)
+
+(fn run-verify-rust [cargo root ...]
+  "Run serial Rust verification; print one success summary or raise on failure, returning the original aggregate. This is not the full acceptance gate."
+  (local aggregate (verify-rust cargo root ...))
+  (assert aggregate.success (aggregate.describe))
+  (print (aggregate.describe))
+  aggregate)
+
+{: check : run : build : run-build : test : run-test : verify-rust : run-verify-rust}

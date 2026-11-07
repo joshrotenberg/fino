@@ -2,7 +2,90 @@
 
 T2 build and test are accepted November 6, 2026 after their fresh full gate.
 Check/build/test remain ordinary explicit-CARGO/ROOT functions. The opt-in T3
-defaults facade is implemented below; T4 verify-rust composition is still planned.
+defaults facade is implemented below. T4's ordinary function slice is implemented;
+task wiring and final acceptance remain separate.
+
+## T4-A serial Rust verification contract — November 6, 2026
+
+The selected contract exports ordinary `fino_dev.verify-rust(CARGO, ROOT)` and a thin
+`run-verify-rust(CARGO, ROOT)` wrapper. Both accept exactly two nonempty UTF-8
+strings without NUL, using existing validation before process imports/effects.
+Compose the existing lexical `check`, `test` and `build` functions, in that order,
+with ordinary explicit calls. The check function itself runs fmt then Clippy, so
+full success attempts four child commands across three workflows. No wrapper calls
+inside composition: no per-workflow host summaries or duplicate child output.
+Child cwd, literal argv, inherited streams and EOF stdin retain existing rules.
+Do not mutate parent argv/cwd/env, probe tools or add flags/dependency machinery.
+
+`verify-rust` returns exactly one ordinary mutable aggregate without a host
+summary, including when an attempted workflow returns ordinary failure data:
+
+| Field | Selected meaning |
+| --- | --- |
+| `success` | True only when check, test and build succeed |
+| `total` | 3 planned workflows, not child commands or Rust test cases |
+| `completed` | Successful workflows before return, from 0 through 3 |
+| `workspaces` | Ordered attempted original workspace tables: check, test, build; unattempted work is absent |
+| `failed` | Absent on success; otherwise the original failed workspace in `workspaces` |
+| `failed-name` | Absent on success; otherwise `check`, `test` or `build` |
+| `describe` | Ordinary documented closure describing current retained data without I/O |
+
+No copied step/result/workspace tables. For a failed test, `aggregate.failed`
+aliases `aggregate.workspaces[2]`; its `failed.result` or `failed.failure` retains
+native code/signal/partial fields. Completed check data/effects stay present;
+build is not attempted. Check failure similarly prevents test/build (and existing
+check semantics skip Clippy after fmt failure). Build failure retains both earlier
+workspaces. Aggregate/workspace fields stay editable; changing them never reruns
+a command. The original describe helper reads the current aggregate and failed
+workspace's own describe helper. Malicious replacement helpers remain ordinary
+user code, not a sandbox promise.
+
+Success description: `Verified 3 of 3 Rust workflow(s).` Failure description:
+`Rust verification stopped at NAME (N of 3 workflow(s) completed): DETAIL`, where
+DETAIL comes from the retained failed workspace and preserves native status text.
+The wrapper calls `verify-rust`, prints exactly that one success summary and
+returns the same aggregate, or raises an ordinary failure through CLI status 1.
+Direct calls retain failure data; no arbitrary native-exit-code passthrough or
+os.exit. Unexpected error objects and actual typed interruption propagate without
+catch/retry; interruption remains status 130 under existing protected execution.
+Prior effects remain; an interrupted aggregate retrieval/registry is not added.
+
+Import/help/source/inspection of definitions must remain independent of process
+initialization and Cargo availability. Standard Lua/Fennel tables, lexical calls
+and existing process/metadata support suffice; no package or new host API is
+needed. This is Rust verification only, not the PTY/codec/documentation acceptance
+gate. Meaningful function/mock/real-process fixtures must never recursively run
+this checkout's Cargo tests/gate. Any actual own-checkout workflow runs separately
+at top level after checks, with no overlap.
+
+Scope of this first slice: implement/export the two functions and verify their
+data/output/error/native boundary through require, script, REPL and public host
+calls. T4 remains partial until separate static/default-facade task wiring, real
+task/interaction evidence and the fresh full roadmap gate pass. Proposed later
+metadata is `verify-rust CARGO ROOT` in dev/fino.toml and the established optional
+zero/one/two override closure in dev/fennel/fino.fnl; neither is shipped by this
+function-only slice. No scheduler/graph/parallel/retry/command-plan abstraction.
+
+The two functions are now implemented in the project-owned module. Existing
+check/run/build/run-build/test/run-test definitions remain byte-identical; there
+are no production Rust or project-loader changes. Scripts and REPL calls can
+select `--project dev` for ordinary module paths, then use:
+
+```fennel
+(local dev (require :fino_dev))
+(local aggregate (dev.verify-rust :cargo "."))
+(aggregate.describe)
+;; On normal failure, inspect aggregate.failed.failed.result or .failure.
+```
+
+This runs Cargo against the explicitly supplied child root. The aggregate is a
+live value, while `run-verify-rust` is the summary/raise convenience function.
+Neither manifest has a verify-rust task yet. Focused tests are in
+tests/development_verify.rs and tests/development_verify_pty.py: original live
+workspaces/native aliases, all command failure cutoffs, exact process boundary,
+script/public-host REPL help/source/completion/inspection, real SIGINT/terminal
+recovery and relocated compiled use with an explicit host process dependency.
+These checks do not substitute for T4's later task integration and full gate.
 
 ## T3-B opt-in defaults facade — November 6, 2026
 

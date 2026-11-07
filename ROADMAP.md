@@ -257,8 +257,8 @@ adding new runner mechanisms or unrelated libraries.
 | Order | Increment | First bounded slice / resulting use |
 | --- | --- | --- |
 | T2 | Own-project build and test tasks | Complete November 6: ordinary build/test functions and static wrappers, native/live results and own-checkout invocations. Its fresh 47-command gate plus provenance/own test passed: 167 Rust tests + rustdoc, 35 PTY suites, seven probes. |
-| T3 | Convenient opt-in Fennel task defaults | Complete November 6: dev/fennel/fino.fnl lazily delegates check/test/build with captured cargo/checkout defaults and zero/one/two literal override args. Original dev APIs/manifest unchanged. Fresh 49-command gate plus provenance/other-cwd own check passed: 172 Rust tests + rustdoc, 36 PTY suites, eight probes. Next T4; no composition yet. |
-| T4 | Serial verify-rust workflow | Compose check, test and build with normal calls; stop on first failure, preserve original returned workspaces/statuses and expose an inspectable aggregate. This is the documented Rust workflow, not the entire acceptance gate. |
+| T3 | Convenient opt-in Fennel task defaults | Complete November 6: dev/fennel/fino.fnl lazily delegates check/test/build with captured cargo/checkout defaults and zero/one/two literal override args. Original dev APIs/manifest unchanged. Fresh 49-command gate plus provenance/other-cwd own check passed: 172 Rust tests + rustdoc, 36 PTY suites, eight probes. T4 work is tracked below. |
+| T4 | Serial verify-rust workflow | T4-A ordinary verify-rust/run-verify-rust functions implemented with explicit serial calls, original workspaces and stop-on-failure. Contract in docs/development-tasks.md. Task manifests remain unchanged; next T4-B integrates static/default tasks and final acceptance. T4 remains partial; this is Rust verification, not the entire gate. |
 
 **T2 acceptance.** Export documented ordinary build/test functions and thin task
 wrappers; preserve check/run's current behavior. Select exact argv before coding:
@@ -1171,6 +1171,7 @@ automatically.
    python3 tests/development_test_pty.py
    python3 tests/development_defaults_context_probe.py
    python3 tests/development_defaults_pty.py
+   python3 tests/development_verify_pty.py
    python3 tests/json_design_probe.py
    python3 tests/json_pty.py
    python3 tests/report_json_pty.py

@@ -135,7 +135,9 @@ locked, retaining its live result with the same output/status policy.
 the same inspectable results. The opt-in `fino --project dev/fennel --task test`
 facade defaults to `cargo` and the resolved checkout root. Supply one literal
 argument to override Cargo, or two to override Cargo and root; help/listing does
-not load task dependencies. The composed Rust verification workflow remains planned.
+not load task dependencies. The reusable `fino_dev.verify-rust(CARGO, ROOT)`
+function composes check, test and build serially, retaining original workspaces
+and stopping on failure. Its project-task wiring remains planned.
 The [local compiler task](docs/build-task.md) uses the process library to compile
 explicit source/output pairs, retain captured results for inspection and stop on
 failure while preserving earlier artifacts.

@@ -38,7 +38,7 @@ fn import_validation_and_help_are_inert_before_process_loading() {
         .load(
             r#"
         assert(package.loaded['fino.process'] == nil)
-        for _, f in ipairs({dev.check,dev.run,dev.build,dev['run-build'],dev.test,dev['run-test']}) do
+        for _, f in ipairs({dev.check,dev.run,dev.build,dev['run-build'],dev.test,dev['run-test'],dev['verify-rust'],dev['run-verify-rust']}) do
           assert(not pcall(f))
           assert(not pcall(f,'cargo'))
           assert(not pcall(f,'cargo','root',nil))

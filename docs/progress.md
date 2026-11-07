@@ -4284,3 +4284,102 @@ aggregate/workspace/describe/wrapper contract, then implement explicit serial
 check -> test -> build calls retaining original returned workspaces and stopping
 on first failure. T4 is Rust verification, not the full acceptance gate; no
 graph/scheduler/parallel/retry/process abstraction. Do not replay T3.
+
+## 2026-11-06 16:45 PST — T4-A ordinary serial functions verified; task integration pending
+
+State: coherent first T4 slice verified. Ordinary fino_dev.verify-rust and
+run-verify-rust now exist. T4 is partial: neither static nor default facade has a
+verify-rust task; no final whole-roadmap gate or actual own-checkout composed
+workflow is claimed. Keep cadence active. T2/T3 and their prior gates are accepted
+history, not verification of these edits.
+
+Contract settled in docs/development-tasks.md before implementation: exact
+nonempty UTF-8/no-NUL CARGO ROOT, validated before process imports/effects;
+ordinary serial lexical check -> test -> build calls, without calling their
+summary wrappers. Aggregate returns one mutable table with success, total=3,
+completed workflow count, ordered attempted original workspaces, failed alias
+and failed-name, plus an inert documented live describe closure. Full success is
+four child commands across three workflows, not a Rust test count. Failure stops
+later calls and retains earlier original data/effects/native status; no copies,
+retry/rollback or interrupted-aggregate registry. Child cwd/argv/inherited streams/
+EOF and native process ownership stay unchanged.
+
+verify-rust prints no host summary; run-verify-rust prints exactly Verified 3 of 3
+Rust workflow(s). on success and returns the original aggregate, or raises normal
+failure/status 1. Failure text identifies the workflow and uses its own current
+describe/native detail. Unexpected error objects and typed Interrupted/status
+130 propagate without catch/normalization; earlier effects remain. Helper reads
+current mutable fields without I/O/rerunning work; deliberately replaced helpers
+are user code. This is Rust verification, explicitly not the complete acceptance
+gate. Standard Lua tables/functions and existing check/test/build/process suffice;
+no library, task DSL, command-plan API, scheduler/graph/parallel layer or host
+primitive is added.
+
+Implementation appends two documented functions and their exports. Previous
+check/run/build/run-build/test/run-test definitions are byte-identical to parent
+d7c9bab, proved by source-prefix comparison. dev/fino.toml and dev/fennel/fino.fnl
+remain unchanged, as do production Rust/runtime/project/process APIs. Eight module
+exports are now available through ordinary require/script/REPL/public host calls.
+Root/example task discovery and the three existing task registrations are intact.
+
+Changed: dev/fino_dev.fnl, tests/development_verify.rs,
+tests/development_verify_pty.py, tests/development_tasks.rs (extend inert validation
+to both new functions), README.md, docs/development-tasks.md, ROADMAP.md and this
+log. Roadmap marks T4 partial and adds the process suite to its future full gate
+(now 50 commands). No acceptance check was weakened or old task behavior removed.
+
+New verification: all 11 final serial commands passed: cargo test --offline
+--locked (176 Rust tests plus one rustdoc example); strict all-target Clippy;
+fmt --check; all-target build; warnings-denied rustdoc; new verify process/PTY
+suite; existing development check/build/test/default PTY suites; git diff --check.
+Source hashes stayed unchanged through checks; only progress/status docs were
+finalized afterward. Focused new/old Rust checks also passed nine tests before
+the broad run. No initial/final failed check this increment. This is all Rust
+checks plus five relevant PTY suites, not the full 50-command milestone gate.
+
+Four new Rust tests prove exact four-command order/options, one return/no summary,
+original child result/argv aliases and original nested workspace ownership via
+each retained describe closure, live aggregate/helper edits and metadata/source.
+All four command failure points are exercised with native exit/signal, spawn and
+partial-I/O failure aliases, stopped work, retained earlier values and wrapper
+no-summary/raise behavior. Unexpected hostile error objects preserve identity.
+Actual native interruption during test, after completed check effects, propagates
+and a later call recovers in the same VM. Existing validation now includes both
+new functions with absent/invalid/extra/hostile args and poisoned process loading.
+
+Real process/PTY fixtures verify all failure cutoffs in both direct data and
+summary/raise modes, exact literal UTF-8/space/semicolon executable argv/cwd/EOF,
+inherited streams, earlier effects and no duplicate summaries. Piped -i retains
+the actual failed workspace alias/native 7 and spawn failure; CLI/public embedding
+live sessions verify original aggregate, completion/help/source/inspection and
+editable nested describe ownership. CLI SIGINT during test reaps the child and
+returns 130 without summary/build; terminal Ctrl-C preserves earlier effects and
+recovers to a successful next four-command call. Copied compiled module/script
+relocation works with Fino; ordinary Lua imports definitions but explicitly needs
+the host process module to execute. Only temporary copied Fennel files were
+removed. These fixtures never invoke this checkout's Cargo tests/gate recursively.
+A tiny real Cargo composed fixture and actual task delivery are reserved for T4-B.
+
+Actual new suite output:
+
+```text
+Serial verify functions passed: exact order/cwd/EOF, all failure cutoffs, live original data, native interruption/recovery, public host and compiled explicit process dependency
+```
+
+Evidence: /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-serial-verify-functions-20261106T164431/
+results.json, source-before.json and 01–11.log. No ignored prior evidence was
+reconstructed or upstream pin/patch modified. Platform evidence is this existing
+macOS/Unix host, not release/Windows support. No own-checkout composed workflow
+was run or fabricated this slice.
+
+Git: fetched clean main/origin/main d7c9bab and created
+feat/serial-rust-verification before edits. Explicit reviewed-file commit,
+fast-forward integration and normal origin/main push follow review; outcomes in
+chat/refs. No unrelated staging/projects, providers/delegation/global packages,
+repository moves or rewritten history. Decisions: original workspace aggregate
+with ordinary explicit control flow; T4-A function slice verified, T4 partial.
+Blockers: none requiring input. Next bounded action: wire verify-rust to static
+run-verify-rust CARGO ROOT and the existing opt-in zero/one/two default closure;
+verify task metadata/defaults/identities/native failure/cancellation and a real
+tiny Cargo workflow, then fresh complete gate before accepting T4. Keep the
+queue active until that checkpoint, then stop for new human scope.
