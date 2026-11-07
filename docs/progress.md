@@ -4977,3 +4977,106 @@ presentation plus the first static test task with explicit source/dependency
 roots, inert queries and native/error/output status coverage. Keep optional
 Fennel task form, full live terminal and compiled/copied dependency delivery
 for following coherent slices before final TR2 acceptance.
+
+
+## 2026-11-06 21:21 PST — TR2-D2 wrapper/static task, verification and pre-merge review
+
+The task wrapper/static registration slice is implemented and its fresh full
+57-command current ROADMAP gate passed. TR2 remains partial through its remaining
+Fennel-project/artifact criteria. Claude kit pre-merge review completed with no merge blockers. Its optional
+findings and independently checked disposition are recorded below.
+
+The selected contract in docs/testing.md precedes implementation. test_tools.run
+delegates check once, raises the current description on expected assertion
+failure before wrapper output, checks one stdout summary write and flush, and
+returns that same successful live workspace. Returned write/flush error values
+raise unchanged, with an explicit fallback for nil. Thrown objects and native
+interruption propagate. Closed readers and failed native file writes give task
+status 1. Earlier effects and partial output remain. Existing quiet check/data
+entry behavior is retained.
+
+examples/testing/tasks.fnl defines an ordinary documented zero-argument test
+function, checking arity before optional requires. It lazily calls the existing
+suite factory with actual summary.count, then tools.run. fino.toml registers
+test -> testing.tasks.test with paths ["..", "../../vendor/testmore/compat"].
+Roots stay literal and manifest-relative; data stays caller-relative. Help/list
+works with all task/dependency files or directories absent, through existing
+static Project metadata. Success -i/public embedding keeps the original return.
+
+Five new Rust tests in testing_tasks.rs cover inert metadata/import/help/source,
+invalid arguments before imports, actual live result/function/child identities,
+once-only execution and checked output, expected failures before presentation,
+write/flush returned/thrown errors (including false/nil/hostile objects), partial
+output and native Interrupted from body/write/flush with recovery. Public
+Project.invoke preserves the actual returned workspace and task argv.
+
+New testing_tasks_pty.py runs the actual static task in another cwd, by directory/
+file, relative paths, nearest discovery and symlink target roots with literal
+semicolon/question-mark/Unicode paths. A real Fennel expected-99 assertion fails
+with status 1, including -i, then passes after restoring 2. Native output checks
+cover a connected consumer, a closed reader and file-size failure. Removing all
+optional source/dependency directories proves inert static help/list. Literal
+--help after --task fails zero-arity validation before suite import. Caller
+data paths, actual SIGINT/status 130, piped -i identity and a real PTY with
+completion and terminal exit pass. All renames/mutations affect temporary
+fixture copies only.
+
+Josh's later human instruction requires Claude review through kit before merge,
+starting with this branch and future intervals. I read the kit skill and used a read-only Claude review, independently checked
+its claims and recorded the disposition before merging. Direct implementation and disabled Due remain.
+Josh also requested planning a separate whole-project Claude audit. ROADMAP
+queues that assessment after this wrapper lands, before further feature work.
+It covers correctness/blind spots, test gaps, runtime/API ownership, dependency/
+release readiness and task-runner feature priorities, producing ranked evidence
+and proposed scope for human selection.
+
+Changed files are ROADMAP.md, docs/testing.md, this log, examples/testing/README.md,
+test_tools.fnl, the new tasks.fnl/fino.toml and Rust/Python test files. All 57
+current gate commands passed with 188 Rust tests plus one rustdoc example, strict
+Rust checks, 40 PTY suites and 12 probes. Source hashes stayed stable during the
+gate. Focused smoke/task tests also passed before the gate. Review removed one
+unused Python import before final verification. No behavior check failed.
+The first checkpoint-writing command had an undefined placeholder before its
+write and was corrected without replaying a file append.
+Evidence is under /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/testing-task-gate-20261106T211719
+with results.json, source-before.json and 01–57.log. Focused receipts are under
+target/testing-task/process.log and process.json.
+
+I fetched clean main/origin/main 33a5d4f and created feat/fennel-test-task before
+edits. The verified files passed the requested Claude kit review before
+commit/fast-forward integration and normal origin/main push. Blockers are none
+at this verification checkpoint. The existing cadence stays ACTIVE. Next after
+this merge is the separate read-only whole-project Claude audit, then remaining
+selected TR2 delivery work with findings verified and ranked for selection.
+
+### Claude review receipt and disposition
+
+The kit review_diff recipe initially failed because its review-diff profile is
+unavailable in the installed configuration. I used kit agent_spawn with the
+supported review profile and provider claude. Run run-3/session-2 completed
+successfully using its configured Sonnet model. The reviewer read the staged
+diff/source and existing gate receipts, ran no tests/edits and reported no merge
+blockers or correctness regressions. The full result is preserved in
+target/testing-task/claude-review.json.
+
+The reviewer flagged summary-only failure output as an optional usability gap.
+I checked the real failed-task receipt: the error includes failed counts, while
+the case name/assertion details remain in workspace.output(). This matches the
+selected D2 contract. It is an explicit seed for the planned larger audit. The
+review also noted coupling to golden counts/exact source mutation in fixtures.
+These checks intentionally fail loudly if the fixture changes; broader test
+hardening remains an audit option.
+
+I checked the review's native-output coverage caveat independently. A fresh
+closed-reader process returned status 1 with the diagnostic at test_tools.fnl:84,
+the flush-error branch. Thus native flush failure has direct coverage as well
+as the Rust mocks. target/testing-task/native-closed-reader.json preserves it.
+The reviewer reported direct-read permission denials for ROADMAP.md/progress.md,
+while accessing the roadmap diff. I verified the workflow/audit plan and counts
+locally against results.json and the first gate log (188 Rust tests plus one
+rustdoc, 40 PTY suites and 12 probes). The whole-project audit plan will require
+an explicit coverage/access-limits inventory.
+
+No functional change was required after review. Documentation now records this
+receipt/disposition and the planned audit seeds. The full gate's implementation
+and test source remains identical to the reviewed/verified tree.

@@ -1,9 +1,42 @@
-# Ordinary Fennel test functions
+# Ordinary Fennel test tasks
 
-This source slice uses the qualified Test.Builder engine for five real tests of
-report.summary.count. Task registration and a status-owning presentation wrapper
-follow in the next slice. The current script returns assertion failures as live
-data with process status 0. Unexpected errors raise through the runtime normally.
+The static project runs five real tests of report.summary.count using the
+qualified Test.Builder engine. From the Fino checkout
+
+```sh
+target/debug/fino --project examples/testing --tasks
+target/debug/fino --project examples/testing --task-help test
+target/debug/fino --project examples/testing --task test
+```
+
+Success prints one checked summary line and returns the original live workspace.
+Failed tests exit 1. A write/flush failure also exits 1, including a closed reader.
+Native interruption follows the runtime's status-130 policy. Earlier effects and
+partial output remain available to their owners. Static help/listing reads only
+manifest metadata and works with task modules/dependencies absent.
+
+Inspect the successful task result interactively
+
+```sh
+target/debug/fino --no-init --project examples/testing -i --task test
+```
+
+The REPL's workspace is that original returned value. For example
+
+```fennel
+(workspace.stats)
+(workspace.describe)
+(workspace.output)
+```
+
+The manifest's literal paths select the examples source root and pinned optional
+engine relative to the resolved manifest directory. Absolute --project paths
+work from another cwd. Data paths in ordinary cases stay caller-relative.
+
+## Data-returning scripts and functions
+
+The quiet data script returns assertion failures as live data with process
+status 0. Unexpected errors raise through the runtime normally.
 
 From the Fino checkout, explicitly make the pinned optional engine available
 
@@ -46,6 +79,10 @@ check validates the entire plain list before loading the optional engine or
 running cases. Each run is an ordinary function receiving the actual builder.
 Expected false assertions become result data. Unexpected errors stop later
 cases and propagate with their original identity.
+
+tools.run(cases) adds checked task presentation and returns that same successful
+workspace. testing.tasks.test() is an ordinary zero-argument function, with
+optional imports inside its body. Project registration points at this function.
 
 workspace.builder is the original root. workspace.cases contains original run
 functions/definition references and actual child data. workspace.chunks is the

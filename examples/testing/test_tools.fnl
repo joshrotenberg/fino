@@ -71,4 +71,17 @@
   (builder:done_testing)
   workspace)
 
-{: check}
+(fn run [cases ...]
+  "Run explicit cases once; raise on failed tests, check summary write/flush and return the original successful live workspace."
+  (local workspace (check cases ...))
+  (local description (workspace.describe))
+  (when (not (. (workspace.stats) :success)) (error description 0))
+  (local (written write-error) (io.stdout:write (.. description "\n")))
+  (when (not written)
+    (error (if (= write-error nil) "test summary write failed" write-error) 0))
+  (local (flushed flush-error) (io.stdout:flush))
+  (when (not flushed)
+    (error (if (= flush-error nil) "test summary flush failed" flush-error) 0))
+  workspace)
+
+{: check : run}

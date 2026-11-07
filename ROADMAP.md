@@ -255,15 +255,40 @@ manual to docs/runtime-reference.md. TR1 is accepted. TR2-A/B's caller contract 
 raw LuaUnit/Lester qualification are verified. TR2-C now qualifies Test.Builder's
 supported object/output API with a reproducible two-line stream-ownership patch.
 TR2-D1 now implements its ordinary Fennel check/case functions, live workspace
-and real summary suite against [the recorded contract](docs/testing.md). Next
-add explicit project task registration and checked presentation/status ownership.
+and real summary suite against [the recorded contract](docs/testing.md). TR2-D2
+adds the ordinary checked wrapper and static test task. Next run the planned
+project-wide Claude audit, then resume remaining task/live/artifact delivery.
 Complete one coherent chunk per interval and resume partial selected work.
 
 | Order | Increment | Purpose / first bounded action |
 | --- | --- | --- |
 | TR1 | Tool identity with --version | Complete November 6. Cargo-derived package version, existing early help/query output handling, literal source/task boundaries, copied release identity. Fresh 52-command gate plus provenance/copy passed with 176 Rust tests + rustdoc, 39 PTY suites and eight probes. Contract in docs/cli-identity.md. |
-| TR2 | Reuse a Lua test library for Fennel tasks | Partial. Qualified Test.Builder now backs ordinary project-owned Fennel check/case functions and a quiet live workspace. Task registration/presentation, full terminal/artifact delivery and fresh acceptance follow. |
+| TR2 | Reuse a Lua test library for Fennel tasks | Partial. Ordinary check/run functions now back a static test task with inert queries, checked output, live success returns and failure status 1. Fennel task/artifact delivery and final acceptance follow the planned audit. |
 | TR3 | Copyable Fennel project starter and verify workflow | Apply TR2 to a small actual Fennel command with separate source/test/task modules and explicit check -> test -> build calls. A source-tree starter and documented copy recipe, not an init generator or resolver. |
+
+Josh requested Claude review through kit before merges. Apply it to the current
+branch and each subsequent coherent chunk. Finish and verify changes, obtain a
+read-only Claude kit review, check its claims, address actionable findings and
+rerun affected checks before integration. Implementation stays local/direct.
+
+### Planned whole-project Claude audit
+
+Josh also requested a larger project review. Queue a separate read-only kit/Claude
+audit after the current TR2-D2 wrapper lands and before the next feature chunk.
+Cover the full runtime/CLI/REPL/project/task surface, embedding boundaries,
+cancellation/output/error ownership, dependency delivery, tests and release-facing
+documentation. Review blind spots, concrete bugs and task-runner-first feature
+opportunities. Use current source and durable evidence to distinguish verified
+behavior from assumptions and missing coverage.
+
+Ask for prioritized findings with file/line references, reproduction or evidence,
+impact and a bounded suggested response. Separate confirmed defects, test gaps,
+architecture/API questions and feature proposals. The local agent verifies
+findings and brings back ranked roadmap options for human selection. This audit
+is assessment scope. The existing selected TR2/TR3 queue remains recorded.
+Seed the audit with the verified summary-only failed-task presentation and the
+reviewer's fixture-hardening suggestions. Include a source/test/docs coverage
+inventory and disclose access denials or unexamined areas.
 
 **TR1 acceptance.** Select the exact standalone --version output using Cargo's
 package version before coding (initial target: fino 0.1.0 plus newline, derived
@@ -1274,6 +1299,7 @@ authoritative next work; older queue-specific pause instructions are historical.
    python3 tests/lester_design_probe.py
    python3 tests/testbuilder_design_probe.py
    python3 tests/testing_functions_probe.py
+   python3 tests/testing_tasks_pty.py
    python3 tests/cli_pty.py
    python3 tests/development_tasks_pty.py
    python3 tests/development_build_pty.py
@@ -1300,7 +1326,7 @@ authoritative next work; older queue-specific pause instructions are historical.
 5. Update `docs/progress.md` with the timestamp, item, resulting behavior, changed
    files, actual checks, decisions, blockers, and the next bounded step. Update
    milestone status only when its acceptance criteria are met.
-6. Use branch -> work/verify -> commit -> merge -> push for every coherent
+6. Use branch -> work/verify -> Claude kit review -> commit -> merge -> push for every coherent
    interval chunk. Inspect status/diffs, main, origin and tracking state first;
    reconcile remote history without overwriting local work. Create a descriptive
    work branch from current main before changing files, or resume the branch

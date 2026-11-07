@@ -309,3 +309,35 @@ Explicit package preparation and task registration follow in later slices.
 The task presentation function follows later. It will own checked output and
 ordinary failure status. D1 establishes quiet data-returning source functions,
 metadata, direct script and public embedding behavior.
+
+## TR2-D2 task presentation and static registration
+
+test_tools.run(cases) delegates the same exact one-argument validation to check.
+It executes cases once, retains that original workspace and reads its current
+stats/description. Expected failure raises the description before wrapper output,
+giving the CLI status 1. Success writes exactly the description plus newline to
+io.stdout, checks the write, checks flush and returns the same workspace as one
+value. A failed write or flush raises its returned error value, with an explicit
+fallback message when that value is nil. Unexpected thrown values, including
+native interruption, propagate unchanged. Closed readers follow the task-output
+failure policy and exit 1. Earlier case effects and partial native output remain.
+
+testing.tasks.test() accepts exactly zero arguments, validates before importing
+dependencies, then lazily requires test_tools, summary_tests and report.summary.
+It calls the existing cases(count) factory and run(cases). Import defines only
+the function. This gives ordinary scripts/require calls the same task function
+and successful live return as project invocation.
+
+examples/testing/fino.toml registers test with module testing.tasks, function test
+and zero display arguments. Paths are ["..", "../../vendor/testmore/compat"],
+anchored at the resolved manifest directory. They select the examples source
+root and the qualified optional engine. Static help/listing reads metadata before
+VM/task/dependency/startup setup, including when module/engine directories are
+missing. Relative user data still uses caller cwd. Script/REPL project selection
+retains its explicit opt-in behavior. The quiet data-returning entry keeps its
+existing status-0 expected-failure contract.
+
+Successful task -i and public embedding retain the actual returned workspace.
+Failed task invocation follows existing status-1/130 handling and its existing
+interactive-entry policy. Executable Fennel task registration and complete
+compiled/copied dependency delivery follow as separate TR2 slices.

@@ -1,0 +1,8 @@
+version = 1
+paths = ["..", "../../vendor/testmore/compat"]
+
+[tasks.test]
+module = "testing.tasks"
+function = "test"
+description = "Run the summary suite with checked output, return its live workspace on success and fail on test errors."
+args = []
