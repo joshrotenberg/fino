@@ -1,6 +1,8 @@
-# Writing Fino
+# Writing Fino Lisp
 
-Fino expressions use Lisp syntax and produce Luau values. The example below reads two rows, calculates the first row's total, and uses a string search to show how several return values travel through a program. Run it from the repository root. [Complete example](../crates/fino/examples/language/main.clj)
+Fino Lisp has a [dedicated language and compiler epic](https://github.com/joshrotenberg/fino/issues/16). It targets the same Luau runtime and standard library used by plain Luau scripts. [Runtime roadmap](runtime-plan.md)
+
+Fino Lisp expressions use Lisp syntax and produce Luau values. The example below reads two rows, calculates the first row's total, and uses a string search to show how several return values travel through a program. Run it from the repository root. [Complete example](../crates/fino/examples/language/main.clj)
 
 ```sh
 cargo build --locked

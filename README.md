@@ -1,64 +1,16 @@
 # Fino
 
-Fino is a Luau runtime for scripting and project automation. It runs plain Luau and Fino, a Clojure-inspired Lisp that compiles to Luau. Both source forms share the command-line runner, Rust embedding API, and typed standard library. Functions, tables and multiple returns use Luau’s ordinary calling conventions.
+Fino is a standalone Luau runtime for scripting, project automation, and agent tools. It includes a CLI and REPL, typed standard libraries, Rust embedding, project tasks, standalone builds, and opt-in MCP over stdio. The [runtime roadmap](docs/runtime-plan.md) tracks Lune and Lute compatibility, Bun-style workflows, and agent namespaces.
 
-For a runnable introduction to tables, lexical bindings, multiple returns and macros, see [Writing Fino](docs/language.md). The [runtime plan](docs/runtime-plan.md) tracks work for both source forms.
+Fino also runs a Clojure-inspired Lisp that compiles to Luau and shares the VM and toolkit. Its language and compiler work has a [dedicated epic](https://github.com/joshrotenberg/fino/issues/16). For examples of bindings, multiple returns, and macros, see [Writing Fino Lisp](docs/language.md).
 
 ## Run a script
 
-Build from the root of this checkout with Rust and Cargo. The runner embeds Luau. To use `fino check`, put `luau-analyze` on your path. See [Use a matching analyzer](docs/language.md#use-a-matching-analyzer) for the release that matches this checkout.
+Build from the root of this checkout with Rust and Cargo. The runner embeds Luau. To use `fino check`, put `luau-analyze` on your path. This checkout uses Luau 0.748. [Use a matching analyzer](docs/language.md#use-a-matching-analyzer)
 
 ```sh
 cargo build --locked
-script=crates/fino/examples/line-total/main.clj
-target/debug/fino check "$script"
-target/debug/fino "$script" coffee
-target/debug/fino emit "$script"
 ```
-
-The script prints `coffee 18.00`. It imports a thread-last macro written in Fino and a discount function written in strict Luau. The type hint refers to the same `Row` type that the Luau library exports. [Script](crates/fino/examples/line-total/main.clj) · [Macro](crates/fino/examples/line-total/flow.clj) · [Luau module](crates/fino/examples/line-total/rows.luau)
-
-```clojure
-(fn [^rows.Row row]
-  (->> row (rows.discount 10)))
-```
-
-`emit` shows the expanded call as `rows.discount(10, row)`. Changing `10` to `"ten"` makes `check` underline the string in the original pipeline. Checking expands macros and analyzes relative imports without running the application entry or its subprocesses. The macOS milestone was verified with Luau analyzer 0.749.
-
-A module exports a table. The CLI calls `main(ctx, argv)` by default or a named function in its `tasks` table. The program owns its output. Arguments after the file or selected task name pass through verbatim.
-
-```sh
-target/debug/fino task "$script" echo-args --help --
-target/debug/fino task "$script" exit-code /bin/sh -c 'exit 7'
-```
-
-The first command prints `--help|--`. On Unix, the second prints `7`, the child's exit status. The example supplies a Luau declaration for the process API it uses. A host can inject its own context with that shape. [Context type](crates/fino/examples/line-total/host.luau)
-
-### Evaluate inline and save a script
-
-`fino -e SOURCE` evaluates Fino Lisp. Use `fino --lang luau -e SOURCE` for Luau. Arguments after the source become the script's 1-based `argv` array. Fino Lisp binds `ctx` and `argv` in the script. Luau receives the same pair through `...` and can bind it with `host.arguments(...)`.
-
-```sh
-fino -e '(+ 20 22)'
-fino --lang luau -e 'return 20 + 22'
-```
-
-Both print `42`. Save the same source as `.fino` or `.luau` under a first line of `#!/usr/bin/env fino`. On Unix, put `fino` on `PATH` and make the script executable to run it directly. Fino Lisp `.fino` files are top-level scripts, and the shebang selects top-level execution for `.luau` files. A shebang on a `.clj` module invokes its exported `main`.
-
-Inline imports resolve from the working directory, and saved script imports resolve beside the script. Inline commands and direct script invocations print their first non-nil result using Luau's `tostring`. With `-i` that result becomes the live REPL `workspace`. Use `fino check -e SOURCE` or `fino check --lang luau -e SOURCE` to check inline code. Saved file diagnostics count the shebang as line 1.
-
-From the file-summary example directory, pass the same file to the inline and saved forms.
-
-```sh
-file=$(mktemp)
-printf 'one two\n' > "$file"
-fino -e "$(tail -n +2 summary.fino)" "$file"
-fino summary.fino "$file"
-fino --lang luau -e "$(tail -n +2 summary.luau)" "$file"
-fino summary.luau "$file"
-```
-
-The four commands print the same byte, line, and word counts. The example files are executable and can also be run as `./summary.fino "$file"` and `./summary.luau "$file"`. [Fino Lisp script](crates/fino/examples/file-summary/summary.fino) · [Luau script](crates/fino/examples/file-summary/summary.luau) · [Parity tests](crates/fino/tests/inline.rs)
 
 ### Run top-level Luau
 
@@ -88,6 +40,59 @@ target/debug/fino build --bytecode "$script" -o hello-luau
 The second command prints `--help|--`. With `-i`, the first returned value becomes `workspace` in the Fino prompt. Try `workspace.message`. The prompt also has the same `ctx` and `argv` tables. A script can omit its return value. Use a module with `main` and `tasks` exports for named task dispatch, and put reusable code in modules that a script can import. [Runnable script](crates/fino/examples/script.luau)
 
 In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the chunk without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](crates/fino/tests/script.rs)
+
+### Run a Fino Lisp module
+
+```sh
+script=crates/fino/examples/line-total/main.clj
+target/debug/fino check "$script"
+target/debug/fino "$script" coffee
+target/debug/fino emit "$script"
+```
+
+The script prints `coffee 18.00`. It imports a thread-last macro written in Fino and a discount function written in strict Luau. The type hint refers to the same `Row` type that the Luau library exports. [Script](crates/fino/examples/line-total/main.clj) · [Macro](crates/fino/examples/line-total/flow.clj) · [Luau module](crates/fino/examples/line-total/rows.luau)
+
+```clojure
+(fn [^rows.Row row]
+  (->> row (rows.discount 10)))
+```
+
+`emit` shows the expanded call as `rows.discount(10, row)`. Changing `10` to `"ten"` makes `check` underline the string in the original pipeline. Checking expands macros and analyzes relative imports without running the application entry or its subprocesses.
+
+A module exports a table. The CLI calls `main(ctx, argv)` by default or a named function in its `tasks` table. The program owns its output. Arguments after the file or selected task name pass through verbatim.
+
+```sh
+target/debug/fino task "$script" echo-args --help --
+target/debug/fino task "$script" exit-code /bin/sh -c 'exit 7'
+```
+
+The first command prints `--help|--`. On Unix, the second prints `7`, the child's exit status. The example supplies a Luau declaration for the process API it uses. A host can inject its own context with that shape. [Context type](crates/fino/examples/line-total/host.luau)
+
+### Evaluate inline and save a script
+
+Use `fino --lang luau -e SOURCE` to evaluate Luau inline. The shorter `fino -e SOURCE` evaluates Fino Lisp. Arguments after the source become the script's 1-based `argv` array. Fino Lisp binds `ctx` and `argv` in the script. Luau receives the same pair through `...` and can bind it with `host.arguments(...)`.
+
+```sh
+fino --lang luau -e 'return 20 + 22'
+fino -e '(+ 20 22)'
+```
+
+Both print `42`. Save the same source as `.fino` or `.luau` under a first line of `#!/usr/bin/env fino`. On Unix, put `fino` on `PATH` and make the script executable to run it directly. Fino Lisp `.fino` files are top-level scripts, and the shebang selects top-level execution for `.luau` files. A shebang on a `.clj` module invokes its exported `main`.
+
+Inline imports resolve from the working directory, and saved script imports resolve beside the script. Inline commands and direct script invocations print their first non-nil result using Luau's `tostring`. With `-i` that result becomes the live REPL `workspace`. Use `fino check -e SOURCE` or `fino check --lang luau -e SOURCE` to check inline code. Saved file diagnostics count the shebang as line 1.
+
+From the file-summary example directory, pass the same file to the inline and saved forms.
+
+```sh
+file=$(mktemp)
+printf 'one two\n' > "$file"
+fino -e "$(tail -n +2 summary.fino)" "$file"
+fino summary.fino "$file"
+fino --lang luau -e "$(tail -n +2 summary.luau)" "$file"
+fino summary.luau "$file"
+```
+
+The four commands print the same byte, line, and word counts. The example files are executable and can also be run as `./summary.fino "$file"` and `./summary.luau "$file"`. [Fino Lisp script](crates/fino/examples/file-summary/summary.fino) · [Luau script](crates/fino/examples/file-summary/summary.luau) · [Parity tests](crates/fino/tests/inline.rs)
 
 ### Read a mixed-language stack trace
 
