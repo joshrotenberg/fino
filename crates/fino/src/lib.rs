@@ -1,0 +1,52 @@
+//! Load a Fino module in a caller-owned Luau VM, or check its types without
+//! executing its runtime code.
+mod check;
+mod compiler;
+mod frontend;
+mod interrupt;
+mod modules;
+mod process;
+
+use std::path::Path;
+
+pub use interrupt::{InterruptHandle, Interrupted};
+pub use mlua;
+use mlua::{Lua, Table, Value};
+pub use process::ProcessError;
+
+/// Evaluate a file and return its exports in the supplied VM. Imports in that
+/// VM share their module cache. The caller retains control of native codegen,
+/// globals, and the capabilities passed to exported functions.
+pub fn load_module(lua: &Lua, path: &Path) -> mlua::Result<Table> {
+    match modules::eval_file(lua, path)? {
+        Value::Table(exports) => Ok(exports),
+        value => Err(mlua::Error::runtime(format!(
+            "{}: expected a module export table, got {}",
+            path.display(),
+            value.type_name()
+        ))),
+    }
+}
+
+/// Construct the CLI's context in the supplied VM. Embedders can pass an
+/// application-defined table instead. Creating this table installs no globals
+/// or signal handlers.
+pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {
+    let ctx = lua.create_table()?;
+    ctx.raw_set("process", process::module(lua, interrupt)?)?;
+    Ok(ctx)
+}
+
+/// Check the reachable module graph. Runtime entry points stay dormant.
+pub fn check_file(path: &Path) -> Result<(), String> {
+    check::check_file(path)
+}
+
+/// Return a module's Luau source, expanding macros for Fino files.
+pub fn emit_file(path: &Path) -> Result<String, String> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let module = modules::ModuleSource::read(&canonical)?;
+    Ok(module.generated.map_or(module.original, |code| code.text))
+}

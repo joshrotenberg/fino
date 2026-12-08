@@ -38,7 +38,7 @@ struct Request {
 }
 
 fn invalid(message: impl Into<String>) -> mlua::Error {
-    mlua::Error::runtime(format!("fino.process.run: {}", message.into()))
+    mlua::Error::runtime(format!("ctx.process.run: {}", message.into()))
 }
 
 fn text(value: Value, label: &str) -> mlua::Result<String> {
@@ -165,7 +165,10 @@ impl Capture {
     fn table(self, lua: &Lua) -> mlua::Result<Table> {
         let table = lua.create_table()?;
         table.raw_set("success", self.code == Some(0))?;
-        table.raw_set("code", self.code)?;
+        table.raw_set(
+            "status",
+            self.code.or_else(|| self.signal.map(|sig| 128 + sig)),
+        )?;
         table.raw_set("signal", self.signal)?;
         if matches!(self.stdout_mode, OutputMode::Capture) {
             table.raw_set("stdout", lua.create_string(self.stdout)?)?;
@@ -179,14 +182,22 @@ impl Capture {
     }
 }
 
-struct Failure {
-    kind: &'static str,
+/// Failure to start or finish capturing a child. A normal nonzero exit is a process result.
+pub struct ProcessError {
+    pub kind: &'static str,
     message: String,
-    os_code: Option<i32>,
+    pub os_code: Option<i32>,
     partial: Option<Box<Capture>>,
 }
 
-impl Failure {
+impl ProcessError {
+    /// Bytes captured before a running child failed. A spawn failure has no output.
+    pub fn partial_output(&self) -> Option<(&[u8], &[u8])> {
+        self.partial
+            .as_ref()
+            .map(|c| (c.stdout.as_slice(), c.stderr.as_slice()))
+    }
+
     fn new(kind: &'static str, message: impl Into<String>) -> Self {
         Self {
             kind,
@@ -203,40 +214,41 @@ impl Failure {
             ..Self::new(kind, error.to_string())
         }
     }
+}
 
-    fn table(self, lua: &Lua) -> mlua::Result<Table> {
-        let table = lua.create_table()?;
-        table.raw_set("kind", self.kind)?;
-        table.raw_set("message", self.message)?;
-        table.raw_set("os-code", self.os_code)?;
-        if let Some(partial) = self.partial {
-            table.raw_set("partial", partial.table(lua)?)?;
-        }
-        Ok(table)
+impl std::fmt::Display for ProcessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ctx.process.run: {}: {}", self.kind, self.message)
     }
 }
 
-pub(crate) fn install(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<()> {
+impl std::fmt::Debug for ProcessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for ProcessError {}
+
+pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {
     let module = lua.create_table()?;
     module.raw_set(
         "run",
         lua.create_function(move |lua, args: MultiValue| {
             let request = Request::parse(args)?;
-            let _operation = interrupt.enter();
-            interrupt.check()?;
-            match execute(request, &interrupt)? {
-                Ok(capture) => Ok((Some(capture.table(lua)?), None)),
-                Err(failure) => Ok((None, Some(failure.table(lua)?))),
-            }
+            interrupt.run(|| {
+                execute(request, &interrupt)?
+                    .map_err(mlua::Error::external)?
+                    .table(lua)
+            })
         })?,
     )?;
-    lua.register_module("fino.process", module)?;
-    lua.load("local p=require('fino.process'); repl.doc(p.run, {args={'argv', 'options?'}, doc='Run literal argv with bounded byte capture or inherited output. Returns result, nil (including nonzero exit), or nil, failure. Options: cwd, env (false removes), input (default EOF), max-output (captured bytes: 1 MiB default; 16 MiB ceiling), stdout/stderr (capture default, or inherit). Inherited result streams are nil; child bytes go directly to host OS descriptors. Unix; interruption kills the owned group and reaps the child. No shell expansion or inherited stdin.'})").exec()
+    Ok(module)
 }
 
 #[cfg(not(unix))]
-fn execute(_: Request, _: &InterruptHandle) -> mlua::Result<Result<Capture, Failure>> {
-    Ok(Err(Failure::new(
+fn execute(_: Request, _: &InterruptHandle) -> mlua::Result<Result<Capture, ProcessError>> {
+    Ok(Err(ProcessError::new(
         "unsupported",
         "process execution currently requires Unix",
     )))
@@ -335,7 +347,7 @@ mod unix {
         pipe: &mut Option<R>,
         bytes: &mut Vec<u8>,
         remaining: usize,
-    ) -> Result<(), Failure> {
+    ) -> Result<(), ProcessError> {
         let Some(reader) = pipe.as_mut() else {
             return Ok(());
         };
@@ -348,7 +360,7 @@ mod unix {
             Ok(n) => {
                 bytes.extend_from_slice(&buffer[..n.min(remaining)]);
                 if n > remaining {
-                    return Err(Failure::new(
+                    return Err(ProcessError::new(
                         "output-limit",
                         "combined output exceeded max-output",
                     ));
@@ -359,7 +371,7 @@ mod unix {
                     error.kind(),
                     io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                 ) => {}
-            Err(error) => return Err(Failure::io("io", error)),
+            Err(error) => return Err(ProcessError::io("io", error)),
         }
         Ok(())
     }
@@ -367,7 +379,7 @@ mod unix {
     pub(super) fn execute(
         request: Request,
         interrupt: &InterruptHandle,
-    ) -> mlua::Result<Result<Capture, Failure>> {
+    ) -> mlua::Result<Result<Capture, ProcessError>> {
         let mut command = Command::new(&request.argv[0]);
         if let Some(cwd) = &request.cwd {
             command.current_dir(cwd);
@@ -383,7 +395,7 @@ mod unix {
                             .as_deref()
                             .unwrap_or_else(|| std::path::Path::new(".")),
                     ),
-                    Err(error) => return Ok(Err(Failure::io("spawn", error))),
+                    Err(error) => return Ok(Err(ProcessError::io("spawn", error))),
                 }
             };
             command = Command::new(cwd.join(&request.argv[0]));
@@ -414,7 +426,7 @@ mod unix {
         interrupt.check()?;
         let child = match command.spawn() {
             Ok(child) => child,
-            Err(error) => return Ok(Err(Failure::io("spawn", error))),
+            Err(error) => return Ok(Err(ProcessError::io("spawn", error))),
         };
         let mut owned = OwnedChild {
             child,
@@ -431,7 +443,7 @@ mod unix {
         };
         let mut exited = None;
         let mut configured = false;
-        let outcome = (|| -> mlua::Result<Result<(), Failure>> {
+        let outcome = (|| -> mlua::Result<Result<(), ProcessError>> {
             for fd in [
                 stdin.as_ref().map(AsFd::as_fd),
                 stdout.as_ref().map(AsFd::as_fd),
@@ -441,7 +453,7 @@ mod unix {
             .flatten()
             {
                 if let Err(error) = nonblocking(&fd) {
-                    return Ok(Err(Failure::io("io", error)));
+                    return Ok(Err(ProcessError::io("io", error)));
                 }
             }
             configured = true;
@@ -475,7 +487,7 @@ mod unix {
                                 error.kind(),
                                 io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                             ) => {}
-                        Err(error) => return Ok(Err(Failure::io("io", error))),
+                        Err(error) => return Ok(Err(ProcessError::io("io", error))),
                     }
                 }
                 if !owned.reaped {
@@ -488,14 +500,14 @@ mod unix {
                         }
                         Ok(None) => {}
                         Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                        Err(error) => return Ok(Err(Failure::io("io", error))),
+                        Err(error) => return Ok(Err(ProcessError::io("io", error))),
                     }
                 }
                 if owned.reaped && stdout.is_none() && stderr.is_none() {
                     return Ok(Ok(()));
                 }
                 if exited.is_some_and(|time| time.elapsed() >= DRAIN) {
-                    return Ok(Err(Failure::new(
+                    return Ok(Err(ProcessError::new(
                         "pipe-open-after-exit",
                         "output pipes stayed open after direct-child exit",
                     )));
@@ -513,7 +525,7 @@ mod unix {
                 if let Err(error) = poll(&mut fds, Some(&TICK))
                     && error != rustix::io::Errno::INTR
                 {
-                    return Ok(Err(Failure::io("io", error.into())));
+                    return Ok(Err(ProcessError::io("io", error.into())));
                 }
             }
         })();

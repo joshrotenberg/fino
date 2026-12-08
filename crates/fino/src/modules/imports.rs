@@ -1,0 +1,248 @@
+//! Recognize only direct, static imports. Table fields and type names called
+//! `require` are ordinary data and never participate in dependency discovery.
+use std::{collections::BTreeMap, ops::Range};
+
+use full_moon::{
+    ast::{self, Call, Expression, FunctionArgs, Prefix, Suffix},
+    node::Node,
+    tokenizer::{Position, StringLiteralQuoteType, TokenReference, TokenType},
+    visitors::Visitor,
+};
+
+#[derive(Default)]
+struct Finder {
+    sites: BTreeMap<usize, (Range<usize>, String)>,
+    shadowed: Vec<Range<usize>>,
+}
+
+fn is_require(name: &TokenReference) -> bool {
+    matches!(name.token_type(), TokenType::Identifier { identifier } if identifier.as_str() == "require")
+}
+
+// Full Moon retains the source spelling of strings. Use the VM's escape
+// semantics for quoted literals that need decoding. Only a checked string
+// token (without its surrounding trivia) is ever used to construct this chunk.
+fn path_text(token: &TokenReference) -> Result<String, String> {
+    let TokenType::StringLiteral {
+        literal,
+        quote_type,
+        ..
+    } = token.token_type()
+    else {
+        return Err("require expects a single literal relative path".to_owned());
+    };
+    let raw = literal.as_str();
+    if *quote_type == StringLiteralQuoteType::Brackets {
+        let raw = raw
+            .strip_prefix("\r\n")
+            .or_else(|| raw.strip_prefix('\n'))
+            .unwrap_or(raw);
+        return Ok(raw.replace("\r\n", "\n"));
+    }
+    if !raw.contains('\\') {
+        return Ok(raw.to_owned());
+    }
+    let delimiter = match quote_type {
+        StringLiteralQuoteType::Double => b'"',
+        StringLiteralQuoteType::Single => b'\'',
+        _ => return Err("unsupported module string literal".to_owned()),
+    };
+    let mut bytes = raw.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == delimiter || (byte == b'\\' && bytes.next().is_none()) {
+            return Err("invalid quoted module path".to_owned());
+        }
+    }
+    mlua::Lua::new()
+        .load(format!("return {}", token.token()))
+        .eval::<String>()
+        .map_err(|e| format!("invalid literal module path: {e}"))
+}
+
+// A local becomes visible after the full initializer; a recursive local
+// function becomes visible in its body (after signature annotations).
+fn first_local_require(block: &ast::Block) -> Option<Position> {
+    for stmt in block.stmts() {
+        match stmt {
+            ast::Stmt::LocalAssignment(local) if local.names().iter().any(is_require) => {
+                return stmt.end_position();
+            }
+            ast::Stmt::ConstAssignment(local) if local.names().iter().any(is_require) => {
+                return stmt.end_position();
+            }
+            ast::Stmt::LocalFunction(local) if is_require(local.name()) => {
+                return Some(function_body_start(local.body()));
+            }
+            ast::Stmt::ConstFunction(local) if is_require(local.name()) => {
+                return Some(function_body_start(local.body()));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn function_body_start(body: &ast::FunctionBody) -> Position {
+    body.block()
+        .start_position()
+        .unwrap_or_else(|| body.end_token().token().start_position())
+}
+
+impl Finder {
+    fn hide(&mut self, region: Option<(Position, Position)>) {
+        if let Some((start, end)) = region {
+            self.shadowed.push(start.bytes()..end.bytes());
+        }
+    }
+
+    fn call(&mut self, prefix: &Prefix, suffix: Option<&Suffix>) {
+        let Prefix::Name(name) = prefix else { return };
+        if !is_require(name)
+            || self
+                .shadowed
+                .iter()
+                .any(|r| r.contains(&name.token().start_position().bytes()))
+        {
+            return;
+        }
+        let arg = match suffix {
+            Some(Suffix::Call(Call::AnonymousCall(args))) => match args.as_ref() {
+                FunctionArgs::String(arg) => Some(arg),
+                FunctionArgs::Parentheses { arguments, .. } if arguments.len() == 1 => {
+                    match arguments.iter().next() {
+                        Some(Expression::String(arg)) => Some(arg),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(arg) = arg else {
+            return;
+        };
+        if let Ok(path) = path_text(arg)
+            && (path.starts_with("./") || path.starts_with("../"))
+        {
+            let token = arg.token();
+            let span = token.start_position().bytes()..token.end_position().bytes();
+            self.sites.insert(span.start, (span, path));
+        }
+    }
+}
+
+impl Visitor for Finder {
+    fn visit_block(&mut self, block: &ast::Block) {
+        self.hide(first_local_require(block).zip(block.end_position()));
+    }
+
+    fn visit_repeat(&mut self, node: &ast::Repeat) {
+        // The repeat body's locals also scope over its until condition.
+        if first_local_require(node.block()).is_some() {
+            self.hide(node.until().range());
+        }
+    }
+
+    fn visit_function_body(&mut self, node: &ast::FunctionBody) {
+        if node
+            .parameters()
+            .iter()
+            .any(|p| matches!(p, ast::Parameter::Name(n) if is_require(n)))
+        {
+            self.hide(node.block().range());
+        }
+    }
+
+    fn visit_function_call(&mut self, node: &ast::FunctionCall) {
+        self.call(node.prefix(), node.suffixes().next());
+    }
+
+    fn visit_var_expression(&mut self, node: &ast::VarExpression) {
+        self.call(node.prefix(), node.suffixes().next());
+    }
+
+    fn visit_numeric_for(&mut self, node: &ast::NumericFor) {
+        if is_require(node.index_variable()) {
+            self.hide(node.block().range());
+        }
+    }
+
+    fn visit_generic_for(&mut self, node: &ast::GenericFor) {
+        if node.names().iter().any(is_require) {
+            self.hide(node.block().range());
+        }
+    }
+}
+
+pub(crate) fn import_sites(
+    source: &str,
+) -> Result<Vec<(Range<usize>, String)>, Box<full_moon::Error>> {
+    if !source.contains("require") {
+        return Ok(Vec::new());
+    }
+    let ast = full_moon::parse(source).map_err(|errors| {
+        Box::new(
+            errors
+                .into_iter()
+                .next()
+                .expect("parse error has a diagnostic"),
+        )
+    })?;
+    let mut finder = Finder::default();
+    finder.visit_ast(&ast);
+    Ok(finder.sites.into_values().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checker_tracks_global_requires_around_shadowed_scopes() {
+        let source = r#"
+            local function f(require)
+                return function() return require("./ghost-parameter") end
+            end
+            do
+                local alias, require = nil, require("./real-rhs")
+                alias = require("./ghost-local")
+            end
+            for _, require in require("./real-iterator") do
+                require("./ghost-loop")
+            end
+            for require = 1, require("./real-bound") do
+                require("./ghost-counter")
+            end
+            repeat
+                const require = require("./real-init")
+                require("./ghost-const")
+            until require("./ghost-condition")
+            do
+                local function require() return require("./ghost-recursion") end
+                require("./ghost-after-function")
+            end
+            do
+                const function require() return require("./ghost-const-recursion") end
+                require("./ghost-after-const-function")
+            end
+            return require("./real-after").value
+        "#;
+        let sites = import_sites(source).unwrap();
+        assert_eq!(
+            sites
+                .iter()
+                .map(|(_, path)| path.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "./real-rhs",
+                "./real-iterator",
+                "./real-bound",
+                "./real-init",
+                "./real-after"
+            ],
+        );
+        for (span, path) in sites {
+            assert_eq!(&source[span], format!("\"{path}\""));
+        }
+    }
+}

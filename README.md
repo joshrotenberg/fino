@@ -1,189 +1,52 @@
 # Fino
 
-A Fennel task runner with an interactive development environment, powered by Lua.
+Fino is a Clojure-inspired Lisp that compiles to Luau. Its command-line runner and Rust library load the same modules. Functions, tables and multiple returns use Luau’s ordinary calling conventions.
 
-Write tasks as ordinary functions. Compose them with normal calls, reuse Lua
-libraries, and keep their returned values open in the REPL to inspect and debug.
-Fino also runs Fennel/Lua scripts and embeds in Rust applications.
+## Run a script
 
-**Status:** unreleased development software. Build from source today; packaged
-releases and a supported-platform matrix are not available yet. Current terminal
-and process verification is on macOS arm64/Unix. Interfaces may change before a
-first release. See the [roadmap](ROADMAP.md) for the selected next work.
-
-## Build from source
-
-From a checkout, with a recent Rust toolchain (edition 2024) and native C build
-tools for vendored Lua:
+Build from the root of this checkout with Rust and Cargo. The strict checker also needs `luau-analyze` on your path. On macOS it is included in the Homebrew `luau` package. The runner embeds Luau.
 
 ```sh
-cargo build --locked --release --bin fino
-./target/release/fino --help
-./target/release/fino --version
-export PATH="$PWD/target/release:$PATH"
-fino -e '(print (+ 20 22))'
-# 42
+cargo build --locked
+script=crates/fino/examples/line-total/main.clj
+target/debug/fino check "$script"
+target/debug/fino "$script" coffee
+target/debug/fino emit "$script"
 ```
 
-Cargo may fetch the locked dependencies on a first build. Add `--offline` when
-they are already cached. The PATH change above is local to your shell.
-Running Fino needs no separate Lua or Fennel installation: Fennel 1.6.1, Lua 5.4
-and the interpreter support modules are embedded. `fino --version` prints the
-built package version. Application code and data live in ordinary files.
-See [local builds and copies](docs/local-running.md) for details.
+The script prints `coffee 18.00`. It imports a thread-last macro written in Fino and a discount function written in strict Luau. The type hint refers to the same `Row` type that the Luau library exports. [Script](crates/fino/examples/line-total/main.clj) · [Macro](crates/fino/examples/line-total/flow.clj) · [Luau module](crates/fino/examples/line-total/rows.luau)
 
-## Your first project task
-
-Create these two files in a new project directory.
-
-`fino.fnl` describes the task; the optional module loads only when it runs:
-
-<!-- fino-readme:project -->
-```fennel
-{:version 1
- :paths ["src"]
- :tasks {:hello {:description "Greet NAME and return an editable workspace."
-                 :args ["NAME"]
-                 :run (fn [...]
-                        (local workspace ((. (require :greeter) :hello) ...))
-                        (print (workspace.greet))
-                        workspace)}}}
+```clojure
+(fn [^rows.Row row]
+  (->> row (rows.discount 10)))
 ```
 
-`src/greeter.fnl` is an ordinary reusable module:
+`emit` shows the expanded call as `rows.discount(10, row)`. Changing `10` to `"ten"` makes `check` underline the string in the original pipeline. Checking expands macros and analyzes relative imports without running the application entry or its subprocesses. VM runtime errors in Fino functions currently report a line in the emitted Luau. The macOS milestone was verified with Luau analyzer 0.749.
 
-<!-- fino-readme:module -->
-```fennel
-(fn hello [name ...]
-  "Return an editable greeting workspace for exactly one NAME."
-  (assert (and (= :string (type name)) (= 0 (select :# ...)))
-          "hello expects exactly NAME")
-  (local workspace {: name})
-  (fn greet []
-    "Greet the workspace's current name without printing."
-    (.. "Hello, " workspace.name "!"))
-  (set workspace.greet greet)
-  workspace)
-
-{: hello}
-```
-
-From that project directory:
+A module exports a table. The CLI calls `main(ctx, argv)` by default or a named function in its `tasks` table. The program owns its output. Arguments after the file or selected task name pass through verbatim.
 
 ```sh
-fino --tasks
-fino --task-help hello
-fino --task hello Ada
-# Hello, Ada!
-fino --no-init --no-history -i --task hello Ada
+target/debug/fino task "$script" echo-args --help --
+target/debug/fino task "$script" exit-code /bin/sh -c 'exit 7'
 ```
 
-At the prompt, `workspace` is the actual returned table, not serialized output:
+The first command prints `--help|--`. On Unix, the second prints `7`, the child's exit status. The example supplies a Luau declaration for the process API it uses. A host can inject its own context with that shape. [Context type](crates/fino/examples/line-total/host.luau)
 
-<!-- fino-readme:repl -->
-```fennel
-(h workspace.greet)
-(i workspace)
-(set workspace.name :Grace)
-(workspace.greet)                 ; "Hello, Grace!"
-(local greeter (require :greeter))
-(h greeter.hello)
-(s greeter.hello)
-(greeter.hello :Lin)              ; call the same function directly
-```
-
-Tab completes live values and functions. `(h value)` shows help, `(s function)`
-shows source, and `(i value)` inspects data. Use `,exit` to leave. A normal `fino`
-launch starts the REPL; [startup files](docs/runtime-reference.md#startup-files)
-let you load your own tools.
-
-Task commands discover the nearest `fino.fnl` or `fino.toml`. Use
-`fino --project /path/to/project --task hello Ada` from another directory.
-Module paths are project-relative; relative data paths still use the caller cwd.
-All Fino options precede `--task NAME`; everything after NAME is a literal task
-argument, including `--help`. Use `--task-help NAME` for task metadata.
-
-Listing/help never dispatch task bodies. Executable `fino.fnl` setup can run code;
-keep optional imports inside functions. Data-only `fino.toml` offers static queries
-without evaluating a VM or module. [Project documentation](docs/projects.md)
-explains both formats, discovery, arguments and path rules.
-
-## Compose tools with ordinary code
-
-Fino's own [development tasks](docs/development-tasks.md) demonstrate the pattern:
-`verify-rust` calls check, test and build in order, stops at the first failure,
-and retains the original workspaces and native process statuses.
-
-From the Fino checkout after building:
+## Embed in Rust
 
 ```sh
-fino --project dev/fennel --tasks
-fino --project dev/fennel --task verify-rust
-fino --project dev/fennel -i --task verify-rust
+cargo run --locked --example embed
 ```
 
-These tasks default to `cargo` and the resolved Fino checkout. One argument
-overrides Cargo; two override Cargo and root. The explicit form is
-`fino --project dev --task verify-rust cargo ROOT`. This workflow verifies Rust;
-the full PTY/codec acceptance gate is separate. Tasks use plain functions and
-values, with no implicit dependency graph, scheduler or retries.
+The example creates a table in its own Luau VM, loads the Fino module once with `fino::load_module(&lua, path)`, and saves its exported `refresh` function. The host changes the row quantity from 4 to 6 between calls. It prints `tea 18.00` and `tea 27.00`. Both calls return the original table. The host controls its VM’s native codegen and can opt into the same process provider as the CLI through `fino::standard_context`. [Rust example](crates/fino/examples/embed.rs)
 
-## Scripts and Lua libraries
+On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
+
+## Development
 
 ```sh
-fino script.fnl arg1
-fino script.lua arg1
-fino -i script.fnl arg1            # inspect successful returns in the REPL
-printf '(print (+ 20 22))\n' | fino -
-fino --check script.fnl
-fino --compile -o script.lua script.fnl
+cargo test --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Script returns stay unprinted unless you inspect them with `-i`; explicit output
-belongs to the program. Compiling emits Lua source, not a dependency bundle.
-`--check` skips runtime bodies, while Fennel compile-time macros can execute.
-Extensionless executable scripts can use `#!/usr/bin/env fino`.
-
-Compatible pure-Lua and Fennel modules load with ordinary `require`. Available
-tooling modules include:
-
-| Module | Purpose |
-| --- | --- |
-| [`fino.process`](docs/process.md) | Literal argv, capture or inherited output, cwd/env, native status and cooperative Unix cancellation |
-| [`fino.fs`](docs/filesystem.md) | Explicit single or recursive directory creation with native errors |
-| [`fino.cli`](docs/cli.md) | Reusable argv parsing and generated help, without automatic printing or host exit |
-| [`fino.json`](docs/json.md) | Pinned Lua codec, explicit null and mutable array/object values |
-| [`fino.toml`](docs/toml.md) | Pinned Lua codec with a reproducible compatibility patch, explicit container/temporal kinds |
-
-Native C loading and general event-loop support remain deferred; compatibility
-with the entire Lua ecosystem is not assumed. Third-party algorithms are reused
-where practical, with documented pins, notices and delivery boundaries.
-
-## Documentation
-
-- [End-to-end quickstart](docs/quickstart.md): copied executable, scripts, tasks,
-  live values, prepared libraries and compiled tools outside the checkout.
-- [Project/task guide](docs/projects.md) and [Fennel project format](docs/fennel-project-loading.md).
-- [Version identity](docs/cli-identity.md) covers informational flags and argument boundaries.
-- [REPL and interpreter reference](docs/runtime-reference.md): startup, errors,
-  paging, editors, rendering, reloads, script semantics and native objects.
-- [Real tool walkthroughs](docs/reporting.md): reporting, [JSON output](docs/report-json.md)
-  and an editable [TOML workspace](examples/toml/README.md).
-- [Ordinary test tasks](examples/testing/README.md) reuse a pinned Lua engine, with
-  [live result and delivery contracts](docs/testing.md).
-- [Embed Fino in Rust](docs/embedding.md): public APIs, ownership and shutdown.
-- [Roadmap](ROADMAP.md) and [development tasks](docs/development-tasks.md): selected
-  work and the separate full acceptance gate.
-
-## Before a first release
-
-Reusable Lua-backed test tasks and their explicit compiled delivery are available.
-The [copyable Fennel starter](examples/starter/README.md) supplies a textstats
-command, ordinary tests and explicit check/test/build/verify tasks, with separate
-source-project and compiled-command delivery. The roadmap separates these local
-increments from publishing, installation and platform expansion.
-
-A project license has not been selected or added yet. Third-party notices are
-retained under `vendor/`; they do not choose a license for Fino's own code.
-License selection, release artifacts and distribution policy remain decisions
-to resolve before publishing.
+The active workspace member is `crates/fino`. Source-backed REPL reload and standalone executable packaging are later milestones. The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37).

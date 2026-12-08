@@ -1,0 +1,15 @@
+[package]
+name = "fino"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+full_moon = { version = "3.1.0", features = ["luau"] }
+mlua = { version = "=0.12.3", features = ["luau-jit"] }
+serde_json = "1"
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["event", "fs", "process"] }
+signal-hook = "0.3.18"

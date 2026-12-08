@@ -1,0 +1,349 @@
+//! Relative file modules share one cache per VM. Each chunk owns its require
+//! binding so that functions can import siblings even after the chunk returns.
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Value, chunk::ChunkMode};
+
+use crate::{compiler, frontend::Generated};
+
+pub(crate) mod imports;
+
+const EXTENSIONS: [&str; 3] = ["clj", "luau", "lua"];
+
+pub(crate) fn resolve(importer: &Path, spec: &str) -> Result<PathBuf, String> {
+    if !(spec.starts_with("./") || spec.starts_with("../"))
+        || spec.contains('\\')
+        || spec.chars().any(char::is_control)
+    {
+        return Err(format!(
+            "unsupported module path {spec:?}; use a relative file path"
+        ));
+    }
+    let requested = importer
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(spec);
+    let candidates = if let Some(ext) = requested.extension() {
+        if !EXTENSIONS.iter().any(|allowed| ext == *allowed) {
+            return Err(format!("unsupported module extension in {spec:?}"));
+        }
+        vec![requested]
+    } else {
+        EXTENSIONS
+            .into_iter()
+            .flat_map(|ext| {
+                [
+                    requested.with_extension(ext),
+                    requested.join("init").with_extension(ext),
+                ]
+            })
+            .collect()
+    };
+
+    let mut found = BTreeSet::new();
+    for path in candidates {
+        match fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                found.insert(
+                    path.canonicalize()
+                        .map_err(|e| format!("{}: {e}", path.display()))?,
+                );
+            }
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) => {}
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    match found.len() {
+        0 => Err(format!("module {spec:?} not found")),
+        1 => Ok(found.pop_first().unwrap()),
+        _ => Err(format!(
+            "ambiguous module {spec:?}; use an explicit file path"
+        )),
+    }
+}
+
+/// The checker and VM read the same source and run the same expansion and lowering.
+pub(crate) struct ModuleSource {
+    pub original: String,
+    pub generated: Option<Generated>,
+}
+
+impl ModuleSource {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        Self::read_with(path, &SourceFiles::default())
+    }
+
+    fn read_with(path: &Path, files: &SourceFiles) -> Result<Self, String> {
+        let original = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let generated = match path.extension().and_then(|s| s.to_str()) {
+            Some("clj") => Some(compiler::compile_with_sources(path, &original, files)?),
+            Some("luau" | "lua") => None,
+            _ => {
+                return Err(format!(
+                    "{}: expected a .clj, .luau or .lua file",
+                    path.display()
+                ));
+            }
+        };
+        Ok(Self {
+            original,
+            generated,
+        })
+    }
+
+    pub fn luau(&self) -> &str {
+        self.generated
+            .as_ref()
+            .map_or(&self.original, |code| &code.text)
+    }
+}
+
+// A single check owns the exact source snapshots compiled in either phase.
+// Recording them also discovers dynamically selected helpers that were loaded
+// by a macro even when the call disappears from the expanded runtime program.
+type Snapshots = HashMap<PathBuf, Arc<ModuleSource>>;
+
+#[derive(Clone, Default)]
+pub(crate) struct SourceFiles {
+    snapshots: Option<Arc<Mutex<Snapshots>>>,
+}
+
+impl SourceFiles {
+    pub fn recording() -> Self {
+        Self {
+            snapshots: Some(Arc::default()),
+        }
+    }
+
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.snapshots
+            .as_ref()
+            .map(|s| s.lock().unwrap().keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn read(&self, canonical: &Path) -> Result<Arc<ModuleSource>, String> {
+        if let Some(snapshots) = &self.snapshots
+            && let Some(source) = snapshots.lock().unwrap().get(canonical)
+        {
+            return Ok(source.clone());
+        }
+        // Compiling this file can recursively request other snapshots.
+        let source = Arc::new(ModuleSource::read_with(canonical, self)?);
+        if let Some(snapshots) = &self.snapshots {
+            snapshots
+                .lock()
+                .unwrap()
+                .insert(canonical.to_owned(), source.clone());
+        }
+        Ok(source)
+    }
+}
+
+pub(crate) fn cycle(stack: &[PathBuf], path: &Path) -> Option<String> {
+    let start = stack.iter().position(|ancestor| ancestor == path)?;
+    let chain = stack[start..]
+        .iter()
+        .map(PathBuf::as_path)
+        .chain([path])
+        .map(|file| file.display().to_string())
+        .collect::<Vec<_>>()
+        .join(" -> ");
+    Some(format!("cyclic import: {chain}"))
+}
+
+#[derive(Default)]
+struct ModuleCache {
+    values: HashMap<PathBuf, Value>,
+    active: Vec<PathBuf>,
+}
+
+impl ModuleCache {
+    fn for_vm(lua: &Lua) -> mlua::Result<AnyUserData> {
+        const KEY: &str = "fino::file_modules";
+        if let Some(cache) = lua.named_registry_value::<Option<AnyUserData>>(KEY)? {
+            return Ok(cache);
+        }
+        let cache = lua.create_any_userdata(Self::default())?;
+        lua.set_named_registry_value(KEY, &cache)?;
+        Ok(cache)
+    }
+}
+
+// Clear the in-progress marker even if a Rust host callback unwinds.
+struct Loading<'a>(&'a AnyUserData);
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        self.0.borrow_mut::<ModuleCache>().unwrap().active.pop();
+    }
+}
+
+pub(crate) fn eval_file(lua: &Lua, path: &Path) -> mlua::Result<Value> {
+    eval_with_sources(lua, path, &SourceFiles::default())
+}
+
+pub(crate) fn eval_with_sources(
+    lua: &Lua,
+    path: &Path,
+    files: &SourceFiles,
+) -> mlua::Result<Value> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| Error::runtime(format!("{}: {e}", path.display())))?;
+    let cache = ModuleCache::for_vm(lua)?;
+    {
+        let mut state = cache.borrow_mut::<ModuleCache>()?;
+        if let Some(value) = state.values.get(&canonical) {
+            return Ok(value.clone());
+        }
+        if let Some(error) = cycle(&state.active, &canonical) {
+            return Err(Error::runtime(error));
+        }
+        state.active.push(canonical.clone());
+    }
+    let _loading = Loading(&cache);
+    let source = files.read(&canonical).map_err(Error::runtime)?;
+    let env = lua.create_table()?;
+    let globals = lua.globals();
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", &globals)?;
+    env.set_metatable(Some(meta))?;
+    let importer = canonical.clone();
+    let files = files.clone();
+    let require = lua.create_function(move |lua, spec: String| {
+        if spec.starts_with('@') {
+            let host_require: Function = lua.globals().get("require")?;
+            return host_require.call::<Value>(spec);
+        }
+        let path = resolve(&importer, &spec)
+            .map_err(|e| Error::runtime(format!("{}: {e}", importer.display())))?;
+        eval_with_sources(lua, &path, &files)
+    })?;
+    env.raw_set("require", require)?;
+
+    let chunk_name = if source.generated.is_some() {
+        format!("=generated Luau for {}", canonical.display())
+    } else {
+        format!("@{}", canonical.display())
+    };
+    let mut values: MultiValue = lua
+        .load(source.luau())
+        .set_environment(env)
+        .set_mode(ChunkMode::Text)
+        .set_name(chunk_name)
+        .call(())?;
+    if values.len() > 1 {
+        return Err(Error::runtime(format!(
+            "{}: module must return a single export",
+            canonical.display()
+        )));
+    }
+    let export = values.pop_front().unwrap_or(Value::Nil);
+    cache
+        .borrow_mut::<ModuleCache>()?
+        .values
+        .insert(canonical, export.clone());
+    Ok(export)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mlua::Table;
+
+    #[test]
+    fn runtime_labels_distinguish_generated_luau_from_handwritten_modules() -> mlua::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dialect = temp.path().join("caller.clj");
+        let native = temp.path().join("helper.luau");
+        let vm = Lua::new();
+        fs::write(&dialect, r#"(error "broken")"#)?;
+        let path = dialect.canonicalize()?;
+        let message = eval_file(&vm, &dialect).unwrap_err().to_string();
+        assert!(
+            message.contains(&format!("generated Luau for {}:", path.display())),
+            "{message}"
+        );
+        fs::write(&native, "--!strict\nerror('broken')")?;
+        let path = native.canonicalize()?;
+        let message = eval_file(&vm, &native).unwrap_err().to_string();
+        assert!(
+            message.contains(&format!("{}:2:", path.display())),
+            "{message}"
+        );
+        assert!(!message.contains("generated Luau"), "{message}");
+        Ok(())
+    }
+
+    #[test]
+    fn delayed_relative_imports_share_only_their_vms_cache() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let entry = dir.path().join("entry.luau");
+        fs::write(&entry, "return function() return require('./sub') end")?;
+        fs::create_dir(dir.path().join("sub"))?;
+        fs::write(dir.path().join("sub/init.lua"), "return require('../row')")?;
+        fs::write(dir.path().join("row.clj"), "{:words 2}")?;
+        let vm = Lua::new();
+        let original: Function = vm.globals().get("require")?;
+        let Value::Function(later) = eval_file(&vm, &entry)? else {
+            panic!()
+        };
+        let row: Table = later.call(())?;
+        row.set("words", 7)?;
+        assert_eq!(
+            row,
+            eval_file(&vm, &dir.path().join("row.clj"))?
+                .as_table()
+                .unwrap()
+                .clone()
+        );
+        assert_eq!(later.call::<Table>(())?.get::<i64>("words")?, 7);
+        assert_eq!(vm.globals().get::<Function>("require")?, original);
+        let other = Lua::new();
+        let Value::Function(later) = eval_file(&other, &entry)? else {
+            panic!()
+        };
+        assert_eq!(later.call::<Table>(())?.get::<i64>("words")?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn absolute_module_aliases_use_the_host_registry() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let entry = dir.path().join("entry.lua");
+        fs::write(&entry, "return require('@fino/sample')")?;
+        let vm = Lua::new();
+        let service = vm.create_table()?;
+        vm.register_module("@fino/sample", service.clone())?;
+        assert_eq!(eval_file(&vm, &entry)?, Value::Table(service));
+        Ok(())
+    }
+
+    #[test]
+    fn cycles_name_the_import_chain_and_failures_can_be_retried() -> mlua::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let a = temp.path().join("a.lua");
+        let b = temp.path().join("b.lua");
+        fs::write(&a, "return require('./b')")?;
+        fs::write(&b, "return require('./a')")?;
+        let vm = Lua::new();
+        let error = eval_file(&vm, &a).unwrap_err().to_string();
+        assert!(
+            error.contains("cyclic import:") && error.contains("b.lua ->"),
+            "{error}"
+        );
+        fs::write(b, "return true")?;
+        assert_eq!(eval_file(&vm, &a)?, Value::Boolean(true));
+        Ok(())
+    }
+}
