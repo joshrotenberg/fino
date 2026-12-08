@@ -259,6 +259,27 @@ The three lines are `[]`, `{}`, and `[null,{},[],false]`. Objects use UTF-8 stri
 
 Each operation handles one complete document, up to 16 MiB and 127 nested containers. The checker treats decoded data as `unknown`. Syntax and data errors raise runtime errors. Duplicate object keys use the last value when decoding, and encoded object key order is unspecified. [JSON tests](crates/fino/tests/json.rs)
 
+## Compose named tasks
+
+The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](crates/fino/examples/toolkit-tasks.clj)
+
+```sh
+cargo build --locked
+data=$(mktemp -d)
+printf 'one two\n' > "$data/notes.txt"
+printf 'three' > "$data/more.txt"
+script=crates/fino/examples/toolkit-tasks.clj
+target/debug/fino check "$script"
+target/debug/fino task "$script" files "$data"
+target/debug/fino task "$script" stats "$data/notes.txt"
+target/debug/fino task "$script" report "$data"
+target/debug/fino "$script" "$data"
+```
+
+Each task invocation emits one JSON document. Both report forms produce totals of 13 bytes, 2 lines, and 3 words. A report for an empty directory has `"files":[]` and zero totals. Rust hosts can call the same `tasks.NAME(ctx, argv)` functions with their own providers and use the returned data directly.
+
+The runner forwards every argument after the task name. For `stats`, names such as `--help` and `--` are literal file paths. An unknown task, a missing directory, or an unreadable file produces a stderr diagnostic and a nonzero exit status. Listing and reading finish before the task writes its JSON report. [CLI and embedding tests](crates/fino/tests/toolkit_tasks.rs)
+
 ## Development
 
 ```sh
