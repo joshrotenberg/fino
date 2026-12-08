@@ -39,6 +39,9 @@ impl Analyzer<'_> {
         self.ids.insert(module_id.clone(), id);
         self.active.push(module_id.clone());
         let module = self.sources.read(module_id)?;
+        if id != 0 && module.is_script(path) {
+            return Err(modules::script_import_error(path));
+        }
         let text = module.luau();
         let mut staged = String::new();
         let mut edits = Vec::new();

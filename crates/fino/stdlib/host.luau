@@ -1,0 +1,22 @@
+--!strict
+local env = require("@fino/env-types")
+local fs = require("@fino/fs-types")
+local io = require("@fino/io-types")
+local path = require("@fino/path-types")
+local process = require("@fino/process")
+
+export type Args = process.Args
+export type Context = env.Context
+    & fs.Context
+    & fs.ListingContext
+    & io.InputContext
+    & io.OutputContext
+    & io.ErrorContext
+    & path.Context
+    & process.Context
+
+local function arguments(ctx: Context, argv: Args): (Context, Args)
+    return ctx, argv
+end
+
+return {arguments = arguments}

@@ -11,7 +11,7 @@ use std::{
 use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
 
 use crate::{
-    compiler,
+    Entry, compiler,
     frontend::{Definition, Generated},
     introspection, stdlib,
 };
@@ -174,6 +174,37 @@ impl ModuleSource {
             .map_or(&self.original, |code| &code.text)
     }
 
+    pub fn is_script(&self, path: &Path) -> bool {
+        path.extension().is_some_and(|ext| ext == "luau")
+            && self
+                .original
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with("--!"))
+                == Some("-- fino: script")
+    }
+
+    fn function(&self, lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Result<Function> {
+        let path = id.as_ref();
+        let chunk_name = if self.generated.is_some() {
+            format!("=generated Luau for {}", path.display())
+        } else {
+            format!("@{}", path.display())
+        };
+        let chunk_name = introspection::register(
+            lua,
+            &path.to_string_lossy(),
+            chunk_name,
+            self.definitions(),
+            self.runtime_lines(),
+        )?;
+        lua.load(self.luau())
+            .set_environment(module_environment(lua, id, files)?)
+            .set_mode(ChunkMode::Text)
+            .set_name(chunk_name)
+            .into_function()
+    }
+
     pub fn definitions(&self) -> &[Definition] {
         self.generated
             .as_ref()
@@ -333,10 +364,51 @@ pub(crate) fn eval_file(lua: &Lua, path: &Path) -> mlua::Result<Value> {
     eval_with_sources(lua, &id, &SourceFiles::default())
 }
 
+pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<Entry> {
+    let id = ModuleId::file(path).map_err(Error::runtime)?;
+    let files = SourceFiles::default();
+    let mut entry_source = None;
+    if id.as_ref().extension().is_some_and(|ext| ext == "luau") {
+        let cache = ModuleCache::for_vm(lua)?;
+        {
+            let state = cache.borrow::<ModuleCache>()?;
+            if let Some(module) = state.values.get(&id) {
+                return crate::module_exports(path, module.value.clone()).map(Entry::Module);
+            }
+            if let Some(error) = cycle(&state.active, &id) {
+                return Err(Error::runtime(error));
+            }
+        }
+        let source = files.read(&id).map_err(Error::runtime)?;
+        if source.is_script(id.as_ref()) {
+            return source.function(lua, &id, &files).map(Entry::Script);
+        }
+        entry_source = Some(source);
+    }
+    let exports = eval_module(lua, &id, &files, entry_source)?;
+    crate::module_exports(path, exports).map(Entry::Module)
+}
+
+pub(crate) fn script_import_error(path: &Path) -> String {
+    format!(
+        "{}: top-level Luau scripts must be run as entries",
+        path.display()
+    )
+}
+
 pub(crate) fn eval_with_sources(
     lua: &Lua,
     id: &ModuleId,
     files: &SourceFiles,
+) -> mlua::Result<Value> {
+    eval_module(lua, id, files, None)
+}
+
+fn eval_module(
+    lua: &Lua,
+    id: &ModuleId,
+    files: &SourceFiles,
+    entry_source: Option<Arc<ModuleSource>>,
 ) -> mlua::Result<Value> {
     let path = id.as_ref();
     let cache = ModuleCache::for_vm(lua)?;
@@ -351,7 +423,7 @@ pub(crate) fn eval_with_sources(
         state.active.push(id.clone());
     }
     let _loading = Loading(&cache);
-    let source = files.read(id);
+    let source = entry_source.map_or_else(|| files.read(id), Ok);
     // The compiler uses source diagnostics. Restore typed cancellation if a
     // Ctrl-C interrupted a macro VM during expansion.
     crate::InterruptHandle::check_active()?;
@@ -359,25 +431,10 @@ pub(crate) fn eval_with_sources(
     let export = if let Some(native) = id.native() {
         Value::Table(native.initialize(lua)?)
     } else {
-        let env = module_environment(lua, id, files)?;
-        let chunk_name = if source.generated.is_some() {
-            format!("=generated Luau for {}", path.display())
-        } else {
-            format!("@{}", path.display())
-        };
-        let chunk_name = introspection::register(
-            lua,
-            &path.to_string_lossy(),
-            chunk_name,
-            source.definitions(),
-            source.runtime_lines(),
-        )?;
-        let mut values: MultiValue = lua
-            .load(source.luau())
-            .set_environment(env)
-            .set_mode(ChunkMode::Text)
-            .set_name(chunk_name)
-            .call(())?;
+        if source.is_script(path) {
+            return Err(Error::runtime(script_import_error(path)));
+        }
+        let mut values: MultiValue = source.function(lua, id, files)?.call(())?;
         if values.len() > 1 {
             return Err(Error::runtime(format!(
                 "{}: module must return a single export",

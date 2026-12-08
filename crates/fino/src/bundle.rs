@@ -11,6 +11,7 @@ use mlua::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    Entry,
     frontend::Definition,
     introspection,
     modules::{self, ModuleId, SourceFiles, imports::bundle_imports},
@@ -58,6 +59,8 @@ return makeRequire, loadModule
 struct Manifest {
     bytecode_abi: Option<String>,
     loader_size: usize,
+    #[serde(default)]
+    entry_script: bool,
     modules: Vec<Module>,
 }
 
@@ -83,6 +86,12 @@ pub struct BuiltBundle {
 pub struct LoadedBundle {
     pub entry_name: String,
     pub exports: Table,
+    pub environment: Table,
+}
+
+pub struct LoadedEntry {
+    pub entry_name: String,
+    pub entry: Entry,
     pub environment: Table,
 }
 
@@ -113,12 +122,18 @@ fn module_name(root: &Path, path: &Path) -> String {
 impl Collector {
     fn add(&mut self, module_id: &ModuleId) -> Result<usize, String> {
         let path = module_id.as_ref();
+        let source = self.files.read(module_id)?;
+        if source.is_script(path) {
+            if !self.manifest.modules.is_empty() {
+                return Err(modules::script_import_error(path));
+            }
+            self.manifest.entry_script = true;
+        }
         if let Some(id) = self.ids.get(module_id) {
             return Ok(*id);
         }
         let id = self.manifest.modules.len();
         let native = module_id.native();
-        let source = self.files.read(module_id)?;
         let luau = source.luau();
         let bytecode;
         let bytes = if native.is_some() {
@@ -189,6 +204,7 @@ pub fn build(entry: &Path, bytecode: bool) -> Result<BuiltBundle, String> {
         manifest: Manifest {
             bytecode_abi: bytecode.then(|| env!("FINO_BYTECODE_ABI").to_owned()),
             loader_size: chunks.len(),
+            entry_script: false,
             modules: Vec::new(),
         },
         chunks,
@@ -233,6 +249,30 @@ fn loader_chunk<'a>(abi: Option<&str>, loader: &'a [u8]) -> mlua::Result<(ChunkM
 /// `build`, obtained from a trusted executable image. Embedded Luau bytecode
 /// is executable code and must never be accepted from untrusted input.
 pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
+    // SAFETY: This function has the same trust requirement as load_entry.
+    let LoadedEntry {
+        entry_name,
+        entry,
+        environment,
+    } = unsafe { load_entry(lua, payload) }?;
+    let Entry::Module(exports) = entry else {
+        return Err(Error::runtime(modules::script_import_error(Path::new(
+            &entry_name,
+        ))));
+    };
+    Ok(LoadedBundle {
+        entry_name,
+        exports,
+        environment,
+    })
+}
+
+/// Load a bundled module or prepare a top-level script without evaluating it.
+///
+/// # Safety
+/// The bytes must be the unmodified payload created by this runner's
+/// `build`, obtained from a trusted executable image.
+pub unsafe fn load_entry(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedEntry> {
     let mut bytes = payload
         .strip_prefix(MAGIC)
         .ok_or_else(|| Error::runtime("unrecognized Fino bundle version"))?;
@@ -298,19 +338,17 @@ pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
         return Err(Error::runtime("trailing data in Fino bundle"));
     }
     let (entry_name, require) = entry.ok_or_else(|| Error::runtime("empty Fino bundle"))?;
-    let export: Value = load_module
-        .call(&records[0])
-        .map_err(|error| introspection::remap_runtime_error(lua, error))?;
-    let Value::Table(exports) = export else {
-        return Err(Error::runtime(format!(
-            "{}: expected a module export table, got {}",
-            entry_name,
-            export.type_name()
-        )));
+    let entry = if manifest.entry_script {
+        Entry::Script(records[0].raw_get("chunk")?)
+    } else {
+        let export: Value = load_module
+            .call(&records[0])
+            .map_err(|error| introspection::remap_runtime_error(lua, error))?;
+        Entry::Module(crate::module_exports(Path::new(&entry_name), export)?)
     };
-    Ok(LoadedBundle {
+    Ok(LoadedEntry {
         entry_name,
-        exports,
+        entry,
         environment: modules::environment_with_require(lua, require)?,
     })
 }

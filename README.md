@@ -34,6 +34,35 @@ target/debug/fino task "$script" exit-code /bin/sh -c 'exit 7'
 
 The first command prints `--help|--`. On Unix, the second prints `7`, the child's exit status. The example supplies a Luau declaration for the process API it uses. A host can inject its own context with that shape. [Context type](crates/fino/examples/line-total/host.luau)
 
+### Run top-level Luau
+
+Put `-- fino: script` at the top of a `.luau` file, after any leading Luau directives such as `--!strict` and `--!native`. The runner calls the chunk with the host context and a 1-based array of script arguments. Pass the chunk's `...` to `host.arguments` from `@fino/host` to bind both values with their CLI types.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx, argv = host.arguments(...)
+
+local message = if #argv == 0 then "hello, Luau" else table.concat(argv, "|")
+io["write-line"](ctx, message)
+return {message = message}
+```
+
+```sh
+script=crates/fino/examples/script.luau
+target/debug/fino check "$script"
+target/debug/fino "$script" --help --
+target/debug/fino -i "$script" hello
+target/debug/fino build --bytecode "$script" -o hello-luau
+./hello-luau hello
+```
+
+The second command prints `--help|--`. With `-i`, the first returned value becomes `workspace` in the Fino prompt. Try `workspace.message`. The prompt also has the same `ctx` and `argv` tables. A script can omit its return value. Use a module with `main` and `tasks` exports for named task dispatch, and put reusable code in modules that a script can import. [Runnable script](crates/fino/examples/script.luau)
+
+In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the chunk without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](crates/fino/tests/script.rs)
+
 ### Read a mixed-language stack trace
 
 ```sh
