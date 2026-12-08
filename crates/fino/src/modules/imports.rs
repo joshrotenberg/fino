@@ -138,12 +138,19 @@ impl Finder {
             return;
         };
         match path_text(arg) {
-            Ok(path) if path.starts_with("./") || path.starts_with("../") => {
+            Ok(path)
+                if path.starts_with("./")
+                    || path.starts_with("../")
+                    || crate::stdlib::Module::named(&path).is_some() =>
+            {
                 let token = arg.token();
                 let span = token.start_position().bytes()..token.end_position().bytes();
                 self.sites.insert(span.start, (span, path));
             }
-            Ok(_) => self.reject(arg, "bundled require expects a relative ./ or ../ path"),
+            Ok(_) => self.reject(
+                arg,
+                "bundled require expects a relative ./ or ../ path or a built-in module name",
+            ),
             Err(error) => self.reject(arg, &error),
         }
     }

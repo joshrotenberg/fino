@@ -4,14 +4,17 @@ pub mod bundle;
 mod check;
 mod compiler;
 mod frontend;
+mod fs;
 mod interrupt;
 mod introspection;
 mod modules;
 mod process;
 mod repl;
+mod stdlib;
 
 use std::path::Path;
 
+pub use fs::filesystem;
 pub use interrupt::{InterruptHandle, Interrupted};
 pub use mlua;
 use mlua::{Lua, Table, Value};
@@ -32,7 +35,7 @@ pub fn load_module(lua: &Lua, path: &Path) -> mlua::Result<Table> {
     }
 }
 
-/// Construct the CLI's context in the supplied VM. Embedders can pass an
+/// Construct a context with Fino's process provider. Embedders can pass an
 /// application-defined table instead. Creating this table installs no globals
 /// or signal handlers.
 pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {

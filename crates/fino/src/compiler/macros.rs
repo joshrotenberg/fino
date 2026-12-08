@@ -158,7 +158,7 @@ impl Expander<'_> {
         }
         let resolved = self
             .files
-            .resolve(self.path, &relative)
+            .resolve_relative(self.path, &relative)
             .map_err(|msg| error(path, &msg))?;
         let value = crate::modules::eval_with_sources(&self.lua, &resolved, self.files)
             .map_err(|e| error(path, &e.to_string()))?;

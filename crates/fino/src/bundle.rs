@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     frontend::Definition,
     introspection,
-    modules::{self, SourceFiles, imports::bundle_imports},
+    modules::{self, ModuleId, SourceFiles, imports::bundle_imports},
 };
 
 /// Versioned header followed by a little-endian manifest length, the JSON
@@ -85,7 +85,7 @@ struct Collector {
     files: SourceFiles,
     compiler: Compiler,
     root: PathBuf,
-    ids: HashMap<PathBuf, usize>,
+    ids: HashMap<ModuleId, usize>,
     manifest: Manifest,
     chunks: Vec<u8>,
 }
@@ -106,11 +106,12 @@ fn module_name(root: &Path, path: &Path) -> String {
 }
 
 impl Collector {
-    fn add(&mut self, path: &Path) -> Result<usize, String> {
-        if let Some(id) = self.ids.get(path) {
+    fn add(&mut self, module_id: &ModuleId) -> Result<usize, String> {
+        let path = module_id.as_ref();
+        if let Some(id) = self.ids.get(module_id) {
             return Ok(*id);
         }
-        let source = self.files.read(path)?;
+        let source = self.files.read(module_id)?;
         let luau = source.luau();
         // Use the same Luau compiler as execution before asking the import
         // scanner to parse the already-valid module.
@@ -128,10 +129,13 @@ impl Collector {
         let id = self.manifest.modules.len();
         // A cycle among literal paths is legal when one require is deferred
         // inside a function. Only an actual cycle of initializers is an error.
-        self.ids.insert(path.to_owned(), id);
+        self.ids.insert(module_id.clone(), id);
         self.chunks.extend_from_slice(bytes);
         self.manifest.modules.push(Module {
-            name: module_name(&self.root, path),
+            name: match module_id {
+                ModuleId::File(path) => module_name(&self.root, path),
+                ModuleId::Standard(module) => module.path().to_owned(),
+            },
             imports: BTreeMap::new(),
             size: bytes.len(),
             definitions: source.definitions().to_vec(),
@@ -141,7 +145,7 @@ impl Collector {
         for (literal, spec) in sites {
             let child = self
                 .files
-                .resolve(path, &spec)
+                .resolve(module_id, &spec)
                 .map_err(|error| source.diagnostic(path, literal, &error))?;
             let child_id = self.add(&child)?;
             self.manifest.modules[id].imports.insert(spec, child_id);
@@ -174,7 +178,7 @@ pub fn build(entry: &Path, bytecode: bool) -> Result<BuiltBundle, String> {
         },
         chunks,
     };
-    collector.add(&entry)?;
+    collector.add(&ModuleId::File(entry))?;
     let manifest = serde_json::to_vec(&collector.manifest).map_err(|e| e.to_string())?;
     let mut payload = Vec::new();
     payload.extend_from_slice(MAGIC);

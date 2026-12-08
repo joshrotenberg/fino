@@ -146,6 +146,24 @@ The example creates a table in its own Luau VM, loads the Fino module once with 
 
 On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
 
+## Read lines from the standard library
+
+Import `@fino/fs` from a Fino source file and call `(fs.read-lines ctx path)`. The function returns a dense Luau array of strings. It preserves blank lines and file bytes, treats LF and CRLF as line endings, and returns an empty array for an empty file. It reads the whole file through `ctx.fs.read`. The CLI supplies a disk provider. An embedder can construct a provider with `fino::filesystem` or supply its own table with the same shape. The `@fino/fs-types` import provides the Luau types used to check this contract. Both import names are reserved for Fino's shipped modules. [Fino implementation](crates/fino/stdlib/fs.clj) · [Luau types](crates/fino/stdlib/fs-types.luau) · [Rust example](crates/fino/examples/embed_read_lines.rs)
+
+```sh
+cargo build --locked
+script=crates/fino/examples/read-lines/main.clj
+notes=$(mktemp)
+printf 'alpha\r\n\nbeta\n' > "$notes"
+target/debug/fino check "$script"
+target/debug/fino "$script" "$notes"
+cargo run --locked --example embed_read_lines
+```
+
+Both runs print `alpha||beta`. The Rust example serves the bytes from memory. The checker follows the imports and checks the call without reading the input file. The provider accepts UTF-8 paths and reports read failures with the path.
+
+Build a standalone executable with `fino build "$script" -o read-lines` or add `--bytecode`. The runner ships the standard-library sources and includes the example's imported modules in either bundle format. The relocated executable needs the input file at runtime. Start it with `-i "$notes"` and use `(s read-lines)` to see the shipped Fino definition.
+
 ## Development
 
 ```sh

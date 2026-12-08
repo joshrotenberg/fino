@@ -1,4 +1,4 @@
-//! Relative file modules share one cache per VM. Each chunk owns its require
+//! File and standard-library modules share one cache per VM. Each chunk owns its require
 //! binding so that functions can import siblings even after the chunk returns.
 use std::{
     collections::{BTreeSet, HashMap},
@@ -13,15 +13,34 @@ use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, chunk::C
 use crate::{
     compiler,
     frontend::{Definition, Generated},
-    introspection,
+    introspection, stdlib,
 };
 
 pub(crate) mod imports;
 
 const EXTENSIONS: [&str; 3] = ["clj", "luau", "lua"];
 
-pub(crate) fn resolve(importer: &Path, spec: &str) -> Result<PathBuf, String> {
-    resolve_recording(importer, spec, None)
+#[derive(Clone, Debug, Hash, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum ModuleId {
+    File(PathBuf),
+    Standard(stdlib::Module),
+}
+
+impl ModuleId {
+    pub fn file(path: &Path) -> Result<Self, String> {
+        path.canonicalize()
+            .map(Self::File)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+impl AsRef<Path> for ModuleId {
+    fn as_ref(&self) -> &Path {
+        match self {
+            Self::File(path) => path,
+            Self::Standard(module) => Path::new(module.path()),
+        }
+    }
 }
 
 fn resolve_recording(
@@ -97,11 +116,17 @@ pub(crate) struct ModuleSource {
 
 impl ModuleSource {
     pub fn read(path: &Path) -> Result<Self, String> {
-        Self::read_with(path, &SourceFiles::default())
+        Self::read_with(&ModuleId::File(path.to_owned()), &SourceFiles::default())
     }
 
-    fn read_with(path: &Path, files: &SourceFiles) -> Result<Self, String> {
-        let original = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    fn read_with(id: &ModuleId, files: &SourceFiles) -> Result<Self, String> {
+        let path = id.as_ref();
+        let original = match id {
+            ModuleId::File(path) => {
+                fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?
+            }
+            ModuleId::Standard(module) => module.source().to_owned(),
+        };
         let (generated, loaded_bindings) = match path.extension().and_then(|s| s.to_str()) {
             Some("clj") => {
                 let (code, bindings) = compiler::compile_with_sources(path, &original, files)?;
@@ -175,7 +200,7 @@ pub(crate) fn source_diagnostic(
 // A single check owns the exact source snapshots compiled in either phase.
 // Recording them also discovers dynamically selected helpers that were loaded
 // by a macro even when the call disappears from the expanded runtime program.
-type Snapshots = HashMap<PathBuf, Arc<ModuleSource>>;
+type Snapshots = HashMap<ModuleId, Arc<ModuleSource>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct SourceFiles {
@@ -204,45 +229,55 @@ impl SourceFiles {
             .as_ref()
             .map(|c| c.lock().unwrap().clone())
             .unwrap_or_default();
-        paths.extend(self.paths());
+        paths.extend(self.modules().into_iter().filter_map(|id| match id {
+            ModuleId::File(path) => Some(path),
+            ModuleId::Standard(_) => None,
+        }));
         paths.into_iter().collect()
     }
 
-    pub fn resolve(&self, importer: &Path, spec: &str) -> Result<PathBuf, String> {
-        resolve_recording(importer, spec, self.candidates.as_deref())
+    pub fn resolve(&self, importer: &ModuleId, spec: &str) -> Result<ModuleId, String> {
+        if let Some(module) = stdlib::Module::named(spec) {
+            return Ok(ModuleId::Standard(module));
+        }
+        match importer {
+            ModuleId::File(path) => self.resolve_relative(path, spec),
+            ModuleId::Standard(_) => Err(format!("unknown standard-library dependency {spec:?}")),
+        }
     }
 
-    pub fn paths(&self) -> Vec<PathBuf> {
+    pub fn resolve_relative(&self, importer: &Path, spec: &str) -> Result<ModuleId, String> {
+        resolve_recording(importer, spec, self.candidates.as_deref()).map(ModuleId::File)
+    }
+
+    pub fn modules(&self) -> Vec<ModuleId> {
         self.snapshots
             .as_ref()
             .map(|s| s.lock().unwrap().keys().cloned().collect())
             .unwrap_or_default()
     }
 
-    pub fn read(&self, canonical: &Path) -> Result<Arc<ModuleSource>, String> {
+    pub fn read(&self, id: &ModuleId) -> Result<Arc<ModuleSource>, String> {
         if let Some(snapshots) = &self.snapshots
-            && let Some(source) = snapshots.lock().unwrap().get(canonical)
+            && let Some(source) = snapshots.lock().unwrap().get(id)
         {
             return Ok(source.clone());
         }
         // Compiling this file can recursively request other snapshots.
-        let source = Arc::new(ModuleSource::read_with(canonical, self)?);
+        let source = Arc::new(ModuleSource::read_with(id, self)?);
         if let Some(snapshots) = &self.snapshots {
-            snapshots
-                .lock()
-                .unwrap()
-                .insert(canonical.to_owned(), source.clone());
+            snapshots.lock().unwrap().insert(id.clone(), source.clone());
         }
         Ok(source)
     }
 }
 
-pub(crate) fn cycle(stack: &[PathBuf], path: &Path) -> Option<String> {
+pub(crate) fn cycle<T: AsRef<Path> + PartialEq>(stack: &[T], path: &T) -> Option<String> {
     let start = stack.iter().position(|ancestor| ancestor == path)?;
     let chain = stack[start..]
         .iter()
-        .map(PathBuf::as_path)
         .chain([path])
+        .map(AsRef::as_ref)
         .map(|file| file.display().to_string())
         .collect::<Vec<_>>()
         .join(" -> ");
@@ -256,8 +291,8 @@ struct LoadedModule {
 
 #[derive(Default)]
 struct ModuleCache {
-    values: HashMap<PathBuf, LoadedModule>,
-    active: Vec<PathBuf>,
+    values: HashMap<ModuleId, LoadedModule>,
+    active: Vec<ModuleId>,
 }
 
 impl ModuleCache {
@@ -281,43 +316,42 @@ impl Drop for Loading<'_> {
 }
 
 pub(crate) fn eval_file(lua: &Lua, path: &Path) -> mlua::Result<Value> {
-    eval_with_sources(lua, path, &SourceFiles::default())
+    let id = ModuleId::file(path).map_err(Error::runtime)?;
+    eval_with_sources(lua, &id, &SourceFiles::default())
 }
 
 pub(crate) fn eval_with_sources(
     lua: &Lua,
-    path: &Path,
+    id: &ModuleId,
     files: &SourceFiles,
 ) -> mlua::Result<Value> {
-    let canonical = path
-        .canonicalize()
-        .map_err(|e| Error::runtime(format!("{}: {e}", path.display())))?;
+    let path = id.as_ref();
     let cache = ModuleCache::for_vm(lua)?;
     {
         let mut state = cache.borrow_mut::<ModuleCache>()?;
-        if let Some(value) = state.values.get(&canonical) {
+        if let Some(value) = state.values.get(id) {
             return Ok(value.value.clone());
         }
-        if let Some(error) = cycle(&state.active, &canonical) {
+        if let Some(error) = cycle(&state.active, id) {
             return Err(Error::runtime(error));
         }
-        state.active.push(canonical.clone());
+        state.active.push(id.clone());
     }
     let _loading = Loading(&cache);
-    let source = files.read(&canonical);
+    let source = files.read(id);
     // The compiler uses source diagnostics. Restore typed cancellation if a
     // Ctrl-C interrupted a macro VM during expansion.
     crate::InterruptHandle::check_active()?;
     let source = source.map_err(Error::runtime)?;
-    let env = environment(lua, &canonical, files)?;
+    let env = module_environment(lua, id, files)?;
     let chunk_name = if source.generated.is_some() {
-        format!("=generated Luau for {}", canonical.display())
+        format!("=generated Luau for {}", path.display())
     } else {
-        format!("@{}", canonical.display())
+        format!("@{}", path.display())
     };
     let chunk_name = introspection::register(
         lua,
-        &canonical.to_string_lossy(),
+        &path.to_string_lossy(),
         chunk_name,
         source.definitions(),
     )?;
@@ -330,12 +364,12 @@ pub(crate) fn eval_with_sources(
     if values.len() > 1 {
         return Err(Error::runtime(format!(
             "{}: module must return a single export",
-            canonical.display()
+            path.display()
         )));
     }
     let export = values.pop_front().unwrap_or(Value::Nil);
     cache.borrow_mut::<ModuleCache>()?.values.insert(
-        canonical,
+        id.clone(),
         LoadedModule {
             value: export.clone(),
             bindings: source.loaded_bindings.clone(),
@@ -353,7 +387,7 @@ pub(crate) fn loaded_bindings(
     let state = cache.borrow::<ModuleCache>()?;
     let module = state
         .values
-        .get(canonical)
+        .get(&ModuleId::File(canonical.to_owned()))
         .filter(|m| {
             m.value
                 .as_table()
@@ -371,17 +405,21 @@ pub(crate) fn loaded_bindings(
 
 /// Give each chunk its own bindings and a require relative to the entry file.
 pub(crate) fn environment(lua: &Lua, canonical: &Path, files: &SourceFiles) -> mlua::Result<Table> {
-    let importer = canonical.to_path_buf();
+    module_environment(lua, &ModuleId::File(canonical.to_owned()), files)
+}
+
+fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Result<Table> {
+    let importer = id.clone();
     let files = files.clone();
     let require = lua.create_function(move |lua, spec: String| {
-        if spec.starts_with('@') {
+        if spec.starts_with('@') && stdlib::Module::named(&spec).is_none() {
             let host_require: Function = lua.globals().get("require")?;
             return host_require.call::<Value>(spec);
         }
-        let path = files
+        let id = files
             .resolve(&importer, &spec)
-            .map_err(|e| Error::runtime(format!("{}: {e}", importer.display())))?;
-        eval_with_sources(lua, &path, &files)
+            .map_err(|e| Error::runtime(format!("{}: {e}", importer.as_ref().display())))?;
+        eval_with_sources(lua, &id, &files)
     })?;
     environment_with_require(lua, require)
 }

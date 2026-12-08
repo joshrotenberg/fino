@@ -7,15 +7,15 @@ use std::{
     sync::Arc,
 };
 
-use crate::modules::{self, ModuleSource, SourceFiles, imports::import_sites};
+use crate::modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites};
 
 // Stage just the reachable modules using numeric file names. Only require
 // literals change; keep a second set of spans for diagnostics after each edit.
 struct Analyzer<'a> {
     dir: &'a Path,
     sources: SourceFiles,
-    ids: HashMap<PathBuf, usize>,
-    active: Vec<PathBuf>,
+    ids: HashMap<ModuleId, usize>,
+    active: Vec<ModuleId>,
     files: HashMap<String, SourceMap>,
 }
 
@@ -27,20 +27,17 @@ struct SourceMap {
 }
 
 impl Analyzer<'_> {
-    fn module(&mut self, path: &Path) -> Result<usize, String> {
-        let canonical = path
-            .canonicalize()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        if let Some(message) = modules::cycle(&self.active, &canonical) {
+    fn module(&mut self, module_id: &ModuleId, path: &Path) -> Result<usize, String> {
+        if let Some(message) = modules::cycle(&self.active, module_id) {
             return Err(message);
         }
-        if let Some(id) = self.ids.get(&canonical) {
+        if let Some(id) = self.ids.get(module_id) {
             return Ok(*id);
         }
         let id = self.ids.len();
-        self.ids.insert(canonical.clone(), id);
-        self.active.push(canonical.clone());
-        let module = self.sources.read(&canonical)?;
+        self.ids.insert(module_id.clone(), id);
+        self.active.push(module_id.clone());
+        let module = self.sources.read(module_id)?;
         let text = module.luau();
         let mut staged = String::new();
         let mut edits = Vec::new();
@@ -54,9 +51,11 @@ impl Analyzer<'_> {
             )
         })?;
         for (literal, spec) in imports {
-            let child = modules::resolve(&canonical, &spec)
+            let child = self
+                .sources
+                .resolve(module_id, &spec)
                 .map_err(|message| diagnostic(literal.clone(), message))?;
-            let child_id = self.module(&child)?;
+            let child_id = self.module(&child, child.as_ref())?;
             staged.push_str(&text[copied..literal.start]);
             let start = staged.len();
             staged.push_str(&format!("\"./{child_id}\""));
@@ -145,20 +144,20 @@ pub(crate) fn check_file(path: &Path) -> Result<(), String> {
         active: Vec::new(),
         files: HashMap::new(),
     };
-    let mut roots = vec![analyzer.module(path)?];
+    let mut roots = vec![analyzer.module(&ModuleId::file(path)?, path)?];
     // Macro imports disappear from emitted Luau. Stage their original compiled
     // snapshots as additional analyzer roots. Following a transformer’s static
     // imports can discover more phase-only modules, including nested macros.
     loop {
-        let mut additional = analyzer.sources.paths();
-        additional.retain(|path| !analyzer.ids.contains_key(path));
+        let mut additional = analyzer.sources.modules();
+        additional.retain(|id| !analyzer.ids.contains_key(id));
         if additional.is_empty() {
             break;
         }
         additional.sort();
-        for path in additional {
-            if !analyzer.ids.contains_key(&path) {
-                roots.push(analyzer.module(&path)?);
+        for id in additional {
+            if !analyzer.ids.contains_key(&id) {
+                roots.push(analyzer.module(&id, id.as_ref())?);
             }
         }
     }
