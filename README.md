@@ -355,6 +355,34 @@ Each task invocation emits one JSON document. Both report forms produce totals o
 
 The runner forwards every argument after the task name. For `stats`, names such as `--help` and `--` are literal file paths. An unknown task, a missing directory, or an unreadable file produces a stderr diagnostic and a nonzero exit status. Listing and reading finish before the task writes its JSON report. [CLI and embedding tests](crates/fino/tests/toolkit_tasks.rs)
 
+## Run project tasks
+
+Fino searches from the current directory up for the nearest `fino.toml`. Run `fino tasks` to list names and descriptions in lexical order. Each task occupies one line, with line breaks and control characters in descriptions escaped. Listing reads the manifest without opening task files or creating a Luau VM. [Example manifest](crates/fino/examples/project-tasks/fino.toml)
+
+```sh
+cargo build --locked
+runner="$PWD/target/debug/fino"
+cd crates/fino/examples/project-tasks
+"$runner" tasks
+"$runner" tasks run report --help -- "two words"
+```
+
+The example's `report` task runs the Luau check, the Lisp line count, and then its own Lisp function. The count also depends on the check, so the run exercises a shared dependency. The final line is `--help|--|two words`. [Luau script](crates/fino/examples/project-tasks/verify.luau) · [Lisp tasks](crates/fino/examples/project-tasks/report.clj)
+
+```toml
+version = 1
+
+[tasks.report]
+description = "Run the Luau check and Lisp count, then report."
+file = "report.clj"
+task = "finish"
+depends = ["check", "count"]
+```
+
+`file` is relative to the manifest and can point to a top-level Luau script or a module. A module runs its `main` by default. Set `task` to select an export from its `tasks` table. A task with dependencies can omit `file` to act as a group.
+
+Fino resolves the selected dependency graph before running any code. It reports missing dependencies and cycles, runs dependencies in the order they are declared, and runs each task once per invocation. Tasks share one VM and host context, start from the manifest directory, and stop at the first raised error. Only the selected task gets the literal command-line arguments. Dependencies get an empty array, and groups take no arguments. [Integration tests](crates/fino/tests/project_tasks.rs)
+
 ## Report Git status from the CLI and Rust
 
 The Lisp and strict Luau Git status examples use the same `@fino/process` API, parser, and formatter. The Lisp entry uses `->>` to compose the parser and directory grouping. Both workspaces hold raw paths, and the printed report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Lisp entry](crates/fino/examples/git-status/main.clj) · [Luau entry](crates/fino/examples/git-status/report.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)

@@ -1,0 +1,17 @@
+version = 1
+
+[tasks.check]
+description = "Read the manifest from Luau."
+file = "verify.luau"
+
+[tasks.count]
+description = "Count manifest lines from Fino Lisp."
+file = "report.clj"
+task = "count-lines"
+depends = ["check"]
+
+[tasks.report]
+description = "Run the Luau check and Lisp count, then report."
+file = "report.clj"
+task = "finish"
+depends = ["check", "count"]

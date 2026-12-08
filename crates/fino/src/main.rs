@@ -1,6 +1,7 @@
 mod cli_input;
 mod cli_repl;
 mod image;
+mod project;
 
 use std::{
     env,
@@ -13,17 +14,20 @@ use std::{
 
 use fino::{
     Entry, InterruptHandle, Interrupted,
-    mlua::{self, Function, Lua, Table, Value},
+    mlua::{self, ErrorContext, Function, Lua, Table, Value},
 };
 
 const USAGE: &str = "\
 Usage: fino [-i] FILE [ARG ...]
        fino [-i] task FILE NAME [ARG ...]
+       fino tasks
+       fino tasks run NAME [ARG ...]
        fino check FILE
        fino emit FILE
        fino build [--bytecode] FILE -o APP";
 
 const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
+const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]";
 
 fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
@@ -73,6 +77,7 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
             }
         }
         Some("build") => build(rest)?,
+        Some("tasks") => project_tasks(rest)?,
         Some("-i") => {
             let (entry, args) = rest.split_first().ok_or(USAGE)?;
             run_file(entry, args, true)?;
@@ -121,27 +126,22 @@ fn run_file(entry: &OsStr, rest: &[OsString], interactive: bool) -> Result<(), B
 }
 
 fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
-    let lua = Lua::new();
-    run_in_vm(&lua, program, args, interactive).map_err(|error| {
-        match error.downcast::<mlua::Error>() {
-            Ok(error) => Box::new(fino::remap_runtime_error(&lua, *error)),
-            Err(error) => error,
-        }
+    with_runtime(interactive, |lua, interrupt| {
+        run_in_vm(lua, interrupt, program, args, interactive)
     })
 }
 
-fn run_in_vm(
-    lua: &Lua,
-    program: Program<'_>,
-    args: &[OsString],
+fn with_runtime(
     interactive: bool,
+    execute: impl FnOnce(&Lua, &InterruptHandle) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
+    let lua = Lua::new();
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
     if interactive {
-        cli_repl::install_print(lua)?;
+        cli_repl::install_print(&lua)?;
     }
     let interrupt = InterruptHandle::default();
-    interrupt.install_vm_hook(lua);
+    interrupt.install_vm_hook(&lua);
     #[cfg(unix)]
     {
         let handle = interrupt.clone();
@@ -154,6 +154,19 @@ fn run_in_vm(
             })
         }?;
     }
+    execute(&lua, &interrupt).map_err(|error| match error.downcast::<mlua::Error>() {
+        Ok(error) => Box::new(fino::remap_runtime_error(&lua, *error)),
+        Err(error) => error,
+    })
+}
+
+fn run_in_vm(
+    lua: &Lua,
+    interrupt: &InterruptHandle,
+    program: Program<'_>,
+    args: &[OsString],
+    interactive: bool,
+) -> Result<(), Box<dyn Error>> {
     let (path, task, entry, packaged_env) = match program {
         Program::File(path, task) => {
             let entry = interrupt.run(|| fino::load_entry(lua, path))?;
@@ -172,22 +185,9 @@ fn run_in_vm(
         }
     };
     let (function, exports) = entry_function(lua, &path, entry, task)?;
-    let argv = lua.create_table_with_capacity(args.len(), 0)?;
-    for (index, arg) in args.iter().enumerate() {
-        argv.raw_set(index + 1, lua.create_string(arg.as_encoded_bytes())?)?;
-    }
-
-    let ctx = fino::standard_context(lua, interrupt.clone())?;
-    ctx.raw_set("fs", fino::disk_filesystem(lua)?)?;
-    ctx.raw_set("path", fino::native_paths(lua)?)?;
+    let argv = arguments(lua, args)?;
     let input = cli_input::Input::new(interrupt.clone());
-    let io = fino::standard_io(lua)?;
-    input.install(lua, &io)?;
-    ctx.raw_set("io", io)?;
-    ctx.raw_set(
-        "env",
-        fino::environment(lua, |name| std::env::var_os(name))?,
-    )?;
+    let ctx = cli_context(lua, interrupt, &input)?;
     if interactive {
         let workspace = interrupt.run(|| function.call::<Value>((&ctx, &argv)))?;
         let exports = exports.map_or_else(|| lua.create_table(), Ok)?;
@@ -195,11 +195,88 @@ fn run_in_vm(
             Some(env) => fino::Repl::in_environment(lua, env, exports, workspace, ctx, argv)?,
             None => fino::Repl::new(lua, &path, exports, workspace, ctx, argv)?,
         };
-        cli_repl::run(&mut repl, &input, &interrupt)?;
+        cli_repl::run(&mut repl, &input, interrupt)?;
     } else {
         interrupt.run(|| function.call::<()>((ctx, argv)))?;
     }
     Ok(())
+}
+
+fn project_tasks(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    let (selected, argv) = match args {
+        [] => (None, &[][..]),
+        [flag] if flag == "--help" || flag == "-h" => {
+            writeln!(io::stdout().lock(), "{TASKS_USAGE}")?;
+            return Ok(());
+        }
+        [command, name, argv @ ..] if command == "run" => (
+            Some(name.to_str().ok_or("project task names must be UTF-8")?),
+            argv,
+        ),
+        _ => return Err(TASKS_USAGE.into()),
+    };
+    let project = project::Project::discover(&env::current_dir()?)?;
+    let Some(selected) = selected else {
+        let mut out = io::stdout().lock();
+        for (name, task) in &project.tasks {
+            match &task.description {
+                Some(description) => {
+                    writeln!(out, "{name}\t{}", project::escape_line(description))?;
+                }
+                None => writeln!(out, "{name}")?,
+            }
+        }
+        return Ok(());
+    };
+    let plan = project.plan(selected)?;
+    if project.tasks[selected].file.is_none() && !argv.is_empty() {
+        return Err(format!("project task group {selected:?} takes no arguments").into());
+    }
+    env::set_current_dir(project.root())
+        .map_err(|error| format!("{}: {error}", project.root().display()))?;
+    with_runtime(false, |lua, interrupt| {
+        let input = cli_input::Input::new(interrupt.clone());
+        let ctx = cli_context(lua, interrupt, &input)?;
+        interrupt.run(|| {
+            for (name, task) in plan {
+                interrupt.check()?;
+                let Some(file) = &task.file else { continue };
+                let select = task.task.as_deref().map(OsStr::new);
+                let args = if name == selected { argv } else { &[] };
+                let execute = || {
+                    let entry = fino::load_entry(lua, file)?;
+                    let (function, _) = entry_function(lua, file, entry, select)?;
+                    function.call::<()>((&ctx, arguments(lua, args)?))
+                };
+                execute().with_context(|_| format!("project task {name:?}"))?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    })
+}
+
+fn cli_context(
+    lua: &Lua,
+    interrupt: &InterruptHandle,
+    input: &cli_input::Input,
+) -> mlua::Result<Table> {
+    let ctx = fino::standard_context(lua, interrupt.clone())?;
+    ctx.raw_set("fs", fino::disk_filesystem(lua)?)?;
+    ctx.raw_set("path", fino::native_paths(lua)?)?;
+    let io = fino::standard_io(lua)?;
+    input.install(lua, &io)?;
+    ctx.raw_set("io", io)?;
+    ctx.raw_set("env", fino::environment(lua, |name| env::var_os(name))?)?;
+    Ok(ctx)
+}
+
+fn arguments(lua: &Lua, args: &[OsString]) -> mlua::Result<Table> {
+    let argv = lua.create_table_with_capacity(args.len(), 0)?;
+    for (index, arg) in args.iter().enumerate() {
+        argv.raw_set(index + 1, lua.create_string(arg.as_encoded_bytes())?)?;
+    }
+    Ok(argv)
 }
 
 fn entry_function(

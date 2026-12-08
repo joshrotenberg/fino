@@ -1,0 +1,199 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn assert_success(output: &Output) {
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+fn assert_error(output: &Output, message: &str) {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains(message), "{error}");
+}
+
+#[test]
+fn listing_reads_the_nearest_manifest_without_loading_task_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("fino.toml"),
+        "version = 1\n[tasks.parent]\nfile = 'parent.clj'\n",
+    )
+    .unwrap();
+    let project = root.join("child project");
+    let nested = project.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(
+        project.join("fino.toml"),
+        r#"version = 1
+[tasks.missing]
+file = 'missing.luau'
+[tasks.broken]
+file = 'broken.clj'
+description = """Only metadata
+fake task\u001b[31m\u2028end"""
+"#,
+    )
+    .unwrap();
+    fs::write(project.join("broken.clj"), "(").unwrap();
+
+    let listed = run(&nested, &["tasks"]);
+    assert_success(&listed);
+    assert_eq!(
+        listed.stdout,
+        b"broken\tOnly metadata\\nfake task\\u{1b}[31m\\u{2028}end\nmissing\n"
+    );
+    let direct = run(&nested, &["tasks", "run", "missing"]);
+    assert_error(&direct, "missing.luau");
+
+    fs::write(
+        project.join("fino.toml"),
+        b"version = 1\nbroken = \"\x1b[31m\"",
+    )
+    .unwrap();
+    let invalid = run(&nested, &["tasks"]);
+    assert_error(&invalid, "child project");
+    assert_error(&invalid, "TOML parse error at line 2");
+    assert!(!invalid.stderr.contains(&0x1b), "{invalid:?}");
+    assert!(invalid.stdout.is_empty(), "{invalid:?}");
+
+    fs::write(
+        project.join("fino.toml"),
+        r#"version = 1
+"bad\nphantom" = 1
+[tasks]
+"#,
+    )
+    .unwrap();
+    let invalid = run(&nested, &["tasks"]);
+    assert_error(&invalid, "unknown field");
+    assert_error(&invalid, "bad\\nphantom");
+    assert_eq!(invalid.stderr.split(|&byte| byte == b'\n').count(), 2);
+    assert!(invalid.stdout.is_empty(), "{invalid:?}");
+
+    fs::write(
+        project.join("fino.toml"),
+        r#"version = 1
+[tasks."bad\u001b"]
+file = 'broken.clj'
+"#,
+    )
+    .unwrap();
+    let invalid = run(&nested, &["tasks"]);
+    assert_error(
+        &invalid,
+        "name must be nonempty and contain no control characters",
+    );
+    assert!(!invalid.stderr.contains(&0x1b), "{invalid:?}");
+}
+
+#[test]
+fn runs_mixed_language_dependencies_in_order_and_once_from_a_subdirectory() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/project-tasks");
+    for file in ["fino.toml", "verify.luau", "report.clj"] {
+        fs::copy(demo.join(file), dir.join(file)).unwrap();
+    }
+    let nested = dir.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let listed = run(&nested, &["tasks"]);
+    assert_success(&listed);
+    assert_eq!(
+        listed.stdout,
+        b"check\tRead the manifest from Luau.\ncount\tCount manifest lines from Fino Lisp.\nreport\tRun the Luau check and Lisp count, then report.\n"
+    );
+
+    let output = run(
+        &nested,
+        &["tasks", "run", "report", "--help", "--", "two words"],
+    );
+    assert_success(&output);
+    let lines = fs::read_to_string(dir.join("fino.toml"))
+        .unwrap()
+        .lines()
+        .count();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("Luau read fino.toml\nLisp counted {lines} lines\n--help|--|two words\n")
+    );
+}
+
+#[test]
+fn rejects_missing_and_cyclic_dependencies_before_running_any_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(dir.join("ready.luau"), "-- fino: script\nprint('ran')").unwrap();
+    let manifest = dir.join("fino.toml");
+    let base = "version = 1\n[tasks.ready]\nfile = 'ready.luau'\n\
+                [tasks.all]\ndepends = ['ready', 'next']\n";
+    for (tail, expected) in [
+        ("", "task \"all\" depends on unknown task \"next\""),
+        (
+            "[tasks.next]\ndepends = ['all']\n",
+            "task dependency cycle: all -> next -> all",
+        ),
+    ] {
+        fs::write(&manifest, format!("{base}{tail}")).unwrap();
+        let output = run(dir, &["tasks", "run", "all"]);
+        assert_error(&output, expected);
+        assert!(output.stdout.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
+fn a_failed_dependency_stops_later_initializers_and_groups_take_no_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(
+        dir.join("fino.toml"),
+        "version = 1\n[tasks.all]\ndepends = ['first', 'fail', 'later']\n\
+         [tasks.first]\nfile = 'first.luau'\n[tasks.fail]\nfile = 'fail.clj'\n\
+         [tasks.later]\nfile = 'later.clj'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("first.luau"),
+        "-- fino: script\nlocal _, args = ...\nassert(#args == 0)\nprint('first')",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("fail.clj"),
+        "{:main (fn [ctx argv]\n (error \"dependency broke\"))}",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("later.clj"),
+        "(print \"initializer\")\n{:main (fn [ctx argv] (print \"later\"))}",
+    )
+    .unwrap();
+
+    let unexpected_arg = run(dir, &["tasks", "run", "all", "arg"]);
+    assert_error(
+        &unexpected_arg,
+        "project task group \"all\" takes no arguments",
+    );
+    assert!(unexpected_arg.stdout.is_empty(), "{unexpected_arg:?}");
+
+    let failed = run(dir, &["tasks", "run", "all"]);
+    assert_error(&failed, "project task \"fail\"");
+    assert_error(&failed, "fail.clj:2: dependency broke");
+    assert_eq!(failed.stdout, b"first\n");
+
+    fs::write(dir.join("fail.clj"), "{:main (fn [ctx argv] nil)}").unwrap();
+    let success = run(dir, &["tasks", "run", "all"]);
+    assert_success(&success);
+    assert_eq!(success.stdout, b"first\ninitializer\nlater\n");
+}
