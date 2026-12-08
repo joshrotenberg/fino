@@ -3,6 +3,7 @@
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Module {
     Array,
+    ArraySort,
     Fs,
     FsTypes,
     Env,
@@ -17,6 +18,7 @@ impl Module {
     pub(crate) fn named(spec: &str) -> Option<Self> {
         match spec {
             "@fino/array" => Some(Self::Array),
+            "@fino/array-sort" => Some(Self::ArraySort),
             "@fino/fs" => Some(Self::Fs),
             "@fino/fs-types" => Some(Self::FsTypes),
             "@fino/env" => Some(Self::Env),
@@ -32,6 +34,7 @@ impl Module {
     pub(crate) fn path(self) -> &'static str {
         match self {
             Self::Array => "@fino/array.clj",
+            Self::ArraySort => "@fino/array-sort.luau",
             Self::Fs => "@fino/fs.clj",
             Self::FsTypes => "@fino/fs-types.luau",
             Self::Env => "@fino/env.clj",
@@ -46,6 +49,7 @@ impl Module {
     pub(crate) fn source(self) -> &'static str {
         match self {
             Self::Array => include_str!("../stdlib/array.clj"),
+            Self::ArraySort => include_str!("../stdlib/array-sort.luau"),
             Self::Fs => include_str!("../stdlib/fs.clj"),
             Self::FsTypes => include_str!("../stdlib/fs-types.luau"),
             Self::Env => include_str!("../stdlib/env.clj"),

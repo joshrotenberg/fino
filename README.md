@@ -225,6 +225,24 @@ A piped REPL and its scripts take turns reading the same stream. In a terminal, 
 
 This prints `20, 40`. The checker infers the callback's element type and the result's element type. [Checker and Rust embedding tests](crates/fino/tests/array.rs)
 
+### Group and sort rows
+
+`(array.group-by key-fn values)` returns a new table of dense arrays. Each group keeps its rows in input order. The key function's first result must be a valid Luau table key. `(array.sort before? values)` returns a shallow sorted copy. The comparator returns true when its first argument belongs before its second. Equal elements have unspecified order, as in Luau's `table.sort`. Both helpers retain the original row values.
+
+```clojure
+(let [array (require "@fino/array")]
+  {:main (fn []
+           (let [rows [{:kind "tea" :price 7} {:kind "coffee" :price 4} {:kind "tea" :price 2}]
+                 kind (fn [^{:kind string :price number} row] row.kind)
+                 before? (fn [^{:kind string :price number} a ^{:kind string :price number} b]
+                           (< a.price b.price))
+                 grouped (array.group-by kind rows)
+                 sorted (array.sort before? grouped.tea)]
+             (print (:price (get sorted 1)))))})
+```
+
+This prints `2`. The checker infers the key and row types for grouping. Sorting uses an explicit Luau generic to connect the comparator's argument types with the array's element type. [Grouping source](crates/fino/stdlib/array.clj) · [Sorting source](crates/fino/stdlib/array-sort.luau)
+
 ## Development
 
 ```sh

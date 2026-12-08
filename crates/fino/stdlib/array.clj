@@ -20,4 +20,19 @@
       (set! i (+ i 1)))
     result))
 
-{:map map :filter filter}
+(defn group-by
+  "Group original values by key. Each group keeps input order."
+  [key-fn values]
+  (let [groups {} size (rawlen values) i 1]
+    (while (<= i size)
+      (let [value (get values i)
+            key (key-fn value)]
+        (assert (not= key nil) "array.group-by callback returned nil")
+        (let [group (get groups key)]
+          (if group
+            (table.insert group value)
+            (set! (get groups key) [value]))))
+      (set! i (+ i 1)))
+    groups))
+
+{:map map :filter filter :group-by group-by :sort (require "@fino/array-sort")}

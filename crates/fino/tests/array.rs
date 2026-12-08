@@ -156,3 +156,183 @@ fn embedded_arrays_preserve_order_and_row_identity() -> fino::mlua::Result<()> {
     }
     Ok(())
 }
+
+const GROUP_AND_SORT: &str = r#"(let [array (require "@fino/array")
+      label (fn [^{:label string :price number} row] row.label)
+      before? (fn [^{:label string :price number} a ^{:label string :price number} b]
+                (< a.price b.price))]
+  {:main (fn []
+           (let [rows [{:label "tea" :price 7} {:label "coffee" :price 4} {:label "tea" :price 2}]
+                 grouped (array.group-by label rows)
+                 sorted (array.sort before? rows)]
+             (assert (rawequal (get grouped.tea 2) (get sorted 1)))
+             (print (+ (:price (get grouped.tea 1)) (:price (get sorted 1))))))
+   :group-by array.group-by
+   :sort array.sort})
+"#;
+
+#[test]
+fn checker_infers_group_keys_and_sort_element_types() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.clj");
+    fs::write(&entry, GROUP_AND_SORT)?;
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fino"))
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+    };
+    let checked = run(&["check", "entry.clj"])?;
+    assert!(checked.status.success(), "{checked:?}");
+    assert!(checked.stderr.is_empty(), "{checked:?}");
+    let cli = run(&["entry.clj"])?;
+    assert!(cli.status.success(), "{cli:?}");
+    assert_eq!(cli.stdout, b"9\n");
+
+    for (original, bad, evidence) in [
+        (
+            "(array.group-by label rows)",
+            "(array.group-by label [false])",
+            "boolean",
+        ),
+        (
+            "(array.sort before? rows)",
+            "(array.sort before? [1 2])",
+            "number",
+        ),
+        (
+            "(:price (get sorted 1))",
+            "(string.upper (:price (get sorted 1)))",
+            "string",
+        ),
+    ] {
+        fs::write(&entry, GROUP_AND_SORT.replace(original, bad))?;
+        let rejected = run(&["check", "entry.clj"])?;
+        assert!(!rejected.status.success(), "{rejected:?}");
+        let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+        assert!(
+            diagnostic.contains(bad) && diagnostic.contains(evidence),
+            "{diagnostic}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn embedded_groups_and_sort_copy_containers_and_share_rows() -> fino::mlua::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.clj");
+    fs::write(&entry, GROUP_AND_SORT)?;
+    let lua = Lua::new();
+    let exports = fino::load_module(&lua, &entry)?;
+    let group_by: Function = exports.raw_get("group-by")?;
+    let sort: Function = exports.raw_get("sort")?;
+
+    let high = lua.create_table_from([("price", 8)])?;
+    let middle = lua.create_table_from([("price", 5)])?;
+    let low = lua.create_table_from([("price", 1)])?;
+    let tied = lua.create_table_from([("price", 5)])?;
+    tied.raw_set("tied", true)?;
+    let rows = lua.create_sequence_from([&high, &middle, &low, &tied])?;
+    rows.set_metatable(Some(
+        lua.load(r#"return {__len = function() error("unexpected __len") end}"#)
+            .eval()?,
+    ))?;
+    rows.set_readonly(true);
+
+    // Luau's equality metamethod applies to ==, but table keys use identity.
+    let (key_a, key_b): (Table, Table) = lua
+        .load(
+            r#"local mt = {__eq = function() return true end}
+           local a, b = setmetatable({}, mt), setmetatable({}, mt)
+           assert(a == b)
+           return a, b"#,
+        )
+        .eval()?;
+    let (middle_key, tied_key) = (key_a.clone(), key_b.clone());
+    let visits = lua.create_table()?;
+    let record = visits.clone();
+    let select_key = lua.create_function(move |_, row: Table| {
+        let price = row.raw_get::<u32>("price")?;
+        record.raw_set(record.raw_len() + 1, price)?;
+        Ok((
+            if price != 5 {
+                Value::Boolean(false)
+            } else if row.raw_get::<Value>("tied")? == Value::Boolean(true) {
+                Value::Table(tied_key.clone())
+            } else {
+                Value::Table(middle_key.clone())
+            },
+            "ignored",
+        ))
+    })?;
+    let grouped: Table = group_by.call((&select_key, &rows))?;
+    let grouped_again: Table = group_by.call((&select_key, &rows))?;
+    assert_ne!(grouped, rows);
+    assert_ne!(grouped, grouped_again);
+    assert_eq!(
+        visits
+            .sequence_values::<u32>()
+            .collect::<fino::mlua::Result<Vec<_>>>()?,
+        [8, 5, 1, 5, 8, 5, 1, 5]
+    );
+    let false_group: Table = grouped.raw_get(false)?;
+    assert_ne!(false_group, rows);
+    assert_ne!(false_group, grouped_again.raw_get::<Table>(false)?);
+    assert_eq!(false_group.raw_len(), 2);
+    assert_eq!(false_group.raw_get::<Table>(1)?, high);
+    assert_eq!(false_group.raw_get::<Table>(2)?, low);
+    for (key, expected_row) in [(&key_a, &middle), (&key_b, &tied)] {
+        let single: Table = grouped.raw_get(key)?;
+        assert_eq!(single.raw_len(), 1);
+        assert_eq!(&single.raw_get::<Table>(1)?, expected_row);
+    }
+
+    let before = lua.create_function(|_, (left, right): (Table, Table)| {
+        Ok(left.raw_get::<u32>("price")? < right.raw_get::<u32>("price")?)
+    })?;
+    let sorted: Table = sort.call((&before, &rows))?;
+    assert_ne!(sorted, rows);
+    assert!(sorted.metatable().is_none());
+    assert_eq!(sorted.raw_len(), 4);
+    assert_eq!(sorted.raw_get::<Table>(1)?, low);
+    let first_tie = sorted.raw_get::<Table>(2)?;
+    let second_tie = sorted.raw_get::<Table>(3)?;
+    assert!(
+        (first_tie == middle && second_tie == tied) || (first_tie == tied && second_tie == middle)
+    );
+    assert_eq!(sorted.raw_get::<Table>(4)?, high);
+    assert_eq!(rows.raw_get::<Table>(1)?, high);
+    assert_eq!(rows.raw_get::<Table>(3)?, low);
+    sorted.raw_get::<Table>(1)?.raw_set("price", 2)?;
+    assert_eq!(false_group.raw_get::<Table>(2)?.raw_get::<u32>("price")?, 2);
+
+    let empty = lua.create_table()?;
+    let grouped_empty: Table = group_by.call((&select_key, &empty))?;
+    let sorted_empty: Table = sort.call((&before, &empty))?;
+    assert_ne!(grouped_empty, empty);
+    assert_ne!(sorted_empty, empty);
+    assert!(grouped_empty.is_empty());
+    assert!(sorted_empty.is_empty());
+    let nil = lua.create_function(|_, _: Value| Ok((Value::Nil, true)))?;
+    let error = group_by
+        .call::<Table>((nil, &rows))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("array.group-by callback returned nil"),
+        "{error}"
+    );
+    let fail = lua.create_function(|_, _: fino::mlua::MultiValue| {
+        Err::<Value, _>(Error::runtime("callback error"))
+    })?;
+    for helper in [&group_by, &sort] {
+        let error = helper
+            .call::<Table>((&fail, &rows))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("callback error"), "{error}");
+    }
+    assert_eq!(rows.raw_get::<Table>(1)?, high);
+    Ok(())
+}
