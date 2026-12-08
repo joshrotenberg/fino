@@ -10,7 +10,11 @@ use std::{
 
 use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
 
-use crate::{compiler, frontend::Generated};
+use crate::{
+    compiler,
+    frontend::{Definition, Generated},
+    introspection,
+};
 
 pub(crate) mod imports;
 
@@ -136,6 +140,12 @@ impl ModuleSource {
         self.generated
             .as_ref()
             .map_or(&self.original, |code| &code.text)
+    }
+
+    pub fn definitions(&self) -> &[Definition] {
+        self.generated
+            .as_ref()
+            .map_or(&[], |code| &code.definitions)
     }
 }
 
@@ -305,6 +315,12 @@ pub(crate) fn eval_with_sources(
     } else {
         format!("@{}", canonical.display())
     };
+    let chunk_name = introspection::register(
+        lua,
+        &canonical.to_string_lossy(),
+        chunk_name,
+        source.definitions(),
+    )?;
     let mut values: MultiValue = lua
         .load(source.luau())
         .set_environment(env)

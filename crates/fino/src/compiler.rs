@@ -4,7 +4,7 @@ mod reload;
 pub(crate) use reload::{LoadedBindings, compile_reload};
 pub(crate) mod prompt;
 
-use crate::frontend::{Generated, Reader};
+use crate::frontend::{Definition, Generated, Reader};
 use crate::modules::SourceFiles;
 use std::{collections::HashSet, ops::Range, path::Path};
 
@@ -14,6 +14,9 @@ struct Form {
     origin: Range<usize>,
     children: Vec<Form>,
     fresh_id: Option<usize>,
+    // Synthesized syntax borrows a source span for diagnostics but does not
+    // have an authored definition at that span.
+    authored: bool,
 }
 
 enum ReadError {
@@ -76,6 +79,7 @@ impl Form {
             origin: token.start..reader.pos,
             children,
             fresh_id: None,
+            authored: true,
         })
     }
 
@@ -143,6 +147,7 @@ struct Emitter<'a> {
     references: Option<reload::References>,
     loading: Option<reload::LoadingBindings<'a>>,
     prompt_types: prompt::TypeNamespaces,
+    source_lines: Vec<usize>,
 }
 
 pub(crate) fn name(s: &str) -> bool {
@@ -230,6 +235,14 @@ fn is_field(name: &str) -> bool {
 impl<'a> Emitter<'a> {
     fn new(reader: Reader<'a>) -> Self {
         let mut emitter = Self {
+            source_lines: std::iter::once(0)
+                .chain(
+                    reader
+                        .source
+                        .match_indices('\n')
+                        .map(|(offset, _)| offset + 1),
+                )
+                .collect(),
             reader,
             out: Generated::default(),
             locals: Vec::new(),
@@ -479,22 +492,48 @@ impl<'a> Emitter<'a> {
         hint: Option<&Form>,
         named: bool,
     ) -> Result<()> {
-        let (doc_before_params, parts) = match parts {
-            [doc, rest @ ..] if named && doc.raw().starts_with('"') => (true, rest),
-            _ => (false, parts),
+        let (doc, parts) = match parts {
+            [doc, rest @ ..] if named && doc.raw().starts_with('"') => (Some(doc), rest),
+            _ => (None, parts),
         };
         let [params, body @ ..] = parts else {
             return Err(self.err(form, "function expects a parameter vector"));
         };
         // A lone string in the body is the function's result.
-        let body = match body {
-            [doc, rest @ ..]
-                if !doc_before_params && doc.raw().starts_with('"') && !rest.is_empty() =>
+        let (doc, body) = match body {
+            [first, rest @ ..]
+                if doc.is_none() && first.raw().starts_with('"') && !rest.is_empty() =>
             {
-                rest
+                (Some(first), rest)
             }
-            _ => body,
+            _ => (doc, body),
         };
+        if form.authored && form.children[0].authored && params.authored && params.raw() == "[" {
+            let source = self.reader.source;
+            let line = self
+                .source_lines
+                .partition_point(|&offset| offset <= form.origin.start);
+            let column = source[self.source_lines[line - 1]..form.origin.start]
+                .chars()
+                .count()
+                + 1;
+            self.out.definitions.push(Definition {
+                generated_line: self.out.line(),
+                line,
+                column,
+                params: source[params.origin.clone()].to_owned(),
+                return_hint: hint.map(|h| {
+                    let text = &source[h.origin.clone()];
+                    if h.raw() == "{" {
+                        format!("^{text}")
+                    } else {
+                        text.to_owned()
+                    }
+                }),
+                doc: doc.and_then(|d| serde_json::from_str(d.raw()).ok()),
+                source: source[form.origin.clone()].to_owned(),
+            });
+        }
         let scope = self.locals.len();
         self.params(params, hint)?;
         self.write("\n");
@@ -1013,6 +1052,75 @@ impl<'a> Emitter<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn authored_definitions_match_luau_debug_lines_for_functions_on_the_same_source_line() {
+        use mlua::{Function, Lua, Table};
+        use std::path::Path;
+        let source = r#"(defn ^number inc "Add one." [^number x] (+ x 1))
+(let [pair [(fn [] "a") (fn [] "b")] maker (fn [x] (fn [] x))]
+  {:inc inc :a (get pair 1) :b (get pair 2) :made (maker 2)})"#;
+        let (generated, _) = super::compile_with_sources(
+            Path::new("definitions.clj"),
+            source,
+            &super::SourceFiles::default(),
+        )
+        .unwrap();
+        let vm = Lua::new();
+        let exports = vm.load(&generated.text).eval::<Table>().unwrap();
+        let find = |name: &str| {
+            let line = exports
+                .get::<Function>(name)
+                .unwrap()
+                .info()
+                .line_defined
+                .unwrap();
+            generated
+                .definitions
+                .iter()
+                .find(|d| d.generated_line == line)
+                .unwrap()
+        };
+        let inc = find("inc");
+        assert_eq!((inc.line, inc.column), (1, 1));
+        assert_eq!(inc.params, "[^number x]");
+        assert_eq!(inc.return_hint.as_deref(), Some("^number"));
+        assert_eq!(inc.doc.as_deref(), Some("Add one."));
+        assert_eq!(inc.source, source.lines().next().unwrap());
+        assert_eq!(find("a").source, r#"(fn [] "a")"#);
+        assert_eq!(find("b").source, r#"(fn [] "b")"#);
+        assert!(find("b").doc.is_none());
+        assert_eq!(find("made").source, "(fn [] x)");
+    }
+
+    #[test]
+    fn macro_generated_wrapper_does_not_claim_its_anchors_definition() {
+        use mlua::{Function, Lua};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("macros.clj"),
+            r#"{:wrap (fn [s call]
+                    (let [inner (get call.items 2)]
+                      (s.list inner [(s.symbol inner "fn") (s.vector inner []) inner])))}"#,
+        )
+        .unwrap();
+        let source = r#"(require-macros "./macros" [wrap])
+(wrap (fn [] 5))"#;
+        let (generated, _) = super::compile_with_sources(
+            &dir.path().join("entry.clj"),
+            source,
+            &super::SourceFiles::default(),
+        )
+        .unwrap();
+        let vm = Lua::new();
+        let wrapper = vm.load(&generated.text).eval::<Function>().unwrap();
+        let inner = wrapper.call::<Function>(()).unwrap();
+        assert_eq!(generated.definitions.len(), 1);
+        let definition = &generated.definitions[0];
+        assert_eq!(definition.source, "(fn [] 5)");
+        assert_eq!(inner.info().line_defined, Some(definition.generated_line));
+        assert_ne!(wrapper.info().line_defined, Some(definition.generated_line));
+    }
+
     #[test]
     fn implicit_nil_diagnostics_point_to_the_enclosing_source_form() {
         let dir = tempfile::tempdir().unwrap();

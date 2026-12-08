@@ -56,6 +56,10 @@ pub(super) fn run(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<
             Err(e) => eprintln!("<repl>: invalid UTF-8 at byte {}", e.valid_up_to() + 1),
             Ok(text) => match interrupt.run(|| repl.eval(text)) {
                 Ok(ReplInput::Incomplete) => continue,
+                Ok(ReplInput::Display(text)) => {
+                    writeln!(output, "{text}")?;
+                    output.flush()?;
+                }
                 Ok(ReplInput::Values(values)) if !values.is_empty() => {
                     let rendered = values
                         .iter()

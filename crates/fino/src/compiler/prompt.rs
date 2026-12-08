@@ -25,13 +25,20 @@ impl TypeNamespaces {
     }
 }
 
+pub(crate) enum Action {
+    Evaluate,
+    Define(String),
+    Describe(crate::introspection::Detail, String),
+}
+
 pub(crate) enum Input {
     Empty,
     Incomplete,
     Reload(String),
     Expression {
         code: String,
-        define: Option<String>,
+        definitions: Vec<crate::frontend::Definition>,
+        action: Action,
     },
 }
 
@@ -63,23 +70,8 @@ pub(crate) fn compile<'a>(
         }
         return Err(reader.error(form.origin.start, "expected (reload EXPORT)"));
     }
-    let (expr, define) = if form.is_call("def") {
-        let [_, name, value] = form.children.as_slice() else {
-            return Err(reader.error(form.origin.start, "expected (def NAME VALUE)"));
-        };
-        if !valid_binding(name.raw()) || CONTEXT_NAMES.contains(&name.raw()) {
-            return Err(reader.error(
-                name.origin.start,
-                "expected a new or user-defined binding name",
-            ));
-        }
-        (value, Some(name.raw.clone()))
-    } else {
-        (&form, None)
-    };
-
     let mut emitter = Emitter::new(reader);
-    let mut code = std::mem::take(&mut emitter.out.text);
+    let mut generated = std::mem::take(&mut emitter.out);
     emitter
         .used
         .extend([EXPORTS.to_owned(), SESSION.to_owned()]);
@@ -101,12 +93,94 @@ pub(crate) fn compile<'a>(
             emitter.locals.push((name.to_owned(), slot));
         }
     }
+    let reader = &emitter.reader;
+    let (expr, action) = if form.is_call("def") {
+        let [_, name, value] = form.children.as_slice() else {
+            return Err(reader.error(form.origin.start, "expected (def NAME VALUE)"));
+        };
+        if !valid_binding(name.raw()) || CONTEXT_NAMES.contains(&name.raw()) {
+            return Err(reader.error(
+                name.origin.start,
+                "expected a new or user-defined binding name",
+            ));
+        }
+        (value, Action::Define(name.raw.clone()))
+    } else if (form.is_call("h") || form.is_call("s"))
+        && emitter.resolve(form.children[0].raw()).is_none()
+    {
+        use crate::introspection::Detail;
+        let head = &form.children[0];
+        let [_, target] = form.children.as_slice() else {
+            return Err(reader.error(
+                form.origin.start,
+                &format!("expected ({} NAME)", head.raw()),
+            ));
+        };
+        if !target.raw().split('.').all(super::name) {
+            return Err(reader.error(
+                target.origin.start,
+                "expected a function name or dotted path",
+            ));
+        }
+        let detail = if head.raw() == "h" {
+            Detail::Help
+        } else {
+            Detail::Source
+        };
+        (target, Action::Describe(detail, target.raw.clone()))
+    } else {
+        (&form, Action::Evaluate)
+    };
+
     emitter.statement(expr, true)?;
     for (slot, (name, used)) in emitter.prompt_types.0 {
         if used {
-            code.push_str(&format!("local {name} = {slot}\n"));
+            generated.push(&format!("local {name} = {slot}\n"), None);
         }
     }
-    code.push_str(&emitter.out.text);
-    Ok(Input::Expression { code, define })
+    generated.append(emitter.out);
+    Ok(Input::Expression {
+        code: generated.text,
+        definitions: generated.definitions,
+        action,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Repl, ReplInput};
+    use mlua::{Lua, Value};
+
+    #[test]
+    fn inspect_commands_yield_to_exported_and_session_functions() -> mlua::Result<()> {
+        let lua = Lua::new();
+        let exports = lua.create_table()?;
+        let mut repl = Repl::in_environment(
+            &lua,
+            lua.globals(),
+            exports.clone(),
+            Value::Nil,
+            lua.create_table()?,
+            lua.create_table()?,
+        )?;
+        repl.eval("(def identity (fn [x] x))")?;
+        assert!(matches!(repl.eval("(h identity)")?, ReplInput::Display(_)));
+        assert!(matches!(repl.eval("(s identity)")?, ReplInput::Display(_)));
+
+        exports.raw_set("s", lua.create_function(|_, x: i32| Ok(x * 2))?)?;
+        let ReplInput::Values(result) = repl.eval("(s 7)")? else {
+            panic!("expected exported s")
+        };
+        assert_eq!(result[0], Value::Integer(14));
+
+        repl.eval("(def h (fn [x] (+ x 1)))")?;
+        repl.eval("(def s h)")?;
+        for call in ["(h 2)", "(s 2)", "(let [h (fn [] 3)] (h))"] {
+            let ReplInput::Values(result) = repl.eval(call)? else {
+                panic!("expected ordinary call: {call}")
+            };
+            assert_eq!(result[0], Value::Integer(3));
+        }
+        Ok(())
+    }
 }

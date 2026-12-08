@@ -135,6 +135,23 @@ workspace.total
     let relocated = install.path().join(&app_name);
     fs::rename(built, &relocated).unwrap();
     project.close().unwrap(); // Removes the source tree, original runner and build directory.
+    let lookup = run(
+        &relocated,
+        install.path(),
+        &["-i", "coffee"],
+        b"(h refresh)\n(s refresh)\n",
+    );
+    assert_success(&lookup);
+    assert!(lookup.stderr.is_empty(), "{lookup:?}");
+    assert_eq!(
+        String::from_utf8(lookup.stdout).unwrap(),
+        concat!(
+            "coffee 18.00\n",
+            "refresh [^rows.Row row]\nmain.clj:5:15\n",
+            "main.clj:5:15\n(fn [^rows.Row row]\n",
+            "                (->> row (rows.discount 10)))\n",
+        ),
+    );
     for (args, expected) in arguments.iter().zip(expected) {
         let actual = run(&relocated, install.path(), args, b"");
         // Byte-identical output includes zero transformer invocations at launch.

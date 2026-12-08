@@ -10,7 +10,11 @@ use mlua::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::modules::{self, SourceFiles, imports::bundle_imports};
+use crate::{
+    frontend::Definition,
+    introspection,
+    modules::{self, SourceFiles, imports::bundle_imports},
+};
 
 /// Versioned header followed by a little-endian manifest length, the JSON
 /// manifest, and the concatenated chunks. The entry has module ID zero.
@@ -61,6 +65,8 @@ struct Module {
     name: String,
     imports: BTreeMap<String, usize>,
     size: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    definitions: Vec<Definition>,
 }
 
 pub struct BuiltBundle {
@@ -128,6 +134,7 @@ impl Collector {
             name: module_name(&self.root, path),
             imports: BTreeMap::new(),
             size: bytes.len(),
+            definitions: source.definitions().to_vec(),
         });
         let sites = bundle_imports(luau)
             .map_err(|(span, message)| source.diagnostic(path, span, &message))?;
@@ -241,6 +248,8 @@ pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
         } else {
             format!("@{}", module.name)
         };
+        let chunk_name =
+            introspection::register(lua, &module.name, chunk_name, &module.definitions)?;
         let chunk = lua
             .load(take(&mut bytes, module.size)?)
             .set_mode(mode)
@@ -282,6 +291,45 @@ mod tests {
     fn incompatible_bytecode_is_rejected_before_loading() {
         let error = loader_chunk(Some("different compiler"), b"").unwrap_err();
         assert!(error.to_string().contains("incompatible"));
+    }
+
+    #[test]
+    fn a_saved_function_uses_its_defining_modules_source_after_relocation() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let entry = dir.path().join("main.clj");
+        fs::create_dir(dir.path().join("helpers"))?;
+        fs::write(
+            &entry,
+            r#"{:later (fn [] (:double (require "./helpers/main.clj")))}"#,
+        )?;
+        let definition = "(defn ^number twice [^number value]\n  (* value 2))";
+        fs::write(
+            dir.path().join("helpers/main.clj"),
+            format!("{definition}\n{{:double twice}}"),
+        )?;
+        let bundles = [false, true].map(|bytecode| build(&entry, bytecode).unwrap());
+        dir.close()?;
+
+        for built in bundles {
+            let lua = Lua::new();
+            // SAFETY: The matching compiler above produced this payload.
+            let app = unsafe { load(&lua, &built.payload)? };
+            let mut repl = crate::Repl::in_environment(
+                &lua,
+                app.environment,
+                app.exports,
+                Value::Nil,
+                lua.create_table()?,
+                lua.create_table()?,
+            )?;
+            repl.eval("(def saved (module.later))")?;
+            let crate::ReplInput::Display(output) = repl.eval("(s saved)")? else {
+                panic!("source lookup should render verbatim");
+            };
+            let helper = Path::new("helpers").join("main.clj");
+            assert_eq!(output, format!("{}:1:1\n{definition}", helper.display()));
+        }
+        Ok(())
     }
 
     #[test]

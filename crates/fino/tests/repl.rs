@@ -88,6 +88,11 @@ fn reloads_refresh_from_disk_on_the_row_returned_by_main() {
     writeln!(
         input,
         r#"(reload refresh)
+(h old-refresh)
+(s old-refresh)
+(h refresh)
+(s module.refresh)
+(s print)
 (string.format "after-error:%s:%s:%.2f" (tostring (rawequal refresh last-good)) (tostring (rawequal original-row (module.refresh workspace))) workspace.total)"#
     )
     .unwrap();
@@ -109,7 +114,17 @@ fn reloads_refresh_from_disk_on_the_row_returned_by_main() {
     let stderr = fs::read_to_string(dir.join("stderr")).unwrap();
     assert!(repl.0.wait().unwrap().success(), "{stderr}");
     assert!(stderr.contains("main.clj"), "{stderr}");
+    assert!(stderr.contains("no Fino source"), "{stderr}");
     let output = stdout();
+    // At lookup time the file contains only "(". Both versions come from the
+    // snapshots attached to the two live functions, including the source macro.
+    let location = format!("{}:6:15", path.canonicalize().unwrap().display());
+    for (name, discount) in [("old-refresh", 10), ("refresh", 20)] {
+        let expected = format!(
+            "{name} [^rows.Row row]\n{location}\n{location}\n(fn [^rows.Row row]\n                (->> row (rows.discount {discount})))\n"
+        );
+        assert!(output.contains(&expected), "missing {expected:?}\n{output}");
+    }
     for expected in ["coffee 18.00", "old:true:27.00", "repaired:true:6:21.00"] {
         assert!(output.contains(expected), "{expected:?} missing\n{output}");
     }

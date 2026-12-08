@@ -99,6 +99,24 @@ cp -R crates/fino/examples/line-total "$demo/source"
 
 Each executable prints `coffee 18.00`. The recipient needs only the executable for line-total. Scripts that invoke external programs still need those programs at runtime. The standalone app passes arguments such as `--help` and `task` to the script. A leading `-i` enters the live REPL after the script runs. Use a source-backed session to reload edits, then rebuild to distribute them.
 
+### Look up a bundled function
+
+Start either executable with `-i`. Both bundle formats carry the authored Fino definitions, so the prompt can show the typed parameter vector and the original macro call after the source tree is gone.
+
+```text
+$ ./line-total-bytecode -i coffee
+coffee 18.00
+fino=> (h refresh)
+refresh [^rows.Row row]
+main.clj:5:15
+fino=> (s refresh)
+main.clj:5:15
+(fn [^rows.Row row]
+                (->> row (rows.discount 10)))
+```
+
+`h` also shows a declared return hint and docstring when present. Both commands accept a name or dotted path such as `module.refresh`. They look up the live function, so `(def saved refresh)` keeps the source for that revision even after a source-backed reload. If the session or module defines `h` or `s`, that name calls the user-defined function. The VM keeps one source snapshot per distinct definition revision until the VM is dropped.
+
 Use `fino check FILE` for static type diagnostics before building. Packaging itself runs in-process and needs neither Cargo nor the external analyzer.
 
 ## Embed in Rust

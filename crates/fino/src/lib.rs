@@ -5,6 +5,7 @@ mod check;
 mod compiler;
 mod frontend;
 mod interrupt;
+mod introspection;
 mod modules;
 mod process;
 mod repl;

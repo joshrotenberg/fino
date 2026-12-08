@@ -77,6 +77,7 @@ fn interface(lua: &Lua) -> mlua::Result<Table> {
                 Ok(Form {
                     raw: token.into(),
                     fresh_id: None,
+                    authored: false,
                     origin: anchor.origin,
                     children,
                 })
@@ -97,6 +98,7 @@ fn interface(lua: &Lua) -> mlua::Result<Table> {
             Ok(Form {
                 raw,
                 fresh_id: None,
+                authored: false,
                 origin: anchor.origin,
                 children: Vec::new(),
             })
@@ -113,6 +115,7 @@ fn interface(lua: &Lua) -> mlua::Result<Table> {
             Ok(Form {
                 raw: hint,
                 fresh_id: Some(sequence.get()),
+                authored: false,
                 origin: anchor.origin,
                 children: Vec::new(),
             })

@@ -181,14 +181,7 @@ impl<'a> Selection<'a> {
             }
         }
         for chunk in chunks.into_iter().rev() {
-            let offset = output.text.len();
-            output.text.push_str(&chunk.text);
-            output.spans.extend(
-                chunk
-                    .spans
-                    .into_iter()
-                    .map(|(code, source)| ((offset + code.start)..(offset + code.end), source)),
-            );
+            output.append(chunk);
         }
         Ok(())
     }

@@ -8,6 +8,7 @@ use mlua::{Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
 
 use crate::{
     compiler::{self, prompt},
+    introspection,
     modules::{self, SourceFiles},
 };
 
@@ -26,6 +27,8 @@ pub struct Repl {
 /// full range of Luau values, including zero results and trailing nils.
 pub enum ReplInput {
     Incomplete,
+    /// Help or original source, formatted for verbatim display.
+    Display(String),
     Values(MultiValue),
 }
 
@@ -48,6 +51,8 @@ impl Repl {
 
     /// Attach a prompt to a module in an application-supplied environment.
     /// Imports use that environment. Disk reload is available in source-backed sessions.
+    /// Give host-compiled Luau its own debug names. The `=[fino ` prefix is
+    /// reserved for matching Fino closures to their original definitions.
     pub fn in_environment(
         lua: &Lua,
         environment: Table,
@@ -100,21 +105,44 @@ impl Repl {
                     self.lua.create_string(format!("reloaded {name}"))?,
                 )])
             }
-            prompt::Input::Expression { code, define } => {
+            prompt::Input::Expression {
+                code,
+                definitions,
+                action,
+            } => {
+                let chunk_name = introspection::register(
+                    &self.lua,
+                    "<repl>",
+                    "=Fino REPL".to_owned(),
+                    &definitions,
+                )?;
                 let values: MultiValue = self
                     .lua
                     .load(code)
                     .set_mode(ChunkMode::Text)
                     .set_environment(self.environment.clone())
-                    .set_name("=Fino REPL")
+                    .set_name(chunk_name)
                     .call(())?;
-                if let Some(name) = define {
-                    let value = values.front().cloned().unwrap_or(Value::Nil);
-                    self.bindings.raw_set(name.as_str(), &value)?;
-                    self.definitions.insert(name);
-                    return Ok(ReplInput::Values(MultiValue::from_vec(vec![value])));
+                match action {
+                    prompt::Action::Evaluate => values,
+                    prompt::Action::Define(name) => {
+                        let value = values.front().cloned().unwrap_or(Value::Nil);
+                        self.bindings.raw_set(name.as_str(), &value)?;
+                        self.definitions.insert(name);
+                        MultiValue::from_vec(vec![value])
+                    }
+                    prompt::Action::Describe(detail, name) => {
+                        let value = values.front().unwrap_or(&Value::Nil);
+                        let Value::Function(function) = value else {
+                            return Err(Error::runtime(format!(
+                                "'{name}' is a {}, expected a function",
+                                value.type_name()
+                            )));
+                        };
+                        let text = introspection::describe(&self.lua, function, &name, detail)?;
+                        return Ok(ReplInput::Display(text));
+                    }
                 }
-                values
             }
         };
         Ok(ReplInput::Values(values))
@@ -141,10 +169,17 @@ impl Repl {
         crate::InterruptHandle::check_active()?;
         let generated = generated.map_err(Error::runtime)?;
         let env = modules::environment(&self.lua, entry, &SourceFiles::default())?;
+        let chunk_name = format!("=reloaded {name} from {}", entry.display());
+        let chunk_name = introspection::register(
+            &self.lua,
+            &entry.to_string_lossy(),
+            chunk_name,
+            &generated.definitions,
+        )?;
         let replacement: Function = self
             .lua
             .load(generated.text)
-            .set_name(format!("=reloaded {name} from {}", entry.display()))
+            .set_name(chunk_name)
             .set_environment(env)
             .set_mode(ChunkMode::Text)
             .call(())?;
@@ -161,6 +196,7 @@ mod tests {
         match repl.eval(input)? {
             ReplInput::Values(values) => Ok(values),
             ReplInput::Incomplete => panic!("unexpected incomplete input: {input}"),
+            ReplInput::Display(_) => panic!("unexpected display: {input}"),
         }
     }
 
@@ -229,6 +265,32 @@ mod tests {
             values(&mut repl, "(rawequal workspace (typed workspace))")?[0],
             Value::Boolean(true)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn source_follows_the_closure_when_the_host_changes_its_environment() -> mlua::Result<()> {
+        let lua = Lua::new();
+        let mut repl = Repl::in_environment(
+            &lua,
+            lua.create_table()?,
+            lua.create_table()?,
+            Value::Nil,
+            lua.create_table()?,
+            lua.create_table()?,
+        )?;
+        values(&mut repl, "(def a (fn [] 1))")?;
+        values(&mut repl, "(def b (fn [] 2))")?;
+        let a = repl.bindings.raw_get::<Function>("a")?;
+        assert!(a.set_environment(lua.create_table()?)?);
+        lua.gc_collect()?;
+        assert_eq!(a.call::<i32>(())?, 1);
+        for (name, n) in [("a", 1), ("b", 2)] {
+            let ReplInput::Display(text) = repl.eval(&format!("(s {name})"))? else {
+                panic!("expected source for {name}")
+            };
+            assert_eq!(text, format!("<repl>:1:8\n(fn [] {n})"));
+        }
         Ok(())
     }
 

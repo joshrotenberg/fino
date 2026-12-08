@@ -1,8 +1,25 @@
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
+/// The authored Fino definition for a Luau closure's one-based debug line.
+/// Chunks supply their own display path so bundles can relocate freely.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Definition {
+    pub generated_line: usize,
+    pub line: usize,
+    pub column: usize,
+    pub params: String,
+    pub return_hint: Option<String>,
+    pub doc: Option<String>,
+    pub source: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Generated {
     pub text: String,
+    newlines: usize,
+    pub(crate) definitions: Vec<Definition>,
     /// UTF-8 byte ranges in emitted Luau and the original Fino source.
     pub spans: Vec<(Range<usize>, Range<usize>)>,
 }
@@ -11,9 +28,32 @@ impl Generated {
     pub(crate) fn push(&mut self, text: &str, origin: Option<&Range<usize>>) {
         let start = self.text.len();
         self.text.push_str(text);
+        self.newlines += text.bytes().filter(|&b| b == b'\n').count();
         if let Some(origin) = origin {
             self.spans.push((start..self.text.len(), origin.clone()));
         }
+    }
+    pub(crate) fn line(&self) -> usize {
+        self.newlines + 1
+    }
+
+    /// Reload lowers definitions into independent chunks, then selects the
+    /// declarations needed to recreate a particular exported closure.
+    pub(crate) fn append(&mut self, chunk: Self) {
+        let offset = self.text.len();
+        let lines = self.newlines;
+        self.text.push_str(&chunk.text);
+        self.newlines += chunk.newlines;
+        self.spans.extend(
+            chunk.spans.into_iter().map(|(generated, origin)| {
+                (offset + generated.start..offset + generated.end, origin)
+            }),
+        );
+        self.definitions
+            .extend(chunk.definitions.into_iter().map(|mut definition| {
+                definition.generated_line += lines;
+                definition
+            }));
     }
 }
 
