@@ -1,6 +1,6 @@
 # Fennel prototype roadmap
 
-This document records the earlier Fennel prototype. The [current Luau implementation](README.md) describes the active workspace and its first milestone.
+This document records the earlier Fennel prototype. See the [Fino runtime plan](docs/runtime-plan.md) and the [current implementation](README.md) for active work.
 
 Build a task runner and general-purpose Lisp tooling platform powered by Lua.
 Project automation is the first product priority: discover, run, compose and debug

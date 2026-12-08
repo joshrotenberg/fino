@@ -16,18 +16,21 @@ use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 #[test]
 fn child_exit_is_data_and_spawn_failure_is_a_typed_error() -> mlua::Result<()> {
     let temp = tempfile::tempdir()?;
+    let entry = temp.path().join("process.luau");
+    fs::write(&entry, "return require('@fino/process')")?;
     let lua = Lua::new();
     let ctx = standard_context(&lua, InterruptHandle::default())?;
-    let run: Function = ctx.get::<Table>("process")?.get("run")?;
+    let run: Function = fino::load_module(&lua, &entry)?.raw_get("run")?;
     let opts = lua.create_table_from([("cwd", temp.path().to_str().unwrap())])?;
 
     let args = lua.create_sequence_from(["/bin/sh", "-c", "printf failed >&2; exit 7"])?;
-    let result: Table = run.call((args, &opts))?;
+    let result: Table = run.call((&ctx, args))?;
     assert_eq!(result.get::<i32>("status")?, 7);
+    assert!(!result.get::<bool>("success")?);
     assert_eq!(result.get::<String>("stderr")?, "failed");
 
     let missing = lua.create_sequence_from(["./missing"])?;
-    let error = run.call::<Table>((missing, opts)).unwrap_err();
+    let error = run.call::<Table>((ctx, missing, opts)).unwrap_err();
     let failure = error.downcast_ref::<ProcessError>().expect("spawn error");
     assert_eq!(failure.kind, "spawn");
     assert!(failure.partial_output().is_none());

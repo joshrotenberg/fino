@@ -13,6 +13,7 @@ pub(crate) enum Module {
     Json,
     Path,
     PathTypes,
+    Process,
 }
 
 impl Module {
@@ -29,6 +30,7 @@ impl Module {
             "@fino/json" => Some(Self::Json),
             "@fino/path" => Some(Self::Path),
             "@fino/path-types" => Some(Self::PathTypes),
+            "@fino/process" => Some(Self::Process),
             _ => None,
         }
     }
@@ -46,6 +48,7 @@ impl Module {
             Self::Json => "@fino/json.luau",
             Self::Path => "@fino/path.clj",
             Self::PathTypes => "@fino/path-types.luau",
+            Self::Process => "@fino/process.luau",
         }
     }
 
@@ -69,6 +72,7 @@ impl Module {
             Self::Json => include_str!("../stdlib/json.luau"),
             Self::Path => include_str!("../stdlib/path.clj"),
             Self::PathTypes => include_str!("../stdlib/path-types.luau"),
+            Self::Process => include_str!("../stdlib/process.luau"),
         }
     }
 }

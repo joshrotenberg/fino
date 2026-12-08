@@ -1,12 +1,24 @@
 --!strict
 local io = require("@fino/io-types")
+local process = require("@fino/process")
+local array = require("@fino/array")
 
 export type Row = {path: string, change: string, from: string?}
 export type Groups = {[string]: {Row}}
-export type Args = {string}
-export type Context = io.OutputContext & {read process: {
-    run: (Args, {cwd: string}) -> {status: number, stdout: string, stderr: string},
-}}
+export type Args = process.Args
+export type Context = io.OutputContext & process.Context
+
+local function read(ctx: process.Context, root: string): string
+    local result = process.run(
+        ctx,
+        {"git", "--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--renames"},
+        {cwd = root}
+    )
+    if result.status ~= 0 then
+        error("git status exited " .. result.status .. ": " .. (result.stderr or ""))
+    end
+    return assert(result.stdout, "git status output was not captured")
+end
 
 local tracked = "^. ([.MTADRCU][.MTADRCU]) ([NS][.C][.M][.U])"
 local mode = " [0-7][0-7][0-7][0-7][0-7][0-7]"
@@ -75,4 +87,29 @@ local function escaped(path: string): string
     end))
 end
 
-return {parse = parse, directory = directory, escaped = escaped}
+local function byPath(a: Row, b: Row): boolean
+    return a.path < b.path
+end
+
+local function format(groups: Groups): string
+    local directories: {string} = {}
+    for group in next, groups do
+        table.insert(directories, group)
+    end
+    if #directories == 0 then
+        return "clean"
+    end
+    table.sort(directories)
+
+    local lines: {string} = {}
+    for _, group in ipairs(directories) do
+        table.insert(lines, escaped(group) .. "/")
+        for _, row in ipairs(array.sort(byPath, groups[group])) do
+            local origin = if row.from then " <- " .. escaped(row.from) else ""
+            table.insert(lines, "  " .. row.change .. " " .. escaped(row.path) .. origin)
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
+return {read = read, parse = parse, directory = directory, format = format}

@@ -25,6 +25,7 @@ const GIT_ARGS: &[&str] = &[
     "--renames",
 ];
 
+const GIT_ENTRIES: &[&str] = &["git-status/main.clj", "git-status/report.luau"];
 const REPORT: &[u8] = b"./\n  ? loose\n  .M tracked\ndest/\n  R. dest/new%20file <- src/old%20file\nnotes/\n  ? notes/percent%25\n  ? notes/two%0Alines\n";
 
 fn examples() -> PathBuf {
@@ -142,11 +143,17 @@ fn assert_invocation(argv: &Table, options: &Table, cwd: &Path) -> fino::mlua::R
 fn cli_embedded_and_replay_reports_agree_byte_for_byte() -> fino::mlua::Result<()> {
     let repo = tempfile::tempdir()?;
     git_fixture(repo.path())?;
-    let entry = examples().join("git-status/main.clj");
-    let root = repo.path().to_str().unwrap();
+    for entry in GIT_ENTRIES {
+        assert_report_parity(repo.path(), &examples().join(entry))?;
+    }
+    Ok(())
+}
+
+fn assert_report_parity(repo: &Path, entry: &Path) -> fino::mlua::Result<()> {
+    let root = repo.to_str().unwrap();
     let cli = isolate_git(&mut Command::new(env!("CARGO_BIN_EXE_fino")))
         .arg("task")
-        .arg(&entry)
+        .arg(entry)
         .args(["status", root])
         .output()?;
     assert!(cli.status.success(), "{cli:?}");
@@ -159,7 +166,7 @@ fn cli_embedded_and_replay_reports_agree_byte_for_byte() -> fino::mlua::Result<(
     let run: Function = process.raw_get("run")?;
     let recording = lua.create_table()?;
     let captured = recording.clone();
-    let cwd = repo.path().to_path_buf();
+    let cwd = repo.to_path_buf();
     let env = lua.create_table()?;
     for (name, value) in git_environment() {
         match value {
@@ -178,14 +185,14 @@ fn cli_embedded_and_replay_reports_agree_byte_for_byte() -> fino::mlua::Result<(
         })?,
     )?;
     let host_output = capture_output(&lua, &ctx)?;
-    let main: Function = fino::load_module(&lua, &entry)?.raw_get("main")?;
+    let main: Function = fino::load_module(&lua, entry)?.raw_get("main")?;
     let argv = lua.create_sequence_from([root])?;
     let original: Table = main.call((ctx, &argv))?;
     assert_eq!(*host_output.borrow(), cli.stdout);
 
     let replay = lua.create_table()?;
     let process = lua.create_table()?;
-    let cwd = repo.path().to_path_buf();
+    let cwd = repo.to_path_buf();
     let captured = recording.clone();
     process.raw_set(
         "run",
@@ -215,6 +222,20 @@ fn cli_embedded_and_replay_reports_agree_byte_for_byte() -> fino::mlua::Result<(
     let result: Table = recording.raw_get("result")?;
     let groups: Table = workspace.raw_get("groups")?;
     let refresh: Function = workspace.raw_get("refresh")?;
+    let stderr: String = result.raw_get("stderr")?;
+    result.raw_set("success", false)?;
+    result.raw_set("status", 7)?;
+    result.raw_set("stderr", "replayed Git failure")?;
+    let error = refresh.call::<Table>(()).unwrap_err().to_string();
+    assert!(
+        error.contains("git status exited 7: replayed Git failure"),
+        "{error}"
+    );
+    assert!(groups.equals(&workspace.raw_get::<Table>("groups")?)?);
+    result.raw_set("success", true)?;
+    result.raw_set("status", 0)?;
+    result.raw_set("stderr", stderr)?;
+
     for (stdout, message) in [
         (
             "2 R. N... 100644 100644 100644 a b R100 new\0",
@@ -231,7 +252,8 @@ fn cli_embedded_and_replay_reports_agree_byte_for_byte() -> fino::mlua::Result<(
         ),
     ] {
         result.raw_set("stdout", stdout)?;
-        let err = refresh.call::<Table>(()).unwrap_err().to_string();
+        let error = refresh.call::<Table>(()).unwrap_err();
+        let err = fino::remap_runtime_error(&lua, error).to_string();
         assert!(err.contains(message), "{err}");
         assert!(groups.equals(&workspace.raw_get::<Table>("groups")?)?);
     }
@@ -243,6 +265,13 @@ fn cli_embedded_and_replay_reports_agree_byte_for_byte() -> fino::mlua::Result<(
 
 #[test]
 fn interrupting_git_refresh_preserves_the_live_workspace() -> io::Result<()> {
+    for entry in GIT_ENTRIES {
+        assert_interrupt_preserves_workspace(&examples().join(entry))?;
+    }
+    Ok(())
+}
+
+fn assert_interrupt_preserves_workspace(entry: &Path) -> io::Result<()> {
     let fixture = tempfile::tempdir()?;
     let repo = fixture.path().join("worktree");
     fs::create_dir(&repo)?;
@@ -274,7 +303,7 @@ exec git "$@"
 
     let mut cli = isolate_git(&mut Command::new(env!("CARGO_BIN_EXE_fino")))
         .arg("-i")
-        .arg(examples().join("git-status/main.clj"))
+        .arg(entry)
         .arg(&repo)
         .env("PATH", search)
         .env("FINO_GIT_PATH", original_path)
@@ -364,8 +393,11 @@ exec git "$@"
 fn checker_points_to_the_bad_pipeline_argument_without_running_git() -> std::io::Result<()> {
     let project = tempfile::tempdir()?;
     for (directory, filenames) in [
-        ("git-status", ["main.clj", "status.luau"]),
-        ("line-total", ["flow.clj", "append-stage.clj"]),
+        (
+            "git-status",
+            ["main.clj", "report.luau", "status.luau"].as_slice(),
+        ),
+        ("line-total", ["flow.clj", "append-stage.clj"].as_slice()),
     ] {
         let destination = project.path().join(directory);
         fs::create_dir(&destination)?;
@@ -387,21 +419,23 @@ fn checker_points_to_the_bad_pipeline_argument_without_running_git() -> std::io:
     fs::set_permissions(&git, fs::Permissions::from_mode(0o755))?;
     let marker = project.path().join("git-called");
     let search = prepend_path(bin, &std::env::var_os("PATH").unwrap_or_default())?;
-    let entry = project.path().join("git-status/main.clj");
-    let check = || {
+    let check = |entry: &Path| {
         Command::new(env!("CARGO_BIN_EXE_fino"))
             .arg("check")
-            .arg(&entry)
+            .arg(entry)
             .env("PATH", &search)
             .env("FINO_TEST_GIT_MARKER", &marker)
             .output()
     };
-    let valid = check()?;
-    assert!(valid.status.success(), "{valid:?}");
-    assert!(valid.stderr.is_empty(), "{valid:?}");
+    for entry in GIT_ENTRIES {
+        let valid = check(&project.path().join(entry))?;
+        assert!(valid.status.success(), "{entry}: {valid:?}");
+        assert!(valid.stderr.is_empty(), "{entry}: {valid:?}");
+    }
     assert!(!marker.exists());
 
-    let bad = fs::read_to_string(&entry)?.replace("(->> result.stdout", "(->> 42");
+    let entry = project.path().join("git-status/main.clj");
+    let bad = fs::read_to_string(&entry)?.replace("(->> stdout", "(->> 42");
     let (line_number, line) = bad
         .lines()
         .enumerate()
@@ -409,7 +443,7 @@ fn checker_points_to_the_bad_pipeline_argument_without_running_git() -> std::io:
         .unwrap();
     let column = line.find("42").unwrap() + 1;
     fs::write(&entry, &bad)?;
-    let invalid = check()?;
+    let invalid = check(&entry)?;
     let diagnostic = String::from_utf8_lossy(&invalid.stderr);
     assert!(!invalid.status.success(), "{invalid:?}");
     assert!(

@@ -1,8 +1,8 @@
 # Fino
 
-Fino is a Clojure-inspired Lisp that compiles to Luau. Its command-line runner and Rust library load the same modules. Functions, tables and multiple returns use Luau’s ordinary calling conventions.
+Fino is a Luau runtime for scripting and project automation. It runs plain Luau and Fino, a Clojure-inspired Lisp that compiles to Luau. Both source forms share the command-line runner, Rust embedding API, and typed standard library. Functions, tables and multiple returns use Luau’s ordinary calling conventions.
 
-For a runnable introduction to tables, lexical bindings, multiple returns and macros, see [Writing Fino](docs/language.md).
+For a runnable introduction to tables, lexical bindings, multiple returns and macros, see [Writing Fino](docs/language.md). The [runtime plan](docs/runtime-plan.md) tracks work for both source forms.
 
 ## Run a script
 
@@ -328,7 +328,7 @@ The runner forwards every argument after the task name. For `stats`, names such 
 
 ## Report Git status from the CLI and Rust
 
-The Git status example expands a Fino `->>` pipeline that sends process output to a typed Luau parser and groups rows by directory. The workspace holds raw paths. The printed report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Fino script](crates/fino/examples/git-status/main.clj) · [Luau parser](crates/fino/examples/git-status/status.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
+The Lisp and strict Luau Git status examples use the same `@fino/process` API, parser, and formatter. The Lisp entry uses `->>` to compose the parser and directory grouping. Both workspaces hold raw paths, and the printed report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Lisp entry](crates/fino/examples/git-status/main.clj) · [Luau entry](crates/fino/examples/git-status/report.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
 
 On Unix with Git on `PATH`, pass a repository directory to the default entry or the `status` task. With no directory argument, the report uses the current working directory.
 
@@ -339,6 +339,10 @@ target/debug/fino check "$script"
 target/debug/fino task "$script" status .
 target/debug/fino -i "$script" .
 ```
+
+Run the same commands with `crates/fino/examples/git-status/report.luau` to use the Luau entry.
+
+`run(ctx, argv, options)` from `@fino/process` delegates to the process provider in `ctx`. Its options include working directory, environment overrides, byte input, capture or inherited streams, and a capture limit. Captured output is a byte string. An inherited stream has no output field in the result. A nonzero child exit is a result with an exit status. Failures such as inability to start the child raise an error. The standard process provider runs on Unix. [Process module and types](crates/fino/stdlib/process.luau)
 
 In the REPL, `(workspace.format)` formats the current rows. `(workspace.refresh)` reruns Git and updates the same workspace table after the command and parser succeed. A Rust host can load the same entry into its own VM and supply `ctx.process.run` and `ctx.io["write-line"]`. The integration tests exercise the standard process provider and a replay of its recorded response. [CLI and embedding tests](crates/fino/tests/git_status.rs)
 
