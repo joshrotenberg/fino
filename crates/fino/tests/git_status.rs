@@ -2,13 +2,18 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use fino::mlua::{Function, Lua, LuaString, Table};
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 
 const GIT_ARGS: &[&str] = &[
     "git",
@@ -45,6 +50,11 @@ fn isolate_git(command: &mut Command) -> &mut Command {
         };
     }
     command
+}
+
+fn prepend_path(directory: PathBuf, search: &OsStr) -> io::Result<OsString> {
+    std::env::join_paths(std::iter::once(directory).chain(std::env::split_paths(search)))
+        .map_err(io::Error::other)
 }
 
 fn git(root: &Path, args: &[&str]) -> std::io::Result<()> {
@@ -84,6 +94,22 @@ fn git_fixture(root: &Path) -> std::io::Result<()> {
         fs::write(root.join(filename), "untracked\n")?;
     }
     Ok(())
+}
+
+fn wait_for<T>(
+    description: &str,
+    mut poll: impl FnMut() -> io::Result<Option<T>>,
+) -> io::Result<T> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(result) = poll()? {
+            return Ok(result);
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, description));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn capture_output(lua: &Lua, ctx: &Table) -> fino::mlua::Result<Rc<RefCell<Vec<u8>>>> {
@@ -216,6 +242,125 @@ fn cli_embedded_and_replay_reports_agree_byte_for_byte() -> fino::mlua::Result<(
 }
 
 #[test]
+fn interrupting_git_refresh_preserves_the_live_workspace() -> io::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let repo = fixture.path().join("worktree");
+    fs::create_dir(&repo)?;
+    git_fixture(&repo)?;
+
+    let bin = fixture.path().join("bin");
+    fs::create_dir(&bin)?;
+    let wrapper = bin.join("git");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+PATH="$FINO_GIT_PATH"
+export PATH
+if test -f "$FINO_GIT_GATE"; then
+    printf '%s\n' "$$" > "$FINO_GIT_PID"
+    while test -f "$FINO_GIT_GATE"; do sleep 1 || exit 97; done
+    exit 97
+fi
+exec git "$@"
+"#,
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    let original_path = std::env::var_os("PATH").unwrap_or_default();
+    let search = prepend_path(bin, &original_path)?;
+    let gate = fixture.path().join("pause-git");
+    let child_pid = fixture.path().join("git.pid");
+    let stdout = fixture.path().join("stdout");
+    let stderr = fixture.path().join("stderr");
+
+    let mut cli = isolate_git(&mut Command::new(env!("CARGO_BIN_EXE_fino")))
+        .arg("-i")
+        .arg(examples().join("git-status/main.clj"))
+        .arg(&repo)
+        .env("PATH", search)
+        .env("FINO_GIT_PATH", original_path)
+        .env("FINO_GIT_GATE", &gate)
+        .env("FINO_GIT_PID", &child_pid)
+        .stdin(Stdio::piped())
+        .stdout(fs::File::create(&stdout)?)
+        .stderr(fs::File::create(&stderr)?)
+        .spawn()?;
+
+    let observed = (|| -> io::Result<_> {
+        wait_for("initial Git report", || {
+            Ok((fs::read(&stdout)? == REPORT).then_some(()))
+        })?;
+        fs::write(&gate, "")?;
+        let mut input = cli.stdin.take().unwrap();
+        input.write_all(
+            br#"(def saved-workspace workspace)
+(def saved-groups workspace.groups)
+(def saved-report (workspace.format))
+(set! workspace.note "keep")
+(workspace.refresh)
+"#,
+        )?;
+        let blocked = wait_for("blocked Git child", || {
+            match fs::read_to_string(&child_pid) {
+                Ok(pid) => Ok(pid.trim().parse().ok().and_then(Pid::from_raw)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            }
+        })?;
+        test_kill_process(blocked)?;
+        kill_process(Pid::from_child(&cli), Signal::INT)?;
+        wait_for("interrupt reported in the REPL", || {
+            Ok(fs::read_to_string(&stderr)?
+                .contains("evaluation interrupted")
+                .then_some(()))
+        })?;
+        let git_after_interrupt = test_kill_process(blocked);
+        input.write_all(
+            br#"(print (str "retained=" (= saved-report (workspace.format)) "/" (rawequal saved-groups workspace.groups) "/" workspace.note))
+"#,
+        )?;
+        wait_for("original report retained", || {
+            Ok(fs::read_to_string(&stdout)?
+                .contains("retained=true/true/keep\n")
+                .then_some(()))
+        })?;
+
+        fs::write(repo.join("notes/added later"), "")?;
+        fs::remove_file(&gate)?;
+        input.write_all(
+            br#"(print (str "same-workspace=" (rawequal saved-workspace (workspace.refresh)) "/" workspace.note))
+(print (workspace.format))
+"#,
+        )?;
+        drop(input);
+        let status = wait_for("REPL exited after the next refresh", || cli.try_wait())?;
+        Ok((status, git_after_interrupt))
+    })();
+    let _ = fs::remove_file(&gate);
+    if observed.is_err() && cli.try_wait()?.is_none() {
+        // Give Fino the opportunity to reap any active subprocess before killing it.
+        let _ = kill_process(Pid::from_child(&cli), Signal::INT);
+        if wait_for("REPL cleanup", || cli.try_wait()).is_err() {
+            let _ = cli.kill();
+            let _ = cli.wait();
+        }
+    }
+    let transcript = fs::read_to_string(stdout)?;
+    let errors = fs::read_to_string(stderr)?;
+    let (status, git_after_interrupt) =
+        observed.unwrap_or_else(|error| panic!("{error}\n{transcript}\n{errors}"));
+    assert_eq!(git_after_interrupt, Err(rustix::io::Errno::SRCH));
+    assert!(status.success(), "{status}\n{transcript}\n{errors}");
+    assert!(
+        transcript.contains("same-workspace=true/keep\n"),
+        "{transcript}"
+    );
+    let updated =
+        String::from_utf8_lossy(REPORT).replace("notes/\n", "notes/\n  ? notes/added%20later\n");
+    assert!(transcript.ends_with(&updated), "{transcript}");
+    Ok(())
+}
+
+#[test]
 fn checker_points_to_the_bad_pipeline_argument_without_running_git() -> std::io::Result<()> {
     let project = tempfile::tempdir()?;
     for (directory, filenames) in [
@@ -241,9 +386,7 @@ fn checker_points_to_the_bad_pipeline_argument_without_running_git() -> std::io:
     )?;
     fs::set_permissions(&git, fs::Permissions::from_mode(0o755))?;
     let marker = project.path().join("git-called");
-    let search = std::env::var_os("PATH").unwrap_or_default();
-    let search = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&search)))
-        .map_err(std::io::Error::other)?;
+    let search = prepend_path(bin, &std::env::var_os("PATH").unwrap_or_default())?;
     let entry = project.path().join("git-status/main.clj");
     let check = || {
         Command::new(env!("CARGO_BIN_EXE_fino"))
