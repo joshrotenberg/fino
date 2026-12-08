@@ -22,4 +22,6 @@ The [toolkit and tasks epic](https://github.com/joshrotenberg/fino/issues/5) tra
 
 Use Fino implementations of Due and Seguimi as reference applications. Start with workflows that run directly through the Fino binary, including inline experiments and saved scripts in either language. Use those applications to drive the integration work in the [optional extensions epic](https://github.com/joshrotenberg/fino/issues/7).
 
+The first opt-in integration is the [MCP stdio client](../README.md#discover-and-call-mcp-tools-over-stdio). Both languages check the same import and call the same file-summary tool through the CLI or an embedded Rust VM.
+
 The remaining platform qualification and prebuilt release work in the distribution epic is deferred. Standalone packaging is available for workflows that need it.

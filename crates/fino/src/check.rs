@@ -138,13 +138,25 @@ impl Analyzer<'_> {
     }
 }
 
-pub(crate) fn check_file(path: &Path) -> Result<(), String> {
-    check_graph(&ModuleId::file(path)?, path, SourceFiles::recording())
+pub(crate) fn check_file(path: &Path, mcp: bool) -> Result<(), String> {
+    check_graph(
+        &ModuleId::file(path)?,
+        path,
+        SourceFiles::recording().with_mcp(mcp),
+    )
 }
 
-pub(crate) fn check_inline(language: crate::InlineLanguage, text: &str) -> Result<(), String> {
+pub(crate) fn check_inline(
+    language: crate::InlineLanguage,
+    text: &str,
+    mcp: bool,
+) -> Result<(), String> {
     let id = ModuleId::Inline(language);
-    check_graph(&id, id.as_ref(), SourceFiles::for_inline(language, text)?)
+    check_graph(
+        &id,
+        id.as_ref(),
+        SourceFiles::for_inline(language, text)?.with_mcp(mcp),
+    )
 }
 
 fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> Result<(), String> {
@@ -206,7 +218,9 @@ fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::fs;
+
+    use crate::check_file;
 
     #[test]
     fn malformed_handwritten_import_reports_its_own_file_and_token() {

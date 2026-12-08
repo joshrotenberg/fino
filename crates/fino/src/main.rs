@@ -1,6 +1,8 @@
 mod cli_input;
 mod cli_repl;
 mod image;
+#[cfg(all(feature = "mcp", unix))]
+mod mcp_serve;
 mod project;
 
 use std::{
@@ -26,7 +28,9 @@ Usage: fino [-i] FILE [ARG ...]
        fino check FILE
        fino check [--lang fino|luau] -e SOURCE
        fino emit FILE
-       fino build [--bytecode] FILE -o APP";
+       fino build [--bytecode] FILE -o APP
+       fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
+       fino --mcp mcp serve --root DIRECTORY TOOL   Serve a tool over stdio on Unix";
 
 const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
 const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]";
@@ -54,9 +58,21 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
             Some((flag, rest)) if flag == "-i" => (true, rest),
             _ => (false, args.as_slice()),
         };
-        return run(Program::Standalone(payload), argv, interactive);
+        return run(Program::Standalone(payload), argv, interactive, false);
     }
 
+    let (mcp, args) = match args.as_slice() {
+        [flag, rest @ ..] if flag == "--mcp" => {
+            if !cfg!(feature = "mcp") {
+                return Err(
+                    "this fino binary was built without MCP support (build with --features mcp)"
+                        .into(),
+                );
+            }
+            (true, rest)
+        }
+        args => (false, args),
+    };
     let Some((first, rest)) = args.split_first() else {
         return Err(USAGE.into());
     };
@@ -70,6 +86,11 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
             if !argv.is_empty() {
                 return Err(USAGE.into());
             }
+            #[cfg(feature = "mcp")]
+            if mcp {
+                fino::mcp::check_inline(language, text)?;
+                return Ok(());
+            }
             fino::check_inline(language, text)?;
         }
         Some("check" | "emit") => {
@@ -78,6 +99,11 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
             };
             let path = Path::new(file);
             if first == "check" {
+                #[cfg(feature = "mcp")]
+                if mcp {
+                    fino::mcp::check_file(path)?;
+                    return Ok(());
+                }
                 fino::check_file(path)?;
             } else {
                 io::stdout()
@@ -85,10 +111,17 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
                     .write_all(fino::emit_file(path)?.as_bytes())?;
             }
         }
+        Some("build") if mcp => return Err("MCP is only available for direct script runs".into()),
         Some("build") => build(rest)?,
-        Some("tasks") => project_tasks(rest)?,
-        Some("-i") => run_source(rest, true)?,
-        _ => run_source(&args, false)?,
+        Some("tasks") => project_tasks(rest, mcp)?,
+        Some("mcp") if mcp => {
+            #[cfg(all(feature = "mcp", unix))]
+            mcp_serve::run(rest)?;
+            #[cfg(not(all(feature = "mcp", unix)))]
+            return Err("MCP stdio serving requires Unix and a build with --features mcp".into());
+        }
+        Some("-i") => run_source(rest, true, mcp)?,
+        _ => run_source(args, false, mcp)?,
     }
     Ok(())
 }
@@ -146,11 +179,11 @@ fn inline_args(args: &[OsString]) -> Result<(InlineLanguage, &str, &[OsString]),
     }
 }
 
-fn run_source(args: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
+fn run_source(args: &[OsString], interactive: bool, mcp: bool) -> Result<(), Box<dyn Error>> {
     let (entry, rest) = args.split_first().ok_or(USAGE)?;
     if is_inline_flag(entry) {
         let (language, text, argv) = inline_args(args)?;
-        return run(Program::Inline(language, text), argv, interactive);
+        return run(Program::Inline(language, text), argv, interactive, mcp);
     }
     let (path, task, args) = if entry == "task" {
         let [file, task, argv @ ..] = rest else {
@@ -160,12 +193,26 @@ fn run_source(args: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>
     } else {
         (Path::new(entry), None, rest)
     };
-    run(Program::File(path, task), args, interactive)
+    run(Program::File(path, task), args, interactive, mcp)
 }
 
-fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
+fn run(
+    program: Program<'_>,
+    args: &[OsString],
+    interactive: bool,
+    mcp: bool,
+) -> Result<(), Box<dyn Error>> {
     with_runtime(interactive, |lua, interrupt| {
-        run_in_vm(lua, interrupt, program, args, interactive)
+        let input = cli_input::Input::new(interrupt.clone());
+        let ctx = cli_context(lua, interrupt, &input, mcp)?;
+        run_in_vm(
+            lua,
+            interrupt,
+            program,
+            args,
+            interactive.then_some(&input),
+            ctx,
+        )
     })
 }
 
@@ -203,7 +250,8 @@ fn run_in_vm(
     interrupt: &InterruptHandle,
     program: Program<'_>,
     args: &[OsString],
-    interactive: bool,
+    input: Option<&cli_input::Input>,
+    ctx: Table,
 ) -> Result<(), Box<dyn Error>> {
     let (path, task, entry, environment, print_result) = match program {
         Program::File(path, task) => {
@@ -238,16 +286,14 @@ fn run_in_vm(
     };
     let (function, exports) = entry_function(lua, &path, entry, task)?;
     let argv = arguments(lua, args)?;
-    let input = cli_input::Input::new(interrupt.clone());
-    let ctx = cli_context(lua, interrupt, &input)?;
-    if interactive {
+    if let Some(input) = input {
         let workspace = interrupt.run(|| function.call::<Value>((&ctx, &argv)))?;
         let exports = exports.map_or_else(|| lua.create_table(), Ok)?;
         let mut repl = match environment {
             Some(env) => fino::Repl::in_environment(lua, env, exports, workspace, ctx, argv)?,
             None => fino::Repl::new(lua, &path, exports, workspace, ctx, argv)?,
         };
-        cli_repl::run(&mut repl, &input, interrupt)?;
+        cli_repl::run(&mut repl, input, interrupt)?;
     } else if print_result {
         cli_repl::install_print(lua)?;
         let tostring: Function = lua.globals().raw_get("tostring")?;
@@ -271,7 +317,7 @@ fn run_in_vm(
     Ok(())
 }
 
-fn project_tasks(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
     let (selected, argv) = match args {
         [] => (None, &[][..]),
         [flag] if flag == "--help" || flag == "-h" => {
@@ -305,7 +351,7 @@ fn project_tasks(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         .map_err(|error| format!("{}: {error}", project.root().display()))?;
     with_runtime(false, |lua, interrupt| {
         let input = cli_input::Input::new(interrupt.clone());
-        let ctx = cli_context(lua, interrupt, &input)?;
+        let ctx = cli_context(lua, interrupt, &input, mcp)?;
         interrupt.run(|| {
             for (name, task) in plan {
                 interrupt.check()?;
@@ -329,6 +375,7 @@ fn cli_context(
     lua: &Lua,
     interrupt: &InterruptHandle,
     input: &cli_input::Input,
+    #[cfg_attr(not(feature = "mcp"), allow(unused_variables))] mcp: bool,
 ) -> mlua::Result<Table> {
     let ctx = fino::standard_context(lua, interrupt.clone())?;
     ctx.raw_set("fs", fino::disk_filesystem(lua)?)?;
@@ -337,6 +384,10 @@ fn cli_context(
     input.install(lua, &io)?;
     ctx.raw_set("io", io)?;
     ctx.raw_set("env", fino::environment(lua, |name| env::var_os(name))?)?;
+    #[cfg(feature = "mcp")]
+    if mcp {
+        fino::mcp::install(lua, &ctx, interrupt.clone())?;
+    }
     Ok(ctx)
 }
 

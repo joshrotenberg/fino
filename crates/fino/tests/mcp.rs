@@ -1,0 +1,215 @@
+use std::{path::Path, process::Command};
+
+const FINO: &str = env!("CARGO_BIN_EXE_fino");
+
+fn example(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/mcp-file-summary")
+        .join(name)
+}
+
+#[test]
+fn checking_and_running_require_opt_in() -> std::io::Result<()> {
+    for client in ["client.clj", "client.luau"] {
+        let script = example(client);
+        for flags in [&[][..], &["check"][..]] {
+            let output = Command::new(FINO).args(flags).arg(&script).output()?;
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("@fino/mcp requires opt-in"), "{error}");
+        }
+    }
+    #[cfg(not(feature = "mcp"))]
+    {
+        let output = Command::new(FINO).args(["--mcp", "-e", "42"]).output()?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("build with --features mcp"), "{error}");
+    }
+    Ok(())
+}
+
+#[cfg(feature = "mcp")]
+#[test]
+fn the_import_checks_in_both_languages_and_rejects_non_object_arguments() -> std::io::Result<()> {
+    for source in ["client.clj", "client.luau", "tool.luau"] {
+        let output = Command::new(FINO)
+            .args(["--mcp", "check"])
+            .arg(example(source))
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+    }
+    let sources = [
+        (
+            "fino",
+            r#"(let [mcp (require "@fino/mcp")] (fn [^mcp.Client c] (c.call_tool "file_summary" 42)))"#,
+        ),
+        (
+            "luau",
+            "--!strict\nlocal mcp = require('@fino/mcp')\nlocal function call(c: mcp.Client) return c.call_tool('file_summary', 42) end\nreturn call",
+        ),
+    ];
+    for (language, source) in sources {
+        let output = Command::new(FINO)
+            .args(["--mcp", "check", "--lang", language, "-e", source])
+            .output()?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("Object") && error.contains("number"),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "mcp", unix))]
+mod stdio {
+    use std::{fs, os::unix::fs::symlink};
+
+    use fino::{
+        InterruptHandle,
+        mlua::{Function, Lua, LuaSerdeExt},
+    };
+    use rustix::{
+        io::Errno,
+        process::{Pid, test_kill_process},
+    };
+    use serde_json::{Value, from_str, json};
+
+    use super::*;
+
+    #[test]
+    fn lisp_luau_and_an_embedded_vm_discover_and_call_the_same_tool()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let filename = "notes.txt";
+        fs::write(root.path().join(filename), "alpha café\r\n\ntwo\twords")?;
+        symlink(root.path().join(filename), root.path().join("link.txt"))?;
+        let tool = example("tool.luau");
+        let args = [
+            FINO,
+            root.path().to_str().unwrap(),
+            tool.to_str().unwrap(),
+            filename,
+        ];
+        let expected = json!({"file": filename, "bytes": 23, "lines": 3, "words": 4});
+
+        let lua = Lua::new();
+        let ctx = lua.create_table()?;
+        let io = lua.create_table()?;
+        io.raw_set("write-line", lua.create_function(|_, _: String| Ok(()))?)?;
+        ctx.raw_set("io", io)?;
+        let interrupt = InterruptHandle::default();
+        fino::mcp::install(&lua, &ctx, interrupt.clone())?;
+
+        let mut discovery = None;
+        for client in ["client.clj", "client.luau"] {
+            let script = example(client);
+            let output = Command::new(FINO)
+                .arg("--mcp")
+                .arg(&script)
+                .args(args)
+                .output()?;
+            assert!(output.status.success(), "{output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout)?;
+            assert_eq!(report["tools"][0]["name"], "file_summary");
+            assert_eq!(
+                report["tools"][0]["inputSchema"]["required"],
+                json!(["file"])
+            );
+            assert_eq!(
+                report["tools"][0]["outputSchema"]["properties"]["bytes"]["type"],
+                "integer"
+            );
+            assert_eq!(report["result"]["structuredContent"], expected);
+            assert_eq!(
+                from_str::<Value>(report["result"]["content"][0]["text"].as_str().unwrap())?,
+                expected
+            );
+
+            let entry: Function = fino::load_module(&lua, &script)?.raw_get("main")?;
+            let argv = lua.create_sequence_from(args)?;
+            let embedded: fino::mlua::Value = interrupt.run(|| entry.call((&ctx, argv)))?;
+            let embedded: Value = lua.from_value(embedded)?;
+            assert_eq!(embedded["tools"], report["tools"]);
+            assert_eq!(embedded["result"]["structuredContent"], expected);
+            if let Some(previous) = discovery.replace(report["tools"].clone()) {
+                assert_eq!(report["tools"], previous);
+            }
+
+            for bad_name in ["missing.txt", "../notes.txt", "link.txt"] {
+                let output = Command::new(FINO)
+                    .arg("--mcp")
+                    .arg(&script)
+                    .args(&args[..3])
+                    .arg(bad_name)
+                    .output()?;
+                assert!(output.status.success(), "{output:?}");
+                let report: Value = serde_json::from_slice(&output.stdout)?;
+                assert_eq!(report["result"]["isError"], true, "{report}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn callbacks_close_the_server_and_expire_the_session_on_success_and_failure()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let pidfile = root.path().join("pid");
+        let tool = example("tool.luau");
+        let argv_pidfile = pidfile.to_str().unwrap().to_owned();
+        let args = [
+            FINO,
+            root.path().to_str().unwrap(),
+            tool.to_str().unwrap(),
+            &argv_pidfile,
+        ];
+        let source = r#"
+local ctx, argv = ...
+local mcp = require("@fino/mcp")
+for _, fail in {false, true} do
+    local escaped
+    local ok, value = pcall(mcp.with_stdio, ctx, {
+        command = "/bin/sh",
+        args = {"-c", 'echo $$ > "$1"; shift; exec "$@"', "fino-test", argv[4],
+                argv[1], "--mcp", "mcp", "serve", "--root", argv[2], argv[3]},
+    }, function(client)
+        escaped = client
+        assert(#client.list_tools() == 1)
+        if fail then error("callback failure") end
+        return 42
+    end)
+    if fail then
+        assert(not ok and string.find(tostring(value), "callback failure", 1, true))
+    else
+        assert(ok and value == 42)
+    end
+    assert(escaped and not pcall(escaped.list_tools))
+    assert_reaped()
+end
+"#;
+        let lua = Lua::new();
+        let ctx = lua.create_table()?;
+        let interrupt = InterruptHandle::default();
+        fino::mcp::install(&lua, &ctx, interrupt)?;
+        lua.globals().raw_set(
+            "assert_reaped",
+            lua.create_function(move |_, ()| {
+                let pid: i32 = fs::read_to_string(&pidfile)?
+                    .trim()
+                    .parse()
+                    .map_err(fino::mlua::Error::external)?;
+                assert_eq!(
+                    test_kill_process(Pid::from_raw(pid).unwrap()),
+                    Err(Errno::SRCH)
+                );
+                Ok(())
+            })?,
+        )?;
+        let entry = fino::load_inline(&lua, fino::InlineLanguage::Luau, source)?;
+        entry.call::<()>((ctx, lua.create_sequence_from(args)?))?;
+        Ok(())
+    }
+}

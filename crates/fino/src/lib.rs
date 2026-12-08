@@ -10,6 +10,8 @@ mod fs;
 mod interrupt;
 mod introspection;
 mod json;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 mod modules;
 mod output;
 mod paths;
@@ -61,7 +63,7 @@ pub fn load_inline(lua: &Lua, language: InlineLanguage, source: &str) -> mlua::R
 
 /// Check inline source and its imports without executing the compiled chunk.
 pub fn check_inline(language: InlineLanguage, source: &str) -> Result<(), String> {
-    check::check_inline(language, source)
+    check::check_inline(language, source, false)
 }
 
 /// Load a module's exports or compile a top-level script for execution
@@ -112,7 +114,7 @@ pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<T
 
 /// Check the reachable module graph. Runtime entry points stay dormant.
 pub fn check_file(path: &Path) -> Result<(), String> {
-    check::check_file(path)
+    check::check_file(path, false)
 }
 
 /// Return a module's Luau source, expanding macros for Fino files.

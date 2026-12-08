@@ -502,6 +502,29 @@ In the first run, each child prints its start lines, waits a second, and prints 
 
 `timeout-ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](crates/fino/tests/unix_process.rs)
 
+## Discover and call MCP tools over stdio
+
+Build with the optional `mcp` Cargo feature, then pass `--mcp` before the script or `check` subcommand to enable the `@fino/mcp` import. Both languages use the same typed Luau module. The file-summary example starts a Unix stdio server, discovers `file_summary` and its schemas, and calls it with a filename.
+
+```sh
+cargo build --locked --features mcp
+runner="$PWD/target/debug/fino"
+example="$PWD/crates/fino/examples/mcp-file-summary"
+fixture=$(mktemp -d)
+printf 'one two\n\nlast word' > "$fixture/notes.txt"
+
+"$runner" --mcp check "$example/client.clj"
+"$runner" --mcp check "$example/client.luau"
+"$runner" --mcp "$example/client.clj" "$runner" "$fixture" "$example/tool.luau" notes.txt
+"$runner" --mcp "$example/client.luau" "$runner" "$fixture" "$example/tool.luau" notes.txt
+```
+
+Both clients print the discovered definition and a result with `structuredContent` equal to `{"file":"notes.txt","bytes":18,"lines":3,"words":4}`. The stdio launcher can also be used directly as `fino --mcp mcp serve --root DIRECTORY TOOL`. It loads one local module exporting `tool` (name, description, input schema, and output schema) and `run(args, ctx)`. The example's filesystem provider reads one regular file by basename from the configured root, with a 1 MiB limit and symlink traversal disabled. The launcher gives each tool invocation a five-second Luau execution deadline and sends script output and handler diagnostics to stderr. [Fino Lisp client](crates/fino/examples/mcp-file-summary/client.clj) · [Luau client](crates/fino/examples/mcp-file-summary/client.luau) · [Tool](crates/fino/examples/mcp-file-summary/tool.luau)
+
+Use `mcp.with_stdio(ctx, {command = executable, args = argv}, callback)` in Luau or its equivalent in Fino Lisp. The callback gets `list_tools()` and `call_tool(name, arguments)`. The client checks that the argument value is an object, and the server validates inputs and structured results against the tool's schemas. A tool failure is returned in the result's `isError` field. Transport failures raise a script error. Initialization, discovery, and calls have a 10-second deadline apiece. The launcher closes the child and expires the client when the callback returns or raises.
+
+Rust hosts enable the Cargo feature and call `fino::mcp::install(&lua, &ctx, interrupt.clone())` before loading the script. They can check its imports with `fino::mcp::check_file`. The provider is synchronous and runs on the VM's thread. On a Tokio host, drive the VM from a dedicated thread outside the async runtime. [MCP module](crates/fino/stdlib/mcp.luau) · [CLI and Rust host parity tests](crates/fino/tests/mcp.rs)
+
 ## Development
 
 ```sh

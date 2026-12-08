@@ -46,7 +46,7 @@ impl Repl {
         argv: Table,
     ) -> mlua::Result<Self> {
         let entry = entry.canonicalize()?;
-        let environment = modules::environment(lua, &entry, &SourceFiles::default())?;
+        let environment = modules::environment(lua, &entry, &SourceFiles::for_vm(lua))?;
         let mut repl = Self::in_environment(lua, environment, exports, workspace, ctx, argv)?;
         repl.entry = Some(entry);
         Ok(repl)
@@ -208,7 +208,7 @@ impl Repl {
         let generated = compiler::compile_reload(entry, &source, target, &loaded);
         crate::InterruptHandle::check_active()?;
         let generated = generated.map_err(Error::runtime)?;
-        let env = modules::environment(&self.lua, entry, &SourceFiles::default())?;
+        let env = modules::environment(&self.lua, entry, &SourceFiles::for_vm(&self.lua))?;
         let chunk_name = format!("=reloaded {target} from {}", entry.display());
         let chunk_name = introspection::register(
             &self.lua,
