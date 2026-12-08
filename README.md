@@ -6,7 +6,7 @@ Fino also runs a Clojure-inspired Lisp that compiles to Luau and shares the VM a
 
 ## Run a script
 
-Build from the root of this checkout with Rust and Cargo. The runner embeds Luau. To use `fino check`, put `luau-analyze` on your path. This checkout uses Luau 0.748. [Use a matching analyzer](docs/language.md#use-a-matching-analyzer)
+Build from the root of this checkout with Rust and Cargo. The runner embeds Luau 0.748 and its analyzer, so `fino check` works with the installed Fino binary. [Analyzer version and parity](docs/language.md#analyzer-version-and-parity)
 
 ```sh
 cargo build --locked

@@ -1,0 +1,95 @@
+use std::{fs, process::Command};
+
+#[test]
+fn checks_imports_and_reports_authored_diagnostics_without_an_analyzer_on_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let empty_path = path.join("empty-path");
+    fs::create_dir(&empty_path).unwrap();
+    fs::write(
+        path.join("entry.luau"),
+        "--!strict\nlocal score = require('./score.clj')\nreturn score.run(42)\n",
+    )
+    .unwrap();
+    fs::write(path.join("score.clj"), "{:run (fn [^number n] (+ n 1))}").unwrap();
+
+    let check = || {
+        Command::new(env!("CARGO_BIN_EXE_fino"))
+            .current_dir(path)
+            .env("PATH", &empty_path)
+            .args(["check", "entry.luau"])
+            .output()
+            .unwrap()
+    };
+
+    let passed = check();
+    assert!(passed.status.success(), "{passed:?}");
+    assert!(
+        passed.stdout.is_empty() && passed.stderr.is_empty(),
+        "{passed:?}"
+    );
+
+    fs::write(
+        path.join("entry.luau"),
+        "--!strict\nlocal score = require('./score.clj')\nreturn score.run(\"one\")\n",
+    )
+    .unwrap();
+    let failed = check();
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert!(failed.stdout.is_empty(), "{failed:?}");
+    let error = String::from_utf8_lossy(&failed.stderr);
+    assert!(error.contains("entry.luau:3:18: TypeError:"), "{error}");
+    assert!(
+        error.contains("return score.run(\"one\")\n                 ^"),
+        "{error}"
+    );
+}
+
+#[test]
+fn analysis_parser_flags_are_independent_of_the_runtime_parser() {
+    let lua = fino::mlua::Lua::new();
+    let source = "--!strict\nif local value = 3 then return value end";
+    assert!(lua.load(source).into_function().is_err());
+    fino::check_inline(fino::InlineLanguage::Luau, source).unwrap();
+    assert!(lua.load(source).into_function().is_err());
+}
+
+#[test]
+fn embedded_check_preserves_warnings_modes_and_type_functions() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |source: &str| {
+        Command::new(env!("CARGO_BIN_EXE_fino"))
+            .current_dir(dir.path())
+            .env("PATH", dir.path())
+            .args(["check", "--lang", "luau", "-e", source])
+            .output()
+            .unwrap()
+    };
+
+    let lint = check("--!strict\nlocal unused = true\nreturn 1");
+    assert!(lint.status.success() && lint.stdout.is_empty(), "{lint:?}");
+    assert!(
+        String::from_utf8_lossy(&lint.stderr).contains("<eval>.luau:2:7: LocalUnused:"),
+        "{lint:?}"
+    );
+
+    let syntax = check("--!strict\nexport local answer = 42\nreturn answer");
+    assert_eq!(syntax.status.code(), Some(1), "{syntax:?}");
+    assert!(
+        String::from_utf8_lossy(&syntax.stderr).contains(
+            "<eval>.luau:3:1: SyntaxError: Exporting values is not compatible with top-level return"
+        ),
+        "{syntax:?}"
+    );
+
+    for source in [
+        "--!nocheck\nlocal value: number = \"no\"\nreturn value",
+        "--!strict\ntype function make() return types.singleton(\"ok\") end\nlocal value: make<> = \"ok\"\nreturn value",
+    ] {
+        let passed = check(source);
+        assert!(
+            passed.status.success() && passed.stdout.is_empty() && passed.stderr.is_empty(),
+            "{passed:?}"
+        );
+    }
+}

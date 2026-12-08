@@ -95,9 +95,9 @@ Relative `require` paths start from the file containing the import. With no exte
 
 A file-backed Rust host can supply other `@` aliases through the VM's global `require`, and can inject runtime capabilities through `ctx`. For a checked program, use a typed `ctx` contract for host capabilities or import a local module the checker can resolve. Standalone bundling follows direct literal relative imports and built-in modules. When porting Lua code, check its dependencies on host APIs, package loaders, and Lua libraries against what the target host provides. [Luau compatibility](https://luau.org/compatibility/)
 
-### Use a matching analyzer
+### Analyzer version and parity
 
-`fino check` runs the `luau-analyze` found on `PATH`. Find the embedded Luau version in the `luau0-src` entry in `Cargo.lock` and use the matching upstream release archive for your platform. This checkout uses Luau 0.748. Extract the archive and put the directory containing `luau-analyze` on `PATH` before checking. [Pinned dependency](../Cargo.lock) · [Luau 0.748 downloads](https://github.com/luau-lang/luau/releases/tag/0.748)
+`fino check` uses the upstream Luau 0.748 analysis library embedded in Fino. Checks use Fino's resolved module graph and preserve diagnostics at the original Luau or Fino source. For comparisons with upstream, use the standalone `luau-analyze` from the same release. [Pinned VM dependency](../Cargo.lock) · [Vendored analysis library](../vendor/luau-analysis/README.md) · [Luau 0.748 downloads](https://github.com/luau-lang/luau/releases/tag/0.748)
 
 ## Validate rows from untyped Lua
 

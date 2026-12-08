@@ -362,11 +362,14 @@ name = "fino"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cc",
  "csv",
  "full_moon",
  "glob",
  "libsui",
+ "luau0-src",
  "mlua",
+ "mlua-sys",
  "object",
  "rustix",
  "rustyline",

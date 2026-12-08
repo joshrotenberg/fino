@@ -1,0 +1,177 @@
+#include "Luau/BuiltinDefinitions.h"
+#include "Luau/ConfigResolver.h"
+#include "Luau/Frontend.h"
+
+#include <charconv>
+#include <exception>
+#include <string_view>
+
+extern "C" {
+
+struct FinoSource {
+    const char* data;
+    size_t size;
+};
+
+using FinoReport = void (*)(
+    void* context, size_t file, unsigned line, unsigned column, const char* message, size_t size
+);
+
+}
+
+namespace {
+
+std::string fileName(size_t index)
+{
+    return std::to_string(index) + ".luau";
+}
+
+std::optional<size_t> fileIndex(std::string_view name)
+{
+    constexpr std::string_view suffix = ".luau";
+    if (name.size() <= suffix.size() || name.substr(name.size() - suffix.size()) != suffix)
+        return std::nullopt;
+
+    if (name.front() == '0' && name.size() != suffix.size() + 1)
+        return std::nullopt;
+
+    size_t index;
+    const char* end = name.data() + (name.size() - suffix.size());
+    auto parsed = std::from_chars(name.data(), end, index);
+    if (parsed.ec != std::errc() || parsed.ptr != end)
+        return std::nullopt;
+    return index;
+}
+
+struct StagedFiles : Luau::FileResolver {
+    const FinoSource* sources;
+    size_t count;
+
+    StagedFiles(const FinoSource* sources, size_t count)
+        : sources(sources), count(count)
+    {
+    }
+
+    std::optional<Luau::SourceCode> readSource(const Luau::ModuleName& name) override
+    {
+        if (auto index = fileIndex(name); index && *index < count)
+        {
+            const FinoSource& source = sources[*index];
+            return Luau::SourceCode{{source.data, source.size}, Luau::SourceCode::Module};
+        }
+        return std::nullopt;
+    }
+
+    std::optional<Luau::ModuleInfo> resolveModule(
+        const Luau::ModuleInfo*, Luau::AstExpr* expr, const Luau::TypeCheckLimits&
+    ) override
+    {
+        // Fino has already resolved each import and rewritten it as "./N".
+        // Only the supplied graph is visible through this resolver.
+        auto* literal = expr->as<Luau::AstExprConstantString>();
+        if (!literal)
+            return std::nullopt;
+
+        std::string_view path{literal->value.data, literal->value.size};
+        if (path.substr(0, 2) != "./")
+            return std::nullopt;
+        path.remove_prefix(2);
+        std::string name = std::string(path) + ".luau";
+        if (auto index = fileIndex(name); index && *index < count)
+            return Luau::ModuleInfo{fileName(*index)};
+        return std::nullopt;
+    }
+};
+
+struct Reporter {
+    FinoReport callback;
+    void* context;
+
+    void raw(std::string_view message) const
+    {
+        callback(context, size_t(-1), 0, 0, message.data(), message.size());
+    }
+
+    void diagnostic(std::string_view name, const Luau::Location& loc, const char* kind, const std::string& text) const
+    {
+        auto message = std::string(kind) + ": " + text;
+        if (auto index = fileIndex(name))
+            callback(context, *index, loc.begin.line, loc.begin.column, message.data(), message.size());
+        else
+            raw(std::string(name) + "(" + std::to_string(loc.begin.line + 1) + "," +
+                std::to_string(loc.begin.column + 1) + "): " + message);
+    }
+};
+
+bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_t rootCount, Reporter report)
+{
+    StagedFiles files{sources, count};
+    Luau::NullConfigResolver config;
+    config.defaultConfig.mode = Luau::Mode::Nonstrict;
+
+    Luau::FrontendOptions options;
+    options.runLintChecks = true;
+    Luau::Frontend frontend(Luau::SolverMode::New, &files, &config, options);
+    Luau::registerBuiltinGlobals(frontend, frontend.globals);
+    Luau::freeze(frontend.globals.globalTypes);
+
+    for (size_t i = 0; i < rootCount; ++i)
+        frontend.queueModuleCheck(fileName(roots[i]));
+
+    bool passed = true;
+    for (const auto& name : frontend.checkQueuedModules())
+    {
+        auto result = frontend.getCheckResult(name, false);
+        if (!result || !frontend.getSourceModule(name))
+        {
+            report.raw("could not read analyzer result for " + name);
+            passed = false;
+            continue;
+        }
+
+        for (const auto& error : result->errors)
+        {
+            if (auto* syntax = Luau::get_if<Luau::SyntaxError>(&error.data))
+                report.diagnostic(error.moduleName, error.location, "SyntaxError", syntax->message);
+            else
+                report.diagnostic(error.moduleName, error.location, "TypeError", Luau::toString(error, {&files}));
+        }
+
+        for (const auto& lint : result->lintResult.errors)
+            report.diagnostic(name, lint.location, Luau::LintWarning::getName(lint.code), lint.text);
+        for (const auto& lint : result->lintResult.warnings)
+            report.diagnostic(name, lint.location, Luau::LintWarning::getName(lint.code), lint.text);
+
+        passed &= result->errors.empty() && result->lintResult.errors.empty();
+    }
+
+    return passed;
+}
+
+} // namespace
+
+extern "C" int fino_luau_analyze(
+    const FinoSource* sources, size_t count, const size_t* roots, size_t rootCount, FinoReport report, void* context
+) noexcept
+{
+    Reporter reporter{report, context};
+    try
+    {
+        return analyze(sources, count, roots, rootCount, reporter) ? 0 : 1;
+    }
+    catch (const Luau::InternalCompilerError& error)
+    {
+        reporter.diagnostic(error.moduleName.value_or("<unknown module>"), error.location.value_or(Luau::Location{}),
+            "InternalCompilerError", error.message);
+    }
+    catch (const std::exception& error)
+    {
+        reporter.raw(error.what());
+    }
+    catch (...)
+    {
+        reporter.raw("internal Luau analyzer failure");
+    }
+
+    return 1;
+}

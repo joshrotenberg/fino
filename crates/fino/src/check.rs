@@ -1,23 +1,22 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs,
     io::{self, Write},
     ops::Range,
     path::{Path, PathBuf},
-    process::Command,
     sync::Arc,
 };
 
 use crate::modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites};
 
+mod native;
+
 // Stage just the reachable modules using numeric file names. Only require
 // literals change; keep a second set of spans for diagnostics after each edit.
-struct Analyzer<'a> {
-    dir: &'a Path,
+struct Analyzer {
     sources: SourceFiles,
     ids: HashMap<ModuleId, usize>,
     active: Vec<ModuleId>,
-    files: HashMap<String, SourceMap>,
+    files: HashMap<usize, SourceMap>,
 }
 
 struct SourceMap {
@@ -27,7 +26,7 @@ struct SourceMap {
     edits: Vec<(Range<usize>, Range<usize>)>,
 }
 
-impl Analyzer<'_> {
+impl Analyzer {
     fn module(&mut self, module_id: &ModuleId, path: &Path) -> Result<usize, String> {
         if let Some(message) = modules::cycle(&self.active, module_id) {
             return Err(message);
@@ -67,11 +66,8 @@ impl Analyzer<'_> {
             edits.push((start..staged.len(), literal));
         }
         staged.push_str(&text[copied..]);
-        let name = format!("{id}.luau");
-        fs::write(self.dir.join(&name), &staged)
-            .map_err(|e| format!("could not stage {}: {e}", path.display()))?;
         self.files.insert(
-            name,
+            id,
             SourceMap {
                 path: path.to_owned(),
                 source: module,
@@ -83,13 +79,8 @@ impl Analyzer<'_> {
         Ok(id)
     }
 
-    fn remap(&self, diagnostic: &str) -> Option<String> {
-        let (location, message) = diagnostic.split_once("): ")?;
-        let (name, coordinates) = location.rsplit_once('(')?;
-        let (line, column) = coordinates.split_once(',')?;
-        let file = self.files.get(Path::new(name).file_name()?.to_str()?)?;
-        let line = line.parse::<usize>().ok()?.checked_sub(1)?;
-        let column = column.parse::<usize>().ok()?.checked_sub(1)?;
+    fn remap(&self, id: usize, line: usize, column: usize, message: &str) -> Option<String> {
+        let file = self.files.get(&id)?;
         let start = file
             .staged
             .split_inclusive('\n')
@@ -118,8 +109,10 @@ impl Analyzer<'_> {
                 Some((_, original)) => original.clone(),
                 None => {
                     return Some(format!(
-                        "generated Luau for {}({coordinates}): {message}",
-                        file.path.display()
+                        "generated Luau for {}({},{}): {message}",
+                        file.path.display(),
+                        line + 1,
+                        column + 1
                     ));
                 }
             },
@@ -160,10 +153,7 @@ pub(crate) fn check_inline(
 }
 
 fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> Result<(), String> {
-    let dir =
-        tempfile::tempdir().map_err(|e| format!("could not create analyzer directory: {e}"))?;
     let mut analyzer = Analyzer {
-        dir: dir.path(),
         sources,
         ids: HashMap::new(),
         active: Vec::new(),
@@ -186,31 +176,41 @@ fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> Result<(), S
             }
         }
     }
-    let output = Command::new("luau-analyze")
-        .current_dir(dir.path())
-        .args(roots.iter().map(|id| format!("{id}.luau")))
-        .output()
-        .map_err(|e| format!("could not run luau-analyze: {e}"))?;
+    let sources: Vec<_> = (0..analyzer.files.len())
+        .map(|id| analyzer.files[&id].staged.as_str())
+        .collect();
+    let (passed, diagnostics) = native::analyze(&sources, &roots);
     let mut messages = Vec::new();
     let mut seen = HashSet::new();
-    for stream in [&output.stderr, &output.stdout] {
-        for line in String::from_utf8_lossy(stream).lines() {
-            // A helper imported by several analyzer roots can be reported once per root.
-            match analyzer.remap(line) {
+    for diagnostic in diagnostics {
+        let mut lines = diagnostic.message.lines();
+        if let Some(first) = lines.next() {
+            let mapped = diagnostic
+                .file
+                .and_then(|id| analyzer.remap(id, diagnostic.line, diagnostic.column, first));
+            match mapped {
                 Some(message) if seen.insert(message.clone()) => messages.push(message),
                 Some(_) => {}
-                None => messages.push(line.to_owned()),
+                None => messages.push(match diagnostic.file {
+                    Some(id) => format!(
+                        "{id}.luau({},{}): {first}",
+                        diagnostic.line + 1,
+                        diagnostic.column + 1
+                    ),
+                    None => first.to_owned(),
+                }),
             }
+            messages.extend(lines.map(str::to_owned));
         }
     }
-    if output.status.success() {
+    if passed {
         let mut stderr = io::stderr().lock();
         for message in messages {
             writeln!(stderr, "{message}").map_err(|error| format!("stderr: {error}"))?;
         }
         Ok(())
     } else if messages.is_empty() {
-        Err(format!("luau-analyze exited with {}", output.status))
+        Err("Luau analysis failed without diagnostics".into())
     } else {
         Err(messages.join("\n"))
     }
