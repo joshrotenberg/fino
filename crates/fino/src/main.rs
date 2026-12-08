@@ -1,3 +1,5 @@
+mod cli_repl;
+
 use std::{
     env,
     error::Error,
@@ -9,12 +11,12 @@ use std::{
 
 use fino::{
     InterruptHandle, Interrupted,
-    mlua::{self, Function, Lua, Table},
+    mlua::{self, Function, Lua, Table, Value},
 };
 
 const USAGE: &str = "\
-Usage: fino FILE [ARG ...]
-       fino task FILE NAME [ARG ...]
+Usage: fino [-i] FILE [ARG ...]
+       fino [-i] task FILE NAME [ARG ...]
        fino check FILE
        fino emit FILE";
 
@@ -57,24 +59,47 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
                     .write_all(fino::emit_file(path)?.as_bytes())?;
             }
         }
-        Some("task") => {
-            let [file, task, argv @ ..] = rest else {
-                return Err(USAGE.into());
-            };
-            run(Path::new(file), Some(task), argv)?;
+        Some("-i") => {
+            let (entry, args) = rest.split_first().ok_or(USAGE)?;
+            run(entry, args, true)?;
         }
-        _ => run(Path::new(first), None, rest)?,
+        _ => run(first, rest, false)?,
     }
     Ok(())
 }
 
-fn run(path: &Path, task: Option<&OsStr>, args: &[OsString]) -> mlua::Result<()> {
+fn run(entry: &OsStr, rest: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
+    let (path, task, args) = if entry == "task" {
+        let [file, task, argv @ ..] = rest else {
+            return Err(USAGE.into());
+        };
+        (Path::new(file), Some(task.as_os_str()), argv)
+    } else {
+        (Path::new(entry), None, rest)
+    };
     let lua = Lua::new();
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
-    let exports = fino::load_module(&lua, path)?;
+    if interactive {
+        cli_repl::install_print(&lua)?;
+    }
+    let interrupt = InterruptHandle::default();
+    interrupt.install_vm_hook(&lua);
+    #[cfg(unix)]
+    {
+        let handle = interrupt.clone();
+        // SAFETY: the handler only touches lock-free atomics or exits the process.
+        unsafe {
+            signal_hook::low_level::register(signal_hook::consts::SIGINT, move || {
+                if !handle.request() {
+                    signal_hook::low_level::exit(130);
+                }
+            })
+        }?;
+    }
+    let exports = interrupt.run(|| fino::load_module(&lua, path))?;
     let (table, name) = match task {
         Some(name) => (exports.raw_get::<Table>("tasks")?, name),
-        None => (exports, OsStr::new("main")),
+        None => (exports.clone(), OsStr::new("main")),
     };
     let key = lua.create_string(name.as_encoded_bytes())?;
     let function = table.raw_get::<Option<Function>>(key)?.ok_or_else(|| {
@@ -85,23 +110,13 @@ fn run(path: &Path, task: Option<&OsStr>, args: &[OsString]) -> mlua::Result<()>
         argv.raw_set(index + 1, lua.create_string(arg.as_encoded_bytes())?)?;
     }
 
-    let interrupt = InterruptHandle::default();
     let ctx = fino::standard_context(&lua, interrupt.clone())?;
-    interrupt.install_vm_hook(&lua);
-    interrupt.run(|| {
-        #[cfg(unix)]
-        {
-            let handle = interrupt.clone();
-            // SAFETY: request only touches lock-free atomics. The process
-            // owns the handler until exit, including final diagnostic output.
-            unsafe {
-                signal_hook::low_level::register(signal_hook::consts::SIGINT, move || {
-                    if !handle.request() {
-                        signal_hook::low_level::exit(130);
-                    }
-                })
-            }?;
-        }
-        function.call::<()>((ctx, argv))
-    })
+    if interactive {
+        let workspace = interrupt.run(|| function.call::<Value>((&ctx, &argv)))?;
+        let mut repl = fino::Repl::new(&lua, path, exports, workspace, ctx, argv)?;
+        cli_repl::run(&mut repl, &interrupt)?;
+    } else {
+        interrupt.run(|| function.call::<()>((ctx, argv)))?;
+    }
+    Ok(())
 }

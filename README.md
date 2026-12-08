@@ -32,6 +32,45 @@ target/debug/fino task "$script" exit-code /bin/sh -c 'exit 7'
 
 The first command prints `--help|--`. On Unix, the second prints `7`, the child's exit status. The example supplies a Luau declaration for the process API it uses. A host can inject its own context with that shape. [Context type](crates/fino/examples/line-total/host.luau)
 
+## Edit and reload a live row
+
+Start the script on a scratch copy so you can edit it while the prompt is open.
+
+```sh
+demo=$(mktemp -d)
+cp -R crates/fino/examples/line-total/. "$demo/"
+echo "$demo/main.clj"
+target/debug/fino -i "$demo/main.clj" coffee
+```
+
+The script prints `coffee 18.00`. Its first return value becomes `workspace` in the same VM. Save the row, change its quantity, and call the exported function.
+
+```text
+fino=> (def row workspace)
+{"label" "coffee", "price" 5, "quantity" 4, "total" 18}
+fino=> (set! row.quantity 6)
+nil
+fino=> (rawequal row (refresh workspace))
+true
+fino=> row.total
+27
+```
+
+In another window, open the printed path, change `(rows.discount 10)` to `(rows.discount 20)`, and save. Call the new version at the same prompt.
+
+```text
+fino=> (reload refresh)
+"reloaded refresh"
+fino=> (rawequal row (refresh workspace))
+true
+fino=> row.total
+24
+```
+
+`refresh` resolves to the current `module.refresh`. A reference saved with `(def old-refresh refresh)` keeps the version it captured. `ctx` and `argv` are the values passed to the entry function. Ctrl-D exits the prompt.
+
+Reload reads the Fino entry from disk, expands its macros again and replaces one exported function. The module must return a literal export map, optionally inside `let` or `do`. The replacement can capture local function definitions, scalar constants and imported modules. Runtime imports use the VM’s existing module cache. Fino reports an error for captures that would require recreating mutable state. If reading, compiling or constructing the replacement fails, the installed function stays callable. Use `fino check FILE` for static type diagnostics.
+
 ## Embed in Rust
 
 ```sh
@@ -49,4 +88,4 @@ cargo test --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The active workspace member is `crates/fino`. Source-backed REPL reload and standalone executable packaging are later milestones. The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37).
+The active workspace member is `crates/fino`. Standalone executable packaging is a later milestone. The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37).

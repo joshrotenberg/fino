@@ -1,5 +1,8 @@
 //! Source-spanned Fino forms and their lowering to strict Luau.
 mod macros;
+mod reload;
+pub(crate) use reload::{LoadedBindings, compile_reload};
+pub(crate) mod prompt;
 
 use crate::frontend::{Generated, Reader};
 use crate::modules::SourceFiles;
@@ -13,18 +16,41 @@ struct Form {
     fresh_id: Option<usize>,
 }
 
+enum ReadError {
+    Incomplete(String),
+    Invalid(String),
+}
+
+impl From<String> for ReadError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Incomplete(message) | Self::Invalid(message) => f.write_str(message),
+        }
+    }
+}
+
 impl Form {
-    fn read(reader: &mut Reader<'_>, depth: usize) -> Result<Self> {
+    fn read(reader: &mut Reader<'_>, depth: usize) -> std::result::Result<Self, ReadError> {
         let token = reader.token()?;
         if depth > 128 {
-            return Err(reader.error(token.start, "script forms are nested too deeply"));
+            return Err(reader
+                .error(token.start, "script forms are nested too deeply")
+                .into());
         }
         let close = match token.raw {
             "(" => Some(")"),
             "[" => Some("]"),
             "{" => Some("}"),
             ")" | "]" | "}" => {
-                return Err(reader.error(token.start, "unexpected closing delimiter"));
+                return Err(reader
+                    .error(token.start, "unexpected closing delimiter")
+                    .into());
             }
             _ => None,
         };
@@ -33,10 +59,10 @@ impl Form {
             loop {
                 reader.skip_trivia();
                 if reader.pos == reader.source.len() {
-                    return Err(reader.error(
+                    return Err(ReadError::Incomplete(reader.error(
                         token.start,
                         &format!("unclosed '{}', expected '{close}'", token.raw),
-                    ));
+                    )));
                 }
                 if reader.source[reader.pos..].starts_with(close) {
                     reader.pos += 1;
@@ -67,7 +93,12 @@ pub(crate) fn compile_with_sources(
     path: &Path,
     source: &str,
     files: &SourceFiles,
-) -> Result<Generated> {
+) -> Result<(Generated, Option<LoadedBindings>)> {
+    let forms = expanded_forms(path, source, files)?;
+    emit(Reader { source, pos: 0 }, &forms).map_err(|error| format!("{}:{error}", path.display()))
+}
+
+fn expanded_forms(path: &Path, source: &str, files: &SourceFiles) -> Result<Vec<Form>> {
     let mut reader = Reader { source, pos: 0 };
     let mut forms = Vec::new();
     loop {
@@ -82,14 +113,15 @@ pub(crate) fn compile_with_sources(
     if forms.iter().any(|f| f.is_call("require-macros")) {
         forms = macros::expand(path, source, forms, files)?;
     }
-    emit(reader, &forms).map_err(|error| format!("{}:{error}", path.display()))
+    Ok(forms)
 }
 
-fn emit(reader: Reader<'_>, forms: &[Form]) -> Result<Generated> {
+fn emit<'a>(reader: Reader<'a>, forms: &'a [Form]) -> Result<(Generated, Option<LoadedBindings>)> {
     let Some((last, earlier)) = forms.split_last() else {
         return Err(reader.error(0, "expected a script expression"));
     };
     let mut emitter = Emitter::new(reader);
+    emitter.loading = reload::LoadingBindings::for_tail(last);
     for form in earlier {
         if form.is_call("defn") {
             emitter.with_origin(form, |emitter| emitter.definition(form))?;
@@ -98,7 +130,7 @@ fn emit(reader: Reader<'_>, forms: &[Form]) -> Result<Generated> {
         }
     }
     emitter.statement(last, true)?;
-    Ok(emitter.out)
+    Ok((emitter.out, emitter.loading.map(|state| state.finish())))
 }
 
 struct Emitter<'a> {
@@ -108,6 +140,9 @@ struct Emitter<'a> {
     used: HashSet<String>,
     indent: usize,
     origin: Option<Range<usize>>,
+    references: Option<reload::References>,
+    loading: Option<reload::LoadingBindings<'a>>,
+    prompt_types: prompt::TypeNamespaces,
 }
 
 pub(crate) fn name(s: &str) -> bool {
@@ -202,6 +237,9 @@ impl<'a> Emitter<'a> {
             used: HashSet::from(["_".to_owned()]),
             indent: 0,
             origin: None,
+            references: None,
+            loading: None,
+            prompt_types: prompt::TypeNamespaces::default(),
         };
         emitter.write("--!strict\n");
         emitter
@@ -268,12 +306,19 @@ impl<'a> Emitter<'a> {
             .rev()
             .find_map(|(name, local)| (name == s).then_some(local.as_str()))
     }
+    fn reference(&mut self, name: &str) -> Option<String> {
+        let binding = self.resolve(name)?.to_owned();
+        if let Some(log) = &mut self.references {
+            log.reads.insert(binding.clone());
+        }
+        Some(binding)
+    }
     fn symbol(&mut self, form: &Form) -> Result<()> {
         let s = form.raw();
         let mut parts = s.split('.');
         let first = parts.next().unwrap();
-        let mut code = if let Some(local) = self.resolve(first) {
-            local.to_owned()
+        let mut code = if let Some(local) = self.reference(first) {
+            local
         } else if builtin(first) {
             first.into()
         } else {
@@ -349,11 +394,13 @@ impl<'a> Emitter<'a> {
         } else {
             let s = form.raw().trim_start_matches('^');
             if let Some((alias, exported)) = s.split_once('.')
-                && let Some(binding) = self.resolve(alias)
+                && let Some(binding) = self.reference(alias)
                 && name(exported)
                 && is_field(exported)
             {
-                self.mark(form, &format!("{binding}.{exported}"));
+                let namespace = self.prompt_types.identifier(&binding);
+                let qualified = format!("{namespace}.{exported}");
+                self.mark(form, &qualified);
                 return Ok(());
             }
             if !matches!(
@@ -639,57 +686,81 @@ impl<'a> Emitter<'a> {
     fn bindings(&mut self, spec: &Form) -> Result<()> {
         let mut forms = self.sequence(spec, "[")?;
         while !forms.is_empty() {
-            let hint = self.annotation(&mut forms)?;
-            let [pat, init, rest @ ..] = forms else {
-                return Err(self.err(spec, "let needs binding/value pairs"));
-            };
-            self.margin();
-            self.write("local ");
-            if pat.raw() == "{" {
-                let [keys, bindings] = pat.children.as_slice() else {
-                    return Err(self.err(pat, "expected {:keys [...]}"));
-                };
-                if keys.raw() != ":keys" {
-                    return Err(self.err(keys, "expected :keys"));
-                }
-                let vars = self.sequence(bindings, "[")?;
-                let tmp = self.fresh("row_value".to_owned());
-                self.write(&tmp);
-                if let Some(h) = hint {
-                    self.write(": ");
-                    self.ty(h)?;
-                }
-                self.write(" = ");
-                self.expr(init)?;
-                self.write(";\n");
-                let mut seen = HashSet::new();
-                for v in vars {
-                    if !seen.insert(v.raw()) {
-                        return Err(self.err(v, "duplicate :keys binding"));
-                    }
-                    self.margin();
-                    self.write("local ");
-                    self.declare(v)?;
-                    self.write(" = ");
-                    self.write(&tmp);
-                    self.mark(v, &format!("[\"{}\"]", v.raw()));
-                    self.write(";\n");
-                }
-            } else {
-                let var = self.binding(pat)?;
-                self.mark(pat, &var);
-                if let Some(h) = hint {
-                    self.write(": ");
-                    self.ty(h)?;
-                }
-                self.write(" = ");
-                self.expr(init)?;
-                self.write(";\n");
-                self.locals.push((pat.raw().to_owned(), var));
-            }
-            forms = rest;
+            self.let_binding(spec, &mut forms)?;
         }
         Ok(())
+    }
+    fn let_binding<'b>(
+        &mut self,
+        spec: &Form,
+        forms: &mut &'b [Form],
+    ) -> Result<(&'b Form, &'b Form)> {
+        let hint = self.annotation(forms)?;
+        let [pat, init, rest @ ..] = *forms else {
+            return Err(self.err(spec, "let needs binding/value pairs"));
+        };
+        let original_binding = self
+            .loading
+            .as_ref()
+            .filter(|state| state.tracks(spec))
+            .map(|_| {
+                let safe =
+                    pat.raw() != "{" && reload::replayable(init, self.resolve("require").is_none());
+                (
+                    self.locals.len(),
+                    safe,
+                    self.resolve(init.raw()).map(str::to_owned),
+                )
+            });
+        self.margin();
+        self.write("local ");
+        if pat.raw() == "{" {
+            let [keys, bindings] = pat.children.as_slice() else {
+                return Err(self.err(pat, "expected {:keys [...]}"));
+            };
+            if keys.raw() != ":keys" {
+                return Err(self.err(keys, "expected :keys"));
+            }
+            let vars = self.sequence(bindings, "[")?;
+            let tmp = self.fresh("row_value".to_owned());
+            self.write(&tmp);
+            if let Some(h) = hint {
+                self.write(": ");
+                self.ty(h)?;
+            }
+            self.write(" = ");
+            self.expr(init)?;
+            self.write(";\n");
+            let mut seen = HashSet::new();
+            for v in vars {
+                if !seen.insert(v.raw()) {
+                    return Err(self.err(v, "duplicate :keys binding"));
+                }
+                self.margin();
+                self.write("local ");
+                self.declare(v)?;
+                self.write(" = ");
+                self.write(&tmp);
+                self.mark(v, &format!("[\"{}\"]", v.raw()));
+                self.write(";\n");
+            }
+        } else {
+            let var = self.binding(pat)?;
+            self.mark(pat, &var);
+            if let Some(h) = hint {
+                self.write(": ");
+                self.ty(h)?;
+            }
+            self.write(" = ");
+            self.expr(init)?;
+            self.write(";\n");
+            self.locals.push((pat.raw().to_owned(), var));
+        }
+        if let (Some((start, safe, alias)), Some(state)) = (original_binding, &mut self.loading) {
+            state.declare(&self.locals[start..], safe, alias);
+        }
+        *forms = rest;
+        Ok((pat, init))
     }
     fn place(&mut self, f: &Form) -> Result<()> {
         if f.is_call("get")
@@ -699,6 +770,16 @@ impl<'a> Emitter<'a> {
         }
         if self.resolve(f.raw().split('.').next().unwrap()).is_none() {
             return Err(self.err(f, "assignment expects a local or table field"));
+        }
+        if (self.references.is_some() || self.loading.is_some())
+            && let Some(local) = self.resolve(f.raw()).map(str::to_owned)
+        {
+            if let Some(log) = &mut self.references {
+                log.writes.insert(local.clone());
+            }
+            if let Some(state) = &mut self.loading {
+                state.unstable.insert(local);
+            }
         }
         self.symbol(f)
     }
@@ -716,6 +797,11 @@ impl<'a> Emitter<'a> {
                 Ok(())
             }
             "{" => {
+                if let Some(state) = &mut self.loading
+                    && std::ptr::eq(f, state.exports)
+                {
+                    state.scope = self.locals.clone();
+                }
                 self.mark(f, "{");
                 let mut seen = HashSet::new();
                 for (i, pair) in f.children.chunks(2).enumerate() {

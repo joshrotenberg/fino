@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Value, chunk::ChunkMode};
+use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
 
 use crate::{compiler, frontend::Generated};
 
@@ -76,6 +76,7 @@ pub(crate) fn resolve(importer: &Path, spec: &str) -> Result<PathBuf, String> {
 pub(crate) struct ModuleSource {
     pub original: String,
     pub generated: Option<Generated>,
+    loaded_bindings: Option<Arc<compiler::LoadedBindings>>,
 }
 
 impl ModuleSource {
@@ -85,9 +86,12 @@ impl ModuleSource {
 
     fn read_with(path: &Path, files: &SourceFiles) -> Result<Self, String> {
         let original = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let generated = match path.extension().and_then(|s| s.to_str()) {
-            Some("clj") => Some(compiler::compile_with_sources(path, &original, files)?),
-            Some("luau" | "lua") => None,
+        let (generated, loaded_bindings) = match path.extension().and_then(|s| s.to_str()) {
+            Some("clj") => {
+                let (code, bindings) = compiler::compile_with_sources(path, &original, files)?;
+                (Some(code), bindings.map(Arc::new))
+            }
+            Some("luau" | "lua") => (None, None),
             _ => {
                 return Err(format!(
                     "{}: expected a .clj, .luau or .lua file",
@@ -98,6 +102,7 @@ impl ModuleSource {
         Ok(Self {
             original,
             generated,
+            loaded_bindings,
         })
     }
 
@@ -162,9 +167,14 @@ pub(crate) fn cycle(stack: &[PathBuf], path: &Path) -> Option<String> {
     Some(format!("cyclic import: {chain}"))
 }
 
+struct LoadedModule {
+    value: Value,
+    bindings: Option<Arc<compiler::LoadedBindings>>,
+}
+
 #[derive(Default)]
 struct ModuleCache {
-    values: HashMap<PathBuf, Value>,
+    values: HashMap<PathBuf, LoadedModule>,
     active: Vec<PathBuf>,
 }
 
@@ -204,7 +214,7 @@ pub(crate) fn eval_with_sources(
     {
         let mut state = cache.borrow_mut::<ModuleCache>()?;
         if let Some(value) = state.values.get(&canonical) {
-            return Ok(value.clone());
+            return Ok(value.value.clone());
         }
         if let Some(error) = cycle(&state.active, &canonical) {
             return Err(Error::runtime(error));
@@ -212,25 +222,12 @@ pub(crate) fn eval_with_sources(
         state.active.push(canonical.clone());
     }
     let _loading = Loading(&cache);
-    let source = files.read(&canonical).map_err(Error::runtime)?;
-    let env = lua.create_table()?;
-    let globals = lua.globals();
-    let meta = lua.create_table()?;
-    meta.raw_set("__index", &globals)?;
-    env.set_metatable(Some(meta))?;
-    let importer = canonical.clone();
-    let files = files.clone();
-    let require = lua.create_function(move |lua, spec: String| {
-        if spec.starts_with('@') {
-            let host_require: Function = lua.globals().get("require")?;
-            return host_require.call::<Value>(spec);
-        }
-        let path = resolve(&importer, &spec)
-            .map_err(|e| Error::runtime(format!("{}: {e}", importer.display())))?;
-        eval_with_sources(lua, &path, &files)
-    })?;
-    env.raw_set("require", require)?;
-
+    let source = files.read(&canonical);
+    // The compiler uses source diagnostics. Restore typed cancellation if a
+    // Ctrl-C interrupted a macro VM during expansion.
+    crate::InterruptHandle::check_active()?;
+    let source = source.map_err(Error::runtime)?;
+    let env = environment(lua, &canonical, files)?;
     let chunk_name = if source.generated.is_some() {
         format!("=generated Luau for {}", canonical.display())
     } else {
@@ -249,11 +246,61 @@ pub(crate) fn eval_with_sources(
         )));
     }
     let export = values.pop_front().unwrap_or(Value::Nil);
-    cache
-        .borrow_mut::<ModuleCache>()?
-        .values
-        .insert(canonical, export.clone());
+    cache.borrow_mut::<ModuleCache>()?.values.insert(
+        canonical,
+        LoadedModule {
+            value: export.clone(),
+            bindings: source.loaded_bindings.clone(),
+        },
+    );
     Ok(export)
+}
+
+pub(crate) fn loaded_bindings(
+    lua: &Lua,
+    canonical: &Path,
+    exports: &Table,
+) -> mlua::Result<Arc<compiler::LoadedBindings>> {
+    let cache = ModuleCache::for_vm(lua)?;
+    let state = cache.borrow::<ModuleCache>()?;
+    let module = state
+        .values
+        .get(canonical)
+        .filter(|m| {
+            m.value
+                .as_table()
+                .is_some_and(|t| t.to_pointer() == exports.to_pointer())
+        })
+        .ok_or_else(|| {
+            Error::runtime(
+                "reload requires the module export table loaded from this entry in the same VM",
+            )
+        })?;
+    module.bindings.clone().ok_or_else(|| {
+        Error::runtime("reload requires a literal export map in the originally loaded Fino module")
+    })
+}
+
+/// Give each chunk its own bindings and a require relative to the entry file.
+pub(crate) fn environment(lua: &Lua, canonical: &Path, files: &SourceFiles) -> mlua::Result<Table> {
+    let env = lua.create_table()?;
+    let globals = lua.globals();
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", &globals)?;
+    env.set_metatable(Some(meta))?;
+    let importer = canonical.to_path_buf();
+    let files = files.clone();
+    let require = lua.create_function(move |lua, spec: String| {
+        if spec.starts_with('@') {
+            let host_require: Function = lua.globals().get("require")?;
+            return host_require.call::<Value>(spec);
+        }
+        let path = resolve(&importer, &spec)
+            .map_err(|e| Error::runtime(format!("{}: {e}", importer.display())))?;
+        eval_with_sources(lua, &path, &files)
+    })?;
+    env.raw_set("require", require)?;
+    Ok(env)
 }
 
 #[cfg(test)]

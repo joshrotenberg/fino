@@ -1,0 +1,305 @@
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use mlua::{Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
+
+use crate::{
+    compiler::{self, prompt},
+    modules::{self, SourceFiles},
+};
+
+/// A source-backed prompt attached to a running module in its host's VM.
+/// `workspace` is the actual first value returned by the application.
+pub struct Repl {
+    lua: Lua,
+    entry: PathBuf,
+    exports: Table,
+    bindings: Table,
+    environment: Table,
+    definitions: HashSet<String>,
+}
+
+/// Open delimiters need another input line. An evaluated form can return the
+/// full range of Luau values, including zero results and trailing nils.
+pub enum ReplInput {
+    Incomplete,
+    Values(MultiValue),
+}
+
+impl Repl {
+    /// Attach to a loaded module, keeping all supplied runtime values by reference.
+    pub fn new(
+        lua: &Lua,
+        entry: &Path,
+        exports: Table,
+        workspace: Value,
+        ctx: Table,
+        argv: Table,
+    ) -> mlua::Result<Self> {
+        let entry = entry.canonicalize()?;
+        let environment = modules::environment(lua, &entry, &SourceFiles::default())?;
+        let bindings = lua.create_table()?;
+        bindings.raw_set("workspace", workspace)?;
+        bindings.raw_set("module", &exports)?;
+        bindings.raw_set("ctx", ctx)?;
+        bindings.raw_set("argv", argv)?;
+        environment.raw_set(prompt::SESSION, &bindings)?;
+        environment.raw_set(prompt::EXPORTS, &exports)?;
+        Ok(Self {
+            lua: lua.clone(),
+            entry,
+            exports,
+            bindings,
+            environment,
+            definitions: HashSet::new(),
+        })
+    }
+
+    /// Evaluate a Fino form, create a persistent binding with `def`, or reload a
+    /// named function from this module's source. The caller owns I/O and interrupts.
+    pub fn eval(&mut self, source: &str) -> mlua::Result<ReplInput> {
+        let mut exports = Vec::new();
+        self.exports.for_each::<Value, Value>(|key, _| {
+            if let Value::String(key) = key
+                && let Ok(text) = key.to_str()
+            {
+                exports.push(text.to_owned());
+            }
+            Ok(())
+        })?;
+        let input = prompt::compile(
+            source,
+            self.definitions.iter().map(String::as_str),
+            exports.iter().map(String::as_str),
+        )
+        .map_err(Error::runtime)?;
+        let values = match input {
+            prompt::Input::Empty => MultiValue::new(),
+            prompt::Input::Incomplete => return Ok(ReplInput::Incomplete),
+            prompt::Input::Reload(name) => {
+                self.reload(&name)?;
+                MultiValue::from_vec(vec![Value::String(
+                    self.lua.create_string(format!("reloaded {name}"))?,
+                )])
+            }
+            prompt::Input::Expression { code, define } => {
+                let values: MultiValue = self
+                    .lua
+                    .load(code)
+                    .set_mode(ChunkMode::Text)
+                    .set_environment(self.environment.clone())
+                    .set_name("=Fino REPL")
+                    .call(())?;
+                if let Some(name) = define {
+                    let value = values.front().cloned().unwrap_or(Value::Nil);
+                    self.bindings.raw_set(name.as_str(), &value)?;
+                    self.definitions.insert(name);
+                    return Ok(ReplInput::Values(MultiValue::from_vec(vec![value])));
+                }
+                values
+            }
+        };
+        Ok(ReplInput::Values(values))
+    }
+
+    fn reload(&self, name: &str) -> mlua::Result<()> {
+        if !self.entry.extension().is_some_and(|ext| ext == "clj") {
+            return Err(Error::runtime("reload requires a Fino (.clj) entry file"));
+        }
+        if !matches!(self.exports.raw_get::<Value>(name)?, Value::Function(_)) {
+            return Err(Error::runtime(format!(
+                "module has no function export '{name}'"
+            )));
+        }
+        let source = fs::read_to_string(&self.entry)
+            .map_err(|error| Error::runtime(format!("{}: {error}", self.entry.display())))?;
+        let loaded = modules::loaded_bindings(&self.lua, &self.entry, &self.exports)?;
+        let generated = compiler::compile_reload(&self.entry, &source, name, &loaded);
+        crate::InterruptHandle::check_active()?;
+        let generated = generated.map_err(Error::runtime)?;
+        let env = modules::environment(&self.lua, &self.entry, &SourceFiles::default())?;
+        let replacement: Function = self
+            .lua
+            .load(generated.text)
+            .set_name(format!("=reloaded {name} from {}", self.entry.display()))
+            .set_environment(env)
+            .set_mode(ChunkMode::Text)
+            .call(())?;
+        crate::InterruptHandle::check_active()?;
+        self.exports.raw_set(name, replacement)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values(repl: &mut Repl, input: &str) -> mlua::Result<MultiValue> {
+        match repl.eval(input)? {
+            ReplInput::Values(values) => Ok(values),
+            ReplInput::Incomplete => panic!("unexpected incomplete input: {input}"),
+        }
+    }
+
+    #[test]
+    fn prompt_definitions_bind_live_values_without_changing_the_hosts_globals() -> mlua::Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("module.clj");
+        fs::write(&file, "{:answer 42 :user-name 7}")?;
+        let lua = Lua::new();
+        let exports = crate::load_module(&lua, &file)?;
+        let row = lua.create_table()?;
+        let mut repl = Repl::new(
+            &lua,
+            &file,
+            exports.clone(),
+            Value::Table(row.clone()),
+            lua.create_table()?,
+            lua.create_table()?,
+        )?;
+        assert!(matches!(
+            repl.eval("(let [row workspace]")?,
+            ReplInput::Incomplete
+        ));
+        assert!(repl.eval("(let [x 1)}").is_err());
+        assert_eq!(
+            values(
+                &mut repl,
+                "(let [__fino_session 1] (rawequal workspace workspace))"
+            )?[0],
+            Value::Boolean(true)
+        );
+        values(&mut repl, "(def saved workspace)")?;
+        values(&mut repl, "(set! saved.quantity 6)")?;
+        assert_eq!(row.raw_get::<u32>("quantity")?, 6);
+        exports.raw_set("user-name", 8)?;
+        assert_eq!(values(&mut repl, "user-name")?[0], Value::Integer(8));
+        values(&mut repl, "(def answer nil)")?;
+        assert!(repl.eval("(def answer (error \"bad edit\"))").is_err());
+        let result = values(&mut repl, "(unpack [module.answer nil answer] 1 3)")?;
+        assert_eq!(
+            result.into_vec(),
+            vec![Value::Integer(42), Value::Nil, Value::Nil]
+        );
+        assert!(lua.globals().raw_get::<Value>("saved")?.is_nil());
+        Ok(())
+    }
+
+    #[test]
+    fn prompt_qualified_type_hints_accept_a_stored_import() -> mlua::Result<()> {
+        let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total/main.clj");
+        let lua = Lua::new();
+        let exports = crate::load_module(&lua, &entry)?;
+        let row = lua.create_table()?;
+        let mut repl = Repl::new(
+            &lua,
+            &entry,
+            exports,
+            Value::Table(row),
+            lua.create_table()?,
+            lua.create_table()?,
+        )?;
+        values(&mut repl, r#"(def rows (require "./rows"))"#)?;
+        values(&mut repl, "(def typed (fn [^rows.Row row] row))")?;
+        assert_eq!(
+            values(&mut repl, "(rawequal workspace (typed workspace))")?[0],
+            Value::Boolean(true)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_write_from_disk_cannot_reset_live_module_state() -> mlua::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let entry = temp.path().join("entry.clj");
+        let action = temp.path().join("action.clj");
+        fs::write(&action, "{:action (fn [s call] (get call.items 2))}")?;
+        fs::write(
+            &entry,
+            r#"(require-macros "./action" [action])
+            (let [n 0 once {} alias once]
+                {:main (fn [] (action (set! n 5)))
+                 :refresh (fn [] n)
+                 :other (fn [] 7)})"#,
+        )?;
+        let lua = Lua::new();
+        let exports = crate::load_module(&lua, &entry)?;
+        exports.raw_get::<Function>("main")?.call::<()>(())?;
+        let mut repl = Repl::new(
+            &lua,
+            &entry,
+            exports,
+            Value::Nil,
+            lua.create_table()?,
+            lua.create_table()?,
+        )?;
+
+        // Even the original macro that produced the write is gone from disk.
+        fs::remove_file(action)?;
+        for hidden in ["n", "alias"] {
+            fs::write(
+                &entry,
+                format!(
+                    "(let [n 0 alias 0]
+                {{:main (fn [] nil) :refresh (fn [] n) :other (fn [] {hidden})}})"
+                ),
+            )?;
+            for (command, name) in [("(reload refresh)", "n"), ("(reload other)", hidden)] {
+                let Err(error) = repl.eval(command) else {
+                    panic!("unexpected success: {command}");
+                };
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("captured binding '{name}'")),
+                    "{error}"
+                );
+            }
+            assert_eq!(values(&mut repl, "(refresh)")?[0], Value::Integer(5));
+            assert_eq!(values(&mut repl, "(other)")?[0], Value::Integer(7));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_reload_picks_up_an_edited_macro_helper() -> mlua::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let entry = temp.path().join("entry.clj");
+        let slot = temp.path().join("slot.clj");
+        fs::write(&slot, "2")?;
+        fs::write(
+            temp.path().join("choose.clj"),
+            r#"{:choose (fn [s call] (get call.items (require "./slot")))}"#,
+        )?;
+        fs::write(
+            &entry,
+            r#"(require-macros "./choose" [choose])
+            {:refresh (fn [x] (choose (+ x 1) (+ x 2)))}"#,
+        )?;
+        let lua = Lua::new();
+        let exports = crate::load_module(&lua, &entry)?;
+        let mut repl = Repl::new(
+            &lua,
+            &entry,
+            exports,
+            Value::Integer(40),
+            lua.create_table()?,
+            lua.create_table()?,
+        )?;
+        assert_eq!(
+            values(&mut repl, "(refresh workspace)")?[0],
+            Value::Integer(41)
+        );
+        fs::write(&slot, "3")?;
+        values(&mut repl, "(reload module.refresh)")?;
+        assert_eq!(
+            values(&mut repl, "(refresh workspace)")?[0],
+            Value::Integer(42)
+        );
+        Ok(())
+    }
+}

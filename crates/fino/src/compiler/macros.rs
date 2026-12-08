@@ -8,7 +8,7 @@ use std::{
 use mlua::{AnyUserData, FromLua, Function, Lua, Table, UserData, UserDataFields, Value};
 
 use super::{Form, Reader};
-use crate::modules::SourceFiles;
+use crate::{InterruptHandle, modules::SourceFiles};
 
 impl Form {
     fn occupied_names(&self, names: &mut HashSet<String>) {
@@ -257,6 +257,10 @@ pub(super) fn expand(
 ) -> Result<Vec<Form>, String> {
     let _guard = ImportGuard::enter(path)?;
     let lua = Lua::new();
+    if let Some(interrupt) = InterruptHandle::active() {
+        interrupt.check().map_err(|e| e.to_string())?;
+        interrupt.install_vm_hook(&lua);
+    }
     let interface = interface(&lua).map_err(|error| error.to_string())?;
     let mut expander = Expander {
         files,
@@ -305,6 +309,7 @@ mod tests {
 
     fn compile(path: &Path, source: &str) -> Result<Generated, String> {
         crate::compiler::compile_with_sources(path, source, &SourceFiles::default())
+            .map(|(code, _)| code)
     }
 
     #[test]

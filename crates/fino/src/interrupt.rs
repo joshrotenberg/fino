@@ -1,8 +1,8 @@
 //! Cooperative interruption, independent of signals or terminal ownership.
-use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
+use std::{cell::RefCell, fmt};
 
 const REQUESTED: u64 = 1;
 const PENDING: u64 = 2;
@@ -37,7 +37,24 @@ impl fmt::Display for Interrupted {
 }
 impl std::error::Error for Interrupted {}
 
+// The compiler creates isolated transformer VMs synchronously on the
+// operation thread. Only Fino-owned VMs inherit this hook.
+thread_local! {
+    static ACTIVE: RefCell<Option<InterruptHandle>> = const { RefCell::new(None) };
+}
+
 impl InterruptHandle {
+    pub(crate) fn active() -> Option<Self> {
+        ACTIVE.with_borrow(Clone::clone)
+    }
+
+    pub(crate) fn check_active() -> mlua::Result<()> {
+        if let Some(handle) = Self::active() {
+            handle.check()?;
+        }
+        Ok(())
+    }
+
     /// Returns whether an active operation was observed, not proof it has stopped.
     /// This method uses only atomics and is safe to call from a signal handler.
     pub fn request(&self) -> bool {
@@ -131,6 +148,7 @@ impl InterruptHandle {
         }
         Ok(Operation {
             handle: self.clone(),
+            previous: ACTIVE.replace(Some(self.clone())),
             owns,
         })
     }
@@ -138,10 +156,12 @@ impl InterruptHandle {
 
 struct Operation {
     handle: InterruptHandle,
+    previous: Option<InterruptHandle>,
     owns: bool,
 }
 impl Drop for Operation {
     fn drop(&mut self) {
+        ACTIVE.set(self.previous.take());
         if self.owns {
             let mut owner = self.handle.0.owner.lock().unwrap();
             self.handle.0.active.store(0, Ordering::Release);

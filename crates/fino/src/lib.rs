@@ -6,6 +6,7 @@ mod frontend;
 mod interrupt;
 mod modules;
 mod process;
+mod repl;
 
 use std::path::Path;
 
@@ -13,6 +14,7 @@ pub use interrupt::{InterruptHandle, Interrupted};
 pub use mlua;
 use mlua::{Lua, Table, Value};
 pub use process::ProcessError;
+pub use repl::{Repl, ReplInput};
 
 /// Evaluate a file and return its exports in the supplied VM. Imports in that
 /// VM share their module cache. The caller retains control of native codegen,
