@@ -146,6 +146,14 @@ The example creates a table in its own Luau VM, loads the Fino module once with 
 
 On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
 
+### Cancel a call and reuse the VM
+
+```sh
+cargo run --locked --example embed_interrupt
+```
+
+The host installs an `InterruptHandle` on its VM, invokes the saved Fino function inside `interrupt.run`, and supplies a context containing only `io["write-line"]`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Fino script](crates/fino/examples/embed-interrupt.clj)
+
 ## Read lines from the standard library
 
 Import `@fino/fs` from a Fino source file and call `(fs.read-lines ctx path)`. The function returns a dense Luau array of strings. It preserves blank lines and file bytes, treats LF and CRLF as line endings, and returns an empty array for an empty file. It reads the whole file through `ctx.fs.read`. The CLI supplies a disk provider. An embedder can construct a provider with `fino::filesystem` or supply its own table with the same shape. The `@fino/fs-types` import provides the Luau types used to check this contract. Both import names are reserved for Fino's shipped modules. [Fino implementation](crates/fino/stdlib/fs.clj) · [Luau types](crates/fino/stdlib/fs-types.luau) · [Rust example](crates/fino/examples/embed_read_lines.rs)
