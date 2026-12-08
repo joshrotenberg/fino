@@ -4,13 +4,13 @@ use std::{
     fs,
     io::{self, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
 use fino::{InterruptHandle, ProcessError, standard_context};
-use mlua::{Function, Lua, Table};
+use mlua::{Function, Lua, Table, Value};
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 
 #[test]
@@ -37,6 +37,60 @@ fn child_exit_is_data_and_spawn_failure_is_a_typed_error() -> mlua::Result<()> {
     Ok(())
 }
 
+#[test]
+fn timeout_preserves_partial_capture_and_the_provider_can_run_again() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let ctx = standard_context(&lua, InterruptHandle::default())?;
+    let run: Function = ctx.raw_get::<Table>("process")?.raw_get("run")?;
+    let options = lua.create_table_from([("timeout-ms", 700)])?;
+    let args = lua.create_sequence_from([
+        "/bin/sh",
+        "-c",
+        "printf before-timeout; printf before-error >&2; exec sleep 5",
+    ])?;
+    let error = run.call::<Table>((args, &options)).unwrap_err();
+    let failure = error.downcast_ref::<ProcessError>().expect("process error");
+    assert_eq!(failure.kind, "timeout");
+    assert_eq!(
+        failure.partial_output(),
+        Some((b"before-timeout".as_slice(), b"before-error".as_slice()))
+    );
+
+    options.raw_set("timeout-ms", 3000)?;
+    let args = lua.create_sequence_from(["/bin/sh", "-c", "printf recovered; exit 7"])?;
+    let result: Table = run.call((args, &options))?;
+    assert_eq!(result.raw_get::<i32>("status")?, 7);
+    assert_eq!(result.raw_get::<String>("stdout")?, "recovered");
+    Ok(())
+}
+
+#[test]
+fn malformed_timeout_is_rejected_before_spawn() -> mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let lua = Lua::new();
+    let ctx = standard_context(&lua, InterruptHandle::default())?;
+    let run: Function = ctx.raw_get::<Table>("process")?.raw_get("run")?;
+    let options = lua.create_table_from([("cwd", temp.path().to_str().unwrap())])?;
+    let args = lua.create_sequence_from(["/bin/sh", "-c", "printf started > marker"])?;
+    for invalid in [
+        Value::Integer(0),
+        Value::Integer(-1),
+        Value::Number(1.5),
+        Value::Number(f64::INFINITY),
+        Value::String(lua.create_string("50")?),
+    ] {
+        options.raw_set("timeout-ms", invalid)?;
+        let error = run.call::<Table>((&args, &options)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("timeout-ms must be a positive integer")
+        );
+        assert!(!temp.path().join("marker").exists());
+    }
+    Ok(())
+}
+
 fn wait_for<T>(mut poll: impl FnMut() -> io::Result<Option<T>>) -> io::Result<T> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -50,12 +104,116 @@ fn wait_for<T>(mut poll: impl FnMut() -> io::Result<Option<T>>) -> io::Result<T>
     }
 }
 
-fn wait_for_child(root: &Path) -> io::Result<Pid> {
-    wait_for(|| match fs::read_to_string(root.join("child.pid")) {
+fn wait_for_child(path: &Path) -> io::Result<Pid> {
+    wait_for(|| match fs::read_to_string(path) {
         Ok(s) => Ok(s.trim().parse().ok().and_then(Pid::from_raw)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     })
+}
+
+fn stream_chain(root: &Path, timeout_ms: &str) -> io::Result<Child> {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/process-deadline");
+    for file in ["fino.toml", "stream.luau", "stream.clj"] {
+        fs::copy(source.join(file), root.join(file))?;
+    }
+    fs::write(
+        root.join("child.sh"),
+        r#"printf '%s\n' "$$" > "$1.pid"
+printf '%s started\n' "$1"
+printf '%s stderr\n' "$1" >&2
+while test -f "$1.hold"; do sleep 0.05; done
+printf '%s finished\n' "$1"
+"#,
+    )?;
+    Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(root)
+        .args(["tasks", "run", "stream"])
+        .env("FINO_DEMO_TIMEOUT_MS", timeout_ms)
+        .stdout(fs::File::create(root.join("stdout"))?)
+        .stderr(fs::File::create(root.join("stderr"))?)
+        .spawn()
+}
+
+#[test]
+fn project_streams_both_languages_before_each_child_exits() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    for language in ["luau", "lisp"] {
+        fs::write(root.join(format!("{language}.hold")), "")?;
+    }
+    let mut cli = stream_chain(root, "15000")?;
+    let observed = (|| {
+        for language in ["luau", "lisp"] {
+            wait_for(|| {
+                let stdout = fs::read_to_string(root.join("stdout"))?;
+                let stderr = fs::read_to_string(root.join("stderr"))?;
+                Ok((stdout.contains(&format!("{language} started"))
+                    && stderr.contains(&format!("{language} stderr")))
+                .then_some(()))
+            })?;
+            test_kill_process(wait_for_child(&root.join(format!("{language}.pid")))?)?;
+            fs::remove_file(root.join(format!("{language}.hold")))?;
+        }
+        wait_for(|| cli.try_wait())
+    })();
+    for language in ["luau", "lisp"] {
+        let _ = fs::remove_file(root.join(format!("{language}.hold")));
+    }
+    let _ = cli.kill();
+    cli.wait()?;
+    assert!(observed?.success());
+    assert_eq!(
+        fs::read_to_string(root.join("stdout"))?,
+        "luau started\nluau finished\nlisp started\nlisp finished\nchain finished\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("stderr"))?,
+        "luau stderr\nlisp stderr\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_timeout_in_either_language_reaps_the_child_and_stops_the_chain() -> io::Result<()> {
+    for language in ["luau", "lisp"] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let hold = root.join(format!("{language}.hold"));
+        fs::write(&hold, "")?;
+        let mut cli = stream_chain(root, "1200")?;
+        let observed: io::Result<_> = (|| {
+            let child = wait_for_child(&root.join(format!("{language}.pid")))?;
+            let status = wait_for(|| cli.try_wait())?;
+            Ok((status, test_kill_process(child)))
+        })();
+        // Keep the child blocked until we have observed its state at CLI exit.
+        fs::remove_file(hold)?;
+        let _ = cli.kill();
+        cli.wait()?;
+        let (status, child_at_exit) = observed?;
+        let stdout = fs::read_to_string(root.join("stdout"))?;
+        let stderr = fs::read_to_string(root.join("stderr"))?;
+        assert_eq!(status.code(), Some(1), "{stderr}");
+        assert_eq!(child_at_exit, Err(rustix::io::Errno::SRCH));
+        assert!(
+            stderr.contains(&format!("project task \"{language}\"")),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("timeout: exceeded 1200 ms deadline"),
+            "{stderr}"
+        );
+        assert_eq!(
+            stdout,
+            if language == "luau" {
+                "luau started\n"
+            } else {
+                "luau started\nluau finished\nlisp started\n"
+            }
+        );
+    }
+    Ok(())
 }
 
 #[test]
@@ -80,7 +238,7 @@ fn one_shot_sigint_reaps_the_child_and_exits_130() -> io::Result<()> {
         .spawn()?;
 
     let observed: io::Result<_> = (|| {
-        let child = wait_for_child(root)?;
+        let child = wait_for_child(&root.join("child.pid"))?;
         test_kill_process(child)?;
         kill_process(Pid::from_child(&cli), Signal::INT)?;
         let status = wait_for(|| cli.try_wait())?;
@@ -130,7 +288,7 @@ fn repl_sigint_reaps_the_child_then_reads_the_edited_workspace() -> io::Result<(
         cli.stdin.take().unwrap().write_all(
             b"(set! workspace.quantity 6)\n(ctx.process.run argv)\nworkspace.quantity\n",
         )?;
-        let child = wait_for_child(root)?;
+        let child = wait_for_child(&root.join("child.pid"))?;
         kill_process(Pid::from_child(&cli), Signal::INT)?;
         let status = wait_for(|| cli.try_wait())?;
         Ok((status, test_kill_process(child)))

@@ -1,6 +1,7 @@
 //! Synchronous subprocess capture/inherited output; no terminal or Lua callback ownership.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use mlua::{Lua, MultiValue, Table, Value};
 
@@ -33,6 +34,7 @@ struct Request {
     env: Vec<(String, Option<String>)>,
     input: Vec<u8>,
     limit: usize,
+    timeout: Option<Duration>,
     stdout: OutputMode,
     stderr: OutputMode,
 }
@@ -87,6 +89,7 @@ impl Request {
             env: Vec::new(),
             input: Vec::new(),
             limit: DEFAULT_OUTPUT,
+            timeout: None,
             stdout: OutputMode::Capture,
             stderr: OutputMode::Capture,
         };
@@ -140,6 +143,12 @@ impl Request {
                     }
                     request.limit = limit as usize;
                 }
+                "timeout-ms" => match value {
+                    Value::Integer(ms) if ms > 0 => {
+                        request.timeout = Some(Duration::from_millis(ms as u64));
+                    }
+                    _ => return Err(invalid("timeout-ms must be a positive integer")),
+                },
                 "stdout" => request.stdout = OutputMode::parse(value, "stdout")?,
                 "stderr" => request.stderr = OutputMode::parse(value, "stderr")?,
                 key => return Err(invalid(format!("unknown option {key}"))),
@@ -182,7 +191,8 @@ impl Capture {
     }
 }
 
-/// Failure to start or finish capturing a child. A normal nonzero exit is a process result.
+/// Failure to start or complete a process call, including an expired deadline.
+/// A normal nonzero exit is a process result.
 pub struct ProcessError {
     pub kind: &'static str,
     message: String,
@@ -264,7 +274,7 @@ mod unix {
     use std::os::fd::AsFd;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Child, Command, ExitStatus, Stdio};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use mlua::ErrorContext;
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -272,10 +282,30 @@ mod unix {
     use rustix::process::{Pid, Signal, kill_process_group};
 
     const DRAIN: Duration = Duration::from_millis(250);
-    const TICK: Timespec = Timespec {
-        tv_sec: 0,
-        tv_nsec: 10_000_000,
-    };
+    const TICK: Duration = Duration::from_millis(10);
+
+    fn poll_interval(
+        complete: bool,
+        timeout: Option<Duration>,
+        elapsed: Duration,
+    ) -> Result<Option<Duration>, ProcessError> {
+        // A child can finish during a poll without waking it. Honor observed
+        // completion before deciding whether to keep waiting.
+        if complete {
+            return Ok(None);
+        }
+        let Some(timeout) = timeout else {
+            return Ok(Some(TICK));
+        };
+        let remaining = timeout.saturating_sub(elapsed);
+        if remaining.is_zero() {
+            return Err(ProcessError::new(
+                "timeout",
+                format!("exceeded {} ms deadline", timeout.as_millis()),
+            ));
+        }
+        Ok(Some(TICK.min(remaining)))
+    }
 
     struct OwnedChild {
         child: Child,
@@ -428,6 +458,7 @@ mod unix {
             Ok(child) => child,
             Err(error) => return Ok(Err(ProcessError::io("spawn", error))),
         };
+        let started = Instant::now();
         let mut owned = OwnedChild {
             child,
             reaped: false,
@@ -503,9 +534,12 @@ mod unix {
                         Err(error) => return Ok(Err(ProcessError::io("io", error))),
                     }
                 }
-                if owned.reaped && stdout.is_none() && stderr.is_none() {
-                    return Ok(Ok(()));
-                }
+                let complete = owned.reaped && stdout.is_none() && stderr.is_none();
+                let wait = match poll_interval(complete, request.timeout, started.elapsed()) {
+                    Ok(Some(wait)) => wait,
+                    Ok(None) => return Ok(Ok(())),
+                    Err(error) => return Ok(Err(error)),
+                };
                 if exited.is_some_and(|time| time.elapsed() >= DRAIN) {
                     return Ok(Err(ProcessError::new(
                         "pipe-open-after-exit",
@@ -522,7 +556,8 @@ mod unix {
                 if let Some(pipe) = &stdin {
                     fds.push(PollFd::new(pipe, PollFlags::OUT));
                 }
-                if let Err(error) = poll(&mut fds, Some(&TICK))
+                let wait = Timespec::try_from(wait).expect("process poll interval fits Timespec");
+                if let Err(error) = poll(&mut fds, Some(&wait))
                     && error != rustix::io::Errno::INTR
                 {
                     return Ok(Err(ProcessError::io("io", error.into())));
@@ -584,6 +619,25 @@ mod unix {
                 Ok(Err(failure))
             }
             Ok(Ok(())) => unreachable!(),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn completion_observed_on_the_final_poll_takes_precedence() {
+            let budget = Duration::from_millis(8);
+            assert_eq!(
+                poll_interval(false, Some(budget), Duration::ZERO).unwrap(),
+                Some(budget)
+            );
+            assert_eq!(poll_interval(true, Some(budget), budget).unwrap(), None);
+            assert_eq!(
+                poll_interval(false, Some(budget), budget).unwrap_err().kind,
+                "timeout"
+            );
         }
     }
 }

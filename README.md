@@ -399,11 +399,27 @@ target/debug/fino -i "$script" .
 
 Run the same commands with `crates/fino/examples/git-status/report.luau` to use the Luau entry.
 
-`run(ctx, argv, options)` from `@fino/process` delegates to the process provider in `ctx`. Its options include working directory, environment overrides, byte input, capture or inherited streams, and a capture limit. Captured output is a byte string. An inherited stream has no output field in the result. A nonzero child exit is a result with an exit status. Failures such as inability to start the child raise an error. The standard process provider runs on Unix. [Process module and types](crates/fino/stdlib/process.luau)
+`run(ctx, argv, options)` from `@fino/process` delegates to the process provider in `ctx`. Its options include working directory, environment overrides, byte input, stream modes, a capture limit, and a deadline. Captured output is a byte string. An inherited stream has no output field in the result. A nonzero child exit is a result with an exit status. Failures such as inability to start the child raise an error. The standard process provider runs on Unix. [Process module and types](crates/fino/stdlib/process.luau)
 
 In the REPL, `(workspace.format)` formats the current rows. `(workspace.refresh)` reruns Git and updates the same workspace table after the command and parser succeed. A Rust host can load the same entry into its own VM and supply `ctx.process.run` and `ctx.io["write-line"]`. The integration tests exercise the standard process provider and a replay of its recorded response. [CLI and embedding tests](crates/fino/tests/git_status.rs)
 
 If Git is still running when you press **Ctrl-C**, the REPL cancels the command and returns to the prompt. You can format the previous report or call `(workspace.refresh)` again. The interrupted refresh test checks that Git has exited, the previous groups and user-added fields survive, and a later refresh picks up a new file. [REPL integration test](crates/fino/tests/git_status.rs)
+
+## Stream a command with a deadline
+
+Set `stdout` or `stderr` to `"inherit"` to send that stream directly to the host's OS descriptor as the child writes. Each stream defaults to `"capture"`. The example runs the same shell command first from Luau and then from Fino Lisp. Both inherit stdout and stderr and use the same `timeout-ms` option. [Luau script](crates/fino/examples/process-deadline/stream.luau) · [Lisp task](crates/fino/examples/process-deadline/stream.clj)
+
+```sh
+cargo build --locked
+runner="$PWD/target/debug/fino"
+cd crates/fino/examples/process-deadline
+"$runner" tasks run stream
+FINO_DEMO_TIMEOUT_MS=200 "$runner" tasks run stream
+```
+
+In the first run, each child prints its start lines, waits a second, and prints its finish line before the next task. In the second, the first child's start lines still arrive live. The deadline stops that task and the command exits with status 1 before the Lisp and final tasks run.
+
+`timeout-ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](crates/fino/tests/unix_process.rs)
 
 ## Development
 
