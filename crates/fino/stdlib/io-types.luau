@@ -1,4 +1,5 @@
 --!strict
+export type InputContext = {read io: {["read-line"]: () -> string?}}
 export type OutputContext = {read io: {["write-line"]: (string) -> ()}}
 export type ErrorContext = {read io: {["write-error-line"]: (string) -> ()}}
 return {}

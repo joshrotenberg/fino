@@ -197,6 +197,19 @@ Start with `-i` to inspect the returned report. After editing a row, call `(work
 
 `io.write-line` and `io.write-error-line` write to stdout and stderr respectively. The CLI provider appends a newline, flushes the stream and reports failures to the script. Embedders can supply matching tables or opt in to `fino::environment` and `fino::standard_io`. The contracts live in `@fino/env-types` and `@fino/io-types`. [Provider contract](crates/fino/stdlib/io-types.luau) · [Embedded checks](crates/fino/tests/environment_io.rs)
 
+### Read standard input
+
+`io.read-line` returns the next input line as bytes in a Luau string. It removes LF or CRLF, preserves an empty line as `""`, and returns `nil` at EOF. The last line can end without a newline.
+
+```clojure
+(let [io (require "@fino/io")]
+  {:main (fn [ctx _argv]
+           (let [line (io.read-line ctx)]
+             (when line (io.write-line ctx line))))})
+```
+
+A piped REPL and its scripts take turns reading the same stream. In a terminal, the script reads from stdin during evaluation, and the editor handles commands when control returns to the prompt. On Unix, Ctrl-C interrupts a waiting read and leaves a live REPL usable. On Unix, a script read from a terminal reopens the stdin device for interruptible reads, so the device must be accessible to the runner. An embedded host supplies `ctx.io["read-line"]` to choose the input source. [Input contract](crates/fino/stdlib/io-types.luau) · [CLI and embedding tests](crates/fino/tests/input.rs)
+
 ## Development
 
 ```sh

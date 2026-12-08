@@ -1,3 +1,4 @@
+mod cli_input;
 mod cli_repl;
 mod image;
 
@@ -172,7 +173,10 @@ fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(),
     let ctx = fino::standard_context(&lua, interrupt.clone())?;
     ctx.raw_set("fs", fino::disk_filesystem(&lua)?)?;
     ctx.raw_set("path", fino::native_paths(&lua)?)?;
-    ctx.raw_set("io", fino::standard_io(&lua)?)?;
+    let input = cli_input::Input::new(interrupt.clone());
+    let io = fino::standard_io(&lua)?;
+    input.install(&lua, &io)?;
+    ctx.raw_set("io", io)?;
     ctx.raw_set(
         "env",
         fino::environment(&lua, |name| std::env::var_os(name))?,
@@ -183,7 +187,7 @@ fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(),
             Some(env) => fino::Repl::in_environment(&lua, env, exports, workspace, ctx, argv)?,
             None => fino::Repl::new(&lua, &path, exports, workspace, ctx, argv)?,
         };
-        cli_repl::run(&mut repl, &interrupt)?;
+        cli_repl::run(&mut repl, &input, &interrupt)?;
     } else {
         interrupt.run(|| function.call::<()>((ctx, argv)))?;
     }

@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    io::{self, BufRead, IsTerminal, Write},
+    io::{self, IsTerminal, Write},
 };
 
 use rustyline::{
@@ -12,6 +12,10 @@ use rustyline::{
     history::MemHistory,
     validate::Validator,
 };
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::cli_input::Input;
 
 use fino::{
     InterruptHandle, Repl, ReplInput,
@@ -38,15 +42,57 @@ pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
     lua.globals().set("print", print)
 }
 
-pub(super) fn run(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<()> {
-    if io::stdin().is_terminal() && io::stdout().is_terminal() {
+pub(super) fn run(repl: &mut Repl, input: &Input, interrupt: &InterruptHandle) -> mlua::Result<()> {
+    let terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
+    // Rustyline 19 uses its own buffered stdin for these terminal types.
+    // Keep command lines and script input on our shared reader in that mode.
+    let basic_terminal = std::env::var("TERM").is_ok_and(|term| {
+        ["dumb", "cons25", "emacs"]
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&term))
+    });
+    if terminal && !basic_terminal {
         return run_terminal(repl, interrupt);
     }
 
-    let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut source = Vec::new();
-    while input.read_until(b'\n', &mut source)? != 0 {
+    loop {
+        if terminal {
+            let prompt = if source.is_empty() {
+                "fino=> "
+            } else {
+                "...=> "
+            };
+            write!(output, "{prompt}")?;
+            output.flush()?;
+        }
+        let line_start = source.len();
+        if input.read_until_newline(&mut source)? == 0 {
+            if terminal && !source.is_empty() {
+                source.clear();
+                writeln!(output)?;
+                continue;
+            }
+            break;
+        }
+        if terminal
+            && let Ok(line) = std::str::from_utf8(&source[line_start..])
+            && line.contains('\x08')
+        {
+            let mut edited = String::with_capacity(line.len());
+            for cluster in line.graphemes(true) {
+                if cluster == "\x08" {
+                    if let Some((start, _)) = edited.grapheme_indices(true).next_back() {
+                        edited.truncate(start);
+                    }
+                } else {
+                    edited.push_str(cluster);
+                }
+            }
+            source.truncate(line_start);
+            source.extend_from_slice(edited.as_bytes());
+        }
         match std::str::from_utf8(&source) {
             Err(e) => writeln!(
                 io::stderr().lock(),
