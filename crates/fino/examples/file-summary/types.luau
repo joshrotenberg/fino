@@ -5,6 +5,8 @@ local io = require("@fino/io-types")
 
 export type ReportContext = fs.Context & io.OutputContext
 export type GlobReportContext = ReportContext & fs.GlobContext
+export type CsvReportContext = fs.Context & io.WriteContext
+export type CsvGlobContext = CsvReportContext & fs.GlobContext
 export type Context = path.Context & ReportContext & {fs: {
     read: (string) -> string,
     list: (string) -> fs.Entries,

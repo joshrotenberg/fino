@@ -3,6 +3,7 @@
 pub mod bundle;
 mod check;
 mod compiler;
+mod csv;
 mod environment;
 mod frontend;
 mod fs;

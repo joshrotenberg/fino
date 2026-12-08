@@ -19,6 +19,7 @@
 (let [fs (require "@fino/fs")
       path (require "@fino/path")
       io (require "@fino/io")
+      csv (require "@fino/csv")
       fs-types (require "@fino/fs-types")
       types (require "./types")
       describe-row (fn [^types.Row row]
@@ -64,12 +65,27 @@
         (let [workspace (report ctx filenames)]
           (io.write-line ctx (workspace.format))
           workspace))
+      csv-row
+      (fn [^string label ^types.Row row]
+        [label (tostring row.bytes) (tostring row.lines) (tostring row.words)])
+      write-csv
+      (fn [^types.CsvReportContext ctx ^types.Paths filenames]
+        (let [workspace (report ctx filenames)
+              ^csv.Rows rows [["file" "bytes" "lines" "words"]]]
+          (doseq [row workspace.files]
+            (table.insert rows (csv-row row.file row)))
+          (table.insert rows (csv-row "TOTAL" workspace))
+          (io.write ctx (csv.encode rows))
+          workspace))
       files-task (fn [^types.ReportContext ctx ^types.Paths argv]
                    (assert (> (len argv) 0) "Usage: fino task SCRIPT report FILE [FILE ...]")
                    (print-report ctx argv))
       glob-task (fn [^types.GlobReportContext ctx ^types.Paths argv]
                   (assert (= (len argv) 2) "Usage: fino task SCRIPT glob DIRECTORY PATTERN")
                   (print-report ctx (fs.glob ctx (get argv 1) (get argv 2))))
+      csv-task (fn [^types.CsvGlobContext ctx ^types.Paths argv]
+                 (assert (= (len argv) 2) "Usage: fino task SCRIPT csv DIRECTORY PATTERN")
+                 (write-csv ctx (fs.glob ctx (get argv 1) (get argv 2))))
       main (fn [^types.Context ctx ^types.Paths argv]
              (assert (= (len argv) 1) "Usage: fino SCRIPT DIRECTORY")
              (let [directory (get argv 1)
@@ -78,6 +94,6 @@
                  (when (= entry.kind "file")
                    (table.insert filenames (path.join ctx directory entry.name))))
                (print-report ctx filenames)))]
-  {:main main :tasks {:report files-task :glob glob-task} :report report :count count-file
-   :print-report print-report
+  {:main main :tasks {:report files-task :glob glob-task :csv csv-task} :report report :count count-file
+   :print-report print-report :write-csv write-csv
    :workspace-methods {:describe make-describe}})

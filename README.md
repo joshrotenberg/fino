@@ -304,7 +304,7 @@ The entry declares reloadable methods in its literal `:workspace-methods` export
            (io.write-line ctx (or (env.get ctx "FINO_GREETING") "hello")))})
 ```
 
-`io.write-line` and `io.write-error-line` write to stdout and stderr respectively. The CLI provider appends a newline, flushes the stream and reports failures to the script. Embedders can supply matching tables or opt in to `fino::environment` and `fino::standard_io`. The contracts live in `@fino/env-types` and `@fino/io-types`. [Provider contract](crates/fino/stdlib/io-types.luau) · [Embedded checks](crates/fino/tests/environment_io.rs)
+`io.write-line` and `io.write-error-line` write to stdout and stderr respectively and append a newline. `io.write` writes exactly the supplied bytes to stdout. The CLI provider flushes the stream and reports failures to the script. Embedders can supply matching tables or opt in to `fino::environment` and `fino::standard_io`. The contracts live in `@fino/env-types` and `@fino/io-types`. [Provider contract](crates/fino/stdlib/io-types.luau) · [Embedded checks](crates/fino/tests/environment_io.rs)
 
 ### Read standard input
 
@@ -367,6 +367,27 @@ This prints `2`. The checker infers the key and row types for grouping. Sorting 
 The three lines are `[]`, `{}`, and `[null,{},[],false]`. Objects use UTF-8 string keys and arrays use dense indices starting at 1. The encoder rejects cycles, holes, mixed table keys, invalid UTF-8, and unsupported values. Numbers must be finite. Integral values must be within ±9,007,199,254,740,991. Fractional numbers use ordinary floating-point precision.
 
 Each operation handles one complete document, up to 16 MiB and 127 nested containers. The checker treats decoded data as `unknown`. Syntax and data errors raise runtime errors. Duplicate object keys use the last value when decoding, and encoded object key order is unspecified. [JSON tests](crates/fino/tests/json.rs)
+
+## Encode and decode CSV
+
+`@fino/csv` exposes `encode(rows)` and `decode(text)` in Luau and Fino Lisp. Rows and fields use dense, 1-based arrays, and each field is a Luau byte string. Supply a header as the first row when you need one. Decoding returns it alongside the other rows. Convert numbers to strings when building a report. [Typed module](crates/fino/stdlib/csv.luau)
+
+The writer quotes every field, doubles embedded quotes, and ends records with CRLF. An empty document encodes as an empty string. Each encoded row must contain at least one field, and rows can have different widths. The reader accepts LF and CRLF and skips blank lines outside quoted fields. [Codec tests](crates/fino/tests/csv.rs)
+
+### Write file-summary as CSV
+
+```sh
+cargo build --locked
+data=$(mktemp -d)
+mkdir "$data/notes"
+printf 'one two\n' > "$data/first, draft.txt"
+printf 'three' > "$data/notes/more.txt"
+target/debug/fino task crates/fino/examples/file-summary/main.clj csv "$data" '**/*.txt' > "$data/lisp.csv"
+target/debug/fino crates/fino/examples/file-summary/report.luau --csv "$data" '**/*.txt' > "$data/luau.csv"
+cmp "$data/lisp.csv" "$data/luau.csv"
+```
+
+Both entries write `file, bytes, lines, words` columns, the sorted file rows, and a final `TOTAL` row. They use `io.write` to send the complete CSV document to stdout. A Rust host can supply a `ctx.io.write` callback to capture the same bytes. [Lisp task](crates/fino/examples/file-summary/main.clj) · [Luau script](crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](crates/fino/tests/file_summary.rs)
 
 ## Compose named tasks
 

@@ -4,6 +4,7 @@
 pub(crate) enum Module {
     Array,
     ArraySort,
+    Csv,
     Fs,
     FsTypes,
     Env,
@@ -22,6 +23,7 @@ impl Module {
         match spec {
             "@fino/array" => Some(Self::Array),
             "@fino/array-sort" => Some(Self::ArraySort),
+            "@fino/csv" => Some(Self::Csv),
             "@fino/fs" => Some(Self::Fs),
             "@fino/fs-types" => Some(Self::FsTypes),
             "@fino/env" => Some(Self::Env),
@@ -41,6 +43,7 @@ impl Module {
         match self {
             Self::Array => "@fino/array.clj",
             Self::ArraySort => "@fino/array-sort.luau",
+            Self::Csv => "@fino/csv.luau",
             Self::Fs => "@fino/fs.clj",
             Self::FsTypes => "@fino/fs-types.luau",
             Self::Env => "@fino/env.clj",
@@ -57,6 +60,7 @@ impl Module {
 
     pub(crate) fn native(self) -> Option<NativeModule> {
         match self {
+            Self::Csv => Some(NativeModule::Csv),
             Self::Json => Some(NativeModule::Json),
             _ => None,
         }
@@ -66,6 +70,7 @@ impl Module {
         match self {
             Self::Array => include_str!("../stdlib/array.clj"),
             Self::ArraySort => include_str!("../stdlib/array-sort.luau"),
+            Self::Csv => include_str!("../stdlib/csv.luau"),
             Self::Fs => include_str!("../stdlib/fs.clj"),
             Self::FsTypes => include_str!("../stdlib/fs-types.luau"),
             Self::Env => include_str!("../stdlib/env.clj"),
@@ -84,12 +89,14 @@ impl Module {
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NativeModule {
+    Csv,
     Json,
 }
 
 impl NativeModule {
     pub(crate) fn initialize(self, lua: &mlua::Lua) -> mlua::Result<mlua::Table> {
         match self {
+            Self::Csv => crate::csv::module(lua),
             Self::Json => crate::json::module(lua),
         }
     }

@@ -34,17 +34,19 @@ fn reporting_context(lua: &Lua) -> fino::mlua::Result<(Table, Arc<Mutex<Vec<u8>>
     ctx.raw_set("fs", fino::disk_filesystem(lua)?)?;
     ctx.raw_set("path", fino::native_paths(lua)?)?;
     let output = Arc::new(Mutex::new(Vec::new()));
-    let captured = output.clone();
     let io = lua.create_table()?;
-    io.raw_set(
-        "write-line",
-        lua.create_function(move |_, text: LuaString| {
-            let mut out = captured.lock().unwrap();
-            out.extend_from_slice(&text.as_bytes());
-            out.push(b'\n');
-            Ok(())
-        })?,
-    )?;
+    for (name, ending) in [("write", b"".as_slice()), ("write-line", b"\n")] {
+        let captured = output.clone();
+        io.raw_set(
+            name,
+            lua.create_function(move |_, text: LuaString| {
+                let mut out = captured.lock().unwrap();
+                out.extend_from_slice(&text.as_bytes());
+                out.extend_from_slice(ending);
+                Ok(())
+            })?,
+        )?;
+    }
     ctx.raw_set("io", io)?;
     Ok((ctx, output))
 }
@@ -231,6 +233,55 @@ fn tasks_keep_explicit_files_in_order_and_fail_before_printing() -> std::io::Res
     assert!(!failed.status.success());
     assert!(failed.stdout.is_empty(), "{failed:?}");
     assert!(String::from_utf8_lossy(&failed.stderr).contains("fs.read \"missing\""));
+    Ok(())
+}
+
+#[test]
+fn both_languages_write_the_same_csv_from_cli_and_rust() -> fino::mlua::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("data");
+    fs::create_dir_all(data.join("notes"))?;
+    #[cfg(unix)]
+    let first = data.join("a,\"quoted\"\nnotes.txt");
+    #[cfg(not(unix))]
+    let first = data.join("a, notes.txt");
+    let second = data.join("notes").join("more.txt");
+    fs::write(&first, "one two\n")?;
+    fs::write(&second, "three")?;
+    fs::write(data.join("ignored.csv"), "not selected")?;
+    let expected = format!(
+        "\"file\",\"bytes\",\"lines\",\"words\"\r\n\"{}\",\"8\",\"1\",\"2\"\r\n\"{}\",\"5\",\"1\",\"1\"\r\n\"TOTAL\",\"13\",\"2\",\"3\"\r\n",
+        first.display().to_string().replace('"', "\"\""),
+        second.display().to_string().replace('"', "\"\"")
+    );
+
+    let lisp = script();
+    let luau = lisp.with_file_name("report.luau");
+    let directory = data.to_str().unwrap();
+    let glob = "**/*.txt";
+    let lisp_args = ["task", lisp.to_str().unwrap(), "csv", directory, glob];
+    let luau_args = [luau.to_str().unwrap(), "--csv", directory, glob];
+    for args in [lisp_args.as_slice(), luau_args.as_slice()] {
+        assert_eq!(success(fino(dir.path(), args)), expected.as_bytes());
+    }
+
+    let lua = Lua::new();
+    let (ctx, output) = reporting_context(&lua)?;
+    let module = fino::load_module(&lua, &lisp)?;
+    let lisp_csv: Function = module.raw_get::<Table>("tasks")?.raw_get("csv")?;
+    let fino::Entry::Script(luau_csv) = fino::load_entry(&lua, &luau)? else {
+        panic!("expected top-level Luau entry");
+    };
+    for (entry, args) in [(lisp_csv, &lisp_args[3..]), (luau_csv, &luau_args[1..])] {
+        let argv = lua.create_sequence_from(args.iter().copied())?;
+        let workspace: Table = entry.call((&ctx, argv))?;
+        assert_eq!(workspace.raw_get::<u32>("bytes")?, 13);
+        assert_eq!(workspace.raw_get::<Table>("files")?.raw_len(), 2);
+        assert_eq!(
+            std::mem::take(&mut *output.lock().unwrap()),
+            expected.as_bytes()
+        );
+    }
     Ok(())
 }
 
