@@ -525,6 +525,26 @@ Use `mcp.with_stdio(ctx, {command = executable, args = argv}, callback)` in Luau
 
 Rust hosts enable the Cargo feature and call `fino::mcp::install(&lua, &ctx, interrupt.clone())` before loading the script. They can check its imports with `fino::mcp::check_file`. The provider is synchronous and runs on the VM's thread. On a Tokio host, drive the VM from a dedicated thread outside the async runtime. [MCP module](crates/fino/stdlib/mcp.luau) · [CLI and Rust host parity tests](crates/fino/tests/mcp.rs)
 
+### Generate a typed Luau wrapper
+
+Use the `runner`, `example`, and `fixture` paths from the previous example. The generator accepts a tool name followed by the stdio server command and its arguments. It reads the live input and output schemas from `tools/list` and writes a strict Luau module.
+
+```sh
+generated=$(mktemp)
+"$runner" --mcp "$example/generate-wrapper.luau" file_summary \
+    "$runner" --mcp mcp serve --root "$fixture" "$example/tool.luau" > "$generated" &&
+    mv "$generated" "$example/file-summary-tool.luau"
+
+"$runner" --mcp check "$example/typed-client.clj"
+"$runner" --mcp check "$example/typed-client.luau"
+"$runner" --mcp "$example/typed-client.clj" "$runner" "$fixture" "$example/tool.luau" notes.txt
+"$runner" --mcp "$example/typed-client.luau" "$runner" "$fixture" "$example/tool.luau" notes.txt
+```
+
+Both callers get `Args` with a required string `file` and `Output` with numeric `bytes`, `lines`, and `words`. Change the filename argument in either caller to `42` and `fino check` flags the number in the original source. The wrapper raises tool errors and checks the types of fields in the response before returning it. [Generator](crates/fino/examples/mcp-file-summary/generate-wrapper.luau) · [Generated wrapper](crates/fino/examples/mcp-file-summary/file-summary-tool.luau) · [Fino Lisp caller](crates/fino/examples/mcp-file-summary/typed-client.clj) · [Luau caller](crates/fino/examples/mcp-file-summary/typed-client.luau)
+
+The generator supports closed, flat object schemas with required string, boolean, number, or integer fields. Integer fields become Luau `number`, and the wrapper checks that integer results are whole numbers. The server validates constraints such as `minLength` and `minimum`.
+
 ## Development
 
 ```sh

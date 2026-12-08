@@ -154,6 +154,81 @@ mod stdio {
     }
 
     #[test]
+    fn both_languages_check_and_call_a_wrapper_generated_from_live_tool_schemas()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let filename = "notes.txt";
+        fs::write(root.join(filename), "alpha café\r\n\ntwo\twords")?;
+        let root_arg = root.to_str().unwrap();
+        let tool = example("tool.luau");
+        let tool_arg = tool.to_str().unwrap();
+        let check = |path: &Path| {
+            Command::new(FINO)
+                .args(["--mcp", "check"])
+                .arg(path)
+                .output()
+        };
+
+        let generator = example("generate-wrapper.luau");
+        let output = check(&generator)?;
+        assert!(output.status.success(), "{output:?}");
+        let generate = |name| {
+            Command::new(FINO)
+                .arg("--mcp")
+                .arg(&generator)
+                .args([
+                    name, FINO, "--mcp", "mcp", "serve", "--root", root_arg, tool_arg,
+                ])
+                .output()
+        };
+        let output = generate("file_summary")?;
+        assert!(output.status.success(), "{output:?}");
+        let wrapper = "file-summary-tool.luau";
+        assert_eq!(output.stdout, fs::read(example(wrapper))?, "wrapper drift");
+        fs::write(root.join(wrapper), output.stdout)?;
+        fs::copy(example("types.luau"), root.join("types.luau"))?;
+
+        let expected = json!({"file": filename, "bytes": 23, "lines": 3, "words": 4});
+        for (name, field, bad_field) in [
+            ("typed-client.clj", "{:file (get argv 4)}", "{:file 42}"),
+            ("typed-client.luau", "{file = argv[4]}", "{file = 42}"),
+        ] {
+            let script = root.join(name);
+            fs::copy(example(name), &script)?;
+            let checked = check(&script)?;
+            assert!(checked.status.success(), "{checked:?}");
+            let run = Command::new(FINO)
+                .arg("--mcp")
+                .arg(&script)
+                .args([FINO, root_arg, tool_arg, filename])
+                .output()?;
+            assert!(run.status.success(), "{run:?}");
+            assert_eq!(serde_json::from_slice::<Value>(&run.stdout)?, expected);
+
+            let source = fs::read_to_string(&script)?;
+            assert_eq!(source.matches(field).count(), 1);
+            let bad = script.with_file_name(format!("bad-{name}"));
+            fs::write(&bad, source.replace(field, bad_field))?;
+            let checked = check(&bad)?;
+            assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+            let error = String::from_utf8_lossy(&checked.stderr);
+            assert!(
+                error.contains(&format!("bad-{name}:"))
+                    && error.contains(bad_field)
+                    && error.contains("Expected this to be 'string', but got 'number'"),
+                "{error}"
+            );
+        }
+
+        let missing = generate("missing_tool")?;
+        assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+        assert!(missing.stdout.is_empty(), "{missing:?}");
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("tool not found: missing_tool"));
+        Ok(())
+    }
+
+    #[test]
     fn callbacks_close_the_server_and_expire_the_session_on_success_and_failure()
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
