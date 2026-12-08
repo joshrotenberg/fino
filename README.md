@@ -280,6 +280,22 @@ Each task invocation emits one JSON document. Both report forms produce totals o
 
 The runner forwards every argument after the task name. For `stats`, names such as `--help` and `--` are literal file paths. An unknown task, a missing directory, or an unreadable file produces a stderr diagnostic and a nonzero exit status. Listing and reading finish before the task writes its JSON report. [CLI and embedding tests](crates/fino/tests/toolkit_tasks.rs)
 
+## Report Git status from the CLI and Rust
+
+The Git status example expands a Fino `->>` pipeline that sends process output to a typed Luau parser and groups rows by directory. The workspace holds raw paths. The printed report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Fino script](crates/fino/examples/git-status/main.clj) · [Luau parser](crates/fino/examples/git-status/status.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
+
+On Unix with Git on `PATH`, pass a repository directory to the default entry or the `status` task. With no directory argument, the report uses the current working directory.
+
+```sh
+cargo build --locked
+script=crates/fino/examples/git-status/main.clj
+target/debug/fino check "$script"
+target/debug/fino task "$script" status .
+target/debug/fino -i "$script" .
+```
+
+In the REPL, `(workspace.format)` formats the current rows. `(workspace.refresh)` reruns Git and updates the same workspace table after the command and parser succeed. A Rust host can load the same entry into its own VM and supply `ctx.process.run` and `ctx.io["write-line"]`. The integration tests exercise the standard process provider and a replay of its recorded response. [CLI and embedding tests](crates/fino/tests/git_status.rs)
+
 ## Development
 
 ```sh
