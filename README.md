@@ -2,6 +2,8 @@
 
 Fino is a Clojure-inspired Lisp that compiles to Luau. Its command-line runner and Rust library load the same modules. Functions, tables and multiple returns use Luau’s ordinary calling conventions.
 
+For a runnable introduction to tables, lexical bindings, multiple returns and macros, see [Writing Fino](docs/language.md).
+
 ## Run a script
 
 Build from the root of this checkout with Rust and Cargo. The strict checker also needs `luau-analyze` on your path. On macOS it is included in the Homebrew `luau` package. The runner embeds Luau.

@@ -48,6 +48,16 @@ fn cli_runs_the_default_and_selected_exports() {
     );
 }
 
+#[test]
+fn language_guide_example_checks_and_runs() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/language");
+    assert_eq!(success(fino(&dir, &["check", "main.clj"])), "");
+    assert_eq!(
+        success(fino(&dir, &["main.clj"])),
+        "tea total 20\nmatch 7..9\npacked nils 2\n"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn emit_uses_the_same_import_root_as_check_and_run_for_symlinked_entries() {
@@ -65,27 +75,61 @@ fn emit_uses_the_same_import_root_as_check_and_run_for_symlinked_entries() {
 }
 
 #[test]
+fn emitted_line_total_runs_with_only_its_luau_dependencies() {
+    let source = example();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for module in ["host.luau", "rows.luau"] {
+        fs::copy(source.join(module), dir.join(module)).unwrap();
+    }
+    let emitted = success(fino(&source, &["emit", "main.clj"]));
+    fs::write(dir.join("main.luau"), emitted).unwrap();
+
+    assert_eq!(success(fino(dir, &["check", "main.luau"])), "");
+    let expected = success(fino(&source, &["main.clj", "coffee"]));
+    assert_eq!(success(fino(dir, &["main.luau", "coffee"])), expected);
+}
+
+#[test]
 fn thread_last_matches_hand_expansion_for_effects_and_multiple_returns() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     copy_example(dir);
+    let program = |sum: &str, search: &str| {
+        format!(
+            r#"(defn observe [^string label ^number n] (print label) n)
+(defn add [^number a ^number b] (+ a b))
+{{:main (fn [_ctx _args]
+         (print {sum})
+         (let [positions {search}]
+           (print (str positions.n "/" (get positions 1) "/" (get positions 2)))))}}
+"#
+        )
+    };
+    let threaded = program(
+        r#"(->> (observe "input" 3) (add (observe "stage" 4)))"#,
+        r#"(->> (string.find "hello world" "world") table.pack)"#,
+    );
+    let nested = program(
+        r#"(add (observe "stage" 4) (observe "input" 3))"#,
+        r#"(table.pack (string.find "hello world" "world"))"#,
+    );
+    fs::write(dir.join("nested.clj"), nested).unwrap();
     fs::write(
         dir.join("thread.clj"),
-        r#"(require-macros "./flow" [->>])
-(defn observe [^string label ^number n] (print label) n)
-(defn add [^number a ^number b] (+ a b))
-{:main (fn [_ctx _args]
-         (print (->> (observe "input" 3) (add (observe "stage" 4))))
-         (let [positions (->> (string.find "hello world" "world") table.pack)]
-           (print (str positions.n "/" (get positions 1) "/" (get positions 2)))))}
-"#,
+        format!("(require-macros \"./flow\" [->>])\n{threaded}"),
     )
     .unwrap();
-    assert_eq!(success(fino(dir, &["check", "thread.clj"])), "");
-    assert_eq!(
-        success(fino(dir, &["thread.clj"])),
-        "stage\ninput\n7\n2/7/11\n"
-    );
+    let emitted = success(fino(dir, &["emit", "thread.clj"]));
+    fs::write(dir.join("thread.luau"), emitted).unwrap();
+    for entry in ["nested.clj", "thread.clj", "thread.luau"] {
+        assert_eq!(success(fino(dir, &["check", entry])), "");
+        assert_eq!(
+            success(fino(dir, &[entry])),
+            "stage\ninput\n7\n2/7/11\n",
+            "{entry}"
+        );
+    }
 }
 
 #[test]
@@ -160,7 +204,7 @@ fn row_helper_obeys_the_embedding_hosts_native_setting() -> mlua::Result<()> {
 }
 
 #[test]
-fn checker_highlights_original_types_in_a_nested_fino_module() {
+fn checker_highlights_bad_arguments_and_fields_in_their_source_language() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     copy_example(dir);
@@ -177,22 +221,33 @@ fn checker_highlights_original_types_in_a_nested_fino_module() {
         ("result.status", "result.stauts", "result.stauts"),
     ] {
         let changed = source.replace(valid, invalid);
-        let (index, line) = changed
-            .lines()
-            .enumerate()
-            .find(|(_, l)| l.contains(highlight))
-            .unwrap();
-        let col = line.find(highlight).unwrap();
         fs::write(&path, &changed).unwrap();
-        let output = fino(dir, &["check", "caller.luau"]);
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(!output.status.success(), "checked invalid input: {changed}");
-        assert!(
-            error.contains(&format!("main.clj:{}:{}:", index + 1, col + 1)),
-            "{error}"
-        );
-        let excerpt = format!("{line}\n{}{}", " ".repeat(col), "^".repeat(highlight.len()));
-        assert!(error.contains(&excerpt), "{error}");
+        let emitted = success(fino(dir, &["emit", "main.clj"]));
+        fs::write(dir.join("expanded.luau"), &emitted).unwrap();
+
+        // Fino retains the token extent. A standalone Luau file has the
+        // analyzer's start position in its own source.
+        for (entry, reported_file, code, width) in [
+            ("main.clj", "main.clj", &changed, highlight.len()),
+            ("caller.luau", "main.clj", &changed, highlight.len()),
+            ("expanded.luau", "expanded.luau", &emitted, 1),
+        ] {
+            let (index, line) = code
+                .lines()
+                .enumerate()
+                .find(|(_, line)| line.contains(highlight))
+                .unwrap();
+            let col = line.find(highlight).unwrap();
+            let excerpt = format!("{line}\n{}{}", " ".repeat(col), "^".repeat(width));
+            let output = fino(dir, &["check", entry]);
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(!output.status.success(), "checked invalid input: {entry}");
+            assert!(
+                error.contains(&format!("{reported_file}:{}:{}:", index + 1, col + 1)),
+                "{error}"
+            );
+            assert!(error.contains(&excerpt), "{error}");
+        }
     }
 }
 
