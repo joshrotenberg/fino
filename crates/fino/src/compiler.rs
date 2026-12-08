@@ -158,7 +158,7 @@ pub(crate) fn name(s: &str) -> bool {
         && bytes.all(|c| c.is_ascii_alphanumeric() || b"_-?!".contains(&c))
 }
 
-fn valid_binding(s: &str) -> bool {
+pub(crate) fn valid_binding(s: &str) -> bool {
     name(s) && !matches!(s, "nil" | "true" | "false")
 }
 
@@ -193,7 +193,7 @@ fn reserved(s: &str) -> bool {
     )
 }
 
-fn builtin(s: &str) -> bool {
+pub(crate) fn builtin(s: &str) -> bool {
     matches!(
         s,
         "assert"

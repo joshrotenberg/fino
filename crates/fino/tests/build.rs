@@ -135,6 +135,17 @@ workspace.total
     let relocated = install.path().join(&app_name);
     fs::rename(built, &relocated).unwrap();
     project.close().unwrap(); // Removes the source tree, original runner and build directory.
+    #[cfg(unix)]
+    {
+        let terminal = Command::new("python3")
+            .arg("-I")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/relocated_repl_pty.py"))
+            .arg(&relocated)
+            .current_dir(install.path())
+            .output()
+            .expect("start Python PTY harness");
+        assert_success(&terminal);
+    }
     let lookup = run(
         &relocated,
         install.path(),

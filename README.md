@@ -119,6 +119,23 @@ main.clj:5:15
 
 Use `fino check FILE` for static type diagnostics before building. Packaging itself runs in-process and needs neither Cargo nor the external analyzer.
 
+### Inspect and complete a live row
+
+Start either relocated executable with `-i coffee`. Inspection reads the fields on the row returned by `main`.
+
+```text
+fino=> (i workspace)
+table
+  label = "coffee"
+  price = 5
+  quantity = 4
+  total = 18
+fino=> (set! workspace.note "fresh")
+nil
+```
+
+In the same terminal, type `workspace.` and press **Tab** once. The choices include `workspace.label`, `workspace.note`, `workspace.price`, `workspace.quantity` and `workspace.total`. Now type `no` and press **Tab** to complete `workspace.note`. Press **Enter** to read `"fresh"`. Assigning `nil` to the field removes it from the next completion. For a large table, type the first letters of the field name to narrow the choices. Inspection shows the stored fields, including nested tables and functions as type markers. Tab suggests string keys you can write as dotted Fino names.
+
 ## Embed in Rust
 
 ```sh
@@ -135,5 +152,7 @@ On Apple Silicon, the discount helper was executing natively immediately before 
 cargo test --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
 ```
+
+On Unix, the relocated-terminal tests use Python 3 to drive a pseudoterminal.
 
 The active workspace member is `crates/fino`. The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37).

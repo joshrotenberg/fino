@@ -1,0 +1,119 @@
+"""Drive the relocated executable through a controlling terminal with an empty PATH."""
+import errno
+import fcntl
+import os
+import pty
+import select
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+
+def controlling_terminal():
+    os.setsid()
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
+def check(executable):
+    master, slave = pty.openpty()
+    pending = b""
+
+    def read_terminal(deadline, goal):
+        timeout = deadline - time.monotonic()
+        if timeout <= 0 or not select.select([master], [], [], timeout)[0]:
+            raise AssertionError(f"expected {goal!r}, saw {pending[-2000:]!r}")
+        try:
+            return os.read(master, 65536)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            return b""
+
+    def expect(*needles):
+        nonlocal pending
+        deadline = time.monotonic() + 10
+        while not all(needle in pending for needle in needles):
+            data = read_terminal(deadline, needles)
+            if not data:
+                raise AssertionError(f"terminal closed before {needles!r}: {pending[-2000:]!r}")
+            pending += data
+        end = max(pending.index(needle) + len(needle) for needle in needles)
+        matched, pending = pending[:end], pending[end:]
+        return matched
+
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
+        with subprocess.Popen(
+            [executable, "-i", "coffee"],
+            stdin=slave, stdout=slave, stderr=slave,
+            env={"PATH": "", "TERM": "xterm-256color"},
+            preexec_fn=controlling_terminal,
+        ) as child:
+            os.close(slave)
+            slave = None
+            try:
+                expect(b"coffee 18.00")
+                expect(b"fino=> ")
+                os.write(master, b"(i workspace)\r")
+                expect(b"label = \"coffee\"", b"price = 5", b"quantity = 4", b"total = 18")
+                expect(b"fino=> ")
+                fields = (b"workspace.label", b"workspace.price",
+                          b"workspace.quantity", b"workspace.total")
+                os.write(master, b"workspace.\t")
+                assert b"workspace.note" not in expect(*fields)
+                # Ctrl-U clears the completed line before entering the edit.
+                os.write(master, b'\x15(set! workspace.note "fresh")\r')
+                expect(b"nil\r\n")
+                expect(b"fino=> ")
+
+                os.write(master, b"workspace.\t")
+                expect(*fields, b"workspace.note")
+                os.write(master, b"no\t\r")
+                expect(b'"fresh"\r\n')
+                expect(b"fino=> ")
+                # Populate more than 2**16 distinct names without sending a large line.
+                os.write(master, b'(let [n 0] (while (< n 65536) '
+                                 b'(rawset workspace (str "field" n) true) '
+                                 b'(set! n (+ n 1))))\r')
+                expect(b"nil\r\n")
+                expect(b"fino=> ")
+                os.write(master, b"workspace.\t")
+                expect(b"65541 matches", b"type a longer prefix")
+                os.write(master, b"\x03")
+                expect(b"fino=> ")
+                os.write(master, b"workspace.note\r")
+                expect(b'"fresh"\r\n')
+                expect(b"fino=> ")
+
+                os.write(master, b"(do\r")
+                expect(b"...=> ")
+                os.write(master, b"\x1b[200~\xff")
+                expect(b"invalid UTF-8 input", b"Press Ctrl-C to resume")
+                expect(b"discard=> ")
+                # Deliver the rest of the paste only after the decoder has failed.
+                os.write(master, b'(set! workspace.note "oops")\r\x1b[201~')
+                expect(b"discard=> ")
+                os.write(master, b"\x03")
+                expect(b"fino=> ")
+                os.write(master, b"workspace.note\r")
+                expect(b'"fresh"\r\n')
+                expect(b"fino=> ")
+                os.write(master, b"\x04")
+                # Terminal restoration can block on undrained output on macOS.
+                deadline = time.monotonic() + 10
+                while data := read_terminal(deadline, "terminal EOF"):
+                    pending = (pending + data)[-2000:]
+                assert child.wait(timeout=max(0, deadline - time.monotonic())) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(master)
+        if slave is not None:
+            os.close(slave)
+
+
+if __name__ == "__main__":
+    check(sys.argv[1])

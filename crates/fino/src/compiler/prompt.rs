@@ -27,6 +27,7 @@ impl TypeNamespaces {
 
 pub(crate) enum Action {
     Evaluate,
+    Inspect,
     Define(String),
     Describe(crate::introspection::Detail, String),
 }
@@ -105,6 +106,11 @@ pub(crate) fn compile<'a>(
             ));
         }
         (value, Action::Define(name.raw.clone()))
+    } else if form.is_call("i") && emitter.resolve("i").is_none() {
+        let [_, target] = form.children.as_slice() else {
+            return Err(reader.error(form.origin.start, "expected (i EXPR)"));
+        };
+        (target, Action::Inspect)
     } else if (form.is_call("h") || form.is_call("s"))
         && emitter.resolve(form.children[0].raw()).is_none()
     {

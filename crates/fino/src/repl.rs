@@ -1,3 +1,5 @@
+mod inspect;
+
 use std::{
     collections::HashSet,
     fs,
@@ -27,7 +29,7 @@ pub struct Repl {
 /// full range of Luau values, including zero results and trailing nils.
 pub enum ReplInput {
     Incomplete,
-    /// Help or original source, formatted for verbatim display.
+    /// Inspection, help, or original source, formatted for verbatim display.
     Display(String),
     Values(MultiValue),
 }
@@ -125,6 +127,10 @@ impl Repl {
                     .call(())?;
                 match action {
                     prompt::Action::Evaluate => values,
+                    prompt::Action::Inspect => {
+                        let value = values.front().unwrap_or(&Value::Nil);
+                        return Ok(ReplInput::Display(inspect::inspect(value)?));
+                    }
                     prompt::Action::Define(name) => {
                         let value = values.front().cloned().unwrap_or(Value::Nil);
                         self.bindings.raw_set(name.as_str(), &value)?;
