@@ -84,3 +84,28 @@ target/debug/fino "$caller"
 ```
 
 The program prints `12, 14`. Copy both example files to a scratch directory and change `local first: number = totals[1]` to `local first: string = totals[1]`. Checking that copy points at `totals[1]` in the Luau caller.
+
+## Check mixed-language modules
+
+Fino emits strict Luau for `.clj` files. It stages handwritten `.luau` and Luau-compatible `.lua` files with their `--!strict`, `--!nonstrict`, or `--!nocheck` header intact. Files without a mode header use the analyzer's default, `nonstrict`. The checker follows direct literal imports and stages the reachable modules without executing their runtime code. [Luau checking modes](https://luau.org/types/#type-inference-modes)
+
+Relative `require` paths start from the file containing the import. With no extension, Fino looks for a file ending in `.clj`, `.luau`, or `.lua`, or an `init` file with one of those extensions inside the named directory. If multiple files match, write the path and extension explicitly. The shipped standard library uses the `@fino/` namespace.
+
+A file-backed Rust host can supply other `@` aliases through the VM's global `require`, and can inject runtime capabilities through `ctx`. For a checked program, use a typed `ctx` contract for host capabilities or import a local module the checker can resolve. Standalone bundling follows direct literal relative imports and built-in modules. When porting Lua code, check its dependencies on host APIs, package loaders, and Lua libraries against what the target host provides. [Luau compatibility](https://luau.org/compatibility/)
+
+### Use a matching analyzer
+
+`fino check` runs the `luau-analyze` found on `PATH`. Find the embedded Luau version in the `luau0-src` entry in `Cargo.lock` and use the matching upstream release archive for your platform. This checkout uses Luau 0.748. Extract the archive and put the directory containing `luau-analyze` on `PATH` before checking. [Pinned dependency](../Cargo.lock) · [Luau 0.748 downloads](https://github.com/luau-lang/luau/releases/tag/0.748)
+
+## Validate rows from untyped Lua
+
+The Lua producer returns a row whose fields are only known at runtime. The Fino caller takes the result as `unknown`, checks that it is a table, and reads the two raw fields. It validates each field as a number before constructing the checked `Row` passed to the existing mapper. The `any` binding is limited to the raw table lookups, and each lookup result enters the field check as `unknown`. A value supplied by `__index` cannot satisfy a required raw field. [Untyped producer](../crates/fino/examples/type-exports/legacy-row.lua) · [Fino shape check](../crates/fino/examples/type-exports/from-lua.clj)
+
+```sh
+script=crates/fino/examples/type-exports/from-lua.clj
+target/debug/fino check "$script"
+target/debug/fino "$script"
+target/debug/fino "$script" bad-price
+```
+
+The valid row prints `12`. The malformed row raises `row.price must be a number` at the guard before the mapper runs.

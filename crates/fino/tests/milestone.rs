@@ -316,6 +316,72 @@ fn strict_luau_checks_a_fino_exported_row_and_its_mapped_numbers() {
 }
 
 #[test]
+fn handwritten_imports_keep_their_type_checking_modes() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let entry = dir.join("main.clj");
+    let handwritten = "local function price(row) return row.price end\n\
+        return { inferred = price(false), known = math.sin(false) }\n";
+    for extension in ["lua", "luau"] {
+        let name = format!("probe.{extension}");
+        fs::write(&entry, format!("{{:main (fn [] (require \"./{name}\"))}}")).unwrap();
+        for (header, line, inferred, known) in [
+            ("--!strict\n", 3, true, true),
+            ("--!nonstrict\n", 3, false, true),
+            ("--!nocheck\n", 3, false, false),
+            ("", 2, false, true),
+        ] {
+            fs::write(dir.join(&name), format!("{header}{handwritten}")).unwrap();
+            let output = fino(dir, &["check", "main.clj"]);
+            assert!(output.stdout.is_empty(), "{output:?}");
+            let diagnostic = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.success(), !known && !inferred, "{diagnostic}");
+            assert_eq!(
+                diagnostic.matches("TypeError:").count(),
+                usize::from(inferred) + usize::from(known),
+                "{name} with {header:?}: {diagnostic}"
+            );
+            assert_eq!(
+                diagnostic.contains(&format!("{name}:{line}:27: TypeError:")),
+                inferred,
+                "{diagnostic}"
+            );
+            assert_eq!(
+                diagnostic.contains(&format!("{name}:{line}:52: TypeError:")),
+                known,
+                "{diagnostic}"
+            );
+        }
+    }
+}
+
+#[test]
+fn untyped_lua_rows_are_validated_before_mapping() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/type-exports");
+    assert_eq!(success(fino(&dir, &["check", "from-lua.clj"])), "");
+    assert_eq!(success(fino(&dir, &["from-lua.clj"])), "12\n");
+    for (case, line, message) in [
+        ("bad-price", 9, "row.price must be a number"),
+        ("missing-quantity", 10, "row.quantity must be a number"),
+        ("not-a-table", 5, "row must be a table"),
+        ("virtual-price", 9, "row.price must be a number"),
+    ] {
+        let output = fino(&dir, &["from-lua.clj", case]);
+        assert!(!output.status.success(), "{case}: {output:?}");
+        assert!(output.stdout.is_empty(), "{case}: {output:?}");
+        let diagnostic = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            diagnostic.contains(&format!("from-lua.clj:{line}: {message}")),
+            "{case}: {diagnostic}"
+        );
+        assert!(
+            !diagnostic.contains("@fino/array.clj"),
+            "{case}: {diagnostic}"
+        );
+    }
+}
+
+#[test]
 fn mixed_runtime_errors_report_original_fino_and_luau_lines() -> mlua::Result<()> {
     let temp = tempfile::tempdir()?;
     let dir = temp.path().canonicalize()?;

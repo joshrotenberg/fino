@@ -6,7 +6,7 @@ For a runnable introduction to tables, lexical bindings, multiple returns and ma
 
 ## Run a script
 
-Build from the root of this checkout with Rust and Cargo. The strict checker also needs `luau-analyze` on your path. On macOS it is included in the Homebrew `luau` package. The runner embeds Luau.
+Build from the root of this checkout with Rust and Cargo. The runner embeds Luau. To use `fino check`, put `luau-analyze` on your path. See [Use a matching analyzer](docs/language.md#use-a-matching-analyzer) for the release that matches this checkout.
 
 ```sh
 cargo build --locked
