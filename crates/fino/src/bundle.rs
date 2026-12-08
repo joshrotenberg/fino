@@ -14,6 +14,7 @@ use crate::{
     frontend::Definition,
     introspection,
     modules::{self, ModuleId, SourceFiles, imports::bundle_imports},
+    stdlib::NativeModule,
 };
 
 /// Versioned header followed by a little-endian manifest length, the JSON
@@ -65,6 +66,8 @@ struct Module {
     name: String,
     imports: BTreeMap<String, usize>,
     size: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native: Option<NativeModule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     definitions: Vec<Definition>,
 }
@@ -111,22 +114,27 @@ impl Collector {
         if let Some(id) = self.ids.get(module_id) {
             return Ok(*id);
         }
+        let id = self.manifest.modules.len();
+        let native = module_id.native();
         let source = self.files.read(module_id)?;
         let luau = source.luau();
-        // Use the same Luau compiler as execution before asking the import
-        // scanner to parse the already-valid module.
-        let code = self.compiler.compile(luau).map_err(|error| match error {
-            Error::SyntaxError { message, .. } if source.generated.is_none() => {
-                format!("{}:{message}", path.display())
-            }
-            _ => format!("{}: {error}", path.display()),
-        })?;
-        let bytes = if self.manifest.bytecode_abi.is_some() {
-            &code
+        let bytecode;
+        let bytes = if native.is_some() {
+            &[][..]
         } else {
-            luau.as_bytes()
+            // Validate source with the runtime compiler before scanning imports.
+            bytecode = self.compiler.compile(luau).map_err(|error| match error {
+                Error::SyntaxError { message, .. } if source.generated.is_none() => {
+                    format!("{}:{message}", path.display())
+                }
+                _ => format!("{}: {error}", path.display()),
+            })?;
+            if self.manifest.bytecode_abi.is_some() {
+                bytecode.as_slice()
+            } else {
+                luau.as_bytes()
+            }
         };
-        let id = self.manifest.modules.len();
         // A cycle among literal paths is legal when one require is deferred
         // inside a function. Only an actual cycle of initializers is an error.
         self.ids.insert(module_id.clone(), id);
@@ -138,8 +146,12 @@ impl Collector {
             },
             imports: BTreeMap::new(),
             size: bytes.len(),
+            native,
             definitions: source.definitions().to_vec(),
         });
+        if native.is_some() {
+            return Ok(id);
+        }
         let sites = bundle_imports(luau)
             .map_err(|(span, message)| source.diagnostic(path, span, &message))?;
         for (literal, spec) in sites {
@@ -246,20 +258,27 @@ pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
             imports.raw_set(spec, record)?;
         }
         let require: Function = make_require.call(imports)?;
-        let environment = modules::environment_with_require(lua, require.clone())?;
-        let chunk_name = if module.name.ends_with(".clj") {
-            format!("=generated Luau for {}", module.name)
+        let content = take(&mut bytes, module.size)?;
+        let chunk = if let Some(native) = module.native {
+            if !content.is_empty() || id == 0 {
+                return Err(Error::runtime("invalid native module in Fino bundle"));
+            }
+            lua.create_function(move |lua, ()| native.initialize(lua))?
         } else {
-            format!("@{}", module.name)
+            let environment = modules::environment_with_require(lua, require.clone())?;
+            let chunk_name = if module.name.ends_with(".clj") {
+                format!("=generated Luau for {}", module.name)
+            } else {
+                format!("@{}", module.name)
+            };
+            let chunk_name =
+                introspection::register(lua, &module.name, chunk_name, &module.definitions)?;
+            lua.load(content)
+                .set_mode(mode)
+                .set_name(chunk_name)
+                .set_environment(environment)
+                .into_function()?
         };
-        let chunk_name =
-            introspection::register(lua, &module.name, chunk_name, &module.definitions)?;
-        let chunk = lua
-            .load(take(&mut bytes, module.size)?)
-            .set_mode(mode)
-            .set_name(chunk_name)
-            .set_environment(environment)
-            .into_function()?;
         let record = &records[id];
         record.raw_set("name", module.name.as_str())?;
         record.raw_set("chunk", chunk)?;

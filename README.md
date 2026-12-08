@@ -243,6 +243,22 @@ This prints `20, 40`. The checker infers the callback's element type and the res
 
 This prints `2`. The checker infers the key and row types for grouping. Sorting uses an explicit Luau generic to connect the comparator's argument types with the array's element type. [Grouping source](crates/fino/stdlib/array.clj) · [Sorting source](crates/fino/stdlib/array-sort.luau)
 
+## Encode and decode JSON
+
+`@fino/json` works in the CLI, in an embedded Fino module, and in standalone executables. An empty table encodes as `{}`. Use `(json.array)` to create an empty array or `(json.array values)` to make a shallow array copy. Decoded arrays retain their array shape when emptied. `json.null` preserves null fields and array positions. Luau `nil` means absence.
+
+```clojure
+(let [json (require "@fino/json")]
+  {:main (fn []
+           (print (json.encode (json.array)))
+           (print (json.encode (json.decode "{}")))
+           (print (json.encode (json.decode "[null,{},[],false]"))))})
+```
+
+The three lines are `[]`, `{}`, and `[null,{},[],false]`. Objects use UTF-8 string keys and arrays use dense indices starting at 1. The encoder rejects cycles, holes, mixed table keys, invalid UTF-8, and unsupported values. Numbers must be finite. Integral values must be within ±9,007,199,254,740,991. Fractional numbers use ordinary floating-point precision.
+
+Each operation handles one complete document, up to 16 MiB and 127 nested containers. The checker treats decoded data as `unknown`. Syntax and data errors raise runtime errors. Duplicate object keys use the last value when decoding, and encoded object key order is unspecified. [JSON tests](crates/fino/tests/json.rs)
+
 ## Development
 
 ```sh

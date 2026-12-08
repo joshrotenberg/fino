@@ -8,6 +8,7 @@ mod frontend;
 mod fs;
 mod interrupt;
 mod introspection;
+mod json;
 mod modules;
 mod output;
 mod paths;

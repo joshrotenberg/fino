@@ -27,6 +27,13 @@ pub(crate) enum ModuleId {
 }
 
 impl ModuleId {
+    pub fn native(&self) -> Option<stdlib::NativeModule> {
+        match self {
+            Self::Standard(module) => module.native(),
+            Self::File(_) => None,
+        }
+    }
+
     pub fn file(path: &Path) -> Result<Self, String> {
         path.canonicalize()
             .map(Self::File)
@@ -343,31 +350,35 @@ pub(crate) fn eval_with_sources(
     // Ctrl-C interrupted a macro VM during expansion.
     crate::InterruptHandle::check_active()?;
     let source = source.map_err(Error::runtime)?;
-    let env = module_environment(lua, id, files)?;
-    let chunk_name = if source.generated.is_some() {
-        format!("=generated Luau for {}", path.display())
+    let export = if let Some(native) = id.native() {
+        Value::Table(native.initialize(lua)?)
     } else {
-        format!("@{}", path.display())
+        let env = module_environment(lua, id, files)?;
+        let chunk_name = if source.generated.is_some() {
+            format!("=generated Luau for {}", path.display())
+        } else {
+            format!("@{}", path.display())
+        };
+        let chunk_name = introspection::register(
+            lua,
+            &path.to_string_lossy(),
+            chunk_name,
+            source.definitions(),
+        )?;
+        let mut values: MultiValue = lua
+            .load(source.luau())
+            .set_environment(env)
+            .set_mode(ChunkMode::Text)
+            .set_name(chunk_name)
+            .call(())?;
+        if values.len() > 1 {
+            return Err(Error::runtime(format!(
+                "{}: module must return a single export",
+                path.display()
+            )));
+        }
+        values.pop_front().unwrap_or(Value::Nil)
     };
-    let chunk_name = introspection::register(
-        lua,
-        &path.to_string_lossy(),
-        chunk_name,
-        source.definitions(),
-    )?;
-    let mut values: MultiValue = lua
-        .load(source.luau())
-        .set_environment(env)
-        .set_mode(ChunkMode::Text)
-        .set_name(chunk_name)
-        .call(())?;
-    if values.len() > 1 {
-        return Err(Error::runtime(format!(
-            "{}: module must return a single export",
-            path.display()
-        )));
-    }
-    let export = values.pop_front().unwrap_or(Value::Nil);
     cache.borrow_mut::<ModuleCache>()?.values.insert(
         id.clone(),
         LoadedModule {

@@ -10,6 +10,7 @@ pub(crate) enum Module {
     EnvTypes,
     Io,
     IoTypes,
+    Json,
     Path,
     PathTypes,
 }
@@ -25,6 +26,7 @@ impl Module {
             "@fino/env-types" => Some(Self::EnvTypes),
             "@fino/io" => Some(Self::Io),
             "@fino/io-types" => Some(Self::IoTypes),
+            "@fino/json" => Some(Self::Json),
             "@fino/path" => Some(Self::Path),
             "@fino/path-types" => Some(Self::PathTypes),
             _ => None,
@@ -41,8 +43,16 @@ impl Module {
             Self::EnvTypes => "@fino/env-types.luau",
             Self::Io => "@fino/io.clj",
             Self::IoTypes => "@fino/io-types.luau",
+            Self::Json => "@fino/json.luau",
             Self::Path => "@fino/path.clj",
             Self::PathTypes => "@fino/path-types.luau",
+        }
+    }
+
+    pub(crate) fn native(self) -> Option<NativeModule> {
+        match self {
+            Self::Json => Some(NativeModule::Json),
+            _ => None,
         }
     }
 
@@ -56,8 +66,23 @@ impl Module {
             Self::EnvTypes => include_str!("../stdlib/env-types.luau"),
             Self::Io => include_str!("../stdlib/io.clj"),
             Self::IoTypes => include_str!("../stdlib/io-types.luau"),
+            Self::Json => include_str!("../stdlib/json.luau"),
             Self::Path => include_str!("../stdlib/path.clj"),
             Self::PathTypes => include_str!("../stdlib/path-types.luau"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NativeModule {
+    Json,
+}
+
+impl NativeModule {
+    pub(crate) fn initialize(self, lua: &mlua::Lua) -> mlua::Result<mlua::Table> {
+        match self {
+            Self::Json => crate::json::module(lua),
         }
     }
 }
