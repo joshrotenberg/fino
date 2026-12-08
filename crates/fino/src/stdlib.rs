@@ -4,6 +4,10 @@
 pub(crate) enum Module {
     Fs,
     FsTypes,
+    Env,
+    EnvTypes,
+    Io,
+    IoTypes,
     Path,
     PathTypes,
 }
@@ -13,6 +17,10 @@ impl Module {
         match spec {
             "@fino/fs" => Some(Self::Fs),
             "@fino/fs-types" => Some(Self::FsTypes),
+            "@fino/env" => Some(Self::Env),
+            "@fino/env-types" => Some(Self::EnvTypes),
+            "@fino/io" => Some(Self::Io),
+            "@fino/io-types" => Some(Self::IoTypes),
             "@fino/path" => Some(Self::Path),
             "@fino/path-types" => Some(Self::PathTypes),
             _ => None,
@@ -23,6 +31,10 @@ impl Module {
         match self {
             Self::Fs => "@fino/fs.clj",
             Self::FsTypes => "@fino/fs-types.luau",
+            Self::Env => "@fino/env.clj",
+            Self::EnvTypes => "@fino/env-types.luau",
+            Self::Io => "@fino/io.clj",
+            Self::IoTypes => "@fino/io-types.luau",
             Self::Path => "@fino/path.clj",
             Self::PathTypes => "@fino/path-types.luau",
         }
@@ -32,6 +44,10 @@ impl Module {
         match self {
             Self::Fs => include_str!("../stdlib/fs.clj"),
             Self::FsTypes => include_str!("../stdlib/fs-types.luau"),
+            Self::Env => include_str!("../stdlib/env.clj"),
+            Self::EnvTypes => include_str!("../stdlib/env-types.luau"),
+            Self::Io => include_str!("../stdlib/io.clj"),
+            Self::IoTypes => include_str!("../stdlib/io-types.luau"),
             Self::Path => include_str!("../stdlib/path.clj"),
             Self::PathTypes => include_str!("../stdlib/path-types.luau"),
         }

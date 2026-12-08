@@ -184,6 +184,19 @@ Both directory runs print the same rows and `TOTAL: 13 bytes, 2 lines, 3 words`.
 
 Start with `-i` to inspect the returned report. After editing a row, call `(workspace.refresh)` to recompute totals from the same in-memory rows. `(workspace.format)` returns the current text report.
 
+## Read environment values and write output
+
+`@fino/env` looks up a variable through `ctx.env`. An absent variable returns `nil` and a defined empty variable returns `""`. Names must be UTF-8. On Unix, values preserve the original bytes. On Windows, values use Rust’s OS-string encoding, and a console stream requires valid UTF-8.
+
+```clojure
+(let [env (require "@fino/env")
+      io (require "@fino/io")]
+  {:main (fn [ctx _argv]
+           (io.write-line ctx (or (env.get ctx "FINO_GREETING") "hello")))})
+```
+
+`io.write-line` and `io.write-error-line` write to stdout and stderr respectively. The CLI provider appends a newline, flushes the stream and reports failures to the script. Embedders can supply matching tables or opt in to `fino::environment` and `fino::standard_io`. The contracts live in `@fino/env-types` and `@fino/io-types`. [Provider contract](crates/fino/stdlib/io-types.luau) · [Embedded checks](crates/fino/tests/environment_io.rs)
+
 ## Development
 
 ```sh

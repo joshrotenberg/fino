@@ -18,6 +18,7 @@
 
 (let [fs (require "@fino/fs")
       path (require "@fino/path")
+      io (require "@fino/io")
       fs-types (require "@fino/fs-types")
       types (require "./types")
       describe-row (fn [^types.Row row]
@@ -59,7 +60,7 @@
       print-report
       (fn [^types.ReportContext ctx ^types.Paths filenames]
         (let [workspace (report ctx filenames)]
-          (ctx.io.write-line (workspace.format))
+          (io.write-line ctx (workspace.format))
           workspace))
       files-task (fn [^types.ReportContext ctx ^types.Paths argv]
                    (assert (> (len argv) 0) "Usage: fino task SCRIPT report FILE [FILE ...]")

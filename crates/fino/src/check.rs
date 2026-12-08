@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    io::{self, Write},
     ops::Range,
     path::{Path, PathBuf},
     process::Command,
@@ -179,8 +180,9 @@ pub(crate) fn check_file(path: &Path) -> Result<(), String> {
         }
     }
     if output.status.success() {
+        let mut stderr = io::stderr().lock();
         for message in messages {
-            eprintln!("{message}");
+            writeln!(stderr, "{message}").map_err(|error| format!("stderr: {error}"))?;
         }
         Ok(())
     } else if messages.is_empty() {

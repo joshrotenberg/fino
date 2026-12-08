@@ -1,8 +1,9 @@
 --!strict
 local fs = require("@fino/fs-types")
 local path = require("@fino/path-types")
+local io = require("@fino/io-types")
 
-export type ReportContext = fs.Context & {io: {["write-line"]: (string) -> ()}}
+export type ReportContext = fs.Context & io.OutputContext
 export type Context = path.Context & ReportContext & {fs: {
     read: (string) -> string,
     list: (string) -> fs.Entries,

@@ -28,7 +28,7 @@ fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            let _ = writeln!(io::stderr().lock(), "{e}");
             if e.downcast_ref::<mlua::Error>()
                 .and_then(mlua::Error::downcast_ref::<Interrupted>)
                 .is_some()
@@ -172,7 +172,11 @@ fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(),
     let ctx = fino::standard_context(&lua, interrupt.clone())?;
     ctx.raw_set("fs", fino::disk_filesystem(&lua)?)?;
     ctx.raw_set("path", fino::native_paths(&lua)?)?;
-    ctx.raw_set("io", fino::standard_output(&lua)?)?;
+    ctx.raw_set("io", fino::standard_io(&lua)?)?;
+    ctx.raw_set(
+        "env",
+        fino::environment(&lua, |name| std::env::var_os(name))?,
+    )?;
     if interactive {
         let workspace = interrupt.run(|| function.call::<Value>((&ctx, &argv)))?;
         let mut repl = match packaged_env {

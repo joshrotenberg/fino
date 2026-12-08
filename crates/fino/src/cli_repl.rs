@@ -48,7 +48,11 @@ pub(super) fn run(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<
     let mut source = Vec::new();
     while input.read_until(b'\n', &mut source)? != 0 {
         match std::str::from_utf8(&source) {
-            Err(e) => eprintln!("<repl>: invalid UTF-8 at byte {}", e.valid_up_to() + 1),
+            Err(e) => writeln!(
+                io::stderr().lock(),
+                "<repl>: invalid UTF-8 at byte {}",
+                e.valid_up_to() + 1
+            )?,
             Ok(text) => {
                 if !evaluate(repl, text, interrupt, &mut output)? {
                     continue;
@@ -185,9 +189,10 @@ fn run_terminal(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<()
                 // The editor may have lost a bracketed paste's end marker.
                 // Later input could still belong to that discarded paste.
                 terminal.discarding = true;
-                eprintln!(
+                writeln!(
+                    io::stderr().lock(),
                     "<repl>: invalid {encoding} input. Press Ctrl-C to resume or Ctrl-D to exit."
-                );
+                )?;
             }
         }
         terminal.prefix.clear();
@@ -221,7 +226,7 @@ fn evaluate(
             output.flush()?;
         }
         Ok(ReplInput::Values(_)) => {}
-        Err(error) => eprintln!("{error}"),
+        Err(error) => writeln!(io::stderr().lock(), "{error}")?,
     }
     Ok(true)
 }
