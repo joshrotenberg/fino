@@ -19,28 +19,8 @@ use crate::cli_input::Input;
 
 use fino::{
     InterruptHandle, Repl, ReplInput,
-    mlua::{self, Function, Lua, MultiValue, Value},
+    mlua::{self, Value},
 };
-
-// Luau's print buffers C stdout when piped. Use the same stream as the prompt
-// and result printer so a caller can read each response before sending the next.
-pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
-    let tostring: Function = lua.globals().get("tostring")?;
-    let print = lua.create_function(move |_, values: MultiValue| {
-        let mut stdout = io::stdout().lock();
-        for (i, value) in values.into_iter().enumerate() {
-            let text: mlua::LuaString = tostring.call(value)?;
-            if i != 0 {
-                stdout.write_all(b"\t")?;
-            }
-            stdout.write_all(&text.as_bytes())?;
-        }
-        writeln!(stdout)?;
-        stdout.flush()?;
-        Ok(())
-    })?;
-    lua.globals().set("print", print)
-}
 
 pub(super) fn run(repl: &mut Repl, input: &Input, interrupt: &InterruptHandle) -> mlua::Result<()> {
     let terminal = io::stdin().is_terminal() && io::stdout().is_terminal();

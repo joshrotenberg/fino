@@ -138,7 +138,7 @@ fn with_runtime(
     let lua = Lua::new();
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
     if interactive {
-        cli_repl::install_print(&lua)?;
+        fino::install_print(&lua)?;
     }
     let interrupt = InterruptHandle::default();
     interrupt.install_vm_hook(&lua);

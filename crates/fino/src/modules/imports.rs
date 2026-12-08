@@ -1,5 +1,6 @@
 //! Recognize only direct, static imports. Table fields and type names called
 //! `require` are ordinary data and never participate in dependency discovery.
+use super::ModuleAliases;
 use std::{collections::BTreeMap, ops::Range};
 
 use full_moon::{
@@ -10,7 +11,8 @@ use full_moon::{
 };
 
 #[derive(Default)]
-struct Finder {
+struct Finder<'a> {
+    aliases: Option<&'a ModuleAliases>,
     sites: BTreeMap<usize, (Range<usize>, String)>,
     shadowed: Vec<Range<usize>>,
     bundle: bool,
@@ -90,7 +92,7 @@ fn function_body_start(body: &ast::FunctionBody) -> Position {
         .unwrap_or_else(|| body.end_token().token().start_position())
 }
 
-impl Finder {
+impl Finder<'_> {
     fn hide(&mut self, region: Option<(Position, Position)>) {
         if let Some((start, end)) = region {
             self.shadowed.push(start.bytes()..end.bytes());
@@ -141,7 +143,8 @@ impl Finder {
             Ok(path)
                 if path.starts_with("./")
                     || path.starts_with("../")
-                    || crate::stdlib::Module::named(&path).is_some() =>
+                    || crate::stdlib::Module::named(&path).is_some()
+                    || self.aliases.is_some_and(|a| a.0.contains_key(&path)) =>
             {
                 let token = arg.token();
                 let span = token.start_position().bytes()..token.end_position().bytes();
@@ -156,7 +159,7 @@ impl Finder {
     }
 }
 
-impl Visitor for Finder {
+impl Visitor for Finder<'_> {
     fn visit_block(&mut self, block: &ast::Block) {
         self.hide(first_local_require(block).zip(block.end_position()));
     }
@@ -218,8 +221,13 @@ impl Visitor for Finder {
     }
 }
 
-fn scan(source: &str, bundle: bool) -> Result<Finder, Box<full_moon::Error>> {
+fn scan<'a>(
+    source: &str,
+    bundle: bool,
+    aliases: Option<&'a ModuleAliases>,
+) -> Result<Finder<'a>, Box<full_moon::Error>> {
     let mut finder = Finder {
+        aliases,
         bundle,
         ..Finder::default()
     };
@@ -239,12 +247,28 @@ fn scan(source: &str, bundle: bool) -> Result<Finder, Box<full_moon::Error>> {
 
 type Sites = Vec<(Range<usize>, String)>;
 
-pub(crate) fn import_sites(source: &str) -> Result<Sites, Box<full_moon::Error>> {
-    Ok(scan(source, false)?.sites.into_values().collect())
+pub(crate) fn relative_imports(source: &str) -> Result<Vec<String>, String> {
+    Ok(scan(source, false, None)
+        .map_err(|e| e.to_string())?
+        .sites
+        .into_values()
+        .map(|(_, path)| path)
+        .filter(|s| s.starts_with("./") || s.starts_with("../"))
+        .collect())
+}
+
+pub(crate) fn import_sites(
+    source: &str,
+    aliases: &ModuleAliases,
+) -> Result<Sites, Box<full_moon::Error>> {
+    Ok(scan(source, false, Some(aliases))?
+        .sites
+        .into_values()
+        .collect())
 }
 
 pub(crate) fn bundle_imports(source: &str) -> Result<Sites, (Range<usize>, String)> {
-    let finder = scan(source, true).map_err(|error| {
+    let finder = scan(source, true, None).map_err(|error| {
         let (start, end) = error.range();
         (
             start.bytes()..end.bytes(),
@@ -291,7 +315,7 @@ mod tests {
             end
             return require("./real-after").value
         "#;
-        let sites = import_sites(source).unwrap();
+        let sites = import_sites(source, &ModuleAliases::default()).unwrap();
         assert_eq!(
             sites
                 .iter()

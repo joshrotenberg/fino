@@ -47,7 +47,7 @@ impl Analyzer<'_> {
         let mut edits = Vec::new();
         let mut copied = 0;
         let diagnostic = |span, message: String| module.diagnostic(path, span, &message);
-        let imports = import_sites(text).map_err(|error| {
+        let imports = import_sites(text, &self.sources.aliases).map_err(|error| {
             let (start, end) = error.range();
             diagnostic(
                 start.bytes()..end.bytes(),
@@ -139,16 +139,29 @@ impl Analyzer<'_> {
 }
 
 pub(crate) fn check_file(path: &Path) -> Result<(), String> {
+    check_file_with_aliases(path, &crate::ModuleAliases::default())
+}
+
+pub(crate) fn check_file_with_aliases(
+    path: &Path,
+    aliases: &crate::ModuleAliases,
+) -> Result<(), String> {
+    let mut sources = SourceFiles::recording();
+    sources.aliases = aliases.clone();
+    check_graph(path, &ModuleId::file(path)?, sources)
+}
+
+pub(crate) fn check_graph(path: &Path, id: &ModuleId, sources: SourceFiles) -> Result<(), String> {
     let dir =
         tempfile::tempdir().map_err(|e| format!("could not create analyzer directory: {e}"))?;
     let mut analyzer = Analyzer {
         dir: dir.path(),
-        sources: SourceFiles::recording(),
+        sources,
         ids: HashMap::new(),
         active: Vec::new(),
         files: HashMap::new(),
     };
-    let mut roots = vec![analyzer.module(&ModuleId::file(path)?, path)?];
+    let mut roots = vec![analyzer.module(id, path)?];
     // Macro imports disappear from emitted Luau. Stage their original compiled
     // snapshots as additional analyzer roots. Following a transformer’s static
     // imports can discover more phase-only modules, including nested macros.

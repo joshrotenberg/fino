@@ -50,11 +50,9 @@ impl AsRef<Path> for ModuleId {
     }
 }
 
-fn resolve_recording(
-    importer: &Path,
-    spec: &str,
-    candidates_seen: Option<&Mutex<BTreeSet<PathBuf>>>,
-) -> Result<PathBuf, String> {
+/// Candidate paths for a literal relative import, in the VM's extension and
+/// directory-entry convention. The caller chooses how to open them.
+pub fn module_candidates(importer: &Path, spec: &str) -> Result<Vec<PathBuf>, String> {
     if !(spec.starts_with("./") || spec.starts_with("../"))
         || spec.contains('\\')
         || spec.chars().any(char::is_control)
@@ -67,7 +65,7 @@ fn resolve_recording(
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join(spec);
-    let candidates = if let Some(ext) = requested.extension() {
+    Ok(if let Some(ext) = requested.extension() {
         if !EXTENSIONS.iter().any(|allowed| ext == *allowed) {
             return Err(format!("unsupported module extension in {spec:?}"));
         }
@@ -82,7 +80,15 @@ fn resolve_recording(
                 ]
             })
             .collect()
-    };
+    })
+}
+
+fn resolve_recording(
+    importer: &Path,
+    spec: &str,
+    candidates_seen: Option<&Mutex<BTreeSet<PathBuf>>>,
+) -> Result<PathBuf, String> {
+    let candidates = module_candidates(importer, spec)?;
 
     if let Some(seen) = candidates_seen {
         seen.lock().unwrap().extend(candidates.iter().cloned());
@@ -118,6 +124,7 @@ fn resolve_recording(
 pub(crate) struct ModuleSource {
     pub original: String,
     pub generated: Option<Generated>,
+    shebang: bool,
     loaded_bindings: Option<Arc<compiler::LoadedBindings>>,
 }
 
@@ -134,15 +141,25 @@ impl ModuleSource {
             }
             ModuleId::Standard(module) => module.source().to_owned(),
         };
+        Self::from_text(path, original, files)
+    }
+
+    fn from_text(path: &Path, mut original: String, files: &SourceFiles) -> Result<Self, String> {
+        let shebang = original.starts_with("#!");
+        if shebang {
+            // Keep the newline so runtime frames and analyzer locations retain the physical line.
+            let end = original.find('\n').unwrap_or(original.len());
+            original.replace_range(..end, "");
+        }
         let (generated, loaded_bindings) = match path.extension().and_then(|s| s.to_str()) {
-            Some("clj") => {
+            Some("clj" | "fino") => {
                 let (code, bindings) = compiler::compile_with_sources(path, &original, files)?;
                 (Some(code), bindings.map(Arc::new))
             }
             Some("luau" | "lua") => (None, None),
             _ => {
                 return Err(format!(
-                    "{}: expected a .clj, .luau or .lua file",
+                    "{}: expected a .fino, .clj, .luau or .lua file",
                     path.display()
                 ));
             }
@@ -150,6 +167,7 @@ impl ModuleSource {
         Ok(Self {
             original,
             generated,
+            shebang,
             loaded_bindings,
         })
     }
@@ -175,13 +193,19 @@ impl ModuleSource {
     }
 
     pub fn is_script(&self, path: &Path) -> bool {
-        path.extension().is_some_and(|ext| ext == "luau")
-            && self
-                .original
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty() && !line.starts_with("--!"))
-                == Some("-- fino: script")
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("fino") => true,
+            Some("luau") => {
+                self.shebang
+                    || self
+                        .original
+                        .lines()
+                        .map(str::trim)
+                        .find(|line| !line.is_empty() && !line.starts_with("--!"))
+                        == Some("-- fino: script")
+            }
+            _ => false,
+        }
     }
 
     fn function(&self, lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Result<Function> {
@@ -246,17 +270,83 @@ pub(crate) fn source_diagnostic(
 // by a macro even when the call disappears from the expanded runtime program.
 type Snapshots = HashMap<ModuleId, Arc<ModuleSource>>;
 
+/// Host-provided names for source modules. Build one registry and use it for
+/// the checker and each VM that runs the same scripts.
+#[derive(Clone, Default)]
+pub struct ModuleAliases(Arc<HashMap<String, PathBuf>>);
+
+impl ModuleAliases {
+    pub fn register(&mut self, name: &str, source: &Path) -> Result<(), String> {
+        if !name.starts_with('@') || name.len() == 1 {
+            return Err(format!("expected an @ module alias, got {name:?}"));
+        }
+        if stdlib::Module::named(name).is_some() || self.0.contains_key(name) {
+            return Err(format!("module alias already defined: {name}"));
+        }
+        let path = std::path::absolute(source).map_err(|e| format!("{}: {e}", source.display()))?;
+        Arc::make_mut(&mut self.0).insert(name.to_owned(), path);
+        Ok(())
+    }
+
+    /// Install before loading modules. A VM keeps this snapshot for its lifetime.
+    pub fn install(&self, lua: &Lua) -> mlua::Result<()> {
+        if lua.app_data_ref::<Self>().is_some() {
+            return Err(Error::runtime(
+                "this VM already has a module alias registry",
+            ));
+        }
+        lua.set_app_data(self.clone());
+        Ok(())
+    }
+
+    /// Check with the same names while leaving runtime entry points dormant.
+    pub fn check_file(&self, path: &Path) -> Result<(), String> {
+        crate::check::check_file_with_aliases(path, self)
+    }
+
+    pub fn check_inline(
+        &self,
+        language: crate::InlineLanguage,
+        source: &str,
+    ) -> Result<(), String> {
+        let path = language.path();
+        let mut files = SourceFiles::recording();
+        files.aliases = self.clone();
+        let module = ModuleSource::from_text(path, source.to_owned(), &files)?;
+        let id = ModuleId::File(path.to_owned());
+        files
+            .snapshots
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .insert(id.clone(), Arc::new(module));
+        crate::check::check_graph(path, &id, files)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct SourceFiles {
+    pub(crate) aliases: ModuleAliases,
     snapshots: Option<Arc<Mutex<Snapshots>>>,
     candidates: Option<Arc<Mutex<BTreeSet<PathBuf>>>>,
 }
 
 impl SourceFiles {
+    pub(crate) fn for_vm(lua: &Lua) -> Self {
+        Self {
+            aliases: lua
+                .app_data_ref::<ModuleAliases>()
+                .map(|a| a.clone())
+                .unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+
     pub fn recording() -> Self {
         Self {
             snapshots: Some(Arc::default()),
-            candidates: None,
+            ..Self::default()
         }
     }
 
@@ -283,6 +373,9 @@ impl SourceFiles {
     pub fn resolve(&self, importer: &ModuleId, spec: &str) -> Result<ModuleId, String> {
         if let Some(module) = stdlib::Module::named(spec) {
             return Ok(ModuleId::Standard(module));
+        }
+        if let Some(path) = self.aliases.0.get(spec) {
+            return ModuleId::file(path);
         }
         match importer {
             ModuleId::File(path) => self.resolve_relative(path, spec),
@@ -361,14 +454,18 @@ impl Drop for Loading<'_> {
 
 pub(crate) fn eval_file(lua: &Lua, path: &Path) -> mlua::Result<Value> {
     let id = ModuleId::file(path).map_err(Error::runtime)?;
-    eval_with_sources(lua, &id, &SourceFiles::default())
+    eval_with_sources(lua, &id, &SourceFiles::for_vm(lua))
 }
 
 pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<Entry> {
     let id = ModuleId::file(path).map_err(Error::runtime)?;
-    let files = SourceFiles::default();
+    let files = SourceFiles::for_vm(lua);
     let mut entry_source = None;
-    if id.as_ref().extension().is_some_and(|ext| ext == "luau") {
+    if id
+        .as_ref()
+        .extension()
+        .is_some_and(|ext| ext == "luau" || ext == "fino")
+    {
         let cache = ModuleCache::for_vm(lua)?;
         {
             let state = cache.borrow::<ModuleCache>()?;
@@ -387,6 +484,18 @@ pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<Entry> {
     }
     let exports = eval_module(lua, &id, &files, entry_source)?;
     crate::module_exports(path, exports).map(Entry::Module)
+}
+
+pub(crate) fn load_inline(
+    lua: &Lua,
+    language: crate::InlineLanguage,
+    source: &str,
+) -> mlua::Result<Function> {
+    let files = SourceFiles::for_vm(lua);
+    let path = language.path();
+    let module =
+        ModuleSource::from_text(path, source.to_owned(), &files).map_err(Error::runtime)?;
+    module.function(lua, &ModuleId::File(path.to_owned()), &files)
 }
 
 pub(crate) fn script_import_error(path: &Path) -> String {
@@ -487,7 +596,10 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
     let importer = id.clone();
     let files = files.clone();
     let require = lua.create_function(move |lua, spec: String| {
-        if spec.starts_with('@') && stdlib::Module::named(&spec).is_none() {
+        if spec.starts_with('@')
+            && stdlib::Module::named(&spec).is_none()
+            && !files.aliases.0.contains_key(&spec)
+        {
             let host_require: Function = lua.globals().get("require")?;
             return host_require.call::<Value>(spec);
         }
@@ -570,6 +682,38 @@ mod tests {
         };
         assert_eq!(later.call::<Table>(())?.get::<i64>("words")?, 2);
         Ok(())
+    }
+
+    #[test]
+    fn file_aliases_share_the_relative_module_cache_and_checker_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = dir.path().join("api.luau");
+        let entry = dir.path().join("entry.luau");
+        fs::write(&api, "return require('./row')").unwrap();
+        fs::write(dir.path().join("row.luau"), "return { price = 7 }").unwrap();
+        fs::write(
+            &entry,
+            "--!strict\nlocal a = require('@app/api')\nassert(a == require('./api'))\nreturn a",
+        )
+        .unwrap();
+        let mut aliases = ModuleAliases::default();
+        aliases.register("@app/api", &api).unwrap();
+        aliases.check_file(&entry).unwrap();
+        let vm = Lua::new();
+        aliases.install(&vm).unwrap();
+        let module = crate::load_module(&vm, &entry).unwrap();
+        assert_eq!(module.get::<u32>("price").unwrap(), 7);
+
+        fs::write(
+            &entry,
+            "--!strict\nlocal price: string = require('@app/api').price\nreturn price",
+        )
+        .unwrap();
+        let error = aliases.check_file(&entry).unwrap_err();
+        assert!(
+            error.contains("entry.luau:2:") && error.contains("number"),
+            "{error}"
+        );
     }
 
     #[test]

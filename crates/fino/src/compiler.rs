@@ -99,10 +99,23 @@ pub(crate) fn compile_with_sources(
     files: &SourceFiles,
 ) -> Result<(Generated, Option<LoadedBindings>)> {
     let forms = expanded_forms(path, source, files)?;
-    emit(Reader { source, pos: 0 }, &forms).map_err(|error| format!("{}:{error}", path.display()))
+    emit(
+        Reader { source, pos: 0 },
+        &forms,
+        path.extension().is_some_and(|e| e == "fino"),
+    )
+    .map_err(|error| format!("{}:{error}", path.display()))
 }
 
 fn expanded_forms(path: &Path, source: &str, files: &SourceFiles) -> Result<Vec<Form>> {
+    let mut forms = read_forms(path, source)?;
+    if forms.iter().any(|f| f.is_call("require-macros")) {
+        forms = macros::expand(path, source, forms, files)?;
+    }
+    Ok(forms)
+}
+
+fn read_forms(path: &Path, source: &str) -> Result<Vec<Form>> {
     let mut reader = Reader { source, pos: 0 };
     let mut forms = Vec::new();
     loop {
@@ -114,17 +127,57 @@ fn expanded_forms(path: &Path, source: &str, files: &SourceFiles) -> Result<Vec<
             Form::read(&mut reader, 0).map_err(|error| format!("{}:{error}", path.display()))?,
         );
     }
-    if forms.iter().any(|f| f.is_call("require-macros")) {
-        forms = macros::expand(path, source, forms, files)?;
-    }
     Ok(forms)
 }
 
-fn emit<'a>(reader: Reader<'a>, forms: &'a [Form]) -> Result<(Generated, Option<LoadedBindings>)> {
+/// Discover authored imports without loading or executing a macro module.
+pub(crate) fn staging_imports(path: &Path, source: &str) -> Result<Vec<String>> {
+    let forms = read_forms(path, source)?;
+    if !forms.iter().any(|f| f.is_call("require-macros")) {
+        let (generated, _) = emit(
+            Reader { source, pos: 0 },
+            &forms,
+            path.extension().is_some_and(|ext| ext == "fino"),
+        )?;
+        return crate::modules::imports::relative_imports(&generated.text);
+    }
+    // Expansion belongs to the guest. In macro sources collect written
+    // literal calls conservatively, including imports of transformers.
+    fn collect(form: &Form, paths: &mut Vec<String>) {
+        if (form.is_call("require") || form.is_call("require-macros"))
+            && let Some(arg) = form.children.get(1)
+            && let Ok(spec) = serde_json::from_str::<String>(arg.raw())
+            && (spec.starts_with("./") || spec.starts_with("../"))
+        {
+            paths.push(spec);
+        }
+        for child in &form.children {
+            collect(child, paths);
+        }
+    }
+    let mut paths = Vec::new();
+    for form in &forms {
+        collect(form, &mut paths);
+    }
+    Ok(paths)
+}
+
+fn emit<'a>(
+    reader: Reader<'a>,
+    forms: &'a [Form],
+    script: bool,
+) -> Result<(Generated, Option<LoadedBindings>)> {
     let Some((last, earlier)) = forms.split_last() else {
         return Err(reader.error(0, "expected a script expression"));
     };
     let mut emitter = Emitter::new(reader);
+    if script {
+        emitter.write("local _ctx, _argv: {string} = ...\n");
+        for (name, local) in [("ctx", "_ctx"), ("argv", "_argv")] {
+            emitter.used.insert(local.to_owned());
+            emitter.locals.push((name.to_owned(), local.to_owned()));
+        }
+    }
     emitter.register_exported_types(earlier)?;
     emitter.loading = reload::LoadingBindings::for_tail(last);
     for form in earlier {

@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use mlua::{Error, Lua, Table, Value};
+use mlua::{Error, Function, Lua, MultiValue, Table, Value};
 
 fn write_line(
     value: Value,
@@ -40,4 +40,23 @@ pub fn standard_io(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     Ok(output)
+}
+
+/// Route Luau print through the same stdout as CLI output, flushing even when piped.
+pub fn install_print(lua: &Lua) -> mlua::Result<()> {
+    let tostring: Function = lua.globals().get("tostring")?;
+    let print = lua.create_function(move |_, values: MultiValue| {
+        let mut stdout = io::stdout().lock();
+        for (i, value) in values.into_iter().enumerate() {
+            let text: mlua::LuaString = tostring.call(value)?;
+            if i != 0 {
+                stdout.write_all(b"\t")?;
+            }
+            stdout.write_all(&text.as_bytes())?;
+        }
+        writeln!(stdout)?;
+        stdout.flush()?;
+        Ok(())
+    })?;
+    lua.globals().set("print", print)
 }
