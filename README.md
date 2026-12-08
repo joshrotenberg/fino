@@ -210,6 +210,21 @@ Start with `-i` to inspect the returned report. After editing a row, call `(work
 
 A piped REPL and its scripts take turns reading the same stream. In a terminal, the script reads from stdin during evaluation, and the editor handles commands when control returns to the prompt. On Unix, Ctrl-C interrupts a waiting read and leaves a live REPL usable. On Unix, a script read from a terminal reopens the stdin device for interruptible reads, so the device must be accessible to the runner. An embedded host supplies `ctx.io["read-line"]` to choose the input source. [Input contract](crates/fino/stdlib/io-types.luau) · [CLI and embedding tests](crates/fino/tests/input.rs)
 
+## Transform dense arrays
+
+`@fino/array` provides `(array.map f values)` and `(array.filter pred values)` for dense, 1-based Luau arrays. Both visit elements in order and return fresh outer tables. A filtered row is the original Luau table. Mapping can return the same row or a different value. Each map call uses the callback's first result and raises an error if that result is `nil`. Filtering retains an element when the predicate's first result is truthy. [Fino implementations](crates/fino/stdlib/array.clj)
+
+```clojure
+(let [array (require "@fino/array")]
+  {:main (fn []
+           (let [even? (fn [^number n] (= (% n 2) 0))
+                 times-ten (fn [^number n] (* n 10))
+                 evens (array.filter even? [1 2 3 4])]
+             (print (table.concat (array.map times-ten evens) ", "))))})
+```
+
+This prints `20, 40`. The checker infers the callback's element type and the result's element type. [Checker and Rust embedding tests](crates/fino/tests/array.rs)
+
 ## Development
 
 ```sh
