@@ -4,7 +4,7 @@ local mcp = require("@fino/mcp")
 local io = require("@fino/io-types")
 
 type Object = {[string]: unknown}
-type Field = {key: string, luauType: string, integer: boolean}
+type Property = {key: string, schema: Object, required: boolean}
 
 local scalar: {[string]: string} = {
     string = "string",
@@ -13,73 +13,142 @@ local scalar: {[string]: string} = {
     integer = "number",
 }
 
-local function fields(schema: Object, label: string): {Field}
+local function properties(schema: Object, label: string): {Property}
     assert(schema.type == "object" and schema.additionalProperties == false, label .. ": expected a closed object")
-    local properties = schema.properties
+    local declared = schema.properties
     local required = schema.required
-    assert(type(properties) == "table" and type(required) == "table", label .. ": expected properties and required")
+    assert(type(declared) == "table", label .. ": expected properties")
+    assert(required == nil or type(required) == "table", label .. ": expected a required field list")
 
-    local result: {Field} = {}
     local seen: {[string]: boolean} = {}
-    for index, key in required :: {[number]: unknown} do
-        assert(index == #result + 1 and type(key) == "string" and not seen[key], label .. ": invalid required field list")
-        local prop = (properties :: Object)[key]
-        assert(type(prop) == "table", label .. ": missing schema for " .. key)
-        local kind = (prop :: Object).type
-        assert(type(kind) == "string", label .. ": expected a scalar type for " .. key)
-        local luauType = scalar[kind]
-        assert(luauType, label .. ": unsupported type " .. kind .. " for " .. key)
+    local count = 0
+    for index, key in (required or {}) :: {[number]: unknown} do
+        assert(index == count + 1 and type(key) == "string" and not seen[key], label .. ": invalid required field list")
+        assert((declared :: Object)[key] ~= nil, label .. ": missing schema for " .. key)
         seen[key] = true
-        table.insert(result, {key = key, luauType = luauType, integer = kind == "integer"})
+        count += 1
     end
-    for key in properties :: Object do
-        assert(type(key) == "string" and seen[key], label .. ": every property must be required")
+    local result: {Property} = {}
+    for key, property in declared :: Object do
+        assert(type(key) == "string" and type(property) == "table", label .. ": expected named property schemas")
+        table.insert(result, {key = key, schema = property :: Object, required = seen[key] == true})
     end
-    table.sort(result, function(a: Field, b: Field): boolean
+    table.sort(result, function(a: Property, b: Property): boolean
         return a.key < b.key
     end)
     return result
 end
 
-local function recordType(record: {Field}): string
-    local entries = {}
-    for _, field in record do
-        table.insert(entries, string.format("[%q]: %s", field.key, field.luauType))
+local function scalarType(kind: unknown, label: string): string
+    assert(type(kind) == "string", label .. ": expected a scalar type")
+    return assert(scalar[kind], label .. ": unsupported scalar type " .. kind)
+end
+
+local function inputScalar(schema: Object, kind: unknown, label: string): string
+    local luauType = scalarType(kind, label)
+    local enum = schema.enum
+    if enum == nil then
+        return luauType
     end
-    return "{ " .. table.concat(entries, ", ") .. " }"
+    assert(kind == "string" and type(enum) == "table", label .. ": expected a string enum")
+    local choices = {}
+    for index, value in enum :: {[number]: unknown} do
+        assert(index == #choices + 1 and type(value) == "string", label .. ": expected string enum values")
+        table.insert(choices, string.format("%q", value))
+    end
+    assert(#choices > 0, label .. ": expected at least one enum value")
+    table.sort(choices)
+    return "(" .. table.concat(choices, " | ") .. ")"
+end
+
+local function inputKind(prop: Property, label: string): unknown
+    local kind = prop.schema.type
+    if type(kind) == "table" then
+        local union = kind :: {unknown}
+        assert(not prop.required and #union == 2 and (union[1] == "null" or union[2] == "null"),
+            label .. ": expected an optional nullable type")
+        return if union[1] == "null" then union[2] else union[1]
+    end
+    return kind
+end
+
+local function appendRecord(lines: {string}, name: string, fields: {string})
+    table.insert(lines, "export type " .. name .. " = {")
+    for _, field in fields do
+        table.insert(lines, "    " .. field .. ",")
+    end
+    table.insert(lines, "}")
 end
 
 local function generate(tool: mcp.Tool): string
-    local input = fields(tool.inputSchema, "input schema")
-    local output = fields(assert(tool.outputSchema, "tool has no output schema"), "output schema")
+    local inputs = {}
     local arguments = {}
-    for _, field in input do
-        table.insert(arguments, string.format("[%q] = args[%q]", field.key, field.key))
+    local hasArray = false
+    for _, prop in properties(tool.inputSchema, "input schema") do
+        local label = "input field " .. prop.key
+        local kind = inputKind(prop, label)
+        local access = string.format("args[%q]", prop.key)
+        local luauType
+        if kind == "array" then
+            local items = prop.schema.items
+            assert(type(items) == "table", label .. ": expected array items schema")
+            luauType = "{" .. inputScalar(items :: Object, (items :: Object).type, label .. " items") .. "}"
+            hasArray = true
+            local array = "json.array(" .. access .. ")"
+            access = if prop.required then array else "if " .. access .. " == nil then nil else " .. array
+        else
+            luauType = inputScalar(prop.schema, kind, label)
+        end
+        table.insert(inputs, string.format("[%q]: %s%s", prop.key, luauType, if prop.required then "" else "?"))
+        table.insert(arguments, string.format("        [%q] = %s,", prop.key, access))
     end
+
     local lines = {
         "--!strict",
         "-- Generated from MCP tools/list by generate-wrapper.luau.",
         'local mcp = require("@fino/mcp")',
-        "",
-        "export type Args = " .. recordType(input),
-        "export type Output = " .. recordType(output),
-        "",
-        "local function call(client: mcp.Client, args: Args): Output",
-        string.format("    local reply = client.call_tool(%q, { %s })", tool.name, table.concat(arguments, ", ")),
-        "    if reply.isError then",
-        '        local first = if type(reply.content) == "table" then reply.content[1] else nil',
-        '        error(if type(first) == "table" and type(first.text) == "string" then first.text else "MCP tool call failed", 2)',
-        "    end",
-        "    local row = reply.structuredContent",
-        '    assert(type(row) == "table", "expected MCP structuredContent object")',
     }
-    for _, field in output do
-        local access = string.format("row[%q]", field.key)
-        local check = string.format("type(%s) == %q", access, field.luauType)
-        if field.integer then
-            check ..= string.format(" and %s %% 1 == 0", access)
+    if hasArray then
+        table.insert(lines, 'local json = require("@fino/json")')
+    end
+    table.insert(lines, "")
+    appendRecord(lines, "Args", inputs)
+    local checks = {}
+    if tool.outputSchema then
+        local outputs = {}
+        for _, prop in properties(tool.outputSchema, "output schema") do
+            assert(prop.required, "output field must be required: " .. prop.key)
+            local kind = prop.schema.type
+            local luauType = scalarType(kind, "output field " .. prop.key)
+            table.insert(outputs, string.format("[%q]: %s", prop.key, luauType))
+            local access = string.format("row[%q]", prop.key)
+            local check = string.format("type(%s) == %q", access, luauType)
+            if kind == "integer" then
+                check ..= string.format(" and %s %% 1 == 0", access)
+            end
+            table.insert(checks, string.format("    assert(%s, %q)", check, "unexpected result field: " .. prop.key))
         end
-        table.insert(lines, string.format("    assert(%s, %q)", check, "unexpected result field: " .. field.key))
+        appendRecord(lines, "Output", outputs)
+    else
+        table.insert(lines, "-- This tool does not publish an output schema.")
+        table.insert(lines, "export type Output = {[string]: unknown}")
+    end
+
+    table.insert(lines, "")
+    table.insert(lines, "local function call(client: mcp.Client, args: Args): Output")
+    table.insert(lines, string.format("    local reply = client.call_tool(%q, {", tool.name))
+    for _, argument in arguments do
+        table.insert(lines, argument)
+    end
+    table.insert(lines, "    })")
+    table.insert(lines, "    if reply.isError then")
+    table.insert(lines, '        local first = if type(reply.content) == "table" then reply.content[1] else nil')
+    table.insert(lines, '        error(if type(first) == "table" and type(first.text) == "string" then first.text else "MCP tool call failed", 2)')
+    table.insert(lines, "    end")
+    table.insert(lines, "    local row = reply.structuredContent")
+    table.insert(lines, '    assert(type(row) == "table", "expected MCP structuredContent object")')
+    for _, check in checks do
+        table.insert(lines, check)
     end
     table.insert(lines, "    return row :: Output")
     table.insert(lines, "end")

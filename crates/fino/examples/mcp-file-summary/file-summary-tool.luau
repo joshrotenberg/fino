@@ -2,11 +2,20 @@
 -- Generated from MCP tools/list by generate-wrapper.luau.
 local mcp = require("@fino/mcp")
 
-export type Args = { ["file"]: string }
-export type Output = { ["bytes"]: number, ["file"]: string, ["lines"]: number, ["words"]: number }
+export type Args = {
+    ["file"]: string,
+}
+export type Output = {
+    ["bytes"]: number,
+    ["file"]: string,
+    ["lines"]: number,
+    ["words"]: number,
+}
 
 local function call(client: mcp.Client, args: Args): Output
-    local reply = client.call_tool("file_summary", { ["file"] = args["file"] })
+    local reply = client.call_tool("file_summary", {
+        ["file"] = args["file"],
+    })
     if reply.isError then
         local first = if type(reply.content) == "table" then reply.content[1] else nil
         error(if type(first) == "table" and type(first.text) == "string" then first.text else "MCP tool call failed", 2)

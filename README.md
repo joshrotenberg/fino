@@ -543,7 +543,28 @@ generated=$(mktemp)
 
 Both callers get `Args` with a required string `file` and `Output` with numeric `bytes`, `lines`, and `words`. Change the filename argument in either caller to `42` and `fino check` flags the number in the original source. The wrapper raises tool errors and checks the types of fields in the response before returning it. [Generator](crates/fino/examples/mcp-file-summary/generate-wrapper.luau) · [Generated wrapper](crates/fino/examples/mcp-file-summary/file-summary-tool.luau) · [Fino Lisp caller](crates/fino/examples/mcp-file-summary/typed-client.clj) · [Luau caller](crates/fino/examples/mcp-file-summary/typed-client.luau)
 
-The generator supports closed, flat object schemas with required string, boolean, number, or integer fields. Integer fields become Luau `number`, and the wrapper checks that integer results are whole numbers. The server validates constraints such as `minLength` and `minimum`.
+The generator supports closed object inputs with required or optional scalar fields, optional nullable scalars, and arrays of scalars or string enums. Omitted fields stay absent, and empty arrays are sent as `[]`. Published output schemas support closed records with required scalar fields. Integer fields use Luau `number`. The wrapper checks that integer results are whole numbers, and the server validates input constraints and refinements such as `minLength` and `minimum`.
+
+### List Due sessions over MCP
+
+The same generator works against Due 0.2.1. Give it the installed `due` executable and `mcp --cwd DIRECTORY` as the stdio server command.
+
+```sh
+due_bin=$(command -v due)
+due_example="$PWD/crates/fino/examples/mcp-due"
+directory="$PWD"
+generated=$(mktemp)
+"$runner" --mcp "$example/generate-wrapper.luau" session_list \
+    "$due_bin" mcp --cwd "$directory" > "$generated" &&
+    mv "$generated" "$due_example/session-list.luau"
+
+"$runner" --mcp check "$due_example/list.clj"
+"$runner" --mcp check "$due_example/list.luau"
+"$runner" --mcp "$due_example/list.clj" "$due_bin" "$directory"
+"$runner" --mcp "$due_example/list.luau" "$due_bin" "$directory"
+```
+
+Set `directory` to the workspace whose sessions you want to list. Both examples request up to three recent non-pilot sessions in that directory and show the session ID, provider, and state. The generated `state` filter accepts an array drawn from Due's seven state names. Due publishes the input schema and returns a structured object with no advertised output schema; each field starts as `unknown`. Both examples share a Luau module that validates and projects the fields they display. [Generated Due wrapper](crates/fino/examples/mcp-due/session-list.luau) · [Fino Lisp caller](crates/fino/examples/mcp-due/list.clj) · [Luau caller](crates/fino/examples/mcp-due/list.luau)
 
 ## Development
 
