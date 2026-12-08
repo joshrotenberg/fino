@@ -1,0 +1,5 @@
+#!/usr/bin/env fino
+(let [tool (require "@playground/file-summary")]
+  (assert (= (len argv) 2) "expected DIRECTORY FILENAME")
+  (let [row (tool.summarize ctx (get argv 1) {:file (get argv 2)})]
+    (string.format "%s\t%d\t%d\t%d" row.file row.bytes row.lines row.words)))

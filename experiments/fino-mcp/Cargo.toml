@@ -1,0 +1,27 @@
+[package]
+name = "fino-mcp-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "fino"
+path = "src/main.rs"
+
+[features]
+smol = ["dep:smolmachines", "dep:signal-hook"]
+
+[dependencies]
+smolmachines = { version = "=1.38.1", optional = true }
+signal-hook = { version = "0.3", optional = true }
+fino = { path = "../../crates/fino" }
+getrandom = "0.4"
+mlua = { version = "=0.12.3", features = ["serde"] }
+rustix = { version = "1.1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tower-mcp = { version = "=0.30.0", features = ["schema-validation"] }
+
+[workspace]

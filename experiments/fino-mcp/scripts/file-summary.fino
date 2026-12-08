@@ -1,0 +1,4 @@
+#!/usr/bin/env fino
+(let [summary (require "./summary-cli")]
+  (assert (= (len argv) 2) "expected DIRECTORY FILENAME")
+  (summary.run ctx (get argv 1) {:file (get argv 2)}))
