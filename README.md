@@ -164,6 +164,26 @@ Both runs print `alpha||beta`. The Rust example serves the bytes from memory. Th
 
 Build a standalone executable with `fino build "$script" -o read-lines` or add `--bytecode`. The runner ships the standard-library sources and includes the example's imported modules in either bundle format. The relocated executable needs the input file at runtime. Start it with `-i "$notes"` and use `(s read-lines)` to see the shipped Fino definition.
 
+## Summarize a directory
+
+The file-summary task imports `@fino/fs` to list entries and `@fino/path` to join a directory with each filename. It reports bytes, LF-delimited lines, and ASCII-whitespace-separated words. Directory mode takes one directory and summarizes its immediate regular files in filename order. It skips entries listed as subdirectories or symlinks. It opens the selected paths after listing them. For explicit files in argument order, use the named `report` task. [Fino script](crates/fino/examples/file-summary/main.clj)
+
+```sh
+cargo build --locked
+data=$(mktemp -d)
+printf 'one two\n' > "$data/notes.txt"
+printf 'three' > "$data/more.txt"
+script=crates/fino/examples/file-summary/main.clj
+target/debug/fino check "$script"
+target/debug/fino "$script" "$data"
+cargo run --quiet --locked --example embed_file_summary -- "$data"
+target/debug/fino task "$script" report "$data/notes.txt"
+```
+
+Both directory runs print the same rows and `TOTAL: 13 bytes, 2 lines, 3 words`. The Rust host supplies `ctx.fs`, `ctx.path`, and a checked `ctx.io.write-line` callback. `fs.list` returns a sorted array of tables with `name` and `kind` fields. `path.join` follows the host OS's path rules, including replacing the base when the second path is absolute. Paths and directory entry names must be UTF-8. [Rust host](crates/fino/examples/embed_file_summary.rs)
+
+Start with `-i` to inspect the returned report. After editing a row, call `(workspace.refresh)` to recompute totals from the same in-memory rows. `(workspace.format)` returns the current text report.
+
 ## Development
 
 ```sh

@@ -170,7 +170,9 @@ fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(),
     }
 
     let ctx = fino::standard_context(&lua, interrupt.clone())?;
-    ctx.raw_set("fs", fino::filesystem(&lua, |path| std::fs::read(path))?)?;
+    ctx.raw_set("fs", fino::disk_filesystem(&lua)?)?;
+    ctx.raw_set("path", fino::native_paths(&lua)?)?;
+    ctx.raw_set("io", fino::standard_output(&lua)?)?;
     if interactive {
         let workspace = interrupt.run(|| function.call::<Value>((&ctx, &argv)))?;
         let mut repl = match packaged_env {

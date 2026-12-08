@@ -8,16 +8,20 @@ mod fs;
 mod interrupt;
 mod introspection;
 mod modules;
+mod output;
+mod paths;
 mod process;
 mod repl;
 mod stdlib;
 
 use std::path::Path;
 
-pub use fs::filesystem;
+pub use fs::{disk_filesystem, filesystem};
 pub use interrupt::{InterruptHandle, Interrupted};
 pub use mlua;
 use mlua::{Lua, Table, Value};
+pub use output::standard_output;
+pub use paths::native_paths;
 pub use process::ProcessError;
 pub use repl::{Repl, ReplInput};
 
