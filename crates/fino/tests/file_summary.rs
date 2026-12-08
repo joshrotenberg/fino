@@ -29,6 +29,26 @@ fn success(output: Output) -> Vec<u8> {
     output.stdout
 }
 
+fn reporting_context(lua: &Lua) -> fino::mlua::Result<(Table, Arc<Mutex<Vec<u8>>>)> {
+    let ctx = lua.create_table()?;
+    ctx.raw_set("fs", fino::disk_filesystem(lua)?)?;
+    ctx.raw_set("path", fino::native_paths(lua)?)?;
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let captured = output.clone();
+    let io = lua.create_table()?;
+    io.raw_set(
+        "write-line",
+        lua.create_function(move |_, text: LuaString| {
+            let mut out = captured.lock().unwrap();
+            out.extend_from_slice(&text.as_bytes());
+            out.push(b'\n');
+            Ok(())
+        })?,
+    )?;
+    ctx.raw_set("io", io)?;
+    Ok((ctx, output))
+}
+
 #[test]
 fn the_same_directory_task_runs_from_cli_and_embedded_rust() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -61,23 +81,7 @@ fn the_same_directory_task_runs_from_cli_and_embedded_rust() -> fino::mlua::Resu
 
     // The host owns the VM and captures the report through ctx.io.
     let lua = Lua::new();
-    let ctx = lua.create_table()?;
-    ctx.raw_set("fs", fino::disk_filesystem(&lua)?)?;
-    ctx.raw_set("path", fino::native_paths(&lua)?)?;
-    let output = Arc::new(Mutex::new(Vec::new()));
-    let captured = output.clone();
-    let io = lua.create_table()?;
-    io.raw_set(
-        "write-line",
-        lua.create_function(move |_, text: LuaString| {
-            let mut out = captured.lock().unwrap();
-            out.extend_from_slice(&text.as_bytes());
-            out.push(b'\n');
-            Ok(())
-        })?,
-    )?;
-
-    ctx.raw_set("io", io)?;
+    let (ctx, output) = reporting_context(&lua)?;
     let exports = fino::load_module(&lua, &script)?;
     assert!(output.lock().unwrap().is_empty(), "import printed a report");
     let main: Function = exports.raw_get("main")?;
@@ -91,6 +95,112 @@ fn the_same_directory_task_runs_from_cli_and_embedded_rust() -> fino::mlua::Resu
     let refreshed: Table = refresh.call(())?;
     assert_eq!(refreshed, workspace);
     assert_eq!(workspace.raw_get::<u32>("words")?, 9);
+    Ok(())
+}
+
+#[test]
+fn recursive_globs_give_both_languages_the_same_cli_and_embedded_report() -> fino::mlua::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("data");
+    fs::create_dir_all(data.join("area/deeper"))?;
+    fs::create_dir(data.join("directory.txt"))?;
+    fs::write(data.join("z.txt"), "héllo")?;
+    fs::write(data.join("a notes.txt"), b"one two\r\n\nlast")?;
+    fs::write(data.join("area/.hidden.txt"), [])?;
+    fs::write(data.join("area/deeper/b.txt"), b"word\n")?;
+    fs::write(data.join("area/ignored.csv"), b"not selected")?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        fs::write(
+            data.join(OsStr::from_bytes(b"invalid-\xff.txt")),
+            b"not representable",
+        )?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("z.txt", data.join("alias.txt"))?;
+        symlink("area", data.join("alias-dir"))?;
+        symlink("..", data.join("area/loop"))?;
+    }
+
+    let lisp = script();
+    let luau = lisp.with_file_name("report.luau");
+    let directory = data.to_str().unwrap();
+    let pattern = "**/*.txt";
+    for source in [&lisp, &luau] {
+        assert!(success(fino(dir.path(), &["check", source.to_str().unwrap()])).is_empty());
+    }
+    let command =
+        |entry: &[&str], pattern: &str| fino(dir.path(), &[entry, &[directory, pattern]].concat());
+    let lisp_entry = ["task", lisp.to_str().unwrap(), "glob"];
+    let luau_entry = [luau.to_str().unwrap()];
+    let first = data.join("a notes.txt");
+    let hidden = data.join("area").join(".hidden.txt");
+    let nested = data.join("area").join("deeper").join("b.txt");
+    let last = data.join("z.txt");
+    let expected = format!(
+        "{}: 14 bytes, 3 lines, 3 words\n{}: 0 bytes, 0 lines, 0 words\n{}: 5 bytes, 1 lines, 1 words\n{}: 6 bytes, 1 lines, 1 words\nTOTAL: 25 bytes, 5 lines, 5 words\n",
+        first.display(),
+        hidden.display(),
+        nested.display(),
+        last.display()
+    );
+    for entry in [lisp_entry.as_slice(), luau_entry.as_slice()] {
+        assert_eq!(success(command(entry, pattern)), expected.as_bytes());
+        let invalid = command(entry, "../*.txt");
+        assert!(!invalid.status.success(), "{invalid:?}");
+        assert!(invalid.stdout.is_empty(), "{invalid:?}");
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("fs.glob pattern"));
+    }
+
+    let duplicate_stars = success(command(&luau_entry, "**/**/[ab]*.txt"));
+    assert_eq!(
+        String::from_utf8_lossy(&duplicate_stars),
+        format!(
+            "{}: 14 bytes, 3 lines, 3 words\n{}: 5 bytes, 1 lines, 1 words\nTOTAL: 19 bytes, 4 lines, 4 words\n",
+            first.display(),
+            nested.display()
+        )
+    );
+    let flat = success(command(&luau_entry, "*.txt"));
+    assert_eq!(
+        String::from_utf8_lossy(&flat),
+        format!(
+            "{}: 14 bytes, 3 lines, 3 words\n{}: 6 bytes, 1 lines, 1 words\nTOTAL: 20 bytes, 4 lines, 4 words\n",
+            first.display(),
+            last.display()
+        )
+    );
+    assert_eq!(
+        success(command(&luau_entry, "z.txt/**")),
+        b"TOTAL: 0 bytes, 0 lines, 0 words\n"
+    );
+    assert_eq!(
+        success(command(&luau_entry, "area/deeper/**")),
+        format!("{}: 5 bytes, 1 lines, 1 words\n", nested.display()).as_bytes()
+    );
+
+    let lua = Lua::new();
+    let (ctx, output) = reporting_context(&lua)?;
+    let exports = fino::load_module(&lua, &lisp)?;
+    let lisp_glob: Function = exports.raw_get::<Table>("tasks")?.raw_get("glob")?;
+    let fino::Entry::Script(luau_glob) = fino::load_entry(&lua, &luau)? else {
+        panic!("expected top-level Luau entry");
+    };
+    assert!(output.lock().unwrap().is_empty());
+    for entry in [lisp_glob, luau_glob] {
+        let argv = lua.create_sequence_from([directory, pattern])?;
+        let workspace: Table = entry.call((&ctx, argv))?;
+        assert_eq!(workspace.raw_get::<Table>("files")?.raw_len(), 4);
+        assert_eq!(workspace.raw_get::<u32>("bytes")?, 25);
+        assert_eq!(
+            std::mem::take(&mut *output.lock().unwrap()),
+            expected.as_bytes()
+        );
+    }
     Ok(())
 }
 

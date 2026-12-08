@@ -2,6 +2,8 @@ use std::{fs, io};
 
 use mlua::{BorrowedStr, Error, Lua, MaybeSend, Table, Value};
 
+mod glob;
+
 pub(crate) fn path_string(value: &Value, operation: &str) -> mlua::Result<BorrowedStr> {
     let Value::String(path) = value else {
         return Err(Error::runtime(format!("{operation} expects a string path")));
@@ -33,8 +35,8 @@ pub fn filesystem(
     Ok(fs)
 }
 
-/// Create a disk-backed `ctx.fs` with `read` and `list`. Listing reports each
-/// immediate child's name and kind without following symlinks.
+/// Create a disk-backed `ctx.fs` with `read`, `list`, and `glob`.
+/// Listing reports immediate entries. Globbing selects regular files.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
     provider.raw_set(
@@ -69,5 +71,6 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
             Ok(entries)
         })?,
     )?;
+    provider.raw_set("glob", lua.create_function(glob::matching_files)?)?;
     Ok(provider)
 }

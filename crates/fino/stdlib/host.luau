@@ -9,6 +9,7 @@ export type Args = process.Args
 export type Context = env.Context
     & fs.Context
     & fs.ListingContext
+    & fs.GlobContext
     & io.InputContext
     & io.OutputContext
     & io.ErrorContext

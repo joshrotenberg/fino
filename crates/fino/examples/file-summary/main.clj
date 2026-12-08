@@ -67,6 +67,9 @@
       files-task (fn [^types.ReportContext ctx ^types.Paths argv]
                    (assert (> (len argv) 0) "Usage: fino task SCRIPT report FILE [FILE ...]")
                    (print-report ctx argv))
+      glob-task (fn [^types.GlobReportContext ctx ^types.Paths argv]
+                  (assert (= (len argv) 2) "Usage: fino task SCRIPT glob DIRECTORY PATTERN")
+                  (print-report ctx (fs.glob ctx (get argv 1) (get argv 2))))
       main (fn [^types.Context ctx ^types.Paths argv]
              (assert (= (len argv) 1) "Usage: fino SCRIPT DIRECTORY")
              (let [directory (get argv 1)
@@ -75,5 +78,6 @@
                  (when (= entry.kind "file")
                    (table.insert filenames (path.join ctx directory entry.name))))
                (print-report ctx filenames)))]
-  {:main main :tasks {:report files-task} :report report :count count-file
+  {:main main :tasks {:report files-task :glob glob-task} :report report :count count-file
+   :print-report print-report
    :workspace-methods {:describe make-describe}})

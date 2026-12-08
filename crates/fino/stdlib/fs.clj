@@ -20,5 +20,11 @@
         (let [entries (ctx.fs.list path)
               ordered (table.clone entries)]
           (table.sort ordered (fn [^types.Entry a ^types.Entry b] (< a.name b.name)))
+          ordered))
+      glob
+      (fn [^types.GlobContext ctx ^string directory ^string pattern]
+        "Find regular files matching a directory-relative glob in path order."
+        (let [ordered (table.clone (ctx.fs.glob directory pattern))]
+          (table.sort ordered)
           ordered))]
-  {:read-lines read-lines :list list})
+  {:read-lines read-lines :list list :glob glob})

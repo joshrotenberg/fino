@@ -253,6 +253,23 @@ Both directory runs print the same rows and `TOTAL: 13 bytes, 2 lines, 3 words`.
 
 Start with `-i` to inspect the returned report. After editing a row, call `(workspace.refresh)` to recompute totals from the same in-memory rows. `(workspace.format)` returns the current text report.
 
+### Summarize files recursively
+
+`fs.glob(ctx, directory, pattern)` returns matching regular file paths in lexical order. Match against paths relative to `directory` using `/` between components. `*`, `?`, and character classes match within a component. A whole `**` component spans any number of directories. Matching is case-sensitive and includes dotfiles. The disk provider skips non-UTF-8 names and entries reported as symlinks below the starting directory. It returns paths joined to the supplied directory in the host OS's format. An unmatched pattern produces an empty array. [Filesystem types](crates/fino/stdlib/fs-types.luau)
+
+```sh
+cargo build --locked
+data=$(mktemp -d)
+mkdir -p "$data/notes/drafts"
+printf 'one two\n' > "$data/notes.txt"
+printf 'three' > "$data/notes/drafts/more.txt"
+printf 'ignored' > "$data/notes/drafts/skip.csv"
+target/debug/fino task crates/fino/examples/file-summary/main.clj glob "$data" '**/*.txt'
+target/debug/fino crates/fino/examples/file-summary/report.luau "$data" '**/*.txt'
+```
+
+Both entries use the same report code and print the same two file rows and `TOTAL: 13 bytes, 2 lines, 3 words`. A Rust host can run either entry with `fino::disk_filesystem` or supply a `ctx.fs.glob` provider that returns file paths. [Lisp task](crates/fino/examples/file-summary/main.clj) · [Luau script](crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](crates/fino/tests/file_summary.rs)
+
 ### Reload a workspace method
 
 In the file-summary REPL, save the current method with `(def saved workspace.describe)`. Edit the format string in `describe-row` on disk, then enter `(reload workspace.describe)`. Call `(saved)` and `(workspace.describe)` to compare both formats over the current workspace.
