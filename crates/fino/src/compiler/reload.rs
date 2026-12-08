@@ -1,8 +1,22 @@
-//! Rebuild one closure from a module's literal exports table. The ordinary
-//! emitter resolves captures, including macro-generated names and type aliases.
-use std::{mem, path::Path};
+//! Rebuild one closure or workspace method factory from a literal export map.
+//! The ordinary emitter resolves captures, including macro-generated names and type aliases.
+use std::{fmt, mem, path::Path};
 
 use super::{Emitter, Form, Generated, HashSet, Reader, Result, SourceFiles};
+
+pub(crate) enum ReloadTarget {
+    Export(String),
+    WorkspaceMethod(String),
+}
+
+impl fmt::Display for ReloadTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Export(name) => f.write_str(name),
+            Self::WorkspaceMethod(name) => write!(f, "workspace.{name}"),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct References {
@@ -80,6 +94,7 @@ impl<'a> LoadingBindings<'a> {
 struct Declaration<'a> {
     bindings: std::ops::Range<usize>,
     origin: &'a Form,
+    initializer: &'a Form,
     rebuildable: bool,
     uses: HashSet<String>,
     code: Generated,
@@ -93,7 +108,7 @@ struct Selection<'a> {
 pub(crate) fn compile_reload(
     path: &Path,
     source: &str,
-    name: &str,
+    target: &ReloadTarget,
     loaded: &LoadedBindings,
 ) -> Result<Generated> {
     let forms = super::expanded_forms(path, source, &SourceFiles::default())?;
@@ -105,7 +120,7 @@ pub(crate) fn compile_reload(
         declarations: Vec::new(),
     };
     selection
-        .select(&forms, name, loaded, &mut output)
+        .select(&forms, target, loaded, &mut output)
         .map_err(|error| format!("{}:{error}", path.display()))?;
     Ok(output)
 }
@@ -114,7 +129,7 @@ impl<'a> Selection<'a> {
     fn select(
         &mut self,
         program: &'a [Form],
-        name: &str,
+        target: &ReloadTarget,
         loaded: &LoadedBindings,
         output: &mut Generated,
     ) -> Result<()> {
@@ -126,32 +141,26 @@ impl<'a> Selection<'a> {
                 let start = self.emitter.locals.len();
                 self.emitter
                     .with_origin(statement, |e| e.definition(statement))?;
-                self.save(start, statement, true);
+                self.save(start, statement, statement, true);
             } else {
                 self.skip(statement)?;
             }
         }
         let exports = self.export_map(tail)?;
-        let mut selected = None;
-        let mut keys = HashSet::new();
-        for pair in exports.children.chunks(2) {
-            let [key, value] = pair else {
-                return Err(self.emitter.err(&pair[0], "map needs key/value pairs"));
-            };
-            let key_name = self.emitter.key(key)?;
-            if !keys.insert(key_name) {
-                return Err(self.emitter.err(key, "duplicate map key"));
+        let value = match target {
+            ReloadTarget::Export(name) => self.map_value(exports, name, "export")?,
+            ReloadTarget::WorkspaceMethod(name) => {
+                let methods = self.map_value(exports, "workspace-methods", "export")?;
+                if methods.raw() != "{" {
+                    return Err(self
+                        .emitter
+                        .err(methods, "expected a literal workspace-methods map"));
+                }
+                let factory = self.map_value(methods, name, "workspace method")?;
+                self.validate_factory(factory)?;
+                factory
             }
-            if key_name == name {
-                selected = Some(value);
-            } else {
-                self.skip(value)?;
-            }
-        }
-        let value = selected.ok_or_else(|| {
-            self.emitter
-                .err(exports, &format!("no export '{name}' in source"))
-        })?;
+        };
         if !value.is_call("fn") && self.emitter.resolve(value.raw()).is_none() {
             return Err(self.emitter.err(
                 value,
@@ -168,13 +177,13 @@ impl<'a> Selection<'a> {
             {
                 if loaded.0.contains(source_name) {
                     return Err(self.emitter.err(declaration.origin,
-                        &format!("cannot reload '{name}': captured binding '{source_name}' belongs to mutable or non-replayable state in the loaded module")));
+                        &format!("cannot reload '{target}': captured binding '{source_name}' belongs to mutable or non-replayable state in the loaded module")));
                 }
                 if !declaration.rebuildable
                     || bindings.iter().any(|(_, local)| writes.contains(local))
                 {
                     return Err(self.emitter.err(declaration.origin,
-                        &format!("cannot reload '{name}': captured binding '{source_name}' has mutable state or needs an initializer that cannot be replayed")));
+                        &format!("cannot reload '{target}': captured binding '{source_name}' has mutable state or needs an initializer that cannot be replayed")));
                 }
                 reads.extend(declaration.uses);
                 chunks.push(declaration.code);
@@ -184,6 +193,53 @@ impl<'a> Selection<'a> {
             output.append(chunk);
         }
         Ok(())
+    }
+
+    fn validate_factory(&self, value: &Form) -> Result<()> {
+        // Constructing a method on the live workspace must only create a closure.
+        let factory = if value.is_call("fn") {
+            Some(value)
+        } else {
+            self.emitter.resolve(value.raw()).and_then(|local| {
+                self.declarations.iter().find_map(|decl| {
+                    self.emitter.locals[decl.bindings.clone()]
+                        .iter()
+                        .any(|(_, binding)| binding == local)
+                        .then_some(decl.initializer)
+                })
+            })
+        };
+        if factory.is_some_and(returns_function_literal) {
+            Ok(())
+        } else {
+            Err(self.emitter.err(
+                factory.unwrap_or(value),
+                "workspace method factory must directly return a function literal",
+            ))
+        }
+    }
+
+    fn map_value(&mut self, map: &'a Form, name: &str, kind: &str) -> Result<&'a Form> {
+        let mut selected = None;
+        let mut keys = HashSet::new();
+        for pair in map.children.chunks(2) {
+            let [key, value] = pair else {
+                return Err(self.emitter.err(&pair[0], "map needs key/value pairs"));
+            };
+            let key_name = self.emitter.key(key)?;
+            if !keys.insert(key_name) {
+                return Err(self.emitter.err(key, "duplicate map key"));
+            }
+            if key_name == name {
+                selected = Some(value);
+            } else {
+                self.skip(value)?;
+            }
+        }
+        selected.ok_or_else(|| {
+            self.emitter
+                .err(map, &format!("no {kind} '{name}' in source"))
+        })
     }
 
     /// Descend only through the actual tail of the module, retaining lexical
@@ -204,7 +260,7 @@ impl<'a> Selection<'a> {
                         .emitter
                         .with_origin(spec, |emitter| emitter.let_binding(spec, &mut forms))?;
                     let rebuildable = pattern.raw() != "{" && replayable(init, builtin_require);
-                    self.save(start, pattern, rebuildable);
+                    self.save(start, pattern, init, rebuildable);
                 }
                 body = rest;
             }
@@ -225,10 +281,11 @@ impl<'a> Selection<'a> {
         Ok(tail)
     }
 
-    fn save(&mut self, start: usize, origin: &'a Form, rebuildable: bool) {
+    fn save(&mut self, start: usize, origin: &'a Form, initializer: &'a Form, rebuildable: bool) {
         self.declarations.push(Declaration {
             bindings: start..self.emitter.locals.len(),
             origin,
+            initializer,
             rebuildable,
             uses: mem::take(&mut self.emitter.references.as_mut().unwrap().reads),
             code: mem::take(&mut self.emitter.out),
@@ -240,6 +297,20 @@ impl<'a> Selection<'a> {
         self.emitter.out = Generated::default();
         self.emitter.references.as_mut().unwrap().reads.clear();
         Ok(())
+    }
+}
+
+fn returns_function_literal(form: &Form) -> bool {
+    if !form.is_call("fn") && !form.is_call("defn") {
+        return false;
+    }
+    let Some(params) = form.children.iter().position(|child| child.raw() == "[") else {
+        return false;
+    };
+    match &form.children[params + 1..] {
+        [result] => result.is_call("fn"),
+        [doc, result] => doc.raw().starts_with('"') && result.is_call("fn"),
+        _ => false,
     }
 }
 
@@ -266,7 +337,7 @@ mod tests {
         compile_reload(
             Path::new("module.clj"),
             source,
-            "refresh",
+            &ReloadTarget::Export("refresh".to_owned()),
             &LoadedBindings::default(),
         )
     }

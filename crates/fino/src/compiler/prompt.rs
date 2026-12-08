@@ -1,7 +1,7 @@
 //! Compile a prompt with the same reader and emitter as a source file.
 //! Session bindings and bare exports are live table lookups in the prompt's
 //! private environment. Local Fino bindings still shadow them normally.
-use super::{Emitter, Form, ReadError, Reader, Result, valid_binding};
+use super::{Emitter, Form, ReadError, Reader, ReloadTarget, Result, valid_binding};
 
 pub(crate) const SESSION: &str = "__fino_session";
 pub(crate) const EXPORTS: &str = "__fino_exports";
@@ -35,7 +35,7 @@ pub(crate) enum Action {
 pub(crate) enum Input {
     Empty,
     Incomplete,
-    Reload(String),
+    Reload(ReloadTarget),
     Expression {
         code: String,
         definitions: Vec<crate::frontend::Definition>,
@@ -64,12 +64,22 @@ pub(crate) fn compile<'a>(
     }
     if form.is_call("reload") {
         if let [_, target] = form.children.as_slice() {
+            if let Some(method) = target.raw().strip_prefix("workspace.")
+                && valid_binding(method)
+            {
+                return Ok(Input::Reload(ReloadTarget::WorkspaceMethod(
+                    method.to_owned(),
+                )));
+            }
             let name = target.raw().strip_prefix("module.").unwrap_or(target.raw());
             if valid_binding(name) {
-                return Ok(Input::Reload(name.to_owned()));
+                return Ok(Input::Reload(ReloadTarget::Export(name.to_owned())));
             }
         }
-        return Err(reader.error(form.origin.start, "expected (reload EXPORT)"));
+        return Err(reader.error(
+            form.origin.start,
+            "expected (reload EXPORT) or (reload workspace.METHOD)",
+        ));
     }
     let mut emitter = Emitter::new(reader);
     let mut generated = std::mem::take(&mut emitter.out);

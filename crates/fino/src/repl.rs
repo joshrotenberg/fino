@@ -9,7 +9,7 @@ use std::{
 use mlua::{Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
 
 use crate::{
-    compiler::{self, prompt},
+    compiler::{self, ReloadTarget, prompt},
     introspection,
     modules::{self, SourceFiles},
 };
@@ -20,6 +20,7 @@ pub struct Repl {
     lua: Lua,
     entry: Option<PathBuf>,
     exports: Table,
+    original_workspace: Option<Table>,
     bindings: Table,
     environment: Table,
     definitions: HashSet<String>,
@@ -64,6 +65,7 @@ impl Repl {
         argv: Table,
     ) -> mlua::Result<Self> {
         let bindings = lua.create_table()?;
+        let original_workspace = workspace.as_table().cloned();
         bindings.raw_set("workspace", workspace)?;
         bindings.raw_set("module", &exports)?;
         bindings.raw_set("ctx", ctx)?;
@@ -74,6 +76,7 @@ impl Repl {
             lua: lua.clone(),
             entry: None,
             exports,
+            original_workspace,
             bindings,
             environment,
             definitions: HashSet::new(),
@@ -81,7 +84,7 @@ impl Repl {
     }
 
     /// Evaluate a Fino form, create a persistent binding with `def`, or reload a
-    /// named function from this module's source. The caller owns I/O and interrupts.
+    /// named export or workspace method from source. The caller owns I/O and interrupts.
     pub fn eval(&mut self, source: &str) -> mlua::Result<ReplInput> {
         let mut exports = Vec::new();
         self.exports.for_each::<Value, Value>(|key, _| {
@@ -101,10 +104,10 @@ impl Repl {
         let values = match input {
             prompt::Input::Empty => MultiValue::new(),
             prompt::Input::Incomplete => return Ok(ReplInput::Incomplete),
-            prompt::Input::Reload(name) => {
-                self.reload(&name)?;
+            prompt::Input::Reload(target) => {
+                self.reload(&target)?;
                 MultiValue::from_vec(vec![Value::String(
-                    self.lua.create_string(format!("reloaded {name}"))?,
+                    self.lua.create_string(format!("reloaded {target}"))?,
                 )])
             }
             prompt::Input::Expression {
@@ -154,7 +157,7 @@ impl Repl {
         Ok(ReplInput::Values(values))
     }
 
-    fn reload(&self, name: &str) -> mlua::Result<()> {
+    fn reload(&self, target: &ReloadTarget) -> mlua::Result<()> {
         let entry = self.entry.as_deref().ok_or_else(|| {
             Error::runtime(
                 "reload requires a source-backed session; rebuild the executable to pick up edits",
@@ -163,26 +166,55 @@ impl Repl {
         if !entry.extension().is_some_and(|ext| ext == "clj") {
             return Err(Error::runtime("reload requires a Fino (.clj) entry file"));
         }
-        if !matches!(self.exports.raw_get::<Value>(name)?, Value::Function(_)) {
-            return Err(Error::runtime(format!(
-                "module has no function export '{name}'"
-            )));
-        }
+        let (destination, name) = match target {
+            ReloadTarget::Export(name) => {
+                if !matches!(
+                    self.exports.raw_get::<Value>(name.as_str())?,
+                    Value::Function(_)
+                ) {
+                    return Err(Error::runtime(format!(
+                        "module has no function export '{name}'"
+                    )));
+                }
+                (self.exports.clone(), name.as_str())
+            }
+            ReloadTarget::WorkspaceMethod(name) => {
+                let Value::Table(workspace) = self.bindings.raw_get::<Value>("workspace")? else {
+                    return Err(Error::runtime("reload requires a workspace table"));
+                };
+                if self
+                    .original_workspace
+                    .as_ref()
+                    .is_none_or(|original| original.to_pointer() != workspace.to_pointer())
+                {
+                    return Err(Error::runtime(
+                        "method reload requires the workspace returned by the entry function",
+                    ));
+                }
+                if !matches!(
+                    workspace.raw_get::<Value>(name.as_str())?,
+                    Value::Function(_)
+                ) {
+                    return Err(Error::runtime(format!("workspace has no method '{name}'")));
+                }
+                (workspace, name.as_str())
+            }
+        };
         let source = fs::read_to_string(entry)
             .map_err(|error| Error::runtime(format!("{}: {error}", entry.display())))?;
         let loaded = modules::loaded_bindings(&self.lua, entry, &self.exports)?;
-        let generated = compiler::compile_reload(entry, &source, name, &loaded);
+        let generated = compiler::compile_reload(entry, &source, target, &loaded);
         crate::InterruptHandle::check_active()?;
         let generated = generated.map_err(Error::runtime)?;
         let env = modules::environment(&self.lua, entry, &SourceFiles::default())?;
-        let chunk_name = format!("=reloaded {name} from {}", entry.display());
+        let chunk_name = format!("=reloaded {target} from {}", entry.display());
         let chunk_name = introspection::register(
             &self.lua,
             &entry.to_string_lossy(),
             chunk_name,
             &generated.definitions,
         )?;
-        let replacement: Function = self
+        let function: Function = self
             .lua
             .load(generated.text)
             .set_name(chunk_name)
@@ -190,7 +222,19 @@ impl Repl {
             .set_mode(ChunkMode::Text)
             .call(())?;
         crate::InterruptHandle::check_active()?;
-        self.exports.raw_set(name, replacement)
+        let replacement: Function = match target {
+            ReloadTarget::Export(_) => function,
+            ReloadTarget::WorkspaceMethod(_) => {
+                let Value::Function(method) = function.call(&destination)? else {
+                    return Err(Error::runtime(format!(
+                        "factory for '{target}' must return a function"
+                    )));
+                };
+                method
+            }
+        };
+        crate::InterruptHandle::check_active()?;
+        destination.raw_set(name, replacement)
     }
 }
 

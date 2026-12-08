@@ -192,6 +192,12 @@ Both directory runs print the same rows and `TOTAL: 13 bytes, 2 lines, 3 words`.
 
 Start with `-i` to inspect the returned report. After editing a row, call `(workspace.refresh)` to recompute totals from the same in-memory rows. `(workspace.format)` returns the current text report.
 
+### Reload a workspace method
+
+In the file-summary REPL, save the current method with `(def saved workspace.describe)`. Edit the format string in `describe-row` on disk, then enter `(reload workspace.describe)`. Call `(saved)` and `(workspace.describe)` to compare both formats over the current workspace.
+
+The entry declares reloadable methods in its literal `:workspace-methods` export map. Each value is a factory that takes the live workspace table and directly returns a function literal. Reload rebuilds the selected factory and its lexical helpers, then binds the method to that table. Put computation and mutations inside the returned function, where they run when you call the method. If compilation or construction fails, the REPL keeps the installed method. Other methods and saved references continue using their original closures. [File-summary source](crates/fino/examples/file-summary/main.clj) · [Reload test](crates/fino/tests/repl.rs)
+
 ## Read environment values and write output
 
 `@fino/env` looks up a variable through `ctx.env`. An absent variable returns `nil` and a defined empty variable returns `""`. Names must be UTF-8. On Unix, values preserve the original bytes. On Windows, values use Rust’s OS-string encoding, and a console stream requires valid UTF-8.

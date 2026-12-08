@@ -1,7 +1,7 @@
 //! Source-spanned Fino forms and their lowering to strict Luau.
 mod macros;
 mod reload;
-pub(crate) use reload::{LoadedBindings, compile_reload};
+pub(crate) use reload::{LoadedBindings, ReloadTarget, compile_reload};
 pub(crate) mod prompt;
 
 use crate::frontend::{Definition, Generated, Reader};

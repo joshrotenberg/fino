@@ -24,6 +24,8 @@
       describe-row (fn [^types.Row row]
                      (string.format "%s: %d bytes, %d lines, %d words"
                                     row.file row.bytes row.lines row.words))
+      make-describe (fn [^types.Row stats]
+                      (fn [] (describe-row stats)))
       report
       (fn [^fs-types.Context ctx ^types.Paths filenames]
         "Read all files and return their editable report."
@@ -46,7 +48,7 @@
                     (set! stats.words (+ stats.words row.words)))
                   stats)]
             (set! stats.refresh refresh)
-            (set! stats.describe (fn [] (describe-row stats)))
+            (set! stats.describe (make-describe stats))
             (set! stats.format
                   (fn []
                     (if (= (len stats.files) 1)
@@ -73,4 +75,5 @@
                  (when (= entry.kind "file")
                    (table.insert filenames (path.join ctx directory entry.name))))
                (print-report ctx filenames)))]
-  {:main main :tasks {:report files-task} :report report :count count-file})
+  {:main main :tasks {:report files-task} :report report :count count-file
+   :workspace-methods {:describe make-describe}})
