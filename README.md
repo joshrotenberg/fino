@@ -187,6 +187,23 @@ The example creates a table in its own Luau VM, loads the Fino module once with 
 
 On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
 
+### Measure Fino-to-Luau emission
+
+```sh
+cargo run --release --locked --example bench_emit
+```
+
+The benchmark times warm, in-process calls to `fino::emit_file`, the API behind `fino emit`. Each call includes opening and reading the source, parsing, macro expansion, and generating Luau source. It reports microseconds per emission from nine batches of 256 calls after 16 warmups. Pass one or more file paths after `--` to measure your own inputs. [Benchmark](crates/fino/examples/bench_emit.rs)
+
+The first release run on an Apple M4 Pro with macOS 27.2.1, Rust 1.100.1, and Luau 0.748 at compiler revision `f8acc3f` measured the following.
+
+| Workload | Fino bytes | Luau bytes | Median µs | Batch range µs |
+| --- | ---: | ---: | ---: | ---: |
+| line-total `main.clj` | 739 | 803 | 449.42 | 430.72–519.25 |
+| file-summary `main.clj` | 3,964 | 4,704 | 80.32 | 79.25–84.01 |
+
+A repeat run measured 445.10 µs for line-total and 81.72 µs for file-summary. Line-total loads a macro module during emission.
+
 ### Measure native codegen throughput
 
 The release benchmark uses the typed line-total pipeline and its strict Luau discount helper. Rust either calls the exported transform once per row or passes a batch to a Fino `doseq` loop that calls the same transform. Run on a host with Luau native codegen support. [Benchmark](crates/fino/examples/bench_line_total.rs) · [Fino batch loop](crates/fino/examples/line-total/batch.clj)
