@@ -99,7 +99,9 @@ pub(crate) fn compile_with_sources(
     files: &SourceFiles,
 ) -> Result<(Generated, Option<LoadedBindings>)> {
     let forms = expanded_forms(path, source, files)?;
-    emit(Reader { source, pos: 0 }, &forms).map_err(|error| format!("{}:{error}", path.display()))
+    let script = path.extension().is_some_and(|ext| ext == "fino");
+    emit(Reader { source, pos: 0 }, &forms, script)
+        .map_err(|error| format!("{}:{error}", path.display()))
 }
 
 fn expanded_forms(path: &Path, source: &str, files: &SourceFiles) -> Result<Vec<Form>> {
@@ -120,11 +122,22 @@ fn expanded_forms(path: &Path, source: &str, files: &SourceFiles) -> Result<Vec<
     Ok(forms)
 }
 
-fn emit<'a>(reader: Reader<'a>, forms: &'a [Form]) -> Result<(Generated, Option<LoadedBindings>)> {
+fn emit<'a>(
+    reader: Reader<'a>,
+    forms: &'a [Form],
+    script: bool,
+) -> Result<(Generated, Option<LoadedBindings>)> {
     let Some((last, earlier)) = forms.split_last() else {
         return Err(reader.error(0, "expected a script expression"));
     };
     let mut emitter = Emitter::new(reader);
+    if script {
+        emitter.write("local _ctx, _argv = require(\"@fino/host\").arguments(...)\n");
+        for (name, local) in [("ctx", "_ctx"), ("argv", "_argv")] {
+            emitter.used.insert(local.to_owned());
+            emitter.locals.push((name.to_owned(), local.to_owned()));
+        }
+    }
     emitter.register_exported_types(earlier)?;
     emitter.loading = reload::LoadingBindings::for_tail(last);
     for form in earlier {

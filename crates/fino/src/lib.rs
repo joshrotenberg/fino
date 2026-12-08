@@ -30,17 +30,55 @@ pub use paths::native_paths;
 pub use process::ProcessError;
 pub use repl::{Repl, ReplInput};
 
-/// A runnable file. A top-level Luau script is a callable chunk that takes
+/// A runnable file. A top-level script is a callable chunk that takes
 /// the same `(ctx, argv)` tables as a module's `main` function.
 pub enum Entry {
     Module(Table),
     Script(Function),
 }
 
-/// Load a module's exports or compile a top-level Luau script for execution
+/// The language used to compile inline source.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+pub enum InlineLanguage {
+    Fino,
+    Luau,
+}
+
+impl InlineLanguage {
+    pub(crate) fn path(self) -> &'static Path {
+        Path::new(match self {
+            Self::Fino => "<eval>.fino",
+            Self::Luau => "<eval>.luau",
+        })
+    }
+}
+
+/// Compile inline source in the caller's VM. Relative imports resolve from
+/// the working directory at load time. Call the chunk with `(ctx, argv)`.
+pub fn load_inline(lua: &Lua, language: InlineLanguage, source: &str) -> mlua::Result<Function> {
+    modules::load_inline(lua, language, source).map_err(|error| remap_runtime_error(lua, error))
+}
+
+/// Check inline source and its imports without executing the compiled chunk.
+pub fn check_inline(language: InlineLanguage, source: &str) -> Result<(), String> {
+    check::check_inline(language, source)
+}
+
+/// Load a module's exports or compile a top-level script for execution
 /// by the caller. Scripts are not evaluated or cached by this loader.
 /// If the path is already cached as a module, return those exports.
 pub fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<Entry> {
+    load_file(lua, path).map(|file| file.entry)
+}
+
+/// An entry file and its result-display convention for a command-line runner.
+pub struct LoadedFile {
+    pub entry: Entry,
+    pub print_result: bool,
+}
+
+/// Load an entry file and tell a runner whether to print its first result.
+pub fn load_file(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
     modules::load_entry(lua, path).map_err(|error| remap_runtime_error(lua, error))
 }
 

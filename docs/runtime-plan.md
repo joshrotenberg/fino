@@ -17,3 +17,9 @@ Fino is a runtime for project automation and scripting with two core source form
 4. Expand the common toolkit around real workflows. Cover filesystem and path utilities, process streaming and deadlines, and common data formats. Compare Lune and Lute components where reuse fits the host contract. Keep agent integrations opt-in.
 
 The [toolkit and tasks epic](https://github.com/joshrotenberg/fino/issues/5) tracks the runtime and project-task work. The [distribution epic](https://github.com/joshrotenberg/fino/issues/6) tracks runner qualification and release artifacts.
+
+## Reference applications
+
+Use Fino implementations of Due and Seguimi as reference applications. Start with workflows that run directly through the Fino binary, including inline experiments and saved scripts in either language. Use those applications to drive the integration work in the [optional extensions epic](https://github.com/joshrotenberg/fino/issues/7).
+
+The remaining platform qualification and prebuilt release work in the distribution epic is deferred. Standalone packaging is available for workflows that need it.

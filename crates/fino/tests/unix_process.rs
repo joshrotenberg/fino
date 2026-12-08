@@ -112,6 +112,36 @@ fn wait_for_child(path: &Path) -> io::Result<Pid> {
     })
 }
 
+#[test]
+fn interrupted_inline_evaluation_does_not_print_its_return_value() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let transcript = temp.path().join("stdout");
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .args([
+            "--lang",
+            "luau",
+            "-e",
+            "pcall(function() print('ready') while true do end end) return 'success'",
+        ])
+        .stdout(fs::File::create(&transcript)?)
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let observed = (|| {
+        wait_for(|| Ok((fs::read(&transcript)? == b"ready\n").then_some(())))?;
+        kill_process(Pid::from_child(&cli), Signal::INT)?;
+        wait_for(|| cli.try_wait())
+    })();
+    let _ = cli.kill();
+    let output = cli.wait_with_output()?;
+    assert_eq!(observed?.code(), Some(130), "{output:?}");
+    assert_eq!(fs::read(transcript)?, b"ready\n");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("interrupted"),
+        "{output:?}"
+    );
+    Ok(())
+}
+
 fn stream_chain(root: &Path, timeout_ms: &str) -> io::Result<Child> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/process-deadline");
     for file in ["fino.toml", "stream.luau", "stream.clj"] {

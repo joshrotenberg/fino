@@ -2,13 +2,16 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use mlua::{AnyUserData, FromLua, Function, Lua, Table, UserData, UserDataFields, Value};
 
 use super::{Form, Reader};
-use crate::{InterruptHandle, modules::SourceFiles};
+use crate::{
+    InterruptHandle,
+    modules::{ModuleId, SourceFiles},
+};
 
 impl Form {
     fn occupied_names(&self, names: &mut HashSet<String>) {
@@ -229,14 +232,13 @@ impl Expander<'_> {
 // import cycle must be tracked across VMs. Ordinary runtime imports use the
 // per-VM module cache independently.
 thread_local! {
-    static MACRO_IMPORTS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    static MACRO_IMPORTS: RefCell<Vec<ModuleId>> = const { RefCell::new(Vec::new()) };
 }
 
 struct ImportGuard;
 
 impl ImportGuard {
-    fn enter(path: &Path) -> Result<Self, String> {
-        let key = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    fn enter(key: ModuleId) -> Result<Self, String> {
         MACRO_IMPORTS.with_borrow_mut(|stack| {
             if let Some(error) = crate::modules::cycle(stack, &key) {
                 return Err(format!("macro expansion: {error}"));
@@ -261,7 +263,7 @@ pub(super) fn expand(
     forms: Vec<Form>,
     files: &SourceFiles,
 ) -> Result<Vec<Form>, String> {
-    let _guard = ImportGuard::enter(path)?;
+    let _guard = ImportGuard::enter(files.identity(path))?;
     let lua = Lua::new();
     if let Some(interrupt) = InterruptHandle::active() {
         interrupt.check().map_err(|e| e.to_string())?;

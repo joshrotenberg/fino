@@ -61,6 +61,8 @@ struct Manifest {
     loader_size: usize,
     #[serde(default)]
     entry_script: bool,
+    #[serde(default)]
+    print_result: bool,
     modules: Vec<Module>,
 }
 
@@ -93,6 +95,7 @@ pub struct LoadedEntry {
     pub entry_name: String,
     pub entry: Entry,
     pub environment: Table,
+    pub print_result: bool,
 }
 
 struct Collector {
@@ -123,11 +126,12 @@ impl Collector {
     fn add(&mut self, module_id: &ModuleId) -> Result<usize, String> {
         let path = module_id.as_ref();
         let source = self.files.read(module_id)?;
-        if source.is_script(path) {
+        if source.is_script() {
             if !self.manifest.modules.is_empty() {
                 return Err(modules::script_import_error(path));
             }
             self.manifest.entry_script = true;
+            self.manifest.print_result = source.prints_result();
         }
         if let Some(id) = self.ids.get(module_id) {
             return Ok(*id);
@@ -160,6 +164,7 @@ impl Collector {
             name: match module_id {
                 ModuleId::File(path) => module_name(&self.root, path),
                 ModuleId::Standard(module) => module.path().to_owned(),
+                ModuleId::Inline(_) => return Err("a bundle requires source files".to_owned()),
             },
             imports: BTreeMap::new(),
             size: bytes.len(),
@@ -205,6 +210,7 @@ pub fn build(entry: &Path, bytecode: bool) -> Result<BuiltBundle, String> {
             bytecode_abi: bytecode.then(|| env!("FINO_BYTECODE_ABI").to_owned()),
             loader_size: chunks.len(),
             entry_script: false,
+            print_result: false,
             modules: Vec::new(),
         },
         chunks,
@@ -254,6 +260,7 @@ pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
         entry_name,
         entry,
         environment,
+        ..
     } = unsafe { load_entry(lua, payload) }?;
     let Entry::Module(exports) = entry else {
         return Err(Error::runtime(modules::script_import_error(Path::new(
@@ -309,7 +316,7 @@ pub unsafe fn load_entry(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedEntry>
             lua.create_function(move |lua, ()| native.initialize(lua))?
         } else {
             let environment = modules::environment_with_require(lua, require.clone())?;
-            let chunk_name = if module.name.ends_with(".clj") {
+            let chunk_name = if module.name.ends_with(".clj") || module.name.ends_with(".fino") {
                 format!("=generated Luau for {}", module.name)
             } else {
                 format!("@{}", module.name)
@@ -350,6 +357,7 @@ pub unsafe fn load_entry(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedEntry>
         entry_name,
         entry,
         environment: modules::environment_with_require(lua, require)?,
+        print_result: manifest.print_result,
     })
 }
 

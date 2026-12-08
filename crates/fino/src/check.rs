@@ -39,7 +39,7 @@ impl Analyzer<'_> {
         self.ids.insert(module_id.clone(), id);
         self.active.push(module_id.clone());
         let module = self.sources.read(module_id)?;
-        if id != 0 && module.is_script(path) {
+        if id != 0 && module.is_script() {
             return Err(modules::script_import_error(path));
         }
         let text = module.luau();
@@ -139,16 +139,25 @@ impl Analyzer<'_> {
 }
 
 pub(crate) fn check_file(path: &Path) -> Result<(), String> {
+    check_graph(&ModuleId::file(path)?, path, SourceFiles::recording())
+}
+
+pub(crate) fn check_inline(language: crate::InlineLanguage, text: &str) -> Result<(), String> {
+    let id = ModuleId::Inline(language);
+    check_graph(&id, id.as_ref(), SourceFiles::for_inline(language, text)?)
+}
+
+fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> Result<(), String> {
     let dir =
         tempfile::tempdir().map_err(|e| format!("could not create analyzer directory: {e}"))?;
     let mut analyzer = Analyzer {
         dir: dir.path(),
-        sources: SourceFiles::recording(),
+        sources,
         ids: HashMap::new(),
         active: Vec::new(),
         files: HashMap::new(),
     };
-    let mut roots = vec![analyzer.module(&ModuleId::file(path)?, path)?];
+    let mut roots = vec![analyzer.module(id, path)?];
     // Macro imports disappear from emitted Luau. Stage their original compiled
     // snapshots as additional analyzer roots. Following a transformer’s static
     // imports can discover more phase-only modules, including nested macros.

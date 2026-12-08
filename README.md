@@ -34,6 +34,32 @@ target/debug/fino task "$script" exit-code /bin/sh -c 'exit 7'
 
 The first command prints `--help|--`. On Unix, the second prints `7`, the child's exit status. The example supplies a Luau declaration for the process API it uses. A host can inject its own context with that shape. [Context type](crates/fino/examples/line-total/host.luau)
 
+### Evaluate inline and save a script
+
+`fino -e SOURCE` evaluates Fino Lisp. Use `fino --lang luau -e SOURCE` for Luau. Arguments after the source become the script's 1-based `argv` array. Fino Lisp binds `ctx` and `argv` in the script. Luau receives the same pair through `...` and can bind it with `host.arguments(...)`.
+
+```sh
+fino -e '(+ 20 22)'
+fino --lang luau -e 'return 20 + 22'
+```
+
+Both print `42`. Save the same source as `.fino` or `.luau` under a first line of `#!/usr/bin/env fino`. On Unix, put `fino` on `PATH` and make the script executable to run it directly. Fino Lisp `.fino` files are top-level scripts, and the shebang selects top-level execution for `.luau` files. A shebang on a `.clj` module invokes its exported `main`.
+
+Inline imports resolve from the working directory, and saved script imports resolve beside the script. Inline commands and direct script invocations print their first non-nil result using Luau's `tostring`. With `-i` that result becomes the live REPL `workspace`. Use `fino check -e SOURCE` or `fino check --lang luau -e SOURCE` to check inline code. Saved file diagnostics count the shebang as line 1.
+
+From the file-summary example directory, pass the same file to the inline and saved forms.
+
+```sh
+file=$(mktemp)
+printf 'one two\n' > "$file"
+fino -e "$(tail -n +2 summary.fino)" "$file"
+fino summary.fino "$file"
+fino --lang luau -e "$(tail -n +2 summary.luau)" "$file"
+fino summary.luau "$file"
+```
+
+The four commands print the same byte, line, and word counts. The example files are executable and can also be run as `./summary.fino "$file"` and `./summary.luau "$file"`. [Fino Lisp script](crates/fino/examples/file-summary/summary.fino) · [Luau script](crates/fino/examples/file-summary/summary.luau) · [Parity tests](crates/fino/tests/inline.rs)
+
 ### Run top-level Luau
 
 Put `-- fino: script` at the top of a `.luau` file, after any leading Luau directives such as `--!strict` and `--!native`. The runner calls the chunk with the host context and a 1-based array of script arguments. Pass the chunk's `...` to `host.arguments` from `@fino/host` to bind both values with their CLI types.

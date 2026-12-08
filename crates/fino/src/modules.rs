@@ -11,7 +11,7 @@ use std::{
 use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
 
 use crate::{
-    Entry, compiler,
+    Entry, InlineLanguage, LoadedFile, compiler,
     frontend::{Definition, Generated},
     introspection, stdlib,
 };
@@ -23,6 +23,7 @@ const EXTENSIONS: [&str; 3] = ["clj", "luau", "lua"];
 #[derive(Clone, Debug, Hash, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ModuleId {
     File(PathBuf),
+    Inline(InlineLanguage),
     Standard(stdlib::Module),
 }
 
@@ -30,7 +31,7 @@ impl ModuleId {
     pub fn native(&self) -> Option<stdlib::NativeModule> {
         match self {
             Self::Standard(module) => module.native(),
-            Self::File(_) => None,
+            Self::File(_) | Self::Inline(_) => None,
         }
     }
 
@@ -45,6 +46,7 @@ impl AsRef<Path> for ModuleId {
     fn as_ref(&self) -> &Path {
         match self {
             Self::File(path) => path,
+            Self::Inline(language) => language.path(),
             Self::Standard(module) => Path::new(module.path()),
         }
     }
@@ -68,6 +70,9 @@ fn resolve_recording(
         .unwrap_or_else(|| Path::new("."))
         .join(spec);
     let candidates = if let Some(ext) = requested.extension() {
+        if ext == "fino" {
+            return Err(script_import_error(&requested));
+        }
         if !EXTENSIONS.iter().any(|allowed| ext == *allowed) {
             return Err(format!("unsupported module extension in {spec:?}"));
         }
@@ -118,7 +123,14 @@ fn resolve_recording(
 pub(crate) struct ModuleSource {
     pub original: String,
     pub generated: Option<Generated>,
+    script: Option<ScriptStyle>,
     loaded_bindings: Option<Arc<compiler::LoadedBindings>>,
+}
+
+#[derive(Clone, Copy)]
+enum ScriptStyle {
+    PrintResult,
+    ExplicitOutput,
 }
 
 impl ModuleSource {
@@ -128,21 +140,51 @@ impl ModuleSource {
 
     fn read_with(id: &ModuleId, files: &SourceFiles) -> Result<Self, String> {
         let path = id.as_ref();
-        let original = match id {
+        let mut original = match id {
             ModuleId::File(path) => {
                 fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?
             }
             ModuleId::Standard(module) => module.source().to_owned(),
+            ModuleId::Inline(language) => files
+                .inline
+                .as_ref()
+                .filter(|source| source.language == *language)
+                .ok_or("inline source unavailable")?
+                .text
+                .clone(),
         };
-        let (generated, loaded_bindings) = match path.extension().and_then(|s| s.to_str()) {
-            Some("clj") => {
+        let shebang = original.starts_with("#!");
+        if shebang {
+            // Keep the physical line number for checker and runtime diagnostics.
+            let end = original.find('\n').unwrap_or(original.len());
+            original.drain(..end);
+        }
+        let extension = path.extension().and_then(|s| s.to_str());
+        let script = match extension {
+            Some("fino") => Some(ScriptStyle::PrintResult),
+            Some("luau") if shebang || matches!(id, ModuleId::Inline(_)) => {
+                Some(ScriptStyle::PrintResult)
+            }
+            Some("luau")
+                if original
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty() && !line.starts_with("--!"))
+                    == Some("-- fino: script") =>
+            {
+                Some(ScriptStyle::ExplicitOutput)
+            }
+            _ => None,
+        };
+        let (generated, loaded_bindings) = match extension {
+            Some("clj" | "fino") => {
                 let (code, bindings) = compiler::compile_with_sources(path, &original, files)?;
                 (Some(code), bindings.map(Arc::new))
             }
             Some("luau" | "lua") => (None, None),
             _ => {
                 return Err(format!(
-                    "{}: expected a .clj, .luau or .lua file",
+                    "{}: expected a .fino, .clj, .luau or .lua file",
                     path.display()
                 ));
             }
@@ -150,6 +192,7 @@ impl ModuleSource {
         Ok(Self {
             original,
             generated,
+            script,
             loaded_bindings,
         })
     }
@@ -174,14 +217,12 @@ impl ModuleSource {
             .map_or(&self.original, |code| &code.text)
     }
 
-    pub fn is_script(&self, path: &Path) -> bool {
-        path.extension().is_some_and(|ext| ext == "luau")
-            && self
-                .original
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty() && !line.starts_with("--!"))
-                == Some("-- fino: script")
+    pub fn is_script(&self) -> bool {
+        self.script.is_some()
+    }
+
+    pub fn prints_result(&self) -> bool {
+        matches!(self.script, Some(ScriptStyle::PrintResult))
     }
 
     fn function(&self, lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Result<Function> {
@@ -250,14 +291,34 @@ type Snapshots = HashMap<ModuleId, Arc<ModuleSource>>;
 pub(crate) struct SourceFiles {
     snapshots: Option<Arc<Mutex<Snapshots>>>,
     candidates: Option<Arc<Mutex<BTreeSet<PathBuf>>>>,
+    inline: Option<Arc<InlineSource>>,
+}
+
+struct InlineSource {
+    language: InlineLanguage,
+    anchor: PathBuf,
+    text: String,
 }
 
 impl SourceFiles {
     pub fn recording() -> Self {
         Self {
             snapshots: Some(Arc::default()),
-            candidates: None,
+            ..Self::default()
         }
+    }
+
+    pub fn for_inline(language: InlineLanguage, text: &str) -> Result<Self, String> {
+        let name = language.path();
+        let directory = std::env::current_dir().map_err(|e| format!("{}: {e}", name.display()))?;
+        Ok(Self {
+            inline: Some(Arc::new(InlineSource {
+                language,
+                anchor: directory.join(name),
+                text: text.to_owned(),
+            })),
+            ..Self::recording()
+        })
     }
 
     pub fn for_bundle() -> Self {
@@ -275,7 +336,7 @@ impl SourceFiles {
             .unwrap_or_default();
         paths.extend(self.modules().into_iter().filter_map(|id| match id {
             ModuleId::File(path) => Some(path),
-            ModuleId::Standard(_) => None,
+            ModuleId::Inline(_) | ModuleId::Standard(_) => None,
         }));
         paths.into_iter().collect()
     }
@@ -285,12 +346,31 @@ impl SourceFiles {
             return Ok(ModuleId::Standard(module));
         }
         match importer {
-            ModuleId::File(path) => self.resolve_relative(path, spec),
+            ModuleId::File(_) | ModuleId::Inline(_) => {
+                self.resolve_relative(importer.as_ref(), spec)
+            }
             ModuleId::Standard(_) => Err(format!("unknown standard-library dependency {spec:?}")),
         }
     }
 
+    fn inline_at(&self, path: &Path) -> Option<&InlineSource> {
+        self.inline
+            .as_ref()
+            .filter(|source| path == source.language.path())
+            .map(AsRef::as_ref)
+    }
+
+    pub fn identity(&self, path: &Path) -> ModuleId {
+        match self.inline_at(path) {
+            Some(source) => ModuleId::Inline(source.language),
+            None => ModuleId::File(path.canonicalize().unwrap_or_else(|_| path.to_owned())),
+        }
+    }
+
     pub fn resolve_relative(&self, importer: &Path, spec: &str) -> Result<ModuleId, String> {
+        let importer = self
+            .inline_at(importer)
+            .map_or(importer, |source| source.anchor.as_path());
         resolve_recording(importer, spec, self.candidates.as_deref()).map(ModuleId::File)
     }
 
@@ -364,34 +444,66 @@ pub(crate) fn eval_file(lua: &Lua, path: &Path) -> mlua::Result<Value> {
     eval_with_sources(lua, &id, &SourceFiles::default())
 }
 
-pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<Entry> {
+pub(crate) fn load_inline(
+    lua: &Lua,
+    language: InlineLanguage,
+    text: &str,
+) -> mlua::Result<Function> {
+    let files = SourceFiles::for_inline(language, text).map_err(Error::runtime)?;
+    let id = ModuleId::Inline(language);
+    let source = files.read(&id);
+    crate::InterruptHandle::check_active()?;
+    source.map_err(Error::runtime)?.function(lua, &id, &files)
+}
+
+pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
     let id = ModuleId::file(path).map_err(Error::runtime)?;
     let files = SourceFiles::default();
     let mut entry_source = None;
-    if id.as_ref().extension().is_some_and(|ext| ext == "luau") {
+    if id
+        .as_ref()
+        .extension()
+        .is_some_and(|ext| matches!(ext.to_str(), Some("luau" | "fino")))
+    {
         let cache = ModuleCache::for_vm(lua)?;
         {
             let state = cache.borrow::<ModuleCache>()?;
             if let Some(module) = state.values.get(&id) {
-                return crate::module_exports(path, module.value.clone()).map(Entry::Module);
+                return Ok(LoadedFile {
+                    entry: Entry::Module(crate::module_exports(path, module.value.clone())?),
+                    print_result: false,
+                });
             }
             if let Some(error) = cycle(&state.active, &id) {
                 return Err(Error::runtime(error));
             }
         }
-        let source = files.read(&id).map_err(Error::runtime)?;
-        if source.is_script(id.as_ref()) {
-            return source.function(lua, &id, &files).map(Entry::Script);
+        let source = files.read(&id);
+        crate::InterruptHandle::check_active()?;
+        let source = source.map_err(Error::runtime)?;
+        if source.is_script() {
+            return Ok(LoadedFile {
+                entry: Entry::Script(source.function(lua, &id, &files)?),
+                print_result: source.prints_result(),
+            });
         }
         entry_source = Some(source);
     }
     let exports = eval_module(lua, &id, &files, entry_source)?;
-    crate::module_exports(path, exports).map(Entry::Module)
+    Ok(LoadedFile {
+        entry: Entry::Module(crate::module_exports(path, exports)?),
+        print_result: false,
+    })
 }
 
 pub(crate) fn script_import_error(path: &Path) -> String {
+    let language = if path.extension().is_some_and(|ext| ext == "fino") {
+        "Fino Lisp"
+    } else {
+        "Luau"
+    };
     format!(
-        "{}: top-level Luau scripts must be run as entries",
+        "{}: top-level {language} scripts must be run as entries",
         path.display()
     )
 }
@@ -411,6 +523,9 @@ fn eval_module(
     entry_source: Option<Arc<ModuleSource>>,
 ) -> mlua::Result<Value> {
     let path = id.as_ref();
+    if path.extension().is_some_and(|ext| ext == "fino") {
+        return Err(Error::runtime(script_import_error(path)));
+    }
     let cache = ModuleCache::for_vm(lua)?;
     {
         let mut state = cache.borrow_mut::<ModuleCache>()?;
@@ -431,7 +546,7 @@ fn eval_module(
     let export = if let Some(native) = id.native() {
         Value::Table(native.initialize(lua)?)
     } else {
-        if source.is_script(path) {
+        if source.is_script() {
             return Err(Error::runtime(script_import_error(path)));
         }
         let mut values: MultiValue = source.function(lua, id, files)?.call(())?;

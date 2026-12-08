@@ -13,16 +13,18 @@ use std::{
 };
 
 use fino::{
-    Entry, InterruptHandle, Interrupted,
+    Entry, InlineLanguage, InterruptHandle, Interrupted,
     mlua::{self, ErrorContext, Function, Lua, Table, Value},
 };
 
 const USAGE: &str = "\
 Usage: fino [-i] FILE [ARG ...]
+       fino [-i] [--lang fino|luau] -e SOURCE [ARG ...]
        fino [-i] task FILE NAME [ARG ...]
        fino tasks
        fino tasks run NAME [ARG ...]
        fino check FILE
+       fino check [--lang fino|luau] -e SOURCE
        fino emit FILE
        fino build [--bytecode] FILE -o APP";
 
@@ -63,6 +65,13 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
         Some("--version" | "-V") if rest.is_empty() => {
             writeln!(io::stdout().lock(), "fino {}", env!("CARGO_PKG_VERSION"))?
         }
+        Some("check") if rest.first().is_some_and(|arg| is_inline_flag(arg)) => {
+            let (language, text, argv) = inline_args(rest)?;
+            if !argv.is_empty() {
+                return Err(USAGE.into());
+            }
+            fino::check_inline(language, text)?;
+        }
         Some("check" | "emit") => {
             let [file] = rest else {
                 return Err(USAGE.into());
@@ -78,11 +87,8 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
         }
         Some("build") => build(rest)?,
         Some("tasks") => project_tasks(rest)?,
-        Some("-i") => {
-            let (entry, args) = rest.split_first().ok_or(USAGE)?;
-            run_file(entry, args, true)?;
-        }
-        _ => run_file(first, rest, false)?,
+        Some("-i") => run_source(rest, true)?,
+        _ => run_source(&args, false)?,
     }
     Ok(())
 }
@@ -110,10 +116,42 @@ fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
 
 enum Program<'a> {
     File(&'a Path, Option<&'a OsStr>),
+    Inline(InlineLanguage, &'a str),
     Standalone(&'static [u8]),
 }
 
-fn run_file(entry: &OsStr, rest: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
+fn is_inline_flag(arg: &OsStr) -> bool {
+    arg == "-e" || arg == "--lang"
+}
+
+fn inline_args(args: &[OsString]) -> Result<(InlineLanguage, &str, &[OsString]), Box<dyn Error>> {
+    let (language, args) = match args {
+        [flag, value, rest @ ..] if flag == "--lang" => {
+            let language = match value.to_str() {
+                Some("fino") => InlineLanguage::Fino,
+                Some("luau") => InlineLanguage::Luau,
+                _ => return Err("expected --lang fino or luau".into()),
+            };
+            (language, rest)
+        }
+        _ => (InlineLanguage::Fino, args),
+    };
+    match args {
+        [flag, source, rest @ ..] if flag == "-e" => Ok((
+            language,
+            source.to_str().ok_or("inline source must be UTF-8")?,
+            rest,
+        )),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn run_source(args: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
+    let (entry, rest) = args.split_first().ok_or(USAGE)?;
+    if is_inline_flag(entry) {
+        let (language, text, argv) = inline_args(args)?;
+        return run(Program::Inline(language, text), argv, interactive);
+    }
     let (path, task, args) = if entry == "task" {
         let [file, task, argv @ ..] = rest else {
             return Err(USAGE.into());
@@ -167,10 +205,23 @@ fn run_in_vm(
     args: &[OsString],
     interactive: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let (path, task, entry, packaged_env) = match program {
+    let (path, task, entry, environment, print_result) = match program {
         Program::File(path, task) => {
-            let entry = interrupt.run(|| fino::load_entry(lua, path))?;
-            (path.to_owned(), task, entry, None)
+            let file = interrupt.run(|| fino::load_file(lua, path))?;
+            (path.to_owned(), task, file.entry, None, file.print_result)
+        }
+        Program::Inline(language, text) => {
+            let chunk = interrupt.run(|| fino::load_inline(lua, language, text))?;
+            let environment = chunk
+                .environment()
+                .ok_or_else(|| mlua::Error::runtime("inline chunk is missing its environment"))?;
+            (
+                PathBuf::from("<eval>"),
+                None,
+                Entry::Script(chunk),
+                Some(environment),
+                true,
+            )
         }
         Program::Standalone(payload) => {
             // SAFETY: this resource comes from the running native image. The
@@ -181,6 +232,7 @@ fn run_in_vm(
                 None,
                 app.entry,
                 Some(app.environment),
+                app.print_result,
             )
         }
     };
@@ -191,11 +243,28 @@ fn run_in_vm(
     if interactive {
         let workspace = interrupt.run(|| function.call::<Value>((&ctx, &argv)))?;
         let exports = exports.map_or_else(|| lua.create_table(), Ok)?;
-        let mut repl = match packaged_env {
+        let mut repl = match environment {
             Some(env) => fino::Repl::in_environment(lua, env, exports, workspace, ctx, argv)?,
             None => fino::Repl::new(lua, &path, exports, workspace, ctx, argv)?,
         };
         cli_repl::run(&mut repl, &input, interrupt)?;
+    } else if print_result {
+        cli_repl::install_print(lua)?;
+        let tostring: Function = lua.globals().raw_get("tostring")?;
+        let text = interrupt.run(|| {
+            let value: Value = function.call((ctx, argv))?;
+            interrupt.check()?;
+            if value.is_nil() {
+                return Ok(None);
+            }
+            tostring.call::<mlua::LuaString>(value).map(Some)
+        })?;
+        if let Some(text) = text {
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(&text.as_bytes())?;
+            writeln!(stdout)?;
+            stdout.flush()?;
+        }
     } else {
         interrupt.run(|| function.call::<()>((ctx, argv)))?;
     }

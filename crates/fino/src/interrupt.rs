@@ -124,9 +124,9 @@ impl InterruptHandle {
     /// it. Using the same handle concurrently from a different operation
     /// thread returns an error before the closure runs.
     pub fn run<T>(&self, f: impl FnOnce() -> mlua::Result<T>) -> mlua::Result<T> {
-        let _operation = self.enter()?;
+        let operation = self.enter()?;
         let result = f()?;
-        self.check()?;
+        operation.finish()?;
         Ok(result)
     }
 
@@ -159,6 +159,22 @@ struct Operation {
     previous: Option<InterruptHandle>,
     owns: bool,
 }
+
+impl Operation {
+    fn finish(&self) -> mlua::Result<()> {
+        if !self.owns {
+            return self.handle.check();
+        }
+        // Settle the last request and close the signal handler's active
+        // operation in one step. Drop releases ownership afterward.
+        let state = self.handle.0.active.swap(0, Ordering::AcqRel);
+        if state & REQUESTED != 0 {
+            return Err(mlua::Error::external(Interrupted));
+        }
+        Ok(())
+    }
+}
+
 impl Drop for Operation {
     fn drop(&mut self) {
         ACTIVE.set(self.previous.take());
@@ -173,6 +189,25 @@ impl Drop for Operation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_settles_interrupts_before_releasing_ownership() {
+        let handle = InterruptHandle::default();
+        let operation = handle.enter().unwrap();
+        handle.check().unwrap();
+        assert!(handle.request());
+        let error = operation.finish().unwrap_err();
+        assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+        assert!(!handle.request());
+        drop(operation);
+
+        let operation = handle.enter().unwrap();
+        operation.finish().unwrap();
+        // The guard is still alive, but a new signal cannot attach to it.
+        assert!(!handle.request());
+        drop(operation);
+        assert_eq!(handle.run(|| Ok(42)).unwrap(), 42);
+    }
 
     #[test]
     fn nested_operations_share_the_owner_and_concurrent_operations_are_rejected() {
