@@ -146,6 +146,26 @@ The example creates a table in its own Luau VM, loads the Fino module once with 
 
 On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
 
+### Measure native codegen throughput
+
+The release benchmark uses the typed line-total pipeline and its strict Luau discount helper. Rust either calls the exported transform once per row or passes a batch to a Fino `doseq` loop that calls the same transform. Run on a host with Luau native codegen support. [Benchmark](crates/fino/examples/bench_line_total.rs) · [Fino batch loop](crates/fino/examples/line-total/batch.clj)
+
+```sh
+cargo run --release --locked --bin fino -- check crates/fino/examples/line-total/batch.clj
+cargo run --release --locked --example bench_line_total
+```
+
+Each mode loads the same code in a fresh VM and reuses 4,096 Rust-created row tables with varied prices and quantities. Untimed VM interrupt probes report how the transform, helper, and loop are executing at those checkpoints. The harness removes the probe before 32 warmup passes per workload. Each timed sample transforms 2,097,152 rows. The harness balances measurement order across eight samples per combination, resets totals before each sample, and checks every row's final total afterward. It reports median throughput and the minimum and maximum sample rates.
+
+One release run on an Apple M4 Pro with macOS 27.2.1, Rust 1.100.1, mlua 0.12.3, and Luau 0.748 produced these medians.
+
+| Call path | Interpreter, M rows/s | Codegen on, M rows/s | Speedup |
+| --- | ---: | ---: | ---: |
+| Rust calls once per row | 17.37 | 23.60 | 1.36× |
+| Fino loops over a batch | 17.01 | 21.83 | 1.28× |
+
+A second run measured 1.39× and 1.29×, respectively. With codegen on, the probes observed native execution in the transform and discount helper on both paths. At the sampled checkpoints, the batch loop ran in the interpreter despite having native code available. Rust-per-row had higher throughput in both codegen-enabled runs on this workload. These figures measure execution over preallocated tables. VM startup, compilation, CSV parsing, and I/O have their own costs.
+
 ### Cancel a call and reuse the VM
 
 ```sh
