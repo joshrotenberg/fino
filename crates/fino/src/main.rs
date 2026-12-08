@@ -1,11 +1,12 @@
 mod cli_repl;
+mod image;
 
 use std::{
     env,
     error::Error,
     ffi::{OsStr, OsString},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -18,7 +19,10 @@ const USAGE: &str = "\
 Usage: fino [-i] FILE [ARG ...]
        fino [-i] task FILE NAME [ARG ...]
        fino check FILE
-       fino emit FILE";
+       fino emit FILE
+       fino build [--bytecode] FILE -o APP";
+
+const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
 
 fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
@@ -38,6 +42,14 @@ fn main() -> ExitCode {
 }
 
 fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
+    if let Some(payload) = image::payload()? {
+        let (interactive, argv) = match args.split_first() {
+            Some((flag, rest)) if flag == "-i" => (true, rest),
+            _ => (false, args.as_slice()),
+        };
+        return run(Program::Standalone(payload), argv, interactive);
+    }
+
     let Some((first, rest)) = args.split_first() else {
         return Err(USAGE.into());
     };
@@ -59,16 +71,43 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
                     .write_all(fino::emit_file(path)?.as_bytes())?;
             }
         }
+        Some("build") => build(rest)?,
         Some("-i") => {
             let (entry, args) = rest.split_first().ok_or(USAGE)?;
-            run(entry, args, true)?;
+            run_file(entry, args, true)?;
         }
-        _ => run(first, rest, false)?,
+        _ => run_file(first, rest, false)?,
     }
     Ok(())
 }
 
-fn run(entry: &OsStr, rest: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
+fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    if let [flag] = args
+        && (flag == "--help" || flag == "-h")
+    {
+        writeln!(io::stdout().lock(), "{BUILD_USAGE}")?;
+        return Ok(());
+    }
+    let (bytecode, args) = match args.split_first() {
+        Some((flag, rest)) if flag == "--bytecode" => (true, rest),
+        _ => (false, args),
+    };
+    let [entry, flag, output] = args else {
+        return Err(BUILD_USAGE.into());
+    };
+    if flag != "-o" {
+        return Err(BUILD_USAGE.into());
+    }
+    let bundle = fino::bundle::build(Path::new(entry), bytecode)?;
+    image::write(Path::new(output), &bundle.payload, &bundle.inputs)
+}
+
+enum Program<'a> {
+    File(&'a Path, Option<&'a OsStr>),
+    Standalone(&'static [u8]),
+}
+
+fn run_file(entry: &OsStr, rest: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
     let (path, task, args) = if entry == "task" {
         let [file, task, argv @ ..] = rest else {
             return Err(USAGE.into());
@@ -77,6 +116,10 @@ fn run(entry: &OsStr, rest: &[OsString], interactive: bool) -> Result<(), Box<dy
     } else {
         (Path::new(entry), None, rest)
     };
+    run(Program::File(path, task), args, interactive)
+}
+
+fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
     let lua = Lua::new();
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
     if interactive {
@@ -96,7 +139,23 @@ fn run(entry: &OsStr, rest: &[OsString], interactive: bool) -> Result<(), Box<dy
             })
         }?;
     }
-    let exports = interrupt.run(|| fino::load_module(&lua, path))?;
+    let (path, task, exports, packaged_env) = match program {
+        Program::File(path, task) => {
+            let exports = interrupt.run(|| fino::load_module(&lua, path))?;
+            (path.to_owned(), task, exports, None)
+        }
+        Program::Standalone(payload) => {
+            // SAFETY: this resource comes from the running native image. The
+            // builder pairs bytecode with the very runner that compiled it.
+            let app = interrupt.run(|| unsafe { fino::bundle::load(&lua, payload) })?;
+            (
+                PathBuf::from(app.entry_name),
+                None,
+                app.exports,
+                Some(app.environment),
+            )
+        }
+    };
     let (table, name) = match task {
         Some(name) => (exports.raw_get::<Table>("tasks")?, name),
         None => (exports.clone(), OsStr::new("main")),
@@ -113,7 +172,10 @@ fn run(entry: &OsStr, rest: &[OsString], interactive: bool) -> Result<(), Box<dy
     let ctx = fino::standard_context(&lua, interrupt.clone())?;
     if interactive {
         let workspace = interrupt.run(|| function.call::<Value>((&ctx, &argv)))?;
-        let mut repl = fino::Repl::new(&lua, path, exports, workspace, ctx, argv)?;
+        let mut repl = match packaged_env {
+            Some(env) => fino::Repl::in_environment(&lua, env, exports, workspace, ctx, argv)?,
+            None => fino::Repl::new(&lua, &path, exports, workspace, ctx, argv)?,
+        };
         cli_repl::run(&mut repl, &interrupt)?;
     } else {
         interrupt.run(|| function.call::<()>((ctx, argv)))?;

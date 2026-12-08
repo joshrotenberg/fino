@@ -153,8 +153,10 @@ impl Expander<'_> {
         if names.raw != "[" {
             return Err(error(names, "expected a vector of macro names"));
         }
-        let resolved =
-            crate::modules::resolve(self.path, &relative).map_err(|msg| error(path, &msg))?;
+        let resolved = self
+            .files
+            .resolve(self.path, &relative)
+            .map_err(|msg| error(path, &msg))?;
         let value = crate::modules::eval_with_sources(&self.lua, &resolved, self.files)
             .map_err(|e| error(path, &e.to_string()))?;
         let exports = Table::from_lua(value, &self.lua).map_err(|e| error(path, &e.to_string()))?;

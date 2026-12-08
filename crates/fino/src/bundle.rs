@@ -1,0 +1,401 @@
+//! Compile an application's literal runtime import graph for a prebuilt runner.
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+};
+
+use mlua::{
+    Error, Function, Lua, Table, Value,
+    chunk::{ChunkMode, Compiler},
+};
+use serde::{Deserialize, Serialize};
+
+use crate::modules::{self, SourceFiles, imports::bundle_imports};
+
+/// Versioned header followed by a little-endian manifest length, the JSON
+/// manifest, and the concatenated chunks. The entry has module ID zero.
+const MAGIC: &[u8; 8] = b"FINOAPP\x01";
+
+// Records, environments and cache references all belong to the VM's garbage
+// collector. A failed initializer remains retryable and nil is cacheable.
+const LOADER: &str = r#"
+local pack, concat, pcall, error, tostring = table.pack, table.concat, pcall, error, tostring
+local stack = {}
+local function loadModule(module)
+    if module.loaded then return module.value end
+    if module.loading then
+        local chain = concat(stack, " -> ", module.loading, #stack)
+        error("cyclic import: " .. chain .. " -> " .. module.name, 2)
+    end
+    stack[#stack + 1] = module.name
+    module.loading = #stack
+    local results = pack(pcall(module.chunk))
+    stack[#stack] = nil
+    module.loading = nil
+    if not results[1] then error(results[2], 0) end
+    if results.n > 2 then error(module.name .. ": module must return a single export", 2) end
+    module.value = results[2]
+    module.loaded = true
+    return module.value
+end
+
+local function makeRequire(imports)
+    return function(spec)
+        local module = imports[spec]
+        if module == nil then error("module not bundled for this importer: " .. tostring(spec), 2) end
+        return loadModule(module)
+    end
+end
+return makeRequire, loadModule
+"#;
+
+#[derive(Serialize, Deserialize)]
+struct Manifest {
+    bytecode_abi: Option<String>,
+    loader_size: usize,
+    modules: Vec<Module>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Module {
+    name: String,
+    imports: BTreeMap<String, usize>,
+    size: usize,
+}
+
+pub struct BuiltBundle {
+    pub payload: Vec<u8>,
+    /// Source snapshots and other resolution candidates that output must preserve.
+    pub inputs: Vec<PathBuf>,
+}
+
+pub struct LoadedBundle {
+    pub entry_name: String,
+    pub exports: Table,
+    pub environment: Table,
+}
+
+struct Collector {
+    files: SourceFiles,
+    compiler: Compiler,
+    root: PathBuf,
+    ids: HashMap<PathBuf, usize>,
+    manifest: Manifest,
+    chunks: Vec<u8>,
+}
+
+fn module_name(root: &Path, path: &Path) -> String {
+    // Use a path relative to the entry's directory, including for ../ imports.
+    let mut name = PathBuf::new();
+    for ancestor in root.ancestors() {
+        if let Ok(tail) = path.strip_prefix(ancestor) {
+            return name.join(tail).to_string_lossy().into_owned();
+        }
+        name.push("..");
+    }
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+impl Collector {
+    fn add(&mut self, path: &Path) -> Result<usize, String> {
+        if let Some(id) = self.ids.get(path) {
+            return Ok(*id);
+        }
+        let source = self.files.read(path)?;
+        let luau = source.luau();
+        // Use the same Luau compiler as execution before asking the import
+        // scanner to parse the already-valid module.
+        let code = self.compiler.compile(luau).map_err(|error| match error {
+            Error::SyntaxError { message, .. } if source.generated.is_none() => {
+                format!("{}:{message}", path.display())
+            }
+            _ => format!("{}: {error}", path.display()),
+        })?;
+        let bytes = if self.manifest.bytecode_abi.is_some() {
+            &code
+        } else {
+            luau.as_bytes()
+        };
+        let id = self.manifest.modules.len();
+        // A cycle among literal paths is legal when one require is deferred
+        // inside a function. Only an actual cycle of initializers is an error.
+        self.ids.insert(path.to_owned(), id);
+        self.chunks.extend_from_slice(bytes);
+        self.manifest.modules.push(Module {
+            name: module_name(&self.root, path),
+            imports: BTreeMap::new(),
+            size: bytes.len(),
+        });
+        let sites = bundle_imports(luau)
+            .map_err(|(span, message)| source.diagnostic(path, span, &message))?;
+        for (literal, spec) in sites {
+            let child = self
+                .files
+                .resolve(path, &spec)
+                .map_err(|error| source.diagnostic(path, literal, &error))?;
+            let child_id = self.add(&child)?;
+            self.manifest.modules[id].imports.insert(spec, child_id);
+        }
+        Ok(id)
+    }
+}
+
+/// Expand and compile the entry and all of its statically imported runtime
+/// modules. Macros and their private helpers run only in the build phase.
+pub fn build(entry: &Path, bytecode: bool) -> Result<BuiltBundle, String> {
+    let entry = entry
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", entry.display()))?;
+    let compiler = Compiler::new().set_type_info_level(1);
+    let chunks = if bytecode {
+        compiler.compile(LOADER).map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
+    let mut collector = Collector {
+        files: SourceFiles::for_bundle(),
+        compiler,
+        root: entry.parent().unwrap_or(Path::new(".")).to_owned(),
+        ids: HashMap::new(),
+        manifest: Manifest {
+            bytecode_abi: bytecode.then(|| env!("FINO_BYTECODE_ABI").to_owned()),
+            loader_size: chunks.len(),
+            modules: Vec::new(),
+        },
+        chunks,
+    };
+    collector.add(&entry)?;
+    let manifest = serde_json::to_vec(&collector.manifest).map_err(|e| e.to_string())?;
+    let mut payload = Vec::new();
+    payload.extend_from_slice(MAGIC);
+    payload.extend_from_slice(&(manifest.len() as u64).to_le_bytes());
+    payload.extend_from_slice(&manifest);
+    payload.extend(collector.chunks);
+    Ok(BuiltBundle {
+        payload,
+        inputs: collector.files.protected_inputs(),
+    })
+}
+
+fn take<'a>(cursor: &mut &'a [u8], count: usize) -> mlua::Result<&'a [u8]> {
+    let (part, rest) = cursor
+        .split_at_checked(count)
+        .ok_or_else(|| Error::runtime("truncated Fino bundle"))?;
+    *cursor = rest;
+    Ok(part)
+}
+
+fn loader_chunk<'a>(abi: Option<&str>, loader: &'a [u8]) -> mlua::Result<(ChunkMode, &'a [u8])> {
+    match abi {
+        Some(env!("FINO_BYTECODE_ABI")) => Ok((ChunkMode::Binary, loader)),
+        Some(_) => Err(Error::runtime(
+            "bundled bytecode is incompatible with this runner",
+        )),
+        None if loader.is_empty() => Ok((ChunkMode::Text, LOADER.as_bytes())),
+        None => Err(Error::runtime("unexpected loader in source bundle")),
+    }
+}
+
+/// Load a bundle in memory and return the entry's exports and import context.
+///
+/// # Safety
+///
+/// The bytes must be the unmodified payload created by this runner's
+/// `build`, obtained from a trusted executable image. Embedded Luau bytecode
+/// is executable code and must never be accepted from untrusted input.
+pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
+    let mut bytes = payload
+        .strip_prefix(MAGIC)
+        .ok_or_else(|| Error::runtime("unrecognized Fino bundle version"))?;
+    let length = u64::from_le_bytes(take(&mut bytes, 8)?.try_into().unwrap());
+    let size = usize::try_from(length).map_err(Error::external)?;
+    let manifest: Manifest =
+        serde_json::from_slice(take(&mut bytes, size)?).map_err(Error::external)?;
+    let loader = take(&mut bytes, manifest.loader_size)?;
+    let (mode, support) = loader_chunk(manifest.bytecode_abi.as_deref(), loader)?;
+    let (make_require, load_module): (Function, Function) = lua
+        .load(support)
+        .set_mode(mode)
+        .set_name("=Fino bundle loader")
+        .call(())?;
+
+    let records: Vec<Table> = (0..manifest.modules.len())
+        .map(|_| lua.create_table())
+        .collect::<mlua::Result<_>>()?;
+    let mut entry = None;
+    for (id, module) in manifest.modules.into_iter().enumerate() {
+        let imports = lua.create_table_with_capacity(0, module.imports.len())?;
+        for (spec, target) in module.imports {
+            let record = records
+                .get(target)
+                .ok_or_else(|| Error::runtime("invalid bundled import index"))?;
+            imports.raw_set(spec, record)?;
+        }
+        let require: Function = make_require.call(imports)?;
+        let environment = modules::environment_with_require(lua, require.clone())?;
+        let chunk_name = if module.name.ends_with(".clj") {
+            format!("=generated Luau for {}", module.name)
+        } else {
+            format!("@{}", module.name)
+        };
+        let chunk = lua
+            .load(take(&mut bytes, module.size)?)
+            .set_mode(mode)
+            .set_name(chunk_name)
+            .set_environment(environment)
+            .into_function()?;
+        let record = &records[id];
+        record.raw_set("name", module.name.as_str())?;
+        record.raw_set("chunk", chunk)?;
+        if id == 0 {
+            entry = Some((module.name, require));
+        }
+    }
+    if !bytes.is_empty() {
+        return Err(Error::runtime("trailing data in Fino bundle"));
+    }
+    let (entry_name, require) = entry.ok_or_else(|| Error::runtime("empty Fino bundle"))?;
+    let export: Value = load_module.call(&records[0])?;
+    let Value::Table(exports) = export else {
+        return Err(Error::runtime(format!(
+            "{}: expected a module export table, got {}",
+            entry_name,
+            export.type_name()
+        )));
+    };
+    Ok(LoadedBundle {
+        entry_name,
+        exports,
+        environment: modules::environment_with_require(lua, require)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn incompatible_bytecode_is_rejected_before_loading() {
+        let error = loader_chunk(Some("different compiler"), b"").unwrap_err();
+        assert!(error.to_string().contains("incompatible"));
+    }
+
+    #[test]
+    fn bundled_imports_are_lazy_retryable_and_keyed_by_resolved_module() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let entry = dir.path().join("main.lua");
+        fs::write(
+            &entry,
+            r#"return {test = function()
+            local ok = pcall(function() return require('./row') end)
+            assert(not ok)
+            local row = require('./row.luau')
+            row.quantity = 6
+            assert(rawequal(row, require('./row')) and require('./row').quantity == 6)
+            assert(require('./nothing') == nil and require('./nothing') == nil)
+        end}"#,
+        )?;
+        fs::write(
+            dir.path().join("row.luau"),
+            r#"counts.row += 1
+            if counts.row == 1 then error("retry") end
+            return {}"#,
+        )?;
+        fs::write(
+            dir.path().join("nothing.lua"),
+            "counts.nothing += 1\nreturn nil",
+        )?;
+        let bundles = [false, true].map(|bytecode| build(&entry, bytecode).unwrap());
+        dir.close()?;
+        for built in bundles {
+            let lua = Lua::new();
+            let original: Function = lua.globals().get("require")?;
+            let counts = lua.create_table_from([("row", 0), ("nothing", 0)])?;
+            lua.globals().set("counts", &counts)?;
+            // SAFETY: The payload came directly from this runner's compiler.
+            let app = unsafe { load(&lua, &built.payload)? };
+            assert_eq!(counts.get::<u32>("row")?, 0);
+            app.exports.get::<Function>("test")?.call::<()>(())?;
+            assert_eq!(counts.get::<u32>("row")?, 2);
+            assert_eq!(counts.get::<u32>("nothing")?, 1);
+            assert_eq!(lua.globals().get::<Function>("require")?, original);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bundling_rejects_unresolvable_graphs_and_accepts_local_require_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("app.clj");
+        fs::write(&entry, "(let [spec \"./other\"] (require spec))").unwrap();
+        let err = build(&entry, false).err().unwrap();
+        assert!(
+            err.contains("app.clj:1:") && err.contains("literal relative path"),
+            "{err}"
+        );
+
+        let other = dir.path().join("other.luau");
+        fs::write(&entry, "(require \"./other\")").unwrap();
+        fs::write(&other, "--!strict\nlocal n=2i64\nreturn require('./app')").unwrap();
+        let err = build(&entry, false).err().unwrap();
+        assert!(
+            err.contains("other.luau:2:") && err.contains("Malformed number"),
+            "{err}"
+        );
+        fs::write(
+            &other,
+            "local function localCall(require) return require('./no-file') end\nreturn {}",
+        )
+        .unwrap();
+        let built = build(&entry, false).unwrap();
+        assert!(
+            built.inputs.iter().any(|path| path.ends_with("other.clj")),
+            "missing alternate extension"
+        );
+    }
+
+    #[test]
+    fn cyclic_static_imports_check_initialization_order_at_runtime() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let a = dir.path().join("a.lua");
+        let b = dir.path().join("b.lua");
+        fs::write(&a, "return {load = function() return require('./b') end}")?;
+        fs::write(&b, "return require('./a')")?;
+        for bytecode in [false, true] {
+            let built = build(&a, bytecode).unwrap();
+            let lua = Lua::new();
+            // SAFETY: Both complete payloads in this test are created here.
+            let app = unsafe { load(&lua, &built.payload)? };
+            let back: Table = app.exports.get::<Function>("load")?.call(())?;
+            assert_eq!(app.exports.to_pointer(), back.to_pointer());
+        }
+        // An eager cycle can be caught and retried after the script changes
+        // the condition controlling that require.
+        let entry = dir.path().join("main.lua");
+        fs::write(
+            entry.as_path(),
+            r#"return {load = function() return require('./a') end}"#,
+        )?;
+        fs::write(a, "if eager then return require('./b') end return {}")?;
+        for bytecode in [false, true] {
+            let lua = Lua::new();
+            let built = build(&entry, bytecode).unwrap();
+            // SAFETY: Built with this binary immediately above.
+            let app = unsafe { load(&lua, &built.payload)? };
+            let get: Function = app.exports.get("load")?;
+            lua.globals().set("eager", true)?;
+            let error = get.call::<Table>(()).unwrap_err().to_string();
+            assert!(
+                error.contains("cyclic import: a.lua -> b.lua -> a.lua"),
+                "{error}"
+            );
+            lua.globals().set("eager", false)?;
+            get.call::<Table>(())?;
+        }
+        Ok(())
+    }
+}

@@ -45,19 +45,7 @@ impl Analyzer<'_> {
         let mut staged = String::new();
         let mut edits = Vec::new();
         let mut copied = 0;
-        let diagnostic = |emitted: Range<usize>, message: String| {
-            let original = match &module.generated {
-                Some(g) => g
-                    .spans
-                    .iter()
-                    .find(|(span, _)| span.contains(&emitted.start))
-                    .map(|(_, original)| original.clone()),
-                None => Some(emitted),
-            };
-            original
-                .and_then(|span| source_diagnostic(path, &module.original, span, &message))
-                .unwrap_or_else(|| format!("{}: {message}", path.display()))
-        };
+        let diagnostic = |span, message: String| module.diagnostic(path, span, &message);
         let imports = import_sites(text).map_err(|error| {
             let (start, end) = error.range();
             diagnostic(
@@ -143,31 +131,8 @@ impl Analyzer<'_> {
                 emitted..emitted + width
             }
         };
-        source_diagnostic(&file.path, &file.source.original, original, message)
+        modules::source_diagnostic(&file.path, &file.source.original, original, message)
     }
-}
-
-fn source_diagnostic(
-    path: &Path,
-    source: &str,
-    original: Range<usize>,
-    message: &str,
-) -> Option<String> {
-    let before = source.get(..original.start)?;
-    let line_number = before.bytes().filter(|&b| b == b'\n').count() + 1;
-    let prefix = before.rsplit('\n').next()?;
-    let source_line = source[original.start - prefix.len()..].split('\n').next()?;
-    let token = source.get(original)?.split('\n').next()?;
-    let padding: String = prefix
-        .chars()
-        .map(|c| if c == '\t' { '\t' } else { ' ' })
-        .collect();
-    let underline = "^".repeat(token.chars().count().max(1));
-    Some(format!(
-        "{}:{line_number}:{}: {message}\n{source_line}\n{padding}{underline}",
-        path.display(),
-        prefix.chars().count() + 1
-    ))
 }
 
 pub(crate) fn check_file(path: &Path) -> Result<(), String> {

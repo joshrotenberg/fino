@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, ops::Range};
 
 use full_moon::{
-    ast::{self, Call, Expression, FunctionArgs, Prefix, Suffix},
+    ast::{self, Call, Expression, FunctionArgs, Prefix, Suffix, Var},
     node::Node,
     tokenizer::{Position, StringLiteralQuoteType, TokenReference, TokenType},
     visitors::Visitor,
@@ -13,6 +13,8 @@ use full_moon::{
 struct Finder {
     sites: BTreeMap<usize, (Range<usize>, String)>,
     shadowed: Vec<Range<usize>>,
+    bundle: bool,
+    error: Option<(Range<usize>, String)>,
 }
 
 fn is_require(name: &TokenReference) -> bool {
@@ -95,14 +97,27 @@ impl Finder {
         }
     }
 
-    fn call(&mut self, prefix: &Prefix, suffix: Option<&Suffix>) {
-        let Prefix::Name(name) = prefix else { return };
-        if !is_require(name)
-            || self
+    fn visible_require(&self, name: &TokenReference) -> bool {
+        is_require(name)
+            && !self
                 .shadowed
                 .iter()
-                .any(|r| r.contains(&name.token().start_position().bytes()))
-        {
+                .any(|range| range.contains(&name.token().start_position().bytes()))
+    }
+
+    fn reject(&mut self, name: &TokenReference, message: &str) {
+        if self.bundle && self.error.is_none() {
+            let token = name.token();
+            self.error = Some((
+                token.start_position().bytes()..token.end_position().bytes(),
+                message.to_owned(),
+            ));
+        }
+    }
+
+    fn call(&mut self, prefix: &Prefix, suffix: Option<&Suffix>) {
+        let Prefix::Name(name) = prefix else { return };
+        if !self.visible_require(name) {
             return;
         }
         let arg = match suffix {
@@ -119,14 +134,17 @@ impl Finder {
             _ => None,
         };
         let Some(arg) = arg else {
+            self.reject(name, "bundled require expects one literal relative path");
             return;
         };
-        if let Ok(path) = path_text(arg)
-            && (path.starts_with("./") || path.starts_with("../"))
-        {
-            let token = arg.token();
-            let span = token.start_position().bytes()..token.end_position().bytes();
-            self.sites.insert(span.start, (span, path));
+        match path_text(arg) {
+            Ok(path) if path.starts_with("./") || path.starts_with("../") => {
+                let token = arg.token();
+                let span = token.start_position().bytes()..token.end_position().bytes();
+                self.sites.insert(span.start, (span, path));
+            }
+            Ok(_) => self.reject(arg, "bundled require expects a relative ./ or ../ path"),
+            Err(error) => self.reject(arg, &error),
         }
     }
 }
@@ -161,6 +179,25 @@ impl Visitor for Finder {
         self.call(node.prefix(), node.suffixes().next());
     }
 
+    fn visit_var(&mut self, var: &Var) {
+        if let Var::Name(name) = var
+            && self.visible_require(name)
+        {
+            self.reject(
+                name,
+                "bundled require must be called directly with a literal relative path",
+            );
+        }
+    }
+
+    fn visit_function_name(&mut self, function: &ast::FunctionName) {
+        if let Some(first) = function.names().iter().next()
+            && self.visible_require(first)
+        {
+            self.reject(first, "cannot redefine the bundled require function");
+        }
+    }
+
     fn visit_numeric_for(&mut self, node: &ast::NumericFor) {
         if is_require(node.index_variable()) {
             self.hide(node.block().range());
@@ -174,23 +211,43 @@ impl Visitor for Finder {
     }
 }
 
-pub(crate) fn import_sites(
-    source: &str,
-) -> Result<Vec<(Range<usize>, String)>, Box<full_moon::Error>> {
-    if !source.contains("require") {
-        return Ok(Vec::new());
+fn scan(source: &str, bundle: bool) -> Result<Finder, Box<full_moon::Error>> {
+    let mut finder = Finder {
+        bundle,
+        ..Finder::default()
+    };
+    if source.contains("require") {
+        let ast = full_moon::parse(source).map_err(|errors| {
+            Box::new(
+                errors
+                    .into_iter()
+                    .next()
+                    .expect("parse error has a diagnostic"),
+            )
+        })?;
+        finder.visit_ast(&ast);
     }
-    let ast = full_moon::parse(source).map_err(|errors| {
-        Box::new(
-            errors
-                .into_iter()
-                .next()
-                .expect("parse error has a diagnostic"),
+    Ok(finder)
+}
+
+type Sites = Vec<(Range<usize>, String)>;
+
+pub(crate) fn import_sites(source: &str) -> Result<Sites, Box<full_moon::Error>> {
+    Ok(scan(source, false)?.sites.into_values().collect())
+}
+
+pub(crate) fn bundle_imports(source: &str) -> Result<Sites, (Range<usize>, String)> {
+    let finder = scan(source, true).map_err(|error| {
+        let (start, end) = error.range();
+        (
+            start.bytes()..end.bytes(),
+            error.error_message().into_owned(),
         )
     })?;
-    let mut finder = Finder::default();
-    finder.visit_ast(&ast);
-    Ok(finder.sites.into_values().collect())
+    match finder.error {
+        Some(error) => Err(error),
+        None => Ok(finder.sites.into_values().collect()),
+    }
 }
 
 #[cfg(test)]

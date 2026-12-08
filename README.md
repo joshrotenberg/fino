@@ -73,6 +73,34 @@ fino=> row.total
 
 Reload reads the Fino entry from disk, expands its macros again and replaces one exported function. The module must return a literal export map, optionally inside `let` or `do`. The replacement can capture local function definitions, scalar constants and imported modules. Runtime imports use the VM’s existing module cache. Fino reports an error for captures that would require recreating mutable state. If reading, compiling or constructing the replacement fails, the installed function stays callable. Use `fino check FILE` for static type diagnostics.
 
+## Build a standalone executable
+
+A prebuilt Fino runner can package a script for its own platform. Give the builder the entry file and its local modules. It expands Fino macros at build time, follows literal relative runtime imports, and stores the resulting Luau in a copy of the runner. The optional `--bytecode` flag compiles those modules to Luau bytecode before packaging. Both formats use the embedded VM.
+
+From a release build, try line-total with the runner and inputs copied outside the checkout.
+
+```sh
+cargo build --release --locked
+demo=$(mktemp -d)
+cp target/release/fino "$demo/fino"
+cp -R crates/fino/examples/line-total "$demo/source"
+(
+  cd "$demo"
+  ./fino build source/main.clj -o line-total
+  ./fino build --bytecode source/main.clj -o line-total-bytecode
+  mkdir apps
+  mv line-total line-total-bytecode apps/
+  mv source source.saved
+  cd apps
+  ./line-total coffee
+  ./line-total-bytecode coffee
+)
+```
+
+Each executable prints `coffee 18.00`. The recipient needs only the executable for line-total. Scripts that invoke external programs still need those programs at runtime. The standalone app passes arguments such as `--help` and `task` to the script. A leading `-i` enters the live REPL after the script runs. Use a source-backed session to reload edits, then rebuild to distribute them.
+
+Use `fino check FILE` for static type diagnostics before building. Packaging itself runs in-process and needs neither Cargo nor the external analyzer.
+
 ## Embed in Rust
 
 ```sh
@@ -90,4 +118,4 @@ cargo test --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The active workspace member is `crates/fino`. Standalone executable packaging is a later milestone. The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37).
+The active workspace member is `crates/fino`. The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37).

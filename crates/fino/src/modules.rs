@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     fs, io,
+    ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -16,6 +17,14 @@ pub(crate) mod imports;
 const EXTENSIONS: [&str; 3] = ["clj", "luau", "lua"];
 
 pub(crate) fn resolve(importer: &Path, spec: &str) -> Result<PathBuf, String> {
+    resolve_recording(importer, spec, None)
+}
+
+fn resolve_recording(
+    importer: &Path,
+    spec: &str,
+    candidates_seen: Option<&Mutex<BTreeSet<PathBuf>>>,
+) -> Result<PathBuf, String> {
     if !(spec.starts_with("./") || spec.starts_with("../"))
         || spec.contains('\\')
         || spec.chars().any(char::is_control)
@@ -45,6 +54,9 @@ pub(crate) fn resolve(importer: &Path, spec: &str) -> Result<PathBuf, String> {
             .collect()
     };
 
+    if let Some(seen) = candidates_seen {
+        seen.lock().unwrap().extend(candidates.iter().cloned());
+    }
     let mut found = BTreeSet::new();
     for path in candidates {
         match fs::metadata(&path) {
@@ -106,11 +118,48 @@ impl ModuleSource {
         })
     }
 
+    pub fn diagnostic(&self, path: &Path, span: Range<usize>, message: &str) -> String {
+        let original = match &self.generated {
+            Some(generated) => generated
+                .spans
+                .iter()
+                .find(|(emitted, _)| emitted.contains(&span.start))
+                .map(|(_, origin)| origin.clone()),
+            None => Some(span),
+        };
+        original
+            .and_then(|origin| source_diagnostic(path, &self.original, origin, message))
+            .unwrap_or_else(|| format!("{}: {message}", path.display()))
+    }
+
     pub fn luau(&self) -> &str {
         self.generated
             .as_ref()
             .map_or(&self.original, |code| &code.text)
     }
+}
+
+pub(crate) fn source_diagnostic(
+    path: &Path,
+    source: &str,
+    original: Range<usize>,
+    message: &str,
+) -> Option<String> {
+    let before = source.get(..original.start)?;
+    let line_number = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    let prefix = before.rsplit('\n').next()?;
+    let source_line = source[original.start - prefix.len()..].split('\n').next()?;
+    let token = source.get(original)?.split('\n').next()?;
+    let padding: String = prefix
+        .chars()
+        .map(|c| if c == '\t' { '\t' } else { ' ' })
+        .collect();
+    let underline = "^".repeat(token.chars().count().max(1));
+    Some(format!(
+        "{}:{line_number}:{}: {message}\n{source_line}\n{padding}{underline}",
+        path.display(),
+        prefix.chars().count() + 1
+    ))
 }
 
 // A single check owns the exact source snapshots compiled in either phase.
@@ -121,13 +170,36 @@ type Snapshots = HashMap<PathBuf, Arc<ModuleSource>>;
 #[derive(Clone, Default)]
 pub(crate) struct SourceFiles {
     snapshots: Option<Arc<Mutex<Snapshots>>>,
+    candidates: Option<Arc<Mutex<BTreeSet<PathBuf>>>>,
 }
 
 impl SourceFiles {
     pub fn recording() -> Self {
         Self {
             snapshots: Some(Arc::default()),
+            candidates: None,
         }
+    }
+
+    pub fn for_bundle() -> Self {
+        Self {
+            candidates: Some(Arc::default()),
+            ..Self::recording()
+        }
+    }
+
+    pub fn protected_inputs(&self) -> Vec<PathBuf> {
+        let mut paths = self
+            .candidates
+            .as_ref()
+            .map(|c| c.lock().unwrap().clone())
+            .unwrap_or_default();
+        paths.extend(self.paths());
+        paths.into_iter().collect()
+    }
+
+    pub fn resolve(&self, importer: &Path, spec: &str) -> Result<PathBuf, String> {
+        resolve_recording(importer, spec, self.candidates.as_deref())
     }
 
     pub fn paths(&self) -> Vec<PathBuf> {
@@ -283,11 +355,6 @@ pub(crate) fn loaded_bindings(
 
 /// Give each chunk its own bindings and a require relative to the entry file.
 pub(crate) fn environment(lua: &Lua, canonical: &Path, files: &SourceFiles) -> mlua::Result<Table> {
-    let env = lua.create_table()?;
-    let globals = lua.globals();
-    let meta = lua.create_table()?;
-    meta.raw_set("__index", &globals)?;
-    env.set_metatable(Some(meta))?;
     let importer = canonical.to_path_buf();
     let files = files.clone();
     let require = lua.create_function(move |lua, spec: String| {
@@ -295,10 +362,20 @@ pub(crate) fn environment(lua: &Lua, canonical: &Path, files: &SourceFiles) -> m
             let host_require: Function = lua.globals().get("require")?;
             return host_require.call::<Value>(spec);
         }
-        let path = resolve(&importer, &spec)
+        let path = files
+            .resolve(&importer, &spec)
             .map_err(|e| Error::runtime(format!("{}: {e}", importer.display())))?;
         eval_with_sources(lua, &path, &files)
     })?;
+    environment_with_require(lua, require)
+}
+
+pub(crate) fn environment_with_require(lua: &Lua, require: Function) -> mlua::Result<Table> {
+    let env = lua.create_table()?;
+    let globals = lua.globals();
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", &globals)?;
+    env.set_metatable(Some(meta))?;
     env.raw_set("require", require)?;
     Ok(env)
 }

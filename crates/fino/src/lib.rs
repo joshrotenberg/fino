@@ -1,5 +1,6 @@
 //! Load a Fino module in a caller-owned Luau VM, or check its types without
 //! executing its runtime code.
+pub mod bundle;
 mod check;
 mod compiler;
 mod frontend;

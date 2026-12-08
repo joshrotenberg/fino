@@ -15,7 +15,7 @@ use crate::{
 /// `workspace` is the actual first value returned by the application.
 pub struct Repl {
     lua: Lua,
-    entry: PathBuf,
+    entry: Option<PathBuf>,
     exports: Table,
     bindings: Table,
     environment: Table,
@@ -41,6 +41,21 @@ impl Repl {
     ) -> mlua::Result<Self> {
         let entry = entry.canonicalize()?;
         let environment = modules::environment(lua, &entry, &SourceFiles::default())?;
+        let mut repl = Self::in_environment(lua, environment, exports, workspace, ctx, argv)?;
+        repl.entry = Some(entry);
+        Ok(repl)
+    }
+
+    /// Attach a prompt to a module in an application-supplied environment.
+    /// Imports use that environment. Disk reload is available in source-backed sessions.
+    pub fn in_environment(
+        lua: &Lua,
+        environment: Table,
+        exports: Table,
+        workspace: Value,
+        ctx: Table,
+        argv: Table,
+    ) -> mlua::Result<Self> {
         let bindings = lua.create_table()?;
         bindings.raw_set("workspace", workspace)?;
         bindings.raw_set("module", &exports)?;
@@ -50,7 +65,7 @@ impl Repl {
         environment.raw_set(prompt::EXPORTS, &exports)?;
         Ok(Self {
             lua: lua.clone(),
-            entry,
+            entry: None,
             exports,
             bindings,
             environment,
@@ -106,7 +121,12 @@ impl Repl {
     }
 
     fn reload(&self, name: &str) -> mlua::Result<()> {
-        if !self.entry.extension().is_some_and(|ext| ext == "clj") {
+        let entry = self.entry.as_deref().ok_or_else(|| {
+            Error::runtime(
+                "reload requires a source-backed session; rebuild the executable to pick up edits",
+            )
+        })?;
+        if !entry.extension().is_some_and(|ext| ext == "clj") {
             return Err(Error::runtime("reload requires a Fino (.clj) entry file"));
         }
         if !matches!(self.exports.raw_get::<Value>(name)?, Value::Function(_)) {
@@ -114,17 +134,17 @@ impl Repl {
                 "module has no function export '{name}'"
             )));
         }
-        let source = fs::read_to_string(&self.entry)
-            .map_err(|error| Error::runtime(format!("{}: {error}", self.entry.display())))?;
-        let loaded = modules::loaded_bindings(&self.lua, &self.entry, &self.exports)?;
-        let generated = compiler::compile_reload(&self.entry, &source, name, &loaded);
+        let source = fs::read_to_string(entry)
+            .map_err(|error| Error::runtime(format!("{}: {error}", entry.display())))?;
+        let loaded = modules::loaded_bindings(&self.lua, entry, &self.exports)?;
+        let generated = compiler::compile_reload(entry, &source, name, &loaded);
         crate::InterruptHandle::check_active()?;
         let generated = generated.map_err(Error::runtime)?;
-        let env = modules::environment(&self.lua, &self.entry, &SourceFiles::default())?;
+        let env = modules::environment(&self.lua, entry, &SourceFiles::default())?;
         let replacement: Function = self
             .lua
             .load(generated.text)
-            .set_name(format!("=reloaded {name} from {}", self.entry.display()))
+            .set_name(format!("=reloaded {name} from {}", entry.display()))
             .set_environment(env)
             .set_mode(ChunkMode::Text)
             .call(())?;
