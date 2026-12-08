@@ -315,6 +315,73 @@ fn strict_luau_checks_a_fino_exported_row_and_its_mapped_numbers() {
     );
 }
 
+#[test]
+fn mixed_runtime_errors_report_original_fino_and_luau_lines() -> mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().canonicalize()?;
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/type-exports");
+    for file in ["rows.clj", "runtime-error.luau"] {
+        fs::copy(example.join(file), dir.join(file))?;
+    }
+    let rows = dir.join("rows.clj");
+    let caller = dir.join("runtime-error.luau");
+    assert_eq!(success(fino(&dir, &["check", "runtime-error.luau"])), "");
+
+    let emitted = success(fino(&dir, &["emit", "rows.clj"]));
+    let generated_line = emitted
+        .lines()
+        .position(|line| line.contains("error(\"quantity"))
+        .unwrap()
+        + 1;
+    assert_ne!(generated_line, 9);
+    let assert_trace = |trace: &str, rows: &Path, caller: &Path| {
+        let rows = rows.display();
+        let caller = caller.display();
+        let frames = [
+            format!("{rows}:9: quantity must be non-negative"),
+            format!("{rows}:9: in function <{rows}:6>"),
+            "@fino/array.clj:6: in function 'map'".to_owned(),
+            format!("{rows}:5: in function 'totals'"),
+            format!("{caller}:5: in function 'mapRow'"),
+            format!("{caller}:11: in function 'main'"),
+        ];
+        let mut remaining = trace;
+        for frame in frames {
+            remaining = remaining
+                .split_once(&frame)
+                .unwrap_or_else(|| panic!("missing or out-of-order {frame:?}\n{trace}"))
+                .1;
+        }
+        assert!(!trace.contains("[fino "), "{trace}");
+    };
+
+    let output = fino(&dir, &["runtime-error.luau"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert_trace(&String::from_utf8(output.stderr).unwrap(), &rows, &caller);
+
+    let lua = Lua::new();
+    let main: Function = fino::load_module(&lua, &caller)?.raw_get("main")?;
+    let error = fino::remap_runtime_error(&lua, main.call::<()>(()).unwrap_err());
+    assert!(matches!(error, mlua::Error::RuntimeError(_)));
+    assert_trace(&error.to_string(), &rows, &caller);
+
+    let bundles = [false, true].map(|bytecode| fino::bundle::build(&caller, bytecode).unwrap());
+    temp.close()?;
+    for bundle in bundles {
+        let lua = Lua::new();
+        // SAFETY: This runner built the unmodified payload directly above.
+        let app = unsafe { fino::bundle::load(&lua, &bundle.payload)? };
+        let main: Function = app.exports.raw_get("main")?;
+        let error = fino::remap_runtime_error(&lua, main.call::<()>(()).unwrap_err());
+        assert_trace(
+            &error.to_string(),
+            Path::new("rows.clj"),
+            Path::new("runtime-error.luau"),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn check_skips_entry_initializers_and_runtime_processes() {

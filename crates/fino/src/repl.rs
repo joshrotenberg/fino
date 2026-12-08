@@ -86,6 +86,11 @@ impl Repl {
     /// Evaluate a Fino form, create a persistent binding with `def`, or reload a
     /// named export or workspace method from source. The caller owns I/O and interrupts.
     pub fn eval(&mut self, source: &str) -> mlua::Result<ReplInput> {
+        self.eval_input(source)
+            .map_err(|error| introspection::remap_runtime_error(&self.lua, error))
+    }
+
+    fn eval_input(&mut self, source: &str) -> mlua::Result<ReplInput> {
         let mut exports = Vec::new();
         self.exports.for_each::<Value, Value>(|key, _| {
             if let Value::String(key) = key
@@ -110,20 +115,17 @@ impl Repl {
                     self.lua.create_string(format!("reloaded {target}"))?,
                 )])
             }
-            prompt::Input::Expression {
-                code,
-                definitions,
-                action,
-            } => {
+            prompt::Input::Expression { code, action } => {
                 let chunk_name = introspection::register(
                     &self.lua,
                     "<repl>",
                     "=Fino REPL".to_owned(),
-                    &definitions,
+                    &code.definitions,
+                    code.runtime_lines(source),
                 )?;
                 let values: MultiValue = self
                     .lua
-                    .load(code)
+                    .load(code.text)
                     .set_mode(ChunkMode::Text)
                     .set_environment(self.environment.clone())
                     .set_name(chunk_name)
@@ -213,6 +215,7 @@ impl Repl {
             &entry.to_string_lossy(),
             chunk_name,
             &generated.definitions,
+            generated.runtime_lines(&source),
         )?;
         let function: Function = self
             .lua
@@ -340,6 +343,85 @@ mod tests {
                 panic!("expected source for {name}")
             };
             assert_eq!(text, format!("<repl>:1:8\n(fn [] {n})"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_lines_follow_saved_and_reloaded_functions() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let entry = dir.path().join("entry.clj");
+        let source = "(defn fail []\n  (error \"broken\"))\n{:fail fail}";
+        fs::write(&entry, source)?;
+        let lua = Lua::new();
+        let exports = crate::load_module(&lua, &entry)?;
+        let mut repl = Repl::new(
+            &lua,
+            &entry,
+            exports,
+            Value::Nil,
+            lua.create_table()?,
+            lua.create_table()?,
+        )?;
+        repl.eval("(def saved fail)")?;
+        fs::write(&entry, format!("\n\n{source}"))?;
+        repl.eval("(reload fail)")?;
+        fs::remove_file(&entry)?;
+
+        for (expression, line) in [("(saved)", 2), ("(fail)", 4)] {
+            let Err(error) = repl.eval(expression) else {
+                panic!("{expression} should fail");
+            };
+            let trace = error.to_string();
+            assert!(
+                trace.contains(&format!("entry.clj:{line}: broken")),
+                "{trace}"
+            );
+            assert!(trace.contains("<repl>:1:"), "{trace}");
+            assert!(!trace.contains("[fino "), "{trace}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_lines_track_conditions_bindings_and_wrapped_coroutines() -> mlua::Result<()> {
+        let lua = Lua::new();
+        let mut repl = Repl::in_environment(
+            &lua,
+            lua.globals(),
+            lua.create_table()?,
+            Value::Nil,
+            lua.create_table()?,
+            lua.create_table()?,
+        )?;
+        for (source, expected) in [
+            (
+                "(if\n  (error \"condition\")\n  1 2)",
+                "<repl>:2: condition",
+            ),
+            (
+                "(doseq [row\n  (error \"collection\")] row)",
+                "<repl>:2: collection",
+            ),
+            (
+                "(each-kv [key value\n  (error \"table\")] [key value])",
+                "<repl>:2: table",
+            ),
+            (
+                "(let [first 1\n      second\n      (error \"binding\")]\n  first)",
+                "<repl>:3: binding",
+            ),
+            (
+                "((coroutine.wrap (fn []\n  (error \"inside\"))))",
+                "<repl>:1: <repl>:2: inside",
+            ),
+        ] {
+            let Err(error) = repl.eval(source) else {
+                panic!("{source} should fail");
+            };
+            let trace = error.to_string();
+            assert!(trace.contains(expected), "{trace}");
+            assert!(!trace.contains("[fino "), "{trace}");
         }
         Ok(())
     }

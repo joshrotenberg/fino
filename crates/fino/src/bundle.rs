@@ -70,6 +70,8 @@ struct Module {
     native: Option<NativeModule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     definitions: Vec<Definition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    runtime_lines: Vec<usize>,
 }
 
 pub struct BuiltBundle {
@@ -148,6 +150,7 @@ impl Collector {
             size: bytes.len(),
             native,
             definitions: source.definitions().to_vec(),
+            runtime_lines: source.runtime_lines(),
         });
         if native.is_some() {
             return Ok(id);
@@ -271,8 +274,13 @@ pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
             } else {
                 format!("@{}", module.name)
             };
-            let chunk_name =
-                introspection::register(lua, &module.name, chunk_name, &module.definitions)?;
+            let chunk_name = introspection::register(
+                lua,
+                &module.name,
+                chunk_name,
+                &module.definitions,
+                module.runtime_lines,
+            )?;
             lua.load(content)
                 .set_mode(mode)
                 .set_name(chunk_name)
@@ -290,7 +298,9 @@ pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
         return Err(Error::runtime("trailing data in Fino bundle"));
     }
     let (entry_name, require) = entry.ok_or_else(|| Error::runtime("empty Fino bundle"))?;
-    let export: Value = load_module.call(&records[0])?;
+    let export: Value = load_module
+        .call(&records[0])
+        .map_err(|error| introspection::remap_runtime_error(lua, error))?;
     let Value::Table(exports) = export else {
         return Err(Error::runtime(format!(
             "{}: expected a module export table, got {}",

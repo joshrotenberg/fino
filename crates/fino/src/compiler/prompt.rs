@@ -37,8 +37,7 @@ pub(crate) enum Input {
     Incomplete,
     Reload(ReloadTarget),
     Expression {
-        code: String,
-        definitions: Vec<crate::frontend::Definition>,
+        code: crate::frontend::Generated,
         action: Action,
     },
 }
@@ -156,8 +155,7 @@ pub(crate) fn compile<'a>(
     }
     generated.append(emitter.out);
     Ok(Input::Expression {
-        code: generated.text,
-        definitions: generated.definitions,
+        code: generated,
         action,
     })
 }

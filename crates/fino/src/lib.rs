@@ -21,6 +21,7 @@ use std::path::Path;
 pub use environment::environment;
 pub use fs::{disk_filesystem, filesystem};
 pub use interrupt::{InterruptHandle, Interrupted};
+pub use introspection::remap_runtime_error;
 pub use mlua;
 use mlua::{Lua, Table, Value};
 pub use output::{standard_io, standard_output};
@@ -32,7 +33,7 @@ pub use repl::{Repl, ReplInput};
 /// VM share their module cache. The caller retains control of native codegen,
 /// globals, and the capabilities passed to exported functions.
 pub fn load_module(lua: &Lua, path: &Path) -> mlua::Result<Table> {
-    match modules::eval_file(lua, path)? {
+    match modules::eval_file(lua, path).map_err(|error| remap_runtime_error(lua, error))? {
         Value::Table(exports) => Ok(exports),
         value => Err(mlua::Error::runtime(format!(
             "{}: expected a module export table, got {}",

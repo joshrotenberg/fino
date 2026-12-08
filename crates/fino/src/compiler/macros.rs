@@ -161,7 +161,7 @@ impl Expander<'_> {
             .resolve_relative(self.path, &relative)
             .map_err(|msg| error(path, &msg))?;
         let value = crate::modules::eval_with_sources(&self.lua, &resolved, self.files)
-            .map_err(|e| error(path, &e.to_string()))?;
+            .map_err(|e| error(path, &crate::remap_runtime_error(&self.lua, e).to_string()))?;
         let exports = Table::from_lua(value, &self.lua).map_err(|e| error(path, &e.to_string()))?;
         for name in &names.children {
             let f: Function = exports.raw_get(name.raw.as_str()).map_err(|_| {
@@ -206,11 +206,12 @@ impl Expander<'_> {
             let replacement = transform
                 .call::<Form>((self.interface.clone(), node.clone()))
                 .map_err(|e| {
+                    let error = crate::remap_runtime_error(&self.lua, e);
                     site(
                         self.path,
                         self.source,
                         node.origin.start,
-                        format!("expanding {}: {e}", head.raw),
+                        format!("expanding {}: {error}", head.raw),
                     )
                 })?;
             return self.expand(replacement, depth + 1);

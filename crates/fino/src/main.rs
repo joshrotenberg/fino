@@ -122,12 +122,26 @@ fn run_file(entry: &OsStr, rest: &[OsString], interactive: bool) -> Result<(), B
 
 fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(), Box<dyn Error>> {
     let lua = Lua::new();
+    run_in_vm(&lua, program, args, interactive).map_err(|error| {
+        match error.downcast::<mlua::Error>() {
+            Ok(error) => Box::new(fino::remap_runtime_error(&lua, *error)),
+            Err(error) => error,
+        }
+    })
+}
+
+fn run_in_vm(
+    lua: &Lua,
+    program: Program<'_>,
+    args: &[OsString],
+    interactive: bool,
+) -> Result<(), Box<dyn Error>> {
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
     if interactive {
-        cli_repl::install_print(&lua)?;
+        cli_repl::install_print(lua)?;
     }
     let interrupt = InterruptHandle::default();
-    interrupt.install_vm_hook(&lua);
+    interrupt.install_vm_hook(lua);
     #[cfg(unix)]
     {
         let handle = interrupt.clone();
@@ -142,13 +156,13 @@ fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(),
     }
     let (path, task, exports, packaged_env) = match program {
         Program::File(path, task) => {
-            let exports = interrupt.run(|| fino::load_module(&lua, path))?;
+            let exports = interrupt.run(|| fino::load_module(lua, path))?;
             (path.to_owned(), task, exports, None)
         }
         Program::Standalone(payload) => {
             // SAFETY: this resource comes from the running native image. The
             // builder pairs bytecode with the very runner that compiled it.
-            let app = interrupt.run(|| unsafe { fino::bundle::load(&lua, payload) })?;
+            let app = interrupt.run(|| unsafe { fino::bundle::load(lua, payload) })?;
             (
                 PathBuf::from(app.entry_name),
                 None,
@@ -170,22 +184,22 @@ fn run(program: Program<'_>, args: &[OsString], interactive: bool) -> Result<(),
         argv.raw_set(index + 1, lua.create_string(arg.as_encoded_bytes())?)?;
     }
 
-    let ctx = fino::standard_context(&lua, interrupt.clone())?;
-    ctx.raw_set("fs", fino::disk_filesystem(&lua)?)?;
-    ctx.raw_set("path", fino::native_paths(&lua)?)?;
+    let ctx = fino::standard_context(lua, interrupt.clone())?;
+    ctx.raw_set("fs", fino::disk_filesystem(lua)?)?;
+    ctx.raw_set("path", fino::native_paths(lua)?)?;
     let input = cli_input::Input::new(interrupt.clone());
-    let io = fino::standard_io(&lua)?;
-    input.install(&lua, &io)?;
+    let io = fino::standard_io(lua)?;
+    input.install(lua, &io)?;
     ctx.raw_set("io", io)?;
     ctx.raw_set(
         "env",
-        fino::environment(&lua, |name| std::env::var_os(name))?,
+        fino::environment(lua, |name| std::env::var_os(name))?,
     )?;
     if interactive {
         let workspace = interrupt.run(|| function.call::<Value>((&ctx, &argv)))?;
         let mut repl = match packaged_env {
-            Some(env) => fino::Repl::in_environment(&lua, env, exports, workspace, ctx, argv)?,
-            None => fino::Repl::new(&lua, &path, exports, workspace, ctx, argv)?,
+            Some(env) => fino::Repl::in_environment(lua, env, exports, workspace, ctx, argv)?,
+            None => fino::Repl::new(lua, &path, exports, workspace, ctx, argv)?,
         };
         cli_repl::run(&mut repl, &input, &interrupt)?;
     } else {

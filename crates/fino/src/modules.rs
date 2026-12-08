@@ -179,6 +179,12 @@ impl ModuleSource {
             .as_ref()
             .map_or(&[], |code| &code.definitions)
     }
+
+    pub fn runtime_lines(&self) -> Vec<usize> {
+        self.generated
+            .as_ref()
+            .map_or_else(Vec::new, |code| code.runtime_lines(&self.original))
+    }
 }
 
 pub(crate) fn source_diagnostic(
@@ -364,6 +370,7 @@ pub(crate) fn eval_with_sources(
             &path.to_string_lossy(),
             chunk_name,
             source.definitions(),
+            source.runtime_lines(),
         )?;
         let mut values: MultiValue = lua
             .load(source.luau())
@@ -451,21 +458,23 @@ mod tests {
     use mlua::Table;
 
     #[test]
-    fn runtime_labels_distinguish_generated_luau_from_handwritten_modules() -> mlua::Result<()> {
+    fn initializer_errors_report_fino_and_handwritten_source_lines() -> mlua::Result<()> {
         let temp = tempfile::tempdir()?;
         let dialect = temp.path().join("caller.clj");
         let native = temp.path().join("helper.luau");
         let vm = Lua::new();
-        fs::write(&dialect, r#"(error "broken")"#)?;
+        fs::write(&dialect, "\n\n\n(error \"broken\")")?;
         let path = dialect.canonicalize()?;
-        let message = eval_file(&vm, &dialect).unwrap_err().to_string();
+        let message = crate::load_module(&vm, &dialect).unwrap_err().to_string();
         assert!(
-            message.contains(&format!("generated Luau for {}:", path.display())),
+            message.contains(&format!("{}:4: broken", path.display())),
             "{message}"
         );
         fs::write(&native, "--!strict\nerror('broken')")?;
         let path = native.canonicalize()?;
-        let message = eval_file(&vm, &native).unwrap_err().to_string();
+        let raw = eval_file(&vm, &native).unwrap_err().to_string();
+        let message = crate::load_module(&vm, &native).unwrap_err().to_string();
+        assert_eq!(raw, message);
         assert!(
             message.contains(&format!("{}:2:", path.display())),
             "{message}"

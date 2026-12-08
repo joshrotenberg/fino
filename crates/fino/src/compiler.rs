@@ -657,7 +657,7 @@ impl<'a> Emitter<'a> {
                     self.arity(head.unwrap(), args, 3)?;
                 }
                 self.margin();
-                self.write("if ");
+                self.mark(cond, "if ");
                 self.expr(cond)?;
                 self.write(" then\n");
                 self.scoped_body(if is_if { &yes[..1] } else { yes }, tail)?;
@@ -677,7 +677,7 @@ impl<'a> Emitter<'a> {
                 let scope = self.locals.len();
                 self.margin();
                 if f.is_call("while") {
-                    self.write("while ");
+                    self.mark(spec, "while ");
                     self.expr(spec)?;
                 } else {
                     let parts = self.sequence(spec, "[")?;
@@ -685,7 +685,7 @@ impl<'a> Emitter<'a> {
                     self.arity(spec, parts, if pairs { 3 } else { 2 })?;
                     let (collection, names) = parts.split_last().unwrap();
                     let mut bindings = Vec::new();
-                    self.write(if pairs { "for " } else { "for _, " });
+                    self.mark(collection, if pairs { "for " } else { "for _, " });
                     for n in names {
                         if !bindings.is_empty() {
                             self.write(", ");
@@ -758,7 +758,7 @@ impl<'a> Emitter<'a> {
             if fallback {
                 self.write("else\n");
             } else {
-                self.write(if i == 0 { "if " } else { "elseif " });
+                self.mark(&pair[0], if i == 0 { "if " } else { "elseif " });
                 self.expr(&pair[0])?;
                 self.write(" then\n");
             }
@@ -803,7 +803,7 @@ impl<'a> Emitter<'a> {
                 )
             });
         self.margin();
-        self.write("local ");
+        self.mark(init, "local ");
         if pat.raw() == "{" {
             let [keys, bindings] = pat.children.as_slice() else {
                 return Err(self.err(pat, "expected {:keys [...]}"));
@@ -827,7 +827,7 @@ impl<'a> Emitter<'a> {
                     return Err(self.err(v, "duplicate :keys binding"));
                 }
                 self.margin();
-                self.write("local ");
+                self.mark(v, "local ");
                 self.declare(v)?;
                 self.write(" = ");
                 self.write(&tmp);

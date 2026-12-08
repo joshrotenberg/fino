@@ -23,7 +23,7 @@ The script prints `coffee 18.00`. It imports a thread-last macro written in Fino
   (->> row (rows.discount 10)))
 ```
 
-`emit` shows the expanded call as `rows.discount(10, row)`. Changing `10` to `"ten"` makes `check` underline the string in the original pipeline. Checking expands macros and analyzes relative imports without running the application entry or its subprocesses. VM runtime errors in Fino functions currently report a line in the emitted Luau. The macOS milestone was verified with Luau analyzer 0.749.
+`emit` shows the expanded call as `rows.discount(10, row)`. Changing `10` to `"ten"` makes `check` underline the string in the original pipeline. Checking expands macros and analyzes relative imports without running the application entry or its subprocesses. The macOS milestone was verified with Luau analyzer 0.749.
 
 A module exports a table. The CLI calls `main(ctx, argv)` by default or a named function in its `tasks` table. The program owns its output. Arguments after the file or selected task name pass through verbatim.
 
@@ -33,6 +33,18 @@ target/debug/fino task "$script" exit-code /bin/sh -c 'exit 7'
 ```
 
 The first command prints `--help|--`. On Unix, the second prints `7`, the child's exit status. The example supplies a Luau declaration for the process API it uses. A host can inject its own context with that shape. [Context type](crates/fino/examples/line-total/host.luau)
+
+### Read a mixed-language stack trace
+
+```sh
+script=crates/fino/examples/type-exports/runtime-error.luau
+target/debug/fino check "$script"
+target/debug/fino "$script"
+```
+
+The strict Luau caller passes a numeric quantity of `-1`, and the Fino row mapper raises a runtime error at `rows.clj:9`. The trace includes the original Fino callback and map lines along with the handwritten caller frames at `runtime-error.luau:5` and `runtime-error.luau:11`. CLI and REPL traces use the source locations saved when each function was compiled. Standalone bundles carry those locations with them. Each emitted line maps to one authored location, so Fino subexpressions sharing that emitted line share a trace location. [Fino mapper](crates/fino/examples/type-exports/rows.clj) · [Luau caller](crates/fino/examples/type-exports/runtime-error.luau)
+
+When calling an exported `mlua::Function` directly from Rust, pass its error to `fino::remap_runtime_error(&lua, error)` with the same VM. The returned error retains its mlua variant and typed Rust callback causes.
 
 ## Edit and reload a live row
 

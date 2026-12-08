@@ -37,6 +37,39 @@ impl Generated {
         self.newlines + 1
     }
 
+    /// Index by emitted line minus one. Luau reports lines without columns,
+    /// so use the origin of the first non-whitespace token on that line.
+    pub(crate) fn runtime_lines(&self, source: &str) -> Vec<usize> {
+        let source_lines: Vec<_> = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(offset, _)| offset + 1))
+            .collect();
+        let mut spans = self.spans.iter().peekable();
+        let mut start = 0;
+        self.text
+            .split_inclusive('\n')
+            .map(|line| {
+                let trimmed = line.trim_start();
+                let token = start + line.len() - trimmed.len();
+                start += line.len();
+                if trimmed.is_empty() {
+                    return 0;
+                }
+                while spans
+                    .peek()
+                    .is_some_and(|(emitted, _)| emitted.end <= token)
+                {
+                    spans.next();
+                }
+                match spans.peek() {
+                    Some((emitted, origin)) if emitted.contains(&token) => {
+                        source_lines.partition_point(|&start| start <= origin.start)
+                    }
+                    _ => 0,
+                }
+            })
+            .collect()
+    }
+
     /// Reload lowers definitions into independent chunks, then selects the
     /// declarations needed to recreate a particular exported closure.
     pub(crate) fn append(&mut self, chunk: Self) {
