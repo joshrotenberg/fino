@@ -136,12 +136,17 @@ impl<'a> Selection<'a> {
         let Some((tail, earlier)) = program.split_last() else {
             return Err(self.emitter.reader.error(0, "expected a script expression"));
         };
+        self.emitter.register_exported_types(earlier)?;
         for statement in earlier {
             if statement.is_call("defn") {
                 let start = self.emitter.locals.len();
                 self.emitter
                     .with_origin(statement, |e| e.definition(statement))?;
                 self.save(start, statement, statement, true);
+            } else if statement.is_call("export-type") {
+                self.emitter
+                    .with_origin(statement, |e| e.export_type(statement))?;
+                output.append(mem::take(&mut self.emitter.out));
             } else {
                 self.skip(statement)?;
             }
@@ -209,7 +214,9 @@ impl<'a> Selection<'a> {
                 })
             })
         };
-        if factory.is_some_and(returns_function_literal) {
+        if let Some(factory) = factory
+            && returns_function_literal(&self.emitter, factory)?
+        {
             Ok(())
         } else {
             Err(self.emitter.err(
@@ -300,18 +307,32 @@ impl<'a> Selection<'a> {
     }
 }
 
-fn returns_function_literal(form: &Form) -> bool {
+fn returns_function_literal(emitter: &Emitter<'_>, form: &Form) -> Result<bool> {
     if !form.is_call("fn") && !form.is_call("defn") {
-        return false;
+        return Ok(false);
     }
-    let Some(params) = form.children.iter().position(|child| child.raw() == "[") else {
-        return false;
+    let mut parts = &form.children[1..];
+    if form.is_call("defn") {
+        emitter.annotation(&mut parts)?;
+        let Some((_, rest)) = parts.split_first() else {
+            return Ok(false);
+        };
+        parts = rest;
+        if parts.first().is_some_and(|doc| doc.raw().starts_with('"')) {
+            parts = &parts[1..];
+        }
+    }
+    let Some((params, body)) = parts.split_first() else {
+        return Ok(false);
     };
-    match &form.children[params + 1..] {
+    if params.raw() != "[" {
+        return Ok(false);
+    }
+    Ok(match body {
         [result] => result.is_call("fn"),
         [doc, result] => doc.raw().starts_with('"') && result.is_call("fn"),
         _ => false,
-    }
+    })
 }
 
 // New tables would silently reset a captured identity. Only scalar literals,
@@ -369,6 +390,37 @@ mod tests {
         assert!(code.contains("require(\"./types\")"), "{code}");
         assert!(code.contains("row: types.Row"), "{code}");
         assert!(!code.contains("unrelated"), "{code}");
+    }
+
+    #[test]
+    fn reload_preserves_the_modules_exported_type_aliases() -> mlua::Result<()> {
+        let code = reload(
+            r#"(export-type Row {:total number})
+               (defn refresh [^[Row] rows] (let [row (get rows 1)] row.total))
+               {:refresh refresh}"#,
+        )
+        .unwrap()
+        .text;
+        assert!(
+            code.contains("export type Row = { total: number }"),
+            "{code}"
+        );
+        assert!(code.contains("function refresh(rows: {Row})"), "{code}");
+        let vm = Lua::new();
+        let function: Function = vm.load(code).eval()?;
+        let row = vm.create_table_from([("total", 12)])?;
+        let rows = vm.create_sequence_from([row])?;
+        assert_eq!(function.call::<i64>(rows)?, 12);
+        Ok(())
+    }
+
+    #[test]
+    fn factory_body_detection_skips_a_defn_array_return_hint() {
+        // Check syntax only. Luau still checks the declared return type.
+        let source = r#"(defn ^[number] factory [row] (fn [] row.total))"#;
+        let mut reader = Reader { source, pos: 0 };
+        let form = Form::read(&mut reader, 0).unwrap_or_else(|error| panic!("{error}"));
+        assert!(returns_function_literal(&Emitter::new(reader), &form).unwrap());
     }
 
     #[test]

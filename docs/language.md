@@ -62,3 +62,25 @@ The line-total script imports the `->>` macro from another Fino file and `rows.d
 ```
 
 The pipeline expands to `(rows.discount 10 row)`. Each stage receives the previous form as its final argument. Evaluation follows the resulting nested call, so a stage's explicit argument can run before the input expression. Bind the input in a `let` first when it needs to run first. You can see the expanded call with `target/debug/fino emit crates/fino/examples/line-total/main.clj`. [Macro definition](../crates/fino/examples/line-total/flow.clj)
+
+## Export types to Luau
+
+Declare a type alias at module scope before the final expression. This module uses `^Row` for a single row and `^[Row]` for a Luau array of rows. [Fino module](../crates/fino/examples/type-exports/rows.clj)
+
+```clojure
+(export-type Row {:price number :quantity number})
+
+(let [array (require "@fino/array")]
+  {:totals (fn [^[Row] rows]
+             (array.map (fn [^Row row] (* row.price row.quantity)) rows))})
+```
+
+Fino emits a Luau `export type Row` declaration. A strict Luau caller imports the module as `report` and uses `report.Row` for the input table. Luau infers numeric elements for the result of `report.totals` from the map callback. [Luau caller](../crates/fino/examples/type-exports/caller.luau) · [Luau type syntax](https://luau.org/syntax/#type-annotations)
+
+```sh
+caller=crates/fino/examples/type-exports/caller.luau
+target/debug/fino check "$caller"
+target/debug/fino "$caller"
+```
+
+The program prints `12, 14`. Copy both example files to a scratch directory and change `local first: number = totals[1]` to `local first: string = totals[1]`. Checking that copy points at `totals[1]` in the Luau caller.

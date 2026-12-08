@@ -125,10 +125,13 @@ fn emit<'a>(reader: Reader<'a>, forms: &'a [Form]) -> Result<(Generated, Option<
         return Err(reader.error(0, "expected a script expression"));
     };
     let mut emitter = Emitter::new(reader);
+    emitter.register_exported_types(earlier)?;
     emitter.loading = reload::LoadingBindings::for_tail(last);
     for form in earlier {
         if form.is_call("defn") {
             emitter.with_origin(form, |emitter| emitter.definition(form))?;
+        } else if form.is_call("export-type") {
+            emitter.with_origin(form, |emitter| emitter.export_type(form))?;
         } else {
             emitter.statement(form, false)?;
         }
@@ -141,6 +144,7 @@ struct Emitter<'a> {
     reader: Reader<'a>,
     out: Generated,
     locals: Vec<(String, String)>,
+    type_aliases: HashSet<String>,
     used: HashSet<String>,
     indent: usize,
     origin: Option<Range<usize>>,
@@ -232,6 +236,8 @@ fn is_field(name: &str) -> bool {
     !reserved(name) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
+const PRIMITIVE_TYPES: &[&str] = &["number", "string", "boolean", "any", "nil", "unknown"];
+
 impl<'a> Emitter<'a> {
     fn new(reader: Reader<'a>) -> Self {
         let mut emitter = Self {
@@ -246,6 +252,7 @@ impl<'a> Emitter<'a> {
             reader,
             out: Generated::default(),
             locals: Vec::new(),
+            type_aliases: HashSet::new(),
             // Generated discard statements and sequence loops bind this name.
             used: HashSet::from(["_".to_owned()]),
             indent: 0,
@@ -371,7 +378,7 @@ impl<'a> Emitter<'a> {
             Err(self.err(f, &format!("'{}' expects {n} arguments", f.raw())))
         }
     }
-    fn annotation<'b>(&mut self, forms: &mut &'b [Form]) -> Result<Option<&'b Form>> {
+    fn annotation<'b>(&self, forms: &mut &'b [Form]) -> Result<Option<&'b Form>> {
         let Some(first) = forms.first() else {
             return Ok(None);
         };
@@ -380,17 +387,26 @@ impl<'a> Emitter<'a> {
         }
         *forms = &forms[1..];
         if first.raw() == "^" {
-            let Some((record, rest)) = forms.split_first() else {
-                return Err(self.err(first, "expected a record type"));
+            let Some((ty, rest)) = forms.split_first() else {
+                return Err(self.err(first, "expected a record or array type"));
             };
-            self.sequence(record, "{")?;
+            if !matches!(ty.raw(), "{" | "[") {
+                return Err(self.err(ty, "expected a record or array type"));
+            }
             *forms = rest;
-            return Ok(Some(record));
+            return Ok(Some(ty));
         }
         Ok(Some(first))
     }
     fn ty(&mut self, form: &Form) -> Result<()> {
-        if form.raw() == "{" {
+        if form.raw() == "[" {
+            let [element] = form.children.as_slice() else {
+                return Err(self.err(form, "array type expects one element type"));
+            };
+            self.mark(form, "{");
+            self.ty(element)?;
+            self.write("}");
+        } else if form.raw() == "{" {
             self.mark(form, "{ ");
             for (i, pair) in form.children.chunks(2).enumerate() {
                 let [k, v] = pair else {
@@ -416,14 +432,43 @@ impl<'a> Emitter<'a> {
                 self.mark(form, &qualified);
                 return Ok(());
             }
-            if !matches!(
-                s,
-                "number" | "string" | "boolean" | "any" | "nil" | "unknown"
-            ) {
+            if !PRIMITIVE_TYPES.contains(&s) && !self.type_aliases.contains(s) {
                 return Err(self.err(form, "unsupported type hint"));
             }
             self.mark(form, s);
         }
+        Ok(())
+    }
+    fn exported_type_parts<'b>(&self, form: &'b Form) -> Result<(&'b Form, &'b Form)> {
+        let [_, alias, ty] = form.children.as_slice() else {
+            return Err(self.err(form, "expected (export-type NAME TYPE)"));
+        };
+        Ok((alias, ty))
+    }
+    fn register_exported_types(&mut self, forms: &[Form]) -> Result<()> {
+        for form in forms.iter().filter(|form| form.is_call("export-type")) {
+            let (alias, _) = self.exported_type_parts(form)?;
+            let alias_name = alias.raw();
+            if !name(alias_name)
+                || !is_field(alias_name)
+                || alias_name == "typeof"
+                || PRIMITIVE_TYPES.contains(&alias_name)
+            {
+                return Err(self.err(alias, "expected a Luau type identifier"));
+            }
+            if !self.type_aliases.insert(alias_name.to_owned()) {
+                return Err(self.err(alias, &format!("duplicate type alias '{alias_name}'")));
+            }
+        }
+        Ok(())
+    }
+    fn export_type(&mut self, form: &Form) -> Result<()> {
+        let (alias, ty) = self.exported_type_parts(form)?;
+        self.write("export type ");
+        self.mark(alias, alias.raw());
+        self.write(" = ");
+        self.ty(ty)?;
+        self.write("\n");
         Ok(())
     }
     fn field_decl(&mut self, f: &Form) -> Result<()> {
@@ -524,7 +569,7 @@ impl<'a> Emitter<'a> {
                 params: source[params.origin.clone()].to_owned(),
                 return_hint: hint.map(|h| {
                     let text = &source[h.origin.clone()];
-                    if h.raw() == "{" {
+                    if matches!(h.raw(), "{" | "[") {
                         format!("^{text}")
                     } else {
                         text.to_owned()
@@ -581,6 +626,12 @@ impl<'a> Emitter<'a> {
             &[]
         };
         match head.map(|h| h.raw()) {
+            Some("export-type") => {
+                return Err(self.err(
+                    f,
+                    "export-type belongs before the module's final expression",
+                ));
+            }
             Some("let") => {
                 let (bindings, body) = args
                     .split_first()
@@ -952,6 +1003,9 @@ impl<'a> Emitter<'a> {
             .split_first()
             .ok_or_else(|| self.err(f, "empty call"))?;
         match head.raw() {
+            "export-type" => {
+                return Err(self.err(f, "export-type belongs at module scope"));
+            }
             "if" => {
                 self.arity(head, args, 3)?;
                 self.mark(head, "(if ");

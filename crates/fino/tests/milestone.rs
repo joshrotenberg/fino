@@ -251,6 +251,70 @@ fn checker_highlights_bad_arguments_and_fields_in_their_source_language() {
     }
 }
 
+#[test]
+fn strict_luau_checks_a_fino_exported_row_and_its_mapped_numbers() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/type-exports");
+    for file in ["rows.clj", "caller.luau"] {
+        fs::copy(example.join(file), dir.join(file)).unwrap();
+    }
+    let caller = dir.join("caller.luau");
+    let source = fs::read_to_string(&caller).unwrap();
+
+    let emitted = success(fino(dir, &["emit", "rows.clj"]));
+    assert!(
+        emitted.contains("export type Row = { price: number, quantity: number }"),
+        "{emitted}"
+    );
+    assert!(emitted.contains("function(rows: {Row})"), "{emitted}");
+    assert!(
+        emitted.contains("array.map(function(row: Row)"),
+        "{emitted}"
+    );
+    assert_eq!(success(fino(dir, &["check", "caller.luau"])), "");
+    assert_eq!(success(fino(dir, &["caller.luau"])), "12, 14\n");
+
+    let as_string = source.replace("local first: number", "local first: string");
+    assert_ne!(as_string, source);
+    fs::write(&caller, as_string).unwrap();
+    let rejected = fino(dir, &["check", "caller.luau"]);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    let diagnostic = String::from_utf8(rejected.stderr).unwrap();
+    assert_eq!(diagnostic.matches("TypeError:").count(), 1, "{diagnostic}");
+    assert!(
+        diagnostic
+            .contains("caller.luau:6:23: TypeError: Expected this to be 'string', but got 'number"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("local first: string = totals[1]\n                      ^"),
+        "{diagnostic}"
+    );
+
+    let bad_row = source.replace("price = 3", "price = \"three\"");
+    assert_ne!(bad_row, source);
+    fs::write(&caller, bad_row).unwrap();
+    let rejected = fino(dir, &["check", "caller.luau"]);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    let diagnostic = String::from_utf8(rejected.stderr).unwrap();
+    assert!(
+        diagnostic.contains(
+            "caller.luau:4:35: TypeError: Expected this to be 'number', but got 'string'"
+        ),
+        "{diagnostic}"
+    );
+
+    fs::write(dir.join("rows.clj"), "(export-type typeof number)\n{}\n").unwrap();
+    let rejected = fino(dir, &["emit", "rows.clj"]);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    let diagnostic = String::from_utf8(rejected.stderr).unwrap();
+    assert!(
+        diagnostic.contains("rows.clj:1:14: expected a Luau type identifier"),
+        "{diagnostic}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn check_skips_entry_initializers_and_runtime_processes() {
