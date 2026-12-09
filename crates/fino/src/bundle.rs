@@ -98,6 +98,46 @@ pub struct LoadedEntry {
     pub print_result: bool,
 }
 
+/// A portable source payload. Loading executes its Luau initializers in the
+/// supplied VM, under the same trust and capability model as a source file.
+pub struct SourceBundle<'a> {
+    manifest: Manifest,
+    chunks: &'a [u8],
+}
+
+impl<'a> SourceBundle<'a> {
+    pub fn parse(payload: &'a [u8]) -> mlua::Result<Self> {
+        let (manifest, chunks) = split_payload(payload)?;
+        if manifest.bytecode_abi.is_some() || manifest.loader_size != 0 {
+            return Err(Error::runtime("expected a source-only Fino bundle"));
+        }
+        let length = manifest
+            .modules
+            .iter()
+            .try_fold(0usize, |total, module| total.checked_add(module.size));
+        if manifest.modules.is_empty() || length != Some(chunks.len()) {
+            return Err(Error::runtime("invalid Fino source bundle length"));
+        }
+        Ok(Self { manifest, chunks })
+    }
+
+    pub fn module_names(&self) -> impl Iterator<Item = &str> {
+        self.manifest
+            .modules
+            .iter()
+            .map(|module| module.name.as_str())
+    }
+
+    pub fn load_module(self, lua: &Lua) -> mlua::Result<LoadedBundle> {
+        if self.manifest.entry_script {
+            return Err(Error::runtime(
+                "expected a module entry in the Fino source bundle",
+            ));
+        }
+        loaded_module(load_parsed(lua, self.manifest, self.chunks)?)
+    }
+}
+
 struct Collector {
     files: SourceFiles,
     compiler: Compiler,
@@ -265,12 +305,16 @@ fn loader_chunk<'a>(abi: Option<&str>, loader: &'a [u8]) -> mlua::Result<(ChunkM
 /// is executable code and must never be accepted from untrusted input.
 pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
     // SAFETY: This function has the same trust requirement as load_entry.
+    loaded_module(unsafe { load_entry(lua, payload) }?)
+}
+
+fn loaded_module(loaded: LoadedEntry) -> mlua::Result<LoadedBundle> {
     let LoadedEntry {
         entry_name,
         entry,
         environment,
         ..
-    } = unsafe { load_entry(lua, payload) }?;
+    } = loaded;
     let Entry::Module(exports) = entry else {
         return Err(Error::runtime(modules::script_import_error(Path::new(
             &entry_name,
@@ -290,6 +334,11 @@ pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
 /// The bytes must be the unmodified payload created by this runner's
 /// `build`, obtained from a trusted executable image.
 pub unsafe fn load_entry(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedEntry> {
+    let (manifest, bytes) = split_payload(payload)?;
+    load_parsed(lua, manifest, bytes)
+}
+
+fn split_payload(payload: &[u8]) -> mlua::Result<(Manifest, &[u8])> {
     let mut bytes = payload
         .strip_prefix(MAGIC)
         .ok_or_else(|| Error::runtime("unrecognized Fino bundle version"))?;
@@ -297,6 +346,10 @@ pub unsafe fn load_entry(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedEntry>
     let size = usize::try_from(length).map_err(Error::external)?;
     let manifest: Manifest =
         serde_json::from_slice(take(&mut bytes, size)?).map_err(Error::external)?;
+    Ok((manifest, bytes))
+}
+
+fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<LoadedEntry> {
     let namespaces = crate::Namespaces::for_vm(lua);
     for module in &manifest.modules {
         if let Some(namespace) = module.native.and_then(NativeModule::namespace) {
@@ -388,6 +441,23 @@ mod tests {
     fn incompatible_bytecode_is_rejected_before_loading() {
         let error = loader_chunk(Some("different compiler"), b"").unwrap_err();
         assert!(error.to_string().contains("incompatible"));
+    }
+
+    #[test]
+    fn portable_source_loader_rejects_bytecode_payloads() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("tool.luau");
+        fs::write(&path, "return {number = 42}")?;
+        let code = build(&path, false).unwrap();
+        let source = SourceBundle::parse(&code.payload)?;
+        assert_eq!(source.module_names().collect::<Vec<_>>(), ["tool.luau"]);
+        let lua = Lua::new();
+        let module = source.load_module(&lua)?;
+        assert_eq!(module.exports.get::<i32>("number")?, 42);
+        let binary = build(&path, true).unwrap();
+        let error = SourceBundle::parse(&binary.payload).err().unwrap();
+        assert!(error.to_string().contains("source-only"));
+        Ok(())
     }
 
     #[test]

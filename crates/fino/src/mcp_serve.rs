@@ -10,9 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fino::mlua::{self, Function, Lua, LuaSerdeExt, Value};
+use fino::mlua::{self, Function, Lua, LuaSerdeExt, Table, Value};
 use rustix::fs::{self, CWD, FileType, Mode, OFlags};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use tokio::{
     net::TcpListener,
@@ -24,21 +24,47 @@ use tower_mcp::{
     CallToolResult, HttpTransport, McpRouter, StdioTransport, ToolBuilder, extract::RawArgs,
 };
 
-const USAGE: &str = "Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL";
+mod publish;
+
+const USAGE: &str = "\
+Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
+       fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT
+       fino --mcp mcp publish [--fs-read] TOOL -o ARTIFACT
+       fino --mcp mcp inspect ARTIFACT";
 const TOOL_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 1024 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 struct Definition {
     name: String,
     description: String,
     input: Json,
+    #[serde(skip_serializing_if = "Option::is_none")]
     output: Option<Json>,
+}
+
+impl Definition {
+    fn read(lua: &Lua, module: &Table) -> Result<(Self, Function), Box<dyn Error>> {
+        let definition: Self = lua.from_value(module.raw_get("tool")?)?;
+        let handler = module.raw_get("run")?;
+        tower_mcp::tool::check_schema(&definition.input)
+            .map_err(|e| format!("tool input schema: {e}"))?;
+        if let Some(output) = &definition.output {
+            tower_mcp::tool::check_schema(output)
+                .map_err(|e| format!("tool output schema: {e}"))?;
+        }
+        Ok((definition, handler))
+    }
 }
 
 struct Call {
     args: Json,
     reply: oneshot::Sender<CallToolResult>,
+}
+
+enum Entrypoint<'a> {
+    Source(&'a Path),
+    Artifact(publish::Artifact),
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
@@ -49,6 +75,15 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let Some((serve, args)) = args.split_first() else {
         return Err(USAGE.into());
     };
+    if serve == "publish" {
+        return publish::run(args);
+    }
+    if serve == "inspect" {
+        return publish::inspect(args);
+    }
+    if serve != "serve" {
+        return Err(USAGE.into());
+    }
     let (http, args) = match args {
         [flag, address, rest @ ..] if flag == "--http" => {
             let address = address
@@ -60,19 +95,31 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         }
         args => (None, args),
     };
-    let [flag, directory, path] = args else {
-        return Err(USAGE.into());
+    let (root, args) = match args {
+        [flag, directory, rest @ ..] if flag == "--root" => (Some(Path::new(directory)), rest),
+        args => (None, args),
     };
-    if serve != "serve" || flag != "--root" {
-        return Err(USAGE.into());
-    }
+    let (entry, root) = match args {
+        [flag, artifact] if flag == "--artifact" => {
+            let artifact = publish::Artifact::read(Path::new(artifact))?;
+            let root = artifact.resolve_root(root)?;
+            (Entrypoint::Artifact(artifact), root)
+        }
+        [tool] if root.is_some() => (Entrypoint::Source(Path::new(tool)), root),
+        _ => return Err(USAGE.into()),
+    };
 
-    let directory = File::from(fs::openat(
-        CWD,
-        Path::new(directory),
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?);
+    let directory = root
+        .map(|path| {
+            fs::openat(
+                CWD,
+                path,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map(File::from)
+        })
+        .transpose()?;
     // Keep stdout for protocol frames or HTTP endpoint discovery.
     let mut protocol_out = super::cli_output::reserve_stdout()?;
     let lua = Lua::new();
@@ -85,20 +132,22 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         Ok(mlua::VmState::Continue)
     });
     let ctx = lua.create_table()?;
-    ctx.raw_set(
-        "fs",
-        fino::filesystem(&lua, move |name| read_file(&directory, name))?,
-    )?;
-    let module = fino::load_module(&lua, Path::new(path))?;
-    let definition: Definition = lua.from_value(module.raw_get("tool")?)?;
-    let handler: Function = module.raw_get("run")?;
-    tower_mcp::tool::check_schema(&definition.input)
-        .map_err(|e| format!("tool input schema: {e}"))?;
+    if let Some(directory) = directory {
+        ctx.raw_set(
+            "fs",
+            fino::filesystem(&lua, move |name| read_file(&directory, name))?,
+        )?;
+    }
+    deadline.set(Some(Instant::now() + TOOL_DEADLINE));
+    let (definition, handler) = match entry {
+        Entrypoint::Artifact(artifact) => artifact.load(&lua)?,
+        Entrypoint::Source(path) => Definition::read(&lua, &fino::load_module(&lua, path)?)?,
+    };
+    deadline.set(None);
     let mut builder = ToolBuilder::try_new(definition.name)?
         .description(definition.description)
         .input_schema(definition.input);
     if let Some(output) = definition.output {
-        tower_mcp::tool::check_schema(&output).map_err(|e| format!("tool output schema: {e}"))?;
         builder = builder.output_schema(output);
     }
 

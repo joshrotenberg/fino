@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
-mcp = ["dep:async-trait", "dep:axum", "dep:reqwest", "dep:tower-mcp", "mlua/serde", "tokio/fs", "tokio/process", "tokio/signal"]
+mcp = ["dep:async-trait", "dep:axum", "dep:reqwest", "dep:sha2", "dep:tower-mcp", "mlua/serde", "tokio/fs", "tokio/process", "tokio/signal"]
 
 [dependencies]
 async-trait = { version = "0.1", optional = true }
@@ -24,6 +24,7 @@ reqwest = { version = "0.13", default-features = false, optional = true }
 rustyline = { version = "19.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = { version = "0.10", optional = true }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tower-mcp = { version = "=0.30.0", default-features = false, features = ["http", "http-client", "schema-validation"], optional = true }

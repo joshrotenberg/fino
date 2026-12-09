@@ -608,7 +608,19 @@ generated=$(mktemp)
 
 Both callers get `Args` with a required string `file` and `Output` with numeric `bytes`, `lines`, and `words`. Change the filename argument in either caller to `42` and `fino check` flags the number in the original source. The wrapper raises tool errors and checks the types of fields in the response before returning it. [Generator](crates/fino/examples/mcp-file-summary/generate-wrapper.luau) · [Generated wrapper](crates/fino/examples/mcp-file-summary/file-summary-tool.luau) · [Fino Lisp caller](crates/fino/examples/mcp-file-summary/typed-client.clj) · [Luau caller](crates/fino/examples/mcp-file-summary/typed-client.luau)
 
-The generator supports closed object inputs with required or optional scalar fields, optional nullable scalars, and arrays of scalars or string enums. Omitted fields stay absent, and empty arrays are sent as `[]`. Published output schemas support closed records with required scalar fields. Integer fields use Luau `number`. The wrapper checks that integer results are whole numbers, and the server validates input constraints and refinements such as `minLength` and `minimum`.
+The generator supports closed object inputs with required or optional scalar fields, optional nullable scalars, and arrays of scalars or string enums. Omitted fields stay absent, and empty arrays are sent as `[]`. Published output schemas support closed records with scalar, array, and nested object fields. Integer fields use Luau `number`. The wrapper checks that integer results are whole numbers, and the server validates schema refinements such as `minLength` and `minimum`.
+
+### Publish a local tool artifact
+
+`mcp publish` checks the tool and packages its literal runtime imports into a source-only artifact. `mcp inspect` reads the tool name, schemas, module inventory, declared capabilities, and source checksum directly from the manifest. Publication requires a new output path and a repeatable tool definition.
+
+```sh
+"$runner" --mcp mcp publish --fs-read "$example/batch-tool.luau" -o batch.finomcp
+"$runner" --mcp mcp inspect batch.finomcp
+"$runner" --mcp mcp serve --root "$fixture" --artifact batch.finomcp
+```
+
+Copy the artifact to another workspace and use it with an MCP-enabled Fino runner over stdio or loopback HTTP. The filesystem root is granted at serve time, so each workspace can supply its own input directory. A package declaring `read_file` through `--fs-read` requires `--root`. The grant allows reads of regular files by basename, with the same limits as source tools. The SHA-256 identifies the packaged source bytes. [Relocation and grant tests](crates/fino/tests/mcp_publish.rs)
 
 ### List Due sessions over MCP
 
