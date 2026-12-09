@@ -2,6 +2,7 @@
 -- The monotonic clock uses seconds relative to a host-chosen origin.
 export type Status = "completed" | "cancelled"
 type Callback = () -> ()
+type WithTimeout = <R...>(seconds: number, callback: () -> (R...)) -> (R...)
 
 export type Handle = {read cancel: () -> boolean}
 export type Scope = {
@@ -17,6 +18,7 @@ export type Clock = {
     read now: () -> number,
     read wait_until: (deadline: number) -> (),
     read with_resources: (((unknown) -> Status) -> Status)?,
+    read with_timeout: WithTimeout?,
 }
 
 export type Context = {read task: Clock}

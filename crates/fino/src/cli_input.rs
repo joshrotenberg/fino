@@ -79,7 +79,7 @@ impl Input {
 
 #[cfg(unix)]
 mod unix {
-    use fino::{InterruptHandle, Interrupted};
+    use fino::{DeadlineExceeded, InterruptHandle, Interrupted};
     use rustix::{
         event::{PollFd, PollFlags, Timespec, poll},
         fs::{Mode, OFlags, fstat, open},
@@ -89,6 +89,7 @@ mod unix {
     use std::{
         io::{self, Read},
         os::fd::{AsFd, OwnedFd},
+        time::{Duration, Instant},
     };
 
     pub(super) struct Stdin {
@@ -133,16 +134,20 @@ mod unix {
             }
             let fd = self.tty.as_ref().map_or_else(|| stdin.as_fd(), AsFd::as_fd);
             let mut fds = [PollFd::new(&fd, PollFlags::IN)];
-            let wait = Timespec {
-                tv_sec: 0,
-                tv_nsec: 25_000_000,
-            };
             loop {
                 if self.interrupt.is_requested() {
                     // BufRead retries Interrupted errors. Return Other so an
                     // aborted line unwinds and the caller can report cancellation.
                     return Err(io::Error::other(Interrupted));
                 }
+                let interval = Duration::from_millis(25);
+                let wait = InterruptHandle::active_deadline().map_or(interval, |deadline| {
+                    interval.min(deadline.saturating_duration_since(Instant::now()))
+                });
+                if wait.is_zero() {
+                    return Err(io::Error::other(DeadlineExceeded));
+                }
+                let wait = Timespec::try_from(wait).expect("stdin poll interval fits Timespec");
                 match poll(&mut fds, Some(&wait)) {
                     Ok(0) | Err(Errno::INTR) => continue,
                     Err(error) => return Err(error.into()),

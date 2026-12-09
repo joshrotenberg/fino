@@ -1,12 +1,20 @@
 //! Cooperative interruption, independent of signals or terminal ownership.
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, ThreadId};
-use std::{cell::RefCell, fmt};
+use std::{
+    cell::{Cell, RefCell},
+    fmt,
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread::{self, ThreadId},
+    time::{Duration, Instant},
+};
 
 const REQUESTED: u64 = 1;
 const PENDING: u64 = 2;
 const GENERATION_STEP: u64 = 4;
+const DEADLINE_HOOK_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Default)]
 struct State {
@@ -37,15 +45,54 @@ impl fmt::Display for Interrupted {
 }
 impl std::error::Error for Interrupted {}
 
+/// The effective operation deadline expired.
+#[derive(Debug)]
+pub struct DeadlineExceeded;
+
+impl fmt::Display for DeadlineExceeded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("evaluation deadline exceeded")
+    }
+}
+impl std::error::Error for DeadlineExceeded {}
+
+struct Deadline {
+    at: Instant,
+    delivered: Cell<Option<Instant>>,
+}
+
+impl Deadline {
+    fn expired_at(&self, now: Instant, hook: bool) -> bool {
+        if now < self.at {
+            return false;
+        }
+        let last = self.delivered.get();
+        if hook
+            && last.is_some_and(|last| now.saturating_duration_since(last) < DEADLINE_HOOK_INTERVAL)
+        {
+            return false;
+        }
+        if hook || last.is_none() {
+            self.delivered.set(Some(now));
+        }
+        true
+    }
+}
+
+struct Active {
+    handle: InterruptHandle,
+    deadline: Option<Rc<Deadline>>,
+}
+
 // The compiler creates isolated transformer VMs synchronously on the
 // operation thread. Only Fino-owned VMs inherit this hook.
 thread_local! {
-    static ACTIVE: RefCell<Option<InterruptHandle>> = const { RefCell::new(None) };
+    static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
 }
 
 impl InterruptHandle {
     pub(crate) fn active() -> Option<Self> {
-        ACTIVE.with_borrow(Clone::clone)
+        ACTIVE.with_borrow(|active| active.as_ref().map(|active| active.handle.clone()))
     }
 
     pub(crate) fn check_active() -> mlua::Result<()> {
@@ -83,14 +130,45 @@ impl InterruptHandle {
         self.0.active.load(Ordering::Acquire) & REQUESTED != 0
     }
 
-    /// Call periodically inside a cooperative Rust callback and propagate errors.
+    /// The effective monotonic deadline of the operation on this thread.
+    pub fn active_deadline() -> Option<Instant> {
+        ACTIVE.with_borrow(|active| {
+            active
+                .as_ref()?
+                .deadline
+                .as_ref()
+                .map(|deadline| deadline.at)
+        })
+    }
+
+    pub(crate) fn bound_wait(wait: Duration) -> Duration {
+        Self::active_deadline().map_or(wait, |deadline| {
+            wait.min(deadline.saturating_duration_since(Instant::now()))
+        })
+    }
+
+    fn check_deadline(hook: bool) -> mlua::Result<()> {
+        let expired = ACTIVE.with_borrow(|active| {
+            active
+                .as_ref()
+                .and_then(|active| active.deadline.as_deref())
+                .is_some_and(|deadline| deadline.expired_at(Instant::now(), hook))
+        });
+        if expired {
+            Err(mlua::Error::external(DeadlineExceeded))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Check interruption and the caller's deadline in a cooperative callback.
     pub fn check(&self) -> mlua::Result<()> {
         let state = self.0.active.load(Ordering::Acquire);
         if state & REQUESTED != 0 {
             self.take_pending(state);
             Err(mlua::Error::external(Interrupted))
         } else {
-            Ok(())
+            Self::check_deadline(false)
         }
     }
 
@@ -105,6 +183,9 @@ impl InterruptHandle {
         if self.take_pending(self.0.active.load(Ordering::Acquire)) {
             return Err(mlua::Error::external(Interrupted));
         }
+        // Leave time for error unwinding, then redeliver if Lua caught the
+        // timeout and kept evaluating. Native checkpoints stay sticky.
+        Self::check_deadline(true)?;
         Ok(mlua::VmState::Continue)
     }
 
@@ -124,13 +205,34 @@ impl InterruptHandle {
     /// it. Using the same handle concurrently from a different operation
     /// thread returns an error before the closure runs.
     pub fn run<T>(&self, f: impl FnOnce() -> mlua::Result<T>) -> mlua::Result<T> {
-        let operation = self.enter()?;
+        self.run_operation(None, f)
+    }
+
+    /// Run a cancellable operation bounded by a monotonic deadline.
+    /// Nested operations inherit the earliest deadline on the calling thread.
+    pub fn run_until<T>(
+        &self,
+        deadline: Instant,
+        f: impl FnOnce() -> mlua::Result<T>,
+    ) -> mlua::Result<T> {
+        self.run_operation(Some(deadline), || {
+            self.check()?;
+            f()
+        })
+    }
+
+    fn run_operation<T>(
+        &self,
+        deadline: Option<Instant>,
+        f: impl FnOnce() -> mlua::Result<T>,
+    ) -> mlua::Result<T> {
+        let operation = self.enter(deadline)?;
         let result = f()?;
         operation.finish()?;
         Ok(result)
     }
 
-    fn enter(&self) -> mlua::Result<Operation> {
+    fn enter(&self, deadline: Option<Instant>) -> mlua::Result<Operation> {
         let thread = thread::current().id();
         let mut owner = self.0.owner.lock().unwrap();
         let owns = owner.thread.is_none();
@@ -146,9 +248,25 @@ impl InterruptHandle {
                 "interrupt handle already active on another thread",
             ));
         }
+        let previous = ACTIVE.with_borrow_mut(|active| {
+            let inherited = active.as_ref().and_then(|active| active.deadline.clone());
+            let deadline = match deadline {
+                Some(at) if inherited.as_ref().is_none_or(|parent| at < parent.at) => {
+                    Some(Rc::new(Deadline {
+                        at,
+                        delivered: Cell::new(None),
+                    }))
+                }
+                _ => inherited,
+            };
+            active.replace(Active {
+                handle: self.clone(),
+                deadline,
+            })
+        });
         Ok(Operation {
             handle: self.clone(),
-            previous: ACTIVE.replace(Some(self.clone())),
+            previous,
             owns,
         })
     }
@@ -156,7 +274,7 @@ impl InterruptHandle {
 
 struct Operation {
     handle: InterruptHandle,
-    previous: Option<InterruptHandle>,
+    previous: Option<Active>,
     owns: bool,
 }
 
@@ -171,7 +289,7 @@ impl Operation {
         if state & REQUESTED != 0 {
             return Err(mlua::Error::external(Interrupted));
         }
-        Ok(())
+        InterruptHandle::check_deadline(false)
     }
 }
 
@@ -193,7 +311,7 @@ mod tests {
     #[test]
     fn completion_settles_interrupts_before_releasing_ownership() {
         let handle = InterruptHandle::default();
-        let operation = handle.enter().unwrap();
+        let operation = handle.enter(None).unwrap();
         handle.check().unwrap();
         assert!(handle.request());
         let error = operation.finish().unwrap_err();
@@ -201,7 +319,7 @@ mod tests {
         assert!(!handle.request());
         drop(operation);
 
-        let operation = handle.enter().unwrap();
+        let operation = handle.enter(None).unwrap();
         operation.finish().unwrap();
         // The guard is still alive, but a new signal cannot attach to it.
         assert!(!handle.request());
@@ -236,6 +354,82 @@ mod tests {
         assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
         assert!(!handle.request());
         assert!(handle.run(|| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn nested_deadlines_keep_the_earliest_and_restore_the_caller() -> mlua::Result<()> {
+        let handle = InterruptHandle::default();
+        let other = InterruptHandle::default();
+        let outer = Instant::now() + Duration::from_secs(60);
+        let earlier = outer - Duration::from_secs(30);
+        handle.run_until(outer, || {
+            assert_eq!(InterruptHandle::active_deadline(), Some(outer));
+            other.run_until(outer + Duration::from_secs(60), || {
+                assert_eq!(InterruptHandle::active_deadline(), Some(outer));
+                Ok(())
+            })?;
+            handle.run_until(earlier, || {
+                other.run(|| {
+                    assert_eq!(InterruptHandle::active_deadline(), Some(earlier));
+                    Ok(())
+                })
+            })?;
+            let error = handle
+                .run_until::<()>(Instant::now(), || panic!("expired callback ran"))
+                .unwrap_err();
+            assert!(
+                error.downcast_ref::<DeadlineExceeded>().is_some(),
+                "{error}"
+            );
+            assert_eq!(InterruptHandle::active_deadline(), Some(outer));
+            Ok(())
+        })?;
+        assert_eq!(InterruptHandle::active_deadline(), None);
+        assert!(handle.run(|| Ok(())).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn deadline_delivery_leaves_time_to_unwind_and_rearms_the_hook() {
+        let at = Instant::now();
+        let deadline = Deadline {
+            at,
+            delivered: Cell::new(None),
+        };
+        assert!(deadline.expired_at(at, true));
+        assert!(!deadline.expired_at(at, true));
+        assert!(deadline.expired_at(at + DEADLINE_HOOK_INTERVAL / 2, false));
+        assert!(!deadline.expired_at(at + DEADLINE_HOOK_INTERVAL / 2, true));
+        assert!(deadline.expired_at(at + DEADLINE_HOOK_INTERVAL, true));
+
+        let handle = InterruptHandle::default();
+        let operation = handle.enter(Some(at)).unwrap();
+        let error = operation.finish().unwrap_err();
+        assert!(error.downcast_ref::<DeadlineExceeded>().is_some());
+        drop(operation);
+        assert!(matches!(handle.hook(), Ok(mlua::VmState::Continue)));
+    }
+
+    #[test]
+    fn an_interrupt_takes_precedence_at_an_expired_deadline() {
+        let handle = InterruptHandle::default();
+        let operation = handle.enter(Some(Instant::now())).unwrap();
+        assert!(handle.request());
+        assert!(
+            handle
+                .hook()
+                .err()
+                .unwrap()
+                .downcast_ref::<Interrupted>()
+                .is_some()
+        );
+        assert!(
+            operation
+                .finish()
+                .unwrap_err()
+                .downcast_ref::<Interrupted>()
+                .is_some()
+        );
     }
 
     #[test]

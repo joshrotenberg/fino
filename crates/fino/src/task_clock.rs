@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mlua::{Error, Lua, Table};
+use mlua::{Error, Function, Lua, MultiValue, Table, Value};
 
 use crate::InterruptHandle;
 
@@ -14,10 +14,25 @@ const MAX_SLEEP: Duration = Duration::from_millis(10);
 pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {
     let origin = Instant::now();
     let now_interrupt = interrupt.clone();
+    let timed_interrupt = interrupt.clone();
     let clock = lua.create_table()?;
     clock.raw_set(
         "with_resources",
         lua.create_function(crate::task_resources::with_resources)?,
+    )?;
+    clock.raw_set(
+        "with_timeout",
+        lua.create_function(move |_, (seconds, callback): (Value, Function)| {
+            let invalid = || Error::runtime("task timeout must be a finite, non-negative duration");
+            let seconds = match seconds {
+                Value::Integer(seconds) => seconds as f64,
+                Value::Number(seconds) => seconds,
+                _ => return Err(invalid()),
+            };
+            let duration = Duration::try_from_secs_f64(seconds).map_err(|_| invalid())?;
+            let deadline = Instant::now().checked_add(duration).ok_or_else(invalid)?;
+            timed_interrupt.run_until(deadline, || callback.call::<MultiValue>(()))
+        })?,
     )?;
     clock.raw_set(
         "now",
@@ -40,9 +55,9 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
                 if remaining <= 0.0 {
                     return Ok(());
                 }
-                thread::sleep(Duration::from_secs_f64(
+                thread::sleep(InterruptHandle::bound_wait(Duration::from_secs_f64(
                     remaining.min(MAX_SLEEP.as_secs_f64()),
-                ));
+                )));
             }
         })?,
     )?;

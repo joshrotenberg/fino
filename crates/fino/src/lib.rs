@@ -26,7 +26,7 @@ use std::path::Path;
 
 pub use environment::environment;
 pub use fs::{disk_filesystem, filesystem};
-pub use interrupt::{InterruptHandle, Interrupted};
+pub use interrupt::{DeadlineExceeded, InterruptHandle, Interrupted};
 pub use introspection::remap_runtime_error;
 pub use mlua;
 use mlua::{Function, Lua, Table, Value};

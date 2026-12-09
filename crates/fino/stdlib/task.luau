@@ -100,6 +100,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
 
     local function wait(seconds: number?): number
         assert(live[coroutine.running()], "scope.wait requires a task owned by this scope")
+        assert(coroutine.isyieldable(), "scope.wait needs a yieldable callback; put task.with_timeout around task.scope")
         local duration = seconds or 0
         validateDuration(duration)
         return coroutine.yield(WAIT, duration)
@@ -186,4 +187,9 @@ local function runScope(ctx: types.Context, body: (Scope) -> ()): Status
     end)
 end
 
-return table.freeze({scope = runScope})
+local function withTimeout<R...>(ctx: types.Context, seconds: number, body: () -> (R...)): (R...)
+    local run = assert(ctx.task.with_timeout, "task host does not support operation deadlines")
+    return run(seconds, body)
+end
+
+return table.freeze({scope = runScope, with_timeout = withTimeout})

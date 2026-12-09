@@ -747,7 +747,8 @@ mod unix {
                 if let Some(pipe) = &stdin {
                     fds.push(PollFd::new(pipe, PollFlags::OUT));
                 }
-                let wait = Timespec::try_from(wait).expect("process poll interval fits Timespec");
+                let wait = Timespec::try_from(InterruptHandle::bound_wait(wait))
+                    .expect("process poll interval fits Timespec");
                 if let Err(error) = poll(&mut fds, Some(&wait))
                     && error != rustix::io::Errno::INTR
                 {

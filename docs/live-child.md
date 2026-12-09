@@ -85,6 +85,8 @@ end)
 - `signal(stage, name)` sends a named signal to the process group of one stage, using the same one-based stage index as `read_stderr`.
 - Schedule a scope timer to cancel a pipeline on a deadline. The same scope cleanup owns every live stage, including on host interruption. [Runnable pipeline fixture](../crates/fino/examples/process-pipeline.luau) · [CLI and embedding tests](../crates/fino/tests/process_pipeline.rs)
 
+Use `task.with_timeout` around a scope or sequence of process calls to share one operation deadline. [Operation deadlines](task-scheduler.md#operation-deadlines)
+
 ## Pseudoterminals
 
 `process.spawn_pty(ctx, scope, argv, options?)` starts a child in its own terminal session through the standard macOS and Linux provider. The child's stdin, stdout, and stderr use the same controlling terminal, and the child can open `/dev/tty`. The host can run with piped standard streams.
