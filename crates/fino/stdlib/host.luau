@@ -25,6 +25,7 @@ export type Context = env.Context
     & process.Context
     & process.SpawnContext
     & process.PipelineContext
+    & process.PtyContext
     & task.Context
 
 local function arguments(ctx: Context, argv: Args): (Context, Args)

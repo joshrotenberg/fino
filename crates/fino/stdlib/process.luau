@@ -46,14 +46,17 @@ export type Child = {
 }
 
 type Reader = (size: number?) -> string?
-type LivePipes = {
+type Writer = (data: string, offset: number) -> number
+type LiveControl = {
     read pid: number,
     read signal: ((SignalName) -> boolean)?,
-    read try_write: (data: string, offset: number) -> number,
+    read try_wait: () -> ExitStatus?,
+}
+type LivePipes = LiveControl & {
+    read try_write: Writer,
     read close_stdin: () -> (),
     read try_read_stdout: Reader,
     read try_read_stderr: Reader,
-    read try_wait: () -> ExitStatus?,
 }
 export type SpawnContext = {
     read process: {read spawn: (owner: unknown, Args, SpawnOptions?) -> LivePipes},
@@ -69,6 +72,23 @@ export type Pipeline = {
     read read_stdout: Reader,
     read read_stderr: (stage: number, size: number?) -> string?,
     read wait: () -> {ExitStatus},
+}
+export type PtyOptions = SpawnOptions & {rows: number?, columns: number?}
+export type Pty = {
+    read pid: number,
+    read signal: (SignalName) -> boolean,
+    read write: (data: string) -> (),
+    read read: Reader,
+    read resize: (rows: number, columns: number) -> (),
+    read wait: () -> ExitStatus,
+}
+type LivePty = LiveControl & {
+    read try_write: Writer,
+    read try_read: Reader,
+    read resize: (rows: number, columns: number) -> (),
+}
+export type PtyContext = {
+    read process: {read spawn_pty: ((owner: unknown, Args, PtyOptions?) -> LivePty)?},
 }
 
 local POLL_INTERVAL = 0.005
@@ -102,55 +122,67 @@ local function shell(ctx: Context, source: string, args: Args?, options: RunOpti
     return run(ctx, shellArgv(source, args), options)
 end
 
-local function childHandle(scope: task.Scope, pipes: LivePipes): Child
-    local function read(pipe: Reader, size: number?): string?
-        scope.resource_owner()
-        while true do
-            local chunk = pipe(size)
-            if chunk ~= nil then
-                return if #chunk == 0 then nil else chunk
-            end
-            scope.wait(POLL_INTERVAL)
+local function readLive(scope: task.Scope, read: Reader, size: number?): string?
+    scope.resource_owner()
+    while true do
+        local chunk = read(size)
+        if chunk ~= nil then
+            return if #chunk == 0 then nil else chunk
+        end
+        scope.wait(POLL_INTERVAL)
+    end
+end
+
+local function writeLive(scope: task.Scope, write: Writer, data: string)
+    scope.resource_owner()
+    local offset = 0
+    while offset < #data do
+        local written = write(data, offset)
+        offset += written
+        if offset < #data then
+            scope.wait(if written == 0 then POLL_INTERVAL else 0)
         end
     end
+end
 
+local function signalLive(scope: task.Scope, control: LiveControl, name: SignalName): boolean
+    scope.resource_owner()
+    local signal = assert(control.signal, "process provider does not support signals")
+    return signal(name)
+end
+
+local function waitLive(scope: task.Scope, control: LiveControl): ExitStatus
+    scope.resource_owner()
+    while true do
+        local status = control.try_wait()
+        if status ~= nil then
+            return status
+        end
+        scope.wait(POLL_INTERVAL)
+    end
+end
+
+local function childHandle(scope: task.Scope, pipes: LivePipes): Child
     return table.freeze({
         pid = pipes.pid,
         signal = function(name)
-            scope.resource_owner()
-            local signal = assert(pipes.signal, "process provider does not support signals")
-            return signal(name)
+            return signalLive(scope, pipes, name)
         end,
         write = function(data: string)
-            scope.resource_owner()
-            local offset = 0
-            while offset < #data do
-                local written = pipes.try_write(data, offset)
-                offset += written
-                if offset < #data then
-                    scope.wait(if written == 0 then POLL_INTERVAL else 0)
-                end
-            end
+            writeLive(scope, pipes.try_write, data)
         end,
         close_stdin = function()
             scope.resource_owner()
             pipes.close_stdin()
         end,
         read_stdout = function(size)
-            return read(pipes.try_read_stdout, size)
+            return readLive(scope, pipes.try_read_stdout, size)
         end,
         read_stderr = function(size)
-            return read(pipes.try_read_stderr, size)
+            return readLive(scope, pipes.try_read_stderr, size)
         end,
         wait = function(): ExitStatus
-            scope.resource_owner()
-            while true do
-                local status = pipes.try_wait()
-                if status ~= nil then
-                    return status
-                end
-                scope.wait(POLL_INTERVAL)
-            end
+            return waitLive(scope, pipes)
         end,
     })
 end
@@ -198,4 +230,28 @@ local function pipeline(ctx: PipelineContext, scope: task.Scope, stages: {Args},
     })
 end
 
-return {run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline}
+local function spawnPty(ctx: PtyContext, scope: task.Scope, argv: Args, options: PtyOptions?): Pty
+    local open = assert(ctx.process.spawn_pty, "process provider does not support pseudoterminals")
+    local terminal = open(scope.resource_owner(), argv, options)
+    return table.freeze({
+        pid = terminal.pid,
+        signal = function(name)
+            return signalLive(scope, terminal, name)
+        end,
+        write = function(data)
+            writeLive(scope, terminal.try_write, data)
+        end,
+        read = function(size)
+            return readLive(scope, terminal.try_read, size)
+        end,
+        resize = function(rows, columns)
+            scope.resource_owner()
+            terminal.resize(rows, columns)
+        end,
+        wait = function()
+            return waitLive(scope, terminal)
+        end,
+    })
+end
+
+return {run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline, spawn_pty = spawnPty}

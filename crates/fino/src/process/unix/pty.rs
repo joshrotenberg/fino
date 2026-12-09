@@ -1,0 +1,174 @@
+use std::{
+    fs::File,
+    io::{self, Read, Write},
+    os::unix::process::CommandExt,
+    sync::{Arc, Mutex},
+};
+
+use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value};
+use rustix::{
+    fs::{Mode, OFlags, open},
+    io::Errno,
+    process::{ioctl_tiocsctty, setsid},
+    pty::{grantpt, ptsname, unlockpt},
+    termios::{Winsize, tcsetwinsize},
+};
+
+use super::{
+    PIPE_CHUNK, command_for,
+    live::{LiveChild, io_error, start, would_retry},
+};
+use crate::{
+    InterruptHandle,
+    process::{Operation, Request},
+    task_resources::ResourceOwner,
+};
+
+const OP: Operation = Operation::Pty;
+
+#[derive(Clone, Default)]
+struct Master(Arc<Mutex<Option<File>>>);
+
+fn terminal_error(error: impl Into<io::Error>) -> Error {
+    io_error(OP, error.into())
+}
+
+fn resize(file: &File, rows: u16, columns: u16) -> mlua::Result<()> {
+    tcsetwinsize(
+        file,
+        Winsize {
+            ws_row: rows,
+            ws_col: columns,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        },
+    )
+    .map_err(terminal_error)
+}
+
+impl Master {
+    fn access<T>(&self, callback: impl FnOnce(&mut File) -> mlua::Result<T>) -> mlua::Result<T> {
+        let mut slot = self.0.lock().unwrap();
+        let file = slot
+            .as_mut()
+            .ok_or_else(|| OP.invalid("terminal scope has closed"))?;
+        callback(file)
+    }
+
+    fn install(&self, lua: &Lua, table: &Table) -> mlua::Result<()> {
+        let reader = self.clone();
+        table.raw_set(
+            "try_read",
+            lua.create_function(move |lua, size: Option<usize>| {
+                let size = size.unwrap_or(PIPE_CHUNK);
+                if !(1..=PIPE_CHUNK).contains(&size) {
+                    return Err(OP.invalid(format!(
+                        "read size must be between 1 and {PIPE_CHUNK} bytes"
+                    )));
+                }
+                let mut buffer = [0; PIPE_CHUNK];
+                let read = reader.access(|file| match file.read(&mut buffer[..size]) {
+                    Ok(count) => Ok(Some(count)),
+                    Err(error) if would_retry(&error) => Ok(None),
+                    // Linux reports a hangup on the master as EIO after the
+                    // slave has closed and its buffered output was drained.
+                    Err(error)
+                        if cfg!(target_os = "linux")
+                            && error.raw_os_error() == Some(Errno::IO.raw_os_error()) =>
+                    {
+                        Ok(Some(0))
+                    }
+                    Err(error) => Err(terminal_error(error)),
+                })?;
+                read.map(|count| lua.create_string(&buffer[..count]))
+                    .transpose()
+            })?,
+        )?;
+        let writer = self.clone();
+        table.raw_set(
+            "try_write",
+            lua.create_function(move |_, (data, offset): (LuaString, usize)| {
+                let bytes = data.as_bytes();
+                let remaining = bytes
+                    .get(offset..)
+                    .ok_or_else(|| OP.invalid("terminal write offset is out of range"))?;
+                writer.access(|file| {
+                    if remaining.is_empty() {
+                        return Ok(0);
+                    }
+                    match file.write(&remaining[..remaining.len().min(PIPE_CHUNK)]) {
+                        Ok(0) => Err(OP.invalid("terminal stopped accepting input")),
+                        Ok(count) => Ok(count),
+                        Err(error) if would_retry(&error) => Ok(0),
+                        Err(error) => Err(terminal_error(error)),
+                    }
+                })
+            })?,
+        )?;
+        let terminal = self.clone();
+        table.raw_set(
+            "resize",
+            lua.create_function(move |_, (rows, columns): (Value, Value)| {
+                let rows = OP.dimension(rows, "rows")?;
+                let columns = OP.dimension(columns, "columns")?;
+                terminal.access(|file| resize(file, rows, columns))
+            })?,
+        )?;
+        Ok(())
+    }
+}
+
+pub(in crate::process) fn spawn_pty(
+    lua: &Lua,
+    owner: AnyUserData,
+    request: Request,
+    interrupt: &InterruptHandle,
+) -> mlua::Result<Table> {
+    let owner = owner.borrow::<ResourceOwner>()?.clone();
+    let master = Master::default();
+    let cleanup = master.clone();
+    // Cleanup runs in reverse order. Stop and reap the child before closing
+    // the master, since closing it can hang up the controlling terminal.
+    owner.register(move || {
+        cleanup.0.lock().unwrap().take();
+        Ok(())
+    })?;
+    let handle = LiveChild::register(&owner, OP)?;
+    interrupt.check()?;
+
+    // Open both descriptors close-on-exec so another spawn cannot inherit
+    // either endpoint between its open and a separate fcntl call.
+    let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = File::from(
+        open("/dev/ptmx", flags | OFlags::NONBLOCK, Mode::empty()).map_err(terminal_error)?,
+    );
+    grantpt(&file).map_err(terminal_error)?;
+    unlockpt(&file).map_err(terminal_error)?;
+    let path = ptsname(&file, Vec::new()).map_err(terminal_error)?;
+    let slave = File::from(open(path.as_c_str(), flags, Mode::empty()).map_err(terminal_error)?);
+    resize(&slave, request.rows, request.columns)?;
+
+    let mut launch =
+        command_for(&request).map_err(|error| Error::external(error.for_operation(OP)))?;
+    launch
+        .stdin(slave.try_clone().map_err(terminal_error)?)
+        .stdout(slave.try_clone().map_err(terminal_error)?)
+        .stderr(slave);
+    // SAFETY: Command installs fd 0 before this hook. Only setsid and
+    // TIOCSCTTY run in the forked child, without allocation or locking.
+    unsafe {
+        launch.pre_exec(|| {
+            setsid()?;
+            ioctl_tiocsctty(rustix::stdio::stdin())?;
+            Ok(())
+        });
+    }
+    let child = start(&mut launch, OP, interrupt)?;
+    drop(launch);
+    let result = handle.control_table(lua, child.child.id())?;
+    master.install(lua, &result)?;
+    result.set_readonly(true);
+    *master.0.lock().unwrap() = Some(file);
+    handle.attach(child);
+    Ok(result)
+}

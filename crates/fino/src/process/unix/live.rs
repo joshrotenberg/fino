@@ -15,16 +15,16 @@ use mlua::{AnyUserData, Error, ErrorContext, Function, Lua, LuaString, Table, Va
 use rustix::process::Signal;
 
 #[derive(Clone)]
-struct LiveChild {
+pub(super) struct LiveChild {
     child: Arc<Mutex<Option<OwnedChild>>>,
     operation: Operation,
 }
 
-fn io_error(operation: Operation, error: io::Error) -> Error {
+pub(super) fn io_error(operation: Operation, error: io::Error) -> Error {
     Error::external(ProcessError::io("io", error).for_operation(operation))
 }
 
-fn would_retry(error: &io::Error) -> bool {
+pub(super) fn would_retry(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
@@ -32,7 +32,7 @@ fn would_retry(error: &io::Error) -> bool {
 }
 
 impl LiveChild {
-    fn register(owner: &ResourceOwner, operation: Operation) -> mlua::Result<Self> {
+    pub(super) fn register(owner: &ResourceOwner, operation: Operation) -> mlua::Result<Self> {
         let handle = Self {
             child: Arc::default(),
             operation,
@@ -56,7 +56,7 @@ impl LiveChild {
         self.table(lua, child.child.id())
     }
 
-    fn attach(self, child: OwnedChild) {
+    pub(super) fn attach(self, child: OwnedChild) {
         *self.child.lock().unwrap() = Some(child);
     }
 
@@ -131,7 +131,7 @@ impl LiveChild {
         })
     }
 
-    fn table(&self, lua: &Lua, pid: u32) -> mlua::Result<Table> {
+    pub(super) fn control_table(&self, lua: &Lua, pid: u32) -> mlua::Result<Table> {
         let table = lua.create_table()?;
         table.raw_set("pid", pid)?;
         let signaller = self.clone();
@@ -162,6 +162,25 @@ impl LiveChild {
                 })
             })?,
         )?;
+        let waiter = self.clone();
+        table.raw_set(
+            "try_wait",
+            lua.create_function(move |lua, ()| {
+                let status = waiter.access(|child| match child.try_wait() {
+                    Ok(status) => Ok(status),
+                    Err(error) if would_retry(&error) => Ok(None),
+                    Err(error) => Err(io_error(waiter.operation, error)),
+                })?;
+                status
+                    .map(|status| exit_table(lua, status.code(), status.signal()))
+                    .transpose()
+            })?,
+        )?;
+        Ok(table)
+    }
+
+    fn table(&self, lua: &Lua, pid: u32) -> mlua::Result<Table> {
+        let table = self.control_table(lua, pid)?;
         table.raw_set(
             "try_read_stdout",
             self.reader(lua, |child| &mut child.stdout)?,
@@ -208,20 +227,6 @@ impl LiveChild {
                 })
             })?,
         )?;
-        let waiter = self.clone();
-        table.raw_set(
-            "try_wait",
-            lua.create_function(move |lua, ()| {
-                let status = waiter.access(|child| match child.try_wait() {
-                    Ok(status) => Ok(status),
-                    Err(error) if would_retry(&error) => Ok(None),
-                    Err(error) => Err(io_error(waiter.operation, error)),
-                })?;
-                status
-                    .map(|status| exit_table(lua, status.code(), status.signal()))
-                    .transpose()
-            })?,
-        )?;
         table.set_readonly(true);
         Ok(table)
     }
@@ -248,7 +253,7 @@ pub(in crate::process) fn spawn(
     Ok(result)
 }
 
-fn start(
+pub(super) fn start(
     command: &mut Command,
     operation: Operation,
     interrupt: &InterruptHandle,

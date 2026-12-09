@@ -15,6 +15,7 @@ enum Operation {
     Run,
     Spawn,
     Pipeline,
+    Pty,
 }
 
 impl Operation {
@@ -23,6 +24,7 @@ impl Operation {
             Self::Run => "ctx.process.run",
             Self::Spawn => "ctx.process.spawn",
             Self::Pipeline => "ctx.process.pipeline",
+            Self::Pty => "ctx.process.spawn_pty",
         }
     }
 
@@ -42,6 +44,13 @@ impl Operation {
             return Err(self.invalid(format!("{label} contains NUL")));
         }
         Ok(value)
+    }
+
+    fn dimension(self, value: Value, label: &str) -> mlua::Result<u16> {
+        match value {
+            Value::Integer(size) if (1..=i64::from(u16::MAX)).contains(&size) => Ok(size as u16),
+            _ => Err(self.invalid(format!("{label} must be an integer between 1 and 65535"))),
+        }
     }
 }
 
@@ -72,6 +81,8 @@ struct Request {
     timeout: Option<Duration>,
     stdout: OutputMode,
     stderr: OutputMode,
+    rows: u16,
+    columns: u16,
 }
 
 impl Request {
@@ -109,6 +120,8 @@ impl Request {
             timeout: None,
             stdout: OutputMode::Capture,
             stderr: OutputMode::Capture,
+            rows: 24,
+            columns: 80,
         };
         let options = match args.get(1) {
             None | Some(Value::Nil) => return Ok(request),
@@ -171,6 +184,10 @@ impl Request {
                 }
                 "stderr" if op == Operation::Run => {
                     request.stderr = OutputMode::parse(value, "stderr")?
+                }
+                "rows" if op == Operation::Pty => request.rows = op.dimension(value, "rows")?,
+                "columns" if op == Operation::Pty => {
+                    request.columns = op.dimension(value, "columns")?
                 }
                 key => return Err(op.invalid(format!("unknown option {key}"))),
             }
@@ -280,6 +297,7 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
     let module = lua.create_table()?;
     let run_interrupt = interrupt.clone();
     let spawn_interrupt = interrupt.clone();
+    let pipeline_interrupt = interrupt.clone();
     module.raw_set(
         "run",
         lua.create_function(move |lua, args: MultiValue| {
@@ -306,7 +324,17 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
         lua.create_function(
             move |lua, (owner, stages, opts): (AnyUserData, Value, Value)| {
                 let requests = pipeline_requests(stages, opts)?;
-                spawn_pipeline(lua, owner, requests, &interrupt)
+                spawn_pipeline(lua, owner, requests, &pipeline_interrupt)
+            },
+        )?,
+    )?;
+    module.raw_set(
+        "spawn_pty",
+        lua.create_function(
+            move |lua, (owner, argv, opts): (AnyUserData, Value, Value)| {
+                let request =
+                    Request::parse(MultiValue::from_vec(vec![argv, opts]), Operation::Pty)?;
+                spawn_pty(lua, owner, request, &interrupt)
             },
         )?,
     )?;
@@ -370,6 +398,20 @@ fn execute(_: Request, _: &InterruptHandle) -> mlua::Result<Result<Capture, Proc
     )))
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn spawn_pty(_: &Lua, _: AnyUserData, _: Request, _: &InterruptHandle) -> mlua::Result<Table> {
+    Err(mlua::Error::external(
+        ProcessError::new(
+            "unsupported",
+            "pseudoterminals currently require macOS or Linux",
+        )
+        .for_operation(Operation::Pty),
+    ))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use unix::pty::spawn_pty;
+
 #[cfg(unix)]
 use unix::{
     execute,
@@ -391,6 +433,8 @@ mod unix {
     use rustix::process::{Pid, Signal, kill_process_group};
 
     pub(super) mod live;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) mod pty;
 
     const PIPE_CHUNK: usize = 8192;
     const DRAIN: Duration = Duration::from_millis(250);
@@ -547,6 +591,12 @@ mod unix {
     }
 
     fn command(request: &Request) -> Result<Command, ProcessError> {
+        let mut command = command_for(request)?;
+        command.process_group(0);
+        Ok(command)
+    }
+
+    fn command_for(request: &Request) -> Result<Command, ProcessError> {
         let executable = std::path::Path::new(&request.argv[0]);
         let mut command = if request.argv[0].contains('/') && !executable.is_absolute() {
             let cwd = if let Some(cwd) = request.cwd.as_ref().filter(|cwd| cwd.is_absolute()) {
@@ -568,7 +618,7 @@ mod unix {
         if let Some(cwd) = &request.cwd {
             command.current_dir(cwd);
         }
-        command.args(&request.argv[1..]).process_group(0);
+        command.args(&request.argv[1..]);
         for (key, value) in &request.env {
             match value {
                 Some(value) => {
