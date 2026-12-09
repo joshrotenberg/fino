@@ -18,4 +18,11 @@ export type GlobContext = {read fs: {glob: (string, string) -> Paths}}
 export type WatchContext = {
     read fs: {read watch: (owner: unknown, path: string, recursive: boolean?) -> (() -> boolean)},
 }
+export type TempParent = string?
+export type TempDirContext = {
+    read fs: {read temp_dir: (owner: unknown, parent: TempParent) -> string},
+}
+export type TempFileContext = {
+    read fs: {read temp_file: (owner: unknown, parent: TempParent) -> string},
+}
 return {}

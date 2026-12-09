@@ -14,6 +14,8 @@ export type Context = env.Context
     & fs.ListingContext
     & fs.GlobContext
     & fs.WatchContext
+    & fs.TempDirContext
+    & fs.TempFileContext
     & io.InputContext
     & io.OutputContext
     & io.WriteContext

@@ -3,6 +3,7 @@ use std::{fs, io, time::UNIX_EPOCH};
 use mlua::{BorrowedStr, Error, Lua, MaybeSend, Table, Value};
 
 mod glob;
+mod temporary;
 mod watch;
 mod write;
 
@@ -70,7 +71,7 @@ pub fn filesystem(
 }
 
 /// Create a disk-backed `ctx.fs` with byte reads and writes, metadata,
-/// directory listing, globbing, and scoped directory watching.
+/// directory listing, globbing, and scope-owned temporary paths and watches.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
     provider.raw_set(
@@ -116,6 +117,8 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     provider.raw_set("glob", lua.create_function(glob::matching_files)?)?;
+    provider.raw_set("temp_dir", lua.create_function(temporary::dir)?)?;
+    provider.raw_set("temp_file", lua.create_function(temporary::file)?)?;
     provider.raw_set("watch", lua.create_function(watch::begin)?)?;
     Ok(provider)
 }

@@ -1,4 +1,4 @@
-# Filesystem writes and metadata
+# Filesystem operations
 
 The disk-backed `@fino/fs` provider supports whole-file byte writes and metadata from the CLI and a caller-owned Rust VM.
 
@@ -34,3 +34,22 @@ end
 ```
 
 Each directory is listed as traversal reaches it. A missing root fails on the first iteration, and another call to the iterator retries a failed listing. The walker retains entries from the active branch's directory lists. Embedded callers can supply their own `ctx.fs.list` and `ctx.path.join` providers. The listing provider supplies single child names relative to the directory it was given. [Runnable script](../crates/fino/examples/fs-walk.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_walk.rs)
+
+## Scoped temporary paths
+
+`fs.temp_dir(ctx, scope, parent?)` creates an empty directory and `fs.temp_file(ctx, scope, parent?)` creates an empty file. Each returns an absolute path under the resolved parent. Supply an existing parent directory or omit it to use the system temporary directory. The disk provider resolves symlinks in that parent before allocating a path.
+
+```luau
+local fs = require("@fino/fs")
+local task = require("@fino/task")
+
+task.scope(ctx, function(scope)
+    local scratch = fs.temp_dir(ctx, scope)
+    local report = fs.temp_file(ctx, scope, scratch)
+    fs.write(ctx, report, "temporary report")
+end)
+```
+
+The host removes the file and recursively removes the directory at its original path when the scope completes, fails, or is cancelled. Paths are owned by the scope and can be shared with sibling tasks. Cleanup runs synchronously at scope exit and skips missing paths. Keep resources at their allocated paths for automatic cleanup. Abrupt process termination can leave paths behind. Cleanup errors surface through the scope, and other registered resources still get their cleanup callbacks.
+
+On Unix, the disk provider creates temporary directories with owner-only access and temporary files with owner-only read and write permissions, filtered by the process umask. Embedded callers use `fino::standard_context` for the scope owner and `fino::disk_filesystem` for the paths. [Runnable script](../crates/fino/examples/fs-temporary.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_temporary.rs)
