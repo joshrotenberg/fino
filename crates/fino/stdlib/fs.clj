@@ -1,4 +1,5 @@
 (let [types (require "@fino/fs-types")
+      walking (require "@fino/fs-walk")
       watching (require "@fino/fs-watch")
       write
       (fn [^types.WriteContext ctx ^string path ^string contents]
@@ -30,10 +31,14 @@
               ordered (table.clone entries)]
           (table.sort ordered (fn [^types.Entry a ^types.Entry b] (< a.name b.name)))
           ordered))
+      walk
+      (fn [^walking.Context ctx ^string directory ^walking.Depth max-depth]
+        "Iterate descendants depth-first in name order, up to an optional depth."
+        (walking.walk ctx list directory max-depth))
       glob
       (fn [^types.GlobContext ctx ^string directory ^string pattern]
         "Find regular files matching a directory-relative glob in path order."
         (let [ordered (table.clone (ctx.fs.glob directory pattern))]
           (table.sort ordered)
           ordered))]
-  {:read-lines read-lines :write write :metadata metadata :list list :glob glob :watch watching.watch})
+  {:read-lines read-lines :write write :metadata metadata :list list :walk walk :glob glob :watch watching.watch})

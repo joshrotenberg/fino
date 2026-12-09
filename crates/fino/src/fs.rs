@@ -98,6 +98,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
             let failure = |error| path_error("fs.list", &path, error);
             let entries = lua.create_table()?;
             for (index, entry) in fs::read_dir(path.as_ref()).map_err(failure)?.enumerate() {
+                crate::InterruptHandle::check_active()?;
                 let entry = entry.map_err(failure)?;
                 let file_type = entry.file_type().map_err(failure)?;
                 let name = entry.file_name().into_string().map_err(|name| {

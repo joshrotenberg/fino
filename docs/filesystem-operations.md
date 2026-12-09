@@ -22,3 +22,15 @@ cargo run --locked -p fino -- crates/fino/examples/fs-write.luau "$demo/report.b
 ```
 
 The script expects a new path. It replaces its initial file with a three-byte binary payload and prints `file 3 bytes`. The integration test runs the same script from the CLI and from Rust with disk and virtual providers. [Runnable script](../crates/fino/examples/fs-write.luau)
+
+## Directory walking
+
+`fs.walk(ctx, directory, maxDepth?)` returns a lazy iterator of entries with `path`, `name`, `kind`, and `depth`. It starts with the root's children at depth one and yields directories before their descendants, with siblings in name order. Omit the limit to walk the entire tree or pass a non-negative integer. Zero yields no entries. The iterator treats provider-reported symlinks as leaves.
+
+```luau
+for entry in fs.walk(ctx, "src", 2) do
+    print(entry.depth, entry.kind, entry.path)
+end
+```
+
+Each directory is listed as traversal reaches it. A missing root fails on the first iteration, and another call to the iterator retries a failed listing. The walker retains entries from the active branch's directory lists. Embedded callers can supply their own `ctx.fs.list` and `ctx.path.join` providers. The listing provider supplies single child names relative to the directory it was given. [Runnable script](../crates/fino/examples/fs-walk.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_walk.rs)
