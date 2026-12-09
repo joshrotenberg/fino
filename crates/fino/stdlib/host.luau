@@ -1,6 +1,7 @@
 --!strict
 local env = require("@fino/env-types")
 local fs = require("@fino/fs-types")
+local http = require("@fino/http")
 local io = require("@fino/io-types")
 local path = require("@fino/path-types")
 local process = require("@fino/process")
@@ -16,6 +17,7 @@ export type Context = env.Context
     & fs.WatchContext
     & fs.TempDirContext
     & fs.TempFileContext
+    & http.Context
     & io.InputContext
     & io.OutputContext
     & io.WriteContext

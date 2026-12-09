@@ -5,13 +5,16 @@ edition = "2024"
 publish = false
 
 [features]
-mcp = ["dep:async-trait", "dep:tokio", "dep:tower-mcp", "mlua/serde"]
+mcp = ["dep:async-trait", "dep:tower-mcp", "mlua/serde", "tokio/fs", "tokio/process"]
 
 [dependencies]
 async-trait = { version = "0.1", optional = true }
 csv = "1.4"
 full_moon = { version = "3.1.0", features = ["luau"] }
 glob = "0.3.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 mlua = { version = "=0.12.3", features = ["luau-jit"] }
 # The native analyzer shares the VM and compiler even in a downstream Cargo workspace.
 mlua-sys = "=0.14.0"
@@ -20,7 +23,7 @@ rustyline = { version = "19.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 tempfile = "3"
-tokio = { version = "1", features = ["fs", "macros", "process", "rt", "sync", "time"], optional = true }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tower-mcp = { version = "=0.30.0", default-features = false, features = ["schema-validation"], optional = true }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 unicode-segmentation = "1"

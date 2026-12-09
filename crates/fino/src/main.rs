@@ -381,6 +381,7 @@ fn cli_context(
     #[cfg_attr(not(feature = "mcp"), allow(unused_variables))] mcp: bool,
 ) -> mlua::Result<Table> {
     let ctx = fino::standard_context(lua, interrupt.clone())?;
+    fino::install_http(lua, &ctx)?;
     let filesystem = fino::disk_filesystem(lua)?;
     fino::install_lune_fs(lua, &filesystem)?;
     ctx.raw_set("fs", filesystem)?;

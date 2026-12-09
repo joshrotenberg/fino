@@ -1,0 +1,322 @@
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::{Arc, Mutex},
+};
+
+use http_body_util::{BodyExt, Full};
+use hyper::{
+    HeaderMap, Method, Request, StatusCode, Uri,
+    body::{Bytes, Incoming},
+    client::conn::http1,
+    header::{self, HeaderValue},
+};
+use hyper_util::rt::TokioIo;
+use mlua::{AnyUserData, Error, Lua, Table, Value};
+use tokio::{
+    net::TcpStream,
+    sync::{Semaphore, mpsc, oneshot},
+};
+
+use super::{
+    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bytes, header_table, headers,
+    worker_permit,
+};
+use crate::{InterruptHandle, task_resources::ResourceOwner};
+
+type Head = (StatusCode, HeaderMap);
+type Part = Result<Bytes, HttpError>;
+
+struct Outgoing {
+    address: SocketAddr,
+    request: Request<Full<Bytes>>,
+}
+
+impl Outgoing {
+    fn parse(url: Value, options: Value) -> mlua::Result<Self> {
+        let text = bytes(url, "URL")?;
+        let text = text
+            .to_str()
+            .map_err(|error| HttpError::lua("invalid", error))?;
+        let uri: Uri = text
+            .parse()
+            .map_err(|error| HttpError::lua("invalid", error))?;
+        let authority = uri
+            .authority()
+            .ok_or_else(|| HttpError::lua("invalid", "URL needs a host"))?;
+        if uri.scheme_str() != Some("http")
+            || text.contains('#')
+            || authority.as_str().contains('@')
+        {
+            return Err(HttpError::lua(
+                "invalid",
+                "expected an absolute http:// URL without credentials or a fragment",
+            ));
+        }
+        let host = authority.host();
+        let address = if host.eq_ignore_ascii_case("localhost") {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        } else {
+            host.trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse()
+                .map_err(|_| {
+                    HttpError::lua(
+                        "invalid",
+                        "the HTTP provider accepts numeric addresses and localhost",
+                    )
+                })?
+        };
+        let port = uri.port_u16().unwrap_or(80);
+        if port == 0
+            || (authority.as_str().contains(':')
+                && !authority.as_str().ends_with(']')
+                && uri.port_u16().is_none())
+        {
+            return Err(HttpError::lua(
+                "invalid",
+                "URL port must be between 1 and 65535",
+            ));
+        }
+        let mut method = Method::GET;
+        let mut fields = HeaderMap::new();
+        let mut body = Bytes::new();
+        match options {
+            Value::Nil => {}
+            Value::Table(options) => {
+                for pair in options.pairs::<Value, Value>() {
+                    let (key, value) = pair?;
+                    let key = bytes(key, "option name")?;
+                    match key.as_bytes().as_ref() {
+                        b"method" => {
+                            method = Method::from_bytes(&bytes(value, "method")?.as_bytes())
+                                .map_err(|error| HttpError::lua("invalid", error))?;
+                        }
+                        b"headers" => fields = headers(value)?,
+                        b"body" => {
+                            let data = bytes(value, "request body")?;
+                            if data.as_bytes().len() > REQUEST_LIMIT {
+                                return Err(HttpError::lua(
+                                    "invalid",
+                                    "request body exceeds 1 MiB",
+                                ));
+                            }
+                            body = Bytes::copy_from_slice(&data.as_bytes());
+                        }
+                        _ => return Err(HttpError::lua("invalid", "unknown request option")),
+                    }
+                }
+            }
+            _ => return Err(HttpError::lua("invalid", "request options must be a table")),
+        }
+        if method == Method::CONNECT {
+            return Err(HttpError::lua(
+                "invalid",
+                "CONNECT tunnels are outside the HTTP request API",
+            ));
+        }
+        fields
+            .try_insert(
+                header::HOST,
+                HeaderValue::from_str(authority.as_str())
+                    .map_err(|error| HttpError::lua("invalid", error))?,
+            )
+            .map_err(|error| HttpError::lua("invalid", error))?;
+        fields
+            .try_insert(header::CONNECTION, HeaderValue::from_static("close"))
+            .map_err(|error| HttpError::lua("invalid", error))?;
+        let mut target = uri.path().to_owned();
+        if target.is_empty() {
+            target.push('/');
+        }
+        if let Some(query) = uri.query() {
+            target.push('?');
+            target.push_str(query);
+        }
+        let mut request = Request::builder()
+            .method(method)
+            .uri(target)
+            .body(Full::new(body))
+            .map_err(|error| HttpError::lua("invalid", error))?;
+        *request.headers_mut() = fields;
+        Ok(Self {
+            address: SocketAddr::new(address, port),
+            request,
+        })
+    }
+
+    async fn send(self) -> Result<hyper::Response<Incoming>, HttpError> {
+        let socket = TcpStream::connect(self.address)
+            .await
+            .map_err(|error| HttpError::new("connect", error))?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(socket))
+            .await
+            .map_err(|error| HttpError::new("protocol", error))?;
+        tokio::spawn(connection);
+        sender
+            .send_request(self.request)
+            .await
+            .map_err(|error| HttpError::new("protocol", error))
+    }
+}
+
+async fn stream(
+    outgoing: Outgoing,
+    ready: oneshot::Sender<Result<Head, HttpError>>,
+    chunks: mpsc::Sender<Part>,
+) {
+    let (parts, mut body) = match outgoing.send().await {
+        Ok(response) => response.into_parts(),
+        Err(error) => {
+            let _ = ready.send(Err(error));
+            return;
+        }
+    };
+    if ready.send(Ok((parts.status, parts.headers))).is_err() {
+        return;
+    }
+    while let Some(frame) = body.frame().await {
+        let mut data = match frame {
+            Ok(frame) => match frame.into_data() {
+                Ok(data) => data,
+                Err(_) => continue,
+            },
+            Err(error) => {
+                let _ = chunks.send(Err(HttpError::new("body", error))).await;
+                return;
+            }
+        };
+        while !data.is_empty() {
+            let part = data.split_to(data.len().min(CHUNK));
+            if chunks.send(Ok(part)).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+struct BodyReader {
+    chunks: mpsc::Receiver<Part>,
+    pending: Bytes,
+    failure: Option<HttpError>,
+}
+
+impl BodyReader {
+    fn read(&mut self, size: usize) -> mlua::Result<Option<Bytes>> {
+        if let Some(error) = &self.failure {
+            return Err(Error::external(error.clone()));
+        }
+        if self.pending.is_empty() {
+            match self.chunks.try_recv() {
+                Ok(Ok(bytes)) => self.pending = bytes,
+                Ok(Err(error)) => {
+                    self.failure = Some(error.clone());
+                    return Err(Error::external(error));
+                }
+                Err(mpsc::error::TryRecvError::Empty) => return Ok(None),
+                Err(mpsc::error::TryRecvError::Disconnected) => return Ok(Some(Bytes::new())),
+            }
+        }
+        Ok(Some(self.pending.split_to(size.min(self.pending.len()))))
+    }
+}
+
+pub(super) fn start(
+    lua: &Lua,
+    slots: &Arc<Semaphore>,
+    (owner, url, options): (AnyUserData, Value, Value),
+) -> mlua::Result<Table> {
+    let outgoing = Outgoing::parse(url, options)?;
+    let owner = owner.borrow::<ResourceOwner>()?.clone();
+    let permit = worker_permit(slots)?;
+    let worker = WorkerSlot::owned(&owner)?;
+    let (ready, head) = oneshot::channel::<Result<Head, HttpError>>();
+    let (chunks, incoming) = mpsc::channel(BODY_QUEUE);
+    let head = Arc::new(Mutex::new(Some(head)));
+    let reader = Arc::new(Mutex::new(Some(BodyReader {
+        chunks: incoming,
+        pending: Bytes::new(),
+        failure: None,
+    })));
+    let drop_head = head.clone();
+    let drop_reader = reader.clone();
+    owner.register(move || {
+        drop_head.lock().unwrap().take();
+        drop_reader.lock().unwrap().take();
+        Ok(())
+    })?;
+
+    let connection = lua.create_table()?;
+    let poll_head = head.clone();
+    let failed_head = worker.clone();
+    connection.raw_set(
+        "poll_head",
+        lua.create_function(move |lua, ()| {
+            let mut slot = poll_head.lock().unwrap();
+            let head = slot
+                .as_mut()
+                .ok_or_else(|| HttpError::lua("closed", "response head was already consumed"))?;
+            let (status, headers) = match head.try_recv() {
+                Ok(response) => {
+                    slot.take();
+                    match response {
+                        Ok(response) => response,
+                        Err(error) => {
+                            failed_head.close()?;
+                            return Err(Error::external(error));
+                        }
+                    }
+                }
+                Err(oneshot::error::TryRecvError::Empty) => return Ok(None),
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    failed_head.close()?;
+                    return Err(HttpError::lua("closed", "response did not arrive"));
+                }
+            };
+            let table = lua.create_table()?;
+            table.raw_set("status", status.as_u16())?;
+            table.raw_set("headers", header_table(lua, &headers)?)?;
+            Ok(Some(table))
+        })?,
+    )?;
+
+    let read = reader.clone();
+    let failed_read = worker.clone();
+    connection.raw_set(
+        "try_read",
+        lua.create_function(move |lua, size: Value| {
+            let size = match size {
+                Value::Nil => CHUNK,
+                Value::Integer(size) if (1..=CHUNK as i64).contains(&size) => size as usize,
+                _ => {
+                    return Err(HttpError::lua(
+                        "invalid",
+                        "read size must be an integer between 1 and 16384",
+                    ));
+                }
+            };
+            let mut slot = read.lock().unwrap();
+            let bytes = match slot.as_mut().map(|reader| reader.read(size)) {
+                Some(Ok(bytes)) => bytes,
+                Some(Err(error)) => {
+                    failed_read.close()?;
+                    return Err(error);
+                }
+                None => Some(Bytes::new()),
+            };
+            bytes.map(|data| lua.create_string(data)).transpose()
+        })?,
+    )?;
+    let close = worker.clone();
+    connection.raw_set(
+        "close",
+        lua.create_function(move |_, ()| {
+            head.lock().unwrap().take();
+            reader.lock().unwrap().take();
+            close.close()
+        })?,
+    )?;
+    connection.set_readonly(true);
+    InterruptHandle::check_active()?;
+    worker.start(permit, stream(outgoing, ready, chunks))?;
+    Ok(connection)
+}

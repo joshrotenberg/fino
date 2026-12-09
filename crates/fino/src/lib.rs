@@ -7,6 +7,7 @@ mod csv;
 mod environment;
 mod frontend;
 mod fs;
+mod http;
 mod interrupt;
 mod introspection;
 mod json;
@@ -26,6 +27,7 @@ use std::path::Path;
 
 pub use environment::environment;
 pub use fs::{disk_filesystem, filesystem};
+pub use http::HttpError;
 pub use interrupt::{DeadlineExceeded, InterruptHandle, Interrupted};
 pub use introspection::remap_runtime_error;
 pub use mlua;
@@ -124,6 +126,11 @@ pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<T
     ctx.raw_set("task", task_clock::module(lua, interrupt.clone())?)?;
     ctx.raw_set("process", process::module(lua, interrupt)?)?;
     Ok(ctx)
+}
+
+/// Grant the standard HTTP client and loopback listener in a caller-owned context.
+pub fn install_http(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
+    ctx.raw_set("http", http::module(lua)?)
 }
 
 /// Check the reachable module graph. Runtime entry points stay dormant.
