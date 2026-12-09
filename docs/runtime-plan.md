@@ -21,6 +21,8 @@ Live Unix child handles use the same scheduler for stdin and output backpressure
 
 The Luau watch-and-rebuild example uses a scoped filesystem watcher and a fresh child scope per build. It streams output, handles timeout and Ctrl-C, and picks up edits queued during a build. [Watch and rebuild](watch-rebuild.md)
 
+Fino's filesystem provider supports whole-file byte writes and typed metadata through the CLI and caller-owned Rust hosts. [Filesystem operations](filesystem-operations.md)
+
 ## Runtime contracts
 
 - **Modules and types.** Give the runner, checker, REPL, embedded hosts, and bundles the same module identities, typed imports, and provider availability. Keep Luau checking modes and original source locations in both human-readable and structured diagnostics. Use the same pinned Luau version across execution and analysis.

@@ -1,5 +1,13 @@
 (let [types (require "@fino/fs-types")
       watching (require "@fino/fs-watch")
+      write
+      (fn [^types.WriteContext ctx ^string path ^string contents]
+        "Write bytes as a whole file using the host filesystem."
+        (ctx.fs.write path contents))
+      metadata
+      (fn [^types.MetadataContext ctx ^string path]
+        "Describe a path or return nil if it is missing."
+        (ctx.fs.metadata path))
       read-lines
       (fn [^types.Context ctx ^string path]
         "Read a file into lines. LF and CRLF terminate a line."
@@ -28,4 +36,4 @@
         (let [ordered (table.clone (ctx.fs.glob directory pattern))]
           (table.sort ordered)
           ordered))]
-  {:read-lines read-lines :list list :glob glob :watch watching.watch})
+  {:read-lines read-lines :write write :metadata metadata :list list :glob glob :watch watching.watch})

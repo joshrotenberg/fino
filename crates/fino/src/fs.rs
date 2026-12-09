@@ -1,9 +1,10 @@
-use std::{fs, io};
+use std::{fs, io, time::UNIX_EPOCH};
 
 use mlua::{BorrowedStr, Error, Lua, MaybeSend, Table, Value};
 
 mod glob;
 mod watch;
+mod write;
 
 pub(crate) fn path_string(value: &Value, operation: &str) -> mlua::Result<BorrowedStr> {
     let Value::String(path) = value else {
@@ -15,6 +16,38 @@ pub(crate) fn path_string(value: &Value, operation: &str) -> mlua::Result<Borrow
 
 fn path_error(operation: &str, path: &str, error: io::Error) -> Error {
     Error::runtime(format!("{operation} {path:?}: {error}"))
+}
+
+fn kind(file_type: fs::FileType) -> &'static str {
+    if file_type.is_file() {
+        "file"
+    } else if file_type.is_dir() {
+        "directory"
+    } else if file_type.is_symlink() {
+        "symlink"
+    } else {
+        "other"
+    }
+}
+
+fn metadata(lua: &Lua, path: &str) -> mlua::Result<Option<Table>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(path_error("fs.metadata", path, error)),
+    };
+    let result = lua.create_table()?;
+    result.raw_set("kind", kind(metadata.file_type()))?;
+    result.raw_set("size", metadata.is_file().then_some(metadata.len()))?;
+    result.raw_set("readonly", metadata.permissions().readonly())?;
+    let modified = metadata.modified().ok().map(|time| {
+        time.duration_since(UNIX_EPOCH).map_or_else(
+            |before| -before.duration().as_secs_f64(),
+            |after| after.as_secs_f64(),
+        )
+    });
+    result.raw_set("modified", modified)?;
+    Ok(Some(result))
 }
 
 /// Create a filesystem provider exposing `read(path) -> string`. Place it
@@ -36,10 +69,28 @@ pub fn filesystem(
     Ok(fs)
 }
 
-/// Create a disk-backed `ctx.fs` with `read`, `list`, `glob`, and `watch`.
-/// Listing reports immediate entries. Globbing selects regular files.
+/// Create a disk-backed `ctx.fs` with byte reads and writes, metadata,
+/// directory listing, globbing, and scoped directory watching.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
+    provider.raw_set(
+        "write",
+        lua.create_function(|_, (path, contents): (Value, Value)| {
+            let path = path_string(&path, "fs.write")?;
+            let Value::String(contents) = contents else {
+                return Err(Error::runtime("fs.write expects a byte string"));
+            };
+            write::replace(&path, &contents.as_bytes())
+                .map_err(|error| path_error("fs.write", &path, error))
+        })?,
+    )?;
+    provider.raw_set(
+        "metadata",
+        lua.create_function(|lua, value: Value| {
+            let path = path_string(&value, "fs.metadata")?;
+            metadata(lua, &path)
+        })?,
+    )?;
     provider.raw_set(
         "list",
         lua.create_function(|lua, value: Value| {
@@ -48,25 +99,16 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
             let entries = lua.create_table()?;
             for (index, entry) in fs::read_dir(path.as_ref()).map_err(failure)?.enumerate() {
                 let entry = entry.map_err(failure)?;
-                let kind = entry.file_type().map_err(failure)?;
+                let file_type = entry.file_type().map_err(failure)?;
                 let name = entry.file_name().into_string().map_err(|name| {
                     Error::runtime(format!(
                         "fs.list {:?}: entry {name:?} has a non-UTF-8 name",
                         path.as_ref()
                     ))
                 })?;
-                let kind = if kind.is_file() {
-                    "file"
-                } else if kind.is_dir() {
-                    "directory"
-                } else if kind.is_symlink() {
-                    "symlink"
-                } else {
-                    "other"
-                };
                 entries.raw_set(
                     index + 1,
-                    lua.create_table_from([("name", name.as_str()), ("kind", kind)])?,
+                    lua.create_table_from([("name", name.as_str()), ("kind", kind(file_type))])?,
                 )?;
             }
             Ok(entries)

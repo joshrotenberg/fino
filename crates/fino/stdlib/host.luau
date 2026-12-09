@@ -9,6 +9,8 @@ local task = require("@fino/task-types")
 export type Args = process.Args
 export type Context = env.Context
     & fs.Context
+    & fs.WriteContext
+    & fs.MetadataContext
     & fs.ListingContext
     & fs.GlobContext
     & fs.WatchContext
