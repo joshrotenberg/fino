@@ -65,7 +65,12 @@ fn the_import_checks_in_both_languages_and_rejects_non_object_arguments() -> std
 
 #[cfg(all(feature = "mcp", unix))]
 mod stdio {
-    use std::{fs, os::unix::fs::symlink};
+    use std::{
+        fs,
+        os::unix::fs::symlink,
+        thread,
+        time::{Duration, Instant},
+    };
 
     use fino::{
         InterruptHandle,
@@ -78,6 +83,173 @@ mod stdio {
     use serde_json::{Value, from_str, json};
 
     use super::*;
+
+    fn peer() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp-stdio-peer.luau")
+    }
+
+    #[test]
+    fn stdio_streams_progress_and_classifies_failures_in_cli_and_host()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let script = dir.path().join("client.luau");
+        let source = r#"
+--!strict
+-- fino: script
+local mcp = require("@fino/mcp")
+local host = require("@fino/host")
+local function run(ctx: host.Context & mcp.Context, args: mcp.Args)
+    local marker = args[3]
+    local seen = 0
+    local burst = 0
+    local active: mcp.Client? = nil
+    mcp.with_stdio(ctx, {command = args[1], args = {args[2], marker}}, function(client: mcp.Client)
+        active = client
+        assert(client.list_tools()[1].name == "progress")
+        assert(assert(client.call_tool("progress", {}).structuredContent).value == 42)
+        assert(seen == 1)
+        assert(assert(client.call_tool("burst", {}).structuredContent).value == 42)
+        assert(burst == 80)
+        local ok, err = pcall(client.call_tool, "invalid", {})
+        local failure = assert(mcp.failure(ctx, err))
+        assert(not ok and failure.kind == "protocol" and failure.code == -32602)
+        local completed, timeout = pcall(client.call_tool, "pending", {})
+        assert(not completed and assert(mcp.failure(ctx, timeout)).kind == "timeout")
+        assert(assert(client.call_tool("fast", {}).structuredContent).value == 42)
+        assert(ctx.fs.read(marker .. ".cancelled") == ctx.fs.read(marker .. ".pending"))
+        assert(seen == 1)
+        return true
+    end, {
+        timeout_ms = 900,
+        on_progress = function(event: mcp.Progress)
+            if event.message == "burst" then
+                assert(event.progress > burst)
+                burst = event.progress
+                return
+            end
+            assert(event.progress == 1 and event.total == 2)
+            assert(event.message == "waiting for callback")
+            seen += 1
+            local client = assert(active)
+            local ok, err = pcall(client.list_tools)
+            assert(not ok and assert(mcp.failure(ctx, err)).kind == "busy")
+            ctx.fs.write(marker, "finished callback")
+        end,
+    })
+    return seen
+end
+
+return run(...)
+"#;
+        fs::write(&script, source)?;
+        let check = Command::new(FINO)
+            .args(["--mcp", "check"])
+            .arg(&script)
+            .output()?;
+        assert!(check.status.success(), "{check:?}");
+        let peer = peer();
+        let cli = Command::new(FINO)
+            .arg("--mcp")
+            .arg(&script)
+            .arg(FINO)
+            .arg(&peer)
+            .arg(dir.path().join("cli"))
+            .output()?;
+        assert!(cli.status.success(), "{cli:?}");
+
+        let lua = Lua::new();
+        let interrupt = InterruptHandle::default();
+        let ctx = fino::standard_context(&lua, interrupt.clone())?;
+        ctx.raw_set("fs", fino::disk_filesystem(&lua)?)?;
+        fino::mcp::install(&lua, &ctx, interrupt.clone())?;
+        let fino::Entry::Script(main) = fino::load_entry(&lua, &script)? else {
+            panic!("expected script")
+        };
+        let argv = lua.create_sequence_from([
+            FINO,
+            peer.to_str().unwrap(),
+            dir.path().join("host").to_str().unwrap(),
+        ])?;
+        assert_eq!(interrupt.run(|| main.call::<i32>((&ctx, argv)))?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn stdio_obeys_host_deadline_and_interrupt_and_reaps_before_vm_reuse()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let lua = Lua::new();
+        let interrupt = InterruptHandle::default();
+        let ctx = lua.create_table()?;
+        fino::mcp::install(&lua, &ctx, interrupt.clone())?;
+        let source = r#"
+local ctx, runner, peer, marker, name = ...
+local mcp = require("@fino/mcp")
+return mcp.with_stdio(ctx, {
+    command = "/bin/sh",
+    args = {"-c", 'echo $$ > "$1.pid"; shift; exec "$@"', "fino-test",
+        marker, runner, peer, marker},
+}, function(client)
+    return client.call_tool(name, {}).structuredContent.value
+end)
+"#;
+        let main = fino::load_inline(&lua, fino::InlineLanguage::Luau, source)?;
+        let peer = peer();
+        let peer = peer.to_str().unwrap();
+        let deadline_marker = root.path().join("deadline");
+        let deadline_name = deadline_marker.to_str().unwrap();
+        let start = Instant::now();
+        let error = interrupt
+            .run_until(start + Duration::from_millis(850), || {
+                main.call::<i32>((&ctx, FINO, peer, deadline_name, "pending"))
+            })
+            .unwrap_err();
+        assert!(
+            error.downcast_ref::<fino::DeadlineExceeded>().is_some(),
+            "{error}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(4));
+        assert_reaped(&deadline_marker.with_extension("pid"))?;
+
+        let signal_marker = root.path().join("signal");
+        let pending = signal_marker.with_extension("pending");
+        let handle = interrupt.clone();
+        let signal = thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(4);
+            while !pending.exists() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(5));
+            }
+            pending.exists() && handle.request()
+        });
+        let result = interrupt.run(|| {
+            main.call::<i32>((&ctx, FINO, peer, signal_marker.to_str().unwrap(), "pending"))
+        });
+        assert!(signal.join().unwrap(), "peer did not reach pending call");
+        let error = result.unwrap_err();
+        assert!(
+            error.downcast_ref::<fino::Interrupted>().is_some(),
+            "{error}"
+        );
+        assert_reaped(&signal_marker.with_extension("pid"))?;
+        let fresh = root.path().join("fresh");
+        assert_eq!(
+            interrupt.run(|| {
+                main.call::<i32>((&ctx, FINO, peer, fresh.to_str().unwrap(), "fast"))
+            })?,
+            42
+        );
+        assert_reaped(&fresh.with_extension("pid"))?;
+        Ok(())
+    }
+
+    fn assert_reaped(path: &Path) -> std::io::Result<()> {
+        let pid = fs::read_to_string(path)?.trim().parse().unwrap();
+        assert_eq!(
+            test_kill_process(Pid::from_raw(pid).unwrap()),
+            Err(Errno::SRCH)
+        );
+        Ok(())
+    }
 
     #[test]
     fn lisp_luau_and_an_embedded_vm_discover_and_call_the_same_tool()

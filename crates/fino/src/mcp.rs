@@ -1,15 +1,95 @@
-//! Opt-in, callback-scoped MCP sessions over child process stdio.
-use std::{future::Future, path::Path, time::Duration};
+//! Opt-in, callback-scoped MCP sessions.
+use std::{
+    cell::{Cell, RefCell},
+    fmt,
+    future::Future,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
-use mlua::{Error, Function, Lua, Table, Value};
+use mlua::{Error, Function, Lua, LuaSerdeExt, Table, Value};
 use serde_json::{Map, Value as Json};
-use tokio::{process::Command, runtime::Runtime};
-use tower_mcp::client::{ClientTransport, McpClient, StdioClientTransport};
+use tokio::{process::Command, runtime::Runtime, sync::watch};
+use tower_mcp::{
+    CallToolResult, ProgressParams, ProgressToken,
+    client::{ClientTransport, McpClient, NotificationHandler, StdioClientTransport},
+};
 
-use crate::{InlineLanguage, InterruptHandle, Namespaces, check, namespaces::McpEnabled};
+use crate::{
+    DeadlineExceeded, InlineLanguage, InterruptHandle, Interrupted, Namespaces, check,
+    namespaces::McpEnabled,
+};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
+const INTERRUPT_POLL: Duration = Duration::from_millis(20);
+
+/// A standard MCP provider failure. Tool-reported errors remain call results.
+#[derive(Debug)]
+pub struct McpError {
+    pub kind: &'static str,
+    pub code: Option<i32>,
+    message: String,
+}
+
+impl McpError {
+    fn lua(kind: &'static str, error: impl fmt::Display) -> Error {
+        Error::external(Self {
+            kind,
+            code: None,
+            message: error.to_string(),
+        })
+    }
+
+    fn request(error: tower_mcp::Error) -> Error {
+        match error {
+            tower_mcp::Error::JsonRpc(rpc) => Error::external(Self {
+                kind: "protocol",
+                code: Some(rpc.code),
+                message: rpc.message,
+            }),
+            other => Self::lua("transport", other),
+        }
+    }
+}
+
+impl fmt::Display for McpError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "@fino/mcp: {}: {}", self.kind, self.message)
+    }
+}
+
+impl std::error::Error for McpError {}
+
+fn failure(lua: &Lua, value: Value) -> mlua::Result<Option<Table>> {
+    let Value::Error(error) = value else {
+        return Ok(None);
+    };
+    if let Some(failure) = error.downcast_ref::<McpError>() {
+        let details = lua.create_table_from([
+            ("kind", failure.kind),
+            ("message", failure.message.as_str()),
+        ])?;
+        details.raw_set("code", failure.code)?;
+        Ok(Some(details))
+    } else if error.downcast_ref::<Interrupted>().is_some() {
+        Ok(Some(lua.create_table_from([
+            ("kind", "interrupted"),
+            ("message", "evaluation interrupted"),
+        ])?))
+    } else if error.downcast_ref::<DeadlineExceeded>().is_some() {
+        Ok(Some(lua.create_table_from([
+            ("kind", "deadline"),
+            ("message", "evaluation deadline exceeded"),
+        ])?))
+    } else {
+        Ok(None)
+    }
+}
 
 /// Enable `@fino/mcp` for modules subsequently loaded in this VM and add
 /// the provider to `ctx.mcp`. Call before loading the entry point. This is
@@ -19,10 +99,13 @@ pub fn install(lua: &Lua, ctx: &Table, interrupt: InterruptHandle) -> mlua::Resu
     let provider = lua.create_table()?;
     provider.raw_set(
         "with_stdio",
-        lua.create_function(move |lua, (options, callback): (Table, Function)| {
-            interrupt.run(|| with_stdio(lua, &interrupt, options, callback))
-        })?,
+        lua.create_function(
+            move |lua, (options, callback, settings): (Table, Function, Option<Table>)| {
+                interrupt.run(|| with_stdio(lua, &interrupt, options, settings.as_ref(), callback))
+            },
+        )?,
     )?;
+    provider.raw_set("failure", lua.create_function(failure)?)?;
     provider.set_readonly(true);
     ctx.raw_set("mcp", provider)?;
     lua.set_app_data(McpEnabled);
@@ -43,48 +126,136 @@ fn with_stdio(
     lua: &Lua,
     interrupt: &InterruptHandle,
     options: Table,
+    settings: Option<&Table>,
     callback: Function,
 ) -> mlua::Result<Value> {
+    let config = SessionOptions::read(settings)?;
+    let command = options
+        .raw_get::<String>("command")
+        .map_err(|e| McpError::lua("invalid", e))?;
+    let args = options
+        .raw_get::<Vec<String>>("args")
+        .map_err(|e| McpError::lua("invalid", e))?;
+    let mut command = Command::new(command);
+    command.args(args);
+    #[cfg(unix)]
+    command.process_group(0);
+    with_client(lua, interrupt, config, callback, async {
+        Ok(StdioClientTransport::spawn_command(&mut command)
+            .await?
+            .close_timeout(CLOSE_TIMEOUT)
+            .process_group_shutdown(cfg!(unix)))
+    })
+}
+
+struct SessionOptions {
+    timeout: Duration,
+    on_progress: Option<Function>,
+}
+
+impl SessionOptions {
+    fn read(settings: Option<&Table>) -> mlua::Result<Self> {
+        let Some(settings) = settings else {
+            return Ok(Self {
+                timeout: REQUEST_TIMEOUT,
+                on_progress: None,
+            });
+        };
+        let timeout = match settings.raw_get::<Value>("timeout_ms")? {
+            Value::Nil => REQUEST_TIMEOUT,
+            Value::Integer(ms) if ms > 0 => Duration::from_millis(ms as u64),
+            _ => {
+                return Err(McpError::lua(
+                    "invalid",
+                    "timeout_ms must be a positive integer",
+                ));
+            }
+        };
+        if Instant::now().checked_add(timeout).is_none() {
+            return Err(McpError::lua("invalid", "timeout_ms is too large"));
+        }
+        Ok(Self {
+            timeout,
+            on_progress: settings
+                .raw_get("on_progress")
+                .map_err(|e| McpError::lua("invalid", e))?,
+        })
+    }
+}
+
+fn with_client<T: ClientTransport>(
+    lua: &Lua,
+    interrupt: &InterruptHandle,
+    options: SessionOptions,
+    callback: Function,
+    connect: impl Future<Output = tower_mcp::Result<T>>,
+) -> mlua::Result<Value> {
     if tokio::runtime::Handle::try_current().is_ok() {
-        return Err(Error::runtime(
+        return Err(McpError::lua(
+            "runtime",
             "MCP requires running the Fino VM on a thread outside the async runtime",
         ));
     }
-    let mut command = Command::new(options.raw_get::<String>("command")?);
-    command.args(options.raw_get::<Vec<String>>("args")?);
-    #[cfg(unix)]
-    command.process_group(0);
-
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?;
+        .build()
+        .map_err(|e| McpError::lua("runtime", e))?;
     interrupt.check()?;
+    let (progress, notifications) = match options.on_progress {
+        Some(callback) => {
+            let (sender, incoming) = watch::channel(None);
+            let token = Arc::new(AtomicI64::new(0));
+            let active = token.clone();
+            let notifications = NotificationHandler::new().on_progress(move |event| {
+                let expected = active.load(Ordering::Relaxed);
+                if expected != 0 && event.progress_token == ProgressToken::Number(expected) {
+                    // Progress is advisory. A busy peer can replace its latest
+                    // update without growing a queue or delaying the result.
+                    sender.send_replace(Some(event));
+                }
+            });
+            (
+                Some(Progress {
+                    callback,
+                    incoming,
+                    token,
+                }),
+                notifications,
+            )
+        }
+        None => (None, NotificationHandler::new()),
+    };
     let client = runtime
         .block_on(async {
-            let transport = StdioClientTransport::spawn_command(&mut command)
-                .await?
-                .close_timeout(CLOSE_TIMEOUT)
-                .process_group_shutdown(cfg!(unix));
-            McpClient::connect(Stdio {
-                transport,
-                interrupt: interrupt.clone(),
-            })
+            let transport = connect.await?;
+            McpClient::connect_with_handler(
+                BoundedTransport {
+                    transport,
+                    interrupt: interrupt.clone(),
+                    timeout: options.timeout,
+                },
+                notifications,
+            )
             .await
         })
-        .map_err(Error::external)?;
+        .map_err(|error| McpError::lua("connect", error))?;
+    let requests = Requests {
+        lua,
+        runtime: &runtime,
+        interrupt,
+        timeout: options.timeout,
+        next_progress_token: Cell::new(i64::from(progress.is_some())),
+        progress: RefCell::new(progress),
+    };
 
     let result = (|| {
-        request(
-            &runtime,
-            interrupt,
-            client.initialize("fino", env!("CARGO_PKG_VERSION")),
-        )?;
+        requests.run(client.initialize("fino", env!("CARGO_PKG_VERSION")), None)?;
         lua.scope(|scope| {
             let session = lua.create_table()?;
             session.raw_set(
                 "list_tools",
                 scope.create_function(|_, ()| {
-                    let tools = request(&runtime, interrupt, client.list_all_tools())?;
+                    let tools = requests.run(client.list_all_tools(), None)?;
                     serde_json::to_string(&tools).map_err(Error::external)
                 })?,
             )?;
@@ -92,66 +263,159 @@ fn with_stdio(
                 "call_tool",
                 scope.create_function(|_, (name, args): (String, String)| {
                     let args: Map<String, Json> =
-                        serde_json::from_str(&args).map_err(Error::external)?;
-                    let result = request(
-                        &runtime,
-                        interrupt,
-                        client.call_tool(&name, Json::Object(args)),
-                    )?;
+                        serde_json::from_str(&args).map_err(|e| McpError::lua("invalid", e))?;
+                    let result = requests.call_tool(&client, &name, Json::Object(args))?;
                     serde_json::to_string(&result).map_err(Error::external)
                 })?,
             )?;
+            session.set_readonly(true);
             callback.call(session)
         })
     })();
     // Always finish transport shutdown before returning the callback's result.
-    let shutdown = runtime.block_on(client.shutdown()).map_err(Error::external);
+    let shutdown = runtime
+        .block_on(client.shutdown())
+        .map_err(McpError::request);
     let value = result?;
+    interrupt.check()?;
     shutdown?;
     Ok(value)
 }
 
-fn request<T>(
-    runtime: &Runtime,
-    interrupt: &InterruptHandle,
-    future: impl Future<Output = tower_mcp::Result<T>>,
-) -> mlua::Result<T> {
-    interrupt.check()?;
-    let result = runtime.block_on(async {
-        tokio::select! {
-            result = tokio::time::timeout(REQUEST_TIMEOUT, future) => Some(result),
-            () = interrupted(interrupt) => None,
+struct Progress {
+    callback: Function,
+    incoming: watch::Receiver<Option<ProgressParams>>,
+    token: Arc<AtomicI64>,
+}
+
+struct Requests<'a> {
+    lua: &'a Lua,
+    runtime: &'a Runtime,
+    interrupt: &'a InterruptHandle,
+    timeout: Duration,
+    next_progress_token: Cell<i64>,
+    progress: RefCell<Option<Progress>>,
+}
+
+enum Event<T> {
+    Ready(tower_mcp::Result<T>),
+    Progress(ProgressParams),
+    Stopped,
+}
+
+impl Requests<'_> {
+    fn call_tool(
+        &self,
+        client: &McpClient,
+        name: &str,
+        args: Json,
+    ) -> mlua::Result<CallToolResult> {
+        let token = self.next_progress_token.get();
+        if token == 0 {
+            return self.run(client.call_tool(name, args), None);
         }
-    });
-    interrupt.check()?;
-    result
-        .ok_or_else(|| Error::external(crate::Interrupted))?
-        .map_err(|_| Error::runtime("MCP request timed out"))?
-        .map_err(Error::external)
+        self.next_progress_token.set(
+            token
+                .checked_add(1)
+                .ok_or_else(|| McpError::lua("runtime", "MCP progress tokens exhausted"))?,
+        );
+        let params = serde_json::json!({
+            "name": name, "arguments": args, "_meta": {"progressToken": token},
+        });
+        self.run(client.request("tools/call", &params), Some(token))
+    }
+
+    fn run<T>(
+        &self,
+        future: impl Future<Output = tower_mcp::Result<T>>,
+        token: Option<i64>,
+    ) -> mlua::Result<T> {
+        let mut progress = self.progress.try_borrow_mut().map_err(|_| {
+            McpError::lua(
+                "busy",
+                "a progress callback cannot reenter its MCP connection",
+            )
+        })?;
+        let mut future = std::pin::pin!(future);
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or_else(|| McpError::lua("invalid", "timeout_ms is too large"))?;
+        let inherits = InterruptHandle::active_deadline().is_some_and(|parent| parent <= deadline);
+        let mut progress = progress.as_mut().zip(token).map(|(progress, token)| {
+            progress.incoming.mark_unchanged();
+            progress.token.store(token, Ordering::Relaxed);
+            progress
+        });
+        let result = self.interrupt.run_until(deadline, || {
+            let remaining = InterruptHandle::bound_wait(self.timeout);
+            let end = tokio::time::Instant::now() + remaining;
+            loop {
+                self.interrupt.check()?;
+                let event = self.runtime.block_on(async {
+                    let progress = async {
+                        match progress.as_mut() {
+                            Some(progress) => {
+                                progress.incoming.changed().await.ok()?;
+                                progress.incoming.borrow_and_update().clone()
+                            }
+                            None => std::future::pending().await,
+                        }
+                    };
+                    tokio::select! {
+                        biased;
+                        () = interrupted(self.interrupt) => Event::Stopped,
+                        () = tokio::time::sleep_until(end) => Event::Stopped,
+                        Some(event) = progress => Event::Progress(event),
+                        result = &mut future => Event::Ready(result),
+                    }
+                });
+                self.interrupt.check()?;
+                match event {
+                    Event::Ready(result) => return result.map_err(McpError::request),
+                    Event::Progress(event) => {
+                        let progress = progress.as_ref().expect("progress receiver");
+                        progress.callback.call::<()>(self.lua.to_value(&event)?)?;
+                    }
+                    Event::Stopped => return Err(Error::external(DeadlineExceeded)),
+                }
+            }
+        });
+        if let Some(progress) = progress {
+            progress.token.store(0, Ordering::Relaxed);
+        }
+        match result {
+            Err(error) if !inherits && error.downcast_ref::<DeadlineExceeded>().is_some() => {
+                Err(McpError::lua("timeout", "MCP request timed out"))
+            }
+            other => other,
+        }
+    }
 }
 
 async fn interrupted(interrupt: &InterruptHandle) {
     while !interrupt.is_requested() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(INTERRUPT_POLL).await;
     }
 }
 
 // A blocked pipe write owns the client's message loop. Bound writes so the
 // loop can reach transport.close() when the caller times out or is interrupted.
-struct Stdio {
-    transport: StdioClientTransport,
+struct BoundedTransport<T> {
+    transport: T,
     interrupt: InterruptHandle,
+    timeout: Duration,
 }
 
 #[async_trait::async_trait]
-impl ClientTransport for Stdio {
+impl<T: ClientTransport> ClientTransport for BoundedTransport<T> {
     async fn send(&mut self, message: &str) -> tower_mcp::Result<()> {
+        let timeout = InterruptHandle::bound_wait(self.timeout);
         tokio::select! {
-            result = tokio::time::timeout(REQUEST_TIMEOUT, self.transport.send(message)) => {
-                result.map_err(|_| tower_mcp::Error::Transport("MCP stdio write timed out".into()))?
+            result = tokio::time::timeout(timeout, self.transport.send(message)) => {
+                result.map_err(|_| tower_mcp::Error::Transport("MCP transport write timed out".into()))?
             }
             () = interrupted(&self.interrupt) => {
-                Err(tower_mcp::Error::Transport("MCP stdio write interrupted".into()))
+                Err(tower_mcp::Error::Transport("MCP transport write interrupted".into()))
             }
         }
     }
