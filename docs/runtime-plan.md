@@ -55,6 +55,8 @@ The playground entries record local prototype results. Integration and reproduci
 - **Lunario** in the local `luau-playground/experiments/fino-agent` prototype exercised a real Claude session with live events, interruption, and a follow-up in the same session. Carry the exact-run interruption and settlement behavior into the provider contract. Start integration with the existing typed MCP client and one scripted Due workflow.
 - **Tool publishing and isolation** in `luau-playground/experiments/fino-mcp` exercised discovery of a published tool and execution from a reusable offline Smol pack. The side chat verified that both callers discovered a tool and returned the same value as the host. An undeclared input produced a guest error. The verifier observed teardown after success, error, timeout, and disconnect. See the playground's `README.md` and `verify_code_smol.py` for the reproduction. Review the artifact contract and provider lifecycle in their epics before promoting the prototypes to main.
 
+The MCP consumer evaluation records the keyword baseline, the local artifact metadata, and the replay against the offline provider. The isolation epic owns the handoff from the current artifact to an isolated guest. [MCP consumer evaluation](mcp-consumers.md) · [Epic #14](https://github.com/joshrotenberg/fino/issues/14)
+
 ## Reference applications
 
 Use [Due](https://github.com/joshrotenberg/due) to qualify session discovery, resident worker runs, event streaming, exact interruption, and follow-up. Use [Seguimi](https://github.com/joshrotenberg/seguimi) to qualify independent read-only review, result delivery, and state recovery. Validate each replacement workflow before switching that workflow over.
