@@ -33,6 +33,8 @@ A map literal like `{:price 5 :quantity 4}` creates a Luau table with string key
 
 This returns `20`. The `{:keys [...]}` pattern evaluates its initializer once, takes the first value it returns and reads the named fields from that table. In the full example the initializer increments a counter and returns two rows. The counter ends at 1 and both fields come from the first row.
 
+Fields are read in the order listed in `:keys`, using ordinary Luau indexing with the exact string spelling of each name. The conformance fixture compares the bindings to direct Luau field access, including a hyphenated key, a `false` value, and an absent field that reads as `nil`. [Destructuring fixture](../crates/fino/tests/conformance/let-destructuring.clj)
+
 `(rawequal row (get rows 1))` tests table identity. A write through either reference is visible through the other. `(set! row.note nil)` removes the `"note"` key. For a row with a declared Luau type, the field must admit `nil` for that write to pass the checker.
 
 ## One value or several
@@ -47,12 +49,28 @@ In a call, the function comes first. Here `string.find` returns the first and la
 | Where the call appears | Fino expression | Result |
 | --- | --- | --- |
 | Single-name binding | `(let [start (positions)] start)` | `7` |
+| Record field | `{:start (positions)}` | The `"start"` field is `7` |
 | Final argument | `(table.pack 0 (positions))` | Values `0, 7, 9` with `.n` equal to 3 |
 | Earlier argument | `(table.pack (positions) 0)` | Values `7, 0` with `.n` equal to 2 |
 | Final array element | `[0 (positions)]` | A table with `0, 7, 9` at indices 1 through 3 |
 | Earlier array element | `[(positions) 0]` | A table with `7, 0` at indices 1 and 2 |
 
 Use `table.pack` when the number of results matters. `(table.pack nil nil)` records `.n` as 2 even though looking up either slot yields `nil`. Use `(unpack packed 1 packed.n)` to forward the full count, including trailing nils.
+
+The conformance fixture checks both single-value and expanding positions, including an interior `nil` and a trailing `nil` in the same result pack. [Multiple-returns fixture](../crates/fino/tests/conformance/multiple-returns.clj)
+
+## Control flow
+
+Fino follows Luau truthiness. Only `false` and `nil` fail a condition. Zero is true.
+
+- `(if test yes no)` evaluates one branch. It produces one value in an argument or other expression position. In the final position of a function body, the selected branch can return multiple values.
+- `(when test body ...)` evaluates the body in order when the test is true. A skipped or empty body produces one `nil` when a result is needed.
+- `(cond test expression ...)` checks its pairs in order and evaluates the expression for the first true test. An optional `:else` can appear as the last test. If no test matches and there is no fallback, the result is one `nil`.
+- `do` evaluates its forms in order and returns the final form's results. `while` repeats while its test is true. `doseq` iterates an array using `ipairs`, and `each-kv` visits table entries using `next`.
+
+The fixture checks branch order, skipped bodies, fallbacks, the two positions of `if`, and the three loop forms. [Control-flow fixture](../crates/fino/tests/conformance/control-flow.clj)
+
+The current checker rejects `(table.pack (when true (pair)))` when `pair` returns two numbers, for example from `(unpack [7 9] 1 2)`. At runtime the taken path produces two results and the skipped path produces one `nil`.
 
 ## Macros and typed functions
 
@@ -65,7 +83,19 @@ The line-total script imports the `->>` macro from another Fino file and `rows.d
 
 The pipeline expands to `(rows.discount 10 row)`. Each stage receives the previous form as its final argument. Evaluation follows the resulting nested call, so a stage's explicit argument can run before the input expression. Bind the input in a `let` first when it needs to run first. You can see the expanded call with `target/debug/fino emit crates/fino/examples/line-total/main.clj`. [Macro definition](../crates/fino/examples/line-total/flow.clj)
 
+A bare function name is a call with the accumulated expression as its sole argument. With zero stages, the expansion is the input expression. The conformance fixture compares a multistage pipeline with its handwritten expansion. Both produce the same result and trace, including the outer call's explicit arguments running before the input. [Thread-last fixture](../crates/fino/tests/conformance/thread-last.clj)
+
+### Author macros
+
+Put `(require-macros "./module" [name ...])` before the module's other forms. The imported module exports transformer functions. During compilation, a list whose head names an imported transformer is replaced by the transformer's result. Expansion continues through the replacement. The macro import itself adds no runtime imports.
+
+A transformer receives the syntax API and the caller's form. A form's `.token` is its raw token, and `.items` gives an editable array of child syntax. `syntax.list`, `syntax.vector`, and `syntax.symbol` create syntax anchored to an existing form. Reusing an authored child keeps its original source span. Use `syntax.gensym` for a temporary binding and reuse the returned symbol for each reference to that binding. The generated name avoids identifiers already present in the expanded program.
+
+The fixture imports a helper relative to the macro module, checks nested expansion, and verifies that a temporary preserves caller bindings and evaluates each input once. Separate diagnostics check the original argument and both sides of an expansion error. [Macro fixture](../crates/fino/tests/conformance/macro-expansion.clj) · [Argument error](../crates/fino/tests/conformance/macro-expansion-bad-argument.clj#L3) · [Arity error](../crates/fino/tests/conformance/macro-expansion-bad-arity.clj#L3)
+
 ## Export types to Luau
+
+A module returns the value of its final expression. Return a table to expose named values or a `:main` function to run the module directly. Top-level `defn` forms create local functions that the module can put in its returned table.
 
 Declare a type alias at module scope before the final expression. This module uses `^Row` for a single row and `^[Row]` for a Luau array of rows. [Fino module](../crates/fino/examples/type-exports/rows.clj)
 
@@ -86,6 +116,8 @@ target/debug/fino "$caller"
 ```
 
 The program prints `12, 14`. Copy both example files to a scratch directory and change `local first: number = totals[1]` to `local first: string = totals[1]`. Checking that copy points at `totals[1]` in the Luau caller.
+
+The declarations fixture imports a Fino `Row` and `Rows` from both Fino and strict handwritten Luau. Both use the same runtime module function. The runtime export table contains the function, and the type aliases are available to the checker. [Declarations fixture](../crates/fino/tests/conformance/declarations.clj)
 
 ## Check mixed-language modules
 

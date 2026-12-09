@@ -135,6 +135,107 @@ fn thread_last_matches_hand_expansion_for_effects_and_multiple_returns() {
     }
 }
 
+fn check_conformance(name: &str, companions: &[&str], expected: &str) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance");
+    let temp = tempfile::tempdir().unwrap();
+    let source = format!("{name}.clj");
+    let output = format!("{name}.luau");
+    let emitted = success(fino(&dir, &["emit", &source]));
+    fs::write(temp.path().join(&output), emitted).unwrap();
+    for companion in companions {
+        if let Some(stem) = companion.strip_suffix(".clj") {
+            let emitted = success(fino(&dir, &["emit", companion]));
+            fs::write(temp.path().join(format!("{stem}.luau")), emitted).unwrap();
+        } else {
+            fs::copy(dir.join(companion), temp.path().join(companion)).unwrap();
+        }
+    }
+
+    for path in [dir.join(source), temp.path().join(output)] {
+        let entry = path.to_str().unwrap();
+        assert_eq!(success(fino(temp.path(), &["check", entry])), "");
+        assert_eq!(success(fino(temp.path(), &[entry])), expected, "{entry}");
+    }
+}
+
+#[test]
+fn thread_last_conformance_checks_nested_effect_order() {
+    check_conformance(
+        "thread-last",
+        &[],
+        "outer-first outer-second inner-arg input subtract double scale\n49\n",
+    );
+}
+
+#[test]
+fn let_destructuring_conformance_checks_single_evaluation_and_field_access() {
+    check_conformance(
+        "let-destructuring",
+        &["row-fields.luau"],
+        "row reads 1\ntea total 20\n",
+    );
+}
+
+#[test]
+fn multiple_returns_conformance_checks_single_and_expanding_positions() {
+    check_conformance("multiple-returns", &[], "multiple returns passed\n");
+}
+
+#[test]
+fn control_flow_conformance_checks_truthiness_branches_and_loops() {
+    check_conformance("control-flow", &[], "control flow passed\n");
+}
+
+#[test]
+fn declarations_conformance_checks_module_values_and_exported_types() {
+    check_conformance(
+        "declarations",
+        &["declarations-module.clj", "declarations-luau.luau"],
+        "typed module total 21\n",
+    );
+}
+
+#[test]
+fn macro_expansion_conformance_checks_hygiene_and_nested_expansion() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance");
+    for entry in ["macro-tools/transform.clj", "macro-tools/helper.clj"] {
+        assert_eq!(success(fino(&dir, &["check", entry])), "", "{entry}");
+    }
+    check_conformance("macro-expansion", &[], "hygienic sums 28 41, reads 2\n");
+}
+
+#[test]
+fn macro_diagnostics_keep_authored_locations() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance");
+    let bad_argument = fino(&dir, &["check", "macro-expansion-bad-argument.clj"]);
+    assert!(!bad_argument.status.success(), "{bad_argument:?}");
+    let diagnostic = String::from_utf8(bad_argument.stderr).unwrap();
+    assert!(
+        diagnostic.contains("macro-expansion-bad-argument.clj:3:38: TypeError:"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains(&format!(
+            "(let [result (twice-plus 4 (math.abs \"bad\"))]\n{}^^^^^",
+            " ".repeat(37),
+        )),
+        "{diagnostic}"
+    );
+
+    let bad_arity = fino(&dir, &["emit", "macro-expansion-bad-arity.clj"]);
+    assert!(!bad_arity.status.success(), "{bad_arity:?}");
+    let diagnostic = String::from_utf8(bad_arity.stderr).unwrap();
+    assert!(
+        diagnostic.contains("macro-expansion-bad-arity.clj:3:14: expanding twice-plus:"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic
+            .contains("macro-tools/transform.clj:4: twice-plus expects a value and an addend"),
+        "{diagnostic}"
+    );
+}
+
 #[test]
 fn rust_can_reuse_the_exported_function_on_its_own_row() -> mlua::Result<()> {
     let lua = Lua::new();
