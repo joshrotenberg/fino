@@ -93,6 +93,17 @@ A transformer receives the syntax API and the caller's form. A form's `.token` i
 
 The fixture imports a helper relative to the macro module, checks nested expansion, and verifies that a temporary preserves caller bindings and evaluates each input once. Separate diagnostics check the original argument and both sides of an expansion error. [Macro fixture](../crates/fino/tests/conformance/macro-expansion.clj) · [Argument error](../crates/fino/tests/conformance/macro-expansion-bad-argument.clj#L3) · [Arity error](../crates/fino/tests/conformance/macro-expansion-bad-arity.clj#L3)
 
+### Bundled conditional transformers
+
+`when` and `cond` share one embedded bytecode module. The Rust compiler loads it on the first use of either form on a compiler thread. The transformers return positions in the original call, which lets Rust emit the original child forms with their source spans. `cond` reads test tokens through a callback scoped to expansion.
+
+Cargo compiles the checked-in Luau snapshot with the pinned Luau compiler. The snapshot test verifies that Fino emits it byte for byte. After editing the Fino transformer source, regenerate the snapshot using a built runner. [Fino transformers](../crates/fino/src/compiler/conditionals.clj) · [Luau snapshot](../crates/fino/src/compiler/conditionals.luau)
+
+```sh
+target/debug/fino emit crates/fino/src/compiler/conditionals.clj > crates/fino/src/compiler/conditionals.luau
+cargo test --locked -p fino --lib embedded_conditionals_snapshot_matches_fino_source
+```
+
 ## Export types to Luau
 
 A module returns the value of its final expression. Return a table to expose named values or a `:main` function to run the module directly. Top-level `defn` forms create local functions that the module can put in its returned table.

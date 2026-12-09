@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=../../Cargo.lock");
+    build_conditionals();
     build_analyzer();
     // The prebuilt runner on disk may be replaced while a builder is running.
     // Check the producing compiler and target before handing bytecode to Luau.
@@ -25,6 +26,16 @@ fn main() {
         // `fino build` inserts one Mach-O segment command and section header.
         println!("cargo::rustc-link-arg-bin=fino=-Wl,-headerpad,1000");
     }
+}
+
+fn build_conditionals() {
+    println!("cargo::rerun-if-changed=src/compiler/conditionals.luau");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
+    let bytecode = mlua::chunk::Compiler::new()
+        .compile(include_str!("src/compiler/conditionals.luau"))
+        .expect("compile the generated conditional transformers");
+    fs::write(out.join("conditionals.luauc"), bytecode)
+        .expect("write the embedded conditional transformers");
 }
 
 fn build_analyzer() {

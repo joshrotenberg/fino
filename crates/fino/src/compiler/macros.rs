@@ -2,10 +2,15 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    ops::Deref,
     path::Path,
+    sync::Arc,
 };
 
-use mlua::{AnyUserData, FromLua, Function, Lua, Table, UserData, UserDataFields, Value};
+use mlua::{
+    AnyUserData, FromLua, Function, Lua, Table, UserData, UserDataFields, Value, VmState,
+    chunk::ChunkMode,
+};
 
 use super::{Form, Reader};
 use crate::{
@@ -54,20 +59,80 @@ impl FreshNames {
     }
 }
 
-// Immutable syntax values preserve caller coordinates when passed through a
-// transformer. Reading .items returns an ordinary, independently editable array.
-impl UserData for Form {
+// A syntax tree gets shared ownership only when it enters a transformer.
+// The root and direct child paths fit inline. Only nested .items reads need
+// to allocate a path, and every path keeps the same immutable tree alive.
+#[derive(Clone)]
+struct Syntax {
+    tree: Arc<Form>,
+    path: SyntaxPath,
+}
+
+#[derive(Clone)]
+enum SyntaxPath {
+    Root,
+    Child(usize),
+    Descendant(Vec<usize>),
+}
+
+impl Syntax {
+    fn new(form: Form) -> Self {
+        Self {
+            tree: Arc::new(form),
+            path: SyntaxPath::Root,
+        }
+    }
+
+    fn child(&self, index: usize) -> Self {
+        let path = match &self.path {
+            SyntaxPath::Root => SyntaxPath::Child(index),
+            SyntaxPath::Child(parent) => SyntaxPath::Descendant(vec![*parent, index]),
+            SyntaxPath::Descendant(parent) => {
+                let mut path = parent.clone();
+                path.push(index);
+                SyntaxPath::Descendant(path)
+            }
+        };
+        Self {
+            tree: self.tree.clone(),
+            path,
+        }
+    }
+}
+
+impl Deref for Syntax {
+    type Target = Form;
+
+    fn deref(&self) -> &Form {
+        match &self.path {
+            SyntaxPath::Root => &self.tree,
+            SyntaxPath::Child(index) => &self.tree.children[*index],
+            SyntaxPath::Descendant(path) => path
+                .iter()
+                .fold(self.tree.as_ref(), |form, &index| &form.children[index]),
+        }
+    }
+}
+
+// Each .items read returns a fresh, independently editable array of handles.
+impl UserData for Syntax {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
         fields.add_field_method_get("token", |_, node| Ok(node.raw.clone()));
         fields.add_field_method_get("items", |lua, node| {
-            lua.create_sequence_from(node.children.clone())
+            lua.create_sequence_from((0..node.children.len()).map(|index| node.child(index)))
         });
+    }
+}
+
+impl FromLua for Syntax {
+    fn from_lua(value: Value, lua: &Lua) -> mlua::Result<Self> {
+        Ok(AnyUserData::from_lua(value, lua)?.borrow::<Self>()?.clone())
     }
 }
 
 impl FromLua for Form {
     fn from_lua(value: Value, lua: &Lua) -> mlua::Result<Self> {
-        Ok(AnyUserData::from_lua(value, lua)?.borrow::<Self>()?.clone())
+        Ok((*Syntax::from_lua(value, lua)?).clone())
     }
 }
 
@@ -76,20 +141,20 @@ fn interface(lua: &Lua) -> mlua::Result<Table> {
     for (name, token) in [("list", "("), ("vector", "[")] {
         api.set(
             name,
-            lua.create_function(move |_, (anchor, children): (Form, Vec<Form>)| {
-                Ok(Form {
+            lua.create_function(move |_, (anchor, children): (Syntax, Vec<Form>)| {
+                Ok(Syntax::new(Form {
                     raw: token.into(),
                     fresh_id: None,
                     authored: false,
-                    origin: anchor.origin,
+                    origin: anchor.origin.clone(),
                     children,
-                })
+                }))
             })?,
         )?;
     }
     api.set(
         "symbol",
-        lua.create_function(|_, (anchor, raw): (Form, String)| {
+        lua.create_function(|_, (anchor, raw): (Syntax, String)| {
             let mut reader = Reader {
                 source: &raw,
                 pos: 0,
@@ -98,33 +163,149 @@ fn interface(lua: &Lua) -> mlua::Result<Table> {
             if token.raw != raw || matches!(token.raw, "(" | ")" | "[" | "]" | "{" | "}") {
                 return Err(mlua::Error::runtime("symbol expects one atom"));
             }
-            Ok(Form {
+            Ok(Syntax::new(Form {
                 raw,
                 fresh_id: None,
                 authored: false,
-                origin: anchor.origin,
+                origin: anchor.origin.clone(),
                 children: Vec::new(),
-            })
+            }))
         })?,
     )?;
     let sequence = Cell::new(0usize);
     api.set(
         "gensym",
-        lua.create_function(move |_, (anchor, hint): (Form, String)| {
+        lua.create_function(move |_, (anchor, hint): (Syntax, String)| {
             if !super::name(&hint) {
                 return Err(mlua::Error::runtime("gensym expects a binding name"));
             }
             sequence.set(sequence.get() + 1);
-            Ok(Form {
+            Ok(Syntax::new(Form {
                 raw: hint,
                 fresh_id: Some(sequence.get()),
                 authored: false,
-                origin: anchor.origin,
+                origin: anchor.origin.clone(),
                 children: Vec::new(),
-            })
+            }))
         })?,
     )?;
     Ok(api)
+}
+
+struct ConditionalTransformers {
+    when: Function,
+    cond: Function,
+    lua: Lua,
+}
+
+impl ConditionalTransformers {
+    fn load() -> Result<Self, String> {
+        let bytecode = include_bytes!(concat!(env!("OUT_DIR"), "/conditionals.luauc"));
+        let lua = Lua::new();
+        lua.set_interrupt(|_| {
+            InterruptHandle::check_active()?;
+            Ok(VmState::Continue)
+        });
+        let exports: Table = lua
+            .load(bytecode.as_slice())
+            .set_name("=Fino conditional transformers")
+            .set_mode(ChunkMode::Binary)
+            .call(())
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            when: exports.raw_get("when").map_err(|error| error.to_string())?,
+            cond: exports.raw_get("cond").map_err(|error| error.to_string())?,
+            lua,
+        })
+    }
+}
+
+thread_local! {
+    static CONDITIONALS: RefCell<Option<ConditionalTransformers>> = const { RefCell::new(None) };
+}
+
+fn with_conditionals<T>(
+    apply: impl FnOnce(&ConditionalTransformers) -> mlua::Result<T>,
+) -> Result<T, String> {
+    CONDITIONALS.with(|cached| {
+        let mut cached = cached
+            .try_borrow_mut()
+            .map_err(|_| "conditional transformer re-entry".to_owned())?;
+        if cached.is_none() {
+            *cached = Some(ConditionalTransformers::load()?);
+        }
+        apply(
+            cached
+                .as_ref()
+                .expect("initialized conditional transformers"),
+        )
+        .map_err(|error| error.to_string())
+    })
+}
+
+fn syntax_at(call: &Form, position: usize) -> mlua::Result<&Form> {
+    call.children
+        .get(position.wrapping_sub(1))
+        .ok_or_else(|| mlua::Error::runtime("invalid conditional syntax position"))
+}
+
+pub(super) struct When<'a> {
+    pub test: &'a Form,
+    pub body: &'a [Form],
+}
+
+pub(super) fn lower_when(call: &Form) -> Result<When<'_>, String> {
+    let (test, body, diagnostic): (Option<usize>, Option<usize>, Option<String>) =
+        with_conditionals(|cached| cached.when.call(call.children.len()))?;
+    let Some(test) = test else {
+        return Err(diagnostic.unwrap_or_else(|| "expected a lowered when form".to_owned()));
+    };
+    let body = body
+        .and_then(|position| call.children.get(position.wrapping_sub(1)..))
+        .ok_or_else(|| "invalid when body position".to_owned())?;
+    Ok(When {
+        test: syntax_at(call, test).map_err(|error| error.to_string())?,
+        body,
+    })
+}
+
+type CondReply = (Option<Vec<[usize; 2]>>, Option<usize>, Option<String>);
+type CondBranches<'a> = (Vec<[&'a Form; 2]>, Option<&'a Form>);
+type CondDiagnostic<'a> = (Option<&'a Form>, String);
+
+fn call_cond(cached: &ConditionalTransformers, call: &Form) -> mlua::Result<CondReply> {
+    cached.lua.scope(|scope| {
+        // mlua expires the callback on scope exit, including on an error.
+        // Lua only receives positions and short-lived access to the token text.
+        let token_at = scope.create_function(|lua, position: usize| {
+            lua.create_string(syntax_at(call, position)?.raw())
+        })?;
+        cached.cond.call((call.children.len(), token_at))
+    })
+}
+
+pub(super) fn lower_cond(call: &Form) -> Result<CondBranches<'_>, CondDiagnostic<'_>> {
+    let invalid = |error: mlua::Error| (None, error.to_string());
+    let (branches, fallback_or_anchor, diagnostic) =
+        with_conditionals(|cached| call_cond(cached, call)).map_err(|error| (None, error))?;
+    let fallback_or_anchor = fallback_or_anchor
+        .map(|position| syntax_at(call, position))
+        .transpose()
+        .map_err(invalid)?;
+    match branches {
+        Some(branches) => {
+            let branches = branches
+                .into_iter()
+                .map(|[test, body]| Ok([syntax_at(call, test)?, syntax_at(call, body)?]))
+                .collect::<mlua::Result<_>>()
+                .map_err(invalid)?;
+            Ok((branches, fallback_or_anchor))
+        }
+        None => Err((
+            fallback_or_anchor,
+            diagnostic.unwrap_or_else(|| "expected lowered cond branches".to_owned()),
+        )),
+    }
 }
 
 fn site(path: &Path, source: &str, pos: usize, problem: impl std::fmt::Display) -> String {
@@ -206,15 +387,16 @@ impl Expander<'_> {
                     "macro expansion limit reached",
                 ));
             }
+            let input = Syntax::new(node);
             let replacement = transform
-                .call::<Form>((self.interface.clone(), node.clone()))
+                .call::<Form>((&self.interface, input.clone()))
                 .map_err(|e| {
                     let error = crate::remap_runtime_error(&self.lua, e);
                     site(
                         self.path,
                         self.source,
-                        node.origin.start,
-                        format!("expanding {}: {error}", head.raw),
+                        input.origin.start,
+                        format!("expanding {}: {error}", input.children[0].raw),
                     )
                 })?;
             return self.expand(replacement, depth + 1);
@@ -312,12 +494,91 @@ pub(super) fn expand(
 mod tests {
     use std::fs;
 
+    use mlua::ObjectLike;
+
     use super::*;
     use crate::frontend::Generated;
 
     fn compile(path: &Path, source: &str) -> Result<Generated, String> {
         crate::compiler::compile_with_sources(path, source, &SourceFiles::default())
             .map(|(code, _)| code)
+    }
+
+    #[test]
+    fn builtin_conditionals_return_original_forms() {
+        let mut reader = Reader {
+            source: "(when test (f 42)) (cond test (f 42) :else (g 43))",
+            pos: 0,
+        };
+        let when = Form::read(&mut reader, 0).unwrap_or_else(|error| panic!("{error}"));
+        reader.skip_trivia();
+        let cond = Form::read(&mut reader, 0).unwrap_or_else(|error| panic!("{error}"));
+
+        let lowered = lower_when(&when).unwrap();
+        assert!(std::ptr::eq(lowered.test, &when.children[1]));
+        assert!(std::ptr::eq(&lowered.body[0], &when.children[2]));
+
+        let (branches, fallback) = lower_cond(&cond).unwrap_or_else(|(_, error)| panic!("{error}"));
+        let [[test, body]] = branches.as_slice() else {
+            panic!("expected one cond branch");
+        };
+        assert!(std::ptr::eq(*test, &cond.children[1]));
+        assert!(std::ptr::eq(*body, &cond.children[2]));
+        assert!(std::ptr::eq(fallback.unwrap(), &cond.children[4]));
+    }
+
+    #[test]
+    fn conditional_token_reader_expires_after_the_call() -> mlua::Result<()> {
+        let mut cached = ConditionalTransformers::load().unwrap();
+        cached.cond = cached
+            .lua
+            .load("return function(_, token_at) saved = token_at; return nil end")
+            .call(())?;
+        let call = Form::read(
+            &mut Reader {
+                source: "(cond test 42)",
+                pos: 0,
+            },
+            0,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        call_cond(&cached, &call)?;
+        let saved: Function = cached.lua.globals().get("saved")?;
+        assert!(matches!(
+            saved.call::<String>(2),
+            Err(mlua::Error::CallbackError { cause, .. })
+                if matches!(*cause, mlua::Error::CallbackDestructed)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn syntax_items_share_nodes_and_keep_independent_arrays() -> mlua::Result<()> {
+        let mut reader = Reader {
+            source: "(cond true (f 42))",
+            pos: 0,
+        };
+        let call = Form::read(&mut reader, 0).unwrap_or_else(|error| panic!("{error}"));
+        let lua = Lua::new();
+        let root = Syntax::new(call);
+        let syntax = lua.create_userdata(root.clone())?;
+        let first: Table = syntax.get("items")?;
+        let second: Table = syntax.get("items")?;
+        let body: Syntax = first.raw_get(3)?;
+        assert!(Arc::ptr_eq(&body.tree, &root.tree));
+        assert!(std::ptr::eq(&*body, &root.children[2]));
+        assert_eq!(&reader.source[body.origin.clone()], "(f 42)");
+
+        first.raw_set(3, Value::Nil)?;
+        let retained: Syntax = second.raw_get(3)?;
+        assert!(std::ptr::eq(&*retained, &*body));
+
+        let nested: AnyUserData = second.raw_get(3)?;
+        let nested_items: Table = nested.get("items")?;
+        let number: Syntax = nested_items.raw_get(2)?;
+        assert!(std::ptr::eq(&*number, &root.children[2].children[1]));
+        assert_eq!(&reader.source[number.origin.clone()], "42");
+        Ok(())
     }
 
     #[test]

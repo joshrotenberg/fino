@@ -661,28 +661,28 @@ impl<'a> Emitter<'a> {
                 self.locals.truncate(scope);
             }
             Some("do") => self.body(args, tail)?,
-            Some("if" | "when") => {
+            Some("when") => {
+                let lowered = macros::lower_when(f).map_err(|error| self.err(f, &error))?;
+                self.conditional(std::iter::once((lowered.test, lowered.body)), None, tail)?;
+            }
+            Some("if") => {
                 let (cond, yes) = args
                     .split_first()
                     .ok_or_else(|| self.err(f, "conditional needs a test"))?;
-                let is_if = f.is_call("if");
-                if is_if {
-                    self.arity(head.unwrap(), args, 3)?;
-                }
-                self.margin();
-                self.mark(cond, "if ");
-                self.expr(cond)?;
-                self.write(" then\n");
-                self.scoped_body(if is_if { &yes[..1] } else { yes }, tail)?;
-                if is_if || tail {
-                    self.margin();
-                    self.write("else\n");
-                    self.scoped_body(if is_if { &yes[1..] } else { &[] }, tail)?;
-                }
-                self.margin();
-                self.write("end\n");
+                self.arity(head.unwrap(), args, 3)?;
+                self.conditional(std::iter::once((cond, &yes[..1])), yes.get(1), tail)?;
             }
-            Some("cond") => self.conditional(f, args, tail)?,
+            Some("cond") => {
+                let (branches, fallback) = macros::lower_cond(f)
+                    .map_err(|(anchor, error)| self.err(anchor.unwrap_or(f), &error))?;
+                self.conditional(
+                    branches
+                        .into_iter()
+                        .map(|[test, body]| (test, std::slice::from_ref(body))),
+                    fallback,
+                    tail,
+                )?;
+            }
             Some("while" | "doseq" | "each-kv") => {
                 let (spec, body) = args
                     .split_first()
@@ -755,32 +755,27 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-    fn conditional(&mut self, f: &Form, args: &[Form], tail: bool) -> Result<()> {
-        if args.is_empty() || !args.len().is_multiple_of(2) {
-            return Err(self.err(f, "cond expects test/expression pairs"));
+    fn conditional<'b>(
+        &mut self,
+        branches: impl ExactSizeIterator<Item = (&'b Form, &'b [Form])>,
+        fallback: Option<&Form>,
+        tail: bool,
+    ) -> Result<()> {
+        let fallback = fallback.map(std::slice::from_ref).unwrap_or_default();
+        if branches.len() == 0 {
+            return self.body(fallback, tail);
         }
-        for (i, pair) in args.as_chunks::<2>().0.iter().enumerate() {
-            let fallback = pair[0].raw() == ":else";
-            if fallback && i * 2 + 2 != args.len() {
-                return Err(self.err(&pair[0], ":else must come last"));
-            }
-            if fallback && i == 0 {
-                return self.statement(&pair[1], tail);
-            }
+        for (index, (test, body)) in branches.enumerate() {
             self.margin();
-            if fallback {
-                self.write("else\n");
-            } else {
-                self.mark(&pair[0], if i == 0 { "if " } else { "elseif " });
-                self.expr(&pair[0])?;
-                self.write(" then\n");
-            }
-            self.scoped_body(&pair[1..], tail)?;
+            self.mark(test, if index == 0 { "if " } else { "elseif " });
+            self.expr(test)?;
+            self.write(" then\n");
+            self.scoped_body(body, tail)?;
         }
-        if args[args.len() - 2].raw() != ":else" && tail {
+        if !fallback.is_empty() || tail {
             self.margin();
             self.write("else\n");
-            self.scoped_body(&[], true)?;
+            self.scoped_body(fallback, tail)?;
         }
         self.margin();
         self.write("end\n");
@@ -1186,6 +1181,17 @@ mod tests {
         assert_eq!(definition.source, "(fn [] 5)");
         assert_eq!(inner.info().line_defined, Some(definition.generated_line));
         assert_ne!(wrapper.info().line_defined, Some(definition.generated_line));
+    }
+
+    #[test]
+    fn embedded_conditionals_snapshot_matches_fino_source() {
+        let (generated, _) = super::compile_with_sources(
+            std::path::Path::new("compiler/conditionals.clj"),
+            include_str!("compiler/conditionals.clj"),
+            &super::SourceFiles::default(),
+        )
+        .unwrap();
+        assert_eq!(generated.text, include_str!("compiler/conditionals.luau"));
     }
 
     #[test]

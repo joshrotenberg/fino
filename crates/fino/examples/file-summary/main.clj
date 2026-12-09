@@ -8,12 +8,14 @@
     (while (<= i size)
       (let [byte (string.byte text i)
             space (or (= byte 32) (and (>= byte 9) (<= byte 13)))]
-        (when (= byte 10) (set! lines (+ lines 1)))
-        (when (and (not space) (not in-word)) (set! words (+ words 1)))
+        (cond (= byte 10) (set! lines (+ lines 1))
+              (not space) (when (not in-word)
+                            (set! words (+ words 1))))
         (set! in-word (not space))
         (set! i (+ i 1))))
-    (when (and (> size 0) (not= (string.sub text -1) "\n"))
-      (set! lines (+ lines 1)))
+    (when (> size 0)
+      (cond (= (string.sub text -1) "\n") nil
+            :else (set! lines (+ lines 1))))
     {:file filename :bytes size :lines lines :words words}))
 
 (let [fs (require "@fino/fs")
