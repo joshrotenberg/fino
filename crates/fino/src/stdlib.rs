@@ -20,6 +20,8 @@ pub(crate) enum Module {
     Path,
     PathTypes,
     Process,
+    Task,
+    TaskTypes,
 }
 
 impl Module {
@@ -41,6 +43,8 @@ impl Module {
             "@fino/path" => Some(Self::Path),
             "@fino/path-types" => Some(Self::PathTypes),
             "@fino/process" => Some(Self::Process),
+            "@fino/task" => Some(Self::Task),
+            "@fino/task-types" => Some(Self::TaskTypes),
             _ => None,
         }
     }
@@ -63,6 +67,8 @@ impl Module {
             Self::Path => "@fino/path.clj",
             Self::PathTypes => "@fino/path-types.luau",
             Self::Process => "@fino/process.luau",
+            Self::Task => "@fino/task.luau",
+            Self::TaskTypes => "@fino/task-types.luau",
         }
     }
 
@@ -100,6 +106,8 @@ impl Module {
             Self::Path => include_str!("../stdlib/path.clj"),
             Self::PathTypes => include_str!("../stdlib/path-types.luau"),
             Self::Process => include_str!("../stdlib/process.luau"),
+            Self::Task => include_str!("../stdlib/task.luau"),
+            Self::TaskTypes => include_str!("../stdlib/task-types.luau"),
         }
     }
 }

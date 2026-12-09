@@ -19,6 +19,7 @@ mod paths;
 mod process;
 mod repl;
 mod stdlib;
+mod task_clock;
 
 use std::path::Path;
 
@@ -114,11 +115,12 @@ fn module_exports(path: &Path, export: Value) -> mlua::Result<Table> {
     }
 }
 
-/// Construct a context with Fino's process provider. Embedders can pass an
+/// Construct a context with Fino's process provider and task clock. Embedders can pass an
 /// application-defined table instead. Creating this table installs no globals
 /// or signal handlers.
 pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {
     let ctx = lua.create_table()?;
+    ctx.raw_set("task", task_clock::module(lua, interrupt.clone())?)?;
     ctx.raw_set("process", process::module(lua, interrupt)?)?;
     Ok(ctx)
 }

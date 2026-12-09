@@ -15,6 +15,8 @@ Start with an inventory against pinned Lune, Lute, and Bun releases. For each pu
 
 The pinned compatibility inventory covers filesystem, subprocess, scheduler and loopback HTTP behavior. The read-only Lune filesystem adapter exercises the shared provider and resolver contract. [Compatibility fixtures](runtime-compatibility.md) · [Namespace and grant contract](runtime-namespaces.md) · [Platform qualification](runtime-qualification.md)
 
+Fino's first scheduler uses scope-owned Luau tasks and a host-provided clock. The same fixture runs with the CLI's monotonic clock and a fake clock that advances directly to each deadline. [Scoped tasks](task-scheduler.md)
+
 ## Runtime contracts
 
 - **Modules and types.** Give the runner, checker, REPL, embedded hosts, and bundles the same module identities, typed imports, and provider availability. Keep Luau checking modes and original source locations in both human-readable and structured diagnostics. Use the same pinned Luau version across execution and analysis.

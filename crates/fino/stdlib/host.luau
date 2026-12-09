@@ -4,6 +4,7 @@ local fs = require("@fino/fs-types")
 local io = require("@fino/io-types")
 local path = require("@fino/path-types")
 local process = require("@fino/process")
+local task = require("@fino/task-types")
 
 export type Args = process.Args
 export type Context = env.Context
@@ -16,6 +17,7 @@ export type Context = env.Context
     & io.ErrorContext
     & path.Context
     & process.Context
+    & task.Context
 
 local function arguments(ctx: Context, argv: Args): (Context, Args)
     return ctx, argv
