@@ -1,14 +1,47 @@
-//! Synchronous subprocess capture/inherited output; no terminal or Lua callback ownership.
+//! Subprocess capture, inherited output, and scope-owned live pipes.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use mlua::{Lua, MultiValue, Table, Value};
+use mlua::{AnyUserData, Lua, MultiValue, Table, Value};
 
 use crate::InterruptHandle;
 
 const DEFAULT_OUTPUT: usize = 1024 * 1024;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Operation {
+    Run,
+    Spawn,
+}
+
+impl Operation {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Run => "ctx.process.run",
+            Self::Spawn => "ctx.process.spawn",
+        }
+    }
+
+    fn invalid(self, message: impl std::fmt::Display) -> mlua::Error {
+        mlua::Error::runtime(format!("{}: {message}", self.name()))
+    }
+
+    fn text(self, value: Value, label: &str) -> mlua::Result<String> {
+        let Value::String(value) = value else {
+            return Err(self.invalid(format!("{label} must be a string")));
+        };
+        let value = value
+            .to_str()
+            .map_err(|_| self.invalid(format!("{label} must be UTF-8")))?
+            .to_owned();
+        if value.contains('\0') {
+            return Err(self.invalid(format!("{label} contains NUL")));
+        }
+        Ok(value)
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 enum OutputMode {
@@ -19,10 +52,10 @@ enum OutputMode {
 
 impl OutputMode {
     fn parse(value: Value, label: &str) -> mlua::Result<Self> {
-        match text(value, label)?.as_str() {
+        match Operation::Run.text(value, label)?.as_str() {
             "capture" => Ok(Self::Capture),
             "inherit" => Ok(Self::Inherit),
-            _ => Err(invalid(format!("{label} must be capture or inherit"))),
+            _ => Err(Operation::Run.invalid(format!("{label} must be capture or inherit"))),
         }
     }
 }
@@ -39,49 +72,31 @@ struct Request {
     stderr: OutputMode,
 }
 
-fn invalid(message: impl Into<String>) -> mlua::Error {
-    mlua::Error::runtime(format!("ctx.process.run: {}", message.into()))
-}
-
-fn text(value: Value, label: &str) -> mlua::Result<String> {
-    let Value::String(value) = value else {
-        return Err(invalid(format!("{label} must be a string")));
-    };
-    let value = value
-        .to_str()
-        .map_err(|_| invalid(format!("{label} must be UTF-8")))?
-        .to_owned();
-    if value.contains('\0') {
-        return Err(invalid(format!("{label} contains NUL")));
-    }
-    Ok(value)
-}
-
 impl Request {
-    fn parse(args: MultiValue) -> mlua::Result<Self> {
+    fn parse(args: MultiValue, op: Operation) -> mlua::Result<Self> {
         if args.is_empty() || args.len() > 2 {
-            return Err(invalid("expected argv and optional options table"));
+            return Err(op.invalid("expected argv and optional options table"));
         }
         let Value::Table(argv) = &args[0] else {
-            return Err(invalid("argv must be a dense string sequence"));
+            return Err(op.invalid("argv must be a dense string sequence"));
         };
         // Table::pairs uses raw lua_next, not __pairs/__index/__len.
         let mut entries = BTreeMap::new();
         for pair in argv.pairs::<Value, Value>() {
             let (key, value) = pair?;
             let Value::Integer(index) = key else {
-                return Err(invalid("argv keys must be positive integers"));
+                return Err(op.invalid("argv keys must be positive integers"));
             };
             if index < 1 {
-                return Err(invalid("argv keys must be positive integers"));
+                return Err(op.invalid("argv keys must be positive integers"));
             }
-            entries.insert(index, text(value, "argv entry")?);
+            entries.insert(index, op.text(value, "argv entry")?);
         }
         if entries.is_empty()
             || entries.keys().copied().ne(1..=entries.len() as i64)
             || entries[&1].is_empty()
         {
-            return Err(invalid("argv must be dense with a nonempty executable"));
+            return Err(op.invalid("argv must be dense with a nonempty executable"));
         }
         let mut request = Self {
             argv: entries.into_values().collect(),
@@ -96,62 +111,66 @@ impl Request {
         let options = match args.get(1) {
             None | Some(Value::Nil) => return Ok(request),
             Some(Value::Table(table)) => table,
-            _ => return Err(invalid("options must be a table")),
+            _ => return Err(op.invalid("options must be a table")),
         };
         for pair in options.pairs::<Value, Value>() {
             let (key, value) = pair?;
-            match text(key, "option key")?.as_str() {
+            match op.text(key, "option key")?.as_str() {
                 "cwd" => {
-                    let cwd = text(value, "cwd")?;
+                    let cwd = op.text(value, "cwd")?;
                     if cwd.is_empty() {
-                        return Err(invalid("cwd must be nonempty"));
+                        return Err(op.invalid("cwd must be nonempty"));
                     }
                     request.cwd = Some(cwd.into());
                 }
                 "env" => {
                     let Value::Table(env) = value else {
-                        return Err(invalid("env must be a table"));
+                        return Err(op.invalid("env must be a table"));
                     };
                     for pair in env.pairs::<Value, Value>() {
                         let (key, value) = pair?;
-                        let key = text(key, "environment key")?;
+                        let key = op.text(key, "environment key")?;
                         if key.is_empty() || key.contains('=') {
-                            return Err(invalid("invalid environment key"));
+                            return Err(op.invalid("invalid environment key"));
                         }
                         let value = match value {
                             Value::Boolean(false) => None,
-                            value => Some(text(value, "environment value")?),
+                            value => Some(op.text(value, "environment value")?),
                         };
                         request.env.push((key, value));
                     }
                 }
-                "input" => {
+                "input" if op == Operation::Run => {
                     let Value::String(input) = value else {
-                        return Err(invalid("input must be a byte string"));
+                        return Err(op.invalid("input must be a byte string"));
                     };
                     if input.as_bytes().len() > MAX_BYTES {
-                        return Err(invalid("input exceeds 16 MiB"));
+                        return Err(op.invalid("input exceeds 16 MiB"));
                     }
                     request.input = input.as_bytes().to_vec();
                 }
-                "max-output" => {
+                "max-output" if op == Operation::Run => {
                     let Value::Integer(limit) = value else {
-                        return Err(invalid("max-output must be an integer"));
+                        return Err(op.invalid("max-output must be an integer"));
                     };
                     if !(1..=MAX_BYTES as i64).contains(&limit) {
-                        return Err(invalid("max-output must be between 1 byte and 16 MiB"));
+                        return Err(op.invalid("max-output must be between 1 byte and 16 MiB"));
                     }
                     request.limit = limit as usize;
                 }
-                "timeout-ms" => match value {
+                "timeout-ms" if op == Operation::Run => match value {
                     Value::Integer(ms) if ms > 0 => {
                         request.timeout = Some(Duration::from_millis(ms as u64));
                     }
-                    _ => return Err(invalid("timeout-ms must be a positive integer")),
+                    _ => return Err(op.invalid("timeout-ms must be a positive integer")),
                 },
-                "stdout" => request.stdout = OutputMode::parse(value, "stdout")?,
-                "stderr" => request.stderr = OutputMode::parse(value, "stderr")?,
-                key => return Err(invalid(format!("unknown option {key}"))),
+                "stdout" if op == Operation::Run => {
+                    request.stdout = OutputMode::parse(value, "stdout")?
+                }
+                "stderr" if op == Operation::Run => {
+                    request.stderr = OutputMode::parse(value, "stderr")?
+                }
+                key => return Err(op.invalid(format!("unknown option {key}"))),
             }
         }
         Ok(request)
@@ -172,13 +191,7 @@ struct Capture {
 
 impl Capture {
     fn table(self, lua: &Lua) -> mlua::Result<Table> {
-        let table = lua.create_table()?;
-        table.raw_set("success", self.code == Some(0))?;
-        table.raw_set(
-            "status",
-            self.code.or_else(|| self.signal.map(|sig| 128 + sig)),
-        )?;
-        table.raw_set("signal", self.signal)?;
+        let table = exit_table(lua, self.code, self.signal)?;
         if matches!(self.stdout_mode, OutputMode::Capture) {
             table.raw_set("stdout", lua.create_string(self.stdout)?)?;
         }
@@ -191,6 +204,14 @@ impl Capture {
     }
 }
 
+fn exit_table(lua: &Lua, code: Option<i32>, signal: Option<i32>) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.raw_set("success", code == Some(0))?;
+    table.raw_set("status", code.or_else(|| signal.map(|sig| 128 + sig)))?;
+    table.raw_set("signal", signal)?;
+    Ok(table)
+}
+
 /// Failure to start or complete a process call, including an expired deadline.
 /// A normal nonzero exit is a process result.
 pub struct ProcessError {
@@ -198,6 +219,7 @@ pub struct ProcessError {
     message: String,
     pub os_code: Option<i32>,
     partial: Option<Box<Capture>>,
+    operation: Operation,
 }
 
 impl ProcessError {
@@ -214,6 +236,7 @@ impl ProcessError {
             message: message.into(),
             os_code: None,
             partial: None,
+            operation: Operation::Run,
         }
     }
 
@@ -224,11 +247,22 @@ impl ProcessError {
             ..Self::new(kind, error.to_string())
         }
     }
+
+    fn for_spawn(mut self) -> Self {
+        self.operation = Operation::Spawn;
+        self
+    }
 }
 
 impl std::fmt::Display for ProcessError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "ctx.process.run: {}: {}", self.kind, self.message)
+        write!(
+            f,
+            "{}: {}: {}",
+            self.operation.name(),
+            self.kind,
+            self.message
+        )
     }
 }
 
@@ -242,18 +276,36 @@ impl std::error::Error for ProcessError {}
 
 pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {
     let module = lua.create_table()?;
+    let run_interrupt = interrupt.clone();
     module.raw_set(
         "run",
         lua.create_function(move |lua, args: MultiValue| {
-            let request = Request::parse(args)?;
-            interrupt.run(|| {
-                execute(request, &interrupt)?
+            let request = Request::parse(args, Operation::Run)?;
+            run_interrupt.run(|| {
+                execute(request, &run_interrupt)?
                     .map_err(mlua::Error::external)?
                     .table(lua)
             })
         })?,
     )?;
+    module.raw_set(
+        "spawn",
+        lua.create_function(
+            move |lua, (owner, argv, opts): (AnyUserData, Value, Value)| {
+                let request =
+                    Request::parse(MultiValue::from_vec(vec![argv, opts]), Operation::Spawn)?;
+                spawn(lua, owner, request, &interrupt)
+            },
+        )?,
+    )?;
     Ok(module)
+}
+
+#[cfg(not(unix))]
+fn spawn(_: &Lua, _: AnyUserData, _: Request, _: &InterruptHandle) -> mlua::Result<Table> {
+    Err(mlua::Error::external(
+        ProcessError::new("unsupported", "live child handles currently require Unix").for_spawn(),
+    ))
 }
 
 #[cfg(not(unix))]
@@ -265,7 +317,7 @@ fn execute(_: Request, _: &InterruptHandle) -> mlua::Result<Result<Capture, Proc
 }
 
 #[cfg(unix)]
-use unix::execute;
+use unix::{execute, live::spawn};
 
 #[cfg(unix)]
 mod unix {
@@ -281,6 +333,9 @@ mod unix {
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     use rustix::process::{Pid, Signal, kill_process_group};
 
+    pub(super) mod live;
+
+    const PIPE_CHUNK: usize = 8192;
     const DRAIN: Duration = Duration::from_millis(250);
     const TICK: Duration = Duration::from_millis(10);
 
@@ -313,6 +368,21 @@ mod unix {
     }
 
     impl OwnedChild {
+        fn new(child: Child) -> Self {
+            Self {
+                child,
+                reaped: false,
+            }
+        }
+
+        fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            let status = self.child.try_wait()?;
+            if status.is_some() {
+                self.reaped = true;
+            }
+            Ok(status)
+        }
+
         fn kill(&mut self) -> io::Result<()> {
             if self.reaped {
                 return Ok(());
@@ -320,6 +390,10 @@ mod unix {
             let pid = Pid::from_raw(self.child.id() as i32).expect("spawned child PID");
             match kill_process_group(pid, Signal::KILL) {
                 Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+                // macOS can reject a group signal when its only remaining
+                // member is a zombie. Try the group first while the PID is
+                // owned, then accept EPERM if the child has already exited.
+                Err(rustix::io::Errno::PERM) if matches!(self.try_wait(), Ok(Some(_))) => Ok(()),
                 Err(error) => {
                     // Preserve the group error even if direct-child fallback succeeds.
                     let fallback = self.child.kill();
@@ -381,7 +455,7 @@ mod unix {
         let Some(reader) = pipe.as_mut() else {
             return Ok(());
         };
-        let mut buffer = [0; 8192];
+        let mut buffer = [0; PIPE_CHUNK];
         let size = buffer.len().min(remaining.saturating_add(1));
         match reader.read(&mut buffer[..size]) {
             Ok(0) => {
@@ -406,43 +480,29 @@ mod unix {
         Ok(())
     }
 
-    pub(super) fn execute(
-        request: Request,
-        interrupt: &InterruptHandle,
-    ) -> mlua::Result<Result<Capture, ProcessError>> {
-        let mut command = Command::new(&request.argv[0]);
-        if let Some(cwd) = &request.cwd {
-            command.current_dir(cwd);
-        }
-        if request.argv[0].contains('/') && !std::path::Path::new(&request.argv[0]).is_absolute() {
+    fn command(request: &Request) -> Result<Command, ProcessError> {
+        let executable = std::path::Path::new(&request.argv[0]);
+        let mut command = if request.argv[0].contains('/') && !executable.is_absolute() {
             let cwd = if let Some(cwd) = request.cwd.as_ref().filter(|cwd| cwd.is_absolute()) {
                 cwd.clone()
             } else {
-                match std::env::current_dir() {
-                    Ok(cwd) => cwd.join(
+                std::env::current_dir()
+                    .map_err(|error| ProcessError::io("spawn", error))?
+                    .join(
                         request
                             .cwd
                             .as_deref()
                             .unwrap_or_else(|| std::path::Path::new(".")),
-                    ),
-                    Err(error) => return Ok(Err(ProcessError::io("spawn", error))),
-                }
+                    )
             };
-            command = Command::new(cwd.join(&request.argv[0]));
-            if let Some(cwd) = &request.cwd {
-                command.current_dir(cwd);
-            }
+            Command::new(cwd.join(executable))
+        } else {
+            Command::new(executable)
+        };
+        if let Some(cwd) = &request.cwd {
+            command.current_dir(cwd);
         }
-        command
-            .args(&request.argv[1..])
-            .process_group(0)
-            .stdin(if request.input.is_empty() {
-                Stdio::null()
-            } else {
-                Stdio::piped()
-            })
-            .stdout(stdio(request.stdout))
-            .stderr(stdio(request.stderr));
+        command.args(&request.argv[1..]).process_group(0);
         for (key, value) in &request.env {
             match value {
                 Some(value) => {
@@ -453,16 +513,32 @@ mod unix {
                 }
             }
         }
+        Ok(command)
+    }
+
+    pub(super) fn execute(
+        request: Request,
+        interrupt: &InterruptHandle,
+    ) -> mlua::Result<Result<Capture, ProcessError>> {
+        let mut command = match command(&request) {
+            Ok(command) => command,
+            Err(error) => return Ok(Err(error)),
+        };
+        command
+            .stdin(if request.input.is_empty() {
+                Stdio::null()
+            } else {
+                Stdio::piped()
+            })
+            .stdout(stdio(request.stdout))
+            .stderr(stdio(request.stderr));
         interrupt.check()?;
         let child = match command.spawn() {
             Ok(child) => child,
             Err(error) => return Ok(Err(ProcessError::io("spawn", error))),
         };
         let started = Instant::now();
-        let mut owned = OwnedChild {
-            child,
-            reaped: false,
-        };
+        let mut owned = OwnedChild::new(child);
         let mut stdin = owned.child.stdin.take();
         let mut stdout = owned.child.stdout.take();
         let mut stderr = owned.child.stderr.take();
@@ -499,7 +575,7 @@ mod unix {
                     return Ok(Err(failure));
                 }
                 if let Some(writer) = stdin.as_mut() {
-                    let end = (capture.written + 8192).min(request.input.len());
+                    let end = (capture.written + PIPE_CHUNK).min(request.input.len());
                     match writer.write(&request.input[capture.written..end]) {
                         Ok(0) => {
                             stdin = None;
@@ -522,9 +598,8 @@ mod unix {
                     }
                 }
                 if !owned.reaped {
-                    match owned.child.try_wait() {
+                    match owned.try_wait() {
                         Ok(Some(exit)) => {
-                            owned.reaped = true;
                             status(&mut capture, exit);
                             exited = Some(Instant::now());
                             stdin = None;
@@ -583,7 +658,7 @@ mod unix {
         }
         // Preserve currently available bytes without waiting for descendant EOF.
         // The total retained bytes remain bounded even on this failure path.
-        for _ in 0..(request.limit / 8192 + 2) {
+        for _ in 0..(request.limit / PIPE_CHUNK + 2) {
             if !configured {
                 break;
             }

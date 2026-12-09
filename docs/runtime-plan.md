@@ -17,6 +17,8 @@ The pinned compatibility inventory covers filesystem, subprocess, scheduler and 
 
 Fino's first scheduler uses scope-owned Luau tasks and a host-provided clock. The same fixture runs with the CLI's monotonic clock and a fake clock that advances directly to each deadline. [Scoped tasks](task-scheduler.md)
 
+Live Unix child handles use the same scheduler for stdin and output backpressure. The Rust scope owner settles and reaps children before the next scope starts. [Live child handles](live-child.md)
+
 ## Runtime contracts
 
 - **Modules and types.** Give the runner, checker, REPL, embedded hosts, and bundles the same module identities, typed imports, and provider availability. Keep Luau checking modes and original source locations in both human-readable and structured diagnostics. Use the same pinned Luau version across execution and analysis.

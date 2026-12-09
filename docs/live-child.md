@@ -1,0 +1,38 @@
+# Live child handles
+
+`@fino/process.spawn(ctx, scope, argv, options?)` launches a child inside a Luau task scope. It takes an argv array and accepts the same `cwd` and `env` options as `@fino/process.run`. The standard Rust host supplies a resource owner to each scope. Live handles currently require Unix.
+
+```luau
+local process = require("@fino/process")
+local task = require("@fino/task")
+
+task.scope(ctx, function(scope)
+    local child = process.spawn(ctx, scope, {"/bin/cat"})
+    scope.spawn(function()
+        child.write("hello\n")
+        child.close_stdin()
+    end)
+    local chunk = child.read_stdout()
+    while chunk ~= nil do
+        print(chunk)
+        chunk = child.read_stdout()
+    end
+    assert(child.wait().success)
+end)
+```
+
+- `write(data)` sends a byte string, yielding between partial writes. `close_stdin()` sends EOF. Use one writer task when the child's protocol requires complete writes in order.
+- `read_stdout(size?)` and `read_stderr(size?)` return the next chunk of up to 8 KiB, or `nil` at EOF. A pending read yields to other tasks while waiting for bytes. Drain both streams when a child can fill either pipe.
+- `wait()` yields until the direct child exits and returns its status, success flag, and signal when applicable. The caller owns stdin closure and output consumption.
+- `scope.cancel()` closes the child pipes, terminates live children in their Unix process groups, and reaps the direct children before the scope returns. Scope completion, callback failure and Ctrl-C also perform cleanup. Use the handle from tasks owned by the spawning scope. A nested scope has separate tasks and children.
+
+The pipe operations use bounded nonblocking reads and writes. When a pipe would block, the task retries after a scheduler timer. The OS pipe capacity provides backpressure. An embedder with its own signal setup should ignore SIGPIPE so a write to closed stdin becomes an I/O error.
+
+On Unix, `wait()` reaps the direct child and ends the scope's ability to signal its process group. Descendants that keep stdout or stderr open can delay EOF even after the direct child exits.
+
+```sh
+cargo run --locked -p fino -- crates/fino/examples/live-child.luau
+cargo test --locked -p fino --test live_child
+```
+
+The fixture reads a readiness banner, replies on stdin, and receives output on both streams. The first scope cancels with the child still live. The embedded test checks for the PID before cancellation and confirms the OS has reaped it before starting the second exchange in the same VM. The second child finishes on stdin EOF and returns exit status 7. [Runnable fixture](../crates/fino/examples/live-child.luau) · [Lifecycle and binary I/O tests](../crates/fino/tests/live_child.rs)

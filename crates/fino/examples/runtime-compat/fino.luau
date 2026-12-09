@@ -4,6 +4,7 @@ local host = require("@fino/host")
 local fs = require("@fino/fs")
 local path = require("@fino/path")
 local process = require("@fino/process")
+local task = require("@fino/task")
 local workload = require("./workload")
 
 local ctx, args = host.arguments(...)
@@ -42,3 +43,10 @@ local ok, failure = pcall(function()
 end)
 assert(not ok and string.find(tostring(failure), "ctx.process.run: timeout:", 1, true))
 print("process deadline: Fino timeout reported")
+
+assert(task.scope(ctx, function(scope)
+    local job = process.spawn(ctx, scope, {python, child, "interactive"})
+    workload.interactive(job.read_stdout, job.write, job.close_stdin, function()
+        return job.wait().success
+    end)
+end) == "completed")

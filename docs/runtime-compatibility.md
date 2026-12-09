@@ -32,7 +32,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Run and package | `run`, `list`, `build`, `repl` | `run`, `compile` | Saved and inline scripts, `-i`, `tasks`, `build` |
 | Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and Lisp `emit`; no comparable Luau lint, editor setup or test namespace |
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; two `@lune/fs` imports |
-| Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process}`; scheduler and general system/clock APIs pending |
+| Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
 | Network | `net` | `@std/net`, `@lute/net` and native client/server modules | No general HTTP, socket or WebSocket namespace |
 | Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,array}`; other codecs, time, regex and crypto pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
@@ -52,13 +52,13 @@ The first Fino adapter exposes `readFile(path): string` and `readDir(path): {str
 
 ## Subprocesses
 
-The tables describe what the fixtures exercise and note capabilities and omissions found in the pinned APIs. The runnable subprocess cases are captured execution on all three runtimes, one-shot stdin on Fino and Lune, a Fino deadline, and a Lune child handle.
+The tables describe what the fixtures exercise and note capabilities and omissions found in the pinned APIs. The runnable subprocess cases are captured execution on all three runtimes, one-shot stdin and a live child handshake on Fino and Lune, and a Fino deadline.
 
 | Workload | Fino | Lune 0.11.2 | Lute 1.0.0 |
 | --- | --- | --- | --- |
 | Capture with argv, cwd, env overlay and nonzero exit | `@fino/process.run(ctx, argv, opts)` reports `success` and `status`. | `@lune/process.exec(program, args, opts)` reports `ok` and `code`. | `@std/process.run(argv, opts)` reports `ok` and `exitcode`. Its script `args` starts with the script filename. |
 | Supply one-shot stdin | `input` echoed the supplied bytes and reported completion. | `stdio.stdin` echoed the supplied bytes. | The pinned `run` options offer a stdio mode, with no payload field. |
-| Read a running child's output, then reply on its stdin | The current provider returns a completed result. [Inherited output](process-output.md) can forward live output to the parent streams. | `process.create` passed a read/reply handshake, closed stdin, read output to EOF and collected exit status. | The pinned `run` returns a completed result. |
+| Read a running child's output, then reply on its stdin | Scoped `@fino/process.spawn` passed the read/reply handshake, closed stdin, read stdout to EOF and collected exit status. | `process.create` passed the same handshake. | The pinned `run` returns a completed result. |
 | Set a deadline on a captured run | `timeout-ms` raised the expected deadline error. [The existing Unix integration test](../crates/fino/tests/unix_process.rs#L208) checks child reaping. | No deadline option in `exec`. The `create` handle exposes `kill`. | No deadline option in `run`. |
 
 All three captured the same stdout and stderr, preserved an argument with spaces and an empty argument, selected the requested cwd, overrode one env variable and inherited another, and reported exit status 7. The fixture checks a normal nonzero exit. Signal results and the differences between stream modes still need probes. [Fino process API](process.md) · [Fino cleanup tests](../crates/fino/tests/unix_process.rs) · [Lune process definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-process/types.d.luau) · [Lute process definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/process.luau)
@@ -67,7 +67,7 @@ All three captured the same stdout and stderr, preserved an argument with spaces
 
 | Probe | Lune 0.11.2 | Lute 1.0.0 | Fino |
 | --- | --- | --- | --- |
-| Spawn, defer, delay, wait and cancel | `@lune/task`. Spawn ran immediately. The deferred callback and live timer finished and the cancelled coroutine did not run. | `@std/task` showed the same ordering in this probe. Retaining the original coroutine gives cancellation a usable handle. In a separate run, `delay` with a function returned the function and `cancel` rejected it. | No task scheduler namespace. Luau coroutine primitives and VM interruption are available. |
+| Spawn, defer, delay, wait and cancel | `@lune/task`. Spawn ran immediately. The deferred callback and live timer finished and the cancelled coroutine did not run. | `@std/task` showed the same ordering in this probe. Retaining the original coroutine gives cancellation a usable handle. In a separate run, `delay` with a function returned the function and `cancel` rejected it. | `@fino/task` passed immediate spawn, defer, timer, cancellation, and restart in the same VM. [Scoped task fixture](task-scheduler.md) |
 | Exchange a binary POST and a 404 through a loopback listener | `@lune/net.serve` and `request` preserved the headers and bytes, returned both statuses and shut down. On this pin a port-zero handle reported port zero, so the harness passes a selected ephemeral port. | `@lute/net/server.serve` reports the assigned port and `@std/net.request` passed the same workload. The fixture closes the handle and verifies that the process exits. | No HTTP client or server namespace. |
 
 The fixture checks a buffered response, status as data and explicit shutdown. Streaming, deadlines, and I/O cancellation need their own probes. [Shared workload](../crates/fino/examples/runtime-compat/async-workload.luau) · [Lune task and net](../crates/fino/examples/runtime-compat/lune-async.luau) · [Lute task and net](../crates/fino/examples/runtime-compat/lute-async.luau)

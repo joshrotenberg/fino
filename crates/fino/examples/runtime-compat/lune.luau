@@ -50,13 +50,12 @@ assert(echo.ok and echo.stdout == input)
 print("process stdin: one-shot input")
 
 local job = process.create(python, {child, "interactive"})
-local ready = ""
-while #ready < 6 do
-    ready ..= assert(job.stdout:read(6 - #ready), "child exited before announcing readiness")
-end
-assert(ready == "ready\n", "child should announce before receiving input")
-job.stdin:write("script reply\n")
-job.stdin:close()
-assert(job.stdout:readToEnd() == "script reply\n")
-assert(job:status().ok)
-print("process handle: read, write, close, wait")
+workload.interactive(function(size)
+    return job.stdout:read(size)
+end, function(bytes)
+    job.stdin:write(bytes)
+end, function()
+    job.stdin:close()
+end, function()
+    return job:status().ok
+end)

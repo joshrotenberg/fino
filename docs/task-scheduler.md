@@ -31,3 +31,5 @@ cargo test --locked -p fino --test task_scheduler
 ```
 
 The fixture cancels a running scope with sleeping work and a queued timer. A second scope runs past both original deadlines. The fake host advances directly to times 1, 2, 3 and 5, so the test checks ordering and cleanup without wall-clock sleeps. [Runnable fixture](../crates/fino/examples/task-scope.luau) · [Fake clock and host interrupt tests](../crates/fino/tests/task_scheduler.rs)
+
+The standard host also gives each scope a Rust resource owner. It runs cleanup after the Luau scheduler returns or unwinds. A custom clock can continue to use timers with just its clock functions. [Scope-owned child handles](live-child.md)

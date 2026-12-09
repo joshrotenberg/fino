@@ -2,15 +2,9 @@
 local types = require("@fino/task-types")
 
 type Callback = () -> ()
-export type Handle = {read cancel: () -> boolean}
-export type Scope = {
-    read spawn: (Callback) -> Handle,
-    read defer: (Callback) -> Handle,
-    read delay: (seconds: number, Callback) -> Handle,
-    read wait: (seconds: number?) -> number,
-    read cancel: () -> boolean,
-}
-export type Status = "completed" | "cancelled"
+export type Handle = types.Handle
+export type Scope = types.Scope
+export type Status = types.Status
 
 type Scheduled = {
     worker: thread,
@@ -25,7 +19,7 @@ local function validateDuration(seconds: number)
     assert(seconds >= 0 and seconds < math.huge, "task duration must be finite and non-negative")
 end
 
-local function runScope(ctx: types.Context, body: (Scope) -> ()): Status
+local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknown): Status
     local clock = ctx.task
     local live: {[thread]: boolean} = {}
     local pending: {[thread]: Scheduled} = {}
@@ -125,6 +119,12 @@ local function runScope(ctx: types.Context, body: (Scope) -> ()): Status
             cancelled = true
             return true
         end,
+        resource_owner = function(): unknown
+            checkOpen()
+            assert(live[coroutine.running()], "scope resources require a task owned by this scope")
+            assert(owner ~= nil, "task scope has no host resource owner")
+            return owner
+        end,
     })
 
     local function drive()
@@ -174,6 +174,16 @@ local function runScope(ctx: types.Context, body: (Scope) -> ()): Status
         error(failure, 0)
     end
     return if cancelled then "cancelled" else "completed"
+end
+
+local function runScope(ctx: types.Context, body: (Scope) -> ()): Status
+    local withResources = ctx.task.with_resources
+    if withResources == nil then
+        return driveScope(ctx, body, nil)
+    end
+    return withResources(function(owner)
+        return driveScope(ctx, body, owner)
+    end)
 end
 
 return table.freeze({scope = runScope})

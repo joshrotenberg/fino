@@ -62,4 +62,25 @@ function workload.captured(result: Result)
     print("process capture: argv, cwd, env overlay, stdout, stderr, exit status")
 end
 
+function workload.interactive(
+    read: (number) -> string?,
+    write: (string) -> (),
+    close: () -> (),
+    wait: () -> boolean
+)
+    local function expect(expected: string)
+        local received = ""
+        while #received < #expected do
+            received ..= assert(read(#expected - #received), "child closed stdout early")
+        end
+        assert(received == expected, string.format("expected %q, got %q", expected, received))
+    end
+    expect("ready\n")
+    write("script reply\n")
+    close()
+    expect("script reply\n")
+    assert(read(1) == nil and wait(), "expected EOF and a successful exit")
+    print("process handle: read, write, close, wait")
+end
+
 return workload

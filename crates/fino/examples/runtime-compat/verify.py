@@ -16,14 +16,19 @@ FILESYSTEM = "filesystem: read, binary, list, recursive selection, missing file"
 MUTATION = "filesystem mutation: mkdir, write, replace, metadata, remove"
 CAPTURE = "process capture: argv, cwd, env overlay, stdout, stderr, exit status"
 INPUT = "process stdin: one-shot input"
+LIVE = "process handle: read, write, close, wait"
 EXPECTED = {
-    "fino": [FILESYSTEM, CAPTURE, INPUT, "process deadline: Fino timeout reported"],
-    "lune": [FILESYSTEM, MUTATION, CAPTURE, INPUT, "process handle: read, write, close, wait"],
+    "fino": [FILESYSTEM, CAPTURE, INPUT, "process deadline: Fino timeout reported", LIVE],
+    "lune": [FILESYSTEM, MUTATION, CAPTURE, INPUT, LIVE],
     "lute": [FILESYSTEM, MUTATION, CAPTURE],
 }
 ASYNC = [
     "scheduler: immediate spawn, deferred callback, timer, cancellation",
     "http: loopback POST, bytes, headers, non-success response, server close",
+]
+FINO_SCHEDULER = [
+    "spawn", "body", "defer", "timer", "cancel scope",
+    "second timer", "second timer again", "second done",
 ]
 
 
@@ -68,14 +73,14 @@ def check_async(lune, lute, fino):
         raise SystemExit(f"lune async exited {result.returncode}\n{result.stdout}{result.stderr}")
     expect("lune async", result, ASYNC)
     expect("lute async", run([lute, "run", HERE / "lute-async.luau"], env=env), ASYNC)
-    for namespace in ("@fino/task", "@fino/net"):
-        result = subprocess.run(
-            [fino, "check", "--lang", "luau", "-e", f'--!strict\nreturn require("{namespace}")'],
-            capture_output=True, text=True, timeout=15,
-        )
-        if result.returncode == 0 or "Unknown require" not in result.stderr or namespace not in result.stderr:
-            raise SystemExit(f"expected unavailable import {namespace}\n{result.stdout}{result.stderr}")
-    print("scheduler and HTTP: Lune and Lute passed, Fino imports unavailable")
+    expect("fino scheduler", run([fino, HERE.parent / "task-scope.luau"]), FINO_SCHEDULER)
+    result = subprocess.run(
+        [fino, "check", "--lang", "luau", "-e", '--!strict\nreturn require("@fino/net")'],
+        capture_output=True, text=True, timeout=15,
+    )
+    if result.returncode == 0 or "Unknown require" not in result.stderr or "@fino/net" not in result.stderr:
+        raise SystemExit(f"expected unavailable import @fino/net\n{result.stdout}{result.stderr}")
+    print("scheduler: Fino, Lune and Lute passed; HTTP: Lune and Lute passed")
 
 
 def main():

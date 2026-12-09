@@ -17,6 +17,7 @@ export type Context = env.Context
     & io.ErrorContext
     & path.Context
     & process.Context
+    & process.SpawnContext
     & task.Context
 
 local function arguments(ctx: Context, argv: Args): (Context, Args)

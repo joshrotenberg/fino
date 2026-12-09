@@ -20,6 +20,7 @@ mod process;
 mod repl;
 mod stdlib;
 mod task_clock;
+mod task_resources;
 
 use std::path::Path;
 

@@ -16,6 +16,10 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
     let now_interrupt = interrupt.clone();
     let clock = lua.create_table()?;
     clock.raw_set(
+        "with_resources",
+        lua.create_function(crate::task_resources::with_resources)?,
+    )?;
+    clock.raw_set(
         "now",
         lua.create_function(move |_, ()| {
             now_interrupt.check()?;
