@@ -34,8 +34,10 @@ export type ExitStatus = {
     status: number,
     signal: number?,
 }
+export type SignalName = "HUP" | "INT" | "QUIT" | "KILL" | "TERM" | "USR1" | "USR2" | "STOP" | "CONT"
 export type Child = {
     read pid: number,
+    read signal: (SignalName) -> boolean,
     read write: (data: string) -> (),
     read close_stdin: () -> (),
     read read_stdout: (size: number?) -> string?,
@@ -46,6 +48,7 @@ export type Child = {
 type Reader = (size: number?) -> string?
 type LivePipes = {
     read pid: number,
+    read signal: ((SignalName) -> boolean)?,
     read try_write: (data: string, offset: number) -> number,
     read close_stdin: () -> (),
     read try_read_stdout: Reader,
@@ -60,6 +63,7 @@ export type PipelineContext = {
 }
 export type Pipeline = {
     read pids: {number},
+    read signal: (stage: number, SignalName) -> boolean,
     read write: (data: string) -> (),
     read close_stdin: () -> (),
     read read_stdout: Reader,
@@ -112,6 +116,11 @@ local function childHandle(scope: task.Scope, pipes: LivePipes): Child
 
     return table.freeze({
         pid = pipes.pid,
+        signal = function(name)
+            scope.resource_owner()
+            local signal = assert(pipes.signal, "process provider does not support signals")
+            return signal(name)
+        end,
         write = function(data: string)
             scope.resource_owner()
             local offset = 0
@@ -163,15 +172,21 @@ local function pipeline(ctx: PipelineContext, scope: task.Scope, stages: {Args},
     end
     local first = children[1]
     local last = children[#children]
+    local function stageChild(stage: number): Child
+        assert(type(stage) == "number" and stage % 1 == 0 and stage >= 1 and stage <= #children,
+            "pipeline stage index is out of range")
+        return children[stage]
+    end
     return table.freeze({
         pids = table.freeze(pids),
+        signal = function(stage, name)
+            return stageChild(stage).signal(name)
+        end,
         write = first.write,
         close_stdin = first.close_stdin,
         read_stdout = last.read_stdout,
         read_stderr = function(stage, size)
-            assert(type(stage) == "number" and stage % 1 == 0 and stage >= 1 and stage <= #children,
-                "pipeline stage index is out of range")
-            return children[stage].read_stderr(size)
+            return stageChild(stage).read_stderr(size)
         end,
         wait = function(): {ExitStatus}
             local statuses: {ExitStatus} = {}

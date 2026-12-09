@@ -436,21 +436,30 @@ mod unix {
             let status = self.child.try_wait()?;
             if status.is_some() {
                 self.reaped = true;
+                self.child.stdin.take();
             }
             Ok(status)
         }
 
-        fn kill(&mut self) -> io::Result<()> {
+        fn signal_group(&mut self, signal: Signal) -> rustix::io::Result<bool> {
             if self.reaped {
-                return Ok(());
+                return Ok(false);
             }
             let pid = Pid::from_raw(self.child.id() as i32).expect("spawned child PID");
-            match kill_process_group(pid, Signal::KILL) {
-                Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+            match kill_process_group(pid, signal) {
+                Ok(()) => Ok(true),
+                Err(rustix::io::Errno::SRCH) => Ok(false),
                 // macOS can reject a group signal when its only remaining
                 // member is a zombie. Try the group first while the PID is
                 // owned, then accept EPERM if the child has already exited.
-                Err(rustix::io::Errno::PERM) if matches!(self.try_wait(), Ok(Some(_))) => Ok(()),
+                Err(rustix::io::Errno::PERM) if matches!(self.try_wait(), Ok(Some(_))) => Ok(false),
+                Err(error) => Err(error),
+            }
+        }
+
+        fn kill(&mut self) -> io::Result<()> {
+            match self.signal_group(Signal::KILL) {
+                Ok(_) => Ok(()),
                 Err(error) => {
                     // Preserve the group error even if direct-child fallback succeeds.
                     let fallback = self.child.kill();

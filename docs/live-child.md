@@ -30,6 +30,15 @@ The pipe operations use bounded nonblocking reads and writes. When a pipe would 
 
 On Unix, `wait()` reaps the direct child and ends the scope's ability to signal its process group. Descendants that keep stdout or stderr open can delay EOF even after the direct child exits.
 
+`child.signal(name)` sends a named signal to the child's Unix process group. The names are `HUP`, `INT`, `QUIT`, `KILL`, `TERM`, `USR1`, `USR2`, `STOP`, and `CONT`. It returns `true` when the kernel accepts the signal and `false` once the child has been reaped or the group is gone. The kernel can accept a signal after the child exits. Use `wait()` for the exit status, and use `CONT` to resume a stopped process before expecting a normal exit. The method requires an active scope. Custom providers can support it by supplying a `signal(name)` callback on the live handle.
+
+```luau
+assert(child.signal("TERM"))
+local status = child.wait()
+```
+
+[Runnable signal fixture](../crates/fino/examples/process-signals.luau) · [CLI and embedding tests](../crates/fino/tests/process_signals.rs)
+
 ```sh
 cargo run --locked -p fino -- crates/fino/examples/live-child.luau
 cargo test --locked -p fino --test live_child
@@ -73,4 +82,5 @@ end)
 - `write(data)` and `close_stdin()` operate on the first stage. `read_stdout(size?)` reads the last stage. `read_stderr(stage, size?)` reads stderr for a one-based stage index. Pipe boundaries and byte-size limits match live child handles.
 - Use separate tasks to write stdin and drain output when either can fill a pipe. Drain each stage's stderr when it can produce substantial output. An unread full pipe can stall `wait()`.
 - `pids` and the exit statuses from `wait()` follow stage order. A nonzero exit appears in its stage's status. A child that fails to start raises an error and any stages already started are stopped and reaped before it returns.
+- `signal(stage, name)` sends a named signal to the process group of one stage, using the same one-based stage index as `read_stderr`.
 - Schedule a scope timer to cancel a pipeline on a deadline. The same scope cleanup owns every live stage, including on host interruption. [Runnable pipeline fixture](../crates/fino/examples/process-pipeline.luau) · [CLI and embedding tests](../crates/fino/tests/process_pipeline.rs)

@@ -11,7 +11,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use mlua::{AnyUserData, Error, ErrorContext, Function, Lua, LuaString, Table};
+use mlua::{AnyUserData, Error, ErrorContext, Function, Lua, LuaString, Table, Value};
+use rustix::process::Signal;
 
 #[derive(Clone)]
 struct LiveChild {
@@ -133,6 +134,34 @@ impl LiveChild {
     fn table(&self, lua: &Lua, pid: u32) -> mlua::Result<Table> {
         let table = lua.create_table()?;
         table.raw_set("pid", pid)?;
+        let signaller = self.clone();
+        table.raw_set(
+            "signal",
+            lua.create_function(move |_, name: Value| {
+                let operation = signaller.operation;
+                let name = operation.text(name, "signal name")?;
+                let signal = match name.as_str() {
+                    "HUP" => Signal::HUP,
+                    "INT" => Signal::INT,
+                    "QUIT" => Signal::QUIT,
+                    "KILL" => Signal::KILL,
+                    "TERM" => Signal::TERM,
+                    "USR1" => Signal::USR1,
+                    "USR2" => Signal::USR2,
+                    "STOP" => Signal::STOP,
+                    "CONT" => Signal::CONT,
+                    _ => return Err(operation.invalid(format!("unsupported signal {name:?}"))),
+                };
+                InterruptHandle::check_active()?;
+                signaller.access(|child| {
+                    child.signal_group(signal).map_err(|error| {
+                        Error::external(
+                            ProcessError::io("signal", error.into()).for_operation(operation),
+                        )
+                    })
+                })
+            })?,
+        )?;
         table.raw_set(
             "try_read_stdout",
             self.reader(lua, |child| &mut child.stdout)?,
@@ -184,11 +213,7 @@ impl LiveChild {
             "try_wait",
             lua.create_function(move |lua, ()| {
                 let status = waiter.access(|child| match child.try_wait() {
-                    Ok(Some(status)) => {
-                        child.child.stdin.take();
-                        Ok(Some(status))
-                    }
-                    Ok(None) => Ok(None),
+                    Ok(status) => Ok(status),
                     Err(error) if would_retry(&error) => Ok(None),
                     Err(error) => Err(io_error(waiter.operation, error)),
                 })?;
