@@ -318,6 +318,16 @@ fn with_client<T: ClientTransport>(
                     let args: Map<String, Json> =
                         serde_json::from_str(&args).map_err(|e| McpError::lua("invalid", e))?;
                     let result = requests.call_tool(&client, &name, Json::Object(args))?;
+                    if result
+                        .structured_content
+                        .as_ref()
+                        .is_some_and(|value| !value.is_object())
+                    {
+                        return Err(McpError::lua(
+                            "protocol",
+                            "tool structuredContent must be an object",
+                        ));
+                    }
                     serde_json::to_string(&result).map_err(Error::external)
                 })?,
             )?;

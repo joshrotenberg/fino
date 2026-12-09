@@ -44,6 +44,39 @@ fn wait_for<T>(mut check: impl FnMut() -> Option<T>) -> io::Result<T> {
 
 struct ChildServer(Child);
 
+impl ChildServer {
+    fn http(root: &Path, tool: &Path) -> io::Result<(Self, String)> {
+        let logs = tempfile::tempdir()?;
+        let ready = logs.path().join("ready");
+        let server = Self(
+            Command::new(FINO)
+                .args(["--mcp", "mcp", "serve", "--http", "127.0.0.1:0", "--root"])
+                .arg(root)
+                .arg(tool)
+                .stdout(fs::File::create(&ready)?)
+                .stderr(Stdio::inherit())
+                .spawn()?,
+        );
+        let endpoint = wait_for(|| {
+            fs::read_to_string(&ready)
+                .ok()?
+                .strip_suffix('\n')
+                .map(str::to_owned)
+        })?;
+        Ok((server, endpoint))
+    }
+
+    fn stop(&mut self) -> io::Result<()> {
+        rustix::process::kill_process(
+            rustix::process::Pid::from_child(&self.0),
+            rustix::process::Signal::INT,
+        )?;
+        let status = wait_for(|| self.0.try_wait().ok().flatten())?;
+        assert!(status.success(), "{status}");
+        Ok(())
+    }
+}
+
 impl Drop for ChildServer {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -57,22 +90,7 @@ fn authored_file_summary_matches_both_transports_in_cli_and_embedding()
     let root = tempfile::tempdir()?;
     fs::write(root.path().join("notes.txt"), "one two\n\nlast word")?;
     let tool = example("tool.luau");
-    let ready = root.path().join("ready");
-    let mut server = ChildServer(
-        Command::new(FINO)
-            .args(["--mcp", "mcp", "serve", "--http", "127.0.0.1:0", "--root"])
-            .arg(root.path())
-            .arg(&tool)
-            .stdout(fs::File::create(&ready)?)
-            .stderr(Stdio::inherit())
-            .spawn()?,
-    );
-    let endpoint = wait_for(|| {
-        fs::read_to_string(&ready)
-            .ok()?
-            .strip_suffix('\n')
-            .map(str::to_owned)
-    })?;
+    let (mut server, endpoint) = ChildServer::http(root.path(), &tool)?;
     assert!(endpoint.starts_with("http://127.0.0.1:") && endpoint.ends_with("/mcp"));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -140,11 +158,178 @@ fn authored_file_summary_matches_both_transports_in_cli_and_embedding()
         }
     }
 
-    rustix::process::kill_process(
-        rustix::process::Pid::from_child(&server.0),
-        rustix::process::Signal::INT,
+    server.stop()?;
+    Ok(())
+}
+
+#[test]
+fn batch_tool_round_trips_nested_schemas_through_both_transports()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    fs::write(root.path().join("a.txt"), "red blue\n")?;
+    fs::write(root.path().join("b.txt"), "green")?;
+    let tool = example("batch-tool.luau");
+    let generator = example("generate-wrapper.luau");
+    for path in [&tool, &generator] {
+        let result = Command::new(FINO)
+            .args(["--mcp", "check"])
+            .arg(path)
+            .output()?;
+        assert!(result.status.success(), "{result:?}");
+    }
+    let (mut server, endpoint) = ChildServer::http(root.path(), &tool)?;
+    let http = Command::new(FINO)
+        .arg("--mcp")
+        .arg(&generator)
+        .args(["batch_summary", "--http", &endpoint])
+        .output()?;
+    assert!(http.status.success(), "{http:?}");
+    let stdio = Command::new(FINO)
+        .arg("--mcp")
+        .arg(&generator)
+        .args(["batch_summary", FINO, "--mcp", "mcp", "serve", "--root"])
+        .arg(root.path())
+        .arg(&tool)
+        .output()?;
+    assert!(stdio.status.success(), "{stdio:?}");
+    assert_eq!(http.stdout, stdio.stdout);
+    fs::write(root.path().join("batch.luau"), http.stdout)?;
+    let source = r#"
+--!strict
+-- fino: script
+local mcp = require("@fino/mcp")
+local batch = require("./batch")
+local json = require("@fino/json")
+local io = require("@fino/io-types")
+local function main(ctx: mcp.HttpContext & io.OutputContext, argv: mcp.Args)
+    local result = mcp.with_http(ctx, argv[1], function(client: mcp.Client)
+        local result = batch.call(client, {files = {"a.txt", "b.txt"}, include_note = true})
+        local bytes: number = result.rows[1].bytes + result.rows[2].bytes
+        assert(bytes == 14)
+        assert(batch.call(client, {files = {"b.txt"}}).note == nil)
+        local empty = batch.call(client, {files = {}})
+        assert(json.is_array(empty.rows) and #empty.rows == 0)
+        return result
+    end)
+    ctx.io["write-line"](json.encode(result))
+end
+return main(...)
+"#;
+    let good = root.path().join("good.luau");
+    fs::write(&good, source)?;
+    let result = Command::new(FINO)
+        .args(["--mcp", "check"])
+        .arg(&good)
+        .output()?;
+    assert!(result.status.success(), "{result:?}");
+    let bad = root.path().join("bad.luau");
+    fs::write(&bad, source.replace("{\"a.txt\", \"b.txt\"}", "{42}"))?;
+    let result = Command::new(FINO)
+        .args(["--mcp", "check"])
+        .arg(&bad)
+        .output()?;
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("number") && error.contains("string"),
+        "{error}"
+    );
+
+    let result = Command::new(FINO)
+        .arg("--mcp")
+        .arg(&good)
+        .arg(&endpoint)
+        .output()?;
+    assert!(result.status.success(), "{result:?}");
+    let value: Value = serde_json::from_slice(&result.stdout)?;
+    assert_eq!(
+        value,
+        json!({"rows": [
+        {"file":"a.txt", "bytes":9, "lines":1, "words":2},
+        {"file":"b.txt", "bytes":5, "lines":1, "words":1}
+    ], "note":"input order"})
+    );
+
+    let invalid = Command::new(FINO)
+        .current_dir(root.path())
+        .args([
+            "--mcp",
+            "--lang",
+            "luau",
+            "-e",
+            r#"
+local batch = require("./batch")
+local json = require("@fino/json")
+local ok, err = pcall(batch.call, {call_tool = function()
+    return {structuredContent = {rows = {{bytes = "3"}}}}
+end}, {files = {"a.txt"}})
+assert(not ok and string.find(tostring(err), "rows[].bytes", 1, true))
+local bad, failure = pcall(batch.call, {call_tool = function()
+    return {structuredContent = json.decode('{"rows":{}}')}
+end}, {files = {"a.txt"}})
+assert(not bad and string.find(tostring(failure), "result field: rows", 1, true))
+"#,
+        ])
+        .output()?;
+    assert!(invalid.status.success(), "{invalid:?}");
+    server.stop()?;
+    Ok(())
+}
+
+#[test]
+fn absent_output_schema_still_requires_an_object() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let tool = root.path().join("tool.luau");
+    fs::write(
+        &tool,
+        r#"
+--!strict
+return {
+    tool = {
+        name = "unschematized", description = "Return either an object or a list.",
+        input = {type = "object", properties = {
+            bad = {type = "boolean"},
+            files = {type = "array", items = {type = "string"}},
+        }, additionalProperties = false},
+    },
+    run = function(args: {bad: boolean?, files: {string}?})
+        return if args.bad then {1, 2} else {ok = true, files = args.files}
+    end,
+}
+"#,
     )?;
-    assert!(wait_for(|| server.0.try_wait().ok().flatten())?.success());
+    let generator = example("generate-wrapper.luau");
+    let output = Command::new(FINO)
+        .arg("--mcp")
+        .arg(&generator)
+        .args(["unschematized", FINO, "--mcp", "mcp", "serve", "--root"])
+        .arg(root.path())
+        .arg(&tool)
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    let wrapper = root.path().join("wrapper.luau");
+    fs::write(wrapper, output.stdout)?;
+    let source = r#"
+local ctx, argv = ...
+local mcp = require("@fino/mcp")
+local json = require("@fino/json")
+local wrapper = require("./wrapper")
+mcp.with_stdio(ctx, {command = argv[1], args = {"--mcp", "mcp", "serve", "--root", ".", "tool.luau"}}, function(client)
+    assert(client.list_tools()[1].outputSchema == nil)
+    assert(wrapper.call(client, {}).ok == true)
+    assert(json.is_array(wrapper.call(client, {files = {}}).files))
+    assert(client.call_tool("unschematized", {bad = true}).isError)
+end)
+local ok, err = pcall(wrapper.call, {call_tool = function()
+    return {structuredContent = {1, 2}}
+end}, {})
+assert(not ok and string.find(tostring(err), "expected MCP structuredContent object", 1, true))
+"#;
+    let output = Command::new(FINO)
+        .current_dir(root.path())
+        .args(["--mcp", "--lang", "luau", "-e", source, FINO])
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
     Ok(())
 }
 

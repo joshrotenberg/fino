@@ -21,17 +21,19 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let marks = arrays.clone();
     exports.raw_set(
         "encode",
-        lua.create_function(move |lua, value: Value| {
-            let state = Encoding {
-                arrays: &marks,
-                active: RefCell::default(),
+        lua.create_function(move |lua, value: Value| lua.create_string(encode(&marks, value)?))?,
+    )?;
+    let marks = arrays.clone();
+    exports.raw_set(
+        "is_array",
+        lua.create_function(move |_, value: Value| {
+            let Value::Table(table) = value else {
+                return Ok(false);
             };
-            let mut bytes = Output(Vec::new());
-            let result = serde_json::to_writer(&mut bytes, &state.value(value, 0));
-            // Preserve cancellation raised inside the serializer.
+            let marked: Option<bool> = marks.raw_get(&table)?;
+            let array = matches!(shape(&table, marked.unwrap_or(false)), Ok(Shape::Array(_)));
             InterruptHandle::check_active()?;
-            result.map_err(|error| Error::runtime(format!("json.encode: {error}")))?;
-            lua.create_string(bytes.0)
+            Ok(array)
         })?,
     )?;
     let marks = arrays.clone();
@@ -84,6 +86,29 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     )?;
     exports.set_readonly(true);
     Ok(exports)
+}
+
+/// Encode a Luau value using the same shape rules as `@fino/json`.
+pub fn encode_json(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
+    encode(&array_marks(lua)?, value)
+}
+
+/// Convert parsed JSON to Luau, preserving the shape of empty arrays.
+pub fn json_to_luau(lua: &Lua, value: Json) -> mlua::Result<Value> {
+    decode(lua, &array_marks(lua)?, value)
+}
+
+fn encode(arrays: &Table, value: Value) -> mlua::Result<Vec<u8>> {
+    let state = Encoding {
+        arrays,
+        active: RefCell::default(),
+    };
+    let mut bytes = Output(Vec::new());
+    let result = serde_json::to_writer(&mut bytes, &state.value(value, 0));
+    // Preserve cancellation raised inside the serializer.
+    InterruptHandle::check_active()?;
+    result.map_err(|error| Error::runtime(format!("json.encode: {error}")))?;
+    Ok(bytes.0)
 }
 
 fn array_marks(lua: &Lua) -> mlua::Result<Table> {

@@ -33,6 +33,8 @@ local function call(client: mcp.Client, args: Args): Output
     end
     local row = reply.structuredContent
     assert(type(row) == "table", "expected MCP structuredContent object")
+    assert(not json.is_array(row), "expected MCP structuredContent object")
+    for key in row do assert(type(key) == "string", "expected MCP structuredContent object") end
     return row :: Output
 end
 

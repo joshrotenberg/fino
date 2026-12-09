@@ -30,6 +30,7 @@ pub use fs::{disk_filesystem, filesystem};
 pub use http::HttpError;
 pub use interrupt::{DeadlineExceeded, InterruptHandle, Interrupted};
 pub use introspection::remap_runtime_error;
+pub use json::{encode_json, json_to_luau};
 pub use mlua;
 use mlua::{Function, Lua, Table, Value};
 pub use namespaces::{Namespaces, install_lune_fs};

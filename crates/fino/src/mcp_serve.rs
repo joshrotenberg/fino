@@ -33,7 +33,7 @@ struct Definition {
     name: String,
     description: String,
     input: Json,
-    output: Json,
+    output: Option<Json>,
 }
 
 struct Call {
@@ -94,14 +94,16 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let handler: Function = module.raw_get("run")?;
     tower_mcp::tool::check_schema(&definition.input)
         .map_err(|e| format!("tool input schema: {e}"))?;
-    tower_mcp::tool::check_schema(&definition.output)
-        .map_err(|e| format!("tool output schema: {e}"))?;
+    let mut builder = ToolBuilder::try_new(definition.name)?
+        .description(definition.description)
+        .input_schema(definition.input);
+    if let Some(output) = definition.output {
+        tower_mcp::tool::check_schema(&output).map_err(|e| format!("tool output schema: {e}"))?;
+        builder = builder.output_schema(output);
+    }
 
     let (tx, mut rx) = mpsc::channel::<Call>(8);
-    let tool = ToolBuilder::try_new(definition.name)?
-        .description(definition.description)
-        .input_schema(definition.input)
-        .output_schema(definition.output)
+    let tool = builder
         .extractor_handler((), move |RawArgs(args): RawArgs| {
             let tx = tx.clone();
             async move {
@@ -127,9 +129,14 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             }
             deadline.set(Some(Instant::now() + TOOL_DEADLINE));
             let result = (|| {
-                let args = lua.to_value(&call.args)?;
+                let args = fino::json_to_luau(&lua, call.args)?;
                 let output: Value = handler.call((args, &ctx))?;
-                lua.from_value::<Json>(output)
+                let output: Json = serde_json::from_slice(&fino::encode_json(&lua, output)?)
+                    .map_err(mlua::Error::external)?;
+                if !output.is_object() {
+                    return Err(mlua::Error::runtime("tool result must be an object"));
+                }
+                Ok(output)
             })();
             deadline.set(None);
             let result = match result {

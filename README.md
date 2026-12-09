@@ -592,6 +592,8 @@ The HTTP client connects directly to the supplied URL with redirects disabled. T
 
 Use the `runner`, `example`, and `fixture` paths from the previous example. The generator accepts a tool name followed by the stdio server command and its arguments. It reads the live input and output schemas from `tools/list` and writes a strict Luau module.
 
+Pass `TOOL_NAME --http ENDPOINT` to generate from Streamable HTTP. The batch file-summary tool exercises an input array, an output array of typed records, and an optional result field. Author tools with `json.array(rows)` when an empty array needs to stay `[]` over the wire. When discovery omits an output schema, the generated wrapper returns an object with unknown field values and still checks for object-shaped structured content. [Batch file-summary tool](crates/fino/examples/mcp-file-summary/batch-tool.luau)
+
 ```sh
 generated=$(mktemp)
 "$runner" --mcp "$example/generate-wrapper.luau" file_summary \

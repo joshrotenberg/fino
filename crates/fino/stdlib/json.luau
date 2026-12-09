@@ -12,4 +12,8 @@ local function array<T>(_values: {T}?): {T}
     error("native JSON module")
 end
 
-return {encode = encode, decode = decode, array = array, null = nil :: unknown}
+local function is_array(_value: unknown): boolean
+    error("native JSON module")
+end
+
+return {encode = encode, decode = decode, array = array, is_array = is_array, null = nil :: unknown}

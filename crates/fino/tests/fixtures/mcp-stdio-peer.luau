@@ -61,6 +61,9 @@ while true do
         elseif name == "invalid" then
             send({id = id, error = {code = -32602, message = "bad arguments"}})
             continue
+        elseif name == "bad_shape" then
+            send({id = id, result = {content = json.array(), structuredContent = {1, 2}}})
+            continue
         end
         send({id = id, result = {
             content = {{type = "text", text = "42"}},
