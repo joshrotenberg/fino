@@ -36,3 +36,14 @@ cargo test --locked -p fino --test live_child
 ```
 
 The fixture reads a readiness banner, replies on stdin, and receives output on both streams. The first scope cancels with the child still live. The embedded test checks for the PID before cancellation and confirms the OS has reaped it before starting the second exchange in the same VM. The second child finishes on stdin EOF and returns exit status 7. [Runnable fixture](../crates/fino/examples/live-child.luau) · [Lifecycle and binary I/O tests](../crates/fino/tests/live_child.rs)
+
+## Explicit shell execution
+
+`process.shell(ctx, source, args?, options?)` runs source with the same capture and deadline options as `run`. `process.spawn_shell(ctx, scope, source, args?, options?)` returns the same live handle as `spawn`, with the scope owning cleanup. Shell execution through the standard host requires Unix. Both helpers invoke `/bin/sh -c` with `$0` set to `fino-sh`. The optional argument array supplies `$1`, `$2`, and the rest of `"$@"`. Pass input values as separate arguments and quote their expansions in the shell source. Pass `nil` for `args` to provide options alone.
+
+```luau
+local result = process.shell(ctx, [=[printf '%s\n' "$1" | /bin/cat]=], {"hello shell"})
+assert(result.success and result.stdout == "hello shell\n")
+```
+
+Use `run` and `spawn` for direct argv execution or to choose a different shell explicitly. The shell fixture exchanges live input and output, cancels its first scope on a timer, and starts another shell in the same VM. An embedded test also checks that scope cancellation terminates a background command in the same process group. [Runnable shell fixture](../crates/fino/examples/process-shell.luau) · [CLI and embedding tests](../crates/fino/tests/process_shell.rs)

@@ -62,6 +62,31 @@ local function run(ctx: Context, argv: Args, options: RunOptions?): RunResult
     return ctx.process.run(argv, options)
 end
 
+local function shellArgv(source: string, args: Args?): Args
+    assert(type(source) == "string", "shell source must be a string")
+    local argv = {"/bin/sh", "-c", source, "fino-sh"}
+    if args == nil then
+        return argv
+    end
+
+    local message = "shell arguments must be a dense string sequence"
+    assert(type(args) == "table", message)
+    local length = rawlen(args)
+    local count = 0
+    for index, value in next, args do
+        assert(type(index) == "number" and index >= 1 and index <= length and index % 1 == 0, message)
+        assert(type(value) == "string", message)
+        argv[4 + index] = value
+        count += 1
+    end
+    assert(count == length, message)
+    return argv
+end
+
+local function shell(ctx: Context, source: string, args: Args?, options: RunOptions?): RunResult
+    return run(ctx, shellArgv(source, args), options)
+end
+
 local function spawn(ctx: SpawnContext, scope: task.Scope, argv: Args, options: SpawnOptions?): Child
     local pipes = ctx.process.spawn(scope.resource_owner(), argv, options)
 
@@ -112,4 +137,8 @@ local function spawn(ctx: SpawnContext, scope: task.Scope, argv: Args, options: 
     })
 end
 
-return {run = run, spawn = spawn}
+local function spawnShell(ctx: SpawnContext, scope: task.Scope, source: string, args: Args?, options: SpawnOptions?): Child
+    return spawn(ctx, scope, shellArgv(source, args), options)
+end
+
+return {run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell}
