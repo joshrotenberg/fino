@@ -576,6 +576,18 @@ Initialization, discovery, and each call have a 10-second default budget. Pass a
 
 Rust hosts enable the Cargo feature and call `fino::mcp::install(&lua, &ctx, interrupt.clone())` before loading the script. They can check its imports with `fino::mcp::check_file`. The provider is synchronous and runs on the VM's thread. On a Tokio host, drive the VM from a dedicated thread outside the async runtime. [MCP module](crates/fino/stdlib/mcp.luau) · [CLI and Rust host parity tests](crates/fino/tests/mcp.rs)
 
+### Serve the same tool over Streamable HTTP
+
+Add `--http 127.0.0.1:0` to bind an ephemeral loopback port. The server prints its `/mcp` URL on stdout. Pass that URL to `mcp.with_http(ctx, url, callback, settings?)`, which uses the same client, timeout, progress, and error interfaces. HTTP accepts a request budget of up to 30 seconds and gives session teardown its own short budget. The Unix launcher accepts loopback IP addresses and preserves Host and Origin validation.
+
+```sh
+"$runner" --mcp mcp serve --http 127.0.0.1:0 --root "$fixture" "$example/tool.luau"
+# In another terminal, use the endpoint printed by the server.
+"$runner" --mcp "$example/http-client.luau" "$endpoint" notes.txt
+```
+
+The HTTP client connects directly to the supplied URL with redirects disabled. The same file-summary call returns the same discovery and result fields over both transports. [HTTP client example](crates/fino/examples/mcp-file-summary/http-client.luau) · [Transport parity tests](crates/fino/tests/mcp_http.rs)
+
 ### Generate a typed Luau wrapper
 
 Use the `runner`, `example`, and `fixture` paths from the previous example. The generator accepts a tool name followed by the stdio server command and its arguments. It reads the live input and output schemas from `tools/list` and writes a strict Luau module.

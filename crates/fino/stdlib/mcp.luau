@@ -19,6 +19,11 @@ export type Context = {mcp: {
     with_stdio: <T>(Options, (RawSession) -> T, Settings?) -> T,
     read failure: ((unknown) -> Failure?)?,
 }}
+export type HttpContext = {mcp: {
+    with_http: <T>(string, (RawSession) -> T, Settings?) -> T,
+    read failure: ((unknown) -> Failure?)?,
+}}
+type ErrorContext = {read mcp: {read failure: ((unknown) -> Failure?)?}}
 type Object = {[string]: unknown}
 export type Tool = {name: string, description: string?, inputSchema: Object, outputSchema: Object?}
 export type Result = {isError: boolean?, structuredContent: Object?, content: {Object}}
@@ -27,22 +32,32 @@ export type Client = {
     call_tool: (string, Object) -> Result,
 }
 
+local function wrap<T>(raw: RawSession, use: (Client) -> T): T
+    return use({
+        list_tools = function(): {Tool}
+            return json.decode(raw.list_tools()) :: {Tool}
+        end,
+        call_tool = function(name: string, arguments: Object): Result
+            return json.decode(raw.call_tool(name, json.encode(arguments))) :: Result
+        end,
+    })
+end
+
 local function with_stdio<T>(ctx: Context, options: Options, use: (Client) -> T, settings: Settings?): T
     return ctx.mcp.with_stdio(options, function(raw: RawSession): T
-        return use({
-            list_tools = function(): {Tool}
-                return json.decode(raw.list_tools()) :: {Tool}
-            end,
-            call_tool = function(name: string, arguments: Object): Result
-                return json.decode(raw.call_tool(name, json.encode(arguments))) :: Result
-            end,
-        })
+        return wrap(raw, use)
     end, settings)
 end
 
-local function failure(ctx: Context, err: unknown): Failure?
+local function with_http<T>(ctx: HttpContext, url: string, use: (Client) -> T, settings: Settings?): T
+    return ctx.mcp.with_http(url, function(raw: RawSession): T
+        return wrap(raw, use)
+    end, settings)
+end
+
+local function failure(ctx: ErrorContext, err: unknown): Failure?
     local classify = ctx.mcp.failure
     return if classify then classify(err) else nil
 end
 
-return {with_stdio = with_stdio, failure = failure}
+return {with_stdio = with_stdio, with_http = with_http, failure = failure}

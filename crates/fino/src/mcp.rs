@@ -15,8 +15,10 @@ use mlua::{Error, Function, Lua, LuaSerdeExt, Table, Value};
 use serde_json::{Map, Value as Json};
 use tokio::{process::Command, runtime::Runtime, sync::watch};
 use tower_mcp::{
-    CallToolResult, ProgressParams, ProgressToken,
-    client::{ClientTransport, McpClient, NotificationHandler, StdioClientTransport},
+    CallToolResult, ProgressParams, ProgressToken, RequestId,
+    client::{
+        ClientTransport, HttpClientTransport, McpClient, NotificationHandler, StdioClientTransport,
+    },
 };
 
 use crate::{
@@ -27,6 +29,8 @@ use crate::{
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
 const INTERRUPT_POLL: Duration = Duration::from_millis(20);
+// HttpClientTransport::with_client retains Tower's default POST budget.
+const HTTP_REQUEST_LIMIT: Duration = Duration::from_secs(30);
 
 /// A standard MCP provider failure. Tool-reported errors remain call results.
 #[derive(Debug)]
@@ -97,11 +101,21 @@ fn failure(lua: &Lua, value: Value) -> mlua::Result<Option<Table>> {
 /// outside the async runtime. Use the same interrupt handle to run the script.
 pub fn install(lua: &Lua, ctx: &Table, interrupt: InterruptHandle) -> mlua::Result<()> {
     let provider = lua.create_table()?;
+    let stdio_interrupt = interrupt.clone();
     provider.raw_set(
         "with_stdio",
         lua.create_function(
             move |lua, (options, callback, settings): (Table, Function, Option<Table>)| {
-                interrupt.run(|| with_stdio(lua, &interrupt, options, settings.as_ref(), callback))
+                stdio_interrupt
+                    .run(|| with_stdio(lua, &stdio_interrupt, options, settings.as_ref(), callback))
+            },
+        )?,
+    )?;
+    provider.raw_set(
+        "with_http",
+        lua.create_function(
+            move |lua, (url, callback, settings): (String, Function, Option<Table>)| {
+                interrupt.run(|| with_http(lua, &interrupt, &url, settings.as_ref(), callback))
             },
         )?,
     )?;
@@ -145,6 +159,45 @@ fn with_stdio(
             .await?
             .close_timeout(CLOSE_TIMEOUT)
             .process_group_shutdown(cfg!(unix)))
+    })
+}
+
+fn with_http(
+    lua: &Lua,
+    interrupt: &InterruptHandle,
+    url: &str,
+    settings: Option<&Table>,
+    callback: Function,
+) -> mlua::Result<Value> {
+    let url = reqwest::Url::parse(url)
+        .map_err(|_| McpError::lua("invalid", "expected an HTTP or HTTPS endpoint URL"))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(McpError::lua(
+            "invalid",
+            "expected an HTTP or HTTPS endpoint URL without credentials or a fragment",
+        ));
+    }
+    let config = SessionOptions::read(settings)?;
+    let timeout = config.timeout;
+    if timeout > HTTP_REQUEST_LIMIT {
+        return Err(McpError::lua(
+            "invalid",
+            "HTTP timeout_ms cannot exceed 30000",
+        ));
+    }
+    with_client(lua, interrupt, config, callback, async move {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(timeout)
+            .build()
+            .map_err(|error| tower_mcp::Error::Transport(error.to_string()))?;
+        Ok(HttpClientTransport::with_client(url.to_string(), client))
     })
 }
 
@@ -430,5 +483,23 @@ impl<T: ClientTransport> ClientTransport for BoundedTransport<T> {
 
     async fn close(&mut self) -> tower_mcp::Result<()> {
         self.transport.close().await
+    }
+
+    async fn cancel_request(&mut self, id: &RequestId) -> tower_mcp::Result<()> {
+        tokio::time::timeout(CLOSE_TIMEOUT, self.transport.cancel_request(id))
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn reset_session(&mut self) {
+        self.transport.reset_session().await;
+    }
+
+    async fn end_session(&mut self) {
+        self.transport.end_session().await;
+    }
+
+    fn supports_session_recovery(&self) -> bool {
+        self.transport.supports_session_recovery()
     }
 }

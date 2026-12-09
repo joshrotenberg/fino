@@ -4,6 +4,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read, Write},
+    net::SocketAddr,
     path::Path,
     rc::Rc,
     time::{Duration, Instant},
@@ -14,12 +15,16 @@ use rustix::fs::{self, CWD, FileType, Mode, OFlags};
 use serde::Deserialize;
 use serde_json::Value as Json;
 use tokio::{
+    net::TcpListener,
+    signal::unix::{SignalKind, signal},
     sync::{mpsc, oneshot},
     task::LocalSet,
 };
-use tower_mcp::{CallToolResult, McpRouter, StdioTransport, ToolBuilder, extract::RawArgs};
+use tower_mcp::{
+    CallToolResult, HttpTransport, McpRouter, StdioTransport, ToolBuilder, extract::RawArgs,
+};
 
-const USAGE: &str = "Usage: fino --mcp mcp serve --root DIRECTORY TOOL";
+const USAGE: &str = "Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL";
 const TOOL_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 1024 * 1024;
 
@@ -41,7 +46,21 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         writeln!(io::stdout().lock(), "{USAGE}")?;
         return Ok(());
     }
-    let [serve, flag, directory, path] = args else {
+    let Some((serve, args)) = args.split_first() else {
+        return Err(USAGE.into());
+    };
+    let (http, args) = match args {
+        [flag, address, rest @ ..] if flag == "--http" => {
+            let address = address
+                .to_str()
+                .and_then(|address| address.parse::<SocketAddr>().ok())
+                .filter(|address| address.ip().is_loopback())
+                .ok_or("--http expects a loopback IP address and port, such as 127.0.0.1:0")?;
+            (Some(address), rest)
+        }
+        args => (None, args),
+    };
+    let [flag, directory, path] = args else {
         return Err(USAGE.into());
     };
     if serve != "serve" || flag != "--root" {
@@ -54,9 +73,8 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )?);
-    // Keep the original stdout for protocol frames. Output from both the
-    // tool's VM and compiler-created macro VMs goes to stderr.
-    let protocol_out = super::cli_output::reserve_stdout()?;
+    // Keep stdout for protocol frames or HTTP endpoint discovery.
+    let mut protocol_out = super::cli_output::reserve_stdout()?;
     let lua = Lua::new();
     let deadline = Rc::new(Cell::new(None::<Instant>));
     let vm_deadline = deadline.clone();
@@ -128,10 +146,28 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    local.block_on(&runtime, async {
-        StdioTransport::new(router)
-            .run_with_streams(tokio::io::stdin(), tokio::fs::File::from_std(protocol_out))
-            .await
+    local.block_on(&runtime, async move {
+        if let Some(address) = http {
+            let listener = TcpListener::bind(address).await?;
+            let address = listener.local_addr()?;
+            let mut interrupt = signal(SignalKind::interrupt())?;
+            let app = HttpTransport::new(router)
+                .allowed_hosts(vec![address.to_string()])
+                .require_sessions()
+                .sse_responses(true)
+                .into_router_at("/mcp");
+            writeln!(protocol_out, "http://{address}/mcp")?;
+            protocol_out.flush()?;
+            tokio::select! {
+                result = axum::serve(listener, app) => result?,
+                _ = interrupt.recv() => {}
+            }
+        } else {
+            StdioTransport::new(router)
+                .run_with_streams(tokio::io::stdin(), tokio::fs::File::from_std(protocol_out))
+                .await?;
+        }
+        Ok::<(), Box<dyn Error>>(())
     })?;
     Ok(())
 }

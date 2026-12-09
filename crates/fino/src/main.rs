@@ -36,7 +36,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino emit FILE
        fino build [--bytecode] FILE -o APP
        fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
-       fino --mcp mcp serve --root DIRECTORY TOOL   Serve a tool over stdio on Unix";
+       fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL";
 
 const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
 const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]\n       fino tasks watch NAME [ARG ...]";
