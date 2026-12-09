@@ -1,0 +1,57 @@
+--!strict
+local rawFs = require("@lute/fs")
+local fs = require("@std/fs")
+local path = require("@std/path")
+local process = require("@std/process")
+local workload = require("./workload")
+
+local _, root, scratch, python, child = table.unpack(process.args)
+
+local function join(base: string, name: string): string
+    return path.format(path.join(base, name))
+end
+
+workload.filesystem(root, join, fs.readFileToString, function(directory)
+    local entries = {}
+    for _, entry in fs.listDirectory(directory) do
+        local kind = if entry.type == "dir" then "directory" elseif entry.type == "file" then "file" else "other"
+        table.insert(entries, {name = entry.name, kind = kind})
+    end
+    return entries
+end, function(directory)
+    local paths = {}
+    -- The pinned runtime's iterator yields, so call it outside the for-loop boundary.
+    local nextPath = fs.walk(directory, {recursive = true})
+    while true do
+        local entry = nextPath()
+        if not entry then
+            break
+        end
+        local target = path.format(entry)
+        if string.match(target, "%.txt$") and fs.type(entry) == "file" then
+            table.insert(paths, target)
+        end
+    end
+    return paths
+end)
+
+workload.mutation(join(scratch, "mutation"), function(directory)
+    fs.createDirectory(directory)
+end, join, fs.writeStringToFile, fs.readFileToString, function(file)
+    local metadata = fs.metadata(file)
+    assert(metadata.size == rawFs.stat(file).size)
+    return metadata.size
+end, fs.remove, function(directory)
+    fs.removeDirectory(directory)
+end)
+
+local result = process.run({python, child, "capture", "two words", "--flag", ""}, {
+    cwd = scratch,
+    env = {FINO_COMPAT_OVERLAY = "overlay"},
+})
+workload.captured({
+    ok = result.ok,
+    code = result.exitcode,
+    stdout = result.stdout,
+    stderr = result.stderr,
+})

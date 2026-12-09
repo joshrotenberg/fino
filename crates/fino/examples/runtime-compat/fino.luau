@@ -1,0 +1,44 @@
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local fs = require("@fino/fs")
+local path = require("@fino/path")
+local process = require("@fino/process")
+local workload = require("./workload")
+
+local ctx, args = host.arguments(...)
+local root, scratch, python, child = table.unpack(args)
+
+workload.filesystem(root, function(base, name)
+    return path.join(ctx, base, name)
+end, ctx.fs.read, function(directory)
+    local entries: {workload.Entry} = {}
+    for _, entry in fs.list(ctx, directory) do
+        table.insert(entries, {name = entry.name, kind = entry.kind})
+    end
+    return entries
+end, function(directory)
+    return fs.glob(ctx, directory, "**/*.txt")
+end)
+
+local result = process.run(ctx, {python, child, "capture", "two words", "--flag", ""}, {
+    cwd = scratch,
+    env = {FINO_COMPAT_OVERLAY = "overlay"},
+})
+workload.captured({
+    ok = result.success,
+    code = result.status,
+    stdout = assert(result.stdout),
+    stderr = assert(result.stderr),
+})
+
+local input = "static input\n"
+local echo = process.run(ctx, {python, child, "echo"}, {input = input})
+assert(echo.success and echo.stdout == input and echo["stdin-complete"])
+print("process stdin: one-shot input")
+
+local ok, failure = pcall(function()
+    process.run(ctx, {python, child, "wait"}, {["timeout-ms"] = 100})
+end)
+assert(not ok and string.find(tostring(failure), "ctx.process.run: timeout:", 1, true))
+print("process deadline: Fino timeout reported")
