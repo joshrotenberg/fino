@@ -64,7 +64,7 @@ struct Call {
 
 enum Entrypoint<'a> {
     Source(&'a Path),
-    Artifact(publish::Artifact),
+    Artifact(Box<publish::Artifact>),
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
@@ -103,7 +103,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [flag, artifact] if flag == "--artifact" => {
             let artifact = publish::Artifact::read(Path::new(artifact))?;
             let root = artifact.resolve_root(root)?;
-            (Entrypoint::Artifact(artifact), root)
+            (Entrypoint::Artifact(Box::new(artifact)), root)
         }
         [tool] if root.is_some() => (Entrypoint::Source(Path::new(tool)), root),
         _ => return Err(USAGE.into()),
