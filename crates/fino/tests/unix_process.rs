@@ -169,6 +169,41 @@ fn stop_watch(cli: &mut Child) -> io::Result<()> {
     Ok(())
 }
 
+#[test]
+fn interrupting_a_test_reaps_its_child_and_emits_no_partial_report() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fs::write(
+        root.join("cancel.test.luau"),
+        r#"
+local process = require("@fino/process")
+return {
+    wait_for_child = function(ctx)
+        process.run(ctx, {"/bin/sh", "-c", "echo $$ > child.pid; exec sleep 8"})
+    end,
+}
+"#,
+    )?;
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(root)
+        .args(["test", "--json"])
+        .stdout(fs::File::create(root.join("stdout"))?)
+        .stderr(Stdio::null())
+        .spawn()?;
+    let observed: io::Result<_> = (|| {
+        let pid = wait_for_child(&root.join("child.pid"))?;
+        test_kill_process(pid)?;
+        kill_process(Pid::from_child(&cli), Signal::INT)?;
+        Ok((wait_for(|| cli.try_wait())?, test_kill_process(pid)))
+    })();
+    stop_watch(&mut cli)?;
+    let (status, child_status) = observed?;
+    assert_eq!(status.code(), Some(130));
+    assert_eq!(child_status, Err(rustix::io::Errno::SRCH));
+    assert!(fs::read(root.join("stdout"))?.is_empty());
+    Ok(())
+}
+
 fn watch_manifest_task(root: &Path, dir: &Path, args: &[&str]) -> io::Result<Child> {
     Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(dir)

@@ -10,11 +10,7 @@ use std::{
 };
 
 use fino::mlua::{self, Function, Lua, LuaSerdeExt, Value};
-use rustix::{
-    fs::{self, CWD, FileType, Mode, OFlags},
-    io::fcntl_dupfd_cloexec,
-    stdio::dup2_stdout,
-};
+use rustix::fs::{self, CWD, FileType, Mode, OFlags};
 use serde::Deserialize;
 use serde_json::Value as Json;
 use tokio::{
@@ -60,8 +56,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     )?);
     // Keep the original stdout for protocol frames. Output from both the
     // tool's VM and compiler-created macro VMs goes to stderr.
-    let protocol_out = File::from(fcntl_dupfd_cloexec(io::stdout(), 3)?);
-    dup2_stdout(io::stderr())?;
+    let protocol_out = super::cli_output::reserve_stdout()?;
     let lua = Lua::new();
     let deadline = Rc::new(Cell::new(None::<Instant>));
     let vm_deadline = deadline.clone();

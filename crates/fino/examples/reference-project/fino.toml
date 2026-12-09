@@ -1,0 +1,10 @@
+version = 1
+
+[tasks.verify]
+description = "Read the example input."
+file = "verify.luau"
+
+[tasks.report]
+description = "Report the line count."
+file = "main.luau"
+depends = ["verify"]

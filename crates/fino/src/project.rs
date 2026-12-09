@@ -75,18 +75,25 @@ pub(super) struct Project {
 
 impl Project {
     pub fn discover(cwd: &Path) -> Result<Self, String> {
+        match Self::find_manifest(cwd)? {
+            Some(path) => Self::read(&path),
+            None => Err(format!(
+                "no {MANIFEST} found at or above {}",
+                escape_line(&cwd.to_string_lossy())
+            )),
+        }
+    }
+
+    pub fn find_manifest(cwd: &Path) -> Result<Option<PathBuf>, String> {
         for directory in cwd.ancestors() {
             let path = directory.join(MANIFEST);
             match fs::symlink_metadata(&path) {
-                Ok(_) => return Self::read(&path),
+                Ok(_) => return Ok(Some(path)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(diagnostic(&path, error)),
             }
         }
-        Err(format!(
-            "no {MANIFEST} found at or above {}",
-            escape_line(&cwd.to_string_lossy())
-        ))
+        Ok(None)
     }
 
     fn read(path: &Path) -> Result<Self, String> {

@@ -25,18 +25,25 @@ use fino::{
 // Luau's print buffers C stdout when piped. Use the same stream as the prompt
 // and result printer so a caller can read each response before sending the next.
 pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
+    install_print_to(lua, || io::stdout().lock())
+}
+
+pub(super) fn install_print_to<W: Write + 'static>(
+    lua: &Lua,
+    output: fn() -> W,
+) -> mlua::Result<()> {
     let tostring: Function = lua.globals().get("tostring")?;
     let print = lua.create_function(move |_, values: MultiValue| {
-        let mut stdout = io::stdout().lock();
+        let mut output = output();
         for (i, value) in values.into_iter().enumerate() {
             let text: mlua::LuaString = tostring.call(value)?;
             if i != 0 {
-                stdout.write_all(b"\t")?;
+                output.write_all(b"\t")?;
             }
-            stdout.write_all(&text.as_bytes())?;
+            output.write_all(&text.as_bytes())?;
         }
-        writeln!(stdout)?;
-        stdout.flush()?;
+        writeln!(output)?;
+        output.flush()?;
         Ok(())
     })?;
     lua.globals().set("print", print)

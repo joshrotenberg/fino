@@ -477,6 +477,42 @@ Fino resolves the selected dependency graph before running any code. It reports 
 
 Keep generated source files outside the project directory to prevent builds from triggering themselves. After moving a directory, save a source file or the manifest to trigger a rebuild if the watcher reports only the directory change.
 
+## Test a Luau project
+
+`fino test` discovers `*.test.luau` files recursively from the nearest project manifest, or from the current directory when no manifest exists. The scan skips symlinks and `.git`. Pass a directory to search there or a `.luau` file to run just that suite. Relative CLI paths resolve from your current directory. With a manifest, the tests themselves run from the project root. Each test file returns a table of named functions. A function receives the standard CLI context, and it passes if it returns without raising an error. Suites get fresh VMs, and cases within a suite share their VM. [Example suite](crates/fino/examples/reference-project/tests/lines.test.luau)
+
+```luau
+--!strict
+local test = require("@fino/test")
+
+return {
+    ["preserves order"] = function()
+        test.equal(table.concat({"tea", "coffee"}, ","), "tea,coffee")
+    end,
+    ["rejects a missing name"] = function()
+        test.throws(function() error("name required") end, "name required")
+    end,
+}
+```
+
+`equal(actual, expected)` uses Luau equality. `throws` checks that the callback raises and can match literal text in the error. Use `--filter TEXT` to select tests by a case-sensitive substring of `file::name`. The runner executes the top level of each discovered suite to find its cases and reports any suite load errors, even when the filter would skip all of its cases. Results are ordered by file and case name.
+
+`--json` writes a report to stdout on completion, with `passed`, `failed`, `tests`, and `suite_errors`. Each case has a `file`, `name`, and `status`, with an `error` on failure. Test logs from `print` and the standard I/O provider go to stderr. On Unix, stderr also receives native output and inherited subprocess logs. The exit status is `0` when all selected tests pass, `1` for a test or suite failure, and `2` when nothing matches or the command arguments or scan fail. On Unix, Ctrl-C exits with `130`.
+
+Try the line-count reference project with an installed `fino` on PATH. It checks the input in a dependency task and prints the count from a shared Luau module.
+
+```sh
+cd crates/fino/examples/reference-project
+fino tasks
+fino tasks run report
+fino check main.luau
+fino check tests/lines.test.luau
+fino test --json
+fino tasks watch report
+```
+
+The report prints `sample.txt: 2 lines`. While watch is running, change the word `lines` in the output format in `main.luau` to `rows` and save. The task graph runs again and prints `sample.txt: 2 rows`. [Reference project](crates/fino/examples/reference-project)
+
 ## Report Git status from the CLI and Rust
 
 The Lisp and strict Luau Git status examples use the same `@fino/process` API, parser, and formatter. The Lisp entry uses `->>` to compose the parser and directory grouping. Both workspaces hold raw paths, and the printed report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Lisp entry](crates/fino/examples/git-status/main.clj) · [Luau entry](crates/fino/examples/git-status/report.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)

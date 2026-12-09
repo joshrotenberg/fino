@@ -25,6 +25,7 @@ pub(crate) enum Module {
     Process,
     Task,
     TaskTypes,
+    Test,
 }
 
 impl Module {
@@ -51,6 +52,7 @@ impl Module {
             "@fino/process" => Some(Self::Process),
             "@fino/task" => Some(Self::Task),
             "@fino/task-types" => Some(Self::TaskTypes),
+            "@fino/test" => Some(Self::Test),
             _ => None,
         }
     }
@@ -78,6 +80,7 @@ impl Module {
             Self::Process => "@fino/process.luau",
             Self::Task => "@fino/task.luau",
             Self::TaskTypes => "@fino/task-types.luau",
+            Self::Test => "@fino/test.luau",
         }
     }
 
@@ -120,6 +123,7 @@ impl Module {
             Self::Process => include_str!("../stdlib/process.luau"),
             Self::Task => include_str!("../stdlib/task.luau"),
             Self::TaskTypes => include_str!("../stdlib/task-types.luau"),
+            Self::Test => include_str!("../stdlib/test.luau"),
         }
     }
 }

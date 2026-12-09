@@ -1,10 +1,13 @@
 mod cli_input;
+#[cfg(unix)]
+mod cli_output;
 mod cli_repl;
 mod image;
 #[cfg(all(feature = "mcp", unix))]
 mod mcp_serve;
 mod project;
 mod project_watch;
+mod test_runner;
 
 use std::{
     env,
@@ -27,6 +30,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino tasks
        fino tasks run NAME [ARG ...]
        fino tasks watch NAME [ARG ...]
+       fino test [PATH] [--filter TEXT] [--json]
        fino check FILE
        fino check [--lang fino|luau] -e SOURCE
        fino emit FILE
@@ -39,7 +43,7 @@ const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ..
 
 fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => status,
         Err(e) => {
             let _ = writeln!(io::stderr().lock(), "{e}");
             if e.downcast_ref::<mlua::Error>()
@@ -54,13 +58,14 @@ fn main() -> ExitCode {
     }
 }
 
-fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
+fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
     if let Some(payload) = image::payload()? {
         let (interactive, argv) = match args.split_first() {
             Some((flag, rest)) if flag == "-i" => (true, rest),
             _ => (false, args.as_slice()),
         };
-        return run(Program::Standalone(payload), argv, interactive, false);
+        run(Program::Standalone(payload), argv, interactive, false)?;
+        return Ok(ExitCode::SUCCESS);
     }
 
     let (mcp, args) = match args.as_slice() {
@@ -119,6 +124,7 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
         Some("build") if mcp => return Err("MCP is only available for direct script runs".into()),
         Some("build") => build(rest, namespaces)?,
         Some("tasks") => project_tasks(rest, mcp)?,
+        Some("test") => return test_runner::run(rest, mcp),
         Some("mcp") if mcp => {
             #[cfg(all(feature = "mcp", unix))]
             mcp_serve::run(rest)?;
@@ -128,7 +134,7 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
         Some("-i") => run_source(rest, true, mcp)?,
         _ => run_source(args, false, mcp)?,
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn build(args: &[OsString], namespaces: fino::Namespaces) -> Result<(), Box<dyn Error>> {
@@ -229,11 +235,11 @@ fn with_runtime(
     with_vm(interactive, &interrupt, |lua| execute(lua, &interrupt))
 }
 
-fn with_vm(
+fn with_vm<T>(
     interactive: bool,
     interrupt: &InterruptHandle,
-    execute: impl FnOnce(&Lua) -> Result<(), Box<dyn Error>>,
-) -> Result<(), Box<dyn Error>> {
+    execute: impl FnOnce(&Lua) -> Result<T, Box<dyn Error>>,
+) -> Result<T, Box<dyn Error>> {
     let lua = Lua::new();
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
     if interactive {
