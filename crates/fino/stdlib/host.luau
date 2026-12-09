@@ -11,10 +11,12 @@ export type Context = env.Context
     & fs.Context
     & fs.ListingContext
     & fs.GlobContext
+    & fs.WatchContext
     & io.InputContext
     & io.OutputContext
     & io.WriteContext
     & io.ErrorContext
+    & io.ErrorWriteContext
     & path.Context
     & process.Context
     & process.SpawnContext

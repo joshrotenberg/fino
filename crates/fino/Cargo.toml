@@ -15,6 +15,7 @@ glob = "0.3.4"
 mlua = { version = "=0.12.3", features = ["luau-jit"] }
 # The native analyzer shares the VM and compiler even in a downstream Cargo workspace.
 mlua-sys = "=0.14.0"
+notify = "9.0.0"
 rustyline = { version = "19.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

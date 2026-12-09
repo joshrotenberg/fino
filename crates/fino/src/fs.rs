@@ -3,6 +3,7 @@ use std::{fs, io};
 use mlua::{BorrowedStr, Error, Lua, MaybeSend, Table, Value};
 
 mod glob;
+mod watch;
 
 pub(crate) fn path_string(value: &Value, operation: &str) -> mlua::Result<BorrowedStr> {
     let Value::String(path) = value else {
@@ -35,7 +36,7 @@ pub fn filesystem(
     Ok(fs)
 }
 
-/// Create a disk-backed `ctx.fs` with `read`, `list`, and `glob`.
+/// Create a disk-backed `ctx.fs` with `read`, `list`, `glob`, and `watch`.
 /// Listing reports immediate entries. Globbing selects regular files.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
@@ -72,5 +73,6 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     provider.raw_set("glob", lua.create_function(glob::matching_files)?)?;
+    provider.raw_set("watch", lua.create_function(watch::begin)?)?;
     Ok(provider)
 }

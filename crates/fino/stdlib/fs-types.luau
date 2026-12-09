@@ -6,4 +6,7 @@ export type Entries = {Entry}
 export type ListingContext = {read fs: {list: (string) -> Entries}}
 export type Paths = {string}
 export type GlobContext = {read fs: {glob: (string, string) -> Paths}}
+export type WatchContext = {
+    read fs: {read watch: (owner: unknown, path: string, recursive: boolean?) -> (() -> boolean)},
+}
 return {}

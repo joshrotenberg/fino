@@ -112,6 +112,147 @@ fn wait_for_child(path: &Path) -> io::Result<Pid> {
     })
 }
 
+fn watch_project(mode: &str) -> io::Result<tempfile::TempDir> {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    fs::create_dir_all(root.join("src/deep"))?;
+    fs::write(root.join("src/deep/message.txt"), format!("{mode}\n"))?;
+    fs::write(root.join(format!("{mode}.hold")), "")?;
+    fs::write(
+        root.join("child.sh"),
+        r#"IFS= read -r mode < "$1" || exit 6
+printf '%s\n' "$$" > "$mode.pid"
+printf 'child %s started\n' "$mode"
+printf '%s\000\377' "$mode" >&2
+while test -f "$mode.hold"; do sleep 0.02; done
+printf 'child %s finished\n' "$mode"
+"#,
+    )?;
+    Ok(project)
+}
+
+fn watch_rebuild(root: &Path, timeout: &str, limit: &str) -> io::Result<Child> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/watch-rebuild.luau");
+    Command::new(env!("CARGO_BIN_EXE_fino"))
+        .arg(script)
+        .current_dir(root)
+        .args([
+            "src",
+            timeout,
+            limit,
+            "/bin/sh",
+            "child.sh",
+            "src/deep/message.txt",
+        ])
+        .stdout(fs::File::create(root.join("stdout"))?)
+        .stderr(fs::File::create(root.join("stderr"))?)
+        .spawn()
+}
+
+fn wait_for_output(path: &Path, expected: &[u8]) -> io::Result<()> {
+    wait_for(|| {
+        Ok(fs::read(path)?
+            .windows(expected.len())
+            .any(|part| part == expected)
+            .then_some(()))
+    })
+}
+
+fn stop_watch(cli: &mut Child) -> io::Result<()> {
+    if cli.try_wait()?.is_none() {
+        let _ = kill_process(Pid::from_child(cli), Signal::INT);
+        if wait_for(|| cli.try_wait()).is_err() {
+            let _ = cli.kill();
+        }
+    }
+    cli.wait()?;
+    Ok(())
+}
+
+#[test]
+fn watch_rebuild_streams_then_times_out_and_runs_the_queued_edit_in_the_same_cli() -> io::Result<()>
+{
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/watch-rebuild.luau");
+    fino::check_file(&script).map_err(io::Error::other)?;
+    let temp = watch_project("slow")?;
+    let root = temp.path();
+    let mut cli = watch_rebuild(root, "3000", "2")?;
+    let observed: io::Result<_> = (|| {
+        wait_for_output(&root.join("stdout"), b"child slow started\n")?;
+        wait_for_output(&root.join("stderr"), b"slow\0\xff")?;
+        let slow = wait_for_child(&root.join("slow.pid"))?;
+        test_kill_process(slow)?;
+
+        // A rapid edit and an atomic save while the first build still owns its child.
+        let source = root.join("src/deep/message.txt");
+        fs::write(&source, "intermediate\n")?;
+        let saved = root.join("saved.txt");
+        fs::write(&saved, "final\n")?;
+        fs::rename(saved, source)?;
+
+        wait_for_output(&root.join("stdout"), b"child final started\n")?;
+        let slow_at_rebuild = test_kill_process(slow);
+        Ok((wait_for(|| cli.try_wait())?, slow_at_rebuild))
+    })();
+    fs::remove_file(root.join("slow.hold"))?;
+    stop_watch(&mut cli)?;
+    let (status, slow_at_rebuild) = observed?;
+    assert_eq!(slow_at_rebuild, Err(rustix::io::Errno::SRCH));
+    assert!(
+        status.success(),
+        "{}",
+        fs::read_to_string(root.join("stdout"))?
+    );
+    assert_eq!(
+        fs::read(root.join("stdout"))?,
+        b"watching src\nbuild 1\nchild slow started\nbuild 2\nchild final started\nchild final finished\nbuild 2 exit 0\n"
+    );
+    assert_eq!(
+        fs::read(root.join("stderr"))?,
+        b"slow\0\xffbuild 1 timed out\nfinal\0\xff"
+    );
+    assert_eq!(
+        test_kill_process(wait_for_child(&root.join("final.pid"))?),
+        Err(rustix::io::Errno::SRCH)
+    );
+    Ok(())
+}
+
+#[test]
+fn watch_rebuild_ctrl_c_reaps_the_child_and_a_new_watch_runs() -> io::Result<()> {
+    let temp = watch_project("hold")?;
+    let root = temp.path();
+    let mut cli = watch_rebuild(root, "15000", "0")?;
+    let observed: io::Result<_> = (|| {
+        wait_for_output(&root.join("stdout"), b"child hold started\n")?;
+        let child = wait_for_child(&root.join("hold.pid"))?;
+        test_kill_process(child)?;
+        kill_process(Pid::from_child(&cli), Signal::INT)?;
+        Ok((wait_for(|| cli.try_wait())?, test_kill_process(child)))
+    })();
+    fs::remove_file(root.join("hold.hold"))?;
+    stop_watch(&mut cli)?;
+    let (exit, child_status) = observed?;
+    assert_eq!(exit.code(), Some(130));
+    assert_eq!(child_status, Err(rustix::io::Errno::SRCH));
+
+    fs::write(root.join("src/deep/message.txt"), "final\n")?;
+    let mut cli = watch_rebuild(root, "5000", "0")?;
+    let restarted: io::Result<_> = (|| {
+        wait_for_output(&root.join("stdout"), b"child final finished\n")?;
+        wait_for_output(&root.join("stdout"), b"build 1 exit 0\n")?;
+        let child = wait_for_child(&root.join("final.pid"))?;
+        let child_status = test_kill_process(child);
+        kill_process(Pid::from_child(&cli), Signal::INT)?;
+        Ok((wait_for(|| cli.try_wait())?, child_status))
+    })();
+    stop_watch(&mut cli)?;
+    let (exit, child_status) = restarted?;
+    assert_eq!(exit.code(), Some(130));
+    assert_eq!(child_status, Err(rustix::io::Errno::SRCH));
+    Ok(())
+}
+
 #[test]
 fn interrupted_inline_evaluation_does_not_print_its_return_value() -> io::Result<()> {
     let temp = tempfile::tempdir()?;

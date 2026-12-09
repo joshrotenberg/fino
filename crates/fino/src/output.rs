@@ -37,9 +37,15 @@ pub fn standard_output(lua: &Lua) -> mlua::Result<Table> {
     Ok(output)
 }
 
-/// Create a `ctx.io` provider with checked stdout writes and a stderr line writer.
+/// Create a `ctx.io` provider with byte and line writes on stdout and stderr.
 pub fn standard_io(lua: &Lua) -> mlua::Result<Table> {
     let output = standard_output(lua)?;
+    output.raw_set(
+        "write-error",
+        lua.create_function(|_, value| {
+            write_text(value, "write-error", "stderr", b"", io::stderr().lock())
+        })?,
+    )?;
     output.raw_set(
         "write-error-line",
         lua.create_function(|_, value| {

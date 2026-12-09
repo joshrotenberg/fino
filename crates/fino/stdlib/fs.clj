@@ -1,4 +1,5 @@
 (let [types (require "@fino/fs-types")
+      watching (require "@fino/fs-watch")
       read-lines
       (fn [^types.Context ctx ^string path]
         "Read a file into lines. LF and CRLF terminate a line."
@@ -27,4 +28,4 @@
         (let [ordered (table.clone (ctx.fs.glob directory pattern))]
           (table.sort ordered)
           ordered))]
-  {:read-lines read-lines :list list :glob glob})
+  {:read-lines read-lines :list list :glob glob :watch watching.watch})

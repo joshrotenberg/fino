@@ -12,7 +12,6 @@ pub(crate) struct ResourceOwner(Arc<Mutex<Option<Vec<Cleanup>>>>);
 impl UserData for ResourceOwner {}
 
 impl ResourceOwner {
-    #[cfg(unix)]
     pub(crate) fn register(
         &self,
         cleanup: impl FnOnce() -> mlua::Result<()> + Send + 'static,
