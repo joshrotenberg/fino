@@ -131,24 +131,24 @@ impl Analyzer {
     }
 }
 
-pub(crate) fn check_file(path: &Path, mcp: bool) -> Result<(), String> {
+pub(crate) fn check_file(path: &Path, namespaces: crate::Namespaces) -> Result<(), String> {
     check_graph(
         &ModuleId::file(path)?,
         path,
-        SourceFiles::recording().with_mcp(mcp),
+        SourceFiles::recording().with_namespaces(namespaces),
     )
 }
 
 pub(crate) fn check_inline(
     language: crate::InlineLanguage,
     text: &str,
-    mcp: bool,
+    namespaces: crate::Namespaces,
 ) -> Result<(), String> {
     let id = ModuleId::Inline(language);
     check_graph(
         &id,
         id.as_ref(),
-        SourceFiles::for_inline(language, text)?.with_mcp(mcp),
+        SourceFiles::for_inline(language, text)?.with_namespaces(namespaces),
     )
 }
 

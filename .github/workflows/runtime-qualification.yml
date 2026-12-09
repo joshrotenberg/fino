@@ -1,0 +1,37 @@
+name: Luau runtime qualification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: macos-aarch64
+          - runner: ubuntu-24.04
+            target: linux-x86_64
+          - runner: windows-2025
+            target: windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      FINO_QUALIFICATION_REPORT: ${{ github.workspace }}/qualification.json
+      FINO_QUALIFICATION_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 test --locked --release -p fino --test runtime_qualification --test namespaces -- --nocapture
+      - if: runner.os != 'Windows'
+        run: cargo +1.100.1 test --locked --release -p fino --test unix_process
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-${{ matrix.target }}
+          path: qualification.json
+          if-no-files-found: warn

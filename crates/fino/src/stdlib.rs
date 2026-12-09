@@ -1,5 +1,7 @@
 //! Sources shipped with the runner and the Rust library.
 
+use crate::namespaces::Namespace;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Module {
     Array,
@@ -13,6 +15,7 @@ pub(crate) enum Module {
     Io,
     IoTypes,
     Json,
+    LuneFs,
     Mcp,
     Path,
     PathTypes,
@@ -33,6 +36,7 @@ impl Module {
             "@fino/io" => Some(Self::Io),
             "@fino/io-types" => Some(Self::IoTypes),
             "@fino/json" => Some(Self::Json),
+            "@lune/fs" => Some(Self::LuneFs),
             "@fino/mcp" => Some(Self::Mcp),
             "@fino/path" => Some(Self::Path),
             "@fino/path-types" => Some(Self::PathTypes),
@@ -54,6 +58,7 @@ impl Module {
             Self::Io => "@fino/io.clj",
             Self::IoTypes => "@fino/io-types.luau",
             Self::Json => "@fino/json.luau",
+            Self::LuneFs => "@lune/fs.luau",
             Self::Mcp => "@fino/mcp.luau",
             Self::Path => "@fino/path.clj",
             Self::PathTypes => "@fino/path-types.luau",
@@ -65,7 +70,15 @@ impl Module {
         match self {
             Self::Csv => Some(NativeModule::Csv),
             Self::Json => Some(NativeModule::Json),
+            Self::LuneFs => Some(NativeModule::LuneFs),
             _ => None,
+        }
+    }
+
+    pub(crate) fn namespace(self) -> Option<Namespace> {
+        match self {
+            Self::Mcp => Some(Namespace::Mcp),
+            _ => self.native().and_then(NativeModule::namespace),
         }
     }
 
@@ -82,6 +95,7 @@ impl Module {
             Self::Io => include_str!("../stdlib/io.clj"),
             Self::IoTypes => include_str!("../stdlib/io-types.luau"),
             Self::Json => include_str!("../stdlib/json.luau"),
+            Self::LuneFs => include_str!("../stdlib/lune-fs.luau"),
             Self::Mcp => include_str!("../stdlib/mcp.luau"),
             Self::Path => include_str!("../stdlib/path.clj"),
             Self::PathTypes => include_str!("../stdlib/path-types.luau"),
@@ -95,13 +109,22 @@ impl Module {
 pub(crate) enum NativeModule {
     Csv,
     Json,
+    LuneFs,
 }
 
 impl NativeModule {
+    pub(crate) fn namespace(self) -> Option<Namespace> {
+        match self {
+            Self::LuneFs => Some(Namespace::LuneFs),
+            _ => None,
+        }
+    }
+
     pub(crate) fn initialize(self, lua: &mlua::Lua) -> mlua::Result<mlua::Table> {
         match self {
             Self::Csv => crate::csv::module(lua),
             Self::Json => crate::json::module(lua),
+            Self::LuneFs => crate::namespaces::lune_fs(lua),
         }
     }
 }

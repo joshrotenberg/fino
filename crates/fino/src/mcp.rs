@@ -6,7 +6,7 @@ use serde_json::{Map, Value as Json};
 use tokio::{process::Command, runtime::Runtime};
 use tower_mcp::client::{ClientTransport, McpClient, StdioClientTransport};
 
-use crate::{InlineLanguage, InterruptHandle, check, modules::McpEnabled};
+use crate::{InlineLanguage, InterruptHandle, Namespaces, check, namespaces::McpEnabled};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -31,12 +31,12 @@ pub fn install(lua: &Lua, ctx: &Table, interrupt: InterruptHandle) -> mlua::Resu
 
 /// Check a file with the MCP extension enabled. This starts no MCP server.
 pub fn check_file(path: &Path) -> Result<(), String> {
-    check::check_file(path, true)
+    check::check_file(path, Namespaces::default().with_mcp())
 }
 
 /// Check inline source with the MCP extension enabled.
 pub fn check_inline(language: InlineLanguage, source: &str) -> Result<(), String> {
-    check::check_inline(language, source, true)
+    check::check_inline(language, source, Namespaces::default().with_mcp())
 }
 
 fn with_stdio(

@@ -282,8 +282,6 @@ pub(crate) fn source_diagnostic(
     ))
 }
 
-pub(crate) struct McpEnabled;
-
 // A single check owns the exact source snapshots compiled in either phase.
 // Recording them also discovers dynamically selected helpers that were loaded
 // by a macro even when the call disappears from the expanded runtime program.
@@ -291,7 +289,7 @@ type Snapshots = HashMap<ModuleId, Arc<ModuleSource>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct SourceFiles {
-    mcp: bool,
+    namespaces: crate::Namespaces,
     snapshots: Option<Arc<Mutex<Snapshots>>>,
     candidates: Option<Arc<Mutex<BTreeSet<PathBuf>>>>,
     inline: Option<Arc<InlineSource>>,
@@ -305,11 +303,11 @@ struct InlineSource {
 
 impl SourceFiles {
     pub fn for_vm(lua: &Lua) -> Self {
-        Self::default().with_mcp(lua.app_data_ref::<McpEnabled>().is_some())
+        Self::default().with_namespaces(crate::Namespaces::for_vm(lua))
     }
 
-    pub fn with_mcp(mut self, enabled: bool) -> Self {
-        self.mcp = enabled;
+    pub fn with_namespaces(mut self, namespaces: crate::Namespaces) -> Self {
+        self.namespaces = namespaces;
         self
     }
 
@@ -355,11 +353,9 @@ impl SourceFiles {
 
     pub fn resolve(&self, importer: &ModuleId, spec: &str) -> Result<ModuleId, String> {
         if let Some(module) = stdlib::Module::named(spec) {
-            if module == stdlib::Module::Mcp && !self.mcp {
-                if self.candidates.is_some() {
-                    return Err("@fino/mcp is only available for direct script runs".into());
-                }
-                return Err("@fino/mcp requires opt-in (fino --mcp or fino::mcp::install)".into());
+            if let Some(namespace) = module.namespace() {
+                self.namespaces
+                    .require(namespace, self.candidates.is_some())?;
             }
             return Ok(ModuleId::Standard(module));
         }
@@ -469,7 +465,7 @@ pub(crate) fn load_inline(
 ) -> mlua::Result<Function> {
     let files = SourceFiles::for_inline(language, text)
         .map_err(Error::runtime)?
-        .with_mcp(lua.app_data_ref::<McpEnabled>().is_some());
+        .with_namespaces(crate::Namespaces::for_vm(lua));
     let id = ModuleId::Inline(language);
     let source = files.read(&id);
     crate::InterruptHandle::check_active()?;

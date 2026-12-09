@@ -192,6 +192,15 @@ impl Collector {
 /// Expand and compile the entry and all of its statically imported runtime
 /// modules. Macros and their private helpers run only in the build phase.
 pub fn build(entry: &Path, bytecode: bool) -> Result<BuiltBundle, String> {
+    build_with_namespaces(entry, bytecode, crate::Namespaces::default())
+}
+
+/// Build for a target that supplies the given optional namespaces.
+pub fn build_with_namespaces(
+    entry: &Path,
+    bytecode: bool,
+    namespaces: crate::Namespaces,
+) -> Result<BuiltBundle, String> {
     let entry = entry
         .canonicalize()
         .map_err(|e| format!("{}: {e}", entry.display()))?;
@@ -202,7 +211,7 @@ pub fn build(entry: &Path, bytecode: bool) -> Result<BuiltBundle, String> {
         Vec::new()
     };
     let mut collector = Collector {
-        files: SourceFiles::for_bundle(),
+        files: SourceFiles::for_bundle().with_namespaces(namespaces),
         compiler,
         root: entry.parent().unwrap_or(Path::new(".")).to_owned(),
         ids: HashMap::new(),
@@ -275,6 +284,7 @@ pub unsafe fn load(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedBundle> {
 }
 
 /// Load a bundled module or prepare a top-level script without evaluating it.
+/// Install providers for all optional namespaces in the bundle before loading.
 ///
 /// # Safety
 /// The bytes must be the unmodified payload created by this runner's
@@ -287,6 +297,14 @@ pub unsafe fn load_entry(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedEntry>
     let size = usize::try_from(length).map_err(Error::external)?;
     let manifest: Manifest =
         serde_json::from_slice(take(&mut bytes, size)?).map_err(Error::external)?;
+    let namespaces = crate::Namespaces::for_vm(lua);
+    for module in &manifest.modules {
+        if let Some(namespace) = module.native.and_then(NativeModule::namespace) {
+            namespaces
+                .require(namespace, true)
+                .map_err(Error::runtime)?;
+        }
+    }
     let loader = take(&mut bytes, manifest.loader_size)?;
     let (mode, support) = loader_chunk(manifest.bytecode_abi.as_deref(), loader)?;
     let (make_require, load_module): (Function, Function) = lua

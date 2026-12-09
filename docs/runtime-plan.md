@@ -13,7 +13,7 @@ Fino embeds upstream Luau, including its compiler and native codegen, through `m
 
 Start with an inventory against pinned Lune, Lute, and Bun releases. For each public capability, record a reference example, the Fino equivalent or planned work, platform differences, and a reproducible check. Include specialized surfaces such as Lune's Roblox asset tools and Lute's syntax and VM tooling in that inventory. Use side-by-side fixtures to choose where a compatible import, reusable library, or small shim pays off. Keep `@fino/*` as Fino's documented API. [Lune API reference](https://lune-org.github.io/docs/api-reference/fs/) · [Lute standard library](https://lute.luau.org/std/) · [Lute CLI](https://lute.luau.org/cli/) · [Bun toolkit](https://bun.com/docs) · [Bun executables](https://bun.sh/docs/compiler/executables)
 
-The first runnable slice pins Lune and Lute and compares filesystem and subprocess behavior against Fino. [Compatibility inventory and fixtures](runtime-compatibility.md)
+The pinned compatibility inventory covers filesystem, subprocess, scheduler and loopback HTTP behavior. The read-only Lune filesystem adapter exercises the shared provider and resolver contract. [Compatibility fixtures](runtime-compatibility.md) · [Namespace and grant contract](runtime-namespaces.md) · [Platform qualification](runtime-qualification.md)
 
 ## Runtime contracts
 

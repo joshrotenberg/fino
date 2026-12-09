@@ -1,9 +1,10 @@
-"""Run the filesystem and subprocess fixtures against the pinned releases."""
+"""Run the compatibility fixtures against the pinned releases."""
 
 import argparse
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,10 @@ EXPECTED = {
     "lune": [FILESYSTEM, MUTATION, CAPTURE, INPUT, "process handle: read, write, close, wait"],
     "lute": [FILESYSTEM, MUTATION, CAPTURE],
 }
+ASYNC = [
+    "scheduler: immediate spawn, deferred callback, timer, cancellation",
+    "http: loopback POST, bytes, headers, non-success response, server close",
+]
 
 
 def executable(name):
@@ -37,6 +42,40 @@ def run(argv, **options):
             f"{result.stdout}{result.stderr}"
         )
     return result
+
+
+def expect(name, result, expected):
+    actual = result.stdout.splitlines()
+    if actual != expected or result.stderr:
+        raise SystemExit(f"{name}: expected {expected!r}, got {actual!r}\nstderr: {result.stderr}")
+
+
+def check_async(lune, lute, fino):
+    env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+    # Lune 0.11.2 binds port zero but its handle does not expose the assigned port.
+    # Select an ephemeral port and retry only if another socket takes it before Lune.
+    for _ in range(3):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        result = subprocess.run(
+            [lune, "run", HERE / "lune-async.luau", str(port)],
+            capture_output=True, text=True, env=env, timeout=15,
+        )
+        if result.returncode == 0 or "address already in use" not in result.stderr.lower():
+            break
+    if result.returncode:
+        raise SystemExit(f"lune async exited {result.returncode}\n{result.stdout}{result.stderr}")
+    expect("lune async", result, ASYNC)
+    expect("lute async", run([lute, "run", HERE / "lute-async.luau"], env=env), ASYNC)
+    for namespace in ("@fino/task", "@fino/net"):
+        result = subprocess.run(
+            [fino, "check", "--lang", "luau", "-e", f'--!strict\nreturn require("{namespace}")'],
+            capture_output=True, text=True, timeout=15,
+        )
+        if result.returncode == 0 or "Unknown require" not in result.stderr or namespace not in result.stderr:
+            raise SystemExit(f"expected unavailable import {namespace}\n{result.stdout}{result.stderr}")
+    print("scheduler and HTTP: Lune and Lute passed, Fino imports unavailable")
 
 
 def main():
@@ -65,14 +104,11 @@ def main():
                 [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"],
                 env=env,
             )
-            actual = result.stdout.splitlines()
-            if actual != expected or result.stderr:
-                raise SystemExit(
-                    f"{name}: expected {expected!r}, got {actual!r}\nstderr: {result.stderr}"
-                )
+            expect(name, result, expected)
             if (scratch / "mutation").exists():
                 raise SystemExit(f"{name}: mutation fixture did not remove its directory")
-            print(f"{name}: {len(actual)} probes passed")
+            print(f"{name}: {len(expected)} filesystem/process probes passed")
+    check_async(args.lune, args.lute, args.fino)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ mod json;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 mod modules;
+mod namespaces;
 mod output;
 mod paths;
 mod process;
@@ -27,6 +28,7 @@ pub use interrupt::{InterruptHandle, Interrupted};
 pub use introspection::remap_runtime_error;
 pub use mlua;
 use mlua::{Function, Lua, Table, Value};
+pub use namespaces::{Namespaces, install_lune_fs};
 pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
 pub use process::ProcessError;
@@ -63,7 +65,16 @@ pub fn load_inline(lua: &Lua, language: InlineLanguage, source: &str) -> mlua::R
 
 /// Check inline source and its imports without executing the compiled chunk.
 pub fn check_inline(language: InlineLanguage, source: &str) -> Result<(), String> {
-    check::check_inline(language, source, false)
+    check_inline_with_namespaces(language, source, Namespaces::default())
+}
+
+/// Check inline source with an explicit set of optional built-in imports.
+pub fn check_inline_with_namespaces(
+    language: InlineLanguage,
+    source: &str,
+    namespaces: Namespaces,
+) -> Result<(), String> {
+    check::check_inline(language, source, namespaces)
 }
 
 /// Load a module's exports or compile a top-level script for execution
@@ -114,7 +125,12 @@ pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<T
 
 /// Check the reachable module graph. Runtime entry points stay dormant.
 pub fn check_file(path: &Path) -> Result<(), String> {
-    check::check_file(path, false)
+    check_file_with_namespaces(path, Namespaces::default())
+}
+
+/// Check a file for a host that supplies the given optional namespaces.
+pub fn check_file_with_namespaces(path: &Path, namespaces: Namespaces) -> Result<(), String> {
+    check::check_file(path, namespaces)
 }
 
 /// Return a module's Luau source, expanding macros for Fino files.

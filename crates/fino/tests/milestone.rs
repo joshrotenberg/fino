@@ -4,6 +4,9 @@ use std::process::{Command, Output};
 
 use mlua::{Function, Lua, Table};
 
+#[path = "fixtures/native_execution.rs"]
+mod native_execution;
+
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total")
 }
@@ -154,11 +157,6 @@ fn rust_can_reuse_the_exported_function_on_its_own_row() -> mlua::Result<()> {
 #[test]
 fn row_helper_obeys_the_embedding_hosts_native_setting() -> mlua::Result<()> {
     use mlua::{chunk::Compiler, ffi};
-    // Frame 0 is this probe; frame 1 is the Luau function doing the arithmetic.
-    unsafe extern "C-unwind" fn executing_native(state: *mut ffi::lua_State) -> std::ffi::c_int {
-        unsafe { ffi::lua_pushboolean(state, ffi::lua_incustomexecution(state, 1)) };
-        1
-    }
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
     copy_example(dir);
@@ -184,7 +182,7 @@ fn row_helper_obeys_the_embedding_hosts_native_setting() -> mlua::Result<()> {
         lua.enable_jit(enabled);
         lua.set_compiler(Compiler::new().set_type_info_level(1));
         // SAFETY: the callback matches the Luau C ABI and pushes one result.
-        let probe = unsafe { lua.create_c_function(executing_native) }?;
+        let probe = unsafe { lua.create_c_function(native_execution::executing_native) }?;
         lua.globals().set("native_probe", probe)?;
         let exports = fino::load_module(&lua, &dir.join("main.clj"))?;
         let row = lua.create_table_from([("quantity", 4), ("price", 5), ("total", 0)])?;

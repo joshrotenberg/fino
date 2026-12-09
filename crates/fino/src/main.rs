@@ -76,6 +76,7 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
     let Some((first, rest)) = args.split_first() else {
         return Err(USAGE.into());
     };
+    let namespaces = fino::Namespaces::default().with_lune_fs();
     match first.to_str() {
         Some("--help" | "-h") if rest.is_empty() => writeln!(io::stdout().lock(), "{USAGE}")?,
         Some("--version" | "-V") if rest.is_empty() => {
@@ -87,11 +88,12 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
                 return Err(USAGE.into());
             }
             #[cfg(feature = "mcp")]
-            if mcp {
-                fino::mcp::check_inline(language, text)?;
-                return Ok(());
-            }
-            fino::check_inline(language, text)?;
+            let namespaces = if mcp {
+                namespaces.with_mcp()
+            } else {
+                namespaces
+            };
+            fino::check_inline_with_namespaces(language, text, namespaces)?;
         }
         Some("check" | "emit") => {
             let [file] = rest else {
@@ -100,11 +102,12 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
             let path = Path::new(file);
             if first == "check" {
                 #[cfg(feature = "mcp")]
-                if mcp {
-                    fino::mcp::check_file(path)?;
-                    return Ok(());
-                }
-                fino::check_file(path)?;
+                let namespaces = if mcp {
+                    namespaces.with_mcp()
+                } else {
+                    namespaces
+                };
+                fino::check_file_with_namespaces(path, namespaces)?;
             } else {
                 io::stdout()
                     .lock()
@@ -112,7 +115,7 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
             }
         }
         Some("build") if mcp => return Err("MCP is only available for direct script runs".into()),
-        Some("build") => build(rest)?,
+        Some("build") => build(rest, namespaces)?,
         Some("tasks") => project_tasks(rest, mcp)?,
         Some("mcp") if mcp => {
             #[cfg(all(feature = "mcp", unix))]
@@ -126,7 +129,7 @@ fn dispatch(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+fn build(args: &[OsString], namespaces: fino::Namespaces) -> Result<(), Box<dyn Error>> {
     if let [flag] = args
         && (flag == "--help" || flag == "-h")
     {
@@ -143,7 +146,7 @@ fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if flag != "-o" {
         return Err(BUILD_USAGE.into());
     }
-    let bundle = fino::bundle::build(Path::new(entry), bytecode)?;
+    let bundle = fino::bundle::build_with_namespaces(Path::new(entry), bytecode, namespaces)?;
     image::write(Path::new(output), &bundle.payload, &bundle.inputs)
 }
 
@@ -378,7 +381,9 @@ fn cli_context(
     #[cfg_attr(not(feature = "mcp"), allow(unused_variables))] mcp: bool,
 ) -> mlua::Result<Table> {
     let ctx = fino::standard_context(lua, interrupt.clone())?;
-    ctx.raw_set("fs", fino::disk_filesystem(lua)?)?;
+    let filesystem = fino::disk_filesystem(lua)?;
+    fino::install_lune_fs(lua, &filesystem)?;
+    ctx.raw_set("fs", filesystem)?;
     ctx.raw_set("path", fino::native_paths(lua)?)?;
     let io = fino::standard_io(lua)?;
     input.install(lua, &io)?;
