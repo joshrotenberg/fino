@@ -47,3 +47,30 @@ assert(result.success and result.stdout == "hello shell\n")
 ```
 
 Use `run` and `spawn` for direct argv execution or to choose a different shell explicitly. The shell fixture exchanges live input and output, cancels its first scope on a timer, and starts another shell in the same VM. An embedded test also checks that scope cancellation terminates a background command in the same process group. [Runnable shell fixture](../crates/fino/examples/process-shell.luau) · [CLI and embedding tests](../crates/fino/tests/process_shell.rs)
+
+## Argv pipelines
+
+`process.pipeline(ctx, scope, stages, options?)` starts a nonempty list of argv arrays in a Unix task scope. The optional `cwd` and `env` apply to all stages. The host connects each stage's stdout to the next stage's stdin with an OS pipe, so the consumer sets the pace of the producer.
+
+```luau
+task.scope(ctx, function(scope)
+    local pipeline = process.pipeline(ctx, scope, {
+        {"/usr/bin/printf", "%s", "hello"},
+        {"/usr/bin/tr", "a-z", "A-Z"},
+    })
+    pipeline.close_stdin()
+    local chunk = pipeline.read_stdout()
+    while chunk ~= nil do
+        print(chunk)
+        chunk = pipeline.read_stdout()
+    end
+    for index, exit in pipeline.wait() do
+        assert(exit.success, "stage " .. index .. " failed")
+    end
+end)
+```
+
+- `write(data)` and `close_stdin()` operate on the first stage. `read_stdout(size?)` reads the last stage. `read_stderr(stage, size?)` reads stderr for a one-based stage index. Pipe boundaries and byte-size limits match live child handles.
+- Use separate tasks to write stdin and drain output when either can fill a pipe. Drain each stage's stderr when it can produce substantial output. An unread full pipe can stall `wait()`.
+- `pids` and the exit statuses from `wait()` follow stage order. A nonzero exit appears in its stage's status. A child that fails to start raises an error and any stages already started are stopped and reaped before it returns.
+- Schedule a scope timer to cancel a pipeline on a deadline. The same scope cleanup owns every live stage, including on host interruption. [Runnable pipeline fixture](../crates/fino/examples/process-pipeline.luau) · [CLI and embedding tests](../crates/fino/tests/process_pipeline.rs)

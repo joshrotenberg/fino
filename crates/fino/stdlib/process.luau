@@ -55,6 +55,17 @@ type LivePipes = {
 export type SpawnContext = {
     read process: {read spawn: (owner: unknown, Args, SpawnOptions?) -> LivePipes},
 }
+export type PipelineContext = {
+    read process: {read pipeline: (owner: unknown, {Args}, SpawnOptions?) -> {LivePipes}},
+}
+export type Pipeline = {
+    read pids: {number},
+    read write: (data: string) -> (),
+    read close_stdin: () -> (),
+    read read_stdout: Reader,
+    read read_stderr: (stage: number, size: number?) -> string?,
+    read wait: () -> {ExitStatus},
+}
 
 local POLL_INTERVAL = 0.005
 
@@ -87,9 +98,7 @@ local function shell(ctx: Context, source: string, args: Args?, options: RunOpti
     return run(ctx, shellArgv(source, args), options)
 end
 
-local function spawn(ctx: SpawnContext, scope: task.Scope, argv: Args, options: SpawnOptions?): Child
-    local pipes = ctx.process.spawn(scope.resource_owner(), argv, options)
-
+local function childHandle(scope: task.Scope, pipes: LivePipes): Child
     local function read(pipe: Reader, size: number?): string?
         scope.resource_owner()
         while true do
@@ -137,8 +146,41 @@ local function spawn(ctx: SpawnContext, scope: task.Scope, argv: Args, options: 
     })
 end
 
+local function spawn(ctx: SpawnContext, scope: task.Scope, argv: Args, options: SpawnOptions?): Child
+    return childHandle(scope, ctx.process.spawn(scope.resource_owner(), argv, options))
+end
+
 local function spawnShell(ctx: SpawnContext, scope: task.Scope, source: string, args: Args?, options: SpawnOptions?): Child
     return spawn(ctx, scope, shellArgv(source, args), options)
 end
 
-return {run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell}
+local function pipeline(ctx: PipelineContext, scope: task.Scope, stages: {Args}, options: SpawnOptions?): Pipeline
+    local children: {Child} = {}
+    local pids: {number} = {}
+    for index, pipes in ctx.process.pipeline(scope.resource_owner(), stages, options) do
+        children[index] = childHandle(scope, pipes)
+        pids[index] = pipes.pid
+    end
+    local first = children[1]
+    local last = children[#children]
+    return table.freeze({
+        pids = table.freeze(pids),
+        write = first.write,
+        close_stdin = first.close_stdin,
+        read_stdout = last.read_stdout,
+        read_stderr = function(stage, size)
+            assert(type(stage) == "number" and stage % 1 == 0 and stage >= 1 and stage <= #children,
+                "pipeline stage index is out of range")
+            return children[stage].read_stderr(size)
+        end,
+        wait = function(): {ExitStatus}
+            local statuses: {ExitStatus} = {}
+            for index, child in children do
+                statuses[index] = child.wait()
+            end
+            return statuses
+        end,
+    })
+end
+
+return {run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline}

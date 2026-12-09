@@ -7,17 +7,20 @@ use crate::{
 use std::{
     io::{self, Read, Write},
     os::{fd::AsFd, unix::process::ExitStatusExt},
-    process::{Child, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
 };
 
 use mlua::{AnyUserData, Error, ErrorContext, Function, Lua, LuaString, Table};
 
-#[derive(Clone, Default)]
-struct LiveChild(Arc<Mutex<Option<OwnedChild>>>);
+#[derive(Clone)]
+struct LiveChild {
+    child: Arc<Mutex<Option<OwnedChild>>>,
+    operation: Operation,
+}
 
-fn io_error(error: io::Error) -> Error {
-    Error::external(ProcessError::io("io", error).for_spawn())
+fn io_error(operation: Operation, error: io::Error) -> Error {
+    Error::external(ProcessError::io("io", error).for_operation(operation))
 }
 
 fn would_retry(error: &io::Error) -> bool {
@@ -28,19 +31,47 @@ fn would_retry(error: &io::Error) -> bool {
 }
 
 impl LiveChild {
+    fn register(owner: &ResourceOwner, operation: Operation) -> mlua::Result<Self> {
+        let handle = Self {
+            child: Arc::default(),
+            operation,
+        };
+        let cleanup = handle.clone();
+        owner.register(move || cleanup.close())?;
+        Ok(handle)
+    }
+
+    fn prepare(&self, lua: &Lua, child: &OwnedChild) -> mlua::Result<Table> {
+        for fd in [
+            child.child.stdin.as_ref().map(AsFd::as_fd),
+            child.child.stdout.as_ref().map(AsFd::as_fd),
+            child.child.stderr.as_ref().map(AsFd::as_fd),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            nonblocking(&fd).map_err(|error| io_error(self.operation, error))?;
+        }
+        self.table(lua, child.child.id())
+    }
+
+    fn attach(self, child: OwnedChild) {
+        *self.child.lock().unwrap() = Some(child);
+    }
+
     fn access<T>(
         &self,
         operation: impl FnOnce(&mut OwnedChild) -> mlua::Result<T>,
     ) -> mlua::Result<T> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.child.lock().unwrap();
         let child = state
             .as_mut()
-            .ok_or_else(|| Operation::Spawn.invalid("child scope has closed"))?;
+            .ok_or_else(|| self.operation.invalid("child scope has closed"))?;
         operation(child)
     }
 
     fn close(&self) -> mlua::Result<()> {
-        let Some(mut child) = self.0.lock().unwrap().take() else {
+        let Some(mut child) = self.child.lock().unwrap().take() else {
             return Ok(());
         };
         child.child.stdin.take();
@@ -49,8 +80,13 @@ impl LiveChild {
         if child.reaped {
             return Ok(());
         }
-        let killed = child.kill().map_err(io_error);
-        let waited = child.wait().map(|_| ()).map_err(io_error);
+        let killed = child
+            .kill()
+            .map_err(|error| io_error(self.operation, error));
+        let waited = child
+            .wait()
+            .map(|_| ())
+            .map_err(|error| io_error(self.operation, error));
         match (killed, waited) {
             (Err(error), Err(reap)) => Err(error.context(format!("reap: {reap}"))),
             (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
@@ -67,7 +103,7 @@ impl LiveChild {
         lua.create_function(move |lua, limit: Option<usize>| {
             let limit = limit.unwrap_or(PIPE_CHUNK);
             if !(1..=PIPE_CHUNK).contains(&limit) {
-                return Err(Operation::Spawn.invalid(format!(
+                return Err(handle.operation.invalid(format!(
                     "read size must be between 1 and {PIPE_CHUNK} bytes"
                 )));
             }
@@ -84,7 +120,7 @@ impl LiveChild {
                     }
                     Ok(count) => Ok(Some(count)),
                     Err(error) if would_retry(&error) => Ok(None),
-                    Err(error) => Err(io_error(error)),
+                    Err(error) => Err(io_error(handle.operation, error)),
                 }
             })?;
             // nil means would block. An empty string is EOF.
@@ -112,23 +148,23 @@ impl LiveChild {
                 let bytes = data.as_bytes();
                 let remaining = bytes
                     .get(offset..)
-                    .ok_or_else(|| Operation::Spawn.invalid("stdin offset is out of range"))?;
+                    .ok_or_else(|| writer.operation.invalid("stdin offset is out of range"))?;
                 writer.access(|child| {
                     let stdin = child
                         .child
                         .stdin
                         .as_mut()
-                        .ok_or_else(|| Operation::Spawn.invalid("child stdin has closed"))?;
+                        .ok_or_else(|| writer.operation.invalid("child stdin has closed"))?;
                     if remaining.is_empty() {
                         return Ok(0);
                     }
                     match stdin.write(&remaining[..remaining.len().min(PIPE_CHUNK)]) {
-                        Ok(0) => {
-                            Err(Operation::Spawn.invalid("child stdin stopped accepting input"))
-                        }
+                        Ok(0) => Err(writer
+                            .operation
+                            .invalid("child stdin stopped accepting input")),
                         Ok(count) => Ok(count),
                         Err(error) if would_retry(&error) => Ok(0),
-                        Err(error) => Err(io_error(error)),
+                        Err(error) => Err(io_error(writer.operation, error)),
                     }
                 })
             })?,
@@ -154,7 +190,7 @@ impl LiveChild {
                     }
                     Ok(None) => Ok(None),
                     Err(error) if would_retry(&error) => Ok(None),
-                    Err(error) => Err(io_error(error)),
+                    Err(error) => Err(io_error(waiter.operation, error)),
                 })?;
                 status
                     .map(|status| exit_table(lua, status.code(), status.signal()))
@@ -172,34 +208,67 @@ pub(in crate::process) fn spawn(
     request: Request,
     interrupt: &InterruptHandle,
 ) -> mlua::Result<Table> {
+    let operation = Operation::Spawn;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
-    let mut command = command(&request).map_err(|error| Error::external(error.for_spawn()))?;
+    let mut command =
+        command(&request).map_err(|error| Error::external(error.for_operation(operation)))?;
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let handle = LiveChild::default();
-    let cleanup = handle.clone();
-    // Attach ownership before spawning. Rust owns the child locally until
-    // every pipe and Lua handle has been prepared.
-    owner.register(move || cleanup.close())?;
+    let handle = LiveChild::register(&owner, operation)?;
+    let child = start(&mut command, operation, interrupt)?;
+    let result = handle.prepare(lua, &child)?;
+    handle.attach(child);
+    Ok(result)
+}
+
+fn start(
+    command: &mut Command,
+    operation: Operation,
+    interrupt: &InterruptHandle,
+) -> mlua::Result<OwnedChild> {
     interrupt.check()?;
-    let child = OwnedChild::new(
+    command
+        .spawn()
+        .map(OwnedChild::new)
+        .map_err(|error| Error::external(ProcessError::io("spawn", error).for_operation(operation)))
+}
+
+pub(in crate::process) fn spawn_pipeline(
+    lua: &Lua,
+    owner: AnyUserData,
+    requests: Vec<Request>,
+    interrupt: &InterruptHandle,
+) -> mlua::Result<Table> {
+    let operation = Operation::Pipeline;
+    let owner = owner.borrow::<ResourceOwner>()?.clone();
+    let result = lua.create_table_with_capacity(requests.len(), 0)?;
+    let mut pending = Vec::with_capacity(requests.len());
+    let mut upstream = None;
+
+    for (index, request) in requests.iter().enumerate() {
+        let mut command =
+            command(request).map_err(|error| Error::external(error.for_operation(operation)))?;
         command
-            .spawn()
-            .map_err(|error| Error::external(ProcessError::io("spawn", error).for_spawn()))?,
-    );
-    for fd in [
-        child.child.stdin.as_ref().map(AsFd::as_fd),
-        child.child.stdout.as_ref().map(AsFd::as_fd),
-        child.child.stderr.as_ref().map(AsFd::as_fd),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        nonblocking(&fd).map_err(io_error)?;
+            .stdin(upstream.take().map_or_else(Stdio::piped, Stdio::from))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let handle = LiveChild::register(&owner, operation)?;
+        let mut child = start(&mut command, operation, interrupt)
+            .map_err(|error| error.context(format!("pipeline stage {}", index + 1)))?;
+        if index + 1 < requests.len() {
+            // Hand off the blocking pipe before configuring the host-facing ends.
+            upstream = Some(child.child.stdout.take().expect("piped stdout"));
+        }
+        result.raw_set(index + 1, handle.prepare(lua, &child)?)?;
+        pending.push((handle, child));
     }
-    let result = handle.table(lua, child.child.id())?;
-    *handle.0.lock().unwrap() = Some(child);
+
+    // A partial launch leaves every started child owned by the Rust stack.
+    for (handle, child) in pending {
+        handle.attach(child);
+    }
+    result.set_readonly(true);
     Ok(result)
 }

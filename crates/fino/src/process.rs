@@ -14,6 +14,7 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 enum Operation {
     Run,
     Spawn,
+    Pipeline,
 }
 
 impl Operation {
@@ -21,6 +22,7 @@ impl Operation {
         match self {
             Self::Run => "ctx.process.run",
             Self::Spawn => "ctx.process.spawn",
+            Self::Pipeline => "ctx.process.pipeline",
         }
     }
 
@@ -248,8 +250,8 @@ impl ProcessError {
         }
     }
 
-    fn for_spawn(mut self) -> Self {
-        self.operation = Operation::Spawn;
+    fn for_operation(mut self, operation: Operation) -> Self {
+        self.operation = operation;
         self
     }
 }
@@ -277,6 +279,7 @@ impl std::error::Error for ProcessError {}
 pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {
     let module = lua.create_table()?;
     let run_interrupt = interrupt.clone();
+    let spawn_interrupt = interrupt.clone();
     module.raw_set(
         "run",
         lua.create_function(move |lua, args: MultiValue| {
@@ -294,17 +297,68 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
             move |lua, (owner, argv, opts): (AnyUserData, Value, Value)| {
                 let request =
                     Request::parse(MultiValue::from_vec(vec![argv, opts]), Operation::Spawn)?;
-                spawn(lua, owner, request, &interrupt)
+                spawn(lua, owner, request, &spawn_interrupt)
+            },
+        )?,
+    )?;
+    module.raw_set(
+        "pipeline",
+        lua.create_function(
+            move |lua, (owner, stages, opts): (AnyUserData, Value, Value)| {
+                let requests = pipeline_requests(stages, opts)?;
+                spawn_pipeline(lua, owner, requests, &interrupt)
             },
         )?,
     )?;
     Ok(module)
 }
 
+fn pipeline_requests(stages: Value, options: Value) -> mlua::Result<Vec<Request>> {
+    let op = Operation::Pipeline;
+    let invalid = || op.invalid("stages must be a nonempty dense sequence of argv arrays");
+    let Value::Table(stages) = stages else {
+        return Err(invalid());
+    };
+    let length = stages.raw_len();
+    let mut count = 0;
+    for pair in stages.pairs::<Value, Value>() {
+        let (key, _) = pair?;
+        if !matches!(key, Value::Integer(index) if (1..=length as i64).contains(&index)) {
+            return Err(invalid());
+        }
+        count += 1;
+    }
+    if length == 0 || count != length {
+        return Err(invalid());
+    }
+    (1..=length)
+        .map(|index| {
+            Request::parse(
+                MultiValue::from_vec(vec![stages.raw_get(index)?, options.clone()]),
+                op,
+            )
+        })
+        .collect()
+}
+
 #[cfg(not(unix))]
 fn spawn(_: &Lua, _: AnyUserData, _: Request, _: &InterruptHandle) -> mlua::Result<Table> {
     Err(mlua::Error::external(
-        ProcessError::new("unsupported", "live child handles currently require Unix").for_spawn(),
+        ProcessError::new("unsupported", "live child handles currently require Unix")
+            .for_operation(Operation::Spawn),
+    ))
+}
+
+#[cfg(not(unix))]
+fn spawn_pipeline(
+    _: &Lua,
+    _: AnyUserData,
+    _: Vec<Request>,
+    _: &InterruptHandle,
+) -> mlua::Result<Table> {
+    Err(mlua::Error::external(
+        ProcessError::new("unsupported", "live pipelines currently require Unix")
+            .for_operation(Operation::Pipeline),
     ))
 }
 
@@ -317,7 +371,10 @@ fn execute(_: Request, _: &InterruptHandle) -> mlua::Result<Result<Capture, Proc
 }
 
 #[cfg(unix)]
-use unix::{execute, live::spawn};
+use unix::{
+    execute,
+    live::{spawn, spawn_pipeline},
+};
 
 #[cfg(unix)]
 mod unix {
