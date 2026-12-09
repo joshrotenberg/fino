@@ -93,6 +93,10 @@ impl Project {
         let manifest_path = path
             .canonicalize()
             .map_err(|error| diagnostic(path, error))?;
+        Self::read_manifest(path, manifest_path)
+    }
+
+    fn read_manifest(path: &Path, manifest_path: PathBuf) -> Result<Self, String> {
         if !fs::metadata(&manifest_path)
             .map_err(|error| diagnostic(path, error))?
             .is_file()
@@ -140,6 +144,14 @@ impl Project {
             manifest_path,
             tasks: manifest.tasks,
         })
+    }
+
+    pub fn manifest_path(&self) -> &Path {
+        &self.manifest_path
+    }
+
+    pub fn reload(&self) -> Result<Self, String> {
+        Self::read_manifest(&self.manifest_path, self.manifest_path.clone())
     }
 
     pub fn root(&self) -> &Path {

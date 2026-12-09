@@ -169,6 +169,142 @@ fn stop_watch(cli: &mut Child) -> io::Result<()> {
     Ok(())
 }
 
+fn watch_manifest_task(root: &Path, dir: &Path, args: &[&str]) -> io::Result<Child> {
+    Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(dir)
+        .args(["tasks", "watch", "report"])
+        .args(args)
+        .stdout(fs::File::create(root.join("stdout"))?)
+        .stderr(fs::File::create(root.join("stderr"))?)
+        .spawn()
+}
+
+#[test]
+fn manifest_watch_reloads_edited_modules_and_recovers_from_invalid_manifest() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let src = root.join("src");
+    fs::create_dir(&src)?;
+    let manifest = root.join("fino.toml");
+    fs::write(
+        &manifest,
+        "version = 1\n[tasks.dependency]\nfile = 'dependency.clj'\n\
+         [tasks.report]\nfile = 'report.luau'\ndepends = ['dependency']\n",
+    )?;
+    fs::write(
+        root.join("dependency.clj"),
+        r#"(let [io (require "@fino/io")]
+            {:main (fn [ctx argv]
+                     (assert (= (len argv) 0))
+                     (io.write-line ctx "dependency"))})"#,
+    )?;
+    fs::write(
+        root.join("report.luau"),
+        r#"
+-- fino: script
+local ctx, argv = ...
+local process = require("@fino/process")
+local writeLine = require("@fino/io")["write-line"]
+local label = require("./src/label").value
+writeLine(ctx, label .. ":" .. table.concat(argv, "|"))
+ctx.fs.write("artifact.txt", label)
+if label == "first" then
+    assert(process.run(ctx, {
+        "/bin/sh", "-c", "while test -f hold; do sleep 0.02; done",
+    }, {["timeout-ms"] = 8000}).success)
+end
+writeLine(ctx, "finished:" .. label)
+"#,
+    )?;
+    let source = src.join("label.luau");
+    fs::write(&source, "return {value = 'first'}")?;
+    fs::write(root.join("hold"), "")?;
+    let mut cli = watch_manifest_task(root, &src, &["--help", "two words"])?;
+    let output = root.join("stdout");
+    let errors = root.join("stderr");
+    let observed: io::Result<_> = (|| {
+        wait_for_output(&output, b"first:--help|two words\n")?;
+        fs::write(&source, "error('temporary broken module')")?;
+        let saved = src.join("label.tmp");
+        fs::write(&saved, "return {value = 'edited'}")?;
+        fs::rename(saved, &source)?;
+        fs::remove_file(root.join("hold"))?;
+        wait_for_output(&output, b"finished:edited\n")?;
+
+        fs::write(&manifest, "version = [")?;
+        wait_for_output(&errors, b"TOML parse error")?;
+        fs::write(
+            root.join("replacement.luau"),
+            "-- fino: script\nlocal ctx = ...\nrequire('@fino/io')['write-line'](ctx, 'replacement')",
+        )?;
+        fs::write(
+            &manifest,
+            "version = 1\n[tasks.report]\nfile = 'replacement.luau'\n",
+        )?;
+        wait_for_output(&output, b"replacement\n")?;
+        kill_process(Pid::from_child(&cli), Signal::INT)?;
+        wait_for(|| cli.try_wait())
+    })();
+    stop_watch(&mut cli)?;
+    let output_text = fs::read_to_string(output)?;
+    let error_text = fs::read_to_string(errors)?;
+    let status = observed.unwrap_or_else(|error| {
+        panic!("watch did not finish: {error}\nstdout:\n{output_text}\nstderr:\n{error_text}")
+    });
+    assert_eq!(status.code(), Some(130));
+    let (edited_runs, remaining) = output_text
+        .strip_prefix("dependency\nfirst:--help|two words\nfinished:first\n")
+        .and_then(|rest| rest.split_once("replacement\n"))
+        .unwrap_or_else(|| panic!("unexpected task order:\n{output_text}"));
+    assert!(remaining.lines().all(|line| line == "replacement"));
+    assert!(!edited_runs.is_empty(), "{output_text}");
+    let lines: Vec<_> = edited_runs.lines().collect();
+    for run in lines.chunks(3) {
+        assert_eq!(
+            run,
+            ["dependency", "edited:--help|two words", "finished:edited"]
+        );
+    }
+    assert!(!error_text.contains("temporary broken module"));
+    assert_eq!(fs::read(root.join("artifact.txt"))?, b"edited");
+    Ok(())
+}
+
+#[test]
+fn manifest_watch_interrupt_reaps_the_running_task_child() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fs::write(
+        root.join("fino.toml"),
+        "version = 1\n[tasks.report]\nfile = 'report.luau'\n",
+    )?;
+    fs::write(
+        root.join("report.luau"),
+        r#"
+-- fino: script
+local ctx = ...
+local process = require("@fino/process")
+process.run(ctx, {
+    "/bin/sh", "-c", "echo $$ > child.pid; exec sleep 8",
+})
+print("continued after interrupt")
+"#,
+    )?;
+    let mut cli = watch_manifest_task(root, root, &[])?;
+    let observed: io::Result<_> = (|| {
+        let pid = wait_for_child(&root.join("child.pid"))?;
+        test_kill_process(pid)?;
+        kill_process(Pid::from_child(&cli), Signal::INT)?;
+        Ok((wait_for(|| cli.try_wait())?, test_kill_process(pid)))
+    })();
+    stop_watch(&mut cli)?;
+    let (exit, child_status) = observed?;
+    assert_eq!(exit.code(), Some(130));
+    assert_eq!(child_status, Err(rustix::io::Errno::SRCH));
+    assert!(fs::read(root.join("stdout"))?.is_empty());
+    Ok(())
+}
+
 #[test]
 fn watch_rebuild_streams_then_times_out_and_runs_the_queued_edit_in_the_same_cli() -> io::Result<()>
 {

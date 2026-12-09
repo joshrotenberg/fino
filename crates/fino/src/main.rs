@@ -4,6 +4,7 @@ mod image;
 #[cfg(all(feature = "mcp", unix))]
 mod mcp_serve;
 mod project;
+mod project_watch;
 
 use std::{
     env,
@@ -25,6 +26,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino [-i] task FILE NAME [ARG ...]
        fino tasks
        fino tasks run NAME [ARG ...]
+       fino tasks watch NAME [ARG ...]
        fino check FILE
        fino check [--lang fino|luau] -e SOURCE
        fino emit FILE
@@ -33,7 +35,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino --mcp mcp serve --root DIRECTORY TOOL   Serve a tool over stdio on Unix";
 
 const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
-const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]";
+const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]\n       fino tasks watch NAME [ARG ...]";
 
 fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
@@ -223,13 +225,29 @@ fn with_runtime(
     interactive: bool,
     execute: impl FnOnce(&Lua, &InterruptHandle) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
+    let interrupt = cli_interrupt()?;
+    with_vm(interactive, &interrupt, |lua| execute(lua, &interrupt))
+}
+
+fn with_vm(
+    interactive: bool,
+    interrupt: &InterruptHandle,
+    execute: impl FnOnce(&Lua) -> Result<(), Box<dyn Error>>,
+) -> Result<(), Box<dyn Error>> {
     let lua = Lua::new();
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
     if interactive {
         cli_repl::install_print(&lua)?;
     }
-    let interrupt = InterruptHandle::default();
     interrupt.install_vm_hook(&lua);
+    execute(&lua).map_err(|error| match error.downcast::<mlua::Error>() {
+        Ok(error) => Box::new(fino::remap_runtime_error(&lua, *error)),
+        Err(error) => error,
+    })
+}
+
+fn cli_interrupt() -> Result<InterruptHandle, Box<dyn Error>> {
+    let interrupt = InterruptHandle::default();
     #[cfg(unix)]
     {
         let handle = interrupt.clone();
@@ -242,10 +260,7 @@ fn with_runtime(
             })
         }?;
     }
-    execute(&lua, &interrupt).map_err(|error| match error.downcast::<mlua::Error>() {
-        Ok(error) => Box::new(fino::remap_runtime_error(&lua, *error)),
-        Err(error) => error,
-    })
+    Ok(interrupt)
 }
 
 fn run_in_vm(
@@ -321,20 +336,21 @@ fn run_in_vm(
 }
 
 fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
-    let (selected, argv) = match args {
-        [] => (None, &[][..]),
+    let command = match args {
+        [] => None,
         [flag] if flag == "--help" || flag == "-h" => {
             writeln!(io::stdout().lock(), "{TASKS_USAGE}")?;
             return Ok(());
         }
-        [command, name, argv @ ..] if command == "run" => (
-            Some(name.to_str().ok_or("project task names must be UTF-8")?),
+        [command, name, argv @ ..] if command == "run" || command == "watch" => Some((
+            command == "watch",
+            name.to_str().ok_or("project task names must be UTF-8")?,
             argv,
-        ),
+        )),
         _ => return Err(TASKS_USAGE.into()),
     };
     let project = project::Project::discover(&env::current_dir()?)?;
-    let Some(selected) = selected else {
+    let Some((watch, selected, argv)) = command else {
         let mut out = io::stdout().lock();
         for (name, task) in &project.tasks {
             match &task.description {
@@ -346,13 +362,55 @@ fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
         }
         return Ok(());
     };
+    let plan = project_plan(&project, selected, argv)?;
+    env::set_current_dir(project.root())
+        .map_err(|error| format!("{}: {error}", project.root().display()))?;
+
+    let interrupt = cli_interrupt()?;
+    if !watch {
+        return run_project_plan(&interrupt, plan, selected, argv, mcp);
+    }
+
+    // Keep one interrupt operation alive through both idle periods and task
+    // runs. A fresh VM per run makes require see the latest on-disk modules.
+    interrupt.run::<()>(|| {
+        let watcher = project_watch::Watch::new(&project)?;
+        loop {
+            interrupt.check()?;
+            let result = project.reload().map_err(Into::into).and_then(|updated| {
+                let plan = project_plan(&updated, selected, argv)?;
+                run_project_plan(&interrupt, plan, selected, argv, mcp)
+            });
+            interrupt.check()?;
+            if let Err(error) = result {
+                writeln!(io::stderr().lock(), "{error}")?;
+            }
+            watcher.wait(&interrupt)?;
+        }
+    })?;
+    Ok(())
+}
+
+fn project_plan<'a>(
+    project: &'a project::Project,
+    selected: &str,
+    argv: &[OsString],
+) -> Result<Vec<(&'a str, &'a project::Task)>, Box<dyn Error>> {
     let plan = project.plan(selected)?;
     if project.tasks[selected].file.is_none() && !argv.is_empty() {
         return Err(format!("project task group {selected:?} takes no arguments").into());
     }
-    env::set_current_dir(project.root())
-        .map_err(|error| format!("{}: {error}", project.root().display()))?;
-    with_runtime(false, |lua, interrupt| {
+    Ok(plan)
+}
+
+fn run_project_plan(
+    interrupt: &InterruptHandle,
+    plan: Vec<(&str, &project::Task)>,
+    selected: &str,
+    argv: &[OsString],
+    mcp: bool,
+) -> Result<(), Box<dyn Error>> {
+    with_vm(false, interrupt, |lua| {
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, &input, mcp)?;
         interrupt.run(|| {

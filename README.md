@@ -469,6 +469,14 @@ depends = ["check", "count"]
 
 Fino resolves the selected dependency graph before running any code. It reports missing dependencies and cycles, runs dependencies in the order they are declared, and runs each task once per invocation. Tasks share one VM and host context, start from the manifest directory, and stop at the first raised error. Only the selected task gets the literal command-line arguments. Dependencies get an empty array, and groups take no arguments. [Integration tests](crates/fino/tests/project_tasks.rs)
 
+```sh
+"$runner" tasks watch report --help -- "two words"
+```
+
+`fino tasks watch` validates the manifest and task graph, then runs the task immediately. It watches the selected manifest and source files with extensions `.luau`, `.lua`, `.fino`, and `.clj` under the project directory. Save a source file such as `verify.luau` to run the graph again. Edits during a run are coalesced, and each run rereads the manifest and starts a fresh VM so imports reflect the current files. Once watching starts, an invalid manifest or a task failure prints a diagnostic and waits for the next edit. On Unix, press Ctrl-C to stop watching and cancel an active run.
+
+Keep generated source files outside the project directory to prevent builds from triggering themselves. After moving a directory, save a source file or the manifest to trigger a rebuild if the watcher reports only the directory change.
+
 ## Report Git status from the CLI and Rust
 
 The Lisp and strict Luau Git status examples use the same `@fino/process` API, parser, and formatter. The Lisp entry uses `->>` to compose the parser and directory grouping. Both workspaces hold raw paths, and the printed report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Lisp entry](crates/fino/examples/git-status/main.clj) · [Luau entry](crates/fino/examples/git-status/report.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
