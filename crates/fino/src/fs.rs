@@ -7,6 +7,7 @@ use std::{
 use mlua::{BorrowedStr, Error, Lua, MaybeSend, Table, Value};
 
 mod glob;
+mod rename;
 mod temporary;
 mod watch;
 mod write;
@@ -107,6 +108,25 @@ fn copy_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> 
     })
 }
 
+fn move_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> mlua::Result<()> {
+    let source = path_string(&source, "fs.move_file")?;
+    let destination = path_string(&destination, "fs.move_file")?;
+    let overwrite = boolean_option(options, "fs.move_file", "overwrite")?;
+    for path in [&source, &destination] {
+        if path.ends_with(is_separator) || !has_final_name(path) || path.contains('\0') {
+            return Err(Error::runtime(format!(
+                "fs.move_file {path:?}: expected a named entry without trailing separators or NUL bytes"
+            )));
+        }
+    }
+    crate::InterruptHandle::check_active()?;
+    rename::move_file(&source, &destination, overwrite).map_err(|error| {
+        Error::runtime(format!(
+            "fs.move_file {source:?} to {destination:?}: {error}"
+        ))
+    })
+}
+
 fn kind(file_type: fs::FileType) -> &'static str {
     if file_type.is_file() {
         "file"
@@ -158,7 +178,7 @@ pub fn filesystem(
     Ok(fs)
 }
 
-/// Create a disk-backed `ctx.fs` with byte reads and writes, metadata, file copy and removal,
+/// Create a disk-backed `ctx.fs` with byte reads and writes, metadata, file operations,
 /// directory operations, globbing, and scope-owned temporary paths and watches.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
@@ -177,6 +197,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     provider.raw_set("rmdir", lua.create_function(rmdir)?)?;
     provider.raw_set("remove_file", lua.create_function(remove_file)?)?;
     provider.raw_set("copy_file", lua.create_function(copy_file)?)?;
+    provider.raw_set("move_file", lua.create_function(move_file)?)?;
     provider.raw_set(
         "metadata",
         lua.create_function(|lua, value: Value| {

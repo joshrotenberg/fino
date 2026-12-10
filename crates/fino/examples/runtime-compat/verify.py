@@ -50,6 +50,14 @@ COPY_FILE_LINKS = {
     "lune": "ok error error ok ok error ok",
     "lute": "ok error ok ok ok error error",
 }
+MOVE_FILE = {
+    "fino": "ok error ok ok ok error",
+    "lune": "ok error ok ok error error",
+}
+MOVE_FILE_LINKS = {
+    "fino": "ok ok ok error ok error ok ok ok",
+    "lune": "ok error ok error ok ok ok ok ok",
+}
 ASYNC = [
     "scheduler: immediate spawn, deferred callback, timer, cancellation",
     "http: loopback POST, bytes, headers, non-success response, server close",
@@ -342,6 +350,106 @@ def check_copy_file(name, command, scratch):
     return len(expected.split())
 
 
+def check_move_file(name, command, scratch):
+    if name == "lute":
+        result = run([*command, HERE / "lute-move-file.luau"], cwd=scratch)
+        expect("lute move API", result, ["move and rename unavailable"])
+        return "file move API absent"
+
+    destination = scratch / f"{name}-move-file"
+    destination.mkdir()
+    payload = b"payload\x00\xff\n"
+    for path, contents in {
+        "src-fresh": payload,
+        "src-existing": payload,
+        "src-overwrite": payload,
+        "src-self": payload,
+        "dest-existing": b"default",
+        "dest-overwrite": b"overwrite",
+    }.items():
+        (destination / path).write_bytes(contents)
+    args = ["."] if name == "fino" else []
+    expected = MOVE_FILE[name]
+    links = os.name == "posix"
+    if links:
+        for path in ["to-link", "to-link-ow", "to-dangling", "to-dangling-ow", "to-dir-link"]:
+            (destination / f"src-{path}").write_bytes(payload)
+        (destination / "source-target").write_bytes(b"source target")
+        (destination / "target-default").write_bytes(b"default target")
+        (destination / "target-overwrite").write_bytes(b"overwrite target")
+        (destination / "actual-directory").mkdir()
+        (destination / "actual-directory/sentinel").write_bytes(b"directory")
+        (destination / "relocated").mkdir()
+        for link, target in {
+            "src-link": "source-target",
+            "src-relative": "source-target",
+            "src-dangling": "absent-source",
+            "src-dir-link": "actual-directory",
+            "dest-link": "target-default",
+            "dest-link-ow": "target-overwrite",
+            "dest-dangling": "absent-dest",
+            "dest-dangling-ow": "absent-dest-ow",
+            "dest-dir-link": "actual-directory",
+        }.items():
+            (destination / link).symlink_to(target, target_is_directory=target == "actual-directory")
+        args.append("links")
+        expected += f" {MOVE_FILE_LINKS[name]}"
+    result = run([*command, HERE / f"{name}-move-file.luau", *args], cwd=destination)
+    expect(f"{name} move file", result, [expected])
+    files = {
+        "dest-fresh": payload,
+        "src-existing": payload,
+        "dest-existing": b"default",
+        "dest-overwrite": payload,
+        "src-self": payload,
+    }
+    absent = ["src-fresh", "src-overwrite", "missing", "dest-missing"]
+    if links:
+        files.update({
+            "source-target": b"source target",
+            "src-to-link": payload,
+            "target-default": b"default target",
+            "target-overwrite": b"overwrite target",
+            "actual-directory/sentinel": b"directory",
+            "dest-link-ow": payload,
+            "dest-dangling-ow": payload,
+            "dest-dir-link": payload,
+        })
+        absent.extend([
+            "src-link", "src-dir-link", "src-relative", "src-to-link-ow",
+            "src-to-dangling-ow", "src-to-dir-link", "absent-source",
+            "absent-dest", "absent-dest-ow", "relocated/source-target",
+        ])
+        remaining_links = {
+            "from-link": "source-target",
+            "from-dir-link": "actual-directory",
+            "dest-link": "target-default",
+            "relocated/from-relative": "source-target",
+        }
+        if name == "fino":
+            absent.append("src-dangling")
+            remaining_links["from-dangling"] = "absent-source"
+            remaining_links["dest-dangling"] = "absent-dest"
+            files["src-to-dangling"] = payload
+        else:
+            absent.extend(["src-to-dangling", "from-dangling"])
+            remaining_links["src-dangling"] = "absent-source"
+            files["dest-dangling"] = payload
+        for link, target in remaining_links.items():
+            if (destination / link).readlink() != Path(target):
+                raise SystemExit(f"{name} move file altered symlink {link}")
+        if set((destination / "actual-directory").iterdir()) != {destination / "actual-directory/sentinel"}:
+            raise SystemExit(f"{name} move file added entries to the directory target")
+    for path, contents in files.items():
+        entry = destination / path
+        if entry.is_symlink() or entry.read_bytes() != contents:
+            raise SystemExit(f"{name} move file left unexpected bytes or entry type at {path}")
+    for path in absent:
+        if os.path.lexists(destination / path):
+            raise SystemExit(f"{name} move file left an unexpected entry at {path}")
+    return f"{len(expected.split())} file move cases passed"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in EXPECTED:
@@ -372,6 +480,7 @@ def main():
             removal_cases = check_rmdir(name, command, scratch)
             file_cases = check_remove_file(name, command, scratch)
             copy_cases = check_copy_file(name, command, scratch)
+            move_result = check_move_file(name, command, scratch)
             result = run(
                 [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"],
                 env=env,
@@ -381,7 +490,8 @@ def main():
                 raise SystemExit(f"{name}: mutation fixture did not remove its directory")
             print(
                 f"{name}: {len(expected)} filesystem/process probes, 8 mkdir, "
-                f"{removal_cases} rmdir, {file_cases} file removal and {copy_cases} file copy cases passed"
+                f"{removal_cases} rmdir, {file_cases} file removal and {copy_cases} file copy cases passed, "
+                f"{move_result}"
             )
     check_async(args.lune, args.lute, args.fino)
 

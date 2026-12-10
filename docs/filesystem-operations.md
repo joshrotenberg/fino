@@ -36,6 +36,21 @@ fs.copy_file(ctx, "report.csv", "archive/report.csv", {overwrite = true})
 
 The disk provider stages the copy in a sibling file and publishes the completed file. Overwrite replaces the destination entry, so publication never writes through a final symlink and self-copy with overwrite preserves the bytes. On Unix the copy uses the source's basic read, write, and execute bits. Durability across a crash follows the filesystem's buffering and sync policy. The provider checks for interruption before starting the synchronous copy. Embedded callers can use the disk provider or supply the narrow `CopyFileContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_copy_file.rs)
 
+## File move
+
+```luau
+local fs = require("@fino/fs")
+
+fs.move_file(ctx, "draft.csv", "reports/draft.csv")
+fs.move_file(ctx, "report.csv", "reports/final.csv", {overwrite = true})
+```
+
+`fs.move_file(ctx, source, destination, options?)` renames a regular file or symlink within one filesystem. Both paths must end in an entry name and the destination parent must exist. The default uses an exclusive rename, so an entry created concurrently at the destination is preserved. Set `overwrite = true` to replace a destination entry subject to the host's rename rules. With identical source and destination strings, the disk provider checks the source and returns without renaming it. The source type is checked at lookup. A real directory at either endpoint is outside the file move contract.
+
+A final source symlink moves with its original link text, including when its target is absent. Moving a relative symlink to another parent can change where it resolves. Overwriting a final destination symlink replaces the link itself and preserves its target. An existing dangling destination link also blocks moves without overwrite. The OS resolves earlier path components normally.
+
+Cross-filesystem moves raise and leave the source in place. The default requires filesystem support for exclusive rename. Fino uses the host APIs for this on Apple platforms, Linux, Android, and Windows. Native Windows behavior remains to be qualified, including long paths without an explicit Win32 extended-length prefix. An embedded host can implement the narrow `MoveFileContext` using its own provider. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_move_file.rs)
+
 ## File removal
 
 ```luau

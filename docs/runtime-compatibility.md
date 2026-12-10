@@ -23,12 +23,14 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-rmdir.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-remove-file.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-copy-file.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-move-file.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute.luau crates/fino/examples/runtime-compat/lute-async.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-paths.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-mkdir.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-rmdir.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-remove-file.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-copy-file.luau
+/path/to/lute check crates/fino/examples/runtime-compat/lute-move-file.luau
 ```
 
 The Fino and Lute check commands were run separately and passed. The Lune entries were run. The filesystem fixture compares paths as strings and uses a POSIX separator in the Lune adapter. The upstream fixtures have been verified on macOS arm64. [Fino platform qualification](runtime-qualification.md)
@@ -56,6 +58,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Find regular `*.txt` files recursively | `fs.glob(ctx, root, "**/*.txt")` matched both top-level and nested files. | The adapter recurses with `readDir` and applies a suffix filter. | The adapter calls the iterator from `@std/fs.walk` directly and applies a suffix filter. A separate manual test with a generic `for` loop raised a yield-boundary error. |
 | Create directory, write and replace a file, read byte size, remove | `@fino/fs.mkdir`, `write`, `metadata`, `remove_file`, and `rmdir` cover directory creation and removal, whole-file writes, file sizes, and file removal. [Filesystem operations](filesystem-operations.md) | Passed with `writeDir`, `writeFile`, `metadata`, `removeFile` and `removeDir`. | Passed with `createDirectory`, `writeStringToFile`, `metadata`, `remove` and `removeDirectory`. The probe also exercised `@lute/fs.stat`. |
 | Copy a file | `@fino/fs.copy_file` supports staged copies with optional overwrite. | `copy` requires explicit overwrite. | `copy` overwrites the destination by default. |
+| Move a file | `@fino/fs.move_file` provides a same-filesystem rename with optional overwrite. | `move` requires explicit overwrite for a destination that resolves to an existing entry. | The pinned `@std/fs` and `@lute/fs` lack a move or rename API. |
 
 [Fino provider](../crates/fino/src/fs.rs) · [Lune fs definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/types.d.luau) · [Lute @std/fs](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/fs.luau) · [Lute @lute/fs definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau)
 
@@ -120,6 +123,21 @@ The macOS arm64 fixture compared 12 cases with Fino `copy_file`, Lune 0.11.2 `co
 | Copy a file to itself | With overwrite, succeeds and preserves the bytes. | With overwrite, reports success and truncates the file in this fixture. | Reports success and preserves the bytes. |
 
 [Fino copy API](filesystem-operations.md#file-copy) · [Shared fixture](../crates/fino/examples/runtime-compat/copy-file-workload.luau)
+
+### File move
+
+On macOS arm64, Fino and Lune ran the same 15 cases and left matching results for regular files, self-moves with overwrite, existing regular destinations, and moves over destination symlinks with overwrite. The verifier checked both endpoint entries and the contents of every symlink target. A separate run used a temporary APFS image on a second volume. Both runtimes returned a cross-device error and preserved the endpoints in both overwrite modes.
+
+| Case | Fino | Lune 0.11.2 |
+| --- | --- | --- |
+| Source symlink to an existing file or directory | Moves the link itself and preserves its target. | Same. |
+| Relative source symlink moved to another parent | Keeps the link text. The moved link is dangling in the fixture, and the original target survives. | Same. |
+| Dangling source symlink | Moves the dangling link itself. | Raises and leaves the original link in place. |
+| Dangling destination symlink without overwrite | Raises and leaves the source and link in place. | Replaces the link and leaves its missing target absent. |
+| Move to the identical path without overwrite | Leaves the entry in place and succeeds. | Raises and leaves the entry in place. |
+| Destination symlink with overwrite | Replaces the link and preserves its target, including directory targets. | Same. |
+
+The Lute 1.0.0 probe checks that `move` and `rename` are absent in both filesystem namespaces. Current Lute docs describe `fs.move`, including a cross-filesystem copy-then-remove fallback. The stable comparison uses the pinned binary and its shipped API. [Fino move API](filesystem-operations.md#file-move) · [Shared fixture](../crates/fino/examples/runtime-compat/move-file-workload.luau) · [Current Lute docs](https://lute.luau.org/std/fs#move)
 
 ## Paths
 

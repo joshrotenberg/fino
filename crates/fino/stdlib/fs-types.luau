@@ -6,6 +6,10 @@ export type CopyFileOptions = {overwrite: boolean?}
 export type CopyFileContext = {
     read fs: {read copy_file: (source: string, destination: string, options: CopyFileOptions?) -> ()},
 }
+export type MoveFileOptions = {overwrite: boolean?}
+export type MoveFileContext = {
+    read fs: {read move_file: (source: string, destination: string, options: MoveFileOptions?) -> ()},
+}
 export type MkdirOptions = {parents: boolean?}
 export type MkdirContext = {read fs: {read mkdir: (path: string, options: MkdirOptions?) -> ()}}
 export type RmdirOptions = {recursive: boolean?}

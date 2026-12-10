@@ -563,6 +563,7 @@ dependencies = [
  "toml",
  "tower-mcp",
  "unicode-segmentation",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

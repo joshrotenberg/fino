@@ -7,6 +7,7 @@ local task = require("@fino/task-types")
 export type MkdirOptions = types.MkdirOptions
 export type RmdirOptions = types.RmdirOptions
 export type CopyFileOptions = types.CopyFileOptions
+export type MoveFileOptions = types.MoveFileOptions
 
 local function write(ctx: types.WriteContext, path: string, contents: string)
     ctx.fs.write(path, contents)
@@ -18,6 +19,10 @@ end
 
 local function copyFile(ctx: types.CopyFileContext, source: string, destination: string, options: CopyFileOptions?)
     ctx.fs.copy_file(source, destination, options)
+end
+
+local function moveFile(ctx: types.MoveFileContext, source: string, destination: string, options: MoveFileOptions?)
+    ctx.fs.move_file(source, destination, options)
 end
 
 local function mkdir(ctx: types.MkdirContext, path: string, options: MkdirOptions?)
@@ -71,7 +76,7 @@ local function glob(ctx: types.GlobContext, directory: string, pattern: string):
 end
 
 return {
-    ["read-lines"] = readLines, write = write, remove_file = removeFile, copy_file = copyFile,
+    ["read-lines"] = readLines, write = write, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
     mkdir = mkdir, rmdir = rmdir, metadata = metadata, list = list, walk = walk,
     temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,
 }

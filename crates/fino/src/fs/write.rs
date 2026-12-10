@@ -61,6 +61,8 @@ fn destination(path: &str, overwrite: bool) -> io::Result<(PathBuf, Option<fs::M
 
 pub(super) fn replace(path: &str, bytes: &[u8]) -> io::Result<()> {
     let (path, existing) = destination(path, true)?;
+    #[cfg(not(unix))]
+    let _ = existing;
     let mut builder = tempfile::Builder::new();
     builder.prefix(".fino-write-");
     #[cfg(unix)]
