@@ -1,10 +1,35 @@
 #![cfg(all(feature = "mcp", unix))]
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use serde_json::{Value, json};
 
 const FINO: &str = env!("CARGO_BIN_EXE_fino");
+
+fn due_fixture(root: &Path, name: &str) -> std::io::Result<(PathBuf, impl Fn() -> Command)> {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    let server = root.join("due-fixture");
+    fs::write(
+        &server,
+        "#!/bin/sh\nexec \"$FINO_TEST_MCP_RUNNER\" \"$FINO_TEST_MCP_FIXTURE\" \"$@\"\n",
+    )?;
+    fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
+    let command = move || {
+        let mut command = Command::new(FINO);
+        command.env("FINO_TEST_MCP_RUNNER", FINO);
+        command.env("FINO_TEST_MCP_FIXTURE", &fixture);
+        command.arg("--mcp");
+        command
+    };
+    Ok((server, command))
+}
 
 #[test]
 fn due_shape_generates_a_shared_wrapper_and_preserves_optional_arguments()
@@ -12,20 +37,7 @@ fn due_shape_generates_a_shared_wrapper_and_preserves_optional_arguments()
     let root = tempfile::tempdir()?;
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let due_example = examples.join("mcp-due");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/due-stdio.luau");
-    let server = root.path().join("due-fixture");
-    fs::write(
-        &server,
-        "#!/bin/sh\nexec \"$FINO_TEST_MCP_RUNNER\" \"$FINO_TEST_MCP_FIXTURE\"\n",
-    )?;
-    fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
-    let command = || {
-        let mut command = Command::new(FINO);
-        command.env("FINO_TEST_MCP_RUNNER", FINO);
-        command.env("FINO_TEST_MCP_FIXTURE", &fixture);
-        command.arg("--mcp");
-        command
-    };
+    let (server, command) = due_fixture(root.path(), "due-stdio.luau")?;
     let output = command()
         .arg(examples.join("mcp-file-summary/generate-wrapper.luau"))
         .arg("session_list")
@@ -91,6 +103,48 @@ end)
     assert_eq!(
         serde_json::from_slice::<Value>(&output.stdout)?,
         json!({"outcome":"ok", "sessions":[]})
+    );
+    Ok(())
+}
+
+#[test]
+fn the_luau_due_workflow_streams_interrupts_and_follows_up_after_settlement()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mcp-due/workflow.luau");
+    let (server, command) = due_fixture(root.path(), "due-resident-stdio.luau")?;
+    let check = command().arg("check").arg(&entry).output()?;
+    assert!(check.status.success(), "{check:?}");
+
+    let output = command()
+        .arg(&entry)
+        .arg(&server)
+        .arg(root.path())
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout)?,
+        concat!(
+            "discovered 1 session(s)\n",
+            "live oak\n",
+            "cancelled first run\n",
+            "live fino-due-\n",
+            "live follow-up\n",
+            "released session: fino-due-follow-up\n",
+        )
+    );
+
+    let raced = root.path().join("raced");
+    fs::create_dir(&raced)?;
+    let output = command().arg(entry).arg(server).arg(raced).output()?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Due run settled before cancellation"),
+        "{output:?}"
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout)?,
+        "discovered 1 session(s)\nlive oak\n"
     );
     Ok(())
 }
