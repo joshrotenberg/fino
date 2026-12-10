@@ -158,3 +158,89 @@ fn the_luau_due_workflow_streams_interrupts_and_follows_up_after_settlement()
     }
     Ok(())
 }
+
+#[test]
+fn the_luau_seguimi_workflow_recovers_a_review_and_advances_to_a_new_turn()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mcp-seguimi");
+    let entry = example.join("main.luau");
+    let recovery = example.join("recover.luau");
+    let (server, command) = due_fixture(root.path(), "seguimi-stdio.luau")?;
+    let checkpoint = root.path().join("latest-review.json");
+    for entry in [&entry, &recovery] {
+        let check = command().arg("check").arg(entry).output()?;
+        assert!(check.status.success(), "{entry:?}: {check:?}");
+    }
+    let observe = |turn: u32, mode: &str| -> std::io::Result<_> {
+        fs::write(
+            root.path().join("case.json"),
+            json!({"turn":turn,"mode":mode}).to_string(),
+        )?;
+        command()
+            .arg(&entry)
+            .arg(&server)
+            .arg(root.path())
+            .arg("observed-session")
+            .arg(&checkpoint)
+            .output()
+    };
+    let recover = || Command::new(FINO).arg(&recovery).arg(&checkpoint).output();
+
+    let first = observe(1, "review")?;
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(first.stdout, fs::read(&checkpoint)?);
+    let report: Value = serde_json::from_slice(&first.stdout)?;
+    assert_eq!(report["session_id"], "observed-session");
+    assert_eq!(report["turn"], 1);
+    assert_eq!(report["reviewer"], "claude");
+    assert_eq!(report["reviewer_session_id"], "review-worker-1");
+    assert_eq!(report["findings"][0]["evidence"], "count.luau:1");
+    let recovered = recover()?;
+    assert!(recovered.status.success(), "{recovered:?}");
+    assert_eq!(recovered.stdout, first.stdout);
+
+    let repeated = observe(1, "do_not_launch")?;
+    assert!(repeated.status.success(), "{repeated:?}");
+    assert_eq!(repeated.stdout, first.stdout);
+    for (turn, mode, error) in [
+        (1, "rewritten", "observed turn differs from the checkpoint"),
+        (2, "open", "latest turn has not completed"),
+        (2, "bad_reply", "expected a findings array"),
+        (2, "bad_severity", "invalid finding severity"),
+        (2, "same_session", "reviewer reused the observed session"),
+        (2, "ambiguous", "review reply contains multiple JSON blocks"),
+    ] {
+        let invalid = observe(turn, mode)?;
+        assert_eq!(invalid.status.code(), Some(1), "{invalid:?}");
+        assert!(
+            String::from_utf8_lossy(&invalid.stderr).contains(error),
+            "{invalid:?}"
+        );
+        assert_eq!(fs::read(&checkpoint)?, first.stdout);
+    }
+
+    let second = observe(2, "fenced")?;
+    assert!(second.status.success(), "{second:?}");
+    let report: Value = serde_json::from_slice(&second.stdout)?;
+    assert_eq!(report["turn"], 2);
+    assert_eq!(report["reviewer_session_id"], "review-worker-2");
+    assert_eq!(report["findings"], json!([]));
+    let recovered = recover()?;
+    assert!(recovered.status.success(), "{recovered:?}");
+    assert_eq!(recovered.stdout, second.stdout);
+
+    let changed = observe(3, "checkpoint_changed")?;
+    assert_eq!(changed.status.code(), Some(1), "{changed:?}");
+    assert!(
+        String::from_utf8_lossy(&changed.stderr)
+            .contains("review checkpoint changed while the reviewer was running"),
+        "{changed:?}"
+    );
+    let recovered = recover()?;
+    assert!(recovered.status.success(), "{recovered:?}");
+    let report: Value = serde_json::from_slice(&recovered.stdout)?;
+    assert_eq!(report["turn"], 4);
+    assert_eq!(report["reviewer_session_id"], "another-reviewer");
+    Ok(())
+}

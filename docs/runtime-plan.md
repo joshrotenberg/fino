@@ -64,6 +64,8 @@ The MCP consumer evaluation records the keyword baseline, the local artifact met
 
 Use [Due](https://github.com/joshrotenberg/due) to qualify session discovery, resident worker runs, event streaming, exact interruption, and follow-up. Use [Seguimi](https://github.com/joshrotenberg/seguimi) to qualify independent read-only review, result delivery, and state recovery. Validate each replacement workflow before switching that workflow over.
 
+The manual Seguimi example reviews a completed native turn through Due and can recover its findings without a live reviewer. [Seguimi-style review and recovery](seguimi-workflow.md)
+
 ## Language boundary
 
 [Taro](https://github.com/joshrotenberg/taro) owns the Lisp compiler, its source-level tooling, and its language choices. Fino consumes Taro's generated `.luau` through the ordinary Luau runner, resolver, and checker. Generated programs can call Fino namespaces through their Luau APIs. A top-level program can use Fino's script marker or shebang for CLI entry. Taro can evolve and release independently.
