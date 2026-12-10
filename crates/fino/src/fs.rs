@@ -110,10 +110,15 @@ fn copy_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> 
     })
 }
 
-fn copy_dir(_: &Lua, (source, destination): (Value, Value)) -> mlua::Result<()> {
+fn copy_dir(_: &Lua, (source, destination, options): (Value, Value, Value)) -> mlua::Result<()> {
     let source = link_name(&source, "fs.copy_dir")?;
     let destination = link_name(&destination, "fs.copy_dir")?;
-    tree::copy_dir(Path::new(source.as_ref()), Path::new(destination.as_ref()))
+    let overwrite = boolean_option(options, "fs.copy_dir", "overwrite")?;
+    tree::copy_dir(
+        Path::new(source.as_ref()),
+        Path::new(destination.as_ref()),
+        overwrite,
+    )
 }
 
 fn move_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> mlua::Result<()> {

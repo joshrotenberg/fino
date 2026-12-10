@@ -11,6 +11,8 @@ use rustix::fs::{self as fd, AtFlags, CWD, Dir, FileType, Mode, OFlags, Stat};
 use crate::InterruptHandle;
 use crate::fs::{rename, write};
 
+mod cleanup;
+
 const OPEN_DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
@@ -27,7 +29,11 @@ struct Directory {
     output: PathBuf,
 }
 
-pub(in crate::fs) fn copy_dir(source: &Path, destination: &Path) -> mlua::Result<()> {
+pub(in crate::fs) fn copy_dir(
+    source: &Path,
+    destination: &Path,
+    overwrite: bool,
+) -> mlua::Result<()> {
     let failure = |error: io::Error| {
         Error::runtime(format!(
             "fs.copy_dir {source:?} to {destination:?}: {error}"
@@ -35,7 +41,7 @@ pub(in crate::fs) fn copy_dir(source: &Path, destination: &Path) -> mlua::Result
     };
     let fd_failure = |error: rustix::io::Errno| failure(error.into());
     InterruptHandle::check_active()?;
-    let (source_dir, destination) = prepare(source, destination).map_err(failure)?;
+    let (source_dir, destination) = prepare(source, destination, overwrite).map_err(failure)?;
     let parent = destination
         .parent()
         .expect("resolved destination has a parent");
@@ -45,11 +51,11 @@ pub(in crate::fs) fn copy_dir(source: &Path, destination: &Path) -> mlua::Result
         .map_err(failure)?;
     let staged = staging.path().to_path_buf();
     let staging_stat = fd::stat(&staged).map_err(fd_failure)?;
-    let stat = fd::fstat(source_dir.fd().map_err(fd_failure)?).map_err(fd_failure)?;
+    let source_stat = fd::fstat(source_dir.fd().map_err(fd_failure)?).map_err(fd_failure)?;
 
     let mut stack = vec![Directory {
         source: source_dir,
-        stat,
+        stat: source_stat,
         output: staged.clone(),
     }];
     let mut directory_modes = Vec::new();
@@ -125,20 +131,41 @@ pub(in crate::fs) fn copy_dir(source: &Path, destination: &Path) -> mlua::Result
         }
         InterruptHandle::check_active()?;
         // A same-parent rename also works when the copied root is read-only.
-        rename::rename_noreplace(&staged, &destination).map_err(failure)
+        match rename::rename_noreplace(&staged, &destination) {
+            Ok(()) => Ok(false),
+            Err(error) if overwrite && error.kind() == io::ErrorKind::AlreadyExists => {
+                validate_replacement(source, &source_stat, &destination).map_err(failure)?;
+                InterruptHandle::check_active()?;
+                fd::renameat_with(CWD, &staged, CWD, &destination, fd::RenameFlags::EXCHANGE)
+                    .map_err(fd_failure)?;
+                Ok(true)
+            }
+            Err(error) => Err(failure(error)),
+        }
     })();
-    if result.is_ok() {
-        let _ = staging.keep();
-    } else {
-        // Restore access to directories from parents to children so staging can be removed.
-        for (directory, _) in directory_modes[..changed].iter().rev() {
-            let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
+    match result {
+        Ok(exchanged) => {
+            let displaced = staging.keep();
+            if exchanged {
+                cleanup::remove_displaced(&displaced, &source_stat).map_err(|error| {
+                    Error::runtime(format!(
+                        "fs.copy_dir: destination {destination:?} was replaced, but removing the previous entry at {displaced:?} failed: {error}"
+                    ))
+                })?;
+            }
+            Ok(())
+        }
+        Err(error) => {
+            // Restore access to directories from parents to children so staging can be removed.
+            for (directory, _) in directory_modes[..changed].iter().rev() {
+                let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
+            }
+            Err(error)
         }
     }
-    result
 }
 
-fn prepare(source: &Path, destination: &Path) -> io::Result<(Dir, PathBuf)> {
+fn prepare(source: &Path, destination: &Path, overwrite: bool) -> io::Result<(Dir, PathBuf)> {
     if !fs::symlink_metadata(source)?.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -150,13 +177,18 @@ fn prepare(source: &Path, destination: &Path) -> io::Result<(Dir, PathBuf)> {
     let parent = destination
         .parent()
         .expect("resolved destination has a parent");
-    if parent.starts_with(source.canonicalize()?) {
+    let source = source.canonicalize()?;
+    if parent.starts_with(&source) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "cannot copy a directory into itself",
         ));
     }
+    if overwrite && source.starts_with(&destination) {
+        return Err(overlapping_trees());
+    }
     match fs::symlink_metadata(&destination) {
+        Ok(_) if overwrite => Ok((source_dir, destination)),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "destination already exists",
@@ -164,6 +196,36 @@ fn prepare(source: &Path, destination: &Path) -> io::Result<(Dir, PathBuf)> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((source_dir, destination)),
         Err(error) => Err(error),
     }
+}
+
+fn validate_replacement(source: &Path, original: &Stat, destination: &Path) -> io::Result<()> {
+    let destination_stat = fd::lstat(destination)?;
+    if FileType::from_raw_mode(destination_stat.st_mode) == FileType::Directory {
+        let source = source.canonicalize()?;
+        let source_stat = fd::stat(&source)?;
+        if !same_dir(original, &source_stat) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "source directory changed before replacement",
+            ));
+        }
+        // Check identities as well as paths because Linux can expose the same tree
+        // through more than one mount.
+        for ancestor in source.ancestors() {
+            if same_dir(&destination_stat, &fd::stat(ancestor)?) {
+                return Err(overlapping_trees());
+            }
+        }
+        cleanup::validate_displaced(destination, original)?;
+    }
+    Ok(())
+}
+
+fn overlapping_trees() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "cannot replace the source directory or one of its ancestors",
+    )
 }
 
 fn same_dir(left: &Stat, right: &Stat) -> bool {

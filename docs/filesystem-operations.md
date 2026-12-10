@@ -41,15 +41,16 @@ The disk provider stages the copy in a sibling file and publishes the completed 
 ```luau
 local fs = require("@fino/fs")
 fs.copy_dir(ctx, "report", "archive/report")
+fs.copy_dir(ctx, "report", "archive/report", {overwrite = true})
 ```
 
-`fs.copy_dir(ctx, source, destination)` recursively copies a directory to a new name. Both paths must name an entry without trailing separators, and the destination parent must exist. The disk provider checks that the destination is absent and outside the source tree. A symlink at either endpoint raises. Inside the tree, empty directories and binary files are copied, and symlinks retain their original target text, including dangling and cyclic links. Relative links are interpreted from their new location.
+`fs.copy_dir(ctx, source, destination, options?)` recursively copies a directory. Both paths must name an entry without trailing separators, and the destination parent must exist. Existing destinations raise by default. Set `overwrite = true` to replace the destination entry, including a symlink. Its target is left alone. The source must be an actual directory. The disk provider rejects a destination inside the source, the source itself, or an ancestor of the source. Inside the tree, empty directories and binary files are copied, and symlinks retain their original target text, including dangling and cyclic links. Relative links are interpreted from their new location.
 
-The disk provider copies into a temporary sibling directory and publishes the finished tree with an exclusive rename. Copy errors and destination collisions leave the existing entry intact, and Fino attempts to remove the staging directory on return. Source directory handles keep the traversal from following a symlink substituted for a directory. The provider reads the live tree, so edits during a copy can affect the result or cause the copy to fail. Deadline and interruption checks run between entries and immediately before publication.
+The disk provider copies into a temporary sibling directory. Publication uses an exclusive rename for a fresh destination or an atomic exchange for a replacement. Fino checks the previous tree for mounted and inaccessible directories before exchanging it. If copying, validation, or the exchange fails before publication, the previous destination is preserved. After an exchange, Fino removes the displaced entry, including read-only directories the caller owns and can traverse. Cleanup refuses to enter a mount. A cleanup error says publication succeeded and gives the staging path where remnants may still exist. Source directory handles keep the traversal from following a symlink substituted for a directory. The provider reads the live tree, so edits during a copy can affect the result or cause the copy to fail. Fino checks for deadlines and interruption during staging and after validation, immediately before publication.
 
 Copies preserve the owner, group, and other permission bits for regular files and directories. Copies get new timestamps and separate files for hard-linked inputs. Extended attributes and ACLs are outside this operation's metadata contract.
 
-The disk provider supports macOS, Linux, and Android on filesystems with native exclusive rename. The comparison currently covers macOS arm64. A Rust host can supply its own `ctx.fs.copy_dir(source, destination)` function on any platform. [Compatibility results](runtime-compatibility.md#directory-copy)
+The disk provider supports macOS, Linux, and Android. It requires native exclusive rename and, for replacements, native exchange support from the filesystem. A Rust host can supply its own `ctx.fs.copy_dir(source, destination, options?)` function on any platform. [Compatibility results](runtime-compatibility.md#directory-copy)
 
 ## File move
 

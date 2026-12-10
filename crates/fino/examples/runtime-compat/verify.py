@@ -367,7 +367,9 @@ def check_copy_dir(name, command, scratch):
     (root / "empty").mkdir()
     (root / "control").mkdir()
     (root / "control/keep").write_bytes(b"control")
-    for existing in ["existing", "overwrite", "nested-dest-link"]:
+    for existing in [
+        "existing", "overwrite", "nested-dest-link", "failed-overwrite", "overwrite-dangling-source",
+    ]:
         (root / existing / "nested").mkdir(parents=True)
         (root / existing / "only").write_bytes(b"old")
     (root / "overwrite/nested/data").write_bytes(b"old")
@@ -386,6 +388,7 @@ def check_copy_dir(name, command, scratch):
     copied = {"nested": {"data": payload}, "empty": {}}
     cases = [
         ("source", "fresh", False),
+        ("source", "fresh-overwrite", True),
         ("empty", "empty-copy", False),
         ("missing-source", "from-missing", False),
         ("source", "existing", False),
@@ -398,16 +401,26 @@ def check_copy_dir(name, command, scratch):
         ("nested-links", "links-copy", False),
         ("nested-dangling", "dangling-copy", False),
         ("source", "nested-dest-link", True),
+        ("missing-source", "failed-overwrite", True),
+        ("nested-dangling", "overwrite-dangling-source", True),
     ]
     successes = {
         "fino": {
             "fresh": copied,
+            "fresh-overwrite": copied,
             "empty-copy": {},
+            "overwrite": copied,
+            "over-file": copied,
+            "overwrite-link": copied,
+            "to-dangling": copied,
             "links-copy": {"file": ("link", "../control/keep"), "dir": ("link", "../control")},
             "dangling-copy": {"link": ("link", "../missing-source-target")},
+            "nested-dest-link": copied,
+            "overwrite-dangling-source": {"link": ("link", "../missing-source-target")},
         },
         "lune": {
             "fresh": copied,
+            "fresh-overwrite": copied,
             "empty-copy": {},
             "overwrite": copied,
             "over-file": copied,
@@ -421,7 +434,7 @@ def check_copy_dir(name, command, scratch):
     for source, destination, overwrite in cases:
         expected = tree_snapshot(root)
         args = [source, destination]
-        if name == "lune" and overwrite:
+        if name != "lute" and overwrite:
             args.append("overwrite")
         result = run([*command, HERE / f"{name}-copy-dir.luau", *args], cwd=root)
         expect(f"{name} copy directory {source} to {destination}", result,

@@ -7,6 +7,7 @@ local task = require("@fino/task-types")
 export type MkdirOptions = types.MkdirOptions
 export type RmdirOptions = types.RmdirOptions
 export type CopyFileOptions = types.CopyFileOptions
+export type CopyDirOptions = types.CopyDirOptions
 export type MoveFileOptions = types.MoveFileOptions
 export type SymlinkKind = types.SymlinkKind
 
@@ -22,8 +23,8 @@ local function copyFile(ctx: types.CopyFileContext, source: string, destination:
     ctx.fs.copy_file(source, destination, options)
 end
 
-local function copyDir(ctx: types.CopyDirContext, source: string, destination: string)
-    ctx.fs.copy_dir(source, destination)
+local function copyDir(ctx: types.CopyDirContext, source: string, destination: string, options: CopyDirOptions?)
+    ctx.fs.copy_dir(source, destination, options)
 end
 
 local function moveFile(ctx: types.MoveFileContext, source: string, destination: string, options: MoveFileOptions?)

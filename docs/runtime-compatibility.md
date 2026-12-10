@@ -139,17 +139,19 @@ The macOS arm64 fixture compared 12 cases with Fino `copy_file`, Lune 0.11.2 `co
 
 ### Directory copy
 
-The macOS arm64 verifier checks 13 cases with Fino `copy_dir`, Lune 0.11.2 `copy`, and Lute 1.0.0 `copy`. It compares binary bytes, empty directories, symlink text, and the rest of each fixture tree, including the symlink targets.
+The macOS arm64 verifier checks 16 cases with Fino `copy_dir`, Lune 0.11.2 `copy`, and Lute 1.0.0 `copy`. It compares binary bytes, empty directories, symlink text, and the rest of each fixture tree, including the symlink targets.
 
 | Case | Fino | Lune 0.11.2 | Lute 1.0.0 |
 | --- | --- | --- | --- |
 | Fresh destination | Copies the tree. | Copies the tree. | Raises for a directory source. |
-| Existing file or directory | Raises and preserves the entry. | With overwrite, replaces the entire entry. Destination-only files are removed. | Raises. An existing directory survives. In the regular-file case the failed copy removed the destination. |
+| Existing file or directory | Raises and preserves the entry by default. With overwrite, atomically replaces the entire entry and removes destination-only files. | Raises by default. With overwrite, replaces the entire entry and removes destination-only files. | Raises. An existing directory survives. In the regular-file case the failed copy removed the destination. |
 | Source link to a directory | Raises and preserves the link. | Copies the target tree. | Raises. |
-| Destination link to a directory | Raises and preserves the link and target. | With overwrite, replaces the symlink with the copied tree and preserves the target. | Raises and preserves the link and target. |
-| Dangling destination link | Raises and keeps the link dangling. | Raises and keeps the link dangling. | Raises, removes the link, and leaves an empty file at its former target. |
+| Destination link to a directory | With overwrite, replaces the symlink and preserves the target. | With overwrite, replaces the symlink and preserves the target. | Raises and preserves the link and target. |
+| Dangling destination link | With overwrite, replaces the link. Its missing target remains absent. | Raises and keeps the link dangling. | Raises, removes the link, and leaves an empty file at its former target. |
 | Symlinks inside the source | Copies the original link text, including for dangling links. | Copies the target file or directory. A dangling link raises. | Raises for the directory source. |
-| Link inside an existing destination | Raises and preserves the link and target. | With overwrite, replaces the existing directory and preserves the link's external target. | Raises and preserves the destination and link target. |
+| Link inside an existing destination | With overwrite, replaces the existing directory and preserves the link's external target. | Same. | Raises and preserves the destination and link target. |
+| Missing source while replacing an existing tree | Raises and preserves the previous tree. | Same. | Same. |
+| Dangling link inside the source while replacing an existing tree | Copies the link into the new tree. | Raises and preserves the previous tree. | Raises and preserves the previous tree. |
 
 [Fino copy API](filesystem-operations.md#directory-copy) · [Verifier](../crates/fino/examples/runtime-compat/verify.py) · [Lune copy declaration](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/types.d.luau) · [Lute copy declaration](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau)
 
