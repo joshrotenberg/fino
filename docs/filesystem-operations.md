@@ -66,6 +66,18 @@ assert(fs.read_link(ctx, "links/reports") == "../reports")
 
 `fs.read_link(ctx, path)` returns the UTF-8 target string reported by the operating system, including for dangling links. A missing path, a non-link entry, or a non-UTF-8 target raises. The disk provider rejects trailing separators on the link path for both operations. The POSIX fixture checks exact target spelling. Native Windows spelling and link resolution remain to be qualified. Embedded callers can provide the two operations independently through `SymlinkContext` and `ReadLinkContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_symlinks.rs)
 
+## Hard links
+
+```luau
+local fs = require("@fino/fs")
+
+fs.hard_link(ctx, "reports/final.csv", "archive/final.csv")
+```
+
+`fs.hard_link(ctx, source, link)` creates a new name for an existing file on the same filesystem. The new name's parent must exist. A source symlink is followed to its target. Directories, missing sources, dangling source links, and existing destinations raise. An existing destination symlink blocks creation even if its target is missing. Cross-filesystem linking raises.
+
+Both names refer to the same file. In-place writes are visible through either name, and removing one name leaves the other in place. Fino's `fs.write` publishes a replacement file by rename, so the other hard links keep referring to the previous file. On Windows, Fino uses the native hard-link operation. Native Windows behavior remains to be qualified. Embedders can supply the narrow `HardLinkContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_hard_links.rs) · [Windows symlink rules](https://learn.microsoft.com/en-us/windows/win32/fileio/symbolic-link-effects-on-file-systems-functions#createhardlink-and-createhardlinktransacted)
+
 ## File removal
 
 ```luau

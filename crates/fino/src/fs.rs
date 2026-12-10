@@ -174,6 +174,27 @@ fn read_link(_: &Lua, value: Value) -> mlua::Result<String> {
         .map_err(|_| Error::runtime(format!("fs.read_link {path:?}: link target is not UTF-8")))
 }
 
+fn hard_link(_: &Lua, (source, link): (Value, Value)) -> mlua::Result<()> {
+    let source = link_name(&source, "fs.hard_link")?;
+    let link = link_name(&link, "fs.hard_link")?;
+    crate::InterruptHandle::check_active()?;
+    let (source_path, link_path) = (Path::new(source.as_ref()), Path::new(link.as_ref()));
+    #[cfg(all(unix, not(any(target_os = "espidf", target_os = "redox"))))]
+    let result = {
+        use rustix::fs::{AtFlags, CWD, linkat};
+
+        linkat(CWD, source_path, CWD, link_path, AtFlags::SYMLINK_FOLLOW).map_err(io::Error::from)
+    };
+    #[cfg(windows)]
+    let result = fs::hard_link(source_path, link_path);
+    #[cfg(not(any(
+        windows,
+        all(unix, not(any(target_os = "espidf", target_os = "redox")))
+    )))]
+    let result = fs::canonicalize(source_path).and_then(|path| fs::hard_link(path, link_path));
+    result.map_err(|error| Error::runtime(format!("fs.hard_link {source:?} to {link:?}: {error}")))
+}
+
 fn kind(file_type: fs::FileType) -> &'static str {
     if file_type.is_file() {
         "file"
@@ -247,6 +268,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     provider.raw_set("move_file", lua.create_function(move_file)?)?;
     provider.raw_set("symlink", lua.create_function(create_symlink)?)?;
     provider.raw_set("read_link", lua.create_function(read_link)?)?;
+    provider.raw_set("hard_link", lua.create_function(hard_link)?)?;
     provider.raw_set(
         "metadata",
         lua.create_function(|lua, value: Value| {

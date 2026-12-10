@@ -34,6 +34,10 @@ local function readLink(ctx: types.ReadLinkContext, path: string): string
     return ctx.fs.read_link(path)
 end
 
+local function hardLink(ctx: types.HardLinkContext, source: string, link: string)
+    ctx.fs.hard_link(source, link)
+end
+
 local function mkdir(ctx: types.MkdirContext, path: string, options: MkdirOptions?)
     ctx.fs.mkdir(path, options)
 end
@@ -86,7 +90,7 @@ end
 
 return {
     ["read-lines"] = readLines, write = write, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
-    symlink = symlink, read_link = readLink,
+    symlink = symlink, read_link = readLink, hard_link = hardLink,
     mkdir = mkdir, rmdir = rmdir, metadata = metadata, list = list, walk = walk,
     temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,
 }

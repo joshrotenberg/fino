@@ -25,6 +25,7 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-copy-file.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-move-file.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-symlinks.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-hard-links.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute.luau crates/fino/examples/runtime-compat/lute-async.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-paths.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-mkdir.luau
@@ -33,6 +34,7 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 /path/to/lute check crates/fino/examples/runtime-compat/lute-copy-file.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-move-file.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-symlinks.luau
+/path/to/lute check crates/fino/examples/runtime-compat/lute-hard-links.luau
 ```
 
 The Fino and Lute check commands were run separately and passed. The Lune entries were run. The filesystem fixture compares paths as strings and uses a POSIX separator in the Lune adapter. The upstream fixtures have been verified on macOS arm64. [Fino platform qualification](runtime-qualification.md)
@@ -62,6 +64,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Copy a file | `@fino/fs.copy_file` supports staged copies with optional overwrite. | `copy` requires explicit overwrite. | `copy` overwrites the destination by default. |
 | Move a file | `@fino/fs.move_file` provides a same-filesystem rename with optional overwrite. | `move` requires explicit overwrite for a destination that resolves to an existing entry. | The pinned `@std/fs` and `@lute/fs` lack a move or rename API. |
 | Create and inspect a symlink | `@fino/fs.symlink` creates the link and `read_link` reads the stored target. | The pinned filesystem API has neither operation. | `@std/fs.symbolicLink` creates the link. The pinned filesystem namespaces lack a target-text reader. |
+| Create a hard link | `@fino/fs.hard_link` creates a second name for a file. | The pinned filesystem API has no hard-link operation. | `@std/fs.link` creates a second name for a file. |
 
 [Fino provider](../crates/fino/src/fs.rs) · [Lune fs definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/types.d.luau) · [Lute @std/fs](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/fs.luau) · [Lute @lute/fs definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau)
 
@@ -156,6 +159,12 @@ The verifier uses temporary subdirectories and a 1 KiB process file-size limit t
 On macOS arm64, Fino and Lute 1.0.0 ran ten creation cases. Both created links to absolute and relative file targets, a directory target, and a missing target. Both refused collisions with a regular file, a link, or a dangling link, as well as a missing parent or trailing slash on the new link path. The verifier checked target bytes and exact stored target text, including `.././file`. Fino rejected an empty target. Lute created a link with empty target text that did not resolve.
 
 Fino's `read_link` returned the stored text for all four nonempty targets, including the dangling link. Fino's metadata reported the link entry itself. Lute's `type` followed existing targets and raised for a dangling link. Lune 0.11.2 had no creation or target-text API. Its `metadata` followed an existing file target and reported `exists = false` for a dangling link. [Fino symlink API](filesystem-operations.md#symbolic-links) · [Shared fixture](../crates/fino/examples/runtime-compat/symlink-workload.luau) · [Lute symlink API](https://lute.luau.org/std/fs#symboliclink)
+
+### Hard links
+
+On macOS arm64, Fino and Lute 1.0.0 agreed on 11 creation cases. Both created a second name for a regular file, followed a source symlink, and rejected a dangling source link. Both rejected directories, missing sources or destination parents, occupied destinations (including dangling symlinks), and paths with trailing separators. The verifier checked that the names have the same file identity, that an in-place write is visible through both, and that removing one name leaves the other usable.
+
+The Fino CLI and embedded tests also checked that replacing a name with `fs.write` starts a new file while the other hard link keeps the previous contents. A separate two-volume APFS check confirmed that Fino and Lute both return a cross-device error and preserve the source. Lune 0.11.2 exposes no hard-link creation operation in its filesystem library. [Fino hard-link API](filesystem-operations.md#hard-links) · [Shared fixture](../crates/fino/examples/runtime-compat/hard-link-workload.luau) · [Lute hard-link API](https://lute.luau.org/std/fs#link)
 
 ## Paths
 

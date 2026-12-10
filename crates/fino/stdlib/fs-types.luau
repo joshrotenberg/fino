@@ -7,6 +7,7 @@ export type SymlinkContext = {
     read fs: {read symlink: (target: string, link: string, targetKind: SymlinkKind?) -> ()},
 }
 export type ReadLinkContext = {read fs: {read read_link: (path: string) -> string}}
+export type HardLinkContext = {read fs: {read hard_link: (source: string, link: string) -> ()}}
 export type CopyFileOptions = {overwrite: boolean?}
 export type CopyFileContext = {
     read fs: {read copy_file: (source: string, destination: string, options: CopyFileOptions?) -> ()},

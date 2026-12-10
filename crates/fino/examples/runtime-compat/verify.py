@@ -494,6 +494,62 @@ def check_symlinks(name, command, scratch):
     return f"{len(expected.split())} symlink cases passed"
 
 
+def check_hard_links(name, command, scratch):
+    script = HERE / f"{name}-hard-links.luau"
+    if name == "lune":
+        expect("lune hard links", run([*command, script]), ["hard-link creation unavailable"])
+        return "hard-link creation unavailable"
+
+    root = scratch / f"{name}-hard-links"
+    (root / "folder").mkdir(parents=True)
+    payload = b"payload\x00\xff\n"
+    (root / "source").write_bytes(payload)
+    (root / "occupied").write_bytes(b"occupied")
+    # The pinned Lute symlink-source results were measured on macOS.
+    symlinks = sys.platform == "darwin" or (os.name == "posix" and name == "fino")
+    args = [*command, script, root]
+    expected = "ok error error error error error error error"
+    if symlinks:
+        (root / "link-target").write_bytes(b"target")
+        (root / "source-symlink").symlink_to("link-target")
+        (root / "source-dangling").symlink_to("missing-target")
+        (root / "blocked-link").symlink_to("missing-destination")
+        args.append("symlinks")
+        expected += " error ok error"
+    expect(f"{name} hard links", run(args), [expected])
+    source = root / "source"
+    linked = root / "linked"
+    if linked.is_symlink() or not source.samefile(linked) or linked.read_bytes() != payload:
+        raise SystemExit(f"{name} did not create a second name for the source file")
+    if (root / "occupied").read_bytes() != b"occupied":
+        raise SystemExit(f"{name} changed an occupied destination")
+    if symlinks:
+        followed = root / "from-symlink"
+        target = root / "link-target"
+        if followed.is_symlink() or not followed.samefile(target) or followed.read_bytes() != b"target":
+            raise SystemExit(f"{name} did not share the source symlink's target file")
+        for link, target in {
+            "source-symlink": "link-target",
+            "source-dangling": "missing-target",
+            "blocked-link": "missing-destination",
+        }.items():
+            if os.readlink(root / link) != target:
+                raise SystemExit(f"{name} changed {link}")
+    for path in [
+        "from-missing", "from-directory", "missing-parent", "trailing-source",
+        "trailing-destination", "from-dangling", "missing-target", "missing-destination",
+    ]:
+        if os.path.lexists(root / path):
+            raise SystemExit(f"{name} left an unexpected entry at {path}")
+    linked.write_bytes(b"changed in place")
+    if source.read_bytes() != b"changed in place":
+        raise SystemExit(f"{name} hard link did not share an in-place write")
+    linked.unlink()
+    if source.read_bytes() != b"changed in place":
+        raise SystemExit(f"{name} unlinking one alias changed the other")
+    return f"{len(expected.split())} hard-link cases passed"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in EXPECTED:
@@ -526,6 +582,7 @@ def main():
             copy_cases = check_copy_file(name, command, scratch)
             move_result = check_move_file(name, command, scratch)
             symlink_result = check_symlinks(name, command, scratch) if os.name == "posix" else "symlink fixture skipped"
+            hard_link_result = check_hard_links(name, command, scratch)
             result = run(
                 [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"],
                 env=env,
@@ -536,7 +593,7 @@ def main():
             print(
                 f"{name}: {len(expected)} filesystem/process probes, 8 mkdir, "
                 f"{removal_cases} rmdir, {file_cases} file removal and {copy_cases} file copy cases passed, "
-                f"{move_result}, {symlink_result}"
+                f"{move_result}, {symlink_result}, {hard_link_result}"
             )
     check_async(args.lune, args.lute, args.fino)
 
