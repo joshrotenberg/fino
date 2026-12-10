@@ -550,6 +550,14 @@ def check_hard_links(name, command, scratch):
     return f"{len(expected.split())} hard-link cases passed"
 
 
+def check_lune_process_exec(fino, lune, scratch, env):
+    fixture = [sys.executable, HERE / "child.py", scratch]
+    output = ["process.exec: captured status and bytes, argv, cwd, environment, stdin, signal, launch failure"]
+    expect("Lune process.exec", run([lune, "run", HERE / "lune-process-exec.luau", *fixture], env=env), output)
+    expect("Fino process.exec", run([fino, HERE / "fino-lune-process-exec.luau", *fixture], env=env), output)
+    print("process.exec: Fino and Lune matched all six cases")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in EXPECTED:
@@ -573,6 +581,8 @@ def main():
             path_scratch.mkdir()
             check_paths(args.fino, args.lune, args.lute, path_scratch)
         env = {**os.environ, "FINO_COMPAT_OVERLAY": "parent value", "FINO_COMPAT_PARENT": "inherited"}
+        if os.name == "posix":
+            check_lune_process_exec(args.fino, args.lune, scratch, env)
         for name, expected in EXPECTED.items():
             runner = getattr(args, name)
             command = [runner] if name == "fino" else [runner, "run"]

@@ -37,7 +37,7 @@ pub use json::{encode_json, json_to_luau};
 pub use mlua;
 use mlua::{Function, Lua, Table, Value};
 pub use modules::{FileChunkHook, set_file_chunk_hook};
-pub use namespaces::{Namespaces, install_lune_fs};
+pub use namespaces::{Namespaces, install_lune_fs, install_lune_process};
 pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
 pub use process::ProcessError;

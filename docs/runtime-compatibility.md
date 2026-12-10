@@ -26,6 +26,7 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-move-file.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-symlinks.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-hard-links.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-lune-process-exec.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute.luau crates/fino/examples/runtime-compat/lute-async.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-paths.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-mkdir.luau
@@ -184,6 +185,8 @@ Lune 0.11.2 rejected the `@lune/path` import. Its `fs.readFile` read through `ex
 
 ## Subprocesses
 
+One strict Luau `@lune/process.exec` workload now runs on Fino and pinned Lune 0.11.2 on macOS arm64. They returned matching status and byte fields in five cases covering nonzero exit, argv and cwd, environment overlay, binary captured streams, string and buffer input, default capture and a signal exit. Both raised on the sixth case, a missing executable. The Fino adapter uses the existing captured process provider. [Shared fixture](../crates/fino/examples/runtime-compat/lune-process-exec-workload.luau) · [Provider grant and supported modes](runtime-namespaces.md#captured-lune-processes)
+
 The tables describe what the fixtures exercise and note capabilities and omissions found in the pinned APIs. The runnable subprocess cases are captured execution on all three runtimes, one-shot stdin and a live child handshake on Fino and Lune, and a Fino deadline.
 
 | Workload | Fino | Lune 0.11.2 | Lute 1.0.0 |
@@ -193,7 +196,7 @@ The tables describe what the fixtures exercise and note capabilities and omissio
 | Read a running child's output, then reply on its stdin | Scoped `@fino/process.spawn` passed the read/reply handshake, closed stdin, read stdout to EOF and collected exit status. | `process.create` passed the same handshake. | The pinned `run` returns a completed result. |
 | Set a deadline on a captured run | `timeout-ms` raised the expected deadline error. [The existing Unix integration test](../crates/fino/tests/unix_process.rs#L208) checks child reaping. | No deadline option in `exec`. The `create` handle exposes `kill`. | No deadline option in `run`. |
 
-All three captured the same stdout and stderr, preserved an argument with spaces and an empty argument, selected the requested cwd, overrode one env variable and inherited another, and reported exit status 7. The fixture checks a normal nonzero exit. Signal results and the differences between stream modes still need probes. [Fino process API](process.md) · [Fino cleanup tests](../crates/fino/tests/unix_process.rs) · [Lune process definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-process/types.d.luau) · [Lute process definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/process.luau)
+All three captured the same stdout and stderr, preserved an argument with spaces and an empty argument, selected the requested cwd, overrode one env variable and inherited another, and reported exit status 7. The signal case exercised Fino and Lune. Lute signal results and non-capture stream-mode comparisons remain open. [Fino process API](process.md) · [Fino cleanup tests](../crates/fino/tests/unix_process.rs) · [Lune process definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-process/types.d.luau) · [Lute process definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/process.luau)
 
 ## Scheduler and loopback HTTP
 
@@ -206,6 +209,6 @@ The upstream comparison checks a buffered response, status as data, and explicit
 
 ## First compatibility choices
 
-- **`@lune/*`.** Use the two read operations as the first adapter. Captured `process.exec` is another candidate once its stdin and stream-mode differences are covered. Reuse the Fino providers so the caller decides what access is available. Lune's filesystem crate exposes an mlua table and uses an async runtime for I/O, so taking the whole crate would also import its runtime assumptions. Its source is MPL-2.0. This adapter uses the public API shape and calls existing Fino code. [Lune filesystem source](https://github.com/lune-org/lune/tree/v0.11.2/crates/lune-std-fs) · [Lune license](https://github.com/lune-org/lune/blob/v0.11.2/LICENSE.txt)
+- **`@lune/*`.** The first adapters cover read-only filesystem access and captured `process.exec`. They reuse Fino providers so the caller decides what access is available. Lune's filesystem crate exposes an mlua table and uses an async runtime for I/O. Its source is MPL-2.0. The Fino adapters use the public API shape and call existing Fino code. [Lune filesystem source](https://github.com/lune-org/lune/tree/v0.11.2/crates/lune-std-fs) · [Lune license](https://github.com/lune-org/lune/blob/v0.11.2/LICENSE.txt)
 - **`@std/*`.** Keep whole-file read, directory listing, path formatting and captured process fixtures as the first candidates. Consider Lute's MIT-licensed Luau path implementation for its typed POSIX and Windows path values. Its filesystem and task modules call native APIs, so reuse would require compatible providers beneath them. Preserve the MIT notice if copying source. [Path implementation](https://github.com/luau-lang/lute/tree/v1.0.0/lute/std/libs/path) · [Lute license](https://github.com/luau-lang/lute/blob/v1.0.0/LICENSE)
 - **`@lute/*`.** Use `@lute/fs.stat` for the first low-level filesystem fixture and `@lute/net/server` for the first listener. Stat needs a metadata operation in Fino's provider. File and server handles also need an owner, explicit disposal and cancellation rules before granting them to scripts. Use these fixtures to guide the design with the caller's provider and lifecycle as the boundary. [Lute stat and handles](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau) · [Lute listener contract](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/net/server.luau)

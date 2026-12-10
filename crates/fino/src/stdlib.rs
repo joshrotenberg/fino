@@ -20,6 +20,7 @@ pub(crate) enum Module {
     IoTypes,
     Json,
     LuneFs,
+    LuneProcess,
     Mcp,
     Path,
     PathTypes,
@@ -49,6 +50,7 @@ impl Module {
             "@fino/io-types" => Some(Self::IoTypes),
             "@fino/json" => Some(Self::Json),
             "@lune/fs" => Some(Self::LuneFs),
+            "@lune/process" => Some(Self::LuneProcess),
             "@fino/mcp" => Some(Self::Mcp),
             "@fino/path" => Some(Self::Path),
             "@fino/path-types" => Some(Self::PathTypes),
@@ -79,6 +81,7 @@ impl Module {
             Self::IoTypes => "@fino/io-types.luau",
             Self::Json => "@fino/json.luau",
             Self::LuneFs => "@lune/fs.luau",
+            Self::LuneProcess => "@lune/process.luau",
             Self::Mcp => "@fino/mcp.luau",
             Self::Path => "@fino/path.luau",
             Self::PathTypes => "@fino/path-types.luau",
@@ -95,6 +98,7 @@ impl Module {
             Self::Csv => Some(NativeModule::Csv),
             Self::Json => Some(NativeModule::Json),
             Self::LuneFs => Some(NativeModule::LuneFs),
+            Self::LuneProcess => Some(NativeModule::LuneProcess),
             _ => None,
         }
     }
@@ -124,6 +128,7 @@ impl Module {
             Self::IoTypes => include_str!("../stdlib/io-types.luau"),
             Self::Json => include_str!("../stdlib/json.luau"),
             Self::LuneFs => include_str!("../stdlib/lune-fs.luau"),
+            Self::LuneProcess => include_str!("../stdlib/lune-process.luau"),
             Self::Mcp => include_str!("../stdlib/mcp.luau"),
             Self::Path => include_str!("../stdlib/path.luau"),
             Self::PathTypes => include_str!("../stdlib/path-types.luau"),
@@ -142,12 +147,14 @@ pub(crate) enum NativeModule {
     Csv,
     Json,
     LuneFs,
+    LuneProcess,
 }
 
 impl NativeModule {
     pub(crate) fn namespace(self) -> Option<Namespace> {
         match self {
             Self::LuneFs => Some(Namespace::LuneFs),
+            Self::LuneProcess => Some(Namespace::LuneProcess),
             _ => None,
         }
     }
@@ -157,6 +164,7 @@ impl NativeModule {
             Self::Csv => crate::csv::module(lua),
             Self::Json => crate::json::module(lua),
             Self::LuneFs => crate::namespaces::lune_fs(lua),
+            Self::LuneProcess => crate::namespaces::captured_lune_process(lua),
         }
     }
 }

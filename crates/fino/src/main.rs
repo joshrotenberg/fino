@@ -92,7 +92,9 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
     let Some((first, rest)) = args.split_first() else {
         return Err(USAGE.into());
     };
-    let namespaces = fino::Namespaces::default().with_lune_fs();
+    let namespaces = fino::Namespaces::default()
+        .with_lune_fs()
+        .with_lune_process();
     match first.to_str() {
         Some("--help" | "-h") if rest.is_empty() => writeln!(io::stdout().lock(), "{USAGE}")?,
         Some("--version" | "-V") if rest.is_empty() => {
@@ -475,6 +477,7 @@ fn cli_context(
     #[cfg_attr(not(feature = "mcp"), allow(unused_variables))] mcp: bool,
 ) -> mlua::Result<Table> {
     let ctx = fino::standard_context(lua, interrupt.clone())?;
+    fino::install_lune_process(lua, &ctx.raw_get::<Table>("process")?)?;
     fino::install_http(lua, &ctx)?;
     let filesystem = fino::disk_filesystem(lua)?;
     fino::install_lune_fs(lua, &filesystem)?;
