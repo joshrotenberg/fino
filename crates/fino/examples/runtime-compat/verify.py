@@ -214,6 +214,49 @@ def check_rmdir(name, command, scratch):
     return len(expected.split())
 
 
+def check_remove_file(name, command, scratch):
+    destination = scratch / f"{name}-remove-file"
+    directory = destination / "directory"
+    directory.mkdir(parents=True)
+    (directory / "sentinel").write_bytes(b"directory")
+    (destination / "regular").write_bytes(b"file")
+    args = ["."] if name == "fino" else []
+    expected = "ok error error"
+    removed = ["regular"]
+    if os.name == "posix":
+        (destination / "file-target").write_bytes(b"\x00\xff\n")
+        (destination / "dir-target").mkdir()
+        (destination / "dir-target/sentinel").write_bytes(b"target")
+        for link, target in [
+            ("file-link", "file-target"),
+            ("dir-link", "dir-target"),
+            ("dangling", "absent"),
+            ("file-link-slash", "file-target"),
+            ("dir-link-slash", "dir-target"),
+        ]:
+            (destination / link).symlink_to(target, target_is_directory=target == "dir-target")
+        args.append("links")
+        expected += " ok ok ok error error"
+        removed.extend(["file-link", "dir-link", "dangling"])
+    result = run([*command, HERE / f"{name}-remove-file.luau", *args], cwd=destination)
+    expect(f"{name} remove file", result, [expected])
+    for path in [*removed, "missing"]:
+        if os.path.lexists(destination / path):
+            raise SystemExit(f"{name} remove file left an entry at {path}")
+    if (directory / "sentinel").read_bytes() != b"directory":
+        raise SystemExit(f"{name} remove file altered the directory")
+    if os.name == "posix":
+        if (
+            (destination / "file-target").read_bytes() != b"\x00\xff\n"
+            or (destination / "dir-target/sentinel").read_bytes() != b"target"
+            or (destination / "file-link-slash").readlink() != Path("file-target")
+            or (destination / "dir-link-slash").readlink() != Path("dir-target")
+            or os.path.lexists(destination / "absent")
+        ):
+            raise SystemExit(f"{name} remove file altered a symlink target or a trailing-slash link")
+    return len(expected.split())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in EXPECTED:
@@ -242,6 +285,7 @@ def main():
             command = [runner] if name == "fino" else [runner, "run"]
             check_mkdir(name, command, scratch)
             removal_cases = check_rmdir(name, command, scratch)
+            file_cases = check_remove_file(name, command, scratch)
             result = run(
                 [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"],
                 env=env,
@@ -249,7 +293,10 @@ def main():
             expect(name, result, expected)
             if (scratch / "mutation").exists():
                 raise SystemExit(f"{name}: mutation fixture did not remove its directory")
-            print(f"{name}: {len(expected)} filesystem/process probes, 8 mkdir and {removal_cases} rmdir cases passed")
+            print(
+                f"{name}: {len(expected)} filesystem/process probes, 8 mkdir, "
+                f"{removal_cases} rmdir and {file_cases} file removal cases passed"
+            )
     check_async(args.lune, args.lute, args.fino)
 
 

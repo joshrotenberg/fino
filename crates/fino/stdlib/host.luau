@@ -12,6 +12,7 @@ export type Args = process.Args
 export type Context = env.Context
     & fs.Context
     & fs.WriteContext
+    & fs.RemoveFileContext
     & fs.MkdirContext
     & fs.RmdirContext
     & fs.MetadataContext

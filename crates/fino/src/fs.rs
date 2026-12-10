@@ -23,6 +23,10 @@ fn path_error(operation: &str, path: &str, error: io::Error) -> Error {
     Error::runtime(format!("{operation} {path:?}: {error}"))
 }
 
+fn has_final_name(path: &str) -> bool {
+    Path::new(path).file_name().is_some() && path.rsplit(is_separator).next() != Some(".")
+}
+
 fn boolean_option(options: Value, operation: &str, name: &str) -> mlua::Result<bool> {
     match options {
         Value::Nil => Ok(false),
@@ -59,13 +63,13 @@ fn rmdir(_: &Lua, (path, options): (Value, Value)) -> mlua::Result<()> {
     let recursive = boolean_option(options, "fs.rmdir", "recursive")?;
     // A trailing separator can make the OS look through a final symlink.
     let trimmed = path.trim_end_matches(is_separator);
-    let target = Path::new(trimmed);
-    if target.file_name().is_none() || trimmed.rsplit(is_separator).next() == Some(".") {
+    if !has_final_name(trimmed) {
         return Err(Error::runtime(format!(
             "fs.rmdir {path:?}: expected a named directory"
         )));
     }
     crate::InterruptHandle::check_active()?;
+    let target = Path::new(trimmed);
     let failure = |error| path_error("fs.rmdir", &path, error);
     if !fs::symlink_metadata(target).map_err(failure)?.is_dir() {
         return Err(Error::runtime(format!(
@@ -78,6 +82,17 @@ fn rmdir(_: &Lua, (path, options): (Value, Value)) -> mlua::Result<()> {
         fs::remove_dir(target)
     };
     result.map_err(failure)
+}
+
+fn remove_file(_: &Lua, path: Value) -> mlua::Result<()> {
+    let path = path_string(&path, "fs.remove_file")?;
+    if path.ends_with(is_separator) || !has_final_name(&path) {
+        return Err(Error::runtime(format!(
+            "fs.remove_file {path:?}: expected a named entry without trailing separators"
+        )));
+    }
+    crate::InterruptHandle::check_active()?;
+    fs::remove_file(path.as_ref()).map_err(|error| path_error("fs.remove_file", &path, error))
 }
 
 fn kind(file_type: fs::FileType) -> &'static str {
@@ -131,8 +146,8 @@ pub fn filesystem(
     Ok(fs)
 }
 
-/// Create a disk-backed `ctx.fs` with byte reads and writes, metadata,
-/// directory creation, removal and listing, globbing, and scope-owned temporary paths and watches.
+/// Create a disk-backed `ctx.fs` with byte reads and writes, metadata, file removal,
+/// directory operations, globbing, and scope-owned temporary paths and watches.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
     provider.raw_set(
@@ -148,6 +163,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     )?;
     provider.raw_set("mkdir", lua.create_function(mkdir)?)?;
     provider.raw_set("rmdir", lua.create_function(rmdir)?)?;
+    provider.raw_set("remove_file", lua.create_function(remove_file)?)?;
     provider.raw_set(
         "metadata",
         lua.create_function(|lua, value: Value| {

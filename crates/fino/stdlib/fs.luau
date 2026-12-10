@@ -11,6 +11,10 @@ local function write(ctx: types.WriteContext, path: string, contents: string)
     ctx.fs.write(path, contents)
 end
 
+local function removeFile(ctx: types.RemoveFileContext, path: string)
+    ctx.fs.remove_file(path)
+end
+
 local function mkdir(ctx: types.MkdirContext, path: string, options: MkdirOptions?)
     ctx.fs.mkdir(path, options)
 end
@@ -62,7 +66,7 @@ local function glob(ctx: types.GlobContext, directory: string, pattern: string):
 end
 
 return {
-    ["read-lines"] = readLines, write = write, mkdir = mkdir, rmdir = rmdir, metadata = metadata,
-    list = list, walk = walk,
+    ["read-lines"] = readLines, write = write, remove_file = removeFile,
+    mkdir = mkdir, rmdir = rmdir, metadata = metadata, list = list, walk = walk,
     temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,
 }

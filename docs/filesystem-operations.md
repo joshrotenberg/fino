@@ -23,6 +23,20 @@ cargo run --locked -p fino -- crates/fino/examples/fs-write.luau "$demo/report.b
 
 The script expects a new path. It replaces its initial file with a three-byte binary payload and prints `file 3 bytes`. The integration test runs the same script from the CLI and from Rust with disk and virtual providers. [Runnable script](../crates/fino/examples/fs-write.luau)
 
+## File removal
+
+```luau
+local fs = require("@fino/fs")
+
+fs.remove_file(ctx, "reports/draft.csv")
+```
+
+`fs.remove_file(ctx, path)` removes one filesystem entry using the platform's file-delete operation. It returns no value and raises on a missing entry or a directory. Pass a non-empty UTF-8 path ending in an entry name. The disk provider raises on trailing separators instead of trimming them.
+
+On Unix, removing a final symlink unlinks the symlink itself for file targets, directory targets, and missing targets. The OS resolves earlier path components normally. Windows uses the native file-delete operation. Windows directory symlinks require directory deletion at the OS level, and native Windows behavior remains to be qualified. [Rust file removal](https://doc.rust-lang.org/std/fs/fn.remove_file.html) · [Windows symlink rules](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createsymboliclinkw#remarks) · [Pinned comparison](runtime-compatibility.md#file-removal)
+
+The CLI supplies the disk provider. Embedded callers can use `fino::disk_filesystem(&lua)` or supply `ctx.fs.remove_file(path)` through the narrow `RemoveFileContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_remove_file.rs)
+
 ## Lexical path operations
 
 `@fino/path` works on UTF-8 strings using the host OS's path rules. These operations use path components and require no filesystem access.
