@@ -1,6 +1,8 @@
 """Replay one .finomcp artifact locally and optionally in a pinned Smol pack."""
 
 import argparse
+from contextlib import contextmanager
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +11,8 @@ import subprocess
 import tempfile
 from time import monotonic
 from uuid import uuid4
+
+import lifecycle
 
 HERE = Path(__file__).resolve().parent
 ENGINE_VERSION = "smolvm 1.37.5"
@@ -44,23 +48,26 @@ def publish(runner, scratch, payload):
     return artifacts[0]
 
 
-def offline_replay(engine, pack, expected_pack, guest_runner, payload, artifact):
+def verify_engine(engine, pack, expected_pack):
     actual_version = run(engine, "--version").strip()
     if actual_version != ENGINE_VERSION:
         raise ValueError(f"expected {ENGINE_VERSION}, got {actual_version}")
     if sha256(pack) != expected_pack:
         raise ValueError("pack SHA-256 does not match the requested identity")
 
-    guest_runner_digest = sha256(guest_runner)
-    artifact_digest = sha256(artifact)
 
+@contextmanager
+def offline_guest(engine, pack):
     # Preserve only this verifier's engine state if deletion cannot be confirmed.
     state = Path(tempfile.mkdtemp(prefix="fino-replay-engine-"))
     name = f"fino-replay-{uuid4().hex}"
     storage = None
 
+    def engine_command(command, *args):
+        return engine, "machine", command, "--state-dir", state, *args
+
     def smol(command, *args):
-        return run(engine, "machine", command, "--state-dir", state, *args)
+        return run(*engine_command(command, *args))
 
     def inspect_machine():
         machines = json.loads(smol("ls", "--json"))
@@ -73,10 +80,12 @@ def offline_replay(engine, pack, expected_pack, guest_runner, payload, artifact)
         ):
             raise ValueError("guest must have networking disabled and no attachments or credentials")
 
-    def guest(*argv):
-        return smol("exec", "--name", name, "--stream", "--timeout", "15s", "--", *argv)
+    def guest_command(*argv):
+        return engine_command("exec", "--name", name, "--stream", "--timeout", "15s", "--", *argv)
 
-    started = monotonic()
+    def copy_in(source, dest, mode):
+        smol("cp", "--mode", mode, source, f"{name}:{dest}")
+
     try:
         smol("create", "--from", pack, "--name", name, "--cpus", "1", "--mem", "512")
         storage = Path(smol("data-dir", "--name", name).strip())
@@ -84,25 +93,9 @@ def offline_replay(engine, pack, expected_pack, guest_runner, payload, artifact)
         smol("start", "--name", name)
         check_policy()
         for flags in ((), ("-6",)):
-            if guest("ip", *flags, "route", "show", "default").strip():
+            if run(*guest_command("ip", *flags, "route", "show", "default")).strip():
                 raise ValueError("offline guest has a default route")
-
-        guest("mkdir", "-p", f"{GUEST}/data")
-        # An existing guest-only sibling distinguishes confinement from a missing file.
-        guest("touch", f"{GUEST}/outside-grant.txt")
-        for source, dest, mode in (
-            (guest_runner, "fino", "755"),
-            (artifact, artifact.name, "644"),
-            (payload / "replay.luau", "replay.luau", "644"),
-            (payload / "data/notes.txt", "data/notes.txt", "644"),
-        ):
-            smol("cp", "--mode", mode, source, f"{name}:{GUEST}/{dest}")
-        path = f"{GUEST}/{artifact.name}"
-        binary = f"{GUEST}/fino"
-        actual = [line.split()[0] for line in guest("sha256sum", binary, path).splitlines()]
-        if actual != [guest_runner_digest, artifact_digest]:
-            raise ValueError("staged runner or artifact differs from its selected input")
-        report = json.loads(guest(binary, "--mcp", f"{GUEST}/replay.luau", binary, f"{GUEST}/data", path))
+        yield guest_command, copy_in
     finally:
         try:
             if inspect_machine() is not None:
@@ -113,8 +106,31 @@ def offline_replay(engine, pack, expected_pack, guest_runner, payload, artifact)
         except Exception as error:
             raise RuntimeError(f"could not confirm guest cleanup in {state}") from error
 
-    if sha256(pack) != expected_pack:
-        raise ValueError("offline replay changed the base pack")
+
+def offline_replay(open_guest, guest_runner, payload, artifact):
+    guest_runner_digest = sha256(guest_runner)
+    artifact_digest = sha256(artifact)
+    started = monotonic()
+    with open_guest() as (guest_command, copy_in):
+        def guest(*argv):
+            return run(*guest_command(*argv))
+
+        guest("mkdir", "-p", f"{GUEST}/data")
+        # An existing guest-only sibling distinguishes confinement from a missing file.
+        guest("touch", f"{GUEST}/outside-grant.txt")
+        for source, dest, mode in (
+            (guest_runner, "fino", "755"),
+            (artifact, artifact.name, "644"),
+            (payload / "replay.luau", "replay.luau", "644"),
+            (payload / "data/notes.txt", "data/notes.txt", "644"),
+        ):
+            copy_in(source, f"{GUEST}/{dest}", mode)
+        path = f"{GUEST}/{artifact.name}"
+        binary = f"{GUEST}/fino"
+        actual = [line.split()[0] for line in guest("sha256sum", binary, path).splitlines()]
+        if actual != [guest_runner_digest, artifact_digest]:
+            raise ValueError("staged runner or artifact differs from its selected input")
+        report = json.loads(guest(binary, "--mcp", f"{GUEST}/replay.luau", binary, f"{GUEST}/data", path))
     return report, round((monotonic() - started) * 1000, 1), guest_runner_digest
 
 
@@ -123,9 +139,10 @@ def main():
     for option in ("runner", "engine", "pack", "guest-runner"):
         parser.add_argument("--" + option, type=Path, required=option == "runner")
     parser.add_argument("--pack-sha256")
+    parser.add_argument("--lifecycle", action="store_true", help="exercise guest faults and recovery")
     args = parser.parse_args()
     guest_options = (args.engine, args.pack, args.pack_sha256, args.guest_runner)
-    if any(guest_options) and not all(guest_options):
+    if (args.lifecycle or any(guest_options)) and not all(guest_options):
         parser.error("offline replay needs --engine, --pack, --pack-sha256 and --guest-runner")
 
     runner = args.runner.resolve(strict=True)
@@ -154,14 +171,20 @@ def main():
         }
         if all(guest_options):
             guest_runner = args.guest_runner.resolve(strict=True)
-            offline, offline_ms, guest_runner_digest = offline_replay(
-                args.engine.resolve(strict=True), args.pack.resolve(strict=True), args.pack_sha256,
-                guest_runner, payload, artifact,
-            )
+            engine = args.engine.resolve(strict=True)
+            pack = args.pack.resolve(strict=True)
+            verify_engine(engine, pack, args.pack_sha256)
+            open_guest = partial(offline_guest, engine, pack)
+            replay = partial(offline_replay, open_guest, guest_runner, payload, artifact)
+            offline, offline_ms, guest_runner_digest = replay()
             if offline != local:
                 raise ValueError(f"report mismatch: local {local!r}, guest {offline!r}")
             evidence.update(offline_ms=offline_ms, pack_sha256=args.pack_sha256,
                             engine=ENGINE_VERSION, guest_runner_sha256=guest_runner_digest)
+            if args.lifecycle:
+                evidence["lifecycle"] = lifecycle.qualify(open_guest, replay, local)
+            if sha256(pack) != args.pack_sha256:
+                raise ValueError("offline replay changed the base pack")
         print(json.dumps(evidence, indent=2, sort_keys=True))
 
 
