@@ -41,6 +41,18 @@ local parent = path.dirname(ctx, report) -- "reports"
 
 The CLI supplies these functions in `ctx.path`. A caller-owned VM can use `fino::native_paths(&lua)` or implement just the operations it calls. The existing `path-types.Context` still describes a join-only provider. Each new wrapper has its own context type, and `host.Context` describes the full CLI provider with all four path methods. [Provider types](../crates/fino/stdlib/path-types.luau) · [CLI and embedding tests](../crates/fino/tests/path_operations.rs)
 
+## Directory creation
+
+```luau
+local fs = require("@fino/fs")
+
+fs.mkdir(ctx, "reports/archive", {parents = true})
+```
+
+`fs.mkdir(ctx, path, options?)` creates a directory. By default, it requires an existing parent and raises if the destination already exists. Set `parents = true` to create missing parents and accept an existing directory. Both modes raise on a file at the destination and require a non-empty UTF-8 path. The disk provider uses the host OS's directory and symlink resolution rules.
+
+The CLI provides `ctx.fs.mkdir` on its disk-backed context. Embedded callers can use `fino::disk_filesystem(&lua)` or supply `mkdir(path, options?)` on their own `ctx.fs` table. The Luau wrapper accepts the narrow `MkdirContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_mkdir.rs)
+
 ## Directory walking
 
 `fs.walk(ctx, directory, maxDepth?)` returns a lazy iterator of entries with `path`, `name`, `kind`, and `depth`. It starts with the root's children at depth one and yields directories before their descendants, with siblings in name order. Omit the limit to walk the entire tree or pass a non-negative integer. Zero yields no entries. The iterator treats provider-reported symlinks as leaves.

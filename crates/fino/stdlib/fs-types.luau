@@ -1,6 +1,8 @@
 --!strict
 export type Context = {read fs: {read: (string) -> string}}
 export type WriteContext = {read fs: {read write: (path: string, contents: string) -> ()}}
+export type MkdirOptions = {parents: boolean?}
+export type MkdirContext = {read fs: {read mkdir: (path: string, options: MkdirOptions?) -> ()}}
 export type Lines = {string}
 export type Kind = "file" | "directory" | "symlink" | "other"
 export type Entry = {name: string, kind: Kind}

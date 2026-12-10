@@ -19,6 +19,29 @@ fn path_error(operation: &str, path: &str, error: io::Error) -> Error {
     Error::runtime(format!("{operation} {path:?}: {error}"))
 }
 
+fn mkdir(_: &Lua, (path, options): (Value, Value)) -> mlua::Result<()> {
+    let path = path_string(&path, "fs.mkdir")?;
+    if path.is_empty() {
+        return Err(Error::runtime("fs.mkdir expects a non-empty path"));
+    }
+    let parents = match options {
+        Value::Nil => false,
+        Value::Table(options) => match options.raw_get::<Value>("parents")? {
+            Value::Nil => false,
+            Value::Boolean(parents) => parents,
+            _ => return Err(Error::runtime("fs.mkdir expects a boolean parents option")),
+        },
+        _ => return Err(Error::runtime("fs.mkdir expects an options table")),
+    };
+    crate::InterruptHandle::check_active()?;
+    let result = if parents {
+        fs::create_dir_all(path.as_ref())
+    } else {
+        fs::create_dir(path.as_ref())
+    };
+    result.map_err(|error| path_error("fs.mkdir", &path, error))
+}
+
 fn kind(file_type: fs::FileType) -> &'static str {
     if file_type.is_file() {
         "file"
@@ -71,7 +94,7 @@ pub fn filesystem(
 }
 
 /// Create a disk-backed `ctx.fs` with byte reads and writes, metadata,
-/// directory listing, globbing, and scope-owned temporary paths and watches.
+/// directory creation and listing, globbing, and scope-owned temporary paths and watches.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
     provider.raw_set(
@@ -85,6 +108,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
                 .map_err(|error| path_error("fs.write", &path, error))
         })?,
     )?;
+    provider.raw_set("mkdir", lua.create_function(mkdir)?)?;
     provider.raw_set(
         "metadata",
         lua.create_function(|lua, value: Value| {

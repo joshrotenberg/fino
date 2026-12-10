@@ -23,6 +23,11 @@ EXPECTED = {
     "lune": [FILESYSTEM, MUTATION, CAPTURE, INPUT, LIVE],
     "lute": [FILESYSTEM, MUTATION, CAPTURE],
 }
+MKDIR = {
+    "fino": "ok error error ok ok error error error",
+    "lune": "ok ok ok ok ok error error error",
+    "lute": "ok error error ok ok error ok error",
+}
 ASYNC = [
     "scheduler: immediate spawn, deferred callback, timer, cancellation",
     "http: loopback POST, bytes, headers, non-success response, server close",
@@ -124,6 +129,26 @@ def check_async(lune, lute, fino):
     print("scheduler: Fino, Lune and Lute passed; HTTP: Lune and Lute passed")
 
 
+def check_mkdir(name, command, scratch):
+    destination = scratch / f"{name}-mkdir"
+    destination.mkdir()
+    existing_file = destination / "file"
+    existing_file.write_bytes(b"control")
+    result = run([*command, HERE / f"{name}-mkdir.luau"], cwd=destination)
+    expect(f"{name} mkdir", result, [MKDIR[name]])
+    for path in ["leaf", "nested", "nested/child"]:
+        if not (destination / path).is_dir():
+            raise SystemExit(f"{name} mkdir did not create directory {path}")
+    missing = destination / "missing"
+    if name == "lune":
+        if not (missing / "child").is_dir():
+            raise SystemExit("Lune did not create missing parents by default")
+    elif missing.exists():
+        raise SystemExit(f"{name} mkdir created a parent without a request")
+    if existing_file.read_bytes() != b"control":
+        raise SystemExit(f"{name} mkdir altered an existing file")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in EXPECTED:
@@ -150,6 +175,7 @@ def main():
         for name, expected in EXPECTED.items():
             runner = getattr(args, name)
             command = [runner] if name == "fino" else [runner, "run"]
+            check_mkdir(name, command, scratch)
             result = run(
                 [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"],
                 env=env,
@@ -157,7 +183,7 @@ def main():
             expect(name, result, expected)
             if (scratch / "mutation").exists():
                 raise SystemExit(f"{name}: mutation fixture did not remove its directory")
-            print(f"{name}: {len(expected)} filesystem/process probes passed")
+            print(f"{name}: {len(expected)} filesystem/process probes and 8 mkdir cases passed")
     check_async(args.lune, args.lute, args.fino)
 
 

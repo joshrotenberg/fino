@@ -19,8 +19,10 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/lune-fs.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-paths.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-mkdir.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute.luau crates/fino/examples/runtime-compat/lute-async.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-paths.luau
+/path/to/lute check crates/fino/examples/runtime-compat/lute-mkdir.luau
 ```
 
 The Fino and Lute check commands were run separately and passed. The Lune entries were run. The filesystem fixture compares paths as strings and uses a POSIX separator in the Lune adapter. The upstream fixtures have been verified on macOS arm64. [Fino platform qualification](runtime-qualification.md)
@@ -46,11 +48,27 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Read a file as bytes | `ctx.fs.read` preserves CRLF, NUL and non-UTF-8 bytes. A missing read raises. | `@lune/fs.readFile` passed the same cases. | `@std/fs.readFileToString` passed the same cases. |
 | List immediate names and kinds | `@fino/fs.list` returns records with `name` and `kind`. | `readDir` returns names. The adapter calls `isFile` and `isDir` for kind. | `listDirectory` returns records with `name` and `type`, including `"dir"`. |
 | Find regular `*.txt` files recursively | `fs.glob(ctx, root, "**/*.txt")` matched both top-level and nested files. | The adapter recurses with `readDir` and applies a suffix filter. | The adapter calls the iterator from `@std/fs.walk` directly and applies a suffix filter. A separate manual test with a generic `for` loop raised a yield-boundary error. |
-| Create directory, write and replace a file, read byte size, remove | `@fino/fs.write` and `metadata` cover whole-file writes and file sizes. Directory creation and removal remain separate provider work. [Filesystem operations](filesystem-operations.md) | Passed with `writeDir`, `writeFile`, `metadata`, `removeFile` and `removeDir`. | Passed with `createDirectory`, `writeStringToFile`, `metadata`, `remove` and `removeDirectory`. The probe also exercised `@lute/fs.stat`. |
+| Create directory, write and replace a file, read byte size, remove | `@fino/fs.mkdir`, `write` and `metadata` cover creation, whole-file writes and file sizes. Directory removal remains separate provider work. [Filesystem operations](filesystem-operations.md) | Passed with `writeDir`, `writeFile`, `metadata`, `removeFile` and `removeDir`. | Passed with `createDirectory`, `writeStringToFile`, `metadata`, `remove` and `removeDirectory`. The probe also exercised `@lute/fs.stat`. |
 
 [Fino provider](../crates/fino/src/fs.rs) · [Lune fs definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/types.d.luau) · [Lute @std/fs](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/fs.luau) · [Lute @lute/fs definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau)
 
 The first Fino adapter exposes `readFile(path): string` and `readDir(path): {string}` under `@lune/fs`. Names and bytes come from the host's registered provider. The type fixture uses real disk input in the CLI and a virtual filesystem when embedded. [Resolver and grants](runtime-namespaces.md)
+
+### Directory creation
+
+The macOS arm64 fixture ran eight directory creation cases against each pinned release and checked the resulting tree. All three create a new leaf and preserve a file occupying the destination.
+
+| Case | Fino `mkdir` | Lune 0.11.2 `writeDir` | Lute 1.0.0 `createDirectory` |
+| --- | --- | --- | --- |
+| Existing directory, default | Error | Success | Error |
+| Missing parent, default | Error | Creates parents | Error |
+| Missing parent, explicit parent creation | Creates parents | Creates parents with its default | Creates parents with `makeParents = true` |
+| Existing directory, explicit parent creation | Success | Success with its default | Success with `makeParents = true` |
+| Existing file, default | Error | Error | Error |
+| Existing file, explicit parent creation | Error | Error with its default | Reports success with `makeParents = true`, leaving the file in place |
+| File at a parent component | Error | Error | Error |
+
+[Fino directory API](filesystem-operations.md#directory-creation) · [Shared fixture](../crates/fino/examples/runtime-compat/mkdir-workload.luau)
 
 ## Paths
 
