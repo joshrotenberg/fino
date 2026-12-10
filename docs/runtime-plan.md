@@ -55,6 +55,8 @@ The Lute lint and transform fixture compares diagnostic ranges with Fino and che
 
 The editor fixture resolves `@fino` modules in a real Luau LSP session and compares diagnostic locations with `fino check`. [Editor definitions](editor-definitions.md)
 
+On macOS arm64, the pinned Lute nightly's DAP server stops inside the shared line-count module, exposes its locals, and continues to the same output as the Fino task. The original entry still needs a Fino debug target to resolve its providers. [Debugger workflow](debugger-workflow.md)
+
 1. Use the published `.finomcp` artifact to qualify isolated execution with declared inputs, deadlines, cancellation, and repeatable teardown. [Execution provider contract](execution-providers.md) · [Isolation epic](https://github.com/joshrotenberg/fino/issues/14)
 2. Build plain Luau equivalents of one Due session workflow and one Seguimi review workflow. Use those applications to settle opt-in APIs for sessions, streaming, interruption, and durable tool results. [Agent tooling epic](https://github.com/joshrotenberg/fino/issues/15)
 3. Keep broadening the Lune and Lute inventory through runnable compatibility fixtures. Pick API shims and module aliases where they help real projects migrate. Use Bun as the model for the combined run, check, test, watch, package, and build workflow. [Compatibility epic](https://github.com/joshrotenberg/fino/issues/8) · [Developer tooling epic](https://github.com/joshrotenberg/fino/issues/11)
