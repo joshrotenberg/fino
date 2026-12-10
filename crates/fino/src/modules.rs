@@ -16,6 +16,22 @@ pub(crate) mod imports;
 
 const EXTENSIONS: [&str; 2] = ["luau", "lua"];
 
+/// Observes a freshly compiled filesystem chunk before Fino evaluates it or
+/// returns it to the caller. The path is canonical.
+pub type FileChunkHook = dyn Fn(&Lua, &Path, &Function) -> mlua::Result<()> + Send + Sync;
+
+struct FileChunkObserver(Option<Arc<FileChunkHook>>);
+
+/// Set or clear the file chunk hook for this VM. Install it before loading the
+/// entry point to observe entry scripts and uncached filesystem imports.
+/// A hook error aborts that load, which can be retried.
+pub fn set_file_chunk_hook(lua: &Lua, hook: Option<Arc<FileChunkHook>>) -> mlua::Result<()> {
+    lua.try_set_app_data(FileChunkObserver(hook)).map_err(|_| {
+        Error::runtime("cannot set the file chunk hook while VM app data is borrowed")
+    })?;
+    Ok(())
+}
+
 #[derive(Clone, Debug, Hash, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ModuleId {
     File(PathBuf),
@@ -196,6 +212,15 @@ impl ModuleSource {
             .set_name(&chunk_name)
             .into_function()?;
         introspection::remember(lua, &environment, &chunk_name, self.luau())?;
+        if let ModuleId::File(path) = id {
+            // Release the app data borrow before invoking caller code.
+            let hook = lua
+                .app_data_ref::<FileChunkObserver>()
+                .and_then(|observer| observer.0.clone());
+            if let Some(hook) = hook {
+                hook(lua, path, &function)?;
+            }
+        }
         Ok(function)
     }
 }

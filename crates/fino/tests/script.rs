@@ -5,6 +5,7 @@ use std::{
     path::Path,
     process::{Command, Output, Stdio},
     rc::Rc,
+    sync::{Arc, Mutex},
 };
 
 use fino::{
@@ -185,6 +186,104 @@ fn entry_loading_keeps_a_cached_module_until_a_new_vm_is_used() -> fino::mlua::R
         fino::load_entry(&Lua::new(), &entry)?,
         Entry::Script(_)
     ));
+    Ok(())
+}
+
+#[test]
+fn file_chunk_hook_follows_lazy_import_order_and_skips_cached_modules() -> fino::mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let entry = root.join("entry.luau");
+    fs::write(
+        &entry,
+        r#"-- fino: script
+mark("entry")
+require("@fino/array")
+local first = require("./first")
+return first.value + require("./second").value
+"#,
+    )?;
+    fs::write(
+        root.join("first.luau"),
+        r#"mark("first")
+return require("./second")
+"#,
+    )?;
+    fs::write(
+        root.join("second.lua"),
+        r#"mark("second"); return {value = 21}"#,
+    )?;
+
+    let lua = Lua::new();
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let runtime_trace = trace.clone();
+    lua.globals().set(
+        "mark",
+        lua.create_function(move |_, label: String| {
+            runtime_trace.lock().unwrap().push(format!("run {label}"));
+            Ok(())
+        })?,
+    )?;
+    let load_trace = trace.clone();
+    fino::set_file_chunk_hook(
+        &lua,
+        Some(Arc::new(move |lua, path, chunk| {
+            assert_eq!(path.parent(), Some(root.as_path()));
+            assert_eq!(
+                chunk.info().source.as_deref(),
+                Some(format!("@{}", path.display()).as_str())
+            );
+            // A load observer can use other VM app data.
+            lua.set_app_data(());
+            let name = path.file_name().unwrap().to_string_lossy();
+            load_trace.lock().unwrap().push(format!("load {name}"));
+            Ok(())
+        })),
+    )?;
+    let Entry::Script(script) = fino::load_entry(&lua, &entry)? else {
+        panic!("expected a runnable top-level script");
+    };
+    assert_eq!(trace.lock().unwrap().as_slice(), ["load entry.luau"]);
+    assert_eq!(script.call::<u32>(())?, 42);
+    assert_eq!(script.call::<u32>(())?, 42);
+    assert_eq!(
+        trace.lock().unwrap().as_slice(),
+        [
+            "load entry.luau",
+            "run entry",
+            "load first.luau",
+            "run first",
+            "load second.lua",
+            "run second",
+            "run entry"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_chunk_hook_can_reject_an_initializer_and_leave_it_retryable() -> fino::mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let helper = temp.path().join("helper.luau");
+    let entry = temp.path().join("entry.luau");
+    fs::write(&entry, "-- fino: script\nreturn require('./helper').value")?;
+    fs::write(&helper, "_G.initialized = true\nreturn {value = 42}")?;
+    let lua = Lua::new();
+    let Entry::Script(script) = fino::load_entry(&lua, &entry)? else {
+        panic!("expected a runnable top-level script");
+    };
+    fino::set_file_chunk_hook(
+        &lua,
+        Some(Arc::new(|_, _, _| {
+            Err(fino::mlua::Error::runtime("rejected chunk"))
+        })),
+    )?;
+    let error = script.call::<u32>(()).unwrap_err().to_string();
+    assert!(error.contains("rejected chunk"), "{error}");
+    assert!(lua.globals().get::<Value>("initialized")?.is_nil());
+    fino::set_file_chunk_hook(&lua, None)?;
+    assert_eq!(script.call::<u32>(())?, 42);
+    assert!(lua.globals().get::<bool>("initialized")?);
     Ok(())
 }
 

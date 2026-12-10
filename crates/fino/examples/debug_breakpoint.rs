@@ -1,6 +1,6 @@
 //! Pause the original reference-project entry inside Fino's Luau VM.
 
-use std::{cell::Cell, ffi::CStr, path::Path, rc::Rc};
+use std::{cell::Cell, ffi::CStr, path::Path, rc::Rc, sync::Arc};
 
 use fino::{
     Entry, InterruptHandle,
@@ -8,6 +8,7 @@ use fino::{
 };
 
 const BREAKPOINT: i32 = 5;
+const BREAKPOINT_CHUNK: &str = "example:debug-breakpoint-chunk";
 
 #[derive(Clone, Copy)]
 struct Stop {
@@ -145,9 +146,23 @@ fn main() -> mlua::Result<()> {
     let argv = lua.create_table()?;
 
     let module = project.join("src/lines.luau").canonicalize()?;
-    // Fino's resolver will return these same cached exports to the entry.
-    let exports = fino::load_module(&lua, &module)?;
-    let count: Function = exports.raw_get("count")?;
+    let target_file = module.clone();
+    fino::set_file_chunk_hook(
+        &lua,
+        Some(Arc::new(move |lua, path, chunk| {
+            if path == target_file {
+                let installed = set_breakpoint(lua, chunk, true)?;
+                if installed != BREAKPOINT {
+                    return Err(mlua::Error::runtime(format!(
+                        "expected breakpoint at line {BREAKPOINT}, installed at line {installed}",
+                    )));
+                }
+                lua.set_named_registry_value(BREAKPOINT_CHUNK, chunk.clone())?;
+                eprintln!("Installed pending breakpoint while loading src/lines.luau:{installed}");
+            }
+            Ok(())
+        })),
+    )?;
     let Entry::Script(entry) = fino::load_entry(&lua, Path::new("main.luau"))? else {
         return Err(mlua::Error::runtime(
             "expected the reference project script",
@@ -156,7 +171,11 @@ fn main() -> mlua::Result<()> {
     let target = lua.create_thread(entry.clone())?;
 
     interrupt.run(|| {
-        assert_eq!(set_breakpoint(&lua, &count, true)?, BREAKPOINT);
+        assert!(
+            lua.named_registry_value::<Option<Function>>(BREAKPOINT_CHUNK)?
+                .is_none(),
+            "the module must stay unloaded until the entry runs",
+        );
         assert_eq!(
             resume(&lua, &target, (&ctx, &argv))?,
             ffi::LUA_BREAK,
@@ -173,7 +192,10 @@ fn main() -> mlua::Result<()> {
         assert_eq!(breaks, Some(2.0));
         eprintln!("Stopped at src/lines.luau:{line}, breaks = 2");
 
-        assert_eq!(set_breakpoint(&lua, &count, false)?, BREAKPOINT);
+        let chunk: Function = lua.named_registry_value(BREAKPOINT_CHUNK)?;
+        assert_eq!(set_breakpoint(&lua, &chunk, false)?, BREAKPOINT);
+        fino::set_file_chunk_hook(&lua, None)?;
+        lua.unset_named_registry_value(BREAKPOINT_CHUNK)?;
         assert_eq!(
             resume(&lua, &target, ())?,
             ffi::LUA_OK,

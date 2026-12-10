@@ -19,7 +19,7 @@ python3 crates/fino/examples/lute-debugger/verify.py \
 
 ## Break inside Fino's own VM
 
-On macOS arm64, the Rust example runs the original `main.luau` with Fino's loader, disk filesystem, and stdout provider. It loads the `lines.count` export first and sets a Luau breakpoint at line 5. The original entry imports that same closure through Fino's module cache.
+On macOS arm64, the Rust example runs the original `main.luau` with Fino's loader, disk filesystem, and stdout provider. It registers a pending breakpoint at `src/lines.luau:5`. When the entry reaches `require("./src/lines")`, Fino compiles the module and calls the file chunk hook. The hook sets the breakpoint before the initializer runs, and the entry stops when it later calls `lines.count`.
 
 ```sh
 cargo run --locked -p fino --example debug_breakpoint
@@ -29,4 +29,4 @@ Luau returns `LUA_BREAK` before the entry writes its report. The example verifie
 
 Use the line and locals captured inside the breakpoint hook. After the hook returns, Luau has backed up the program counter so the breakpoint instruction can run again on resume. In this fixture, a later frame lookup reported line 4 even though the hook stopped at line 5. The example uses Luau's raw resume to handle `LUA_BREAK` separately from normal completion. It uses debug level 2 and disables native codegen in that VM. [Luau breakpoint and frame API](https://github.com/luau-lang/luau/blob/0.748/VM/include/lua.h) · [Luau hook implementation](https://github.com/luau-lang/luau/blob/0.748/VM/src/lvmexecute.cpp)
 
-This is a caller-owned VM example. A debugger on the installed runner needs a way to install pending breakpoints as files load and send stop and resume events to a client. [Rust breakpoint example](../crates/fino/examples/debug_breakpoint.rs)
+The caller-owned VM registers the hook with `fino::set_file_chunk_hook`. The callback receives the canonical path and compiled function for filesystem-backed entries and uncached imports. Rejecting a chunk leaves it eligible for a later retry. A debugger on the installed runner still needs to wire this VM path to a client and exchange stop and resume events. [Rust breakpoint example](../crates/fino/examples/debug_breakpoint.rs)
