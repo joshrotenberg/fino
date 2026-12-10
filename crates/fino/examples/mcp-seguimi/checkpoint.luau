@@ -8,7 +8,7 @@ export type Context = fsTypes.Context & fsTypes.MetadataContext & fsTypes.WriteC
 type Object = {[string]: unknown}
 export type Provider = "claude" | "codex"
 type Severity = "critical" | "high" | "medium" | "low"
-type Finding = {severity: Severity, title: string, detail: string, evidence: string}
+export type Finding = {severity: Severity, title: string, detail: string, evidence: string}
 export type Report = {
     version: number,
     session_id: string,
@@ -39,21 +39,25 @@ local function timeField(value: unknown): string?
     return stringField(value, "turn end timestamp", 64)
 end
 
+local function finding(raw: unknown): Finding
+    local row = object(raw, "a finding object")
+    local severity = row.severity
+    assert(severity == "critical" or severity == "high" or severity == "medium" or severity == "low", "invalid finding severity")
+    return {
+        severity = severity,
+        title = stringField(row.title, "finding title", 256),
+        detail = stringField(row.detail, "finding detail", 4096),
+        evidence = stringField(row.evidence, "finding evidence", 512),
+    }
+end
+
 local function findings(value: unknown): {Finding}
     assert(type(value) == "table" and json.is_array(value), "expected a findings array")
     local rows = value :: {unknown}
     assert(#rows <= 16, "too many findings")
     local result = json.array({} :: {Finding})
     for _, raw in rows do
-        local row = object(raw, "a finding object")
-        local severity = row.severity
-        assert(severity == "critical" or severity == "high" or severity == "medium" or severity == "low", "invalid finding severity")
-        table.insert(result, {
-            severity = severity,
-            title = stringField(row.title, "finding title", 256),
-            detail = stringField(row.detail, "finding detail", 4096),
-            evidence = stringField(row.evidence, "finding evidence", 512),
-        })
+        table.insert(result, finding(raw))
     end
     return result
 end
@@ -82,4 +86,4 @@ local function read(ctx: fsTypes.Context & fsTypes.MetadataContext, path: string
 end
 
 return {read = read, object = object, string_field = stringField, turn_number = turnNumber,
-    time_field = timeField, findings = findings}
+    time_field = timeField, finding = finding, findings = findings}
