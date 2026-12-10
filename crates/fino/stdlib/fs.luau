@@ -8,6 +8,7 @@ export type MkdirOptions = types.MkdirOptions
 export type RmdirOptions = types.RmdirOptions
 export type CopyFileOptions = types.CopyFileOptions
 export type MoveFileOptions = types.MoveFileOptions
+export type SymlinkKind = types.SymlinkKind
 
 local function write(ctx: types.WriteContext, path: string, contents: string)
     ctx.fs.write(path, contents)
@@ -23,6 +24,14 @@ end
 
 local function moveFile(ctx: types.MoveFileContext, source: string, destination: string, options: MoveFileOptions?)
     ctx.fs.move_file(source, destination, options)
+end
+
+local function symlink(ctx: types.SymlinkContext, target: string, link: string, targetKind: SymlinkKind?)
+    ctx.fs.symlink(target, link, targetKind)
+end
+
+local function readLink(ctx: types.ReadLinkContext, path: string): string
+    return ctx.fs.read_link(path)
 end
 
 local function mkdir(ctx: types.MkdirContext, path: string, options: MkdirOptions?)
@@ -77,6 +86,7 @@ end
 
 return {
     ["read-lines"] = readLines, write = write, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
+    symlink = symlink, read_link = readLink,
     mkdir = mkdir, rmdir = rmdir, metadata = metadata, list = list, walk = walk,
     temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,
 }

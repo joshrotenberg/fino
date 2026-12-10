@@ -1,6 +1,6 @@
 use std::{fs, io, path::Path};
 
-use super::write;
+use super::{symlink, write};
 
 mod source;
 
@@ -54,7 +54,7 @@ fn move_across_filesystems(
     let staged = staging.path().join("entry");
     let kind = original.kind();
     if kind.is_symlink() {
-        source::stage_symlink(source_path, &staged, kind)?;
+        symlink::duplicate(source_path, &staged, kind)?;
     } else {
         let (mut source_file, metadata) = write::open_copy_source(source_path, false)?;
         original.verify_open_file(&source_file, &metadata)?;

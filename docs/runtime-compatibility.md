@@ -24,6 +24,7 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-remove-file.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-copy-file.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-move-file.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-symlinks.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute.luau crates/fino/examples/runtime-compat/lute-async.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-paths.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-mkdir.luau
@@ -31,6 +32,7 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 /path/to/lute check crates/fino/examples/runtime-compat/lute-remove-file.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-copy-file.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-move-file.luau
+/path/to/lute check crates/fino/examples/runtime-compat/lute-symlinks.luau
 ```
 
 The Fino and Lute check commands were run separately and passed. The Lune entries were run. The filesystem fixture compares paths as strings and uses a POSIX separator in the Lune adapter. The upstream fixtures have been verified on macOS arm64. [Fino platform qualification](runtime-qualification.md)
@@ -59,6 +61,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Create directory, write and replace a file, read byte size, remove | `@fino/fs.mkdir`, `write`, `metadata`, `remove_file`, and `rmdir` cover directory creation and removal, whole-file writes, file sizes, and file removal. [Filesystem operations](filesystem-operations.md) | Passed with `writeDir`, `writeFile`, `metadata`, `removeFile` and `removeDir`. | Passed with `createDirectory`, `writeStringToFile`, `metadata`, `remove` and `removeDirectory`. The probe also exercised `@lute/fs.stat`. |
 | Copy a file | `@fino/fs.copy_file` supports staged copies with optional overwrite. | `copy` requires explicit overwrite. | `copy` overwrites the destination by default. |
 | Move a file | `@fino/fs.move_file` provides a same-filesystem rename with optional overwrite. | `move` requires explicit overwrite for a destination that resolves to an existing entry. | The pinned `@std/fs` and `@lute/fs` lack a move or rename API. |
+| Create and inspect a symlink | `@fino/fs.symlink` creates the link and `read_link` reads the stored target. | The pinned filesystem API has neither operation. | `@std/fs.symbolicLink` creates the link. The pinned filesystem namespaces lack a target-text reader. |
 
 [Fino provider](../crates/fino/src/fs.rs) · [Lune fs definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/types.d.luau) · [Lute @std/fs](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/fs.luau) · [Lute @lute/fs definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau)
 
@@ -147,6 +150,12 @@ python3 crates/fino/examples/runtime-compat/verify-cross-volume-move.py \
 ```
 
 The verifier uses temporary subdirectories and a 1 KiB process file-size limit to force a write error while staging a 128 KiB binary file. It verifies failed copies with an absent and an occupied destination, compares the surviving bytes and file identities, and retries with the limit lifted. It also checks that a cross-volume move of a relative symlink leaves both targets untouched. A separate macOS arm64 run used a readable, non-writable source directory to provoke a removal failure after publication. The CLI reported the post-publication failure and both entries retained the full source bytes. [Failure fixture](../crates/fino/examples/runtime-compat/verify-cross-volume-move.py)
+
+### Symbolic links
+
+On macOS arm64, Fino and Lute 1.0.0 ran ten creation cases. Both created links to absolute and relative file targets, a directory target, and a missing target. Both refused collisions with a regular file, a link, or a dangling link, as well as a missing parent or trailing slash on the new link path. The verifier checked target bytes and exact stored target text, including `.././file`. Fino rejected an empty target. Lute created a link with empty target text that did not resolve.
+
+Fino's `read_link` returned the stored text for all four nonempty targets, including the dangling link. Fino's metadata reported the link entry itself. Lute's `type` followed existing targets and raised for a dangling link. Lune 0.11.2 had no creation or target-text API. Its `metadata` followed an existing file target and reported `exists = false` for a dangling link. [Fino symlink API](filesystem-operations.md#symbolic-links) · [Shared fixture](../crates/fino/examples/runtime-compat/symlink-workload.luau) · [Lute symlink API](https://lute.luau.org/std/fs#symboliclink)
 
 ## Paths
 

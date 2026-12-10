@@ -8,6 +8,7 @@ use mlua::{BorrowedStr, Error, Lua, MaybeSend, Table, Value};
 
 mod glob;
 mod rename;
+mod symlink;
 mod temporary;
 mod watch;
 mod write;
@@ -127,6 +128,52 @@ fn move_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> 
     })
 }
 
+fn link_name(value: &Value, operation: &str) -> mlua::Result<BorrowedStr> {
+    let path = path_string(value, operation)?;
+    if path.ends_with(is_separator) || !has_final_name(&path) || path.contains('\0') {
+        return Err(Error::runtime(format!(
+            "{operation} {path:?}: expected a named entry without trailing separators or NUL bytes"
+        )));
+    }
+    Ok(path)
+}
+
+fn create_symlink(_: &Lua, (target, link, kind): (Value, Value, Value)) -> mlua::Result<()> {
+    let target = path_string(&target, "fs.symlink")?;
+    if target.is_empty() || target.contains('\0') {
+        return Err(Error::runtime(
+            "fs.symlink expects a non-empty target without NUL bytes",
+        ));
+    }
+    let link = link_name(&link, "fs.symlink")?;
+    let kind = match kind {
+        Value::Nil => symlink::TargetKind::File,
+        Value::String(kind) if kind.as_bytes().as_ref() == b"file" => symlink::TargetKind::File,
+        Value::String(kind) if kind.as_bytes().as_ref() == b"directory" => {
+            symlink::TargetKind::Directory
+        }
+        _ => {
+            return Err(Error::runtime(
+                "fs.symlink expects target kind 'file' or 'directory'",
+            ));
+        }
+    };
+    crate::InterruptHandle::check_active()?;
+    symlink::create(Path::new(target.as_ref()), Path::new(link.as_ref()), kind)
+        .map_err(|error| Error::runtime(format!("fs.symlink {link:?} to {target:?}: {error}")))
+}
+
+fn read_link(_: &Lua, value: Value) -> mlua::Result<String> {
+    let path = link_name(&value, "fs.read_link")?;
+    crate::InterruptHandle::check_active()?;
+    let target =
+        fs::read_link(path.as_ref()).map_err(|error| path_error("fs.read_link", &path, error))?;
+    target
+        .into_os_string()
+        .into_string()
+        .map_err(|_| Error::runtime(format!("fs.read_link {path:?}: link target is not UTF-8")))
+}
+
 fn kind(file_type: fs::FileType) -> &'static str {
     if file_type.is_file() {
         "file"
@@ -198,6 +245,8 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     provider.raw_set("remove_file", lua.create_function(remove_file)?)?;
     provider.raw_set("copy_file", lua.create_function(copy_file)?)?;
     provider.raw_set("move_file", lua.create_function(move_file)?)?;
+    provider.raw_set("symlink", lua.create_function(create_symlink)?)?;
+    provider.raw_set("read_link", lua.create_function(read_link)?)?;
     provider.raw_set(
         "metadata",
         lua.create_function(|lua, value: Value| {

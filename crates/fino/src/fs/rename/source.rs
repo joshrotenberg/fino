@@ -98,31 +98,6 @@ fn source_changed() -> io::Error {
     io::Error::other("source changed during cross-filesystem move")
 }
 
-#[cfg(unix)]
-pub(super) fn stage_symlink(source: &Path, staged: &Path, _: fs::FileType) -> io::Result<()> {
-    std::os::unix::fs::symlink(fs::read_link(source)?, staged)
-}
-
-#[cfg(windows)]
-pub(super) fn stage_symlink(source: &Path, staged: &Path, kind: fs::FileType) -> io::Result<()> {
-    use std::os::windows::fs::{FileTypeExt, symlink_dir, symlink_file};
-
-    let target = fs::read_link(source)?;
-    if kind.is_symlink_dir() {
-        symlink_dir(target, staged)
-    } else {
-        symlink_file(target, staged)
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-pub(super) fn stage_symlink(_: &Path, _: &Path, _: fs::FileType) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "staging a symlink is unavailable on this platform",
-    ))
-}
-
 pub(super) fn remove_entry(path: &Path, kind: fs::FileType) -> io::Result<()> {
     #[cfg(windows)]
     {

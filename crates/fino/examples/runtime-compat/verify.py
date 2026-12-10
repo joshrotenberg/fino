@@ -450,6 +450,50 @@ def check_move_file(name, command, scratch):
     return f"{len(expected.split())} file move cases passed"
 
 
+def check_symlinks(name, command, scratch):
+    destination = scratch / f"{name}-symlinks"
+    (destination / "directory").mkdir(parents=True)
+    (destination / "directory/sentinel").write_bytes(b"directory")
+    (destination / "links").mkdir()
+    (destination / "file").write_bytes(b"payload\x00\xff\n")
+    args = [*command, HERE / f"{name}-symlinks.luau", destination]
+    if name == "lune":
+        (destination / "seed-file-link").symlink_to("file")
+        (destination / "seed-dangling").symlink_to("missing")
+        expect("lune symlinks", run(args), ["symlink creation and target text unavailable"])
+        return "symlink creation and target text unavailable"
+
+    expected = "ok ok ok ok error error error error error"
+    if name == "fino":
+        expected += " error"
+    elif sys.platform == "darwin":
+        args.append("probe-empty")
+        expected += " ok"
+    expect(f"{name} symlinks", run(args), [expected])
+    targets = {
+        "links/absolute": str(destination / "file"),
+        "links/relative": ".././file",
+        "links/directory": "../directory",
+        "links/dangling": "../missing",
+    }
+    if name == "lute" and sys.platform == "darwin":
+        targets["links/empty-target"] = ""
+    else:
+        if os.path.lexists(destination / "links/empty-target"):
+            raise SystemExit(f"{name} created a link with an empty target")
+    for link, target in targets.items():
+        if os.readlink(destination / link) != target:
+            raise SystemExit(f"{name} symlink changed the stored target for {link}")
+    for name_to_check in ["missing", "absent", "links/trailing"]:
+        if os.path.lexists(destination / name_to_check):
+            raise SystemExit(f"{name} left an unexpected entry at {name_to_check}")
+    if ((destination / "links/relative").read_bytes() != b"payload\x00\xff\n"
+            or (destination / "links/directory/sentinel").read_bytes() != b"directory"
+            or (destination / "file").is_symlink()):
+        raise SystemExit(f"{name} symlink altered a target or a destination collision")
+    return f"{len(expected.split())} symlink cases passed"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in EXPECTED:
@@ -481,6 +525,7 @@ def main():
             file_cases = check_remove_file(name, command, scratch)
             copy_cases = check_copy_file(name, command, scratch)
             move_result = check_move_file(name, command, scratch)
+            symlink_result = check_symlinks(name, command, scratch) if os.name == "posix" else "symlink fixture skipped"
             result = run(
                 [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"],
                 env=env,
@@ -491,7 +536,7 @@ def main():
             print(
                 f"{name}: {len(expected)} filesystem/process probes, 8 mkdir, "
                 f"{removal_cases} rmdir, {file_cases} file removal and {copy_cases} file copy cases passed, "
-                f"{move_result}"
+                f"{move_result}, {symlink_result}"
             )
     check_async(args.lune, args.lute, args.fino)
 

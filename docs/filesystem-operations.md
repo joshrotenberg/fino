@@ -53,6 +53,19 @@ When native rename reports a cross-device error, Fino copies into a temporary di
 
 The default requires filesystem support for exclusive rename. Fino uses the host APIs for this on Apple platforms, Linux, Android, and Windows. Native Windows behavior remains to be qualified, including long paths without an explicit Win32 extended-length prefix. Windows symlink moves across volumes require permission to create a symlink on the destination volume. Windows junctions and other non-symlink reparse entries raise on the cross-volume path. An embedded host can implement the narrow `MoveFileContext` using its own provider. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_move_file.rs) · [Cross-volume fixture](../crates/fino/examples/runtime-compat/verify-cross-volume-move.py)
 
+## Symbolic links
+
+```luau
+local fs = require("@fino/fs")
+
+fs.symlink(ctx, "../reports", "links/reports", "directory")
+assert(fs.read_link(ctx, "links/reports") == "../reports")
+```
+
+`fs.symlink(ctx, target, link, targetKind?)` creates a new symbolic link. The target can be absolute, relative to the link's parent, or missing. Fino passes the target text to the OS without resolving it. The target must be non-empty UTF-8 and the link's parent must exist. An existing entry, including a dangling link, blocks creation. The optional kind is `"file"` by default or `"directory"`. Windows uses it even for a missing target and requires permission to create symlinks. On Unix the same native link type represents files and directories.
+
+`fs.read_link(ctx, path)` returns the UTF-8 target string reported by the operating system, including for dangling links. A missing path, a non-link entry, or a non-UTF-8 target raises. The disk provider rejects trailing separators on the link path for both operations. The POSIX fixture checks exact target spelling. Native Windows spelling and link resolution remain to be qualified. Embedded callers can provide the two operations independently through `SymlinkContext` and `ReadLinkContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_symlinks.rs)
+
 ## File removal
 
 ```luau
