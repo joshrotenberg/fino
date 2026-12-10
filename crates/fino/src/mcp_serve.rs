@@ -24,13 +24,15 @@ use tower_mcp::{
     CallToolResult, HttpTransport, McpRouter, StdioTransport, ToolBuilder, extract::RawArgs,
 };
 
+mod offline;
 mod publish;
 
 const USAGE: &str = "\
 Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT
        fino --mcp mcp publish [--fs-read] TOOL -o ARTIFACT
-       fino --mcp mcp inspect ARTIFACT";
+       fino --mcp mcp inspect ARTIFACT\n\
+       fino --mcp mcp serve-offline --help";
 const TOOL_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 1024 * 1024;
 
@@ -77,6 +79,9 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     };
     if serve == "publish" {
         return publish::run(args);
+    }
+    if serve == "serve-offline" {
+        return offline::run(args);
     }
     if serve == "inspect" {
         return publish::inspect(args);

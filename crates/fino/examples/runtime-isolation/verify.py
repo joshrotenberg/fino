@@ -5,6 +5,9 @@ from contextlib import contextmanager
 from functools import partial
 import hashlib
 import json
+import os
+import select
+import signal
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,8 +23,8 @@ EXPECTED = {"file": "notes.txt", "bytes": 18, "lines": 3, "words": 4}
 GUEST = "/tmp/fino-replay"
 
 
-def run(*args, timeout=25):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+def run(*args, timeout=25, env=None):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
     if result.returncode:
         raise ValueError(f"{args!r} exited {result.returncode}\n{result.stdout}{result.stderr}")
     return result.stdout
@@ -130,9 +133,53 @@ def offline_replay(open_guest, guest_runner, payload, artifact):
         actual = [line.split()[0] for line in guest("sha256sum", binary, path).splitlines()]
         if actual != [guest_runner_digest, artifact_digest]:
             raise ValueError("staged runner or artifact differs from its selected input")
-        report = json.loads(guest(binary, "--mcp", f"{GUEST}/replay.luau", binary, f"{GUEST}/data", path))
+        report = json.loads(guest(
+            binary, "--mcp", f"{GUEST}/replay.luau",
+            binary, "--mcp", "mcp", "serve", "--root", f"{GUEST}/data", "--artifact", path,
+        ))
     return report, round((monotonic() - started) * 1000, 1), guest_runner_digest
 
+
+
+def interrupt_launcher(argv, env):
+    start = {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-03-26", "capabilities": {},
+            "clientInfo": {"name": "fino-offline-verifier", "version": "1"},
+        },
+    }
+    with subprocess.Popen(
+        argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        start_new_session=True,
+    ) as process:
+        try:
+            process.stdin.write((json.dumps(start) + "\n").encode())
+            process.stdin.flush()
+            deadline = monotonic() + 15
+            response = bytearray()
+            while b"\n" not in response:
+                remaining = deadline - monotonic()
+                if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+                    raise ValueError("offline launcher did not reply to initialize")
+                data = os.read(process.stdout.fileno(), 4096)
+                if not data or len(response) + len(data) > 64 * 1024:
+                    raise ValueError("offline launcher ended or exceeded the initialize frame limit")
+                response.extend(data)
+            reply = json.loads(response.split(b"\n", 1)[0])
+            if reply.get("id") != 1 or "result" not in reply:
+                raise ValueError(f"offline launcher initialize failed: {reply!r}")
+            # Keep stdin open so the signal, not EOF, stops a live session.
+            process.send_signal(signal.SIGINT)
+            if process.wait(timeout=8) != 130:
+                raise ValueError(f"offline launcher returned {process.returncode} after SIGINT")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -140,9 +187,10 @@ def main():
         parser.add_argument("--" + option, type=Path, required=option == "runner")
     parser.add_argument("--pack-sha256")
     parser.add_argument("--lifecycle", action="store_true", help="exercise guest faults and recovery")
+    parser.add_argument("--stdio-bridge", action="store_true", help="qualify the native offline launcher")
     args = parser.parse_args()
     guest_options = (args.engine, args.pack, args.pack_sha256, args.guest_runner)
-    if (args.lifecycle or any(guest_options)) and not all(guest_options):
+    if (args.lifecycle or args.stdio_bridge or any(guest_options)) and not all(guest_options):
         parser.error("offline replay needs --engine, --pack, --pack-sha256 and --guest-runner")
 
     runner = args.runner.resolve(strict=True)
@@ -161,7 +209,9 @@ def main():
         artifact = publish(runner, root, payload)
 
         started = monotonic()
-        local = json.loads(run(runner, "--mcp", entry, runner, data, artifact))
+        local = json.loads(run(
+            runner, "--mcp", entry, runner, "--mcp", "mcp", "serve", "--root", data, "--artifact", artifact,
+        ))
         local_ms = round((monotonic() - started) * 1000, 1)
         if local["value"] != EXPECTED or not (local["rejected_missing"] and local["rejected_traversal"]):
             raise ValueError(f"unexpected local report: {local}")
@@ -183,6 +233,27 @@ def main():
                             engine=ENGINE_VERSION, guest_runner_sha256=guest_runner_digest)
             if args.lifecycle:
                 evidence["lifecycle"] = lifecycle.qualify(open_guest, replay, local)
+            if args.stdio_bridge:
+                (data / "private.txt").write_bytes(b"omit this file even though it is in --root")
+                scratch = Path(tempfile.mkdtemp(prefix="fino-offline-verify-")).resolve()
+                launch = [
+                    runner, "--mcp", "mcp", "serve-offline",
+                    "--engine", engine, "--pack", pack, "--pack-sha256", args.pack_sha256,
+                    "--guest-runner", guest_runner, "--artifact", artifact,
+                    "--root", data, "--input", "notes.txt",
+                ]
+                env = {**os.environ, "TMPDIR": str(scratch)}
+                started = monotonic()
+                result = json.loads(run(runner, "--mcp", entry, *launch, env=env))
+                evidence["stdio_bridge_ms"] = round((monotonic() - started) * 1000, 1)
+                if result != local:
+                    raise ValueError(f"stdio bridge disagreed with the local result: {result!r}")
+                # The launcher removes its workspace only after it verifies guest deletion.
+                scratch.rmdir()
+                scratch.mkdir()
+                interrupt_launcher(launch, env)
+                scratch.rmdir()
+                evidence["stdio_bridge"] = "matched and cleaned up on EOF and SIGINT"
             if sha256(pack) != args.pack_sha256:
                 raise ValueError("offline replay changed the base pack")
         print(json.dumps(evidence, indent=2, sort_keys=True))

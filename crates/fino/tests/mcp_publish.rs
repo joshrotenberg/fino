@@ -220,3 +220,90 @@ return "ungranted"
     assert_eq!(result, b"ungranted\n");
     Ok(())
 }
+
+#[test]
+fn offline_launcher_rejects_unapproved_inputs_before_starting_an_engine()
+-> Result<(), Box<dyn std::error::Error>> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::symlink;
+
+    let workspace = tempfile::tempdir()?;
+    let dir = workspace.path();
+    let pack = dir.join("pack.smolmachine");
+    let artifact = dir.join("summary.finomcp");
+    let absent_engine = dir.join("absent-engine");
+    let sample = b"not an actual Smol pack";
+    fs::write(&pack, sample)?;
+    let digest = format!("{:x}", Sha256::digest(sample));
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/mcp-file-summary/tool.luau");
+    success(
+        Command::new(FINO)
+            .args(["--mcp", "mcp", "publish", "--fs-read"])
+            .arg(fixture)
+            .arg("-o")
+            .arg(&artifact)
+            .output()?,
+    );
+    let no_grant = dir.join("no-grant.finomcp");
+    success(
+        Command::new(FINO)
+            .args(["--mcp", "mcp", "publish"])
+            .arg(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("examples/mcp-file-summary/tool.luau"),
+            )
+            .arg("-o")
+            .arg(&no_grant)
+            .output()?,
+    );
+    fs::write(dir.join("outside.txt"), "not staged")?;
+    fs::create_dir(dir.join("inputs"))?;
+    symlink("../outside.txt", dir.join("inputs/link.txt"))?;
+
+    let wrong_digest = "0".repeat(64);
+    for (hash, target, input_args, expected) in [
+        (
+            wrong_digest.as_str(),
+            &artifact,
+            &[][..],
+            "pack SHA-256 does not match",
+        ),
+        (digest.as_str(), &artifact, &[][..], "needs --root"),
+        (
+            digest.as_str(),
+            &artifact,
+            &["--root", "inputs", "--input", "../outside.txt"][..],
+            "expects a basename",
+        ),
+        (
+            digest.as_str(),
+            &artifact,
+            &["--root", "inputs", "--input", "link.txt"][..],
+            "could not stage input \"link.txt\"",
+        ),
+        (
+            digest.as_str(),
+            &no_grant,
+            &["--root", "inputs", "--input", "link.txt"][..],
+            "does not declare read_file",
+        ),
+    ] {
+        let output = Command::new(FINO)
+            .current_dir(dir)
+            .args(["--mcp", "mcp", "serve-offline", "--engine"])
+            .arg(&absent_engine)
+            .arg("--pack")
+            .arg(&pack)
+            .args(["--pack-sha256", hash, "--guest-runner"])
+            .arg(&pack)
+            .arg("--artifact")
+            .arg(target)
+            .args(input_args)
+            .output()?;
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && output.stdout.is_empty());
+        assert!(message.contains(expected), "{message}");
+    }
+    Ok(())
+}

@@ -23,7 +23,7 @@ An execution deadline covers staging, startup, and work. On timeout, cancellatio
 
 The qualification fixture publishes `file_summary` from separate copies of the same inputs and checks byte-for-byte agreement. It removes the copied source trees, runs the typed MCP client, and verifies a declared input, an undeclared filename, and a traversal attempt to an existing synthetic file outside the grant. The local run gives the tool only the staged input directory through its filesystem grant.
 
-The optional Smol replay starts a fresh machine from a digest-pinned local pack, checks engine configuration before and after startup, and checks the default routes after startup. It copies the same artifact, input, and client into the guest along with an explicitly selected Linux Fino build. It verifies the runner and artifact digests inside the guest, compares discovery and results with the local run, deletes the machine, and checks that the base pack, engine inventory, and machine storage are in the expected state. This is a fixture for provider behavior. The production provider API and its output limits, deadlines, and cancellation remain open. Use a stable, trusted pack file during the fixture run. [Luau client](../crates/fino/examples/runtime-isolation/replay.luau) · [Replay verifier](../crates/fino/examples/runtime-isolation/verify.py)
+The optional Smol replay starts a fresh machine from a digest-pinned local pack, checks engine configuration before and after startup, and checks the default routes after startup. It copies the same artifact, input, and client into the guest along with an explicitly selected Linux Fino build. It verifies the runner and artifact digests inside the guest, compares discovery and results with the local run, deletes the machine, and checks that the base pack, engine inventory, and machine storage are in the expected state. This fixture qualifies the backend independently of the native offline launcher. Use a stable, trusted pack file during the fixture run. [Luau client](../crates/fino/examples/runtime-isolation/replay.luau) · [Replay verifier](../crates/fino/examples/runtime-isolation/verify.py)
 
 The verifier uses Python 3.11 or later.
 
@@ -53,3 +53,24 @@ Local replay took 59–60 ms. Offline replay took 1.47–1.58 seconds including 
 Add `--lifecycle` to the offline replay command to exercise a guest command exiting with status 23, a two-second host deadline after command start, SIGINT, and independent stdout and stderr limits of 4 KiB. Every command emits a start marker from inside the guest. The SIGINT case delivers the signal to the host verifier after observing the marker, using the same Python interrupt handler as Ctrl-C. The limit cases retain exactly 4 KiB of the affected stream. The JSON report gives the exit status or stop reason and the retained byte count for each stream.
 
 The verifier reaps the local Smol client process and confirms deletion of the guest and its storage before it starts another guest. After each fault, a fresh guest discovers and calls `file_summary` and matches the local result. This exercises command deadlines after boot and the fault paths of the qualification harness on macOS arm64 with the same pinned pack. [Fault cases](../crates/fino/examples/runtime-isolation/lifecycle.py)
+
+## Serve a published artifact offline
+
+`fino --mcp mcp serve-offline` is an opt-in stdio server command for normal MCP clients. It starts one offline guest per server session and runs Fino's existing artifact server in it. The client receives discovery and `tools/call` results on stdout, including the existing `structuredContent` field. Tool diagnostics go to stderr.
+
+Build both Fino binaries with `mcp` enabled. Use the host binary on the machine running the MCP client and the Linux binary matching the pack's architecture in the guest. The launcher is qualified on macOS arm64 with an arm64 Linux musl guest, SmolVM 1.37.5, and the prepared local pack identified above.
+
+```sh
+fino --mcp mcp publish --fs-read crates/fino/examples/mcp-file-summary/tool.luau -o summary.finomcp
+fino --mcp mcp serve-offline --engine "$smolvm" \
+  --pack "$pack" --pack-sha256 "$pack_sha256" --guest-runner "$linux_fino" \
+  --artifact summary.finomcp --root "$fixtures" --input notes.txt
+```
+
+Configure the second command as the client's stdio executable and arguments. A tool declaring `read_file` takes a root and at least one explicit `--input`. Repeat the flag for up to 16 regular files of at most 1 MiB each. Names are UTF-8 basenames without colons. The launcher snapshots only those files and rejects symlinks. An artifact without the capability serves without input flags.
+
+The launcher verifies a private pack snapshot against the supplied SHA-256 and checks the copied runner and artifact digests in the guest. Setup uses a 20-second budget. The stdio session stays open until the client closes it, and each tool call has the same five-second Luau deadline as local serving. SmolVM 1.37.5 forwards guest stdout as raw protocol data in interactive mode without a TTY. SIGINT or SIGTERM ends the session with status 130 after teardown and drops any in-flight reply. Both EOF and interruption trigger verified guest deletion. If cleanup cannot be confirmed, the launcher reports the private workspace path for recovery. The harness's individual stream caps and artifact copy-back contract remain separate work.
+
+Add `--stdio-bridge` to the optional Python replay command above to qualify the native launcher. It compares the whole MCP discovery and result with local serving, adds an omitted file under the host input root, and verifies workspace deletion after EOF and after sending SIGINT to an initialized server. [Replay verifier](../crates/fino/examples/runtime-isolation/verify.py)
+
+On the qualified system, two native client sessions took 3.93–3.95 seconds from client launch through discovery, three tool calls, and deletion. The pack was already on disk. A separate client remained idle for 66 seconds after initialization, then discovered and called `file_summary` successfully and completed cleanup on EOF.

@@ -92,6 +92,10 @@ impl Artifact {
         })
     }
 
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     pub fn resolve_root<'a>(
         &self,
         root: Option<&'a Path>,

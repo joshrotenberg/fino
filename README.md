@@ -504,6 +504,8 @@ The generator supports closed object inputs with required or optional scalar fie
 
 Copy the artifact to another workspace and use it with an MCP-enabled Fino runner over stdio or loopback HTTP. The filesystem root is granted at serve time, so each workspace can supply its own input directory. A package declaring `read_file` through `--fs-read` requires `--root`. The grant allows reads of regular files by basename, with the same limits as source tools. The SHA-256 identifies the packaged source bytes. [Relocation and grant tests](crates/fino/tests/mcp_publish.rs)
 
+For offline execution, configure `fino --mcp mcp serve-offline` as the stdio server for the published artifact. The launcher verifies a digest-pinned Smol pack and stages the files listed with `--input`. Clients discover and call the tool over the same MCP interface. [Offline artifact workflow](docs/execution-providers.md#serve-a-published-artifact-offline)
+
 ### List Due sessions over MCP
 
 The same generator works against Due 0.2.1. Give it the installed `due` executable and `mcp --cwd DIRECTORY` as the stdio server command.
