@@ -7,8 +7,7 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-fn destination(path: &str, overwrite: bool) -> io::Result<(PathBuf, Option<fs::Metadata>)> {
-    let path = Path::new(path);
+pub(super) fn resolve_destination(path: &Path) -> io::Result<PathBuf> {
     // Path::file_name normalizes trailing separators and "/.". Preserve
     // their directory-only semantics when resolving the parent first.
     let leaf = path
@@ -30,7 +29,11 @@ fn destination(path: &str, overwrite: bool) -> io::Result<(PathBuf, Option<fs::M
     // Keep the ordinary Win32 path spelling when looking up the final name.
     #[cfg(windows)]
     let parent = path::absolute(parent)?;
-    let path = parent.join(name);
+    Ok(parent.join(name))
+}
+
+fn destination(path: &str, overwrite: bool) -> io::Result<(PathBuf, Option<fs::Metadata>)> {
+    let path = resolve_destination(Path::new(path))?;
     let existing = match fs::symlink_metadata(&path) {
         Ok(metadata) => Some(metadata),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -86,19 +89,58 @@ pub(super) fn replace(path: &str, bytes: &[u8]) -> io::Result<()> {
 
 pub(super) fn copy_file(source: &str, path: &str, overwrite: bool) -> io::Result<()> {
     let (path, _) = destination(path, overwrite)?;
+    let (mut source, metadata) = open_copy_source(Path::new(source), true)?;
+    let mut staged = tempfile::Builder::new()
+        .prefix(".fino-copy-")
+        .tempfile_in(path.parent().unwrap_or(Path::new(".")))?;
+    copy_regular_file(&mut source, staged.as_file_mut(), &metadata)?;
+    drop(source);
+    if overwrite {
+        staged.persist(path)
+    } else {
+        staged.persist_noclobber(path)
+    }
+    .map_err(|error| error.error)?;
+    Ok(())
+}
+
+pub(super) fn open_copy_source(
+    path: &Path,
+    follow_final_link: bool,
+) -> io::Result<(fs::File, fs::Metadata)> {
     // Open without waiting for a pipe writer, then inspect the file that was opened.
     #[cfg(unix)]
-    let mut source = {
+    let source = {
         use rustix::fs::{Mode, OFlags, open};
 
-        fs::File::from(open(
-            source,
-            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?)
+        let mut flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+        if !follow_final_link {
+            flags |= OFlags::NOFOLLOW;
+        }
+        fs::File::from(open(path, flags, Mode::empty())?)
     };
-    #[cfg(not(unix))]
-    let mut source = fs::File::open(source)?;
+    #[cfg(windows)]
+    let source = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        if !follow_final_link {
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        options.open(path)?
+    };
+    #[cfg(not(any(unix, windows)))]
+    let source = {
+        if !follow_final_link {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "opening a source without following a symlink is unavailable on this platform",
+            ));
+        }
+        fs::File::open(path)?
+    };
     let metadata = source.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(
@@ -106,23 +148,20 @@ pub(super) fn copy_file(source: &str, path: &str, overwrite: bool) -> io::Result
             "expected a regular file at the source",
         ));
     }
-    let mut staged = tempfile::Builder::new()
-        .prefix(".fino-copy-")
-        .tempfile_in(path.parent().unwrap_or(Path::new(".")))?;
-    io::copy(&mut source, staged.as_file_mut())?;
-    drop(source);
+    Ok((source, metadata))
+}
 
+pub(super) fn copy_regular_file(
+    source: &mut fs::File,
+    destination: &mut fs::File,
+    metadata: &fs::Metadata,
+) -> io::Result<()> {
+    io::copy(source, destination)?;
     #[cfg(unix)]
-    staged
-        .as_file()
-        .set_permissions(fs::Permissions::from_mode(
-            metadata.permissions().mode() & 0o777,
-        ))?;
-    if overwrite {
-        staged.persist(path)
-    } else {
-        staged.persist_noclobber(path)
-    }
-    .map_err(|error| error.error)?;
+    destination.set_permissions(fs::Permissions::from_mode(
+        metadata.permissions().mode() & 0o777,
+    ))?;
+    #[cfg(not(unix))]
+    let _ = metadata;
     Ok(())
 }

@@ -126,7 +126,7 @@ The macOS arm64 fixture compared 12 cases with Fino `copy_file`, Lune 0.11.2 `co
 
 ### File move
 
-On macOS arm64, Fino and Lune ran the same 15 cases and left matching results for regular files, self-moves with overwrite, existing regular destinations, and moves over destination symlinks with overwrite. The verifier checked both endpoint entries and the contents of every symlink target. A separate run used a temporary APFS image on a second volume. Both runtimes returned a cross-device error and preserved the endpoints in both overwrite modes.
+On macOS arm64, Fino and Lune ran the same 15 same-filesystem cases and left matching results for regular files, self-moves with overwrite, existing regular destinations, and moves over destination symlinks with overwrite. The verifier checked both endpoint entries and the contents of every symlink target. Lune 0.11.2 also returned a cross-device error and preserved both endpoints in a separate two-volume run. Fino now falls back to a staged copy followed by source removal.
 
 | Case | Fino | Lune 0.11.2 |
 | --- | --- | --- |
@@ -138,6 +138,15 @@ On macOS arm64, Fino and Lune ran the same 15 cases and left matching results fo
 | Destination symlink with overwrite | Replaces the link and preserves its target, including directory targets. | Same. |
 
 The Lute 1.0.0 probe checks that `move` and `rename` are absent in both filesystem namespaces. Current Lute docs describe `fs.move`, including a cross-filesystem copy-then-remove fallback. The stable comparison uses the pinned binary and its shipped API. [Fino move API](filesystem-operations.md#file-move) · [Shared fixture](../crates/fino/examples/runtime-compat/move-file-workload.luau) · [Current Lute docs](https://lute.luau.org/std/fs#move)
+
+To reproduce the cross-volume fallback on a POSIX host, point the verifier at a writable mount on a different filesystem from the temporary directory. Use `--source-root` if the default temporary directory is on the same filesystem as that mount.
+
+```sh
+python3 crates/fino/examples/runtime-compat/verify-cross-volume-move.py \
+  --fino ./target/debug/fino --destination-root /path/to/second-volume
+```
+
+The verifier uses temporary subdirectories and a 1 KiB process file-size limit to force a write error while staging a 128 KiB binary file. It verifies failed copies with an absent and an occupied destination, compares the surviving bytes and file identities, and retries with the limit lifted. It also checks that a cross-volume move of a relative symlink leaves both targets untouched. A separate macOS arm64 run used a readable, non-writable source directory to provoke a removal failure after publication. The CLI reported the post-publication failure and both entries retained the full source bytes. [Failure fixture](../crates/fino/examples/runtime-compat/verify-cross-volume-move.py)
 
 ## Paths
 
