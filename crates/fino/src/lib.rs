@@ -17,6 +17,8 @@ mod output;
 mod paths;
 mod process;
 mod repl;
+#[cfg(feature = "sqlite")]
+pub mod sqlite;
 mod stdlib;
 mod task_clock;
 mod task_resources;

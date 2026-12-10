@@ -66,6 +66,8 @@ Use [Due](https://github.com/joshrotenberg/due) to qualify session discovery, re
 
 The Seguimi example reviews a completed native turn through Due, restores the same reviewer for a later turn, and retains pending findings until acknowledged. [Seguimi-style review and recovery](seguimi-workflow.md)
 
+The optional SQLite provider exercises bound parameters and transaction rollback from both the CLI and a host-supplied connection. [SQLite provider and fixture](sqlite.md)
+
 ## Language boundary
 
 [Taro](https://github.com/joshrotenberg/taro) owns the Lisp compiler, its source-level tooling, and its language choices. Fino consumes Taro's generated `.luau` through the ordinary Luau runner, resolver, and checker. Generated programs can call Fino namespaces through their Luau APIs. A top-level program can use Fino's script marker or shebang for CLI entry. Taro can evolve and release independently.

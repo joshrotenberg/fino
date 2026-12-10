@@ -1,0 +1,370 @@
+//! Scoped SQLite operations for a CLI-opened or host-supplied connection.
+
+use std::{
+    str,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use mlua::{
+    AnyUserData, Error, Function, Lua, MultiValue, Table, UserData, UserDataMethods, Value,
+};
+use rusqlite::{
+    OpenFlags,
+    config::DbConfig,
+    hooks::{AuthAction, AuthContext, Authorization},
+    params_from_iter,
+    types::{Value as SqlValue, ValueRef},
+};
+
+use crate::{InterruptHandle, fs::path_string};
+
+pub use rusqlite::Connection;
+
+const MAX_EXACT_INTEGER: i64 = (1 << 53) - 1;
+
+struct Database {
+    connection: Connection,
+    script: Arc<AtomicBool>,
+}
+
+impl Database {
+    fn new(mut connection: Connection) -> mlua::Result<Self> {
+        InterruptHandle::check_active()?;
+        check_idle(&connection)?;
+        let schemas = {
+            let mut statement = connection
+                .prepare("PRAGMA database_list")
+                .map_err(Error::external)?;
+            statement
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(Error::external)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(Error::external)?
+        };
+        for schema in schemas {
+            let journal: String = connection
+                .pragma_query_one(Some(&schema), "journal_mode")
+                .map_err(Error::external)?;
+            if journal.eq_ignore_ascii_case("off") {
+                return Err(Error::runtime(format!(
+                    "SQLite schema {schema:?} requires a rollback journal"
+                )));
+            }
+        }
+        connection
+            .set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+            .map_err(Error::external)?;
+
+        let script = Arc::new(AtomicBool::new(false));
+        let authorizing = Arc::clone(&script);
+        connection
+            .authorizer(Some(move |context: AuthContext<'_>| {
+                let denied = match context.action {
+                    AuthAction::Transaction { .. }
+                    | AuthAction::Savepoint { .. }
+                    | AuthAction::Attach { .. }
+                    | AuthAction::Detach { .. }
+                    | AuthAction::Pragma { .. }
+                    // For a bound ATTACH filename, SQLite supplies a null argument
+                    // and rusqlite reports an Unknown action rather than Attach.
+                    | AuthAction::Unknown { .. } => true,
+                    AuthAction::Function { function_name } => {
+                        function_name.eq_ignore_ascii_case("load_extension")
+                    }
+                    _ => false,
+                };
+                if denied && authorizing.load(Ordering::Relaxed) {
+                    Authorization::Deny
+                } else {
+                    Authorization::Allow
+                }
+            }))
+            .map_err(Error::external)?;
+        let progressing = Arc::clone(&script);
+        connection
+            .progress_handler(
+                1000,
+                Some(move || {
+                    progressing.load(Ordering::Relaxed) && InterruptHandle::check_active().is_err()
+                }),
+            )
+            .map_err(Error::external)?;
+        Ok(Self { connection, script })
+    }
+}
+
+struct ScriptStatement<'a>(&'a AtomicBool);
+
+impl<'a> ScriptStatement<'a> {
+    fn enter(script: &'a AtomicBool) -> mlua::Result<Self> {
+        InterruptHandle::check_active()?;
+        script.store(true, Ordering::Relaxed);
+        Ok(Self(script))
+    }
+}
+
+impl Drop for ScriptStatement<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+impl UserData for Database {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("execute", |_, db, (sql, args): (String, Option<Table>)| {
+            check_idle(&db.connection)?;
+            execute(&db.connection, &db.script, &sql, args)
+        });
+        methods.add_method("query", |lua, db, (sql, args): (String, Option<Table>)| {
+            check_idle(&db.connection)?;
+            query(lua, &db.connection, &db.script, &sql, args)
+        });
+        methods.add_method_mut("transaction", |lua, db, callback: Function| {
+            InterruptHandle::check_active()?;
+            check_idle(&db.connection)?;
+            let tx = db.connection.transaction().map_err(Error::external)?;
+            let result = lua.scope(|scope| {
+                let methods = lua.create_table()?;
+                methods.raw_set(
+                    "execute",
+                    scope.create_function(
+                        |_, (_, sql, args): (Value, String, Option<Table>)| {
+                            check_transaction(&tx)?;
+                            execute(&tx, &db.script, &sql, args)
+                        },
+                    )?,
+                )?;
+                methods.raw_set(
+                    "query",
+                    scope.create_function(
+                        |lua, (_, sql, args): (Value, String, Option<Table>)| {
+                            check_transaction(&tx)?;
+                            query(lua, &tx, &db.script, &sql, args)
+                        },
+                    )?,
+                )?;
+                methods.set_readonly(true);
+                callback.call::<MultiValue>(methods)
+            });
+            let value = result?;
+            InterruptHandle::check_active()?;
+            check_transaction(&tx)?;
+            tx.commit().map_err(Error::external)?;
+            Ok(value)
+        });
+    }
+}
+
+fn check_idle(connection: &Connection) -> mlua::Result<()> {
+    if !connection.is_autocommit() {
+        return Err(Error::runtime(
+            "SQLite connection has an active transaction",
+        ));
+    }
+    Ok(())
+}
+
+fn check_transaction(connection: &Connection) -> mlua::Result<()> {
+    if connection.is_autocommit() {
+        return Err(Error::runtime("SQLite already rolled back the transaction"));
+    }
+    Ok(())
+}
+
+fn sql_result<T>(result: rusqlite::Result<T>) -> mlua::Result<T> {
+    if result.is_err() {
+        InterruptHandle::check_active()?;
+    }
+    result.map_err(Error::external)
+}
+
+fn check_statement(mut sql: &str) -> mlua::Result<()> {
+    // SQLite's authorizer skips the private ATTACH inside VACUUM. Its keyword
+    // can only occur at the start of an executable statement.
+    loop {
+        sql = sql
+            .trim_start_matches(|c: char| c.is_ascii_whitespace() || matches!(c, ';' | '\u{feff}'));
+        if let Some(comment) = sql.strip_prefix("--") {
+            sql = comment.split_once('\n').map_or("", |(_, tail)| tail);
+        } else if let Some(comment) = sql.strip_prefix("/*") {
+            sql = comment.split_once("*/").map_or("", |(_, tail)| tail);
+        } else {
+            break;
+        }
+    }
+    let keyword = sql
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    if keyword.eq_ignore_ascii_case("VACUUM") {
+        return Err(Error::runtime("SQLite VACUUM is reserved for the host"));
+    }
+    Ok(())
+}
+
+fn execute(
+    connection: &Connection,
+    script: &AtomicBool,
+    sql: &str,
+    args: Option<Table>,
+) -> mlua::Result<usize> {
+    let _guard = ScriptStatement::enter(script)?;
+    check_statement(sql)?;
+    let mut statement = sql_result(connection.prepare(sql))?;
+    if statement.column_count() != 0 {
+        return Err(Error::runtime(
+            "SQLite execute requires a statement without results",
+        ));
+    }
+    let params = parameters(args, statement.parameter_count())?;
+    sql_result(statement.execute(params_from_iter(params)))
+}
+
+fn query(
+    lua: &Lua,
+    connection: &Connection,
+    script: &AtomicBool,
+    sql: &str,
+    args: Option<Table>,
+) -> mlua::Result<Table> {
+    let _guard = ScriptStatement::enter(script)?;
+    check_statement(sql)?;
+    let mut statement = sql_result(connection.prepare(sql))?;
+    if !statement.readonly() || statement.column_count() == 0 {
+        return Err(Error::runtime(
+            "SQLite query requires a read-only statement with results",
+        ));
+    }
+    let params = parameters(args, statement.parameter_count())?;
+    let width = statement.column_count();
+    let columns = lua.create_sequence_from(statement.column_names())?;
+    let rows = lua.create_table()?;
+    let mut cursor = sql_result(statement.query(params_from_iter(params)))?;
+    let mut index = 1;
+    while let Some(row) = sql_result(cursor.next())? {
+        InterruptHandle::check_active()?;
+        let entry = lua.create_table_with_capacity(width, 0)?;
+        for column in 0..width {
+            entry.raw_set(column + 1, decode(lua, sql_result(row.get_ref(column))?)?)?;
+        }
+        rows.raw_set(index, entry)?;
+        index += 1;
+    }
+    lua.create_table_from([("columns", columns), ("rows", rows)])
+}
+
+fn parameters(table: Option<Table>, count: usize) -> mlua::Result<Vec<SqlValue>> {
+    let bad = || Error::runtime(format!("expected {count} positional SQLite parameters"));
+    let Some(table) = table else {
+        return if count == 0 {
+            Ok(Vec::new())
+        } else {
+            Err(bad())
+        };
+    };
+    if table.raw_len() != count {
+        return Err(bad());
+    }
+    for key in table.pairs::<Value, Value>() {
+        let (key, _) = key?;
+        if !matches!(key, Value::Integer(index) if index > 0 && index as u64 <= count as u64) {
+            return Err(bad());
+        }
+    }
+    (1..=count)
+        .map(|index| {
+            let value = table.raw_get::<Value>(index)?;
+            if value.is_nil() {
+                return Err(bad());
+            }
+            encode(value)
+        })
+        .collect()
+}
+
+fn encode(value: Value) -> mlua::Result<SqlValue> {
+    let value = match value {
+        Value::Integer(value) => SqlValue::Integer(value),
+        Value::Number(value) if value.is_finite() => {
+            if value.abs() <= MAX_EXACT_INTEGER as f64 && value.fract() == 0.0 {
+                SqlValue::Integer(value as i64)
+            } else {
+                SqlValue::Real(value)
+            }
+        }
+        Value::String(value) => SqlValue::Text(value.to_str()?.to_string()),
+        Value::Buffer(value) => SqlValue::Blob(value.to_vec()),
+        Value::Table(value) => match value.raw_get::<String>("kind")?.as_str() {
+            "null" => SqlValue::Null,
+            "integer" => {
+                SqlValue::Integer(value.raw_get::<String>("decimal")?.parse::<i64>().map_err(
+                    |_| Error::runtime("SQLite integer must be a signed 64-bit decimal"),
+                )?)
+            }
+            _ => return Err(Error::runtime("invalid SQLite parameter tag")),
+        },
+        _ => return Err(Error::runtime("invalid SQLite parameter")),
+    };
+    Ok(value)
+}
+
+fn decode(lua: &Lua, value: ValueRef<'_>) -> mlua::Result<Value> {
+    Ok(match value {
+        ValueRef::Null => {
+            let slot = lua.create_table_from([("kind", "null")])?;
+            slot.set_readonly(true);
+            Value::Table(slot)
+        }
+        ValueRef::Integer(n) if (-MAX_EXACT_INTEGER..=MAX_EXACT_INTEGER).contains(&n) => {
+            Value::Number(n as f64)
+        }
+        ValueRef::Integer(n) => {
+            let slot = lua
+                .create_table_from([("kind", "integer".to_owned()), ("decimal", n.to_string())])?;
+            slot.set_readonly(true);
+            Value::Table(slot)
+        }
+        ValueRef::Real(n) => Value::Number(n),
+        ValueRef::Text(bytes) => {
+            Value::String(lua.create_string(str::from_utf8(bytes).map_err(Error::external)?)?)
+        }
+        ValueRef::Blob(bytes) => Value::Buffer(lua.create_buffer(bytes)?),
+    })
+}
+
+/// Consume a host-supplied connection and expose it for one synchronous call.
+/// Fino replaces the connection's authorizer and progress hooks. The
+/// connection closes when the scope ends, and escaped Lua handles expire.
+pub fn with_connection<R>(
+    lua: &Lua,
+    connection: Connection,
+    use_connection: impl FnOnce(AnyUserData) -> mlua::Result<R>,
+) -> mlua::Result<R> {
+    let mut database = Database::new(connection)?;
+    lua.scope(|scope| use_connection(scope.create_userdata_ref_mut(&mut database)?))
+}
+
+/// Grant SQLite's scoped file and memory opener in a caller-owned context.
+pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
+    let provider = lua.create_table()?;
+    provider.raw_set(
+        "with_open",
+        lua.create_function(|lua, (path, callback): (Value, Function)| {
+            InterruptHandle::check_active()?;
+            let path = path_string(&path, "sqlite.with_open")?;
+            if path.is_empty() || path.starts_with("file:") {
+                return Err(Error::runtime("SQLite opener expects a path or :memory:"));
+            }
+            let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+            let connection = Connection::open_with_flags(&*path, flags).map_err(Error::external)?;
+            with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
+        })?,
+    )?;
+    provider.set_readonly(true);
+    ctx.raw_set("sqlite", provider)
+}

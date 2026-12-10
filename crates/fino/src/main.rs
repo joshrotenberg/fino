@@ -446,6 +446,8 @@ fn cli_context(
     input.install(lua, &io)?;
     ctx.raw_set("io", io)?;
     ctx.raw_set("env", fino::environment(lua, |name| env::var_os(name))?)?;
+    #[cfg(feature = "sqlite")]
+    fino::sqlite::install(lua, &ctx)?;
     #[cfg(feature = "mcp")]
     if mcp {
         fino::mcp::install(lua, &ctx, interrupt.clone())?;
