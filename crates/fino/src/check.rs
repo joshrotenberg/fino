@@ -1,14 +1,147 @@
 use std::{
     collections::{HashMap, HashSet},
+    fmt,
     io::{self, Write},
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+use serde::Serialize;
+
 use crate::modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites};
 
 mod native;
+
+/// A check result before rendering it to text or JSON.
+#[derive(Debug, Serialize)]
+pub struct CheckReport {
+    pub ok: bool,
+    pub diagnostics: Vec<CheckDiagnostic>,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+pub struct CheckDiagnostic {
+    pub severity: CheckSeverity,
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<CheckRange>,
+    #[serde(skip)]
+    display: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckSeverity {
+    Error,
+    Warning,
+}
+
+/// One-based authored line and column, counting Unicode scalar values.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
+pub struct CheckPosition {
+    pub line: usize,
+    pub column: usize,
+}
+
+/// Half-open range in the authored source.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+pub struct CheckRange {
+    pub start: CheckPosition,
+    pub end: CheckPosition,
+}
+
+impl CheckReport {
+    fn failed(diagnostic: CheckDiagnostic) -> Self {
+        Self {
+            ok: false,
+            diagnostics: vec![diagnostic],
+        }
+    }
+
+    fn emit_text(self) -> Result<(), String> {
+        if !self.ok {
+            return Err(self.to_string());
+        }
+        let mut stderr = io::stderr().lock();
+        for diagnostic in self.diagnostics {
+            writeln!(stderr, "{}", diagnostic.display)
+                .map_err(|error| format!("stderr: {error}"))?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for CheckReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, diagnostic) in self.diagnostics.iter().enumerate() {
+            if index > 0 {
+                writeln!(f)?;
+            }
+            f.write_str(&diagnostic.display)?;
+        }
+        Ok(())
+    }
+}
+
+enum Underline {
+    Span,
+    Point,
+}
+
+impl CheckDiagnostic {
+    fn error(code: &str, message: String, path: Option<&Path>) -> Self {
+        Self {
+            severity: CheckSeverity::Error,
+            code: code.to_owned(),
+            display: message.clone(),
+            message,
+            path: path.map(|path| path.display().to_string()),
+            range: None,
+        }
+    }
+
+    fn with_span(
+        mut self,
+        path: &Path,
+        source: &str,
+        span: Range<usize>,
+        underline: Underline,
+    ) -> Self {
+        self.path = Some(path.display().to_string());
+        let position = |offset| {
+            modules::source_position(source, offset)
+                .map(|(line, column)| CheckPosition { line, column })
+        };
+        self.range = position(span.start)
+            .zip(position(span.end))
+            .map(|(start, end)| CheckRange { start, end });
+        let preview = match underline {
+            Underline::Span => span,
+            Underline::Point => {
+                let width = source
+                    .get(span.start..)
+                    .and_then(|s| s.chars().next())
+                    .map_or(0, char::len_utf8);
+                span.start..span.start + width
+            }
+        };
+        let (first, rest) = self.display.split_once('\n').unwrap_or((&self.display, ""));
+        self.display = modules::source_diagnostic(path, source, preview, first)
+            .map(|mut display| {
+                if !rest.is_empty() {
+                    display.push('\n');
+                    display.push_str(rest);
+                }
+                display
+            })
+            .unwrap_or_else(|| format!("{}: {}", path.display(), self.display));
+        self
+    }
+}
 
 // Stage just the reachable modules using numeric file names. Only require
 // literals change; keep a second set of spans for diagnostics after each edit.
@@ -27,9 +160,9 @@ struct SourceMap {
 }
 
 impl Analyzer {
-    fn module(&mut self, module_id: &ModuleId, path: &Path) -> Result<usize, String> {
+    fn module(&mut self, module_id: &ModuleId, path: &Path) -> Result<usize, Box<CheckDiagnostic>> {
         if let Some(message) = modules::cycle(&self.active, module_id) {
-            return Err(message);
+            return Err(CheckDiagnostic::error("ImportCycle", message, Some(path)).into());
         }
         if let Some(id) = self.ids.get(module_id) {
             return Ok(*id);
@@ -37,18 +170,29 @@ impl Analyzer {
         let id = self.ids.len();
         self.ids.insert(module_id.clone(), id);
         self.active.push(module_id.clone());
-        let module = self.sources.read(module_id)?;
+        let module = self
+            .sources
+            .read(module_id)
+            .map_err(|message| CheckDiagnostic::error("SourceError", message, Some(path)))?;
         if id != 0 && module.is_script() {
-            return Err(modules::script_import_error(path));
+            return Err(CheckDiagnostic::error(
+                "ImportError",
+                modules::script_import_error(path),
+                Some(path),
+            )
+            .into());
         }
         let text = module.luau();
         let mut staged = String::new();
         let mut edits = Vec::new();
         let mut copied = 0;
-        let diagnostic = |span, message: String| module.diagnostic(path, span, &message);
+        let diagnostic = |code, span, message| {
+            CheckDiagnostic::error(code, message, None).with_span(path, text, span, Underline::Span)
+        };
         let imports = import_sites(text).map_err(|error| {
             let (start, end) = error.range();
             diagnostic(
+                "SyntaxError",
                 start.bytes()..end.bytes(),
                 format!("cannot parse module: {}", error.error_message()),
             )
@@ -57,7 +201,7 @@ impl Analyzer {
             let child = self
                 .sources
                 .resolve(module_id, &spec)
-                .map_err(|message| diagnostic(literal.clone(), message))?;
+                .map_err(|message| diagnostic("ImportError", literal.clone(), message))?;
             let child_id = self.module(&child, child.as_ref())?;
             staged.push_str(&text[copied..literal.start]);
             let start = staged.len();
@@ -79,16 +223,71 @@ impl Analyzer {
         Ok(id)
     }
 
-    fn remap(&self, id: usize, line: usize, column: usize, message: &str) -> Option<String> {
-        let file = self.files.get(&id)?;
-        let start = file
-            .staged
-            .split_inclusive('\n')
-            .take(line)
-            .map(str::len)
-            .sum::<usize>();
-        let offset = start.checked_add(column)?;
-        let emitted = match file
+    fn diagnostic(&self, native: native::Diagnostic) -> CheckDiagnostic {
+        let mut diagnostic = CheckDiagnostic {
+            severity: if native.warning {
+                CheckSeverity::Warning
+            } else {
+                CheckSeverity::Error
+            },
+            display: if native.module_name.is_empty() {
+                native.message.clone()
+            } else {
+                format!("{}: {}", native.code, native.message)
+            },
+            code: native.code,
+            message: native.message,
+            path: None,
+            range: None,
+        };
+        let file = native
+            .module_name
+            .strip_suffix(".luau")
+            .and_then(|name| name.parse::<usize>().ok())
+            .and_then(|id| self.files.get(&id));
+        if let Some(file) = file {
+            diagnostic.path = Some(file.path.display().to_string());
+            if let Some(start) = file.remap(native.start, false) {
+                let end = if native.start == native.end {
+                    start
+                } else {
+                    file.remap(native.end, true).unwrap_or(start).max(start)
+                };
+                return diagnostic.with_span(
+                    &file.path,
+                    &file.source.original,
+                    start..end,
+                    Underline::Point,
+                );
+            }
+        }
+        if !native.module_name.is_empty() {
+            let (line, column) = native.start;
+            diagnostic.display = format!(
+                "{}({},{}): {}",
+                native.module_name,
+                line + 1,
+                column + 1,
+                diagnostic.display
+            );
+        }
+        diagnostic
+    }
+}
+
+impl SourceMap {
+    fn remap(&self, (line, column): (usize, usize), end: bool) -> Option<usize> {
+        let line_start = if line == 0 {
+            0
+        } else {
+            self.staged.match_indices('\n').nth(line - 1)?.0 + 1
+        };
+        let line_text = self.staged.get(line_start..)?.split('\n').next()?;
+        if column > line_text.len() {
+            return None;
+        }
+        let offset = line_start.checked_add(column)?;
+        let emitted = match self
             .edits
             .iter()
             .rev()
@@ -98,27 +297,30 @@ impl Analyzer {
             Some((staged, original)) if offset >= staged.end => {
                 original.end + (offset - staged.end)
             }
+            Some((staged, original)) if end && offset > staged.start => original.end,
             Some((_, original)) => original.start,
         };
-        let width = file
-            .source
+        self.source
             .original
-            .get(emitted..)?
-            .chars()
-            .next()
-            .map_or(0, char::len_utf8);
-        modules::source_diagnostic(
-            &file.path,
-            &file.source.original,
-            emitted..emitted + width,
-            message,
-        )
+            .is_char_boundary(emitted)
+            .then_some(emitted)
     }
 }
 
 pub(crate) fn check_file(path: &Path, namespaces: crate::Namespaces) -> Result<(), String> {
+    file_report(path, namespaces).emit_text()
+}
+
+/// Check a saved file and return diagnostics without writing to stderr.
+pub fn file_report(path: &Path, namespaces: crate::Namespaces) -> CheckReport {
+    let id = match ModuleId::file(path) {
+        Ok(id) => id,
+        Err(message) => {
+            return CheckReport::failed(CheckDiagnostic::error("SourceError", message, Some(path)));
+        }
+    };
     check_graph(
-        &ModuleId::file(path)?,
+        &id,
         path,
         SourceFiles::recording().with_namespaces(namespaces),
     )
@@ -129,60 +331,58 @@ pub(crate) fn check_inline(
     text: &str,
     namespaces: crate::Namespaces,
 ) -> Result<(), String> {
-    let id = ModuleId::Inline(language);
-    check_graph(
-        &id,
-        id.as_ref(),
-        SourceFiles::for_inline(language, text)?.with_namespaces(namespaces),
-    )
+    inline_report(language, text, namespaces).emit_text()
 }
 
-fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> Result<(), String> {
+/// Check inline source and its reachable import graph without writing to stderr.
+pub fn inline_report(
+    language: crate::InlineLanguage,
+    text: &str,
+    namespaces: crate::Namespaces,
+) -> CheckReport {
+    let id = ModuleId::Inline(language);
+    let sources = match SourceFiles::for_inline(language, text) {
+        Ok(sources) => sources.with_namespaces(namespaces),
+        Err(message) => {
+            return CheckReport::failed(CheckDiagnostic::error(
+                "SourceError",
+                message,
+                Some(id.as_ref()),
+            ));
+        }
+    };
+    check_graph(&id, id.as_ref(), sources)
+}
+
+fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> CheckReport {
     let mut analyzer = Analyzer {
         sources,
         ids: HashMap::new(),
         active: Vec::new(),
         files: HashMap::new(),
     };
-    let root = analyzer.module(id, path)?;
+    let root = match analyzer.module(id, path) {
+        Ok(root) => root,
+        Err(diagnostic) => return CheckReport::failed(*diagnostic),
+    };
     let sources: Vec<_> = (0..analyzer.files.len())
         .map(|id| analyzer.files[&id].staged.as_str())
         .collect();
-    let (passed, diagnostics) = native::analyze(&sources, &[root]);
-    let mut messages = Vec::new();
+    let (ok, native) = native::analyze(&sources, &[root]);
     let mut seen = HashSet::new();
-    for diagnostic in diagnostics {
-        let mut lines = diagnostic.message.lines();
-        if let Some(first) = lines.next() {
-            let mapped = diagnostic
-                .file
-                .and_then(|id| analyzer.remap(id, diagnostic.line, diagnostic.column, first));
-            match mapped {
-                Some(message) if seen.insert(message.clone()) => messages.push(message),
-                Some(_) => {}
-                None => messages.push(match diagnostic.file {
-                    Some(id) => format!(
-                        "{id}.luau({},{}): {first}",
-                        diagnostic.line + 1,
-                        diagnostic.column + 1
-                    ),
-                    None => first.to_owned(),
-                }),
-            }
-            messages.extend(lines.map(str::to_owned));
-        }
+    let diagnostics: Vec<_> = native
+        .into_iter()
+        .map(|diagnostic| analyzer.diagnostic(diagnostic))
+        .filter(|diagnostic| seen.insert(diagnostic.clone()))
+        .collect();
+    if !ok && diagnostics.is_empty() {
+        return CheckReport::failed(CheckDiagnostic::error(
+            "AnalyzerError",
+            "Luau analysis failed without diagnostics".to_owned(),
+            None,
+        ));
     }
-    if passed {
-        let mut stderr = io::stderr().lock();
-        for message in messages {
-            writeln!(stderr, "{message}").map_err(|error| format!("stderr: {error}"))?;
-        }
-        Ok(())
-    } else if messages.is_empty() {
-        Err("Luau analysis failed without diagnostics".into())
-    } else {
-        Err(messages.join("\n"))
-    }
+    CheckReport { ok, diagnostics }
 }
 
 #[cfg(test)]

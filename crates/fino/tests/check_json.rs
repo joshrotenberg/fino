@@ -1,0 +1,148 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+use serde_json::{Value, json};
+
+fn check(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn report(output: Output, status: i32) -> Value {
+    assert_eq!(output.status.code(), Some(status), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn json_and_text_share_authored_locations_after_shebang_unicode_and_import_rewriting() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("long-helper-name.luau"),
+        "--!strict\nreturn { accept = function(n: number) return n end }\n",
+    )
+    .unwrap();
+    let line = r#"local helper = require("./long-helper-name.luau"); local label = "é"; return helper.accept(label)"#;
+    fs::write(
+        root.join("main.luau"),
+        format!("#!/usr/bin/env fino\n--!strict\n{line}\n"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("imports-main.luau"),
+        "return require('./child.luau')\n",
+    )
+    .unwrap();
+    fs::write(root.join("child.luau"), format!("--!strict\n{line}\n")).unwrap();
+    let column = line[..line.rfind("label").unwrap()].chars().count() + 1;
+    for (entry, subject, line_number) in [
+        ("main.luau", "main.luau", 3),
+        ("imports-main.luau", "child.luau", 2),
+    ] {
+        let readable = check(root, &["check", entry]);
+        assert_eq!(readable.status.code(), Some(1));
+        let text = String::from_utf8(readable.stderr).unwrap();
+        let payload = report(check(root, &["check", "--json", entry]), 1);
+        assert_eq!(payload["ok"], false);
+        let error = payload["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["code"] == "TypeError")
+            .unwrap();
+        let path = error["path"].as_str().unwrap();
+        assert!(Path::new(path).ends_with(subject), "{error}");
+        assert_eq!(error["severity"], "error");
+        assert_eq!(
+            error["range"],
+            json!({
+                "start": {"line":line_number, "column":column},
+                "end": {"line":line_number, "column":column + "label".len()},
+            })
+        );
+        assert!(
+            text.contains(&format!(
+                "{path}:{line_number}:{column}: TypeError: {}",
+                error["message"].as_str().unwrap()
+            )),
+            "{text}"
+        );
+        assert!(text.contains(line), "{text}");
+    }
+}
+
+#[test]
+fn inline_checks_distinguish_warnings_from_failure_and_have_a_silent_rust_api() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = "--!strict\nlocal unused = 1\nreturn 2";
+    let warning = report(
+        check(root, &["check", "--json", "--lang", "luau", "-e", source]),
+        0,
+    );
+    assert_eq!(warning["ok"], true);
+    let lint = &warning["diagnostics"][0];
+    assert_eq!(lint["severity"], "warning");
+    assert_eq!(lint["code"], "LocalUnused");
+    assert_eq!(lint["path"], "<eval>.luau");
+    assert_eq!(lint["range"]["start"], json!({"line":2,"column":7}));
+    let text = check(root, &["check", "-e", source]);
+    assert_eq!(text.status.code(), Some(0));
+    assert!(text.stdout.is_empty());
+    let text = String::from_utf8(text.stderr).unwrap();
+    assert!(text.contains("<eval>.luau:2:7: LocalUnused"), "{text}");
+    let embedded =
+        fino::check_inline_report(fino::InlineLanguage::Luau, source, Default::default());
+    assert_eq!(serde_json::to_value(embedded).unwrap(), warning);
+
+    let clean = report(check(root, &["check", "--json", "-e", "return 2"]), 0);
+    assert_eq!(clean, json!({"ok":true, "diagnostics":[]}));
+    let syntax = report(
+        check(
+            root,
+            &[
+                "check",
+                "--json",
+                "-e",
+                "export local answer = 42\nreturn answer",
+            ],
+        ),
+        1,
+    );
+    assert_eq!(syntax["diagnostics"][0]["code"], "SyntaxError");
+    assert_eq!(syntax["diagnostics"][0]["severity"], "error");
+}
+
+#[test]
+fn graph_failures_use_the_same_report_envelope() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = "return require(\"./missing\")\n";
+    fs::write(root.join("main.luau"), source).unwrap();
+    let payload = report(check(root, &["check", "--json", "main.luau"]), 1);
+    assert_eq!(payload["ok"], false);
+    let missing_import = &payload["diagnostics"][0];
+    assert_eq!(missing_import["severity"], "error");
+    assert_eq!(missing_import["code"], "ImportError");
+    assert_eq!(missing_import["path"], "main.luau");
+    assert_eq!(
+        missing_import["range"],
+        json!({
+            "start": {"line":1, "column":16},
+            "end": {"line":1, "column":27},
+        })
+    );
+
+    let payload = report(check(root, &["check", "--json", "absent.luau"]), 1);
+    let missing_entry = &payload["diagnostics"][0];
+    assert_eq!(missing_entry["code"], "SourceError");
+    assert_eq!(missing_entry["path"], "absent.luau");
+    assert!(missing_entry.get("range").is_none());
+}

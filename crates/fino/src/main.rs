@@ -34,8 +34,8 @@ Usage: fino [-i] FILE [ARG ...]
        fino tasks run NAME [ARG ...]
        fino tasks watch NAME [ARG ...]
        fino test [PATH] [--filter TEXT] [--json]
-       fino check FILE
-       fino check [--lang luau] -e SOURCE
+       fino check [--json] FILE
+       fino check [--json] [--lang luau] -e SOURCE
        fino build [--bytecode] FILE -o APP
        fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
        fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
@@ -95,30 +95,14 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         Some("--version" | "-V") if rest.is_empty() => {
             writeln!(io::stdout().lock(), "fino {}", env!("CARGO_PKG_VERSION"))?
         }
-        Some("check") if rest.first().is_some_and(|arg| is_inline_flag(arg)) => {
-            let (language, text, argv) = inline_args(rest)?;
-            if !argv.is_empty() {
-                return Err(USAGE.into());
-            }
-            #[cfg(feature = "mcp")]
-            let namespaces = if mcp {
-                namespaces.with_mcp()
-            } else {
-                namespaces
-            };
-            fino::check_inline_with_namespaces(language, text, namespaces)?;
-        }
         Some("check") => {
-            let [file] = rest else {
-                return Err(USAGE.into());
-            };
             #[cfg(feature = "mcp")]
             let namespaces = if mcp {
                 namespaces.with_mcp()
             } else {
                 namespaces
             };
-            fino::check_file_with_namespaces(Path::new(file), namespaces)?;
+            return check(rest, namespaces);
         }
         Some("build") if mcp => return Err("MCP is only available for direct script runs".into()),
         Some("build") => build(rest, namespaces)?,
@@ -140,6 +124,42 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         _ => run_source(args, false, mcp)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn check(args: &[OsString], namespaces: fino::Namespaces) -> Result<ExitCode, Box<dyn Error>> {
+    let (json, args) = match args {
+        [flag, rest @ ..] if flag == "--json" => (true, rest),
+        _ => (false, args),
+    };
+    let report = if args.first().is_some_and(|arg| is_inline_flag(arg)) {
+        let (language, source, argv) = inline_args(args)?;
+        if !argv.is_empty() {
+            return Err(USAGE.into());
+        }
+        if !json {
+            fino::check_inline_with_namespaces(language, source, namespaces)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        fino::check_inline_report(language, source, namespaces)
+    } else {
+        let [file] = args else {
+            return Err(USAGE.into());
+        };
+        let path = Path::new(file);
+        if !json {
+            fino::check_file_with_namespaces(path, namespaces)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        fino::check_file_report(path, namespaces)
+    };
+    let mut stdout = io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &report)?;
+    writeln!(stdout)?;
+    Ok(if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 fn build(args: &[OsString], namespaces: fino::Namespaces) -> Result<(), Box<dyn Error>> {

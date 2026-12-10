@@ -206,8 +206,8 @@ pub(crate) fn source_diagnostic(
     original: Range<usize>,
     message: &str,
 ) -> Option<String> {
+    let (line, column) = source_position(source, original.start)?;
     let before = source.get(..original.start)?;
-    let line_number = before.bytes().filter(|&b| b == b'\n').count() + 1;
     let prefix = before.rsplit('\n').next()?;
     let source_line = source[original.start - prefix.len()..].split('\n').next()?;
     let token = source.get(original)?.split('\n').next()?;
@@ -217,10 +217,16 @@ pub(crate) fn source_diagnostic(
         .collect();
     let underline = "^".repeat(token.chars().count().max(1));
     Some(format!(
-        "{}:{line_number}:{}: {message}\n{source_line}\n{padding}{underline}",
-        path.display(),
-        prefix.chars().count() + 1
+        "{}:{line}:{column}: {message}\n{source_line}\n{padding}{underline}",
+        path.display()
     ))
+}
+
+pub(crate) fn source_position(source: &str, offset: usize) -> Option<(usize, usize)> {
+    let before = source.get(..offset)?;
+    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    let column = before.rsplit('\n').next()?.chars().count() + 1;
+    Some((line, column))
 }
 
 // A check or bundle owns the source snapshots in its import graph.

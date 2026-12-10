@@ -13,9 +13,9 @@ struct FinoSource {
     size_t size;
 };
 
-using FinoReport = void (*)(
-    void* context, size_t file, unsigned line, unsigned column, const char* message, size_t size
-);
+using FinoReport = void (*)(void* context, const char* name, size_t nameSize, unsigned line, unsigned column,
+    unsigned endLine, unsigned endColumn, bool warning, const char* kind, size_t kindSize,
+    const char* message, size_t messageSize);
 
 }
 
@@ -89,17 +89,15 @@ struct Reporter {
 
     void raw(std::string_view message) const
     {
-        callback(context, size_t(-1), 0, 0, message.data(), message.size());
+        constexpr std::string_view kind = "AnalyzerError";
+        callback(context, "", 0, 0, 0, 0, 0, false, kind.data(), kind.size(), message.data(), message.size());
     }
 
-    void diagnostic(std::string_view name, const Luau::Location& loc, const char* kind, const std::string& text) const
+    void diagnostic(std::string_view name, const Luau::Location& loc, std::string_view kind, const std::string& text,
+        bool warning = false) const
     {
-        auto message = std::string(kind) + ": " + text;
-        if (auto index = fileIndex(name))
-            callback(context, *index, loc.begin.line, loc.begin.column, message.data(), message.size());
-        else
-            raw(std::string(name) + "(" + std::to_string(loc.begin.line + 1) + "," +
-                std::to_string(loc.begin.column + 1) + "): " + message);
+        callback(context, name.data(), name.size(), loc.begin.line, loc.begin.column, loc.end.line, loc.end.column, warning,
+            kind.data(), kind.size(), text.data(), text.size());
     }
 };
 
@@ -140,7 +138,7 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
         for (const auto& lint : result->lintResult.errors)
             report.diagnostic(name, lint.location, Luau::LintWarning::getName(lint.code), lint.text);
         for (const auto& lint : result->lintResult.warnings)
-            report.diagnostic(name, lint.location, Luau::LintWarning::getName(lint.code), lint.text);
+            report.diagnostic(name, lint.location, Luau::LintWarning::getName(lint.code), lint.text, true);
 
         passed &= result->errors.empty() && result->lintResult.errors.empty();
     }

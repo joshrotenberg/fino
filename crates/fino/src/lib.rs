@@ -25,6 +25,10 @@ mod task_resources;
 
 use std::path::Path;
 
+pub use check::{
+    CheckDiagnostic, CheckPosition, CheckRange, CheckReport, CheckSeverity,
+    file_report as check_file_report, inline_report as check_inline_report,
+};
 pub use environment::environment;
 pub use fs::{disk_filesystem, filesystem};
 pub use http::HttpError;
