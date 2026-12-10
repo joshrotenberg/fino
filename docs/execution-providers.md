@@ -74,3 +74,25 @@ The launcher verifies a private pack snapshot against the supplied SHA-256 and c
 Add `--stdio-bridge` to the optional Python replay command above to qualify the native launcher. It compares the whole MCP discovery and result with local serving, adds an omitted file under the host input root, and verifies workspace deletion after EOF and after sending SIGINT to an initialized server. [Replay verifier](../crates/fino/examples/runtime-isolation/verify.py)
 
 On the qualified system, two native client sessions took 3.93–3.95 seconds from client launch through discovery, three tool calls, and deletion. The pack was already on disk. A separate client remained idle for 66 seconds after initialization, then discovered and called `file_summary` successfully and completed cleanup on EOF.
+
+### Pack preparation and launch timing
+
+`measure.py` builds a new Smol pack from a pinned linux/arm64 Alpine OCI manifest using empty engine state and staging directories. That measurement covers the pack command and any registry work it performs. Install the engine and build both Fino binaries before running it. [Smol pack CLI](https://smolmachines.com/docs/local/pack-and-smolmachine-cli) · [Alpine official image](https://hub.docker.com/_/alpine)
+
+```sh
+python3 -B crates/fino/examples/runtime-isolation/measure.py \
+  --runner "$host_fino" --guest-runner "$linux_fino" --engine "$smolvm"
+```
+
+The first session starts from the newly prepared pack before any other launch uses it. Five sessions then repeat the same workload serially. Each session starts a fresh offline guest, discovers the tool, makes three calls, and waits for verified teardown. Every result must match the local baseline. The verifier observes the native launcher workspace during each session and requires its removal before recording the sample. The verifier requires Alpine 3.22.8 after timing, confirms the pack digest stayed the same, and prints the raw times and runner, pack, and artifact digests as JSON.
+
+These are first-use and repeat measurements for one prepared pack. The host retains its normal filesystem caches throughout. Host setup, tool publication, Fino compilation, and the local baseline are outside the recorded timings. [Measurement script](../crates/fino/examples/runtime-isolation/measure.py)
+
+On an Apple M4 Pro running macOS 27.2.1, with SmolVM 1.37.5 and both dev-profile Fino binaries built from `cb6b5fc`, each run prepared its own 20.8 MB Alpine 3.22.8 pack. All 12 sessions matched the local result and removed their guest workspaces.
+
+| Python | Pack preparation | First session | Median of five repeats | Repeat range |
+| --- | ---: | ---: | ---: | ---: |
+| Normal | 3.372 s | 3.486 s | 3.528 s | 3.488–3.680 s |
+| `-O` | 3.192 s | 3.526 s | 3.538 s | 3.500–3.556 s |
+
+Both runs produced the same `.finomcp` artifact SHA-256, `86476eb56f227d3f6152ecad1ca6afa2c1ea3e213d8d9d1f1d65763a195ae635`. The two generated packs had different digests. Each pack kept its measured identity throughout its sessions.

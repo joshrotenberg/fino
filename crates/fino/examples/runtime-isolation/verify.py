@@ -140,6 +140,14 @@ def offline_replay(open_guest, guest_runner, payload, artifact):
     return report, round((monotonic() - started) * 1000, 1), guest_runner_digest
 
 
+def offline_launch(runner, engine, pack, pack_digest, guest_runner, artifact, data):
+    return [
+        runner, "--mcp", "mcp", "serve-offline",
+        "--engine", engine, "--pack", pack, "--pack-sha256", pack_digest,
+        "--guest-runner", guest_runner, "--artifact", artifact,
+        "--root", data, "--input", "notes.txt",
+    ]
+
 
 def interrupt_launcher(argv, env):
     start = {
@@ -236,12 +244,7 @@ def main():
             if args.stdio_bridge:
                 (data / "private.txt").write_bytes(b"omit this file even though it is in --root")
                 scratch = Path(tempfile.mkdtemp(prefix="fino-offline-verify-")).resolve()
-                launch = [
-                    runner, "--mcp", "mcp", "serve-offline",
-                    "--engine", engine, "--pack", pack, "--pack-sha256", args.pack_sha256,
-                    "--guest-runner", guest_runner, "--artifact", artifact,
-                    "--root", data, "--input", "notes.txt",
-                ]
+                launch = offline_launch(runner, engine, pack, args.pack_sha256, guest_runner, artifact, data)
                 env = {**os.environ, "TMPDIR": str(scratch)}
                 started = monotonic()
                 result = json.loads(run(runner, "--mcp", entry, *launch, env=env))
