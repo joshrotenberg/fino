@@ -2,7 +2,7 @@
 -- fino: script
 local host = require("@fino/host")
 local fs = require("@fino/fs")
-local summary = require("./main.clj")
+local summary = require("./main.luau")
 local ctx, argv = host.arguments(...)
 
 local csv = #argv == 3 and argv[1] == "--csv"

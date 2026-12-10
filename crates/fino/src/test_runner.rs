@@ -309,7 +309,7 @@ fn run_suite(
                 Err(error) => {
                     report.failed += 1;
                     Outcome::Failed {
-                        error: fino::remap_runtime_error(lua, error).to_string(),
+                        error: error.to_string(),
                     }
                 }
             };

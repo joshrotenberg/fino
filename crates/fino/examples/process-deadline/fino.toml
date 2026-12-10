@@ -1,19 +1,13 @@
 version = 1
 
 [tasks.luau]
-description = "Stream the command from a Luau script."
+description = "Stream a child process."
 file = "stream.luau"
-
-[tasks.lisp]
-description = "Stream the same command from Fino Lisp."
-file = "stream.clj"
-task = "stream"
 
 [tasks.after]
 description = "Report that the chain finished."
-file = "stream.clj"
-task = "after"
+file = "finish.luau"
 
 [tasks.stream]
-description = "Run both process tasks in order."
-depends = ["luau", "lisp", "after"]
+description = "Stream the child, then report completion."
+depends = ["luau", "after"]

@@ -5,7 +5,7 @@ use std::{
 
 use fino::mlua::{Function, Lua, LuaString, Table, Value};
 
-const SCRIPT: &str = include_str!("../examples/read-lines/main.clj");
+const SCRIPT: &str = include_str!("../examples/read-lines/main.luau");
 const DATA: &[u8] = b"alpha\r\n\nbeta\n";
 const EXPECTED: &[u8] = b"alpha||beta\n";
 
@@ -21,7 +21,7 @@ fn success(output: Output) -> Vec<u8> {
 #[test]
 fn checker_and_cli_use_the_shipped_module() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("main.clj");
+    let entry = dir.path().join("main.luau");
     fs::write(&entry, SCRIPT)?;
     let fino = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_fino"))
@@ -30,18 +30,21 @@ fn checker_and_cli_use_the_shipped_module() -> io::Result<()> {
             .output()
             .unwrap()
     };
-    assert!(success(fino(&["check", "main.clj"])).is_empty());
+    assert!(success(fino(&["check", "main.luau"])).is_empty());
     fs::write(dir.path().join("notes.txt"), DATA)?;
-    assert_eq!(success(fino(&["main.clj", "notes.txt"])), EXPECTED);
+    assert_eq!(success(fino(&["main.luau", "notes.txt"])), EXPECTED);
 
-    let bad = SCRIPT.replace("(fs.read-lines ctx path)", "(fs.read-lines ctx 42)");
+    let bad = SCRIPT.replace(
+        "fs[\"read-lines\"](ctx, assert(argv[1], \"expected a file path\"))",
+        "fs[\"read-lines\"](ctx, 42)",
+    );
     fs::write(&entry, bad)?;
-    let checked = fino(&["check", "main.clj"]);
+    let checked = fino(&["check", "main.luau"]);
     assert!(!checked.status.success(), "{checked:?}");
     let error = String::from_utf8_lossy(&checked.stderr);
     assert!(
-        error.contains("main.clj:4:")
-            && error.contains("(fs.read-lines ctx 42)")
+        error.contains("main.luau:9:")
+            && error.contains("fs[\"read-lines\"](ctx, 42)")
             && error.contains("number")
             && error.contains("string"),
         "{error}"
@@ -52,7 +55,7 @@ fn checker_and_cli_use_the_shipped_module() -> io::Result<()> {
 #[test]
 fn the_same_module_reads_bytes_from_an_embedded_provider() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("main.clj");
+    let entry = dir.path().join("main.luau");
     fs::write(&entry, SCRIPT)?;
     let lua = Lua::new();
     let exports = fino::load_module(&lua, &entry)?;
@@ -116,7 +119,7 @@ fn both_bundle_formats_carry_the_standard_library() -> io::Result<()> {
         .path()
         .join(format!("fino{}", std::env::consts::EXE_SUFFIX));
     fs::copy(env!("CARGO_BIN_EXE_fino"), &runner)?;
-    fs::write(project.path().join("main.clj"), SCRIPT)?;
+    fs::write(project.path().join("main.luau"), SCRIPT)?;
     let build = |filename: &str, flags: &[&str]| -> io::Result<_> {
         let bin = project.path().join(filename);
         success(
@@ -125,7 +128,7 @@ fn both_bundle_formats_carry_the_standard_library() -> io::Result<()> {
                 .env("PATH", "")
                 .arg("build")
                 .args(flags)
-                .args(["main.clj", "-o", filename])
+                .args(["main.luau", "-o", filename])
                 .output()?,
         );
         let relocated = install.path().join(filename);

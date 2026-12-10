@@ -8,10 +8,14 @@ fn checks_imports_and_reports_authored_diagnostics_without_an_analyzer_on_path()
     fs::create_dir(&empty_path).unwrap();
     fs::write(
         path.join("entry.luau"),
-        "--!strict\nlocal score = require('./score.clj')\nreturn score.run(42)\n",
+        "--!strict\nlocal score = require('./score.luau')\nreturn score.run(42)\n",
     )
     .unwrap();
-    fs::write(path.join("score.clj"), "{:run (fn [^number n] (+ n 1))}").unwrap();
+    fs::write(
+        path.join("score.luau"),
+        "return {run = function(n: number) return n + 1 end}",
+    )
+    .unwrap();
 
     let check = || {
         Command::new(env!("CARGO_BIN_EXE_fino"))
@@ -31,7 +35,7 @@ fn checks_imports_and_reports_authored_diagnostics_without_an_analyzer_on_path()
 
     fs::write(
         path.join("entry.luau"),
-        "--!strict\nlocal score = require('./score.clj')\nreturn score.run(\"one\")\n",
+        "--!strict\nlocal score = require('./score.luau')\nreturn score.run(\"one\")\n",
     )
     .unwrap();
     let failed = check();

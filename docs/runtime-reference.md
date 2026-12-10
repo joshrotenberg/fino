@@ -1,9 +1,6 @@
 # REPL and interpreter reference
 
-Detailed behavior for the Fino REPL, scripts, compilation and embedding.
-Start with the [README](../README.md) or [quickstart](quickstart.md) for a first
-project. Commands in this reference assume the Fino checkout unless stated
-otherwise; current acceptance commands live in the [roadmap](../ROADMAP.md).
+This reference records the original Fennel prototype. See the [current Fino README](../README.md) for the standalone Luau runtime and REPL.
 
 ## Interactive experience
 

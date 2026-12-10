@@ -1,12 +1,12 @@
 # Fino
 
-Fino is a standalone Luau runtime for scripting, project automation, and agent tools. It includes a CLI and REPL, typed standard libraries, Rust embedding, project tasks, standalone builds, and opt-in MCP over stdio. The [runtime roadmap](docs/runtime-plan.md) tracks Lune and Lute compatibility, Bun-style workflows, and agent namespaces.
+Fino is a standalone Luau runtime for scripting, project automation, and agent tools. It includes a CLI and REPL, typed standard libraries, Rust embedding, project tasks, standalone builds, and opt-in MCP over stdio and Streamable HTTP. The [runtime roadmap](docs/runtime-plan.md) tracks Lune and Lute compatibility, Bun-style workflows, and agent namespaces.
 
-Fino also runs a Clojure-inspired Lisp that compiles to Luau and shares the VM and toolkit. Its language and compiler work has a [dedicated epic](https://github.com/joshrotenberg/fino/issues/16). For examples of bindings, multiple returns, and macros, see [Writing Fino Lisp](docs/language.md).
+Taro provides a separate Lisp-to-Luau compiler. Its generated Luau can use the same Fino runner and libraries as handwritten Luau. [Runtime direction and Lisp archives](docs/runtime-plan.md#language-boundary)
 
 ## Run a script
 
-Build from the root of this checkout with Rust and Cargo. The runner embeds Luau 0.748 and its analyzer, so `fino check` works with the installed Fino binary. [Analyzer version and parity](docs/language.md#analyzer-version-and-parity)
+Build from the root of this checkout with Rust and Cargo. The runner embeds Luau 0.748 and its analyzer, so `fino check` works with the installed Fino binary. [Analyzer contract](docs/runtime-plan.md#runtime-contracts)
 
 ```sh
 cargo build --locked
@@ -41,113 +41,35 @@ The second command prints `--help|--`. With `-i`, the first returned value becom
 
 In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the chunk without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](crates/fino/tests/script.rs)
 
-### Run a Fino Lisp module
-
-```sh
-script=crates/fino/examples/line-total/main.clj
-target/debug/fino check "$script"
-target/debug/fino "$script" coffee
-target/debug/fino emit "$script"
-```
-
-The script prints `coffee 18.00`. It imports a thread-last macro written in Fino and a discount function written in strict Luau. The type hint refers to the same `Row` type that the Luau library exports. [Script](crates/fino/examples/line-total/main.clj) · [Macro](crates/fino/examples/line-total/flow.clj) · [Luau module](crates/fino/examples/line-total/rows.luau)
-
-```clojure
-(fn [^rows.Row row]
-  (->> row (rows.discount 10)))
-```
-
-`emit` shows the expanded call as `rows.discount(10, row)`. Changing `10` to `"ten"` makes `check` underline the string in the original pipeline. Checking expands macros and analyzes relative imports without running the application entry or its subprocesses.
-
-A module exports a table. The CLI calls `main(ctx, argv)` by default or a named function in its `tasks` table. The program owns its output. Arguments after the file or selected task name pass through verbatim.
-
-```sh
-target/debug/fino task "$script" echo-args --help --
-target/debug/fino task "$script" exit-code /bin/sh -c 'exit 7'
-```
-
-The first command prints `--help|--`. On Unix, the second prints `7`, the child's exit status. The example supplies a Luau declaration for the process API it uses. A host can inject its own context with that shape. [Context type](crates/fino/examples/line-total/host.luau)
-
 ### Evaluate inline and save a script
 
-Use `fino --lang luau -e SOURCE` to evaluate Luau inline. The shorter `fino -e SOURCE` evaluates Fino Lisp. Arguments after the source become the script's 1-based `argv` array. Fino Lisp binds `ctx` and `argv` in the script. Luau receives the same pair through `...` and can bind it with `host.arguments(...)`.
+`fino -e` runs a Luau chunk and prints its first non-nil result. Use a first line of `#!/usr/bin/env fino` to run the same code as a script file.
 
 ```sh
-fino --lang luau -e 'return 20 + 22'
-fino -e '(+ 20 22)'
+fino -e 'return 2 * 21'
+printf '#!/usr/bin/env fino\nreturn 2 * 21\n' > answer.luau
+fino answer.luau
 ```
 
-Both print `42`. Save the same source as `.fino` or `.luau` under a first line of `#!/usr/bin/env fino`. On Unix, put `fino` on `PATH` and make the script executable to run it directly. Fino Lisp `.fino` files are top-level scripts, and the shebang selects top-level execution for `.luau` files. A shebang on a `.clj` module invokes its exported `main`.
+A shebang script can also be made executable on Unix. `fino check FILE` checks types with source locations and follows literal imports without running the entry or its providers. It preserves directives such as `--!strict` and `--!nocheck`. [Typed imports and runtime validation](crates/fino/examples/type-exports)
 
-Inline imports resolve from the working directory, and saved script imports resolve beside the script. Inline commands and direct script invocations print their first non-nil result using Luau's `tostring`. With `-i` that result becomes the live REPL `workspace`. Use `fino check -e SOURCE` or `fino check --lang luau -e SOURCE` to check inline code. Saved file diagnostics count the shebang as line 1.
-
-From the file-summary example directory, pass the same file to the inline and saved forms.
-
-```sh
-file=$(mktemp)
-printf 'one two\n' > "$file"
-fino -e "$(tail -n +2 summary.fino)" "$file"
-fino summary.fino "$file"
-fino --lang luau -e "$(tail -n +2 summary.luau)" "$file"
-fino summary.luau "$file"
-```
-
-The four commands print the same byte, line, and word counts. The example files are executable and can also be run as `./summary.fino "$file"` and `./summary.luau "$file"`. [Fino Lisp script](crates/fino/examples/file-summary/summary.fino) · [Luau script](crates/fino/examples/file-summary/summary.luau) · [Parity tests](crates/fino/tests/inline.rs)
-
-### Read a mixed-language stack trace
-
-```sh
-script=crates/fino/examples/type-exports/runtime-error.luau
-target/debug/fino check "$script"
-target/debug/fino "$script"
-```
-
-The strict Luau caller passes a numeric quantity of `-1`, and the Fino row mapper raises a runtime error at `rows.clj:9`. The trace includes the original Fino callback and map lines along with the handwritten caller frames at `runtime-error.luau:5` and `runtime-error.luau:11`. CLI and REPL traces use the source locations saved when each function was compiled. Standalone bundles carry those locations with them. Each emitted line maps to one authored location, so Fino subexpressions sharing that emitted line share a trace location. [Fino mapper](crates/fino/examples/type-exports/rows.clj) · [Luau caller](crates/fino/examples/type-exports/runtime-error.luau)
-
-When calling an exported `mlua::Function` directly from Rust, pass its error to `fino::remap_runtime_error(&lua, error)` with the same VM. The returned error retains its mlua variant and typed Rust callback causes.
-
-## Edit and reload a live row
-
-Start the script on a scratch copy so you can edit it while the prompt is open.
-
-```sh
-demo=$(mktemp -d)
-cp -R crates/fino/examples/line-total/. "$demo/"
-echo "$demo/main.clj"
-target/debug/fino -i "$demo/main.clj" coffee
-```
-
-The script prints `coffee 18.00`. Its first return value becomes `workspace` in the same VM. Save the row, change its quantity, and call the exported function.
+## Edit a live row
 
 ```text
-fino=> (def row workspace)
-{"label" "coffee", "price" 5, "quantity" 4, "total" 18}
-fino=> (set! row.quantity 6)
-nil
-fino=> (rawequal row (refresh workspace))
+$ fino -i crates/fino/examples/line-total/main.luau coffee
+coffee 18.00
+fino=> workspace.quantity = 6
+fino=> rawequal(workspace, refresh(workspace))
 true
-fino=> row.total
+fino=> workspace.total
 27
 ```
 
-In another window, open the printed path, change `(rows.discount 10)` to `(rows.discount 20)`, and save. Call the new version at the same prompt.
-
-```text
-fino=> (reload refresh)
-"reloaded refresh"
-fino=> (rawequal row (refresh workspace))
-true
-fino=> row.total
-24
-```
-
-`refresh` resolves to the current `module.refresh`. A reference saved with `(def old-refresh refresh)` keeps the version it captured. `ctx` and `argv` are the values passed to the entry function. Ctrl-D exits the prompt.
-
-Reload reads the Fino entry from disk, expands its macros again and replaces one exported function. The module must return a literal export map, optionally inside `let` or `do`. The replacement can capture local function definitions, scalar constants and imported modules. Runtime imports use the VM’s existing module cache. Fino reports an error for captures that would require recreating mutable state. If reading, compiling or constructing the replacement fails, the installed function stays callable. Use `fino check FILE` for static type diagnostics.
+The Luau prompt sees `workspace` from the entry, exported names such as `refresh`, the full `module` export table, and the entry's `ctx` and `argv`. Assign a global in the prompt to reuse it on later inputs. The prompt supports expressions, statements, multiline blocks, inspection, and completion. Finish with Ctrl-D.
 
 ## Build a standalone executable
 
-A prebuilt Fino runner can package a script for its own platform. Give the builder the entry file and its local modules. It expands Fino macros at build time, follows literal relative runtime imports, and stores the resulting Luau in a copy of the runner. The optional `--bytecode` flag compiles those modules to Luau bytecode before packaging. Both formats use the embedded VM.
+A prebuilt Fino runner can package a script for its own platform. Give the builder the entry file and its local modules. It follows literal relative imports and stores the Luau and compatible Lua files in a copy of the runner. The optional `--bytecode` flag compiles those modules to Luau bytecode before packaging. Both formats use the embedded VM.
 
 From a release build, try line-total with the runner and inputs copied outside the checkout.
 
@@ -158,8 +80,8 @@ cp target/release/fino "$demo/fino"
 cp -R crates/fino/examples/line-total "$demo/source"
 (
   cd "$demo"
-  ./fino build source/main.clj -o line-total
-  ./fino build --bytecode source/main.clj -o line-total-bytecode
+  ./fino build source/main.luau -o line-total
+  ./fino build --bytecode source/main.luau -o line-total-bytecode
   mkdir apps
   mv line-total line-total-bytecode apps/
   mv source source.saved
@@ -169,44 +91,42 @@ cp -R crates/fino/examples/line-total "$demo/source"
 )
 ```
 
-Each executable prints `coffee 18.00`. The recipient needs only the executable for line-total. Scripts that invoke external programs still need those programs at runtime. The standalone app passes arguments such as `--help` and `task` to the script. A leading `-i` enters the live REPL after the script runs. Use a source-backed session to reload edits, then rebuild to distribute them.
+Each executable prints `coffee 18.00`. The recipient needs only the executable for line-total. Scripts that invoke external programs still need those programs at runtime. The standalone app passes arguments such as `--help` and `task` to the script. A leading `-i` enters the live REPL after the script runs. Rebuild after saving changes to the source files.
 
 ### Look up a bundled function
 
-Start either executable with `-i`. Both bundle formats carry the authored Fino definitions, so the prompt can show the typed parameter vector and the original macro call after the source tree is gone.
+Start either executable with `-i`. Both formats carry the original Luau source even after the build directory is removed.
 
 ```text
 $ ./line-total-bytecode -i coffee
 coffee 18.00
-fino=> (h refresh)
-refresh [^rows.Row row]
-main.clj:5:15
-fino=> (s refresh)
-main.clj:5:15
-(fn [^rows.Row row]
-                (->> row (rows.discount 10)))
+fino=> :help refresh
+refresh (1 parameter)
+main.luau:5
+fino=> :source refresh
+main.luau:5
+local function refresh(row: rows.Row): rows.Row
+    return rows.discount(10, row)
+end
 ```
 
-`h` also shows a declared return hint and docstring when present. Both commands accept a name or dotted path such as `module.refresh`. They look up the live function, so `(def saved refresh)` keeps the source for that revision even after a source-backed reload. If the session or module defines `h` or `s`, that name calls the user-defined function. The VM keeps one source snapshot per distinct definition revision until the VM is dropped.
-
-Use `fino check FILE` for static type diagnostics before building. Packaging itself runs in-process and needs neither Cargo nor the external analyzer.
+Use `fino check FILE` for static type diagnostics before building. Packaging runs in the installed Fino runner.
 
 ### Inspect and complete a live row
 
 Start either relocated executable with `-i coffee`. Inspection reads the fields on the row returned by `main`.
 
 ```text
-fino=> (i workspace)
+fino=> :inspect workspace
 table
   label = "coffee"
   price = 5
   quantity = 4
   total = 18
-fino=> (set! workspace.note "fresh")
-nil
+fino=> workspace.note = "fresh"
 ```
 
-In the same terminal, type `workspace.` and press **Tab** once. The choices include `workspace.label`, `workspace.note`, `workspace.price`, `workspace.quantity` and `workspace.total`. Now type `no` and press **Tab** to complete `workspace.note`. Press **Enter** to read `"fresh"`. Assigning `nil` to the field removes it from the next completion. For a large table, type the first letters of the field name to narrow the choices. Inspection shows the stored fields, including nested tables and functions as type markers. Tab suggests string keys you can write as dotted Fino names.
+In the same terminal, type `workspace.` and press **Tab** once. The choices include `workspace.label`, `workspace.note`, `workspace.price`, `workspace.quantity` and `workspace.total`. Now type `no` and press **Tab** to complete `workspace.note`. Press **Enter** to read `"fresh"`. Assigning `nil` to the field removes it from the next completion. For a large table, type the first letters of the field name to narrow the choices. Inspection shows the stored fields, including nested tables and functions as type markers. Tab suggests string keys you can write as Luau field expressions.
 
 ## Embed in Rust
 
@@ -218,42 +138,16 @@ The example creates a table in its own Luau VM, loads the Fino module once with 
 
 On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
 
-### Measure Fino-to-Luau emission
-
-```sh
-cargo run --release --locked --example bench_emit
-```
-
-The benchmark times warm, in-process calls to `fino::emit_file`, the API behind `fino emit`. Each call includes opening and reading the source, parsing, macro expansion, and generating Luau source. It reports microseconds per emission from nine batches of 256 calls after 16 warmups. Pass one or more file paths after `--` to measure your own inputs. [Benchmark](crates/fino/examples/bench_emit.rs)
-
-The first release run on an Apple M4 Pro with macOS 27.2.1, Rust 1.100.1, and Luau 0.748 at compiler revision `f8acc3f` measured the following.
-
-| Workload | Fino bytes | Luau bytes | Median µs | Batch range µs |
-| --- | ---: | ---: | ---: | ---: |
-| line-total `main.clj` | 739 | 803 | 449.42 | 430.72–519.25 |
-| file-summary `main.clj` | 3,964 | 4,704 | 80.32 | 79.25–84.01 |
-
-A repeat run measured 445.10 µs for line-total and 81.72 µs for file-summary. Line-total loads a macro module during emission.
-
 ### Measure native codegen throughput
 
-The release benchmark uses the typed line-total pipeline and its strict Luau discount helper. Rust either calls the exported transform once per row or passes a batch to a Fino `doseq` loop that calls the same transform. Run on a host with Luau native codegen support. [Benchmark](crates/fino/examples/bench_line_total.rs) · [Fino batch loop](crates/fino/examples/line-total/batch.clj)
+The release benchmark uses the typed line-total transform and its strict Luau discount helper. Rust either calls the exported transform once per row or passes a batch to a Luau loop that calls the same transform. Run on a host with Luau native codegen support. [Benchmark](crates/fino/examples/bench_line_total.rs) · [Luau batch loop](crates/fino/examples/line-total/batch.luau)
 
 ```sh
-cargo run --release --locked --bin fino -- check crates/fino/examples/line-total/batch.clj
+cargo run --release --locked --bin fino -- check crates/fino/examples/line-total/batch.luau
 cargo run --release --locked --example bench_line_total
 ```
 
 Each mode loads the same code in a fresh VM and reuses 4,096 Rust-created row tables with varied prices and quantities. Untimed VM interrupt probes report how the transform, helper, and loop are executing at those checkpoints. The harness removes the probe before 32 warmup passes per workload. Each timed sample transforms 2,097,152 rows. The harness balances measurement order across eight samples per combination, resets totals before each sample, and checks every row's final total afterward. It reports median throughput and the minimum and maximum sample rates.
-
-One release run on an Apple M4 Pro with macOS 27.2.1, Rust 1.100.1, mlua 0.12.3, and Luau 0.748 produced these medians.
-
-| Call path | Interpreter, M rows/s | Codegen on, M rows/s | Speedup |
-| --- | ---: | ---: | ---: |
-| Rust calls once per row | 17.37 | 23.60 | 1.36× |
-| Fino loops over a batch | 17.01 | 21.83 | 1.28× |
-
-A second run measured 1.39× and 1.29×, respectively. With codegen on, the probes observed native execution in the transform and discount helper on both paths. At the sampled checkpoints, the batch loop ran in the interpreter despite having native code available. Rust-per-row had higher throughput in both codegen-enabled runs on this workload. These figures measure execution over preallocated tables. VM startup, compilation, CSV parsing, and I/O have their own costs.
 
 ### Cancel a call and reuse the VM
 
@@ -261,15 +155,15 @@ A second run measured 1.39× and 1.29×, respectively. With codegen on, the prob
 cargo run --locked --example embed_interrupt
 ```
 
-The host installs an `InterruptHandle` on its VM, invokes the saved Fino function inside `interrupt.run`, and supplies a context containing only `io["write-line"]`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Fino script](crates/fino/examples/embed-interrupt.clj)
+The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io["write-line"]`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Luau script](crates/fino/examples/embed-interrupt.luau)
 
 ## Read lines from the standard library
 
-Import `@fino/fs` from a Fino source file and call `(fs.read-lines ctx path)`. The function returns a dense Luau array of strings. It preserves blank lines and file bytes, treats LF and CRLF as line endings, and returns an empty array for an empty file. It reads the whole file through `ctx.fs.read`. The CLI supplies a disk provider. An embedder can construct a provider with `fino::filesystem` or supply its own table with the same shape. The `@fino/fs-types` import provides the Luau types used to check this contract. Both import names are reserved for Fino's shipped modules. [Fino implementation](crates/fino/stdlib/fs.clj) · [Luau types](crates/fino/stdlib/fs-types.luau) · [Rust example](crates/fino/examples/embed_read_lines.rs)
+Import `@fino/fs` and call `fs["read-lines"](ctx, path)`. The function returns a dense Luau array of strings. It preserves blank lines and file bytes, treats LF and CRLF as line endings, and returns an empty array for an empty file. It reads the whole file through `ctx.fs.read`. The CLI supplies a disk provider. An embedder can construct a provider with `fino::filesystem` or supply its own table with the same shape. The `@fino/fs-types` import provides the Luau types used to check this contract. Both import names are reserved for Fino's shipped modules. [Fino implementation](crates/fino/stdlib/fs.luau) · [Luau types](crates/fino/stdlib/fs-types.luau) · [Rust example](crates/fino/examples/embed_read_lines.rs)
 
 ```sh
 cargo build --locked
-script=crates/fino/examples/read-lines/main.clj
+script=crates/fino/examples/read-lines/main.luau
 notes=$(mktemp)
 printf 'alpha\r\n\nbeta\n' > "$notes"
 target/debug/fino check "$script"
@@ -279,18 +173,18 @@ cargo run --locked --example embed_read_lines
 
 Both runs print `alpha||beta`. The Rust example serves the bytes from memory. The checker follows the imports and checks the call without reading the input file. The provider accepts UTF-8 paths and reports read failures with the path.
 
-Build a standalone executable with `fino build "$script" -o read-lines` or add `--bytecode`. The runner ships the standard-library sources and includes the example's imported modules in either bundle format. The relocated executable needs the input file at runtime. Start it with `-i "$notes"` and use `(s read-lines)` to see the shipped Fino definition.
+Build a standalone executable with `fino build "$script" -o read-lines` or add `--bytecode`. The runner ships the standard-library sources and includes the example's imported modules in either bundle format. The relocated executable needs the input file at runtime. Start it with `-i "$notes"` and use `:source module["read-lines"]` to see the shipped Luau definition.
 
 ## Summarize a directory
 
-The file-summary task imports `@fino/fs` to list entries and `@fino/path` to join a directory with each filename. It reports bytes, LF-delimited lines, and ASCII-whitespace-separated words. Directory mode takes one directory and summarizes its immediate regular files in filename order. It skips entries listed as subdirectories or symlinks. It opens the selected paths after listing them. For explicit files in argument order, use the named `report` task. [Fino script](crates/fino/examples/file-summary/main.clj)
+The file-summary task imports `@fino/fs` to list entries and `@fino/path` to join a directory with each filename. It reports bytes, LF-delimited lines, and ASCII-whitespace-separated words. Directory mode takes one directory and summarizes its immediate regular files in filename order. It skips entries listed as subdirectories or symlinks. It opens the selected paths after listing them. For explicit files in argument order, use the named `report` task. [Luau script](crates/fino/examples/file-summary/main.luau)
 
 ```sh
 cargo build --locked
 data=$(mktemp -d)
 printf 'one two\n' > "$data/notes.txt"
 printf 'three' > "$data/more.txt"
-script=crates/fino/examples/file-summary/main.clj
+script=crates/fino/examples/file-summary/main.luau
 target/debug/fino check "$script"
 target/debug/fino "$script" "$data"
 cargo run --quiet --locked --example embed_file_summary -- "$data"
@@ -299,7 +193,7 @@ target/debug/fino task "$script" report "$data/notes.txt"
 
 Both directory runs print the same rows and `TOTAL: 13 bytes, 2 lines, 3 words`. The Rust host supplies `ctx.fs`, `ctx.path`, and a checked `ctx.io.write-line` callback. `fs.list` returns a sorted array of tables with `name` and `kind` fields. `path.join` follows the host OS's path rules, including replacing the base when the second path is absolute. Paths and directory entry names must be UTF-8. [Rust host](crates/fino/examples/embed_file_summary.rs)
 
-Start with `-i` to inspect the returned report. After editing a row, call `(workspace.refresh)` to recompute totals from the same in-memory rows. `(workspace.format)` returns the current text report.
+Start with `-i` to inspect the returned report. After editing a row, call `workspace.refresh()` to recompute totals from the same in-memory rows. `workspace.format()` returns the current text report.
 
 ### Summarize files recursively
 
@@ -312,87 +206,81 @@ mkdir -p "$data/notes/drafts"
 printf 'one two\n' > "$data/notes.txt"
 printf 'three' > "$data/notes/drafts/more.txt"
 printf 'ignored' > "$data/notes/drafts/skip.csv"
-target/debug/fino task crates/fino/examples/file-summary/main.clj glob "$data" '**/*.txt'
+target/debug/fino task crates/fino/examples/file-summary/main.luau glob "$data" '**/*.txt'
 target/debug/fino crates/fino/examples/file-summary/report.luau "$data" '**/*.txt'
 ```
 
-Both entries use the same report code and print the same two file rows and `TOTAL: 13 bytes, 2 lines, 3 words`. A Rust host can run either entry with `fino::disk_filesystem` or supply a `ctx.fs.glob` provider that returns file paths. [Lisp task](crates/fino/examples/file-summary/main.clj) · [Luau script](crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](crates/fino/tests/file_summary.rs)
-
-### Reload a workspace method
-
-In the file-summary REPL, save the current method with `(def saved workspace.describe)`. Edit the format string in `describe-row` on disk, then enter `(reload workspace.describe)`. Call `(saved)` and `(workspace.describe)` to compare both formats over the current workspace.
-
-The entry declares reloadable methods in its literal `:workspace-methods` export map. Each value is a factory that takes the live workspace table and directly returns a function literal. Reload rebuilds the selected factory and its lexical helpers, then binds the method to that table. Put computation and mutations inside the returned function, where they run when you call the method. If compilation or construction fails, the REPL keeps the installed method. Other methods and saved references continue using their original closures. [File-summary source](crates/fino/examples/file-summary/main.clj) · [Reload test](crates/fino/tests/repl.rs)
+Both entries use the same report code and print the same two file rows and `TOTAL: 13 bytes, 2 lines, 3 words`. A Rust host can run either entry with `fino::disk_filesystem` or supply a `ctx.fs.glob` provider that returns file paths. [Named task](crates/fino/examples/file-summary/main.luau) · [Luau script](crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](crates/fino/tests/file_summary.rs)
 
 ## Read environment values and write output
 
 `@fino/env` looks up a variable through `ctx.env`. An absent variable returns `nil` and a defined empty variable returns `""`. Names must be UTF-8. On Unix, values preserve the original bytes. On Windows, values use Rust’s OS-string encoding, and a console stream requires valid UTF-8.
 
-```clojure
-(let [env (require "@fino/env")
-      io (require "@fino/io")]
-  {:main (fn [ctx _argv]
-           (io.write-line ctx (or (env.get ctx "FINO_GREETING") "hello")))})
+```luau
+local env = require("@fino/env")
+local io = require("@fino/io")
+
+return {main = function(ctx)
+    io["write-line"](ctx, env.get(ctx, "FINO_GREETING") or "hello")
+end}
 ```
 
-`io.write-line` and `io.write-error-line` write to stdout and stderr respectively and append a newline. `io.write` writes exactly the supplied bytes to stdout. The CLI provider flushes the stream and reports failures to the script. Embedders can supply matching tables or opt in to `fino::environment` and `fino::standard_io`. The contracts live in `@fino/env-types` and `@fino/io-types`. [Provider contract](crates/fino/stdlib/io-types.luau) · [Embedded checks](crates/fino/tests/environment_io.rs)
+`io["write-line"]` and `io["write-error-line"]` write to stdout and stderr respectively and append a newline. `io.write` writes exactly the supplied bytes to stdout. The CLI provider flushes the stream and reports failures to the script. Embedders can supply matching tables or opt in to `fino::environment` and `fino::standard_io`. The contracts live in `@fino/env-types` and `@fino/io-types`. [Provider contract](crates/fino/stdlib/io-types.luau) · [Embedded checks](crates/fino/tests/environment_io.rs)
 
 ### Read standard input
 
-`io.read-line` returns the next input line as bytes in a Luau string. It removes LF or CRLF, preserves an empty line as `""`, and returns `nil` at EOF. The last line can end without a newline.
+`io["read-line"]` returns the next input line as bytes in a Luau string. It removes LF or CRLF, preserves an empty line as `""`, and returns `nil` at EOF. The last line can end without a newline.
 
-```clojure
-(let [io (require "@fino/io")]
-  {:main (fn [ctx _argv]
-           (let [line (io.read-line ctx)]
-             (when line (io.write-line ctx line))))})
+```luau
+local io = require("@fino/io")
+
+return {main = function(ctx)
+    local line = io["read-line"](ctx)
+    if line ~= nil then
+        io["write-line"](ctx, line)
+    end
+end}
 ```
 
 A piped REPL and its scripts take turns reading the same stream. In a terminal, the script reads from stdin during evaluation, and the editor handles commands when control returns to the prompt. On Unix, Ctrl-C interrupts a waiting read and leaves a live REPL usable. On Unix, a script read from a terminal reopens the stdin device for interruptible reads, so the device must be accessible to the runner. An embedded host supplies `ctx.io["read-line"]` to choose the input source. [Input contract](crates/fino/stdlib/io-types.luau) · [CLI and embedding tests](crates/fino/tests/input.rs)
 
 ## Transform dense arrays
 
-`@fino/array` provides `(array.map f values)` and `(array.filter pred values)` for dense, 1-based Luau arrays. Both visit elements in order and return fresh outer tables. A filtered row is the original Luau table. Mapping can return the same row or a different value. Each map call uses the callback's first result and raises an error if that result is `nil`. Filtering retains an element when the predicate's first result is truthy. [Fino implementations](crates/fino/stdlib/array.clj)
+`@fino/array` provides `array.map(f, values)` and `array.filter(pred, values)` for dense, 1-based Luau arrays. Both visit elements in order and return fresh outer tables. A filtered row is the original Luau table. Mapping can return the same row or a different value. Each map call uses the callback's first result and raises an error if that result is `nil`. Filtering retains an element when the predicate's first result is truthy. [Array implementation](crates/fino/stdlib/array.luau)
 
-```clojure
-(let [array (require "@fino/array")]
-  {:main (fn []
-           (let [even? (fn [^number n] (= (% n 2) 0))
-                 times-ten (fn [^number n] (* n 10))
-                 evens (array.filter even? [1 2 3 4])]
-             (print (table.concat (array.map times-ten evens) ", "))))})
+```luau
+local array = require("@fino/array")
+local evens = array.filter(function(n: number) return n % 2 == 0 end, {1, 2, 3, 4})
+local result = array.map(function(n: number) return n * 10 end, evens)
+print(table.concat(result, ", "))
 ```
 
 This prints `20, 40`. The checker infers the callback's element type and the result's element type. [Checker and Rust embedding tests](crates/fino/tests/array.rs)
 
 ### Group and sort rows
 
-`(array.group-by key-fn values)` returns a new table of dense arrays. Each group keeps its rows in input order. The key function's first result must be a valid Luau table key. `(array.sort before? values)` returns a shallow sorted copy. The comparator returns true when its first argument belongs before its second. Equal elements have unspecified order, as in Luau's `table.sort`. Both helpers retain the original row values.
+`array["group-by"](keyFor, values)` returns a new table of dense arrays. Each group keeps its rows in input order. The key function's first result must be a valid Luau table key. `array.sort(before, values)` returns a shallow sorted copy. The comparator returns true when its first argument belongs before its second. Equal elements have unspecified order, as in Luau's `table.sort`. Both helpers retain the original row values.
 
-```clojure
-(let [array (require "@fino/array")]
-  {:main (fn []
-           (let [rows [{:kind "tea" :price 7} {:kind "coffee" :price 4} {:kind "tea" :price 2}]
-                 kind (fn [^{:kind string :price number} row] row.kind)
-                 before? (fn [^{:kind string :price number} a ^{:kind string :price number} b]
-                           (< a.price b.price))
-                 grouped (array.group-by kind rows)
-                 sorted (array.sort before? grouped.tea)]
-             (print (:price (get sorted 1)))))})
+```luau
+local array = require("@fino/array")
+type Row = {kind: string, price: number}
+local rows = {{kind = "tea", price = 7}, {kind = "coffee", price = 4}, {kind = "tea", price = 2}}
+local grouped = array["group-by"](function(row: Row) return row.kind end, rows)
+local sorted = array.sort(function(a: Row, b: Row) return a.price < b.price end, grouped.tea)
+print(sorted[1].price)
 ```
 
-This prints `2`. The checker infers the key and row types for grouping. Sorting uses an explicit Luau generic to connect the comparator's argument types with the array's element type. [Grouping source](crates/fino/stdlib/array.clj) · [Sorting source](crates/fino/stdlib/array-sort.luau)
+This prints `2`. The checker infers the key and row types for grouping. Sorting uses an explicit Luau generic to connect the comparator's argument types with the array's element type. [Grouping source](crates/fino/stdlib/array.luau) · [Sorting source](crates/fino/stdlib/array-sort.luau)
 
 ## Encode and decode JSON
 
-`@fino/json` works in the CLI, in an embedded Fino module, and in standalone executables. An empty table encodes as `{}`. Use `(json.array)` to create an empty array or `(json.array values)` to make a shallow array copy. Decoded arrays retain their array shape when emptied. `json.null` preserves null fields and array positions. Luau `nil` means absence.
+`@fino/json` works in the CLI, in an embedded Fino module, and in standalone executables. An empty table encodes as `{}`. Use `json.array()` to create an empty array or `json.array(values)` to make a shallow array copy. Decoded arrays retain their array shape when emptied. `json.null` preserves null fields and array positions. Luau `nil` means absence.
 
-```clojure
-(let [json (require "@fino/json")]
-  {:main (fn []
-           (print (json.encode (json.array)))
-           (print (json.encode (json.decode "{}")))
-           (print (json.encode (json.decode "[null,{},[],false]"))))})
+```luau
+local json = require("@fino/json")
+print(json.encode(json.array()))
+print(json.encode(json.decode("{}")))
+print(json.encode(json.decode("[null,{},[],false]")))
 ```
 
 The three lines are `[]`, `{}`, and `[null,{},[],false]`. Objects use UTF-8 string keys and arrays use dense indices starting at 1. The encoder rejects cycles, holes, mixed table keys, invalid UTF-8, and unsupported values. Numbers must be finite. Integral values must be within ±9,007,199,254,740,991. Fractional numbers use ordinary floating-point precision.
@@ -401,7 +289,7 @@ Each operation handles one complete document, up to 16 MiB and 127 nested contai
 
 ## Encode and decode CSV
 
-`@fino/csv` exposes `encode(rows)` and `decode(text)` in Luau and Fino Lisp. Rows and fields use dense, 1-based arrays, and each field is a Luau byte string. Supply a header as the first row when you need one. Decoding returns it alongside the other rows. Convert numbers to strings when building a report. [Typed module](crates/fino/stdlib/csv.luau)
+`@fino/csv` exposes `encode(rows)` and `decode(text)` in Luau. Rows and fields use dense, 1-based arrays, and each field is a Luau byte string. Supply a header as the first row when you need one. Decoding returns it alongside the other rows. Convert numbers to strings when building a report. [Typed module](crates/fino/stdlib/csv.luau)
 
 The writer quotes every field, doubles embedded quotes, and ends records with CRLF. An empty document encodes as an empty string. Each encoded row must contain at least one field, and rows can have different widths. The reader accepts LF and CRLF and skips blank lines outside quoted fields. [Codec tests](crates/fino/tests/csv.rs)
 
@@ -413,23 +301,23 @@ data=$(mktemp -d)
 mkdir "$data/notes"
 printf 'one two\n' > "$data/first, draft.txt"
 printf 'three' > "$data/notes/more.txt"
-target/debug/fino task crates/fino/examples/file-summary/main.clj csv "$data" '**/*.txt' > "$data/lisp.csv"
-target/debug/fino crates/fino/examples/file-summary/report.luau --csv "$data" '**/*.txt' > "$data/luau.csv"
-cmp "$data/lisp.csv" "$data/luau.csv"
+target/debug/fino task crates/fino/examples/file-summary/main.luau csv "$data" '**/*.txt' > "$data/task.csv"
+target/debug/fino crates/fino/examples/file-summary/report.luau --csv "$data" '**/*.txt' > "$data/script.csv"
+cmp "$data/task.csv" "$data/script.csv"
 ```
 
-Both entries write `file, bytes, lines, words` columns, the sorted file rows, and a final `TOTAL` row. They use `io.write` to send the complete CSV document to stdout. A Rust host can supply a `ctx.io.write` callback to capture the same bytes. [Lisp task](crates/fino/examples/file-summary/main.clj) · [Luau script](crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](crates/fino/tests/file_summary.rs)
+Both entries write `file, bytes, lines, words` columns, the sorted file rows, and a final `TOTAL` row. They use `io.write` to send the complete CSV document to stdout. A Rust host can supply a `ctx.io.write` callback to capture the same bytes. [Named task](crates/fino/examples/file-summary/main.luau) · [Luau script](crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](crates/fino/tests/file_summary.rs)
 
 ## Compose named tasks
 
-The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](crates/fino/examples/toolkit-tasks.clj)
+The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](crates/fino/examples/toolkit-tasks.luau)
 
 ```sh
 cargo build --locked
 data=$(mktemp -d)
 printf 'one two\n' > "$data/notes.txt"
 printf 'three' > "$data/more.txt"
-script=crates/fino/examples/toolkit-tasks.clj
+script=crates/fino/examples/toolkit-tasks.luau
 target/debug/fino check "$script"
 target/debug/fino task "$script" files "$data"
 target/debug/fino task "$script" stats "$data/notes.txt"
@@ -453,14 +341,14 @@ cd crates/fino/examples/project-tasks
 "$runner" tasks run report --help -- "two words"
 ```
 
-The example's `report` task runs the Luau check, the Lisp line count, and then its own Lisp function. The count also depends on the check, so the run exercises a shared dependency. The final line is `--help|--|two words`. [Luau script](crates/fino/examples/project-tasks/verify.luau) · [Lisp tasks](crates/fino/examples/project-tasks/report.clj)
+The example's `report` task runs a check script, a line-count task, and then its own Luau function. The count also depends on the check, so the run exercises a shared dependency. The final line is `--help|--|two words`. [Luau script](crates/fino/examples/project-tasks/verify.luau) · [Module tasks](crates/fino/examples/project-tasks/report.luau)
 
 ```toml
 version = 1
 
 [tasks.report]
-description = "Run the Luau check and Lisp count, then report."
-file = "report.clj"
+description = "Run the check and line count, then report."
+file = "report.luau"
 task = "finish"
 depends = ["check", "count"]
 ```
@@ -473,7 +361,7 @@ Fino resolves the selected dependency graph before running any code. It reports 
 "$runner" tasks watch report --help -- "two words"
 ```
 
-`fino tasks watch` validates the manifest and task graph, then runs the task immediately. It watches the selected manifest and source files with extensions `.luau`, `.lua`, `.fino`, and `.clj` under the project directory. Save a source file such as `verify.luau` to run the graph again. Edits during a run are coalesced, and each run rereads the manifest and starts a fresh VM so imports reflect the current files. Once watching starts, an invalid manifest or a task failure prints a diagnostic and waits for the next edit. On Unix, press Ctrl-C to stop watching and cancel an active run.
+`fino tasks watch` validates the manifest and task graph, then runs the task immediately. It watches the selected manifest and source files with extensions `.luau` and `.lua` under the project directory. Save a source file such as `verify.luau` to run the graph again. Edits during a run are coalesced, and each run rereads the manifest and starts a fresh VM so imports reflect the current files. Once watching starts, an invalid manifest or a task failure prints a diagnostic and waits for the next edit. On Unix, press Ctrl-C to stop watching and cancel an active run.
 
 Keep generated source files outside the project directory to prevent builds from triggering themselves. After moving a directory, save a source file or the manifest to trigger a rebuild if the watcher reports only the directory change.
 
@@ -515,29 +403,27 @@ The report prints `sample.txt: 2 lines`. While watch is running, change the word
 
 ## Report Git status from the CLI and Rust
 
-The Lisp and strict Luau Git status examples use the same `@fino/process` API, parser, and formatter. The Lisp entry uses `->>` to compose the parser and directory grouping. Both workspaces hold raw paths, and the printed report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Lisp entry](crates/fino/examples/git-status/main.clj) · [Luau entry](crates/fino/examples/git-status/report.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
+The Git status example uses `@fino/process`, parses Git porcelain, and groups entries by directory. The workspace holds raw paths, and the report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Luau entry](crates/fino/examples/git-status/report.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
 
 On Unix with Git on `PATH`, pass a repository directory to the default entry or the `status` task. With no directory argument, the report uses the current working directory.
 
 ```sh
 cargo build --locked
-script=crates/fino/examples/git-status/main.clj
+script=crates/fino/examples/git-status/report.luau
 target/debug/fino check "$script"
 target/debug/fino task "$script" status .
 target/debug/fino -i "$script" .
 ```
 
-Run the same commands with `crates/fino/examples/git-status/report.luau` to use the Luau entry.
-
 `run(ctx, argv, options)` from `@fino/process` delegates to the process provider in `ctx`. Its options include working directory, environment overrides, byte input, stream modes, a capture limit, and a deadline. Captured output is a byte string. An inherited stream has no output field in the result. A nonzero child exit is a result with an exit status. Failures such as inability to start the child raise an error. The standard process provider runs on Unix. [Process module and types](crates/fino/stdlib/process.luau)
 
-In the REPL, `(workspace.format)` formats the current rows. `(workspace.refresh)` reruns Git and updates the same workspace table after the command and parser succeed. A Rust host can load the same entry into its own VM and supply `ctx.process.run` and `ctx.io["write-line"]`. The integration tests exercise the standard process provider and a replay of its recorded response. [CLI and embedding tests](crates/fino/tests/git_status.rs)
+In the REPL, `workspace.format()` formats the current rows. `workspace.refresh()` reruns Git and updates the same workspace table after the command and parser succeed. A Rust host can load the same entry into its own VM and supply `ctx.process.run` and `ctx.io["write-line"]`. The integration tests exercise the standard process provider and a replay of its recorded response. [CLI and embedding tests](crates/fino/tests/git_status.rs)
 
-If Git is still running when you press **Ctrl-C**, the REPL cancels the command and returns to the prompt. You can format the previous report or call `(workspace.refresh)` again. The interrupted refresh test checks that Git has exited, the previous groups and user-added fields survive, and a later refresh picks up a new file. [REPL integration test](crates/fino/tests/git_status.rs)
+If Git is still running when you press **Ctrl-C**, the REPL cancels the command and returns to the prompt. You can format the previous report or call `workspace.refresh()` again. The interrupted refresh test checks that Git has exited, the previous groups and user-added fields survive, and a later refresh picks up a new file. [REPL integration test](crates/fino/tests/git_status.rs)
 
 ## Stream a command with a deadline
 
-Set `stdout` or `stderr` to `"inherit"` to send that stream directly to the host's OS descriptor as the child writes. Each stream defaults to `"capture"`. The example runs the same shell command first from Luau and then from Fino Lisp. Both inherit stdout and stderr and use the same `timeout-ms` option. [Luau script](crates/fino/examples/process-deadline/stream.luau) · [Lisp task](crates/fino/examples/process-deadline/stream.clj)
+Set `stdout` or `stderr` to `"inherit"` to send that stream directly to the host's OS descriptor as the child writes. Each stream defaults to `"capture"`. The Luau task runs a shell command with a deadline, then the dependent task reports completion. [Luau script](crates/fino/examples/process-deadline/stream.luau)
 
 ```sh
 cargo build --locked
@@ -547,13 +433,13 @@ cd crates/fino/examples/process-deadline
 FINO_DEMO_TIMEOUT_MS=200 "$runner" tasks run stream
 ```
 
-In the first run, each child prints its start lines, waits a second, and prints its finish line before the next task. In the second, the first child's start lines still arrive live. The deadline stops that task and the command exits with status 1 before the Lisp and final tasks run.
+In the first run, the child prints its start lines, waits a second, and prints its finish line before the next task. In the second, the child's start lines still arrive live. The deadline stops that task and the command exits with status 1 before the completion task runs.
 
 `timeout-ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](crates/fino/tests/unix_process.rs)
 
 ## Discover and call MCP tools over stdio
 
-Build with the optional `mcp` Cargo feature, then pass `--mcp` before the script or `check` subcommand to enable the `@fino/mcp` import. Both languages use the same typed Luau module. The file-summary example starts a Unix stdio server, discovers `file_summary` and its schemas, and calls it with a filename.
+Build with the optional `mcp` Cargo feature, then pass `--mcp` before the script or `check` subcommand to enable the `@fino/mcp` import. The file-summary example starts a Unix stdio server, discovers `file_summary` and its schemas, and calls it with a filename.
 
 ```sh
 cargo build --locked --features mcp
@@ -562,15 +448,13 @@ example="$PWD/crates/fino/examples/mcp-file-summary"
 fixture=$(mktemp -d)
 printf 'one two\n\nlast word' > "$fixture/notes.txt"
 
-"$runner" --mcp check "$example/client.clj"
 "$runner" --mcp check "$example/client.luau"
-"$runner" --mcp "$example/client.clj" "$runner" "$fixture" "$example/tool.luau" notes.txt
 "$runner" --mcp "$example/client.luau" "$runner" "$fixture" "$example/tool.luau" notes.txt
 ```
 
-Both clients print the discovered definition and a result with `structuredContent` equal to `{"file":"notes.txt","bytes":18,"lines":3,"words":4}`. The stdio launcher can also be used directly as `fino --mcp mcp serve --root DIRECTORY TOOL`. It loads one local module exporting `tool` (name, description, input schema, and output schema) and `run(args, ctx)`. The example's filesystem provider reads one regular file by basename from the configured root, with a 1 MiB limit and symlink traversal disabled. The launcher gives each tool invocation a five-second Luau execution deadline and sends script output and handler diagnostics to stderr. [Fino Lisp client](crates/fino/examples/mcp-file-summary/client.clj) · [Luau client](crates/fino/examples/mcp-file-summary/client.luau) · [Tool](crates/fino/examples/mcp-file-summary/tool.luau)
+The client prints the discovered definition and a result with `structuredContent` equal to `{"file":"notes.txt","bytes":18,"lines":3,"words":4}`. The stdio launcher can also be used directly as `fino --mcp mcp serve --root DIRECTORY TOOL`. It loads one local module exporting `tool` (name, description, input schema, and output schema) and `run(args, ctx)`. The example's filesystem provider reads one regular file by basename from the configured root, with a 1 MiB limit and symlink traversal disabled. The launcher gives each tool invocation a five-second Luau execution deadline and sends script output and handler diagnostics to stderr. [Luau client](crates/fino/examples/mcp-file-summary/client.luau) · [Tool](crates/fino/examples/mcp-file-summary/tool.luau)
 
-Use `mcp.with_stdio(ctx, {command = executable, args = argv}, callback)` in Luau or its equivalent in Fino Lisp. The callback gets `list_tools()` and `call_tool(name, arguments)`. The server validates inputs and structured results against the tool's schemas. A tool failure is returned in the result's `isError` field. Provider and protocol failures raise a script error. After catching one with `pcall`, `mcp.failure(ctx, err)` returns a kind, message, and the JSON-RPC error code when available. A Rust host can downcast to `fino::mcp::McpError`.
+Use `mcp.with_stdio(ctx, {command = executable, args = argv}, callback)`. The callback gets `list_tools()` and `call_tool(name, arguments)`. The server validates inputs and structured results against the tool's schemas. A tool failure is returned in the result's `isError` field. Provider and protocol failures raise a script error. After catching one with `pcall`, `mcp.failure(ctx, err)` returns a kind, message, and the JSON-RPC error code when available. A Rust host can downcast to `fino::mcp::McpError`.
 
 Initialization, discovery, and each call have a 10-second default budget. Pass an optional settings table after the session callback to set `timeout_ms` to a positive integer or register `on_progress`. An earlier host operation deadline wins. The progress callback receives updates for the active tool call, including its progress token, current value, and optional total and message. Bursts can coalesce into the latest update. The callback runs on the VM thread and cannot call back into the same connection. The launcher closes the child and expires the client when the session callback returns or raises.
 
@@ -600,13 +484,11 @@ generated=$(mktemp)
     "$runner" --mcp mcp serve --root "$fixture" "$example/tool.luau" > "$generated" &&
     mv "$generated" "$example/file-summary-tool.luau"
 
-"$runner" --mcp check "$example/typed-client.clj"
 "$runner" --mcp check "$example/typed-client.luau"
-"$runner" --mcp "$example/typed-client.clj" "$runner" "$fixture" "$example/tool.luau" notes.txt
 "$runner" --mcp "$example/typed-client.luau" "$runner" "$fixture" "$example/tool.luau" notes.txt
 ```
 
-Both callers get `Args` with a required string `file` and `Output` with numeric `bytes`, `lines`, and `words`. Change the filename argument in either caller to `42` and `fino check` flags the number in the original source. The wrapper raises tool errors and checks the types of fields in the response before returning it. [Generator](crates/fino/examples/mcp-file-summary/generate-wrapper.luau) · [Generated wrapper](crates/fino/examples/mcp-file-summary/file-summary-tool.luau) · [Fino Lisp caller](crates/fino/examples/mcp-file-summary/typed-client.clj) · [Luau caller](crates/fino/examples/mcp-file-summary/typed-client.luau)
+The caller gets `Args` with a required string `file` and `Output` with numeric `bytes`, `lines`, and `words`. Change the filename argument in the caller to `42` and `fino check` flags the number in the original source. The wrapper raises tool errors and checks the types of fields in the response before returning it. [Generator](crates/fino/examples/mcp-file-summary/generate-wrapper.luau) · [Generated wrapper](crates/fino/examples/mcp-file-summary/file-summary-tool.luau) · [Luau caller](crates/fino/examples/mcp-file-summary/typed-client.luau)
 
 The generator supports closed object inputs with required or optional scalar fields, optional nullable scalars, and arrays of scalars or string enums. Omitted fields stay absent, and empty arrays are sent as `[]`. Published output schemas support closed records with scalar, array, and nested object fields. Integer fields use Luau `number`. The wrapper checks that integer results are whole numbers, and the server validates schema refinements such as `minLength` and `minimum`.
 
@@ -635,13 +517,11 @@ generated=$(mktemp)
     "$due_bin" mcp --cwd "$directory" > "$generated" &&
     mv "$generated" "$due_example/session-list.luau"
 
-"$runner" --mcp check "$due_example/list.clj"
 "$runner" --mcp check "$due_example/list.luau"
-"$runner" --mcp "$due_example/list.clj" "$due_bin" "$directory"
 "$runner" --mcp "$due_example/list.luau" "$due_bin" "$directory"
 ```
 
-Set `directory` to the workspace whose sessions you want to list. Both examples request up to three recent non-pilot sessions in that directory and show the session ID, provider, and state. The generated `state` filter accepts an array drawn from Due's seven state names. Due publishes the input schema and returns a structured object with no advertised output schema; each field starts as `unknown`. Both examples share a Luau module that validates and projects the fields they display. [Generated Due wrapper](crates/fino/examples/mcp-due/session-list.luau) · [Fino Lisp caller](crates/fino/examples/mcp-due/list.clj) · [Luau caller](crates/fino/examples/mcp-due/list.luau)
+Set `directory` to the workspace whose sessions you want to list. The example requests up to three recent non-pilot sessions in that directory and show the session ID, provider, and state. The generated `state` filter accepts an array drawn from Due's seven state names. Due publishes the input schema and returns a structured object with no advertised output schema; each field starts as `unknown`. The example validates and projects the fields it displays in a shared Luau module. [Generated Due wrapper](crates/fino/examples/mcp-due/session-list.luau) · [Luau caller](crates/fino/examples/mcp-due/list.luau)
 
 ## Development
 

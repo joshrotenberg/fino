@@ -25,7 +25,7 @@ const GIT_ARGS: &[&str] = &[
     "--renames",
 ];
 
-const GIT_ENTRIES: &[&str] = &["git-status/main.clj", "git-status/report.luau"];
+const GIT_ENTRIES: &[&str] = &["git-status/report.luau"];
 const REPORT: &[u8] = b"./\n  ? loose\n  .M tracked\ndest/\n  R. dest/new%20file <- src/old%20file\nnotes/\n  ? notes/percent%25\n  ? notes/two%0Alines\n";
 
 fn examples() -> PathBuf {
@@ -253,7 +253,7 @@ fn assert_report_parity(repo: &Path, entry: &Path) -> fino::mlua::Result<()> {
     ] {
         result.raw_set("stdout", stdout)?;
         let error = refresh.call::<Table>(()).unwrap_err();
-        let err = fino::remap_runtime_error(&lua, error).to_string();
+        let err = error.to_string();
         assert!(err.contains(message), "{err}");
         assert!(groups.equals(&workspace.raw_get::<Table>("groups")?)?);
     }
@@ -321,11 +321,11 @@ exec git "$@"
         fs::write(&gate, "")?;
         let mut input = cli.stdin.take().unwrap();
         input.write_all(
-            br#"(def saved-workspace workspace)
-(def saved-groups workspace.groups)
-(def saved-report (workspace.format))
-(set! workspace.note "keep")
-(workspace.refresh)
+            br#"savedWorkspace = workspace
+savedGroups = workspace.groups
+savedReport = workspace.format()
+workspace.note = "keep"
+workspace.refresh()
 "#,
         )?;
         let blocked = wait_for("blocked Git child", || {
@@ -344,7 +344,7 @@ exec git "$@"
         })?;
         let git_after_interrupt = test_kill_process(blocked);
         input.write_all(
-            br#"(print (str "retained=" (= saved-report (workspace.format)) "/" (rawequal saved-groups workspace.groups) "/" workspace.note))
+            br#"print("retained=" .. tostring(savedReport == workspace.format()) .. "/" .. tostring(rawequal(savedGroups, workspace.groups)) .. "/" .. workspace.note)
 "#,
         )?;
         wait_for("original report retained", || {
@@ -356,8 +356,8 @@ exec git "$@"
         fs::write(repo.join("notes/added later"), "")?;
         fs::remove_file(&gate)?;
         input.write_all(
-            br#"(print (str "same-workspace=" (rawequal saved-workspace (workspace.refresh)) "/" workspace.note))
-(print (workspace.format))
+            br#"print("same-workspace=" .. tostring(rawequal(savedWorkspace, workspace.refresh())) .. "/" .. workspace.note)
+print(workspace.format())
 "#,
         )?;
         drop(input);
@@ -390,15 +390,9 @@ exec git "$@"
 }
 
 #[test]
-fn checker_points_to_the_bad_pipeline_argument_without_running_git() -> std::io::Result<()> {
+fn checker_points_to_the_bad_argument_without_running_git() -> std::io::Result<()> {
     let project = tempfile::tempdir()?;
-    for (directory, filenames) in [
-        (
-            "git-status",
-            ["main.clj", "report.luau", "status.luau"].as_slice(),
-        ),
-        ("line-total", ["flow.clj", "append-stage.clj"].as_slice()),
-    ] {
+    for (directory, filenames) in [("git-status", ["report.luau", "status.luau"].as_slice())] {
         let destination = project.path().join(directory);
         fs::create_dir(&destination)?;
         for filename in filenames {
@@ -434,12 +428,12 @@ fn checker_points_to_the_bad_pipeline_argument_without_running_git() -> std::io:
     }
     assert!(!marker.exists());
 
-    let entry = project.path().join("git-status/main.clj");
-    let bad = fs::read_to_string(&entry)?.replace("(->> stdout", "(->> 42");
+    let entry = project.path().join("git-status/report.luau");
+    let bad = fs::read_to_string(&entry)?.replace("status.parse(stdout)", "status.parse(42)");
     let (line_number, line) = bad
         .lines()
         .enumerate()
-        .find(|(_, line)| line.contains("(->> 42"))
+        .find(|(_, line)| line.contains("status.parse(42)"))
         .unwrap();
     let column = line.find("42").unwrap() + 1;
     fs::write(&entry, &bad)?;
@@ -447,7 +441,7 @@ fn checker_points_to_the_bad_pipeline_argument_without_running_git() -> std::io:
     let diagnostic = String::from_utf8_lossy(&invalid.stderr);
     assert!(!invalid.status.success(), "{invalid:?}");
     assert!(
-        diagnostic.contains(&format!("main.clj:{}:{column}:", line_number + 1)),
+        diagnostic.contains(&format!("report.luau:{}:{column}:", line_number + 1)),
         "{diagnostic}"
     );
     assert!(

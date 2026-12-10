@@ -223,15 +223,16 @@ fn manifest_watch_reloads_edited_modules_and_recovers_from_invalid_manifest() ->
     let manifest = root.join("fino.toml");
     fs::write(
         &manifest,
-        "version = 1\n[tasks.dependency]\nfile = 'dependency.clj'\n\
+        "version = 1\n[tasks.dependency]\nfile = 'dependency.luau'\n\
          [tasks.report]\nfile = 'report.luau'\ndepends = ['dependency']\n",
     )?;
     fs::write(
-        root.join("dependency.clj"),
-        r#"(let [io (require "@fino/io")]
-            {:main (fn [ctx argv]
-                     (assert (= (len argv) 0))
-                     (io.write-line ctx "dependency"))})"#,
+        root.join("dependency.luau"),
+        r#"local io = require("@fino/io")
+            return {main = function(ctx, argv)
+                assert(#argv == 0)
+                io["write-line"](ctx, "dependency")
+            end}"#,
     )?;
     fs::write(
         root.join("report.luau"),
@@ -456,7 +457,7 @@ fn interrupted_inline_evaluation_does_not_print_its_return_value() -> io::Result
 
 fn stream_chain(root: &Path, timeout_ms: &str) -> io::Result<Child> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/process-deadline");
-    for file in ["fino.toml", "stream.luau", "stream.clj"] {
+    for file in ["fino.toml", "stream.luau", "finish.luau"] {
         fs::copy(source.join(file), root.join(file))?;
     }
     fs::write(
@@ -478,83 +479,68 @@ printf '%s finished\n' "$1"
 }
 
 #[test]
-fn project_streams_both_languages_before_each_child_exits() -> io::Result<()> {
+fn project_streams_output_before_the_child_exits() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
-    for language in ["luau", "lisp"] {
-        fs::write(root.join(format!("{language}.hold")), "")?;
-    }
+    let hold = root.join("luau.hold");
+    fs::write(&hold, "")?;
     let mut cli = stream_chain(root, "15000")?;
     let observed = (|| {
-        for language in ["luau", "lisp"] {
-            wait_for(|| {
-                let stdout = fs::read_to_string(root.join("stdout"))?;
-                let stderr = fs::read_to_string(root.join("stderr"))?;
-                Ok((stdout.contains(&format!("{language} started"))
-                    && stderr.contains(&format!("{language} stderr")))
-                .then_some(()))
-            })?;
-            test_kill_process(wait_for_child(&root.join(format!("{language}.pid")))?)?;
-            fs::remove_file(root.join(format!("{language}.hold")))?;
-        }
+        let language = "luau";
+        wait_for(|| {
+            let stdout = fs::read_to_string(root.join("stdout"))?;
+            let stderr = fs::read_to_string(root.join("stderr"))?;
+            Ok((stdout.contains(&format!("{language} started"))
+                && stderr.contains(&format!("{language} stderr")))
+            .then_some(()))
+        })?;
+        test_kill_process(wait_for_child(&root.join(format!("{language}.pid")))?)?;
+        fs::remove_file(&hold)?;
         wait_for(|| cli.try_wait())
     })();
-    for language in ["luau", "lisp"] {
-        let _ = fs::remove_file(root.join(format!("{language}.hold")));
-    }
+    let _ = fs::remove_file(&hold);
     let _ = cli.kill();
     cli.wait()?;
     assert!(observed?.success());
     assert_eq!(
         fs::read_to_string(root.join("stdout"))?,
-        "luau started\nluau finished\nlisp started\nlisp finished\nchain finished\n"
+        "luau started\nluau finished\nchain finished\n"
     );
-    assert_eq!(
-        fs::read_to_string(root.join("stderr"))?,
-        "luau stderr\nlisp stderr\n"
-    );
+    assert_eq!(fs::read_to_string(root.join("stderr"))?, "luau stderr\n");
     Ok(())
 }
 
 #[test]
-fn a_timeout_in_either_language_reaps_the_child_and_stops_the_chain() -> io::Result<()> {
-    for language in ["luau", "lisp"] {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        let hold = root.join(format!("{language}.hold"));
-        fs::write(&hold, "")?;
-        let mut cli = stream_chain(root, "1200")?;
-        let observed: io::Result<_> = (|| {
-            let child = wait_for_child(&root.join(format!("{language}.pid")))?;
-            let status = wait_for(|| cli.try_wait())?;
-            Ok((status, test_kill_process(child)))
-        })();
-        // Keep the child blocked until we have observed its state at CLI exit.
-        fs::remove_file(hold)?;
-        let _ = cli.kill();
-        cli.wait()?;
-        let (status, child_at_exit) = observed?;
-        let stdout = fs::read_to_string(root.join("stdout"))?;
-        let stderr = fs::read_to_string(root.join("stderr"))?;
-        assert_eq!(status.code(), Some(1), "{stderr}");
-        assert_eq!(child_at_exit, Err(rustix::io::Errno::SRCH));
-        assert!(
-            stderr.contains(&format!("project task \"{language}\"")),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains("timeout: exceeded 1200 ms deadline"),
-            "{stderr}"
-        );
-        assert_eq!(
-            stdout,
-            if language == "luau" {
-                "luau started\n"
-            } else {
-                "luau started\nluau finished\nlisp started\n"
-            }
-        );
-    }
+fn a_timeout_reaps_the_child_and_stops_the_chain() -> io::Result<()> {
+    let language = "luau";
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let hold = root.join(format!("{language}.hold"));
+    fs::write(&hold, "")?;
+    let mut cli = stream_chain(root, "1200")?;
+    let observed: io::Result<_> = (|| {
+        let child = wait_for_child(&root.join(format!("{language}.pid")))?;
+        let status = wait_for(|| cli.try_wait())?;
+        Ok((status, test_kill_process(child)))
+    })();
+    // Keep the child blocked until we have observed its state at CLI exit.
+    fs::remove_file(hold)?;
+    let _ = cli.kill();
+    cli.wait()?;
+    let (status, child_at_exit) = observed?;
+    let stdout = fs::read_to_string(root.join("stdout"))?;
+    let stderr = fs::read_to_string(root.join("stderr"))?;
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(child_at_exit, Err(rustix::io::Errno::SRCH));
+    assert!(
+        stderr.contains(&format!("project task \"{language}\"")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("timeout: exceeded 1200 ms deadline"),
+        "{stderr}"
+    );
+    assert_eq!(stdout, "luau started\n");
     Ok(())
 }
 
@@ -563,15 +549,15 @@ fn one_shot_sigint_reaps_the_child_and_exits_130() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     fs::write(
-        root.join("main.clj"),
-        "{:main (fn [ctx argv] (ctx.process.run argv))}",
+        root.join("main.luau"),
+        "return {main = function(ctx, argv) return ctx.process.run(argv) end}",
     )?;
     let live = root.join("live");
     fs::write(&live, "")?;
     let mut cli = Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(root)
         .args([
-            "main.clj",
+            "main.luau",
             "/bin/sh",
             "-c",
             "echo $$ > child.pid; while test -f live; do sleep 0.05; done",
@@ -608,8 +594,8 @@ fn repl_sigint_reaps_the_child_then_reads_the_edited_workspace() -> io::Result<(
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     fs::write(
-        root.join("main.clj"),
-        "{:main (fn [_ctx _argv] {:quantity 4})}",
+        root.join("main.luau"),
+        "return {main = function() return {quantity = 4} end}",
     )?;
     let live = root.join("live");
     fs::write(&live, "")?;
@@ -617,7 +603,7 @@ fn repl_sigint_reaps_the_child_then_reads_the_edited_workspace() -> io::Result<(
         .current_dir(root)
         .args([
             "-i",
-            "main.clj",
+            "main.luau",
             "/bin/sh",
             "-c",
             "echo $$ > child.pid; while test -f live; do sleep 0.05; done",
@@ -627,9 +613,10 @@ fn repl_sigint_reaps_the_child_then_reads_the_edited_workspace() -> io::Result<(
         .stderr(Stdio::piped())
         .spawn()?;
     let observed: io::Result<_> = (|| {
-        cli.stdin.take().unwrap().write_all(
-            b"(set! workspace.quantity 6)\n(ctx.process.run argv)\nworkspace.quantity\n",
-        )?;
+        cli.stdin
+            .take()
+            .unwrap()
+            .write_all(b"workspace.quantity = 6\nctx.process.run(argv)\nworkspace.quantity\n")?;
         let child = wait_for_child(&root.join("child.pid"))?;
         kill_process(Pid::from_child(&cli), Signal::INT)?;
         let status = wait_for(|| cli.try_wait())?;
@@ -641,7 +628,7 @@ fn repl_sigint_reaps_the_child_then_reads_the_edited_workspace() -> io::Result<(
     let (status, child_at_cli_exit) = observed?;
     assert!(status.success(), "{output:?}");
     assert_eq!(child_at_cli_exit, Err(rustix::io::Errno::SRCH));
-    assert_eq!(output.stdout, b"nil\n6\n");
+    assert_eq!(output.stdout, b"6\n");
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("interrupted"),
         "{output:?}"
@@ -650,51 +637,26 @@ fn repl_sigint_reaps_the_child_then_reads_the_edited_workspace() -> io::Result<(
 }
 
 #[test]
-fn sigint_in_a_nested_macro_vm_keeps_the_installed_function_and_row() -> io::Result<()> {
+fn sigint_in_a_luau_expression_keeps_the_live_workspace() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     fs::write(
-        root.join("main.clj"),
-        r#"(require-macros "./outer" [outer])
-           {:main (fn [_ctx _argv] (print "ready") {:quantity 4})
-            :refresh (fn [row] (outer row.quantity))}"#,
+        root.join("main.luau"),
+        r#"return {main = function() return {quantity = 4} end}"#,
     )?;
-    fs::write(
-        root.join("outer.clj"),
-        r#"(require-macros "./inner" [body])
-           {:outer (fn [_ call] (body (get call.items 2)))}"#,
-    )?;
-    let inner = root.join("inner.clj");
-    fs::write(&inner, "{:body (fn [_ call] (get call.items 2))}")?;
     let transcript = root.join("stdout");
     let mut cli = Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(root)
-        .args(["-i", "main.clj"])
+        .args(["-i", "main.luau"])
         .stdin(Stdio::piped())
         .stdout(fs::File::create(&transcript)?)
         .stderr(Stdio::piped())
         .spawn()?;
     let observed: io::Result<_> = (|| {
-        wait_for(|| {
-            Ok(fs::read_to_string(&transcript)?
-                .contains("ready")
-                .then_some(()))
-        })?;
-        // The fresh macro VM writes to C stdout. Exceed its stdio buffer so
-        // the parent can observe the loop beginning before sending SIGINT.
-        fs::write(
-            &inner,
-            r#"{:body (fn [_ _call]
-            (print (string.rep "inside-macro" 8192)) (while true nil))}"#,
-        )?;
         cli.stdin.take().unwrap().write_all(
-            b"(set! workspace.quantity 6)\n(reload refresh)\n(print (str \"retained=\" (refresh workspace)))\n",
+            b"workspace.quantity = 6\nprint('evaluating'); while true do end\nworkspace.quantity\n",
         )?;
-        wait_for(|| {
-            Ok(fs::read_to_string(&transcript)?
-                .contains("inside-macro")
-                .then_some(()))
-        })?;
+        wait_for(|| Ok(fs::metadata(&transcript)?.len().gt(&0).then_some(())))?;
         kill_process(Pid::from_child(&cli), Signal::INT)?;
         wait_for(|| cli.try_wait())
     })();
@@ -705,8 +667,6 @@ fn sigint_in_a_nested_macro_vm_keeps_the_installed_function_and_row() -> io::Res
         String::from_utf8_lossy(&output.stderr).contains("interrupted"),
         "{output:?}"
     );
-    let printed = fs::read_to_string(transcript)?;
-    assert!(printed.contains("retained=6"));
-    assert!(!printed.contains("reloaded refresh"));
+    assert!(fs::read(transcript)?.ends_with(b"6\n"));
     Ok(())
 }

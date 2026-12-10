@@ -1,0 +1,56 @@
+--!strict
+local types = require("@fino/fs-types")
+local walking = require("@fino/fs-walk")
+local watching = require("@fino/fs-watch")
+local task = require("@fino/task-types")
+
+local function write(ctx: types.WriteContext, path: string, contents: string)
+    ctx.fs.write(path, contents)
+end
+
+local function metadata(ctx: types.MetadataContext, path: string): types.Metadata?
+    return ctx.fs.metadata(path)
+end
+
+local function readLines(ctx: types.Context, path: string): types.Lines
+    local lines = string.split(ctx.fs.read(path), "\n")
+    for index = 1, #lines - 1 do
+        local line = lines[index]
+        if line:sub(-1) == "\r" then
+            lines[index] = line:sub(1, -2)
+        end
+    end
+    if lines[#lines] == "" then
+        table.remove(lines)
+    end
+    return lines
+end
+
+local function list(ctx: types.ListingContext, path: string): {types.Entry}
+    local ordered: types.Entries = table.clone(ctx.fs.list(path))
+    table.sort(ordered, function(a: types.Entry, b: types.Entry) return a.name < b.name end)
+    return ordered
+end
+
+local function walk(ctx: walking.Context, directory: string, maxDepth: walking.Depth)
+    return walking.walk(ctx, list, directory, maxDepth)
+end
+
+local function tempDir(ctx: types.TempDirContext, scope: task.Scope, parent: types.TempParent)
+    return ctx.fs.temp_dir(scope.resource_owner(), parent)
+end
+
+local function tempFile(ctx: types.TempFileContext, scope: task.Scope, parent: types.TempParent)
+    return ctx.fs.temp_file(scope.resource_owner(), parent)
+end
+
+local function glob(ctx: types.GlobContext, directory: string, pattern: string): {string}
+    local ordered = table.clone(ctx.fs.glob(directory, pattern))
+    table.sort(ordered)
+    return ordered
+end
+
+return {
+    ["read-lines"] = readLines, write = write, metadata = metadata, list = list, walk = walk,
+    temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,
+}

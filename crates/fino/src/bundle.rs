@@ -11,9 +11,7 @@ use mlua::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Entry,
-    frontend::Definition,
-    introspection,
+    Entry, introspection,
     modules::{self, ModuleId, SourceFiles, imports::bundle_imports},
     stdlib::NativeModule,
 };
@@ -73,10 +71,8 @@ struct Module {
     size: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     native: Option<NativeModule>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    definitions: Vec<Definition>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    runtime_lines: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
 }
 
 pub struct BuiltBundle {
@@ -185,7 +181,7 @@ impl Collector {
         } else {
             // Validate source with the runtime compiler before scanning imports.
             bytecode = self.compiler.compile(luau).map_err(|error| match error {
-                Error::SyntaxError { message, .. } if source.generated.is_none() => {
+                Error::SyntaxError { message, .. } => {
                     format!("{}:{message}", path.display())
                 }
                 _ => format!("{}: {error}", path.display()),
@@ -209,8 +205,8 @@ impl Collector {
             imports: BTreeMap::new(),
             size: bytes.len(),
             native,
-            definitions: source.definitions().to_vec(),
-            runtime_lines: source.runtime_lines(),
+            source: (self.manifest.bytecode_abi.is_some() && native.is_none())
+                .then(|| luau.to_owned()),
         });
         if native.is_some() {
             return Ok(id);
@@ -387,18 +383,14 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
             lua.create_function(move |lua, ()| native.initialize(lua))?
         } else {
             let environment = modules::environment_with_require(lua, require.clone())?;
-            let chunk_name = if module.name.ends_with(".clj") || module.name.ends_with(".fino") {
-                format!("=generated Luau for {}", module.name)
-            } else {
-                format!("@{}", module.name)
-            };
-            let chunk_name = introspection::register(
-                lua,
-                &module.name,
-                chunk_name,
-                &module.definitions,
-                module.runtime_lines,
-            )?;
+            let chunk_name = format!("@{}", module.name);
+            if let Some(source) = module.source.as_deref().or_else(|| {
+                (mode == ChunkMode::Text)
+                    .then(|| std::str::from_utf8(content).ok())
+                    .flatten()
+            }) {
+                introspection::remember(lua, &environment, &chunk_name, source)?;
+            }
             lua.load(content)
                 .set_mode(mode)
                 .set_name(chunk_name)
@@ -419,9 +411,7 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
     let entry = if manifest.entry_script {
         Entry::Script(records[0].raw_get("chunk")?)
     } else {
-        let export: Value = load_module
-            .call(&records[0])
-            .map_err(|error| introspection::remap_runtime_error(lua, error))?;
+        let export: Value = load_module.call(&records[0])?;
         Entry::Module(crate::module_exports(Path::new(&entry_name), export)?)
     };
     Ok(LoadedEntry {
@@ -463,22 +453,34 @@ mod tests {
     #[test]
     fn a_saved_function_uses_its_defining_modules_source_after_relocation() -> mlua::Result<()> {
         let dir = tempfile::tempdir()?;
-        let entry = dir.path().join("main.clj");
+        let entry = dir.path().join("main.luau");
         fs::create_dir(dir.path().join("helpers"))?;
         fs::write(
             &entry,
-            r#"{:later (fn [] (:double (require "./helpers/main.clj")))}"#,
+            r#"return {later = function() return require("./helpers/main.luau").double end}"#,
         )?;
-        let definition = "(defn ^number twice [^number value]\n  (* value 2))";
-        fs::write(
-            dir.path().join("helpers/main.clj"),
-            format!("{definition}\n{{:double twice}}"),
-        )?;
-        let bundles = [false, true].map(|bytecode| build(&entry, bytecode).unwrap());
+        let helper = Path::new("helpers").join("main.luau");
+        let definitions = [
+            "local function twice(value: number): number\n    return value * 2\nend",
+            "local function twice(value: number): number\n    return value + value\nend",
+        ];
+        let bundles: Vec<_> = definitions
+            .iter()
+            .zip([false, true])
+            .map(|(definition, bytecode)| {
+                fs::write(
+                    dir.path().join(&helper),
+                    format!("{definition}\nreturn {{double = twice}}"),
+                )
+                .unwrap();
+                build(&entry, bytecode).unwrap()
+            })
+            .collect();
         dir.close()?;
 
+        let lua = Lua::new();
+        let mut prompts = Vec::new();
         for built in bundles {
-            let lua = Lua::new();
             // SAFETY: The matching compiler above produced this payload.
             let app = unsafe { load(&lua, &built.payload)? };
             let mut repl = crate::Repl::in_environment(
@@ -489,12 +491,14 @@ mod tests {
                 lua.create_table()?,
                 lua.create_table()?,
             )?;
-            repl.eval("(def saved (module.later))")?;
-            let crate::ReplInput::Display(output) = repl.eval("(s saved)")? else {
+            repl.eval("saved = module.later()")?;
+            prompts.push(repl);
+        }
+        for (mut repl, definition) in prompts.into_iter().zip(definitions) {
+            let crate::ReplInput::Display(output) = repl.eval(":source saved")? else {
                 panic!("source lookup should render verbatim");
             };
-            let helper = Path::new("helpers").join("main.clj");
-            assert_eq!(output, format!("{}:1:1\n{definition}", helper.display()));
+            assert_eq!(output, format!("{}:1\n{definition}", helper.display()));
         }
         Ok(())
     }
@@ -545,16 +549,16 @@ mod tests {
     #[test]
     fn bundling_rejects_unresolvable_graphs_and_accepts_local_require_bindings() {
         let dir = tempfile::tempdir().unwrap();
-        let entry = dir.path().join("app.clj");
-        fs::write(&entry, "(let [spec \"./other\"] (require spec))").unwrap();
+        let entry = dir.path().join("app.luau");
+        fs::write(&entry, "local spec = \"./other\"\nreturn require(spec)").unwrap();
         let err = build(&entry, false).err().unwrap();
         assert!(
-            err.contains("app.clj:1:") && err.contains("literal relative path"),
+            err.contains("app.luau:2:") && err.contains("literal relative path"),
             "{err}"
         );
 
         let other = dir.path().join("other.luau");
-        fs::write(&entry, "(require \"./other\")").unwrap();
+        fs::write(&entry, "return require(\"./other\")").unwrap();
         fs::write(&other, "--!strict\nlocal n=2i64\nreturn require('./app')").unwrap();
         let err = build(&entry, false).err().unwrap();
         assert!(
@@ -568,7 +572,7 @@ mod tests {
         .unwrap();
         let built = build(&entry, false).unwrap();
         assert!(
-            built.inputs.iter().any(|path| path.ends_with("other.clj")),
+            built.inputs.iter().any(|path| path.ends_with("other.lua")),
             "missing alternate extension"
         );
     }

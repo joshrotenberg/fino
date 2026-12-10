@@ -51,7 +51,7 @@ impl Trial {
         let lua = Lua::new();
         lua.enable_jit(codegen);
         lua.set_compiler(Compiler::new().set_type_info_level(1));
-        let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total/batch.clj");
+        let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total/batch.luau");
         let module = fino::load_module(&lua, &entry)?;
         let rows = (0..ROWS)
             .map(|index| {

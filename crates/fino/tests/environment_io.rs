@@ -5,19 +5,21 @@ use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
 use fino::mlua::{Function, Lua, LuaString, Value};
 
-const SCRIPT: &str = r#"(let [env (require "@fino/env")
-      io (require "@fino/io")
-      env-types (require "@fino/env-types")
-      io-types (require "@fino/io-types")]
-  {:main (fn [ctx argv]
-           (let [^env-types.Context env-ctx ctx
-                 ^io-types.OutputContext out-ctx ctx
-                 ^io-types.ErrorContext err-ctx ctx
-                 name (get argv 1)
-                 value (env.get env-ctx name)]
-             (io.write-line out-ctx (if value (str "value=" value) "missing"))
-             (io.write-error-line err-ctx "finished")
-             value))})"#;
+const SCRIPT: &str = r#"--!strict
+local env = require("@fino/env")
+local io = require("@fino/io")
+local envTypes = require("@fino/env-types")
+local ioTypes = require("@fino/io-types")
+type Context = envTypes.Context & ioTypes.OutputContext & ioTypes.ErrorContext
+return {
+    main = function(ctx: Context, argv: {string})
+        local name = argv[1]
+        local value = env.get(ctx, name)
+        io["write-line"](ctx, if value then "value=" .. value else "missing")
+        io["write-error-line"](ctx, "finished")
+        return value
+    end,
+}"#;
 
 fn assert_report(command: &mut Command, expected: &[u8]) -> io::Result<()> {
     let output = command.output()?;
@@ -30,11 +32,11 @@ fn assert_report(command: &mut Command, expected: &[u8]) -> io::Result<()> {
 #[test]
 fn checker_and_cli_resolve_the_shipped_environment_and_io_modules() -> std::io::Result<()> {
     let dir = tempfile::tempdir()?;
-    fs::write(dir.path().join("entry.clj"), SCRIPT)?;
+    fs::write(dir.path().join("entry.luau"), SCRIPT)?;
     let fino = env!("CARGO_BIN_EXE_fino");
     let checked = Command::new(fino)
         .current_dir(dir.path())
-        .args(["check", "entry.clj"])
+        .args(["check", "entry.luau"])
         .output()?;
     assert!(checked.status.success(), "{checked:?}");
     for (value, expected) in [
@@ -45,7 +47,7 @@ fn checker_and_cli_resolve_the_shipped_environment_and_io_modules() -> std::io::
         let mut command = Command::new(fino);
         command
             .current_dir(dir.path())
-            .args(["entry.clj", "FINO_TEST_ENV"]);
+            .args(["entry.luau", "FINO_TEST_ENV"]);
         match value {
             Some(value) => command.env("FINO_TEST_ENV", value),
             None => command.env_remove("FINO_TEST_ENV"),
@@ -56,7 +58,7 @@ fn checker_and_cli_resolve_the_shipped_environment_and_io_modules() -> std::io::
     assert_report(
         Command::new(fino)
             .current_dir(dir.path())
-            .args(["entry.clj", "FINO_CAFÉ"])
+            .args(["entry.luau", "FINO_CAFÉ"])
             .env("FINO_CAFÉ", "雪"),
         "value=雪\n".as_bytes(),
     )?;
@@ -64,23 +66,23 @@ fn checker_and_cli_resolve_the_shipped_environment_and_io_modules() -> std::io::
     assert_report(
         Command::new(fino)
             .current_dir(dir.path())
-            .args(["entry.clj", "FINO_TEST_ENV"])
+            .args(["entry.luau", "FINO_TEST_ENV"])
             .env("FINO_TEST_ENV", OsStr::from_bytes(&[0xff])),
         b"value=\xff\n",
     )?;
 
     fs::write(
-        dir.path().join("entry.clj"),
-        SCRIPT.replace("(env.get env-ctx name)", "(env.get env-ctx 42)"),
+        dir.path().join("entry.luau"),
+        SCRIPT.replace("env.get(ctx, name)", "env.get(ctx, 42)"),
     )?;
     let rejected = Command::new(fino)
         .current_dir(dir.path())
-        .args(["check", "entry.clj"])
+        .args(["check", "entry.luau"])
         .output()?;
     assert!(!rejected.status.success(), "{rejected:?}");
     let diagnostic = String::from_utf8_lossy(&rejected.stderr);
     assert!(
-        diagnostic.contains("(env.get env-ctx 42)") && diagnostic.contains("number"),
+        diagnostic.contains("env.get(ctx, 42)") && diagnostic.contains("number"),
         "{diagnostic}"
     );
     Ok(())
@@ -89,7 +91,7 @@ fn checker_and_cli_resolve_the_shipped_environment_and_io_modules() -> std::io::
 #[test]
 fn embedded_environment_and_outputs_are_injected_separately() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let lua = Lua::new();
     let ctx = fino::standard_context(&lua, fino::InterruptHandle::default())?;
@@ -155,7 +157,7 @@ fn an_unavailable_stderr_does_not_panic_the_runner() -> std::io::Result<()> {
     use std::{os::fd::OwnedFd, os::unix::net::UnixStream, process::Stdio};
 
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let (reader, writer) = UnixStream::pair()?;
     drop(reader);
@@ -183,7 +185,7 @@ fn relocated_bundles_resolve_environment_at_launch() -> std::io::Result<()> {
     let install = tempfile::tempdir()?;
     let runner = build.path().join(format!("fino{EXE_SUFFIX}"));
     fs::copy(env!("CARGO_BIN_EXE_fino"), &runner)?;
-    fs::write(build.path().join("entry.clj"), SCRIPT)?;
+    fs::write(build.path().join("entry.luau"), SCRIPT)?;
     let mut apps = Vec::new();
     for (name, flags) in [("source", &[][..]), ("bytecode", &["--bytecode"][..])] {
         let name = format!("{name}{EXE_SUFFIX}");
@@ -193,7 +195,7 @@ fn relocated_bundles_resolve_environment_at_launch() -> std::io::Result<()> {
             .env("FINO_CAFÉ", "build")
             .arg("build")
             .args(flags)
-            .args(["entry.clj", "-o", &name])
+            .args(["entry.luau", "-o", &name])
             .output()?;
         assert!(output.status.success(), "{output:?}");
         let app = install.path().join(&name);

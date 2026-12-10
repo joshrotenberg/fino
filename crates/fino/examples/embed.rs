@@ -4,7 +4,7 @@ use mlua::{Function, Lua, Table};
 
 fn main() -> mlua::Result<()> {
     let lua = Lua::new();
-    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total/main.clj");
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total/main.luau");
     let module = fino::load_module(&lua, &entry)?;
     let refresh: Function = module.get("refresh")?;
 

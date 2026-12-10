@@ -30,10 +30,10 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Surface | Lune 0.11.2 | Lute 1.0.0 | Fino |
 | --- | --- | --- | --- |
 | Run and package | `run`, `list`, `build`, `repl` | `run`, `compile` | Saved and inline scripts, `-i`, `tasks`, `build` |
-| Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and Lisp `emit`; no comparable Luau lint, editor setup or test namespace |
+| Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and a CLI test runner. Luau lint, editor setup and an `@std/test` adapter remain open. |
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; two `@lune/fs` imports |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
-| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | No general HTTP, socket or WebSocket namespace |
+| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides a scoped HTTP client and loopback server. General sockets and WebSockets remain open. |
 | Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,array}`; other codecs, time, regex and crypto pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
 
@@ -68,9 +68,9 @@ All three captured the same stdout and stderr, preserved an argument with spaces
 | Probe | Lune 0.11.2 | Lute 1.0.0 | Fino |
 | --- | --- | --- | --- |
 | Spawn, defer, delay, wait and cancel | `@lune/task`. Spawn ran immediately. The deferred callback and live timer finished and the cancelled coroutine did not run. | `@std/task` showed the same ordering in this probe. Retaining the original coroutine gives cancellation a usable handle. In a separate run, `delay` with a function returned the function and `cancel` rejected it. | `@fino/task` passed immediate spawn, defer, timer, cancellation, and restart in the same VM. [Scoped task fixture](task-scheduler.md) |
-| Exchange a binary POST and a 404 through a loopback listener | `@lune/net.serve` and `request` preserved the headers and bytes, returned both statuses and shut down. On this pin a port-zero handle reported port zero, so the harness passes a selected ephemeral port. | `@lute/net/server.serve` reports the assigned port and `@std/net.request` passed the same workload. The fixture closes the handle and verifies that the process exits. | No HTTP client or server namespace. |
+| Exchange a binary POST and a 404 through a loopback listener | `@lune/net.serve` and `request` preserved the headers and bytes, returned both statuses and shut down. On this pin a port-zero handle reported port zero, so the harness passes a selected ephemeral port. | `@lute/net/server.serve` reports the assigned port and `@std/net.request` passed the same workload. The fixture closes the handle and verifies that the process exits. | The current `@fino/http` client and server cover buffered and streaming loopback HTTP in a separate fixture. [HTTP fixture](http.md) |
 
-The fixture checks a buffered response, status as data and explicit shutdown. Streaming, deadlines, and I/O cancellation need their own probes. [Shared workload](../crates/fino/examples/runtime-compat/async-workload.luau) · [Lune task and net](../crates/fino/examples/runtime-compat/lune-async.luau) · [Lute task and net](../crates/fino/examples/runtime-compat/lute-async.luau)
+The upstream comparison checks a buffered response, status as data, and explicit shutdown. Cross-runtime streaming, deadline, and cancellation probes remain open. Fino's standalone HTTP fixture exercises those paths in its own CLI and embedded host. [Shared workload](../crates/fino/examples/runtime-compat/async-workload.luau) · [Lune task and net](../crates/fino/examples/runtime-compat/lune-async.luau) · [Lute task and net](../crates/fino/examples/runtime-compat/lute-async.luau)
 
 ## First compatibility choices
 

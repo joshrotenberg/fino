@@ -7,17 +7,24 @@ use std::{
 
 use fino::mlua::{Function, Lua, LuaString};
 
-const SCRIPT: &str = r#"(let [io (require "@fino/io")
-      read-line (fn [ctx] (io.read-line ctx))]
-  {:next-line read-line
-   :main (fn [ctx argv]
-           (when (= (get argv 1) "copy")
-             (let [line (read-line ctx)]
-               (while (not= line nil)
-                 (io.write-line ctx line)
-                 (set! line (read-line ctx)))))
-           (let [first (if (= (get argv 1) "first") (read-line ctx) nil)]
-             {:first first :quantity 4}))})"#;
+const SCRIPT: &str = r#"--!strict
+local io = require("@fino/io")
+local types = require("@fino/io-types")
+type Context = types.InputContext & types.OutputContext
+local readLine = io["read-line"]
+return {
+    nextLine = readLine,
+    main = function(ctx: Context, argv: {string})
+        if argv[1] == "copy" then
+            while true do
+                local line = readLine(ctx)
+                if line == nil then break end
+                io["write-line"](ctx, line)
+            end
+        end
+        return {first = if argv[1] == "first" then readLine(ctx) else nil, quantity = 4}
+    end,
+}"#;
 
 fn run(entry: &Path, interactive: bool, mode: &str, bytes: &[u8]) -> io::Result<Output> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_fino"));
@@ -38,7 +45,7 @@ fn run(entry: &Path, interactive: bool, mode: &str, bytes: &[u8]) -> io::Result<
 #[test]
 fn checker_and_cli_accept_byte_lines_with_blank_input_and_eof() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let checked = Command::new(env!("CARGO_BIN_EXE_fino"))
         .arg("check")
@@ -57,8 +64,8 @@ fn checker_and_cli_accept_byte_lines_with_blank_input_and_eof() -> io::Result<()
     fs::write(
         &entry,
         SCRIPT.replace(
-            "(io.write-line ctx line)",
-            "(io.write-line ctx (read-line ctx))",
+            "io[\"write-line\"](ctx, line)",
+            "io[\"write-line\"](ctx, readLine(ctx))",
         ),
     )?;
     let rejected = Command::new(env!("CARGO_BIN_EXE_fino"))
@@ -68,7 +75,7 @@ fn checker_and_cli_accept_byte_lines_with_blank_input_and_eof() -> io::Result<()
     assert!(!rejected.status.success(), "{rejected:?}");
     let diagnostic = String::from_utf8_lossy(&rejected.stderr);
     assert!(
-        diagnostic.contains("(io.write-line ctx (read-line ctx))")
+        diagnostic.contains("io[\"write-line\"](ctx, readLine(ctx))")
             && diagnostic.contains("string?"),
         "{diagnostic}"
     );
@@ -78,13 +85,13 @@ fn checker_and_cli_accept_byte_lines_with_blank_input_and_eof() -> io::Result<()
 #[test]
 fn piped_repl_and_script_share_stdin_in_order() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let output = run(
         &entry,
         true,
         "first",
-        b"before prompt\nworkspace.first\n(next-line ctx)\r\nscript input\nworkspace.quantity\n(next-line ctx)\n",
+        b"before prompt\nworkspace.first\nnextLine(ctx)\r\nscript input\nworkspace.quantity\nnextLine(ctx)\n",
     )?;
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
@@ -98,7 +105,7 @@ fn piped_repl_and_script_share_stdin_in_order() -> io::Result<()> {
 #[test]
 fn an_embedded_host_supplies_its_own_byte_lines() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let lua = Lua::new();
     let io = fino::standard_io(&lua)?;
@@ -112,7 +119,7 @@ fn an_embedded_host_supplies_its_own_byte_lines() -> fino::mlua::Result<()> {
     )?;
     let ctx = lua.create_table()?;
     ctx.raw_set("io", io)?;
-    let read: Function = fino::load_module(&lua, &entry)?.raw_get("next-line")?;
+    let read: Function = fino::load_module(&lua, &entry)?.raw_get("nextLine")?;
     for expected in [Some(b"\0\xff".as_slice()), Some(b"".as_slice()), None] {
         let value = read.call::<Option<LuaString>>(&ctx)?;
         assert_eq!(
@@ -127,7 +134,7 @@ fn an_embedded_host_supplies_its_own_byte_lines() -> fino::mlua::Result<()> {
 #[test]
 fn a_terminal_read_can_be_cancelled_without_losing_the_live_repl() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let output = Command::new("python3")
         .arg("-I")
@@ -156,7 +163,7 @@ fn relocated_bundles_read_stdin() -> io::Result<()> {
         .path()
         .join(format!("fino{}", std::env::consts::EXE_SUFFIX));
     fs::copy(env!("CARGO_BIN_EXE_fino"), &runner)?;
-    fs::write(build.path().join("entry.clj"), SCRIPT)?;
+    fs::write(build.path().join("entry.luau"), SCRIPT)?;
     let mut apps = Vec::new();
     for (name, flags) in [("source", &[][..]), ("bytecode", &["--bytecode"][..])] {
         let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
@@ -165,7 +172,7 @@ fn relocated_bundles_read_stdin() -> io::Result<()> {
             .env("PATH", "")
             .arg("build")
             .args(flags)
-            .args(["entry.clj", "-o", &name])
+            .args(["entry.luau", "-o", &name])
             .output()?;
         assert!(output.status.success(), "{output:?}");
         let app = install.path().join(&name);

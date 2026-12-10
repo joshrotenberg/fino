@@ -2,7 +2,7 @@
 
 Fino is a standalone Luau runtime and a single CLI for running, checking, testing, packaging, and shipping Luau tools. The goal is to cover the general-purpose runtime capabilities of Lune and Lute, bring Bun's integrated workflows to Luau, and add opt-in namespaces for building agent tools. The first day-to-day workloads are project automation, MCP tools, and plain Luau implementations of Due and Seguimi.
 
-Fino embeds upstream Luau, including its compiler and native codegen, through `mlua`. Plain `.luau` scripts are the entry point for new runtime milestones. Fino Lisp remains a supported frontend with its own development track and shares the module resolver, providers, VM, and diagnostics. [Existing runtime and examples](../README.md)
+Fino embeds upstream Luau, including its compiler and native codegen, through `mlua`. Its source inputs are plain Luau and Luau-compatible Lua. The same language powers the REPL, CLI, embedded Rust library, standard library, and bundled tools. [Existing runtime and examples](../README.md)
 
 ## What parity means
 
@@ -43,9 +43,12 @@ Fino's filesystem provider supports whole-file byte writes and typed metadata th
 | [Isolated execution and reusable environments](https://github.com/joshrotenberg/fino/issues/14) | A published tool runs in an offline pack with declared inputs and verified teardown. |
 | [Agent namespaces and Due/Seguimi reference tools](https://github.com/joshrotenberg/fino/issues/15) | A Due-style session and a Seguimi-style review run end to end as plain Luau projects. |
 
-Keep one checklist per epic. Use the embedded-analyzer spike and compatibility inventory as the foundation, then a plain Luau project that watches a directory and owns a cancellable process. Build HTTP and project tests on that foundation. Carry the same examples into MCP Streamable HTTP, package restore, and standalone delivery as those capabilities land. The dependency links in the epics show where slices can proceed in parallel. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+Keep one checklist per epic and use runnable examples to track parity. The native CLI, embedded analyzer, task scopes, watch/test workflows, and both MCP transports are available today. A reference project should exercise the same resolver and provider contracts throughout.
 
-The first acceptance milestone is a clean project that checks, tests, and runs using one installed Fino runner. Grow it into a loopback service that serves an authored tool, then restore its locked dependencies and run its standalone executable away from the checkout. Qualify macOS arm64 first and track Linux x86-64 and Windows separately. Measure first and repeat launches separately.
+1. Use the published `.finomcp` artifact to qualify isolated execution with declared inputs, deadlines, cancellation, and repeatable teardown. [Isolation epic](https://github.com/joshrotenberg/fino/issues/14)
+2. Build plain Luau equivalents of one Due session workflow and one Seguimi review workflow. Use those applications to settle opt-in APIs for sessions, streaming, interruption, and durable tool results. [Agent tooling epic](https://github.com/joshrotenberg/fino/issues/15)
+3. Keep broadening the Lune and Lute inventory through runnable compatibility fixtures. Pick API shims and module aliases where they help real projects migrate. Use Bun as the model for the combined run, check, test, watch, package, and build workflow. [Compatibility epic](https://github.com/joshrotenberg/fino/issues/8) · [Developer tooling epic](https://github.com/joshrotenberg/fino/issues/11)
+4. Revisit locked dependency restoration, distribution, and the hosted platform matrix for public 0.1.0. Existing local source and bytecode builds cover standalone use during development. [Distribution epic](https://github.com/joshrotenberg/fino/issues/12)
 
 ## Agent tooling handoff
 
@@ -61,11 +64,11 @@ The MCP consumer evaluation records the keyword baseline, the local artifact met
 
 Use [Due](https://github.com/joshrotenberg/due) to qualify session discovery, resident worker runs, event streaming, exact interruption, and follow-up. Use [Seguimi](https://github.com/joshrotenberg/seguimi) to qualify independent read-only review, result delivery, and state recovery. Validate each replacement workflow before switching that workflow over.
 
-## Fino Lisp
+## Language boundary
 
-[Fino Lisp language and compiler](https://github.com/joshrotenberg/fino/issues/16) is the dedicated language and compiler epic. Language design, macros, and self-hosting proceed in the dedicated Lisp session and epic. Sync changes through independently reviewed slices when they touch the shared VM, resolver, provider contracts, source maps, or bundle formats. Continue to exercise existing Lisp scripts through shared runtime regression tests.
+[Taro](https://github.com/joshrotenberg/taro) owns the Lisp compiler, its source-level tooling, and its language choices. Fino consumes Taro's generated `.luau` through the ordinary Luau runner, resolver, and checker. Generated programs can call Fino namespaces through their Luau APIs. A top-level program can use Fino's script marker or shebang for CLI entry. Taro can evolve and release independently.
 
-The local `luau-playground/experiments/self-hosted-when` checkpoint starts from `77d5db8`. Fino-written `when` and `cond` run in one embedded Luau bytecode module while the Rust emitter uses the original source-spanned forms. In the playground's warm mixed-fixture comparison on Apple M4 Pro, borrowing reduced emission from 63.6 to 52.6 µs. The macro-free control moved from 47.8 to 48.6 µs. Emitted Luau and the checked diagnostics matched and 117 tests passed in that playground build. The next checkpoint compares cold and warm emission of a larger real script before deciding on a compiler change.
+The last Fino tree with both source languages is on [archive/fino-lisp](https://github.com/joshrotenberg/fino/tree/archive/fino-lisp). The separate compiler branch is captured on [archive/fino-lisp-compiler](https://github.com/joshrotenberg/fino/tree/archive/fino-lisp-compiler). [Issue #16](https://github.com/joshrotenberg/fino/issues/16) records the compiler work. Fino's native REPL supports editing live values and source lookup. Any future native module reload work belongs with [developer tooling](https://github.com/joshrotenberg/fino/issues/11).
 
 ## Previous milestones
 

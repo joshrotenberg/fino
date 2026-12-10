@@ -1,5 +1,0 @@
-#!/usr/bin/env fino
-(let [summary (require "./main.clj")]
-  (assert (= (len argv) 1) "expected FILE")
-  (let [workspace (summary.report ctx argv)]
-    (workspace.format)))

@@ -50,31 +50,29 @@ fn due_shape_generates_a_shared_wrapper_and_preserves_optional_arguments()
             {"session_id":"fixture-two", "state":"idle"}
         ]
     });
-    for name in ["list.clj", "list.luau"] {
-        let script = root.path().join(name);
-        let source = fs::read_to_string(due_example.join(name))?;
-        fs::write(&script, &source)?;
-        let check = command().arg("check").arg(&script).output()?;
-        assert!(check.status.success(), "{check:?}");
-        let output = command()
-            .arg(&script)
-            .arg(&server)
-            .arg(root.path())
-            .output()?;
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(serde_json::from_slice::<Value>(&output.stdout)?, expected);
+    let name = "list.luau";
+    let script = root.path().join(name);
+    let source = fs::read_to_string(due_example.join(name))?;
+    fs::write(&script, &source)?;
+    let check = command().arg("check").arg(&script).output()?;
+    assert!(check.status.success(), "{check:?}");
+    let output = command()
+        .arg(&script)
+        .arg(&server)
+        .arg(root.path())
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(serde_json::from_slice::<Value>(&output.stdout)?, expected);
 
-        let bad = root.path().join(format!("bad-{name}"));
-        fs::write(&bad, source.replace("\"at-rest\"", "\"unknown-state\""))?;
-        let checked = command().arg("check").arg(&bad).output()?;
-        assert_eq!(checked.status.code(), Some(1), "{checked:?}");
-        let error = String::from_utf8_lossy(&checked.stderr);
-        assert!(
-            error.contains(&format!("bad-{name}:")) && error.contains("unknown-state"),
-            "{error}"
-        );
-    }
-
+    let bad = root.path().join(format!("bad-{name}"));
+    fs::write(&bad, source.replace("\"at-rest\"", "\"unknown-state\""))?;
+    let checked = command().arg("check").arg(&bad).output()?;
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    let error = String::from_utf8_lossy(&checked.stderr);
+    assert!(
+        error.contains(&format!("bad-{name}:")) && error.contains("unknown-state"),
+        "{error}"
+    );
     let empty_filter = r#"
 local ctx, argv = ...
 local mcp = require("@fino/mcp")

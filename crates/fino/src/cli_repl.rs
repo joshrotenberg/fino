@@ -117,7 +117,7 @@ pub(super) fn run(repl: &mut Repl, input: &Input, interrupt: &InterruptHandle) -
     if source.is_empty() {
         Ok(())
     } else {
-        Err(mlua::Error::runtime("incomplete REPL form at end of input"))
+        Err(mlua::Error::runtime("incomplete REPL input"))
     }
 }
 

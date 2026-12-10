@@ -9,15 +9,15 @@ use fino::mlua::{Function, Lua, LuaString, Table};
 use serde_json::{Value, json};
 
 fn task_file() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/toolkit-tasks.clj")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/toolkit-tasks.luau")
 }
 
 fn copy_task_sources(dest: &Path) -> io::Result<()> {
     let entry = task_file();
     let sources = entry.parent().unwrap();
-    fs::copy(&entry, dest.join("tasks.clj"))?;
+    fs::copy(&entry, dest.join("tasks.luau"))?;
     fs::create_dir(dest.join("file-summary"))?;
-    for file in ["file-summary/main.clj", "file-summary/types.luau"] {
+    for file in ["file-summary/main.luau", "file-summary/types.luau"] {
         fs::copy(sources.join(file), dest.join(file))?;
     }
     Ok(())
@@ -127,24 +127,25 @@ fn selects_tasks_and_forwards_literal_arguments() -> io::Result<()> {
 fn named_tasks_preserve_types_at_import() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     copy_task_sources(root.path())?;
-    let doc = r#"(let [tool (require "./tasks")
-      types (require "./file-summary/types")]
-  {:probe (fn [^types.Context ctx]
-            (let [paths (tool.tasks.files ctx ["sample"])
-                  stats (tool.tasks.stats ctx paths)
-                  report (tool.tasks.report ctx ["sample"])]
-              (str (string.upper (get paths 1))
-                   (+ stats.totals.bytes report.totals.bytes))))})"#;
-    let entry = root.path().join("caller.clj");
+    let doc = r#"--!strict
+local tool = require("./tasks")
+local types = require("./file-summary/types")
+return {probe = function(ctx: types.Context)
+    local paths = tool.tasks.files(ctx, {"sample"})
+    local stats = tool.tasks.stats(ctx, paths)
+    local report = tool.tasks.report(ctx, {"sample"})
+    return string.upper(paths[1]) .. (stats.totals.bytes + report.totals.bytes)
+end}"#;
+    let entry = root.path().join("caller.luau");
     fs::write(&entry, doc)?;
-    let check = || cli(root.path()).args(["check", "caller.clj"]).output();
+    let check = || cli(root.path()).args(["check", "caller.luau"]).output();
     let accepted = check()?;
     assert!(accepted.status.success(), "{accepted:?}");
     assert!(accepted.stderr.is_empty(), "{accepted:?}");
     for (original, invalid) in [
-        ("(string.upper (get paths 1))", "(math.abs (get paths 1))"),
-        ("stats.totals.bytes", "(string.upper stats.totals.bytes)"),
-        ("report.totals.bytes", "(string.upper report.totals.bytes)"),
+        ("string.upper(paths[1])", "math.abs(paths[1])"),
+        ("stats.totals.bytes", "string.upper(stats.totals.bytes)"),
+        ("report.totals.bytes", "string.upper(report.totals.bytes)"),
     ] {
         fs::write(&entry, doc.replace(original, invalid))?;
         let rejected = check()?;
@@ -227,7 +228,7 @@ fn the_composed_task_runs_in_both_relocated_bundle_formats() -> io::Result<()> {
             .env("PATH", "")
             .arg("build")
             .args(options)
-            .args(["tasks.clj", "-o", &name])
+            .args(["tasks.luau", "-o", &name])
             .output()?;
         assert!(packed.status.success(), "{packed:?}");
         let relocated = install.path().join(&name);

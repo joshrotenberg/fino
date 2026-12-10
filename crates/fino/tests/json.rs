@@ -2,12 +2,16 @@ use std::{fs, io, path::Path, process::Command};
 
 use fino::mlua::{Function, Lua, Table, Value};
 
-const SCRIPT: &str = r#"(let [json (require "@fino/json")]
-  {:main (fn []
-           (print (json.encode (json.array)))
-           (print (json.encode (json.decode "{}")))
-           (print (json.encode (json.decode "[null,{},[],false]"))))
-   :json json})
+const SCRIPT: &str = r#"--!strict
+local json = require("@fino/json")
+return {
+    json = json,
+    main = function()
+        print(json.encode(json.array()))
+        print(json.encode(json.decode("{}")))
+        print(json.encode(json.decode("[null,{},[],false]")))
+    end,
+}
 "#;
 
 const STDOUT: &[u8] = b"[]\n{}\n[null,{},[],false]\n";
@@ -22,24 +26,24 @@ fn app(dir: &Path, args: &[&str]) -> io::Result<std::process::Output> {
 #[test]
 fn the_checker_and_cli_resolve_json() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
-    let checked = app(dir.path(), &["check", "entry.clj"])?;
+    let checked = app(dir.path(), &["check", "entry.luau"])?;
     assert!(checked.status.success(), "{checked:?}");
     assert!(checked.stderr.is_empty(), "{checked:?}");
-    let output = app(dir.path(), &["entry.clj"])?;
+    let output = app(dir.path(), &["entry.luau"])?;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, STDOUT);
 
     fs::write(
         &entry,
-        SCRIPT.replace(r#"(json.decode "{}")"#, "(json.decode 12)"),
+        SCRIPT.replace(r#"json.decode("{}")"#, "json.decode(12)"),
     )?;
-    let rejected = app(dir.path(), &["check", "entry.clj"])?;
+    let rejected = app(dir.path(), &["check", "entry.luau"])?;
     assert!(!rejected.status.success(), "{rejected:?}");
     let diagnostic = String::from_utf8_lossy(&rejected.stderr);
     assert!(
-        diagnostic.contains("(json.decode 12)") && diagnostic.contains("string"),
+        diagnostic.contains("json.decode(12)") && diagnostic.contains("string"),
         "{diagnostic}"
     );
     Ok(())
@@ -48,7 +52,7 @@ fn the_checker_and_cli_resolve_json() -> io::Result<()> {
 #[test]
 fn an_embedded_vm_round_trips_json_shapes_without_host_setup() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let lua = Lua::new();
     let exports = fino::load_module(&lua, &entry)?;
@@ -108,7 +112,7 @@ fn an_embedded_vm_round_trips_json_shapes_without_host_setup() -> fino::mlua::Re
 #[test]
 fn malformed_or_unsupported_values_are_reported() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let lua = Lua::new();
     let json: Table = fino::load_module(&lua, &entry)?.raw_get("json")?;
@@ -178,7 +182,7 @@ fn embedded_json_preserves_cancellation_before_validating_input() -> fino::mlua:
     use fino::{InterruptHandle, Interrupted};
 
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let lua = Lua::new();
     let json: Table = fino::load_module(&lua, &entry)?.raw_get("json")?;
@@ -211,7 +215,7 @@ fn relocated_bundles_load_json_without_a_companion_module() -> io::Result<()> {
     let suffix = std::env::consts::EXE_SUFFIX;
     let runner = build.path().join(format!("fino{suffix}"));
     fs::copy(env!("CARGO_BIN_EXE_fino"), &runner)?;
-    fs::write(build.path().join("entry.clj"), SCRIPT)?;
+    fs::write(build.path().join("entry.luau"), SCRIPT)?;
     let mut apps = Vec::new();
     for (name, options) in [("source", &[][..]), ("bytecode", &["--bytecode"][..])] {
         let name = format!("{name}{suffix}");
@@ -220,7 +224,7 @@ fn relocated_bundles_load_json_without_a_companion_module() -> io::Result<()> {
             .env("PATH", "")
             .arg("build")
             .args(options)
-            .args(["entry.clj", "-o", &name])
+            .args(["entry.luau", "-o", &name])
             .output()?;
         assert!(packed.status.success(), "{packed:?}");
         let app = install.path().join(&name);

@@ -8,7 +8,7 @@ use std::{
 use fino::mlua::{Function, Lua, LuaString, Table};
 
 fn script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/file-summary/main.clj")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/file-summary/main.luau")
 }
 
 fn fino(dir: &Path, args: &[&str]) -> Output {
@@ -101,8 +101,7 @@ fn the_same_directory_task_runs_from_cli_and_embedded_rust() -> fino::mlua::Resu
 }
 
 #[test]
-fn recursive_globs_give_both_languages_the_same_cli_and_embedded_report() -> fino::mlua::Result<()>
-{
+fn recursive_globs_give_the_same_cli_and_embedded_report() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
     let data = dir.path().join("data");
     fs::create_dir_all(data.join("area/deeper"))?;
@@ -128,17 +127,17 @@ fn recursive_globs_give_both_languages_the_same_cli_and_embedded_report() -> fin
         symlink("..", data.join("area/loop"))?;
     }
 
-    let lisp = script();
-    let luau = lisp.with_file_name("report.luau");
+    let module_path = script();
+    let script_path = module_path.with_file_name("report.luau");
     let directory = data.to_str().unwrap();
     let pattern = "**/*.txt";
-    for source in [&lisp, &luau] {
+    for source in [&module_path, &script_path] {
         assert!(success(fino(dir.path(), &["check", source.to_str().unwrap()])).is_empty());
     }
     let command =
         |entry: &[&str], pattern: &str| fino(dir.path(), &[entry, &[directory, pattern]].concat());
-    let lisp_entry = ["task", lisp.to_str().unwrap(), "glob"];
-    let luau_entry = [luau.to_str().unwrap()];
+    let named_entry = ["task", module_path.to_str().unwrap(), "glob"];
+    let script_entry = [script_path.to_str().unwrap()];
     let first = data.join("a notes.txt");
     let hidden = data.join("area").join(".hidden.txt");
     let nested = data.join("area").join("deeper").join("b.txt");
@@ -150,7 +149,7 @@ fn recursive_globs_give_both_languages_the_same_cli_and_embedded_report() -> fin
         nested.display(),
         last.display()
     );
-    for entry in [lisp_entry.as_slice(), luau_entry.as_slice()] {
+    for entry in [named_entry.as_slice(), script_entry.as_slice()] {
         assert_eq!(success(command(entry, pattern)), expected.as_bytes());
         let invalid = command(entry, "../*.txt");
         assert!(!invalid.status.success(), "{invalid:?}");
@@ -158,7 +157,7 @@ fn recursive_globs_give_both_languages_the_same_cli_and_embedded_report() -> fin
         assert!(String::from_utf8_lossy(&invalid.stderr).contains("fs.glob pattern"));
     }
 
-    let duplicate_stars = success(command(&luau_entry, "**/**/[ab]*.txt"));
+    let duplicate_stars = success(command(&script_entry, "**/**/[ab]*.txt"));
     assert_eq!(
         String::from_utf8_lossy(&duplicate_stars),
         format!(
@@ -167,7 +166,7 @@ fn recursive_globs_give_both_languages_the_same_cli_and_embedded_report() -> fin
             nested.display()
         )
     );
-    let flat = success(command(&luau_entry, "*.txt"));
+    let flat = success(command(&script_entry, "*.txt"));
     assert_eq!(
         String::from_utf8_lossy(&flat),
         format!(
@@ -177,23 +176,23 @@ fn recursive_globs_give_both_languages_the_same_cli_and_embedded_report() -> fin
         )
     );
     assert_eq!(
-        success(command(&luau_entry, "z.txt/**")),
+        success(command(&script_entry, "z.txt/**")),
         b"TOTAL: 0 bytes, 0 lines, 0 words\n"
     );
     assert_eq!(
-        success(command(&luau_entry, "area/deeper/**")),
+        success(command(&script_entry, "area/deeper/**")),
         format!("{}: 5 bytes, 1 lines, 1 words\n", nested.display()).as_bytes()
     );
 
     let lua = Lua::new();
     let (ctx, output) = reporting_context(&lua)?;
-    let exports = fino::load_module(&lua, &lisp)?;
-    let lisp_glob: Function = exports.raw_get::<Table>("tasks")?.raw_get("glob")?;
-    let fino::Entry::Script(luau_glob) = fino::load_entry(&lua, &luau)? else {
+    let exports = fino::load_module(&lua, &module_path)?;
+    let named_glob: Function = exports.raw_get::<Table>("tasks")?.raw_get("glob")?;
+    let fino::Entry::Script(script_glob) = fino::load_entry(&lua, &script_path)? else {
         panic!("expected top-level Luau entry");
     };
     assert!(output.lock().unwrap().is_empty());
-    for entry in [lisp_glob, luau_glob] {
+    for entry in [named_glob, script_glob] {
         let argv = lua.create_sequence_from([directory, pattern])?;
         let workspace: Table = entry.call((&ctx, argv))?;
         assert_eq!(workspace.raw_get::<Table>("files")?.raw_len(), 4);
@@ -237,7 +236,7 @@ fn tasks_keep_explicit_files_in_order_and_fail_before_printing() -> std::io::Res
 }
 
 #[test]
-fn both_languages_write_the_same_csv_from_cli_and_rust() -> fino::mlua::Result<()> {
+fn the_task_and_script_write_the_same_csv_from_cli_and_rust() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
     let data = dir.path().join("data");
     fs::create_dir_all(data.join("notes"))?;
@@ -255,24 +254,33 @@ fn both_languages_write_the_same_csv_from_cli_and_rust() -> fino::mlua::Result<(
         second.display().to_string().replace('"', "\"\"")
     );
 
-    let lisp = script();
-    let luau = lisp.with_file_name("report.luau");
+    let module_path = script();
+    let script_path = module_path.with_file_name("report.luau");
     let directory = data.to_str().unwrap();
     let glob = "**/*.txt";
-    let lisp_args = ["task", lisp.to_str().unwrap(), "csv", directory, glob];
-    let luau_args = [luau.to_str().unwrap(), "--csv", directory, glob];
-    for args in [lisp_args.as_slice(), luau_args.as_slice()] {
+    let named_args = [
+        "task",
+        module_path.to_str().unwrap(),
+        "csv",
+        directory,
+        glob,
+    ];
+    let script_args = [script_path.to_str().unwrap(), "--csv", directory, glob];
+    for args in [named_args.as_slice(), script_args.as_slice()] {
         assert_eq!(success(fino(dir.path(), args)), expected.as_bytes());
     }
 
     let lua = Lua::new();
     let (ctx, output) = reporting_context(&lua)?;
-    let module = fino::load_module(&lua, &lisp)?;
-    let lisp_csv: Function = module.raw_get::<Table>("tasks")?.raw_get("csv")?;
-    let fino::Entry::Script(luau_csv) = fino::load_entry(&lua, &luau)? else {
+    let module = fino::load_module(&lua, &module_path)?;
+    let named_csv: Function = module.raw_get::<Table>("tasks")?.raw_get("csv")?;
+    let fino::Entry::Script(script_csv) = fino::load_entry(&lua, &script_path)? else {
         panic!("expected top-level Luau entry");
     };
-    for (entry, args) in [(lisp_csv, &lisp_args[3..]), (luau_csv, &luau_args[1..])] {
+    for (entry, args) in [
+        (named_csv, &named_args[3..]),
+        (script_csv, &script_args[1..]),
+    ] {
         let argv = lua.create_sequence_from(args.iter().copied())?;
         let workspace: Table = entry.call((&ctx, argv))?;
         assert_eq!(workspace.raw_get::<u32>("bytes")?, 13);

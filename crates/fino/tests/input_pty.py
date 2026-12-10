@@ -58,15 +58,15 @@ def check(executable, entry, terminal):
             try:
                 expect(b"fino=> ")
                 if terminal == "dumb":
-                    os.write(master, b"(next-line ctx)\nscript input\nworkspace.quantity\n")
+                    os.write(master, b"nextLine(ctx)\nscript input\nworkspace.quantity\n")
                     expect(b'"script input"\r\n')
                     expect(b"fino=> 4\r\n")
                     expect(b"fino=> ")
-                    os.write(master, b"(+ 1 9\x082)\n")
+                    os.write(master, b"1 + 9\x082\n")
                     expect(b"3\r\n")
                     expect(b"fino=> ")
                 else:
-                    os.write(master, b'(do (set! workspace.quantity 6) (print "waiting") (next-line ctx))\r')
+                    os.write(master, b'workspace.quantity = 6; print("waiting"); nextLine(ctx)\r')
                     expect(b"\r\nwaiting\r\n")
                     assert not pending
                     assert not select.select([master], [], [], 0.1)[0], "read did not wait for stdin"
@@ -79,12 +79,12 @@ def check(executable, entry, terminal):
                     child.send_signal(signal.SIGCONT)
                     expect(b"evaluation interrupted")
                     expect(b"fino=> ")
-                    os.write(master, b'(do (print "reading") (next-line ctx))\r')
+                    os.write(master, b'(function() print("reading"); return nextLine(ctx) end)()\r')
                     expect(b"\r\nreading\r\n")
                     os.write(master, b"fresh input\r")
                     expect(b'"fresh input"\r\n')
                     expect(b"fino=> ")
-                    os.write(master, b'(do (print "waiting for EOF") (next-line ctx))\r')
+                    os.write(master, b'(function() print("waiting for EOF"); return nextLine(ctx) end)()\r')
                     expect(b"\r\nwaiting for EOF\r\n")
                     os.write(master, b"\x04")
                     expect(b"nil\r\n")

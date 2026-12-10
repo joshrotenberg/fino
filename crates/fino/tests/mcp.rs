@@ -10,14 +10,12 @@ fn example(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn checking_and_running_require_opt_in() -> std::io::Result<()> {
-    for client in ["client.clj", "client.luau"] {
-        let script = example(client);
-        for flags in [&[][..], &["check"][..]] {
-            let output = Command::new(FINO).args(flags).arg(&script).output()?;
-            assert_eq!(output.status.code(), Some(1), "{output:?}");
-            let error = String::from_utf8_lossy(&output.stderr);
-            assert!(error.contains("@fino/mcp requires opt-in"), "{error}");
-        }
+    let script = example("client.luau");
+    for flags in [&[][..], &["check"][..]] {
+        let output = Command::new(FINO).args(flags).arg(&script).output()?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("@fino/mcp requires opt-in"), "{error}");
     }
     #[cfg(not(feature = "mcp"))]
     {
@@ -31,35 +29,26 @@ fn checking_and_running_require_opt_in() -> std::io::Result<()> {
 
 #[cfg(feature = "mcp")]
 #[test]
-fn the_import_checks_in_both_languages_and_rejects_non_object_arguments() -> std::io::Result<()> {
-    for source in ["client.clj", "client.luau", "tool.luau"] {
+fn the_import_checks_and_rejects_non_object_arguments() -> std::io::Result<()> {
+    for source in ["client.luau", "tool.luau"] {
         let output = Command::new(FINO)
             .args(["--mcp", "check"])
             .arg(example(source))
             .output()?;
         assert!(output.status.success(), "{output:?}");
     }
-    let sources = [
-        (
-            "fino",
-            r#"(let [mcp (require "@fino/mcp")] (fn [^mcp.Client c] (c.call_tool "file_summary" 42)))"#,
-        ),
-        (
-            "luau",
-            "--!strict\nlocal mcp = require('@fino/mcp')\nlocal function call(c: mcp.Client) return c.call_tool('file_summary', 42) end\nreturn call",
-        ),
-    ];
-    for (language, source) in sources {
-        let output = Command::new(FINO)
-            .args(["--mcp", "check", "--lang", language, "-e", source])
-            .output()?;
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            error.contains("Object") && error.contains("number"),
-            "{error}"
-        );
-    }
+    let source = r#"--!strict
+local mcp = require("@fino/mcp")
+return function(c: mcp.Client) return c.call_tool("file_summary", 42) end"#;
+    let output = Command::new(FINO)
+        .args(["--mcp", "check", "-e", source])
+        .output()?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("Object") && error.contains("number"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -254,7 +243,7 @@ end)
     }
 
     #[test]
-    fn lisp_luau_and_an_embedded_vm_discover_and_call_the_same_tool()
+    fn the_cli_and_an_embedded_vm_discover_and_call_the_same_tool()
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         let filename = "notes.txt";
@@ -277,58 +266,52 @@ end)
         let interrupt = InterruptHandle::default();
         fino::mcp::install(&lua, &ctx, interrupt.clone())?;
 
-        let mut discovery = None;
-        for client in ["client.clj", "client.luau"] {
-            let script = example(client);
+        let script = example("client.luau");
+        let output = Command::new(FINO)
+            .arg("--mcp")
+            .arg(&script)
+            .args(args)
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(report["tools"][0]["name"], "file_summary");
+        assert_eq!(
+            report["tools"][0]["inputSchema"]["required"],
+            json!(["file"])
+        );
+        assert_eq!(
+            report["tools"][0]["outputSchema"]["properties"]["bytes"]["type"],
+            "integer"
+        );
+        assert_eq!(report["result"]["structuredContent"], expected);
+        assert_eq!(
+            from_str::<Value>(report["result"]["content"][0]["text"].as_str().unwrap())?,
+            expected
+        );
+
+        let entry: Function = fino::load_module(&lua, &script)?.raw_get("main")?;
+        let argv = lua.create_sequence_from(args)?;
+        let embedded: fino::mlua::Value = interrupt.run(|| entry.call((&ctx, argv)))?;
+        let embedded: Value = lua.from_value(embedded)?;
+        assert_eq!(embedded["tools"], report["tools"]);
+        assert_eq!(embedded["result"]["structuredContent"], expected);
+
+        for bad_name in ["missing.txt", "../notes.txt", "link.txt"] {
             let output = Command::new(FINO)
                 .arg("--mcp")
                 .arg(&script)
-                .args(args)
+                .args(&args[..3])
+                .arg(bad_name)
                 .output()?;
             assert!(output.status.success(), "{output:?}");
             let report: Value = serde_json::from_slice(&output.stdout)?;
-            assert_eq!(report["tools"][0]["name"], "file_summary");
-            assert_eq!(
-                report["tools"][0]["inputSchema"]["required"],
-                json!(["file"])
-            );
-            assert_eq!(
-                report["tools"][0]["outputSchema"]["properties"]["bytes"]["type"],
-                "integer"
-            );
-            assert_eq!(report["result"]["structuredContent"], expected);
-            assert_eq!(
-                from_str::<Value>(report["result"]["content"][0]["text"].as_str().unwrap())?,
-                expected
-            );
-
-            let entry: Function = fino::load_module(&lua, &script)?.raw_get("main")?;
-            let argv = lua.create_sequence_from(args)?;
-            let embedded: fino::mlua::Value = interrupt.run(|| entry.call((&ctx, argv)))?;
-            let embedded: Value = lua.from_value(embedded)?;
-            assert_eq!(embedded["tools"], report["tools"]);
-            assert_eq!(embedded["result"]["structuredContent"], expected);
-            if let Some(previous) = discovery.replace(report["tools"].clone()) {
-                assert_eq!(report["tools"], previous);
-            }
-
-            for bad_name in ["missing.txt", "../notes.txt", "link.txt"] {
-                let output = Command::new(FINO)
-                    .arg("--mcp")
-                    .arg(&script)
-                    .args(&args[..3])
-                    .arg(bad_name)
-                    .output()?;
-                assert!(output.status.success(), "{output:?}");
-                let report: Value = serde_json::from_slice(&output.stdout)?;
-                assert_eq!(report["result"]["isError"], true, "{report}");
-            }
+            assert_eq!(report["result"]["isError"], true, "{report}");
         }
         Ok(())
     }
 
     #[test]
-    fn both_languages_check_and_call_a_wrapper_generated_from_live_tool_schemas()
+    fn checks_and_calls_a_wrapper_generated_from_live_tool_schemas()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
@@ -364,37 +347,32 @@ end)
         fs::copy(example("types.luau"), root.join("types.luau"))?;
 
         let expected = json!({"file": filename, "bytes": 23, "lines": 3, "words": 4});
-        for (name, field, bad_field) in [
-            ("typed-client.clj", "{:file (get argv 4)}", "{:file 42}"),
-            ("typed-client.luau", "{file = argv[4]}", "{file = 42}"),
-        ] {
-            let script = root.join(name);
-            fs::copy(example(name), &script)?;
-            let checked = check(&script)?;
-            assert!(checked.status.success(), "{checked:?}");
-            let run = Command::new(FINO)
-                .arg("--mcp")
-                .arg(&script)
-                .args([FINO, root_arg, tool_arg, filename])
-                .output()?;
-            assert!(run.status.success(), "{run:?}");
-            assert_eq!(serde_json::from_slice::<Value>(&run.stdout)?, expected);
+        let (name, field, bad_field) = ("typed-client.luau", "{file = argv[4]}", "{file = 42}");
+        let script = root.join(name);
+        fs::copy(example(name), &script)?;
+        let checked = check(&script)?;
+        assert!(checked.status.success(), "{checked:?}");
+        let run = Command::new(FINO)
+            .arg("--mcp")
+            .arg(&script)
+            .args([FINO, root_arg, tool_arg, filename])
+            .output()?;
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(serde_json::from_slice::<Value>(&run.stdout)?, expected);
 
-            let source = fs::read_to_string(&script)?;
-            assert_eq!(source.matches(field).count(), 1);
-            let bad = script.with_file_name(format!("bad-{name}"));
-            fs::write(&bad, source.replace(field, bad_field))?;
-            let checked = check(&bad)?;
-            assert_eq!(checked.status.code(), Some(1), "{checked:?}");
-            let error = String::from_utf8_lossy(&checked.stderr);
-            assert!(
-                error.contains(&format!("bad-{name}:"))
-                    && error.contains(bad_field)
-                    && error.contains("Expected this to be 'string', but got 'number'"),
-                "{error}"
-            );
-        }
-
+        let source = fs::read_to_string(&script)?;
+        assert_eq!(source.matches(field).count(), 1);
+        let bad = script.with_file_name(format!("bad-{name}"));
+        fs::write(&bad, source.replace(field, bad_field))?;
+        let checked = check(&bad)?;
+        assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+        let error = String::from_utf8_lossy(&checked.stderr);
+        assert!(
+            error.contains(&format!("bad-{name}:"))
+                && error.contains(bad_field)
+                && error.contains("Expected this to be 'string', but got 'number'"),
+            "{error}"
+        );
         let missing = generate("missing_tool")?;
         assert_eq!(missing.status.code(), Some(1), "{missing:?}");
         assert!(missing.stdout.is_empty(), "{missing:?}");

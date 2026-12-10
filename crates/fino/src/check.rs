@@ -100,34 +100,19 @@ impl Analyzer {
             }
             Some((_, original)) => original.start,
         };
-        let original = match &file.source.generated {
-            Some(generated) => match generated
-                .spans
-                .iter()
-                .find(|(range, _)| range.contains(&emitted))
-            {
-                Some((_, original)) => original.clone(),
-                None => {
-                    return Some(format!(
-                        "generated Luau for {}({},{}): {message}",
-                        file.path.display(),
-                        line + 1,
-                        column + 1
-                    ));
-                }
-            },
-            None => {
-                let width = file
-                    .source
-                    .original
-                    .get(emitted..)?
-                    .chars()
-                    .next()
-                    .map_or(0, char::len_utf8);
-                emitted..emitted + width
-            }
-        };
-        modules::source_diagnostic(&file.path, &file.source.original, original, message)
+        let width = file
+            .source
+            .original
+            .get(emitted..)?
+            .chars()
+            .next()
+            .map_or(0, char::len_utf8);
+        modules::source_diagnostic(
+            &file.path,
+            &file.source.original,
+            emitted..emitted + width,
+            message,
+        )
     }
 }
 
@@ -159,27 +144,11 @@ fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> Result<(), S
         active: Vec::new(),
         files: HashMap::new(),
     };
-    let mut roots = vec![analyzer.module(id, path)?];
-    // Macro imports disappear from emitted Luau. Stage their original compiled
-    // snapshots as additional analyzer roots. Following a transformer’s static
-    // imports can discover more phase-only modules, including nested macros.
-    loop {
-        let mut additional = analyzer.sources.modules();
-        additional.retain(|id| !analyzer.ids.contains_key(id));
-        if additional.is_empty() {
-            break;
-        }
-        additional.sort();
-        for id in additional {
-            if !analyzer.ids.contains_key(&id) {
-                roots.push(analyzer.module(&id, id.as_ref())?);
-            }
-        }
-    }
+    let root = analyzer.module(id, path)?;
     let sources: Vec<_> = (0..analyzer.files.len())
         .map(|id| analyzer.files[&id].staged.as_str())
         .collect();
-    let (passed, diagnostics) = native::analyze(&sources, &roots);
+    let (passed, diagnostics) = native::analyze(&sources, &[root]);
     let mut messages = Vec::new();
     let mut seen = HashSet::new();
     for diagnostic in diagnostics {
@@ -225,8 +194,8 @@ mod tests {
     #[test]
     fn malformed_handwritten_import_reports_its_own_file_and_token() {
         let dir = tempfile::tempdir().unwrap();
-        let entry = dir.path().join("entry.clj");
-        fs::write(&entry, "(require \"./helper\")").unwrap();
+        let entry = dir.path().join("entry.luau");
+        fs::write(&entry, "return require(\"./helper\")").unwrap();
         fs::write(
             dir.path().join("helper.luau"),
             "--!strict\nlocal a = require(\n",
@@ -257,67 +226,17 @@ mod tests {
 
         fs::write(dir.path().join("same.lua"), "return 1").unwrap();
         fs::write(dir.path().join("same.luau"), "return 2").unwrap();
-        fs::write(dir.path().join("child.clj"), "\n(require \"./same\")").unwrap();
+        fs::write(
+            dir.path().join("child.luau"),
+            "\nreturn require(\"./same\")",
+        )
+        .unwrap();
         fs::write(&entry, "return require(\"./child\")").unwrap();
         let msg = check_file(&entry).unwrap_err();
         assert!(
-            msg.contains("child.clj:2:10: ambiguous module \"./same\""),
+            msg.contains("child.luau:2:16: ambiguous module \"./same\""),
             "{msg}"
         );
-        assert!(msg.ends_with("         ^^^^^^^^"), "{msg}");
-    }
-    #[test]
-    fn imported_fino_expands_macros_and_maps_errors_to_the_original_input() {
-        let dir = tempfile::tempdir().unwrap();
-        let entry = dir.path().join("entry.luau");
-        let mapped = dir.path().join("mapped.clj");
-        fs::write(&entry, "--!strict\nreturn require('./mapped')").unwrap();
-        fs::write(
-            dir.path().join("forms.clj"),
-            "{:identity (fn [^any syntax ^any call] (get call.items 2))}",
-        )
-        .unwrap();
-        let source = "(require-macros \"./forms\" [identity])\n(defn twice [^number n] (* n 2))\n(fn [] (twice (identity \"bad\")))";
-        fs::write(&mapped, source).unwrap();
-        let msg = check_file(&entry).unwrap_err();
-        assert!(
-            msg.contains("mapped.clj:3:25: TypeError:")
-                && msg.contains("\"bad\"")
-                && msg.contains("^^^^^"),
-            "{msg}"
-        );
-        fs::write(&mapped, source.replace("\"bad\"", "5")).unwrap();
-        check_file(&entry).unwrap();
-    }
-    #[test]
-    fn check_includes_type_errors_in_macro_only_dependencies() {
-        let dir = tempfile::tempdir().unwrap();
-        let entry = dir.path().join("entry.clj");
-        let helper = dir.path().join("typed.luau");
-        fs::write(
-            &entry,
-            "(require-macros \"./forms\" [identity])\n(identity (error \"entry body must not run\"))",
-        ).unwrap();
-        fs::write(
-            dir.path().join("forms.clj"),
-            "(let [load-helper (require \"./loader\")]\n  {:identity (fn [^any s ^any call] (load-helper) (get call.items 2))})",
-        ).unwrap();
-        // The Luau helper is selected by a runtime expression in the expansion
-        // VM, which the literal import scanner cannot discover on its own.
-        fs::write(
-            dir.path().join("loader.luau"),
-            "--!nocheck\nreturn function() return require('./' .. 'typed') end",
-        )
-        .unwrap();
-        fs::write(
-            &helper,
-            "--!strict\nlocal count: number = \"oops\"\nreturn count",
-        )
-        .unwrap();
-        let error = check_file(&entry).unwrap_err();
-        assert!(error.contains("typed.luau:2:23: TypeError:"), "{error}");
-        assert_eq!(error.matches("TypeError:").count(), 1, "{error}");
-        fs::write(&helper, "--!strict\nlocal count: number = 2\nreturn count").unwrap();
-        check_file(&entry).unwrap();
+        assert!(msg.ends_with("               ^^^^^^^^"), "{msg}");
     }
 }

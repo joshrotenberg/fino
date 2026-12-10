@@ -25,7 +25,7 @@ return {message = message, helper = helper}, "extra"
 
 fn fixture(dir: &Path) {
     fs::write(dir.join("entry.luau"), SCRIPT).unwrap();
-    fs::write(dir.join("helper.clj"), "{:value 42}").unwrap();
+    fs::write(dir.join("helper.luau"), "return {value = 42}").unwrap();
 }
 
 fn run(program: &Path, dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
@@ -56,12 +56,12 @@ fn assert_output(output: &Output, expected: &[u8]) {
 }
 
 const REPL: &[u8] = br#"workspace.message
-(rawequal workspace.helper (require "./helper"))
-(set! workspace.helper.value 9)
-(:value (require "./helper"))
-(get argv 2)
+rawequal(workspace.helper, require("./helper"))
+workspace.helper.value = 9
+require("./helper").value
+argv[2]
 "#;
-const SESSION: &[u8] = b"--help|--\n\"--help|--\"\ntrue\nnil\n9\n\"--\"\n";
+const SESSION: &[u8] = b"--help|--\n\"--help|--\"\ntrue\n9\n\"--\"\n";
 
 #[test]
 fn cli_checks_then_runs_a_top_level_script_and_reuses_its_workspace() {
@@ -134,7 +134,7 @@ fn embedded_script_is_callable_with_host_providers_and_shares_module_identity()
         panic!("expected a runnable top-level script");
     };
     assert!(output.borrow().is_empty());
-    let helper = fino::load_module(&lua, &temp.path().join("helper.clj"))?;
+    let helper = fino::load_module(&lua, &temp.path().join("helper.luau"))?;
     for word in ["from Rust", "again"] {
         let args = lua.create_sequence_from([word])?;
         let workspace: Table = script.call((&ctx, args))?;

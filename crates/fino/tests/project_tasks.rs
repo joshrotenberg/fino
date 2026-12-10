@@ -29,7 +29,7 @@ fn listing_reads_the_nearest_manifest_without_loading_task_files() {
     let root = dir.path();
     fs::write(
         root.join("fino.toml"),
-        "version = 1\n[tasks.parent]\nfile = 'parent.clj'\n",
+        "version = 1\n[tasks.parent]\nfile = 'parent.luau'\n",
     )
     .unwrap();
     let project = root.join("child project");
@@ -41,13 +41,13 @@ fn listing_reads_the_nearest_manifest_without_loading_task_files() {
 [tasks.missing]
 file = 'missing.luau'
 [tasks.broken]
-file = 'broken.clj'
+file = 'broken.luau'
 description = """Only metadata
 fake task\u001b[31m\u2028end"""
 "#,
     )
     .unwrap();
-    fs::write(project.join("broken.clj"), "(").unwrap();
+    fs::write(project.join("broken.luau"), "(").unwrap();
 
     let listed = run(&nested, &["tasks"]);
     assert_success(&listed);
@@ -87,7 +87,7 @@ fake task\u001b[31m\u2028end"""
         project.join("fino.toml"),
         r#"version = 1
 [tasks."bad\u001b"]
-file = 'broken.clj'
+file = 'broken.luau'
 "#,
     )
     .unwrap();
@@ -100,11 +100,11 @@ file = 'broken.clj'
 }
 
 #[test]
-fn runs_mixed_language_dependencies_in_order_and_once_from_a_subdirectory() {
+fn runs_script_and_module_dependencies_in_order_and_once_from_a_subdirectory() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/project-tasks");
-    for file in ["fino.toml", "verify.luau", "report.clj"] {
+    for file in ["fino.toml", "verify.luau", "report.luau"] {
         fs::copy(demo.join(file), dir.join(file)).unwrap();
     }
     let nested = dir.join("nested");
@@ -113,7 +113,7 @@ fn runs_mixed_language_dependencies_in_order_and_once_from_a_subdirectory() {
     assert_success(&listed);
     assert_eq!(
         listed.stdout,
-        b"check\tRead the manifest from Luau.\ncount\tCount manifest lines from Fino Lisp.\nreport\tRun the Luau check and Lisp count, then report.\n"
+        b"check\tRead the manifest from Luau.\ncount\tCount manifest lines from a Luau module.\nreport\tRun the check and line count, then report.\n"
     );
 
     let output = run(
@@ -127,7 +127,7 @@ fn runs_mixed_language_dependencies_in_order_and_once_from_a_subdirectory() {
         .count();
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        format!("Luau read fino.toml\nLisp counted {lines} lines\n--help|--|two words\n")
+        format!("Luau read fino.toml\nLuau counted {lines} lines\n--help|--|two words\n")
     );
 }
 
@@ -160,8 +160,8 @@ fn a_failed_dependency_stops_later_initializers_and_groups_take_no_arguments() {
     fs::write(
         dir.join("fino.toml"),
         "version = 1\n[tasks.all]\ndepends = ['first', 'fail', 'later']\n\
-         [tasks.first]\nfile = 'first.luau'\n[tasks.fail]\nfile = 'fail.clj'\n\
-         [tasks.later]\nfile = 'later.clj'\n",
+         [tasks.first]\nfile = 'first.luau'\n[tasks.fail]\nfile = 'fail.luau'\n\
+         [tasks.later]\nfile = 'later.luau'\n",
     )
     .unwrap();
     fs::write(
@@ -170,13 +170,13 @@ fn a_failed_dependency_stops_later_initializers_and_groups_take_no_arguments() {
     )
     .unwrap();
     fs::write(
-        dir.join("fail.clj"),
-        "{:main (fn [ctx argv]\n (error \"dependency broke\"))}",
+        dir.join("fail.luau"),
+        "return {main = function()\n error(\"dependency broke\") end}",
     )
     .unwrap();
     fs::write(
-        dir.join("later.clj"),
-        "(print \"initializer\")\n{:main (fn [ctx argv] (print \"later\"))}",
+        dir.join("later.luau"),
+        "print(\"initializer\")\nreturn {main = function() print(\"later\") end}",
     )
     .unwrap();
 
@@ -189,10 +189,10 @@ fn a_failed_dependency_stops_later_initializers_and_groups_take_no_arguments() {
 
     let failed = run(dir, &["tasks", "run", "all"]);
     assert_error(&failed, "project task \"fail\"");
-    assert_error(&failed, "fail.clj:2: dependency broke");
+    assert_error(&failed, "fail.luau:2: dependency broke");
     assert_eq!(failed.stdout, b"first\n");
 
-    fs::write(dir.join("fail.clj"), "{:main (fn [ctx argv] nil)}").unwrap();
+    fs::write(dir.join("fail.luau"), "return {main = function() end}").unwrap();
     let success = run(dir, &["tasks", "run", "all"]);
     assert_success(&success);
     assert_eq!(success.stdout, b"first\ninitializer\nlater\n");

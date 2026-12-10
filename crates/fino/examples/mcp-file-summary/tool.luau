@@ -1,5 +1,5 @@
 --!strict
-local summary = require("../file-summary/main.clj")
+local summary = require("../file-summary/main.luau")
 local fs = require("@fino/fs-types")
 
 type Args = {file: string}

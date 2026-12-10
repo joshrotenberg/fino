@@ -25,15 +25,14 @@ use fino::{
 
 const USAGE: &str = "\
 Usage: fino [-i] FILE [ARG ...]
-       fino [-i] [--lang fino|luau] -e SOURCE [ARG ...]
+       fino [-i] [--lang luau] -e SOURCE [ARG ...]
        fino [-i] task FILE NAME [ARG ...]
        fino tasks
        fino tasks run NAME [ARG ...]
        fino tasks watch NAME [ARG ...]
        fino test [PATH] [--filter TEXT] [--json]
        fino check FILE
-       fino check [--lang fino|luau] -e SOURCE
-       fino emit FILE
+       fino check [--lang luau] -e SOURCE
        fino build [--bytecode] FILE -o APP
        fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
        fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
@@ -105,24 +104,17 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             };
             fino::check_inline_with_namespaces(language, text, namespaces)?;
         }
-        Some("check" | "emit") => {
+        Some("check") => {
             let [file] = rest else {
                 return Err(USAGE.into());
             };
-            let path = Path::new(file);
-            if first == "check" {
-                #[cfg(feature = "mcp")]
-                let namespaces = if mcp {
-                    namespaces.with_mcp()
-                } else {
-                    namespaces
-                };
-                fino::check_file_with_namespaces(path, namespaces)?;
+            #[cfg(feature = "mcp")]
+            let namespaces = if mcp {
+                namespaces.with_mcp()
             } else {
-                io::stdout()
-                    .lock()
-                    .write_all(fino::emit_file(path)?.as_bytes())?;
-            }
+                namespaces
+            };
+            fino::check_file_with_namespaces(Path::new(file), namespaces)?;
         }
         Some("build") if mcp => return Err("MCP is only available for direct script runs".into()),
         Some("build") => build(rest, namespaces)?,
@@ -175,13 +167,12 @@ fn inline_args(args: &[OsString]) -> Result<(InlineLanguage, &str, &[OsString]),
     let (language, args) = match args {
         [flag, value, rest @ ..] if flag == "--lang" => {
             let language = match value.to_str() {
-                Some("fino") => InlineLanguage::Fino,
                 Some("luau") => InlineLanguage::Luau,
-                _ => return Err("expected --lang fino or luau".into()),
+                _ => return Err("expected --lang luau".into()),
             };
             (language, rest)
         }
-        _ => (InlineLanguage::Fino, args),
+        _ => (InlineLanguage::Luau, args),
     };
     match args {
         [flag, source, rest @ ..] if flag == "-e" => Ok((
@@ -249,10 +240,7 @@ fn with_vm<T>(
         cli_repl::install_print(&lua)?;
     }
     interrupt.install_vm_hook(&lua);
-    execute(&lua).map_err(|error| match error.downcast::<mlua::Error>() {
-        Ok(error) => Box::new(fino::remap_runtime_error(&lua, *error)),
-        Err(error) => error,
-    })
+    execute(&lua)
 }
 
 fn cli_interrupt() -> Result<InterruptHandle, Box<dyn Error>> {

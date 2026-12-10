@@ -2,23 +2,31 @@ use std::{fs, io, process::Command};
 
 use fino::mlua::{Error, Function, Lua, Table, Value};
 
-const SCRIPT: &str = r#"(let [array (require "@fino/array")
-      price (fn [^{:price number} row] row.price)
-      at-least-ten (fn [^{:price number} row] (>= row.price 10))]
-  {:main (fn []
-           (let [rows [{:price 5} {:price 12} {:price 20}]
-                 selected (array.filter at-least-ten rows)
-                 prices (array.map price selected)]
-             (assert (rawequal (get rows 2) (get selected 1)))
-             (print (+ (get prices 1) (get prices 2)))))
-   :map array.map
-   :filter array.filter})
+const SCRIPT: &str = r#"--!strict
+local array = require("@fino/array")
+local function price(row: {price: number}): number
+    return row.price
+end
+local function atLeastTen(row: {price: number}): boolean
+    return row.price >= 10
+end
+return {
+    map = array.map,
+    filter = array.filter,
+    main = function()
+        local rows = {{price = 5}, {price = 12}, {price = 20}}
+        local selected = array.filter(atLeastTen, rows)
+        local prices = array.map(price, selected)
+        assert(rawequal(rows[2], selected[1]))
+        print(prices[1] + prices[2])
+    end,
+}
 "#;
 
 #[test]
 fn checker_infers_callback_and_result_types_and_cli_uses_the_shipped_module() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_fino"))
@@ -26,32 +34,28 @@ fn checker_infers_callback_and_result_types_and_cli_uses_the_shipped_module() ->
             .args(args)
             .output()
     };
-    let checked = run(&["check", "entry.clj"])?;
+    let checked = run(&["check", "entry.luau"])?;
     assert!(checked.status.success(), "{checked:?}");
     assert!(checked.stderr.is_empty(), "{checked:?}");
 
-    let cli = run(&["entry.clj"])?;
+    let cli = run(&["entry.luau"])?;
     assert!(cli.status.success(), "{cli:?}");
     assert_eq!(cli.stdout, b"32\n");
     for (original, bad, evidence) in [
         (
-            "(array.map price selected)",
-            "(array.map price [\"wrong\"])",
+            "array.map(price, selected)",
+            "array.map(price, {\"wrong\"})",
             "{ price: number }",
         ),
+        ("prices[1] + prices[2]", "string.upper(prices[1])", "number"),
         (
-            "(+ (get prices 1) (get prices 2))",
-            "(string.upper (get prices 1))",
-            "number",
-        ),
-        (
-            "(array.filter at-least-ten rows)",
-            "(array.filter at-least-ten [false])",
+            "array.filter(atLeastTen, rows)",
+            "array.filter(atLeastTen, {false})",
             "boolean",
         ),
     ] {
         fs::write(&entry, SCRIPT.replace(original, bad))?;
-        let rejected = run(&["check", "entry.clj"])?;
+        let rejected = run(&["check", "entry.luau"])?;
         assert!(!rejected.status.success(), "{rejected:?}");
         let diagnostic = String::from_utf8_lossy(&rejected.stderr);
         assert!(
@@ -65,7 +69,7 @@ fn checker_infers_callback_and_result_types_and_cli_uses_the_shipped_module() ->
 #[test]
 fn embedded_arrays_preserve_order_and_row_identity() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, SCRIPT)?;
     let lua = Lua::new();
     let exports = fino::load_module(&lua, &entry)?;
@@ -157,24 +161,32 @@ fn embedded_arrays_preserve_order_and_row_identity() -> fino::mlua::Result<()> {
     Ok(())
 }
 
-const GROUP_AND_SORT: &str = r#"(let [array (require "@fino/array")
-      label (fn [^{:label string :price number} row] row.label)
-      before? (fn [^{:label string :price number} a ^{:label string :price number} b]
-                (< a.price b.price))]
-  {:main (fn []
-           (let [rows [{:label "tea" :price 7} {:label "coffee" :price 4} {:label "tea" :price 2}]
-                 grouped (array.group-by label rows)
-                 sorted (array.sort before? rows)]
-             (assert (rawequal (get grouped.tea 2) (get sorted 1)))
-             (print (+ (:price (get grouped.tea 1)) (:price (get sorted 1))))))
-   :group-by array.group-by
-   :sort array.sort})
+const GROUP_AND_SORT: &str = r#"--!strict
+local array = require("@fino/array")
+type Row = {label: string, price: number}
+local function label(row: Row): string
+    return row.label
+end
+local function before(a: Row, b: Row): boolean
+    return a.price < b.price
+end
+return {
+    ["group-by"] = array["group-by"],
+    sort = array.sort,
+    main = function()
+        local rows = {{label = "tea", price = 7}, {label = "coffee", price = 4}, {label = "tea", price = 2}}
+        local grouped = array["group-by"](label, rows)
+        local sorted = array.sort(before, rows)
+        assert(rawequal(grouped.tea[2], sorted[1]))
+        print(grouped.tea[1].price + sorted[1].price)
+    end,
+}
 "#;
 
 #[test]
 fn checker_infers_group_keys_and_sort_element_types() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, GROUP_AND_SORT)?;
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_fino"))
@@ -182,32 +194,28 @@ fn checker_infers_group_keys_and_sort_element_types() -> io::Result<()> {
             .args(args)
             .output()
     };
-    let checked = run(&["check", "entry.clj"])?;
+    let checked = run(&["check", "entry.luau"])?;
     assert!(checked.status.success(), "{checked:?}");
     assert!(checked.stderr.is_empty(), "{checked:?}");
-    let cli = run(&["entry.clj"])?;
+    let cli = run(&["entry.luau"])?;
     assert!(cli.status.success(), "{cli:?}");
     assert_eq!(cli.stdout, b"9\n");
 
     for (original, bad, evidence) in [
         (
-            "(array.group-by label rows)",
-            "(array.group-by label [false])",
+            "array[\"group-by\"](label, rows)",
+            "array[\"group-by\"](label, {false})",
             "boolean",
         ),
         (
-            "(array.sort before? rows)",
-            "(array.sort before? [1 2])",
+            "array.sort(before, rows)",
+            "array.sort(before, {1, 2})",
             "number",
         ),
-        (
-            "(:price (get sorted 1))",
-            "(string.upper (:price (get sorted 1)))",
-            "string",
-        ),
+        ("sorted[1].price", "string.upper(sorted[1].price)", "string"),
     ] {
         fs::write(&entry, GROUP_AND_SORT.replace(original, bad))?;
-        let rejected = run(&["check", "entry.clj"])?;
+        let rejected = run(&["check", "entry.luau"])?;
         assert!(!rejected.status.success(), "{rejected:?}");
         let diagnostic = String::from_utf8_lossy(&rejected.stderr);
         assert!(
@@ -221,7 +229,7 @@ fn checker_infers_group_keys_and_sort_element_types() -> io::Result<()> {
 #[test]
 fn embedded_groups_and_sort_copy_containers_and_share_rows() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
-    let entry = dir.path().join("entry.clj");
+    let entry = dir.path().join("entry.luau");
     fs::write(&entry, GROUP_AND_SORT)?;
     let lua = Lua::new();
     let exports = fino::load_module(&lua, &entry)?;

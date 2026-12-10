@@ -56,7 +56,7 @@ def check(executable):
             try:
                 expect(b"coffee 18.00")
                 expect(b"fino=> ")
-                os.write(master, b"(i workspace)\r")
+                os.write(master, b":inspect workspace\r")
                 expect(b"label = \"coffee\"", b"price = 5", b"quantity = 4", b"total = 18")
                 expect(b"fino=> ")
                 fields = (b"workspace.label", b"workspace.price",
@@ -64,8 +64,7 @@ def check(executable):
                 os.write(master, b"workspace.\t")
                 assert b"workspace.note" not in expect(*fields)
                 # Ctrl-U clears the completed line before entering the edit.
-                os.write(master, b'\x15(set! workspace.note "fresh")\r')
-                expect(b"nil\r\n")
+                os.write(master, b'\x15workspace.note = "fresh"\r')
                 expect(b"fino=> ")
 
                 os.write(master, b"workspace.\t")
@@ -74,10 +73,7 @@ def check(executable):
                 expect(b'"fresh"\r\n')
                 expect(b"fino=> ")
                 # Populate more than 2**16 distinct names without sending a large line.
-                os.write(master, b'(let [n 0] (while (< n 65536) '
-                                 b'(rawset workspace (str "field" n) true) '
-                                 b'(set! n (+ n 1))))\r')
-                expect(b"nil\r\n")
+                os.write(master, b'for n = 0, 65535 do workspace["field" .. n] = true end\r')
                 expect(b"fino=> ")
                 os.write(master, b"workspace.\t")
                 expect(b"65541 matches", b"type a longer prefix")
@@ -87,13 +83,13 @@ def check(executable):
                 expect(b'"fresh"\r\n')
                 expect(b"fino=> ")
 
-                os.write(master, b"(do\r")
+                os.write(master, b"do\r")
                 expect(b"...=> ")
                 os.write(master, b"\x1b[200~\xff")
                 expect(b"invalid UTF-8 input", b"Press Ctrl-C to resume")
                 expect(b"discard=> ")
                 # Deliver the rest of the paste only after the decoder has failed.
-                os.write(master, b'(set! workspace.note "oops")\r\x1b[201~')
+                os.write(master, b'workspace.note = "oops"\r\x1b[201~')
                 expect(b"discard=> ")
                 os.write(master, b"\x03")
                 expect(b"fino=> ")

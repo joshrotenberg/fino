@@ -4,7 +4,7 @@ use fino::mlua::{Function, Lua, Table};
 
 fn main() -> fino::mlua::Result<()> {
     let lua = Lua::new();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/read-lines/main.clj");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/read-lines/main.luau");
     let module = fino::load_module(&lua, &script)?;
 
     let ctx = lua.create_table()?;

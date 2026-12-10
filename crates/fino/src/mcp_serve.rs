@@ -191,7 +191,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             let result = match result {
                 Ok(value) => CallToolResult::json(value),
                 Err(error) => {
-                    let error = fino::remap_runtime_error(&lua, error);
                     let _ = writeln!(io::stderr().lock(), "{error}");
                     CallToolResult::error("tool execution failed, see server stderr")
                 }

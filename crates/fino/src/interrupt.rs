@@ -84,8 +84,6 @@ struct Active {
     deadline: Option<Rc<Deadline>>,
 }
 
-// The compiler creates isolated transformer VMs synchronously on the
-// operation thread. Only Fino-owned VMs inherit this hook.
 thread_local! {
     static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
 }

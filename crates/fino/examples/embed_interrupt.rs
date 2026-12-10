@@ -3,7 +3,7 @@ use std::{path::Path, sync::mpsc, thread, time::Duration};
 use fino::{InterruptHandle, Interrupted};
 use mlua::{Function, Lua, Table};
 
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/embed-interrupt.clj");
+const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/embed-interrupt.luau");
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn main() -> mlua::Result<()> {

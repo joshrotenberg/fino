@@ -117,7 +117,7 @@ fn relevant(path: &Path, root: &Path, manifest: &Path) -> bool {
             !relative.iter().any(|component| component == ".git")
                 && matches!(
                     relative.extension().and_then(OsStr::to_str),
-                    Some("luau" | "lua" | "fino" | "clj")
+                    Some("luau" | "lua")
                 )
         })
 }

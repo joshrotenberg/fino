@@ -11,8 +11,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-const ENTRY: &str = "line-total/main.clj";
-const MACRO_CALL: &str = "Fino test: expanded thread-last";
+const ENTRY: &str = "line-total/main.luau";
 
 fn run(program: &Path, dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
     let mut child = Command::new(program)
@@ -69,38 +68,21 @@ fn verify_relocation(options: &[&str]) {
         .collect();
     assert_eq!(expected[1].stdout, b"coffee 18.00\n");
 
-    let edit = br#"(set! workspace.quantity 6)
-(rawequal workspace (refresh workspace))
+    let edit = br#"workspace.quantity = 6
+rawequal(workspace, refresh(workspace))
 workspace.total
-(rawequal workspace ((:discount (require "./rows")) 20 workspace))
+rawequal(workspace, require("./rows").discount(20, workspace))
 workspace.total
 "#;
     let args = ["-i", ENTRY, "coffee"];
     let expected_edit = run(&runner, root, &args, edit);
     assert_success(&expected_edit);
-    assert_eq!(
-        expected_edit.stdout,
-        b"coffee 18.00\nnil\ntrue\n27\ntrue\n24\n"
-    );
-    let unfinished = b"(let [\n";
+    assert_eq!(expected_edit.stdout, b"coffee 18.00\ntrue\n27\ntrue\n24\n");
+    let unfinished = b"do\n";
     let expected_error = run(&runner, root, &args, unfinished);
     assert!(!expected_error.status.success());
-    assert!(String::from_utf8_lossy(&expected_error.stderr).contains("incomplete REPL form"));
-
-    // Instrument the actual transformer call, not macro module initialization.
-    let flow = script_dir.join("flow.clj");
-    let source = fs::read_to_string(&flow).unwrap();
-    let insertion = "  (let [append-stage";
-    assert!(source.contains(insertion));
-    fs::write(
-        &flow,
-        source.replacen(
-            insertion,
-            &format!("  (print \"{MACRO_CALL}\")\n{insertion}"),
-            1,
-        ),
-    )
-    .unwrap();
+    assert!(String::from_utf8_lossy(&expected_error.stderr).contains("incomplete REPL"));
+    let rows = script_dir.join("rows.luau");
 
     let app_name = format!("line-total-app{EXE_SUFFIX}");
     let mut build = vec!["build"];
@@ -109,11 +91,6 @@ workspace.total
     let output = run(&runner, root, &build, b"");
     assert_success(&output);
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        stdout.lines().filter(|line| *line == MACRO_CALL).count(),
-        1,
-        "{stdout}"
-    );
     assert!(
         !stdout.contains("tea 18.00"),
         "build ran the entry: {stdout}"
@@ -121,11 +98,11 @@ workspace.total
 
     let built = root.join(&app_name);
     let last_good = fs::read(&built).unwrap();
-    fs::write(&flow, "(").unwrap();
+    fs::write(&rows, "(").unwrap();
     let failure = run(&runner, root, &build, b"");
     assert!(!failure.status.success());
     let error = String::from_utf8(failure.stderr).unwrap();
-    assert!(error.contains("flow.clj:1:1:"), "{error}");
+    assert!(error.contains("rows.luau:1:"), "{error}");
     assert!(
         fs::read(&built).unwrap() == last_good,
         "failed build changed executable"
@@ -150,7 +127,7 @@ workspace.total
         &relocated,
         install.path(),
         &["-i", "coffee"],
-        b"(h refresh)\n(s refresh)\n",
+        b":help refresh\n:source refresh\n",
     );
     assert_success(&lookup);
     assert!(lookup.stderr.is_empty(), "{lookup:?}");
@@ -158,14 +135,13 @@ workspace.total
         String::from_utf8(lookup.stdout).unwrap(),
         concat!(
             "coffee 18.00\n",
-            "refresh [^rows.Row row]\nmain.clj:5:15\n",
-            "main.clj:5:15\n(fn [^rows.Row row]\n",
-            "                (->> row (rows.discount 10)))\n",
+            "refresh (1 parameter)\nmain.luau:5\n",
+            "main.luau:5\nlocal function refresh(row: rows.Row): rows.Row\n",
+            "    return rows.discount(10, row)\nend\n",
         ),
     );
     for (args, expected) in arguments.iter().zip(expected) {
         let actual = run(&relocated, install.path(), args, b"");
-        // Byte-identical output includes zero transformer invocations at launch.
         assert_same(&actual, &expected);
     }
     assert_same(
@@ -176,19 +152,10 @@ workspace.total
         &run(&relocated, install.path(), &["-i", "coffee"], unfinished),
         &expected_error,
     );
-    let unavailable = run(
-        &relocated,
-        install.path(),
-        &["-i", "coffee"],
-        b"(reload refresh)\n(rawequal workspace (refresh workspace))\n",
-    );
-    assert_success(&unavailable);
-    assert!(String::from_utf8_lossy(&unavailable.stderr).contains("source-backed"));
-    assert_eq!(unavailable.stdout, b"coffee 18.00\ntrue\n");
 }
 
 #[test]
-fn relocated_expanded_source_app_matches_cli() {
+fn relocated_source_app_matches_cli() {
     verify_relocation(&[]);
 }
 

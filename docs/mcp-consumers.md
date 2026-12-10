@@ -4,7 +4,7 @@ The local MCP artifact supplies a tool name, description, input and output schem
 
 ## Search by description
 
-The playground search ranks distinct matching terms from the tool name, description, and exported binding. It returned the typed file-summary binding from an empty workspace. The Luau and Fino Lisp callers used that binding, returned the same word count, and ran as saved CLI scripts against a second input.
+This section records the mixed-language playground before the Luau-only pivot. The playground search ranks distinct matching terms from the tool name, description, and exported binding. It returned the typed file-summary binding from an empty workspace. The Luau and Fino Lisp callers used that binding, returned the same word count, and ran as saved CLI scripts against a second input.
 
 The table records three separate calls to the same MCP `search` tool. Pass the displayed text as the `query` argument.
 

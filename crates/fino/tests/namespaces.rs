@@ -67,8 +67,7 @@ fn typed_import_is_bound_to_each_hosts_provider() -> mlua::Result<()> {
     assert_eq!(printed.raw_get::<String>(1)?, "virtual text:virtual.txt");
 
     let mut repl = Repl::new(&lua, &script, lua.create_table()?, Value::Nil, ctx, args)?;
-    let ReplInput::Values(values) =
-        repl.eval("((:readFile (require \"@lune/fs\")) \"virtual.txt\")")?
+    let ReplInput::Values(values) = repl.eval("require(\"@lune/fs\").readFile(\"virtual.txt\")")?
     else {
         panic!("expected REPL values");
     };

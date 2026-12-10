@@ -67,7 +67,7 @@ fn cli_and_repl_settle_shared_deadlines() -> io::Result<()> {
     repl.stdin
         .take()
         .unwrap()
-        .write_all(b"(workspace.captured)\n(workspace.scoped)\n(workspace.healthy)\n")?;
+        .write_all(b"workspace.captured()\nworkspace.scoped()\nworkspace.healthy()\n")?;
     let output = repl.wait_with_output()?;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"\"recovered\"\n");

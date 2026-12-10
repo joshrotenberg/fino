@@ -2,10 +2,8 @@
 //! executing its runtime code.
 pub mod bundle;
 mod check;
-mod compiler;
 mod csv;
 mod environment;
-mod frontend;
 mod fs;
 mod http;
 mod interrupt;
@@ -29,7 +27,6 @@ pub use environment::environment;
 pub use fs::{disk_filesystem, filesystem};
 pub use http::HttpError;
 pub use interrupt::{DeadlineExceeded, InterruptHandle, Interrupted};
-pub use introspection::remap_runtime_error;
 pub use json::{encode_json, json_to_luau};
 pub use mlua;
 use mlua::{Function, Lua, Table, Value};
@@ -49,14 +46,12 @@ pub enum Entry {
 /// The language used to compile inline source.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 pub enum InlineLanguage {
-    Fino,
     Luau,
 }
 
 impl InlineLanguage {
     pub(crate) fn path(self) -> &'static Path {
         Path::new(match self {
-            Self::Fino => "<eval>.fino",
             Self::Luau => "<eval>.luau",
         })
     }
@@ -65,7 +60,7 @@ impl InlineLanguage {
 /// Compile inline source in the caller's VM. Relative imports resolve from
 /// the working directory at load time. Call the chunk with `(ctx, argv)`.
 pub fn load_inline(lua: &Lua, language: InlineLanguage, source: &str) -> mlua::Result<Function> {
-    modules::load_inline(lua, language, source).map_err(|error| remap_runtime_error(lua, error))
+    modules::load_inline(lua, language, source)
 }
 
 /// Check inline source and its imports without executing the compiled chunk.
@@ -97,14 +92,14 @@ pub struct LoadedFile {
 
 /// Load an entry file and tell a runner whether to print its first result.
 pub fn load_file(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
-    modules::load_entry(lua, path).map_err(|error| remap_runtime_error(lua, error))
+    modules::load_entry(lua, path)
 }
 
 /// Evaluate a file and return its exports in the supplied VM. Imports in that
 /// VM share their module cache. The caller retains control of native codegen,
 /// globals, and the capabilities passed to exported functions.
 pub fn load_module(lua: &Lua, path: &Path) -> mlua::Result<Table> {
-    let export = modules::eval_file(lua, path).map_err(|error| remap_runtime_error(lua, error))?;
+    let export = modules::eval_file(lua, path)?;
     module_exports(path, export)
 }
 
@@ -142,13 +137,4 @@ pub fn check_file(path: &Path) -> Result<(), String> {
 /// Check a file for a host that supplies the given optional namespaces.
 pub fn check_file_with_namespaces(path: &Path, namespaces: Namespaces) -> Result<(), String> {
     check::check_file(path, namespaces)
-}
-
-/// Return a module's Luau source, expanding macros for Fino files.
-pub fn emit_file(path: &Path) -> Result<String, String> {
-    let canonical = path
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let module = modules::ModuleSource::read(&canonical)?;
-    Ok(module.generated.map_or(module.original, |code| code.text))
 }
