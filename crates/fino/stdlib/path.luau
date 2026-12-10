@@ -5,4 +5,16 @@ local function join(ctx: types.Context, base: string, child: string): string
     return ctx.path.join(base, child)
 end
 
-return {join = join}
+local function normalize(ctx: types.NormalizeContext, value: string): string
+    return ctx.path.normalize(value)
+end
+
+local function basename(ctx: types.BasenameContext, value: string): string?
+    return ctx.path.basename(value)
+end
+
+local function dirname(ctx: types.DirnameContext, value: string): string
+    return ctx.path.dirname(value)
+end
+
+return {join = join, normalize = normalize, basename = basename, dirname = dirname}

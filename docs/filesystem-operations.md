@@ -23,6 +23,24 @@ cargo run --locked -p fino -- crates/fino/examples/fs-write.luau "$demo/report.b
 
 The script expects a new path. It replaces its initial file with a three-byte binary payload and prints `file 3 bytes`. The integration test runs the same script from the CLI and from Rust with disk and virtual providers. [Runnable script](../crates/fino/examples/fs-write.luau)
 
+## Lexical path operations
+
+`@fino/path` works on UTF-8 strings using the host OS's path rules. These operations use path components and require no filesystem access.
+
+```luau
+local path = require("@fino/path")
+
+local report = path.normalize(ctx, "reports/./draft/../final.csv")
+local name = path.basename(ctx, report) -- "final.csv"
+local parent = path.dirname(ctx, report) -- "reports"
+```
+
+- `normalize(ctx, value)` removes redundant separators and `.`, folds a name followed by `..`, keeps unmatched `..` in a relative path, and stops at the root of a rooted path. An empty relative result becomes `.`. On Windows it keeps verbatim and device paths as supplied.
+- `basename(ctx, value)` returns the OS filename component, or `nil` for roots, empty inputs, `.`, and paths whose final component is `..`.
+- `dirname(ctx, value)` returns the OS parent path. A root remains a root, and an empty relative parent becomes `.`. This preserves interior `..` components unless the caller normalizes the path first. On POSIX, component lookup skips a trailing `/.`, so `basename(ctx, "a/.")` gives `a` and `dirname(ctx, "a/.")` gives `.`.
+
+The CLI supplies these functions in `ctx.path`. A caller-owned VM can use `fino::native_paths(&lua)` or implement just the operations it calls. The existing `path-types.Context` still describes a join-only provider. Each new wrapper has its own context type, and `host.Context` describes the full CLI provider with all four path methods. [Provider types](../crates/fino/stdlib/path-types.luau) · [CLI and embedding tests](../crates/fino/tests/path_operations.rs)
+
 ## Directory walking
 
 `fs.walk(ctx, directory, maxDepth?)` returns a lazy iterator of entries with `path`, `name`, `kind`, and `depth`. It starts with the root's children at depth one and yields directories before their descendants, with siblings in name order. Omit the limit to walk the entire tree or pass a non-negative integer. Zero yields no entries. The iterator treats provider-reported symlinks as leaves.

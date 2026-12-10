@@ -1,6 +1,7 @@
 """Run the compatibility fixtures against the pinned releases."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -55,6 +56,46 @@ def expect(name, result, expected):
         raise SystemExit(f"{name}: expected {expected!r}, got {actual!r}\nstderr: {result.stderr}")
 
 
+def check_paths(fino, lune, lute, scratch):
+    (scratch / "existing").mkdir()
+    (scratch / "path-compat.txt").write_bytes(b"control")
+    lune_result = run([lune, "run", HERE / "lune-paths.luau"], cwd=scratch)
+    if json.loads(lune_result.stdout) != {
+        "direct": "control", "dotted": "control", "hasPath": False, "missing": False,
+    } or lune_result.stderr:
+        raise SystemExit(f"unexpected Lune path probe: {lune_result!r}")
+
+    entries = {
+        "Fino": [fino, HERE / "fino-paths.luau"],
+        "Lute": [lute, "run", HERE / "lute-paths.luau"],
+    }
+    results = {}
+    for name, command in entries.items():
+        output = run(command, cwd=scratch)
+        if output.stderr:
+            raise SystemExit(f"{name} path diagnostics: {output.stderr}")
+        results[name] = json.loads(output.stdout)
+
+    fino_rows, lute_rows = results["Fino"], results["Lute"]
+    if [row[:2] for row in fino_rows] != [row[:2] for row in lute_rows]:
+        raise SystemExit(f"Fino and Lute normalization differ: {results!r}")
+    differences = {
+        f[0]: [f[2:], l[2:]]
+        for f, l in zip(fino_rows, lute_rows)
+        if f[2:] != l[2:]
+    }
+    if differences != {
+        ".": [[False, "."], [".", "."]],
+        "..": [[False, "."], ["..", "."]],
+        "a//b/": [["b", "a"], ["b", "a/"]],
+        "a/../..": [[False, "a/.."], ["..", "a/.."]],
+        "a/.": [["a", "."], [".", "a"]],
+    }:
+        raise SystemExit(f"unexpected Fino/Lute basename or dirname results: {differences!r}")
+    print(f"paths: Fino and Lute agree on {len(fino_rows)} normalizations, with five basename or dirname differences")
+    print("paths: Lune reads through an existing parent and reports a missing parent")
+
+
 def check_async(lune, lute, fino):
     env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
     # Lune 0.11.2 binds port zero but its handle does not expose the assigned port.
@@ -101,6 +142,10 @@ def main():
         (root / "binary.bin").write_bytes(b"\x00\xff\n")
         (root / "nested" / "inner.txt").write_text("nested\n")
         (scratch / "cwd.txt").write_text("cwd fixture\n")
+        if os.name == "posix":
+            path_scratch = scratch / "paths"
+            path_scratch.mkdir()
+            check_paths(args.fino, args.lune, args.lute, path_scratch)
         env = {**os.environ, "FINO_COMPAT_OVERLAY": "parent value", "FINO_COMPAT_PARENT": "inherited"}
         for name, expected in EXPECTED.items():
             runner = getattr(args, name)

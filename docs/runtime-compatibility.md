@@ -18,7 +18,9 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/lune-fs.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-paths.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute.luau crates/fino/examples/runtime-compat/lute-async.luau
+/path/to/lute check crates/fino/examples/runtime-compat/lute-paths.luau
 ```
 
 The Fino and Lute check commands were run separately and passed. The Lune entries were run. The filesystem fixture compares paths as strings and uses a POSIX separator in the Lune adapter. The upstream fixtures have been verified on macOS arm64. [Fino platform qualification](runtime-qualification.md)
@@ -49,6 +51,22 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 [Fino provider](../crates/fino/src/fs.rs) · [Lune fs definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/types.d.luau) · [Lute @std/fs](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/fs.luau) · [Lute @lute/fs definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau)
 
 The first Fino adapter exposes `readFile(path): string` and `readDir(path): {string}` under `@lune/fs`. Names and bytes come from the host's registered provider. The type fixture uses real disk input in the CLI and a virtual filesystem when embedded. [Resolver and grants](runtime-namespaces.md)
+
+## Paths
+
+On macOS arm64, `@fino/path.normalize` and Lute's `@std/path/posix.normalize` agreed on 13 inputs, including empty paths, redundant separators, Unicode, parents beyond a relative start or absolute root, and a path through a nonexistent parent. Fino returns a string directly. Lute returns a structured path that the fixture formats as a string. [Fino path operations](filesystem-operations.md#lexical-path-operations) · [Lute POSIX path source](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/path/posix/init.luau)
+
+Fino's basename and dirname use the host's filename and parent components. The fixture recorded these differences from Lute's POSIX split. Both runtimes returned the same basename and dirname for the other eight inputs.
+
+| Input | Fino basename / dirname | Lute basename / dirname |
+| --- | --- | --- |
+| `.` | `nil` / `.` | `.` / `.` |
+| `..` | `nil` / `.` | `..` / `.` |
+| `a//b/` | `b` / `a` | `b` / `a/` |
+| `a/../..` | `nil` / `a/..` | `..` / `a/..` |
+| `a/.` | `a` / `.` | `.` / `a` |
+
+Lune 0.11.2 rejected the `@lune/path` import. Its `fs.readFile` read through `existing/../path-compat.txt` and failed on `missing/../path-compat.txt`. The lexical normalizers returned `path-compat.txt` for the latter string. [Shared path workload](../crates/fino/examples/runtime-compat/path-workload.luau) · [Lune filesystem source](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/src/lib.rs)
 
 ## Subprocesses
 

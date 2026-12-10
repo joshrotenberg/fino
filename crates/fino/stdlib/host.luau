@@ -25,6 +25,9 @@ export type Context = env.Context
     & io.ErrorContext
     & io.ErrorWriteContext
     & path.Context
+    & path.NormalizeContext
+    & path.BasenameContext
+    & path.DirnameContext
     & process.Context
     & process.SpawnContext
     & process.PipelineContext
