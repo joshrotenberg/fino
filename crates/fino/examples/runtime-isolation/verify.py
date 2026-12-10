@@ -1,0 +1,169 @@
+"""Replay one .finomcp artifact locally and optionally in a pinned Smol pack."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from time import monotonic
+from uuid import uuid4
+
+HERE = Path(__file__).resolve().parent
+ENGINE_VERSION = "smolvm 1.37.5"
+EXPECTED = {"file": "notes.txt", "bytes": 18, "lines": 3, "words": 4}
+GUEST = "/tmp/fino-replay"
+
+
+def run(*args, timeout=25):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise ValueError(f"{args!r} exited {result.returncode}\n{result.stdout}{result.stderr}")
+    return result.stdout
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def publish(runner, scratch, payload):
+    artifacts = [payload / "file-summary.finomcp", scratch / "repeat.finomcp"]
+    for index, artifact in enumerate(artifacts):
+        source = scratch / f"source-{index}"
+        for relative in ("mcp-file-summary/tool.luau", "file-summary/main.luau", "file-summary/types.luau"):
+            output = source / relative
+            output.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(HERE.parent / relative, output)
+        tool = source / "mcp-file-summary/tool.luau"
+        run(runner, "--mcp", "mcp", "publish", "--fs-read", tool, "-o", artifact)
+        shutil.rmtree(source)
+    if artifacts[0].read_bytes() != artifacts[1].read_bytes():
+        raise ValueError("separate input trees produced different artifacts")
+    return artifacts[0]
+
+
+def offline_replay(engine, pack, expected_pack, guest_runner, payload, artifact):
+    actual_version = run(engine, "--version").strip()
+    if actual_version != ENGINE_VERSION:
+        raise ValueError(f"expected {ENGINE_VERSION}, got {actual_version}")
+    if sha256(pack) != expected_pack:
+        raise ValueError("pack SHA-256 does not match the requested identity")
+
+    guest_runner_digest = sha256(guest_runner)
+    artifact_digest = sha256(artifact)
+
+    # Preserve only this verifier's engine state if deletion cannot be confirmed.
+    state = Path(tempfile.mkdtemp(prefix="fino-replay-engine-"))
+    name = f"fino-replay-{uuid4().hex}"
+    storage = None
+
+    def smol(command, *args):
+        return run(engine, "machine", command, "--state-dir", state, *args)
+
+    def inspect_machine():
+        machines = json.loads(smol("ls", "--json"))
+        return next((machine for machine in machines if machine["name"] == name), None)
+
+    def check_policy():
+        machine = inspect_machine()
+        if machine is None or machine.get("network") is not False or any(
+            machine.get(field, True) for field in ("mounts", "disks", "ports", "shared_folders", "credentials")
+        ):
+            raise ValueError("guest must have networking disabled and no attachments or credentials")
+
+    def guest(*argv):
+        return smol("exec", "--name", name, "--stream", "--timeout", "15s", "--", *argv)
+
+    started = monotonic()
+    try:
+        smol("create", "--from", pack, "--name", name, "--cpus", "1", "--mem", "512")
+        storage = Path(smol("data-dir", "--name", name).strip())
+        check_policy()
+        smol("start", "--name", name)
+        check_policy()
+        for flags in ((), ("-6",)):
+            if guest("ip", *flags, "route", "show", "default").strip():
+                raise ValueError("offline guest has a default route")
+
+        guest("mkdir", "-p", f"{GUEST}/data")
+        # An existing guest-only sibling distinguishes confinement from a missing file.
+        guest("touch", f"{GUEST}/outside-grant.txt")
+        for source, dest, mode in (
+            (guest_runner, "fino", "755"),
+            (artifact, artifact.name, "644"),
+            (payload / "replay.luau", "replay.luau", "644"),
+            (payload / "data/notes.txt", "data/notes.txt", "644"),
+        ):
+            smol("cp", "--mode", mode, source, f"{name}:{GUEST}/{dest}")
+        path = f"{GUEST}/{artifact.name}"
+        binary = f"{GUEST}/fino"
+        actual = [line.split()[0] for line in guest("sha256sum", binary, path).splitlines()]
+        if actual != [guest_runner_digest, artifact_digest]:
+            raise ValueError("staged runner or artifact differs from its selected input")
+        report = json.loads(guest(binary, "--mcp", f"{GUEST}/replay.luau", binary, f"{GUEST}/data", path))
+    finally:
+        try:
+            if inspect_machine() is not None:
+                smol("delete", "--name", name, "--force")
+            if inspect_machine() is not None or (storage and storage.exists()):
+                raise ValueError("guest or guest storage survived deletion")
+            shutil.rmtree(state)
+        except Exception as error:
+            raise RuntimeError(f"could not confirm guest cleanup in {state}") from error
+
+    if sha256(pack) != expected_pack:
+        raise ValueError("offline replay changed the base pack")
+    return report, round((monotonic() - started) * 1000, 1), guest_runner_digest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ("runner", "engine", "pack", "guest-runner"):
+        parser.add_argument("--" + option, type=Path, required=option == "runner")
+    parser.add_argument("--pack-sha256")
+    args = parser.parse_args()
+    guest_options = (args.engine, args.pack, args.pack_sha256, args.guest_runner)
+    if any(guest_options) and not all(guest_options):
+        parser.error("offline replay needs --engine, --pack, --pack-sha256 and --guest-runner")
+
+    runner = args.runner.resolve(strict=True)
+    runner_digest = sha256(runner)
+    run(runner, "--mcp", "check", HERE / "replay.luau")
+    with tempfile.TemporaryDirectory(prefix="fino-replay-") as temp:
+        root = Path(temp).resolve()
+        payload = root / "payload"
+        data = payload / "data"
+        data.mkdir(parents=True)
+        (data / "notes.txt").write_bytes(b"one two\n\nlast word")
+        (root / "private.txt").write_bytes(b"not selected as input")
+        (payload / "outside-grant.txt").touch()
+        entry = payload / "replay.luau"
+        shutil.copyfile(HERE / "replay.luau", entry)
+        artifact = publish(runner, root, payload)
+
+        started = monotonic()
+        local = json.loads(run(runner, "--mcp", entry, runner, data, artifact))
+        local_ms = round((monotonic() - started) * 1000, 1)
+        if local["value"] != EXPECTED or not (local["rejected_missing"] and local["rejected_traversal"]):
+            raise ValueError(f"unexpected local report: {local}")
+        evidence = {
+            "artifact_sha256": sha256(artifact), "runner_sha256": runner_digest,
+            "local_ms": local_ms, "report": local,
+        }
+        if all(guest_options):
+            guest_runner = args.guest_runner.resolve(strict=True)
+            offline, offline_ms, guest_runner_digest = offline_replay(
+                args.engine.resolve(strict=True), args.pack.resolve(strict=True), args.pack_sha256,
+                guest_runner, payload, artifact,
+            )
+            if offline != local:
+                raise ValueError(f"report mismatch: local {local!r}, guest {offline!r}")
+            evidence.update(offline_ms=offline_ms, pack_sha256=args.pack_sha256,
+                            engine=ENGINE_VERSION, guest_runner_sha256=guest_runner_digest)
+        print(json.dumps(evidence, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

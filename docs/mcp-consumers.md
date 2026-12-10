@@ -24,7 +24,7 @@ The lifecycle probe submitted three simultaneous calls. It admitted two and repo
 
 The guest used SmolVM 1.37.5 on macOS arm64 with the existing `fino-runtime.smolmachine` pack. Its SHA-256 remained `294f763ef1e5d9e5da0ea16ab6ecbe8148be0ec89c9ab8340eaabdebb876c7a8` across the lifecycle probe.
 
-The probe exercised the playground's published source modules. The next isolation milestone is to stage a current `.finomcp` artifact and declared inputs in a compatible guest runner, grant only the requested directory, and replay the same MCP discovery and call through the local and isolated providers. [Isolation epic #14](https://github.com/joshrotenberg/fino/issues/14)
+This earlier probe exercised the playground's published source modules. The current replay publishes a plain Luau `.finomcp` artifact and compares the same discovery and call through the local runner and an offline guest. [Execution provider contract and verifier](execution-providers.md#published-tool-replay) · [Isolation epic #14](https://github.com/joshrotenberg/fino/issues/14)
 
 From the playground checkout's `experiments/fino-mcp` directory, use its existing host binary, prepared pack, and matching engine.
 
