@@ -1,6 +1,6 @@
 # Lune and Lute compatibility inventory
 
-The inventory covers the pinned CLIs and namespaces. The fixtures compare filesystem access, subprocesses, scheduling, and buffered loopback HTTP in plain Luau. They run on macOS arm64 and use disposable files, a Python child process, and loopback-only listeners. Fino's first compatibility import is the read-only `@lune/fs` subset. [Runtime foundation epic](https://github.com/joshrotenberg/fino/issues/8)
+This is the starting inventory for feature-for-feature coverage of the pinned releases. The library table records families. Individual commands, APIs, supported platforms, and migration paths are tracked as their fixtures are added. The current fixtures compare filesystem and path operations, subprocesses, scheduling, and loopback HTTP in plain Luau. They run on macOS arm64 and use disposable files, a Python child process, and loopback-only listeners. Fino provides the read-only `@lune/fs` adapter. [Milestone criteria](runtime-plan.md#lune-and-lute-feature-parity) · [Tracking issue #8](https://github.com/joshrotenberg/fino/issues/8)
 
 ## Release pins
 
@@ -35,7 +35,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | --- | --- | --- | --- |
 | Run and package | `run`, `list`, `build`, `repl` | `run`, `compile` | Saved and inline scripts, `-i`, `tasks`, `build` |
 | Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and a CLI test runner. Luau lint, editor setup and an `@std/test` adapter remain open. |
-| Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; two `@lune/fs` imports |
+| Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
 | Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides a scoped HTTP client and loopback server. General sockets and WebSockets remain open. |
 | Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,array}`; other codecs, time, regex and crypto pending |
