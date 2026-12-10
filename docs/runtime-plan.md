@@ -53,6 +53,8 @@ The file-summary project qualifies an external Luau formatter in check-only and 
 
 The Lute lint and transform fixture compares diagnostic ranges with Fino and checks edits on a separate output file. [Lint, fixes, and transform workflow](lint-transforms.md)
 
+The editor fixture resolves `@fino` modules in a real Luau LSP session and compares diagnostic locations with `fino check`. [Editor definitions](editor-definitions.md)
+
 1. Use the published `.finomcp` artifact to qualify isolated execution with declared inputs, deadlines, cancellation, and repeatable teardown. [Execution provider contract](execution-providers.md) · [Isolation epic](https://github.com/joshrotenberg/fino/issues/14)
 2. Build plain Luau equivalents of one Due session workflow and one Seguimi review workflow. Use those applications to settle opt-in APIs for sessions, streaming, interruption, and durable tool results. [Agent tooling epic](https://github.com/joshrotenberg/fino/issues/15)
 3. Keep broadening the Lune and Lute inventory through runnable compatibility fixtures. Pick API shims and module aliases where they help real projects migrate. Use Bun as the model for the combined run, check, test, watch, package, and build workflow. [Compatibility epic](https://github.com/joshrotenberg/fino/issues/8) · [Developer tooling epic](https://github.com/joshrotenberg/fino/issues/11)
