@@ -5,14 +5,16 @@ local json = require("@fino/json")
 
 type Object = {[string]: unknown}
 local ctx, argv = host.arguments(...)
-local raced = string.match(argv[3] or "", "[/\\]raced$") ~= nil
+local scenario = assert(string.match(argv[3] or "", "([^/\\]+)$"), "expected a named fixture workspace")
+local provider = if string.match(scenario, "^codex") then "codex" else "claude"
+local raced = string.match(scenario, "%-raced$") ~= nil
 local stage = "discover"
 local session = "resident-reference"
 local firstRun = "run-one"
 local nextRun = "run-two"
 
 local function snapshot(run: string, status: string?, text: string?): Object
-    return {run = run, session = session, provider = "claude", state = if status then "finished" else "running",
+    return {run = run, session = session, provider = provider, state = if status then "finished" else "running",
         result = if status then {status = status, text = text or ""} else json.null}
 end
 
@@ -21,6 +23,11 @@ local function item(cursor: number, run: string, kind: string, data: Object?): O
 end
 
 local function textItem(cursor: number, run: string, text: string, parent: string?): Object
+    if provider == "codex" then
+        return item(cursor, run, "native", {provider = "codex",
+            method = if parent then "item/reasoning/textDelta" else "item/agentMessage/delta",
+            params = {threadId = "native-thread", turnId = "native-turn", itemId = "item", delta = text}})
+    end
     return item(cursor, run, "native", {provider = "claude", event = {type = "stream_event",
         parent_tool_use_id = parent, event = {type = "content_block_delta", delta = {type = "text_delta", text = text}}}})
 end
@@ -35,7 +42,8 @@ local function call(name: unknown, args: Object): Object
         stage = "spawn"
         return {outcome = "ok", sessions = {{session_id = "native-history-id", provider = "claude", state = "at-rest"}}}
     elseif name == "spawn" then
-        assert(stage == "spawn" and args.provider == "claude" and args.access == "read" and args.timeout_ms == 20000)
+        assert(stage == "spawn" and args.access == "read" and args.timeout_ms == 20000)
+        assert(args.provider == provider, "unexpected Due backend")
         assert(args.prompt == "Write a long numbered list of kinds of trees, one per line.")
         stage = "live"
         return snapshot(firstRun)
@@ -55,20 +63,21 @@ local function call(name: unknown, args: Object): Object
             assert(args.after == 0)
             stage = "live-read"
             return page({item(1, firstRun, "run_admitted"), textItem(2, "another-run", "wrong run"),
-                textItem(3, firstRun, "nested text", "tool-call"), textItem(4, firstRun, "oak")}, 4)
+                textItem(3, firstRun, "nested text", "tool-call"), textItem(4, firstRun, ""),
+                textItem(5, firstRun, "oak")}, 5)
         elseif stage == "interrupted" then
-            assert(args.after == 4)
-            stage = "settled"
-            return page({item(5, firstRun, "run_finished")}, 5)
-        elseif stage == "followed" then
             assert(args.after == 5)
+            stage = "settled"
+            return page({item(6, firstRun, "run_finished")}, 6)
+        elseif stage == "followed" then
+            assert(args.after == 6)
             stage = "follow-page-two"
-            return page({item(6, nextRun, "run_admitted"), textItem(7, nextRun, "fino-due-")}, 7, 10)
+            return page({item(7, nextRun, "run_admitted"), textItem(8, nextRun, "fino-due-")}, 8, 11)
         end
-        assert(stage == "follow-page-two" and args.after == 7)
+        assert(stage == "follow-page-two" and args.after == 8)
         stage = "follow-settled"
-        return page({textItem(8, firstRun, "previous run"), textItem(9, nextRun, "follow-up"),
-            item(10, nextRun, "run_finished")}, 10)
+        return page({textItem(9, firstRun, "previous run"), textItem(10, nextRun, "follow-up"),
+            item(11, nextRun, "run_finished")}, 11)
     elseif name == "interrupt" then
         assert(stage == "live-read" and args.run == firstRun)
         if raced then

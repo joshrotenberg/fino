@@ -116,35 +116,45 @@ fn the_luau_due_workflow_streams_interrupts_and_follows_up_after_settlement()
     let check = command().arg("check").arg(&entry).output()?;
     assert!(check.status.success(), "{check:?}");
 
-    let output = command()
-        .arg(&entry)
-        .arg(&server)
-        .arg(root.path())
-        .output()?;
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stdout)?,
-        concat!(
-            "discovered 1 session(s)\n",
-            "live oak\n",
-            "cancelled first run\n",
-            "live fino-due-\n",
-            "live follow-up\n",
-            "released session: fino-due-follow-up\n",
-        )
-    );
+    for (name, provider) in [("claude", None), ("codex", Some("codex"))] {
+        let workspace = root.path().join(name);
+        fs::create_dir(&workspace)?;
+        let output = command()
+            .arg(&entry)
+            .arg(&server)
+            .arg(workspace)
+            .args(provider)
+            .output()?;
+        assert!(output.status.success(), "{provider:?}: {output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout)?,
+            concat!(
+                "discovered 1 session(s)\n",
+                "live oak\n",
+                "cancelled first run\n",
+                "live fino-due-\n",
+                "live follow-up\n",
+                "released session: fino-due-follow-up\n",
+            )
+        );
 
-    let raced = root.path().join("raced");
-    fs::create_dir(&raced)?;
-    let output = command().arg(entry).arg(server).arg(raced).output()?;
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("Due run settled before cancellation"),
-        "{output:?}"
-    );
-    assert_eq!(
-        String::from_utf8(output.stdout)?,
-        "discovered 1 session(s)\nlive oak\n"
-    );
+        let raced = root.path().join(format!("{name}-raced"));
+        fs::create_dir(&raced)?;
+        let output = command()
+            .arg(&entry)
+            .arg(&server)
+            .arg(raced)
+            .args(provider)
+            .output()?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Due run settled before cancellation"),
+            "{output:?}"
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout)?,
+            "discovered 1 session(s)\nlive oak\n"
+        );
+    }
     Ok(())
 }

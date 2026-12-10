@@ -5,6 +5,7 @@ local session_list = require("./session-list")
 local view = require("./session-view")
 
 type Object = {[string]: unknown}
+export type Provider = "claude" | "codex"
 export type Run = {
     read reference: agent.Run,
     read read_events: () -> {agent.Event},
@@ -43,9 +44,14 @@ local function discover(client: mcp.Client): {view.Session}
     return result.sessions
 end
 
-local function claudeText(item: Object): string?
+local function nativeText(item: Object, provider: Provider): string?
     local data = object(item.data, "invalid Due native item data")
-    if data.provider ~= "claude" then return nil end
+    if data.provider ~= provider then return nil end
+    if provider == "codex" then
+        if data.method ~= "item/agentMessage/delta" then return nil end
+        local params = object(data.params, "invalid Codex message delta")
+        return if type(params.delta) == "string" then params.delta else nil
+    end
     local native = object(data.event, "invalid Claude item")
     if native.type ~= "stream_event" or type(native.parent_tool_use_id) == "string" then return nil end
     local event = object(native.event, "invalid Claude stream event")
@@ -67,8 +73,8 @@ local function outcome(snapshot: Object): agent.Outcome
     return {state = "failed", message = if type(message) == "string" then message else tostring(result.status)}
 end
 
-local function spawn(client: mcp.Client, turn: agent.Turn): Resident
-    local started = call(client, "spawn", {provider = "claude", access = "read", prompt = turn.prompt,
+local function spawn(client: mcp.Client, provider: Provider, turn: agent.Turn): Resident
+    local started = call(client, "spawn", {provider = provider, access = "read", prompt = turn.prompt,
         timeout_ms = turn.timeout_ms})
     local session = started.session
     assert(type(session) == "string" and #session > 0, "Due spawn returned no session reference")
@@ -78,7 +84,8 @@ local function spawn(client: mcp.Client, turn: agent.Turn): Resident
 
     local function handle(snapshot: Object): Run
         local id = snapshot.run
-        assert(type(id) == "string" and #id > 0 and snapshot.session == session, "invalid Due run references")
+        assert(type(id) == "string" and #id > 0 and snapshot.session == session and snapshot.provider == provider,
+            "invalid Due run references or provider")
         active = id
         local sequence = 0
         local finished = false
@@ -106,8 +113,8 @@ local function spawn(client: mcp.Client, turn: agent.Turn): Resident
                         local event: agent.Event = {kind = "started", run_id = id, sequence = nextSequence}
                         table.insert(events, event)
                     elseif item.kind == "native" then
-                        local text = claudeText(item)
-                        if text == nil then continue end
+                        local text = nativeText(item, provider)
+                        if text == nil or #text == 0 then continue end
                         nextSequence += 1
                         local event: agent.Event = {kind = "text", run_id = id, sequence = nextSequence, delta = text}
                         table.insert(events, event)

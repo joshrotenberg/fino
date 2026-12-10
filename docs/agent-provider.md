@@ -34,18 +34,28 @@ The CLI first checks that its ordinary context is ungranted, then injects a step
 
 ## Due resident workflow
 
-`workflow.luau` uses opt-in MCP to discover native sessions and launch a read-only Claude worker in an existing directory. It prints live text, interrupts the first run, drains that run's journal through settlement, then starts and releases a follow-up on the same worker. It uses Due 0.2.1 and a configured Claude installation when run against the real server.
+`workflow.luau` uses opt-in MCP to discover native sessions and launch a read-only Claude or Codex worker in an existing directory. It prints live text, interrupts the first run, drains that run's journal through settlement, then starts and releases a follow-up on the same worker. The real server smoke uses Due 0.2.1 and an authenticated installation of the selected provider. The default is `claude`.
 
 ```sh
 fino --mcp check crates/fino/examples/mcp-due/workflow.luau
-fino --mcp crates/fino/examples/mcp-due/workflow.luau "$(command -v due)" /path/to/workspace
+fino --mcp crates/fino/examples/mcp-due/workflow.luau "$(command -v due)" /path/to/workspace codex
 cargo test --locked --features mcp --test mcp_due
+python3 crates/fino/examples/mcp-due/verify-resident.py --fino /path/to/fino
 ```
 
 Due's discovery rows contain native IDs. The resident controls use opaque run and session references issued by the active MCP connection. The adapter projects that session's forward-only item stream into typed start, text, and finished events. It observes the terminal run snapshot before draining the final page, and holds follow-up until the caller has received the terminal event. The demo budgets 20 seconds per worker turn, 12 seconds per MCP call, and 45 seconds overall. An unusually slow Due stop can reach the MCP deadline before Due reports settlement.
 
-The scripted stdio peer checks request order, the read-only and timeout arguments, and release. It includes text from another run and a nested Claude stream alongside the active run's text, and splits the follow-up's journal across two pages after its snapshot is already terminal. The workflow checks that the adapter holds a follow-up locally until it delivers settlement. A second fixture run completes the first turn just before the interrupt and checks that the workflow reports the race. This example uses the generic agent event and outcome types as a resident-only adapter. The replayable provider contract, a second native backend, and CLI parity are separate acceptance steps.
+The scripted stdio peer checks request order, the read-only and timeout arguments, and release for both providers. It includes text from another run, a nested Claude stream or a Codex reasoning event, and a follow-up journal spread across two pages after its snapshot is terminal. The workflow holds a follow-up locally until it delivers settlement. Another fixture completes the first turn just before the interrupt and checks that the workflow reports the race. The example uses the generic agent event and outcome types in a resident-only adapter.
 
-A live smoke against Due 0.2.1 on macOS arm64 used an empty temporary workspace. Claude streamed the start of the tree list, settled as cancelled, and returned `fino-due-follow-up` on the same resident session. The script released the session and exited in 6.57 seconds end to end.
+The Python 3.11+ parity verifier runs on POSIX systems. It starts two live workers per selected provider, one through raw MCP and one through Fino, in separate empty workspaces. Both paths check discovery, live text before cancellation, exact-run interruption, draining pending journal pages after settlement, a new run on the same session, and worker release. The verifier compares the reported discovery count, first-run status, and final `fino-due-follow-up` marker. Its raw path also checks the terminal journal record and native conversation ID, and asks Due directly about the stale run. The Luau path holds premature follow-ups and handles stale interrupts locally. The fixture supplies nonempty discovery data and both providers' text event formats.
 
-[Workflow](../crates/fino/examples/mcp-due/workflow.luau) · [Due adapter](../crates/fino/examples/mcp-due/resident.luau) · [Stdio fixture](../crates/fino/tests/fixtures/due-resident-stdio.luau)
+The verifier normally shuts down Due over MCP stdin. If shutdown exceeds its deadline, it kills the process group it launched. Tear-down of any worker which started a separate process group still depends on Due and the native provider.
+
+Both routes passed on macOS arm64 with Due 0.2.1. Each discovered zero existing sessions, cancelled the first run, and returned the marker in the follow-up before releasing the worker. The ranges cover two smoke runs per route, including provider startup and calls.
+
+| Provider CLI | Direct MCP | Fino |
+| --- | ---: | ---: |
+| Claude Code 2.1.339 | 7.95–21.56 s | 5.10–6.69 s |
+| Codex CLI 0.173.0 | 7.72–9.61 s | 8.50–10.47 s |
+
+[Workflow](../crates/fino/examples/mcp-due/workflow.luau) · [Due adapter](../crates/fino/examples/mcp-due/resident.luau) · [Stdio fixture](../crates/fino/tests/fixtures/due-resident-stdio.luau) · [Live parity verifier](../crates/fino/examples/mcp-due/verify-resident.py)

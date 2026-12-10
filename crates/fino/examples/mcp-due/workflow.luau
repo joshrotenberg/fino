@@ -28,14 +28,16 @@ local function observe(ctx: Context, run: due.Run, onFirstText: (() -> ())?): ag
 end
 
 local function main(ctx: Context, argv: mcp.Args)
-    assert(#argv == 2, "expected DUE DIRECTORY")
+    assert(#argv == 2 or #argv == 3, "expected DUE DIRECTORY [claude|codex]")
+    local provider = argv[3] or "claude"
+    assert(provider == "claude" or provider == "codex", "expected provider claude or codex")
     local options = {command = argv[1], args = {"mcp", "--cwd", argv[2]}}
     local settings: mcp.Settings = {timeout_ms = 12000}
     task.with_timeout(ctx, 45, function()
         mcp.with_stdio(ctx, options, function(client: mcp.Client): boolean
             local sessions = due.discover(client)
             ctx.io["write-line"](`discovered {#sessions} session(s)`)
-            local worker = due.spawn(client, {prompt = "Write a long numbered list of kinds of trees, one per line.",
+            local worker = due.spawn(client, provider, {prompt = "Write a long numbered list of kinds of trees, one per line.",
                 timeout_ms = 20000})
             local nextTurn = {prompt = "Reply with just: fino-due-follow-up", timeout_ms = 20000}
             local first = observe(ctx, worker.first, function()
@@ -44,7 +46,7 @@ local function main(ctx: Context, argv: mcp.Args)
                 assert(pending == nil and reason == "busy", "Due accepted a follow-up before settlement")
             end)
             assert(first.state == "cancelled", "expected the first Due run to be cancelled, got " .. first.state)
-            ctx.io["write-line"]("cancelled first run")
+            ctx.io["write-line"](first.state .. " first run")
 
             local followUp = assert(worker.follow_up(nextTurn))
             assert(followUp.reference.session_id == worker.first.reference.session_id, "Due opened another session")
