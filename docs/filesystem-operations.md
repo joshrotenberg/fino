@@ -36,6 +36,21 @@ fs.copy_file(ctx, "report.csv", "archive/report.csv", {overwrite = true})
 
 The disk provider stages the copy in a sibling file and publishes the completed file. Overwrite replaces the destination entry, so publication never writes through a final symlink and self-copy with overwrite preserves the bytes. On Unix the copy uses the source's basic read, write, and execute bits. Durability across a crash follows the filesystem's buffering and sync policy. The provider checks for interruption before starting the synchronous copy. Embedded callers can use the disk provider or supply the narrow `CopyFileContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_copy_file.rs)
 
+## Directory copy
+
+```luau
+local fs = require("@fino/fs")
+fs.copy_dir(ctx, "report", "archive/report")
+```
+
+`fs.copy_dir(ctx, source, destination)` recursively copies a directory to a new name. Both paths must name an entry without trailing separators, and the destination parent must exist. The disk provider checks that the destination is absent and outside the source tree. A symlink at either endpoint raises. Inside the tree, empty directories and binary files are copied, and symlinks retain their original target text, including dangling and cyclic links. Relative links are interpreted from their new location.
+
+The disk provider copies into a temporary sibling directory and publishes the finished tree with an exclusive rename. Copy errors and destination collisions leave the existing entry intact, and Fino attempts to remove the staging directory on return. Source directory handles keep the traversal from following a symlink substituted for a directory. The provider reads the live tree, so edits during a copy can affect the result or cause the copy to fail. Deadline and interruption checks run between entries and immediately before publication.
+
+Copies preserve the owner, group, and other permission bits for regular files and directories. Copies get new timestamps and separate files for hard-linked inputs. Extended attributes and ACLs are outside this operation's metadata contract.
+
+The disk provider supports macOS, Linux, and Android on filesystems with native exclusive rename. The comparison currently covers macOS arm64. A Rust host can supply its own `ctx.fs.copy_dir(source, destination)` function on any platform. [Compatibility results](runtime-compatibility.md#directory-copy)
+
 ## File move
 
 ```luau

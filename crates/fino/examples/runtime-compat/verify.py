@@ -350,6 +350,94 @@ def check_copy_file(name, command, scratch):
     return len(expected.split())
 
 
+def tree_snapshot(path):
+    if path.is_symlink():
+        return ("link", os.readlink(path))
+    if path.is_dir():
+        return {child.name: tree_snapshot(child) for child in path.iterdir()}
+    return path.read_bytes() if path.exists() else None
+
+
+def check_copy_dir(name, command, scratch):
+    root = scratch / f"{name}-copy-dir"
+    (root / "source/nested").mkdir(parents=True)
+    (root / "source/empty").mkdir()
+    payload = b"payload\x00\xff\n"
+    (root / "source/nested/data").write_bytes(payload)
+    (root / "empty").mkdir()
+    (root / "control").mkdir()
+    (root / "control/keep").write_bytes(b"control")
+    for existing in ["existing", "overwrite", "nested-dest-link"]:
+        (root / existing / "nested").mkdir(parents=True)
+        (root / existing / "only").write_bytes(b"old")
+    (root / "overwrite/nested/data").write_bytes(b"old")
+    (root / "nested-dest-link/nested/data").symlink_to("../../control/keep")
+    (root / "over-file").write_bytes(b"old")
+    (root / "source-link").symlink_to("source")
+    for destination in ["to-link", "overwrite-link"]:
+        (root / destination).symlink_to("control")
+    (root / "to-dangling").symlink_to("missing-target")
+    (root / "nested-links").mkdir()
+    (root / "nested-links/file").symlink_to("../control/keep")
+    (root / "nested-links/dir").symlink_to("../control")
+    (root / "nested-dangling").mkdir()
+    (root / "nested-dangling/link").symlink_to("../missing-source-target")
+
+    copied = {"nested": {"data": payload}, "empty": {}}
+    cases = [
+        ("source", "fresh", False),
+        ("empty", "empty-copy", False),
+        ("missing-source", "from-missing", False),
+        ("source", "existing", False),
+        ("source", "overwrite", True),
+        ("source", "over-file", True),
+        ("source-link", "from-link", False),
+        ("source", "to-link", False),
+        ("source", "overwrite-link", True),
+        ("source", "to-dangling", True),
+        ("nested-links", "links-copy", False),
+        ("nested-dangling", "dangling-copy", False),
+        ("source", "nested-dest-link", True),
+    ]
+    successes = {
+        "fino": {
+            "fresh": copied,
+            "empty-copy": {},
+            "links-copy": {"file": ("link", "../control/keep"), "dir": ("link", "../control")},
+            "dangling-copy": {"link": ("link", "../missing-source-target")},
+        },
+        "lune": {
+            "fresh": copied,
+            "empty-copy": {},
+            "overwrite": copied,
+            "over-file": copied,
+            "from-link": copied,
+            "overwrite-link": copied,
+            "links-copy": {"file": b"control", "dir": {"keep": b"control"}},
+            "nested-dest-link": copied,
+        },
+        "lute": {},
+    }[name]
+    for source, destination, overwrite in cases:
+        expected = tree_snapshot(root)
+        args = [source, destination]
+        if name == "lune" and overwrite:
+            args.append("overwrite")
+        result = run([*command, HERE / f"{name}-copy-dir.luau", *args], cwd=root)
+        expect(f"{name} copy directory {source} to {destination}", result,
+               ["ok" if destination in successes else "error"])
+        if destination in successes:
+            expected[destination] = successes[destination]
+        elif name == "lute" and destination in {"over-file", "to-dangling"}:
+            # On macOS the failed directory copy removed the destination entry.
+            del expected[destination]
+            if destination == "to-dangling":
+                expected["missing-target"] = b""
+        if tree_snapshot(root) != expected:
+            raise SystemExit(f"{name} directory copy changed unexpected entries: {source} to {destination}")
+    return f"{len(cases)} directory copy cases passed"
+
+
 def check_move_file(name, command, scratch):
     if name == "lute":
         result = run([*command, HERE / "lute-move-file.luau"], cwd=scratch)
@@ -590,6 +678,7 @@ def main():
             removal_cases = check_rmdir(name, command, scratch)
             file_cases = check_remove_file(name, command, scratch)
             copy_cases = check_copy_file(name, command, scratch)
+            dir_copy = check_copy_dir(name, command, scratch) if sys.platform == "darwin" else "directory copy comparison skipped"
             move_result = check_move_file(name, command, scratch)
             symlink_result = check_symlinks(name, command, scratch) if os.name == "posix" else "symlink fixture skipped"
             hard_link_result = check_hard_links(name, command, scratch)
@@ -603,7 +692,7 @@ def main():
             print(
                 f"{name}: {len(expected)} filesystem/process probes, 8 mkdir, "
                 f"{removal_cases} rmdir, {file_cases} file removal and {copy_cases} file copy cases passed, "
-                f"{move_result}, {symlink_result}, {hard_link_result}"
+                f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
     for check in (check_scheduler, check_http):

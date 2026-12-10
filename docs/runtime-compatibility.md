@@ -23,6 +23,7 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-rmdir.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-remove-file.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-copy-file.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-copy-dir.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-move-file.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-symlinks.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-hard-links.luau
@@ -37,6 +38,7 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 /path/to/lute check crates/fino/examples/runtime-compat/lute-rmdir.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-remove-file.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-copy-file.luau
+/path/to/lute check crates/fino/examples/runtime-compat/lute-copy-dir.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-move-file.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-symlinks.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-hard-links.luau
@@ -134,6 +136,22 @@ The macOS arm64 fixture compared 12 cases with Fino `copy_file`, Lune 0.11.2 `co
 | Copy a file to itself | With overwrite, succeeds and preserves the bytes. | With overwrite, reports success and truncates the file in this fixture. | Reports success and preserves the bytes. |
 
 [Fino copy API](filesystem-operations.md#file-copy) · [Shared fixture](../crates/fino/examples/runtime-compat/copy-file-workload.luau)
+
+### Directory copy
+
+The macOS arm64 verifier checks 13 cases with Fino `copy_dir`, Lune 0.11.2 `copy`, and Lute 1.0.0 `copy`. It compares binary bytes, empty directories, symlink text, and the rest of each fixture tree, including the symlink targets.
+
+| Case | Fino | Lune 0.11.2 | Lute 1.0.0 |
+| --- | --- | --- | --- |
+| Fresh destination | Copies the tree. | Copies the tree. | Raises for a directory source. |
+| Existing file or directory | Raises and preserves the entry. | With overwrite, replaces the entire entry. Destination-only files are removed. | Raises. An existing directory survives. In the regular-file case the failed copy removed the destination. |
+| Source link to a directory | Raises and preserves the link. | Copies the target tree. | Raises. |
+| Destination link to a directory | Raises and preserves the link and target. | With overwrite, replaces the symlink with the copied tree and preserves the target. | Raises and preserves the link and target. |
+| Dangling destination link | Raises and keeps the link dangling. | Raises and keeps the link dangling. | Raises, removes the link, and leaves an empty file at its former target. |
+| Symlinks inside the source | Copies the original link text, including for dangling links. | Copies the target file or directory. A dangling link raises. | Raises for the directory source. |
+| Link inside an existing destination | Raises and preserves the link and target. | With overwrite, replaces the existing directory and preserves the link's external target. | Raises and preserves the destination and link target. |
+
+[Fino copy API](filesystem-operations.md#directory-copy) · [Verifier](../crates/fino/examples/runtime-compat/verify.py) · [Lune copy declaration](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/types.d.luau) · [Lute copy declaration](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau)
 
 ### File move
 

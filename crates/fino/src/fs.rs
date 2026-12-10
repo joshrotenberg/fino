@@ -10,6 +10,7 @@ mod glob;
 mod rename;
 mod symlink;
 mod temporary;
+mod tree;
 mod watch;
 mod write;
 
@@ -107,6 +108,12 @@ fn copy_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> 
             "fs.copy_file {source:?} to {destination:?}: {error}"
         ))
     })
+}
+
+fn copy_dir(_: &Lua, (source, destination): (Value, Value)) -> mlua::Result<()> {
+    let source = link_name(&source, "fs.copy_dir")?;
+    let destination = link_name(&destination, "fs.copy_dir")?;
+    tree::copy_dir(Path::new(source.as_ref()), Path::new(destination.as_ref()))
 }
 
 fn move_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> mlua::Result<()> {
@@ -265,6 +272,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     provider.raw_set("rmdir", lua.create_function(rmdir)?)?;
     provider.raw_set("remove_file", lua.create_function(remove_file)?)?;
     provider.raw_set("copy_file", lua.create_function(copy_file)?)?;
+    provider.raw_set("copy_dir", lua.create_function(copy_dir)?)?;
     provider.raw_set("move_file", lua.create_function(move_file)?)?;
     provider.raw_set("symlink", lua.create_function(create_symlink)?)?;
     provider.raw_set("read_link", lua.create_function(read_link)?)?;

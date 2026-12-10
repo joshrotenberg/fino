@@ -92,7 +92,7 @@ fn rename_entry(source: &Path, destination: &Path, overwrite: bool) -> io::Resul
 }
 
 #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
-fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
+pub(super) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
 
     renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE)?;

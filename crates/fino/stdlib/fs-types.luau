@@ -12,6 +12,9 @@ export type CopyFileOptions = {overwrite: boolean?}
 export type CopyFileContext = {
     read fs: {read copy_file: (source: string, destination: string, options: CopyFileOptions?) -> ()},
 }
+export type CopyDirContext = {
+    read fs: {read copy_dir: (source: string, destination: string) -> ()},
+}
 export type MoveFileOptions = {overwrite: boolean?}
 export type MoveFileContext = {
     read fs: {read move_file: (source: string, destination: string, options: MoveFileOptions?) -> ()},

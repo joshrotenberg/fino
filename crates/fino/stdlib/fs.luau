@@ -22,6 +22,10 @@ local function copyFile(ctx: types.CopyFileContext, source: string, destination:
     ctx.fs.copy_file(source, destination, options)
 end
 
+local function copyDir(ctx: types.CopyDirContext, source: string, destination: string)
+    ctx.fs.copy_dir(source, destination)
+end
+
 local function moveFile(ctx: types.MoveFileContext, source: string, destination: string, options: MoveFileOptions?)
     ctx.fs.move_file(source, destination, options)
 end
@@ -91,6 +95,6 @@ end
 return {
     ["read-lines"] = readLines, write = write, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
     symlink = symlink, read_link = readLink, hard_link = hardLink,
-    mkdir = mkdir, rmdir = rmdir, metadata = metadata, list = list, walk = walk,
+    mkdir = mkdir, rmdir = rmdir, copy_dir = copyDir, metadata = metadata, list = list, walk = walk,
     temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,
 }

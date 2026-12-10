@@ -17,6 +17,7 @@ export type Context = env.Context
     & fs.ReadLinkContext
     & fs.HardLinkContext
     & fs.CopyFileContext
+    & fs.CopyDirContext
     & fs.MoveFileContext
     & fs.MkdirContext
     & fs.RmdirContext
