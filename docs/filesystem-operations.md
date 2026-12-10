@@ -53,6 +53,19 @@ fs.mkdir(ctx, "reports/archive", {parents = true})
 
 The CLI provides `ctx.fs.mkdir` on its disk-backed context. Embedded callers can use `fino::disk_filesystem(&lua)` or supply `mkdir(path, options?)` on their own `ctx.fs` table. The Luau wrapper accepts the narrow `MkdirContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_mkdir.rs)
 
+## Directory removal
+
+```luau
+local fs = require("@fino/fs")
+
+fs.rmdir(ctx, "scratch/empty")
+fs.rmdir(ctx, "scratch/reports", {recursive = true})
+```
+
+`fs.rmdir(ctx, path, options?)` removes an empty directory by default. Set `recursive = true` to remove a directory and its contents. A missing directory or a regular file raises in either mode. The path must name a directory and may have trailing separators. The disk provider rejects roots, a final `.` or `..`, and symlinks at the destination, including ones with trailing separators. Recursive removal unlinks symlinks inside the tree and preserves their targets. The OS resolves the path leading up to the destination. A recursive removal that encounters a filesystem error may already have removed some entries.
+
+The disk provider checks for an interrupt before starting and performs the removal synchronously. Embedded callers can use the disk provider or supply `rmdir(path, options?)` on their own `ctx.fs` table. The wrapper accepts the narrow `RmdirContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_rmdir.rs)
+
 ## Directory walking
 
 `fs.walk(ctx, directory, maxDepth?)` returns a lazy iterator of entries with `path`, `name`, `kind`, and `depth`. It starts with the root's children at depth one and yields directories before their descendants, with siblings in name order. Omit the limit to walk the entire tree or pass a non-negative integer. Zero yields no entries. The iterator treats provider-reported symlinks as leaves.

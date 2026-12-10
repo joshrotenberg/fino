@@ -28,6 +28,18 @@ MKDIR = {
     "lune": "ok ok ok ok ok error error error",
     "lute": "ok error error ok ok error ok error",
 }
+RMDIR = {
+    "fino": "ok error ok error error error error",
+    "lune": "ok ok ok error error error error",
+    "lute": "ok error ok error ok error ok",
+}
+# Outcome, followed by survival of the plain symlink, its target's sentinel,
+# the trailing-slash symlink's target directory, and the dangling symlink.
+RMDIR_LINKS = {
+    "fino": ("ok error error error", (True, True, True, True)),
+    "lune": ("ok ok ok ok", (False, True, False, False)),
+    "lute": ("ok error ok ok", (True, False, False, True)),
+}
 ASYNC = [
     "scheduler: immediate spawn, deferred callback, timer, cancellation",
     "http: loopback POST, bytes, headers, non-success response, server close",
@@ -149,6 +161,59 @@ def check_mkdir(name, command, scratch):
         raise SystemExit(f"{name} mkdir altered an existing file")
 
 
+def check_rmdir(name, command, scratch):
+    destination = scratch / f"{name}-rmdir"
+    (destination / "empty").mkdir(parents=True)
+    for path in ["nonempty", "tree/nested"]:
+        directory = destination / path
+        directory.mkdir(parents=True)
+        (directory / "sentinel").write_bytes(b"control")
+    existing_file = destination / "file"
+    existing_file.write_bytes(b"control")
+    args = ["."] if name == "fino" else []
+    expected = RMDIR[name]
+    links = os.name == "posix"
+    if links:
+        for path in ["outside", "plain-target", "trailing-target"]:
+            (destination / path).mkdir()
+            (destination / path / "sentinel").write_bytes(b"control")
+        (destination / "links").mkdir()
+        (destination / "links/inside-link").symlink_to("../outside", target_is_directory=True)
+        (destination / "plain-link").symlink_to("plain-target", target_is_directory=True)
+        (destination / "trailing-link").symlink_to("trailing-target", target_is_directory=True)
+        (destination / "dangling").symlink_to("absent", target_is_directory=True)
+        args.append("links")
+        link_results, surviving = RMDIR_LINKS[name]
+        expected += f" {link_results}"
+    expect(f"{name} rmdir", run([*command, HERE / f"{name}-rmdir.luau", *args], cwd=destination), [expected])
+    for path in ["empty", "tree"]:
+        if (destination / path).exists():
+            raise SystemExit(f"{name} rmdir did not remove {path}")
+    nonempty = destination / "nonempty"
+    if name == "lune":
+        if nonempty.exists():
+            raise SystemExit("Lune did not remove nonempty directory by default")
+    elif (nonempty / "sentinel").read_bytes() != b"control":
+        raise SystemExit(f"{name} rmdir altered a nonempty directory without recursion")
+    if existing_file.read_bytes() != b"control":
+        raise SystemExit(f"{name} rmdir altered an existing file")
+    if links:
+        actual = (
+            (destination / "plain-link").is_symlink(),
+            (destination / "plain-target/sentinel").is_file(),
+            (destination / "trailing-target").is_dir(),
+            (destination / "dangling").is_symlink(),
+        )
+        if (actual != surviving or not (destination / "trailing-link").is_symlink()
+                or not (destination / "plain-target").is_dir()
+                or (destination / "links").exists()
+                or (destination / "outside/sentinel").read_bytes() != b"control"):
+            raise SystemExit(f"{name} rmdir symlink case left an unexpected tree: {actual}")
+        if name == "fino" and (destination / "trailing-target/sentinel").read_bytes() != b"control":
+            raise SystemExit("Fino rmdir altered the trailing-slash symlink target")
+    return len(expected.split())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in EXPECTED:
@@ -176,6 +241,7 @@ def main():
             runner = getattr(args, name)
             command = [runner] if name == "fino" else [runner, "run"]
             check_mkdir(name, command, scratch)
+            removal_cases = check_rmdir(name, command, scratch)
             result = run(
                 [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"],
                 env=env,
@@ -183,7 +249,7 @@ def main():
             expect(name, result, expected)
             if (scratch / "mutation").exists():
                 raise SystemExit(f"{name}: mutation fixture did not remove its directory")
-            print(f"{name}: {len(expected)} filesystem/process probes and 8 mkdir cases passed")
+            print(f"{name}: {len(expected)} filesystem/process probes, 8 mkdir and {removal_cases} rmdir cases passed")
     check_async(args.lune, args.lute, args.fino)
 
 

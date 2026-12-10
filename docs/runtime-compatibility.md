@@ -20,9 +20,11 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 ./target/debug/fino check crates/fino/examples/runtime-compat/lune-fs.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-paths.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-mkdir.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-rmdir.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute.luau crates/fino/examples/runtime-compat/lute-async.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-paths.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-mkdir.luau
+/path/to/lute check crates/fino/examples/runtime-compat/lute-rmdir.luau
 ```
 
 The Fino and Lute check commands were run separately and passed. The Lune entries were run. The filesystem fixture compares paths as strings and uses a POSIX separator in the Lune adapter. The upstream fixtures have been verified on macOS arm64. [Fino platform qualification](runtime-qualification.md)
@@ -48,7 +50,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Read a file as bytes | `ctx.fs.read` preserves CRLF, NUL and non-UTF-8 bytes. A missing read raises. | `@lune/fs.readFile` passed the same cases. | `@std/fs.readFileToString` passed the same cases. |
 | List immediate names and kinds | `@fino/fs.list` returns records with `name` and `kind`. | `readDir` returns names. The adapter calls `isFile` and `isDir` for kind. | `listDirectory` returns records with `name` and `type`, including `"dir"`. |
 | Find regular `*.txt` files recursively | `fs.glob(ctx, root, "**/*.txt")` matched both top-level and nested files. | The adapter recurses with `readDir` and applies a suffix filter. | The adapter calls the iterator from `@std/fs.walk` directly and applies a suffix filter. A separate manual test with a generic `for` loop raised a yield-boundary error. |
-| Create directory, write and replace a file, read byte size, remove | `@fino/fs.mkdir`, `write` and `metadata` cover creation, whole-file writes and file sizes. Directory removal remains separate provider work. [Filesystem operations](filesystem-operations.md) | Passed with `writeDir`, `writeFile`, `metadata`, `removeFile` and `removeDir`. | Passed with `createDirectory`, `writeStringToFile`, `metadata`, `remove` and `removeDirectory`. The probe also exercised `@lute/fs.stat`. |
+| Create directory, write and replace a file, read byte size, remove | `@fino/fs.mkdir`, `write`, `metadata`, and `rmdir` cover directory creation and removal, whole-file writes, and file sizes. [Filesystem operations](filesystem-operations.md) | Passed with `writeDir`, `writeFile`, `metadata`, `removeFile` and `removeDir`. | Passed with `createDirectory`, `writeStringToFile`, `metadata`, `remove` and `removeDirectory`. The probe also exercised `@lute/fs.stat`. |
 
 [Fino provider](../crates/fino/src/fs.rs) · [Lune fs definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/types.d.luau) · [Lute @std/fs](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/fs.luau) · [Lute @lute/fs definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau)
 
@@ -69,6 +71,20 @@ The macOS arm64 fixture ran eight directory creation cases against each pinned r
 | File at a parent component | Error | Error | Error |
 
 [Fino directory API](filesystem-operations.md#directory-creation) · [Shared fixture](../crates/fino/examples/runtime-compat/mkdir-workload.luau)
+
+### Directory removal
+
+On macOS arm64, all three runtimes removed an empty directory and a recursively targeted tree. All three raised for a file or missing path in the default mode, and preserved the target of a symlink inside a tree they removed. The fixture also checked these outcomes.
+
+| Case | Fino `rmdir` | Lune 0.11.2 `removeDir` | Lute 1.0.0 `removeDirectory` |
+| --- | --- | --- | --- |
+| Nonempty directory, default | Error, contents preserved | Removes the directory and its contents | Error, contents preserved |
+| Missing path or file, recursive | Error | Error with its default | Reports success, existing file preserved |
+| Directory symlink, recursive | Error, link and target preserved | Removes the link and preserves its target | Error after removing contents from the target in this fixture |
+| Directory symlink with trailing slash, recursive | Error, link and target preserved | Removes the target and leaves the link | Removes the target and leaves the link |
+| Dangling symlink, recursive | Error, link preserved | Removes the link | Reports success and leaves the link |
+
+Lune uses its default recursive behavior for every call. Lute's recursive cases use `{recursive = true}`. [Fino removal API](filesystem-operations.md#directory-removal) · [Shared fixture](../crates/fino/examples/runtime-compat/rmdir-workload.luau)
 
 ## Paths
 

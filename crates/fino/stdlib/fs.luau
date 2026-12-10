@@ -5,6 +5,7 @@ local watching = require("@fino/fs-watch")
 local task = require("@fino/task-types")
 
 export type MkdirOptions = types.MkdirOptions
+export type RmdirOptions = types.RmdirOptions
 
 local function write(ctx: types.WriteContext, path: string, contents: string)
     ctx.fs.write(path, contents)
@@ -12,6 +13,10 @@ end
 
 local function mkdir(ctx: types.MkdirContext, path: string, options: MkdirOptions?)
     ctx.fs.mkdir(path, options)
+end
+
+local function rmdir(ctx: types.RmdirContext, path: string, options: RmdirOptions?)
+    ctx.fs.rmdir(path, options)
 end
 
 local function metadata(ctx: types.MetadataContext, path: string): types.Metadata?
@@ -57,6 +62,7 @@ local function glob(ctx: types.GlobContext, directory: string, pattern: string):
 end
 
 return {
-    ["read-lines"] = readLines, write = write, mkdir = mkdir, metadata = metadata, list = list, walk = walk,
+    ["read-lines"] = readLines, write = write, mkdir = mkdir, rmdir = rmdir, metadata = metadata,
+    list = list, walk = walk,
     temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,
 }

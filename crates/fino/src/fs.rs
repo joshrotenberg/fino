@@ -1,4 +1,8 @@
-use std::{fs, io, time::UNIX_EPOCH};
+use std::{
+    fs, io,
+    path::{Path, is_separator},
+    time::UNIX_EPOCH,
+};
 
 use mlua::{BorrowedStr, Error, Lua, MaybeSend, Table, Value};
 
@@ -19,20 +23,28 @@ fn path_error(operation: &str, path: &str, error: io::Error) -> Error {
     Error::runtime(format!("{operation} {path:?}: {error}"))
 }
 
+fn boolean_option(options: Value, operation: &str, name: &str) -> mlua::Result<bool> {
+    match options {
+        Value::Nil => Ok(false),
+        Value::Table(options) => match options.raw_get::<Value>(name)? {
+            Value::Nil => Ok(false),
+            Value::Boolean(value) => Ok(value),
+            _ => Err(Error::runtime(format!(
+                "{operation} expects a boolean {name} option"
+            ))),
+        },
+        _ => Err(Error::runtime(format!(
+            "{operation} expects an options table"
+        ))),
+    }
+}
+
 fn mkdir(_: &Lua, (path, options): (Value, Value)) -> mlua::Result<()> {
     let path = path_string(&path, "fs.mkdir")?;
     if path.is_empty() {
         return Err(Error::runtime("fs.mkdir expects a non-empty path"));
     }
-    let parents = match options {
-        Value::Nil => false,
-        Value::Table(options) => match options.raw_get::<Value>("parents")? {
-            Value::Nil => false,
-            Value::Boolean(parents) => parents,
-            _ => return Err(Error::runtime("fs.mkdir expects a boolean parents option")),
-        },
-        _ => return Err(Error::runtime("fs.mkdir expects an options table")),
-    };
+    let parents = boolean_option(options, "fs.mkdir", "parents")?;
     crate::InterruptHandle::check_active()?;
     let result = if parents {
         fs::create_dir_all(path.as_ref())
@@ -40,6 +52,32 @@ fn mkdir(_: &Lua, (path, options): (Value, Value)) -> mlua::Result<()> {
         fs::create_dir(path.as_ref())
     };
     result.map_err(|error| path_error("fs.mkdir", &path, error))
+}
+
+fn rmdir(_: &Lua, (path, options): (Value, Value)) -> mlua::Result<()> {
+    let path = path_string(&path, "fs.rmdir")?;
+    let recursive = boolean_option(options, "fs.rmdir", "recursive")?;
+    // A trailing separator can make the OS look through a final symlink.
+    let trimmed = path.trim_end_matches(is_separator);
+    let target = Path::new(trimmed);
+    if target.file_name().is_none() || trimmed.rsplit(is_separator).next() == Some(".") {
+        return Err(Error::runtime(format!(
+            "fs.rmdir {path:?}: expected a named directory"
+        )));
+    }
+    crate::InterruptHandle::check_active()?;
+    let failure = |error| path_error("fs.rmdir", &path, error);
+    if !fs::symlink_metadata(target).map_err(failure)?.is_dir() {
+        return Err(Error::runtime(format!(
+            "fs.rmdir {path:?}: expected a directory"
+        )));
+    }
+    let result = if recursive {
+        fs::remove_dir_all(target)
+    } else {
+        fs::remove_dir(target)
+    };
+    result.map_err(failure)
 }
 
 fn kind(file_type: fs::FileType) -> &'static str {
@@ -94,7 +132,7 @@ pub fn filesystem(
 }
 
 /// Create a disk-backed `ctx.fs` with byte reads and writes, metadata,
-/// directory creation and listing, globbing, and scope-owned temporary paths and watches.
+/// directory creation, removal and listing, globbing, and scope-owned temporary paths and watches.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
     provider.raw_set(
@@ -109,6 +147,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     provider.raw_set("mkdir", lua.create_function(mkdir)?)?;
+    provider.raw_set("rmdir", lua.create_function(rmdir)?)?;
     provider.raw_set(
         "metadata",
         lua.create_function(|lua, value: Value| {
