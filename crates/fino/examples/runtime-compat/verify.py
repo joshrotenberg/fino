@@ -58,10 +58,8 @@ MOVE_FILE_LINKS = {
     "fino": "ok ok ok error ok error ok ok ok",
     "lune": "ok error ok error ok ok ok ok ok",
 }
-ASYNC = [
-    "scheduler: immediate spawn, deferred callback, timer, cancellation",
-    "http: loopback POST, bytes, headers, non-success response, server close",
-]
+SCHEDULER = "scheduler: immediate spawn, deferred callback, timer, elapsed wait, cancellation"
+HTTP = "http: loopback POST, bytes, headers, non-success response, server close"
 FINO_SCHEDULER = [
     "spawn", "body", "defer", "timer", "cancel scope",
     "second timer", "second timer again", "second done",
@@ -131,7 +129,15 @@ def check_paths(fino, lune, lute, scratch):
     print("paths: Lune reads through an existing parent and reports a missing parent")
 
 
-def check_async(lune, lute, fino):
+def check_scheduler(fino, lune, lute):
+    expect("Fino scheduler", run([fino, HERE / "fino-scheduler.luau"]), [SCHEDULER])
+    expect("Lune scheduler", run([lune, "run", HERE / "lune-scheduler.luau"]), [SCHEDULER])
+    expect("Lute scheduler", run([lute, "run", HERE / "lute-scheduler.luau"]), [SCHEDULER])
+    expect("Fino scope lifecycle", run([fino, HERE.parent / "task-scope.luau"]), FINO_SCHEDULER)
+    print("scheduler: Fino, Lune and Lute passed the shared probe; Fino also verified scope restart")
+
+
+def check_http(fino, lune, lute):
     env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
     # Lune 0.11.2 binds port zero but its handle does not expose the assigned port.
     # Select an ephemeral port and retry only if another socket takes it before Lune.
@@ -140,23 +146,17 @@ def check_async(lune, lute, fino):
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         result = subprocess.run(
-            [lune, "run", HERE / "lune-async.luau", str(port)],
+            [lune, "run", HERE / "lune-http.luau", str(port)],
             capture_output=True, text=True, env=env, timeout=15,
         )
         if result.returncode == 0 or "address already in use" not in result.stderr.lower():
             break
     if result.returncode:
-        raise SystemExit(f"lune async exited {result.returncode}\n{result.stdout}{result.stderr}")
-    expect("lune async", result, ASYNC)
-    expect("lute async", run([lute, "run", HERE / "lute-async.luau"], env=env), ASYNC)
-    expect("fino scheduler", run([fino, HERE.parent / "task-scope.luau"]), FINO_SCHEDULER)
-    result = subprocess.run(
-        [fino, "check", "--lang", "luau", "-e", '--!strict\nreturn require("@fino/net")'],
-        capture_output=True, text=True, timeout=15,
-    )
-    if result.returncode == 0 or "Unknown require" not in result.stderr or "@fino/net" not in result.stderr:
-        raise SystemExit(f"expected unavailable import @fino/net\n{result.stdout}{result.stderr}")
-    print("scheduler: Fino, Lune and Lute passed; HTTP: Lune and Lute passed")
+        raise SystemExit(f"Lune HTTP exited {result.returncode}\n{result.stdout}{result.stderr}")
+    expect("Lune HTTP", result, [HTTP])
+    expect("Lute HTTP", run([lute, "run", HERE / "lute-http.luau"], env=env), [HTTP])
+    expect("Fino HTTP", run([fino, HERE.parent / "http-loopback.luau"]), ["loopback streamed typed binary data"])
+    print("HTTP: Lune and Lute passed the buffered loopback probe; Fino passed its streaming loopback probe")
 
 
 def check_mkdir(name, command, scratch):
@@ -605,7 +605,15 @@ def main():
                 f"{removal_cases} rmdir, {file_cases} file removal and {copy_cases} file copy cases passed, "
                 f"{move_result}, {symlink_result}, {hard_link_result}"
             )
-    check_async(args.lune, args.lute, args.fino)
+    failed = False
+    for check in (check_scheduler, check_http):
+        try:
+            check(args.fino, args.lune, args.lute)
+        except (OSError, subprocess.TimeoutExpired, SystemExit) as error:
+            print(error, file=sys.stderr)
+            failed = True
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

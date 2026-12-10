@@ -1,12 +1,7 @@
 --!strict
-local task = require("@std/task")
 local net = require("@std/net")
 local http = require("@lute/net/server")
-local workload = require("./async-workload")
-
-workload.scheduler(task.spawn, task.defer, task.delay, function(seconds)
-    return task.wait(seconds)
-end, task.cancel)
+local workload = require("./http-workload")
 
 local server = http.serve({
     hostname = "127.0.0.1",

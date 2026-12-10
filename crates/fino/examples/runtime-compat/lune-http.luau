@@ -1,10 +1,7 @@
 --!strict
-local task = require("@lune/task")
 local net = require("@lune/net")
 local process = require("@lune/process")
-local workload = require("./async-workload")
-
-workload.scheduler(task.spawn, task.defer, task.delay, task.wait, task.cancel)
+local workload = require("./http-workload")
 
 -- This pin's port-zero handle reports the requested port instead of the assigned one.
 local port = assert(tonumber(process.args[1]), "expected a loopback port")
