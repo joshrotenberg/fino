@@ -4,6 +4,7 @@ use crate::namespaces::Namespace;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Module {
+    Agent,
     Array,
     ArraySort,
     Csv,
@@ -31,6 +32,7 @@ pub(crate) enum Module {
 impl Module {
     pub(crate) fn named(spec: &str) -> Option<Self> {
         match spec {
+            "@fino/agent" => Some(Self::Agent),
             "@fino/array" => Some(Self::Array),
             "@fino/array-sort" => Some(Self::ArraySort),
             "@fino/csv" => Some(Self::Csv),
@@ -59,6 +61,7 @@ impl Module {
 
     pub(crate) fn path(self) -> &'static str {
         match self {
+            Self::Agent => "@fino/agent.luau",
             Self::Array => "@fino/array.luau",
             Self::ArraySort => "@fino/array-sort.luau",
             Self::Csv => "@fino/csv.luau",
@@ -102,6 +105,7 @@ impl Module {
 
     pub(crate) fn source(self) -> &'static str {
         match self {
+            Self::Agent => include_str!("../stdlib/agent.luau"),
             Self::Array => include_str!("../stdlib/array.luau"),
             Self::ArraySort => include_str!("../stdlib/array-sort.luau"),
             Self::Csv => include_str!("../stdlib/csv.luau"),
