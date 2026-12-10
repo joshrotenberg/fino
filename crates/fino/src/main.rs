@@ -3,6 +3,8 @@ mod cli_input;
 mod cli_output;
 mod cli_repl;
 mod image;
+#[cfg(unix)]
+mod local_repl;
 #[cfg(all(feature = "mcp", unix))]
 mod mcp_serve;
 mod project;
@@ -27,6 +29,7 @@ const USAGE: &str = "\
 Usage: fino [-i] FILE [ARG ...]
        fino [-i] [--lang luau] -e SOURCE [ARG ...]
        fino [-i] task FILE NAME [ARG ...]
+       fino repl --stdio
        fino tasks
        fino tasks run NAME [ARG ...]
        fino tasks watch NAME [ARG ...]
@@ -120,6 +123,12 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         Some("build") if mcp => return Err("MCP is only available for direct script runs".into()),
         Some("build") => build(rest, namespaces)?,
         Some("tasks") => project_tasks(rest, mcp)?,
+        Some("repl") if rest == ["--stdio"] => {
+            #[cfg(unix)]
+            local_repl::run(mcp)?;
+            #[cfg(not(unix))]
+            return Err("the stdio REPL service currently requires Unix".into());
+        }
         Some("test") => return test_runner::run(rest, mcp),
         Some("mcp") if mcp => {
             #[cfg(all(feature = "mcp", unix))]
@@ -210,7 +219,7 @@ fn run(
 ) -> Result<(), Box<dyn Error>> {
     with_runtime(interactive, |lua, interrupt| {
         let input = cli_input::Input::new(interrupt.clone());
-        let ctx = cli_context(lua, interrupt, &input, mcp)?;
+        let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
         run_in_vm(
             lua,
             interrupt,
@@ -410,7 +419,7 @@ fn run_project_plan(
 ) -> Result<(), Box<dyn Error>> {
     with_vm(false, interrupt, |lua| {
         let input = cli_input::Input::new(interrupt.clone());
-        let ctx = cli_context(lua, interrupt, &input, mcp)?;
+        let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
         interrupt.run(|| {
             for (name, task) in plan {
                 interrupt.check()?;
@@ -433,7 +442,7 @@ fn run_project_plan(
 fn cli_context(
     lua: &Lua,
     interrupt: &InterruptHandle,
-    input: &cli_input::Input,
+    input: Option<&cli_input::Input>,
     #[cfg_attr(not(feature = "mcp"), allow(unused_variables))] mcp: bool,
 ) -> mlua::Result<Table> {
     let ctx = fino::standard_context(lua, interrupt.clone())?;
@@ -443,7 +452,9 @@ fn cli_context(
     ctx.raw_set("fs", filesystem)?;
     ctx.raw_set("path", fino::native_paths(lua)?)?;
     let io = fino::standard_io(lua)?;
-    input.install(lua, &io)?;
+    if let Some(input) = input {
+        input.install(lua, &io)?;
+    }
     ctx.raw_set("io", io)?;
     ctx.raw_set("env", fino::environment(lua, |name| env::var_os(name))?)?;
     #[cfg(feature = "sqlite")]

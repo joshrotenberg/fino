@@ -1,0 +1,222 @@
+#![cfg(unix)]
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+
+const WAIT: Duration = Duration::from_secs(5);
+
+struct Client {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: mpsc::Receiver<String>,
+}
+
+impl Client {
+    fn start(root: &Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))
+            .args(["repl", "--stdio"])
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let input = child.stdin.take();
+        let (send, output) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                if send.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            input,
+            output,
+        }
+    }
+
+    fn send(&mut self, request: Value) {
+        let input = self.input.as_mut().unwrap();
+        writeln!(input, "{request}").unwrap();
+        input.flush().unwrap();
+    }
+
+    fn receive(&self) -> Value {
+        let line = self.output.recv_timeout(WAIT).expect("REPL response");
+        serde_json::from_str(&line)
+            .unwrap_or_else(|error| panic!("invalid frame {line:?}: {error}"))
+    }
+
+    fn done(&self, id: u64, status: &str) {
+        assert_eq!(
+            self.receive(),
+            json!({"id": id, "type": "done", "status": status})
+        );
+    }
+
+    fn close(&mut self) {
+        drop(self.input.take());
+        let deadline = Instant::now() + WAIT;
+        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success(), "REPL exited with {status}");
+                return;
+            }
+            thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+        panic!("REPL kept running after protocol EOF");
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn a_stdio_client_streams_and_interrupts_an_exact_evaluation_in_one_live_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("price.luau"), "return 3\n").unwrap();
+    let mut client = Client::start(root.path());
+    client.send(json!({"id":1,"op":"describe"}));
+    assert_eq!(
+        client.receive(),
+        json!({"id":1,"type":"description","protocol":1,"language":"luau","ops":["describe","eval","interrupt"]})
+    );
+    client.done(1, "ok");
+
+    client.send(json!({"id":2,"op":"eval","code":"workspace.price = require('./price'); workspace.quantity = 2; return workspace.price * workspace.quantity"}));
+    assert_eq!(client.receive(), json!({"id":2,"type":"value","value":"6"}));
+    client.done(2, "ok");
+
+    client.send(json!({"id":3,"op":"eval","code":"workspace.quantity = 5; ctx.io['write-error-line']('updated'); ctx.io.write(string.char(255)); return workspace.price * workspace.quantity"}));
+    assert_eq!(
+        client.receive(),
+        json!({"id":3,"type":"out","stream":"stderr","text":"updated\n"})
+    );
+    assert_eq!(
+        client.receive(),
+        json!({"id":3,"type":"out","stream":"stdout","bytes":[255]})
+    );
+    assert_eq!(
+        client.receive(),
+        json!({"id":3,"type":"value","value":"15"})
+    );
+    client.done(3, "ok");
+
+    client.send(json!({"id":4,"op":"eval","code":"workspace.quantity += 2; print('running'); while true do end"}));
+    assert_eq!(
+        client.receive(),
+        json!({"id":4,"type":"out","stream":"stdout","text":"running\n"})
+    );
+    client.send(json!({"id":5,"op":"interrupt","target":3}));
+    client.done(5, "not_running");
+    client.send(json!({"id":6,"op":"eval","code":"workspace.price = 99"}));
+    client.done(6, "busy");
+    client.send(json!({"id":7,"op":"interrupt","target":4}));
+    let mut completed = [client.receive(), client.receive()];
+    completed.sort_by_key(|frame| frame["id"].as_u64().unwrap());
+    assert_eq!(
+        completed,
+        [
+            json!({"id":4,"type":"done","status":"interrupted"}),
+            json!({"id":7,"type":"done","status":"requested"}),
+        ]
+    );
+
+    client.send(json!({"id":8,"op":"eval","code":"return workspace.price * workspace.quantity"}));
+    assert_eq!(
+        client.receive(),
+        json!({"id":8,"type":"value","value":"21"})
+    );
+    client.done(8, "ok");
+    client.close();
+}
+
+#[test]
+fn disconnect_interrupts_the_operation_and_reaps_the_repl_process() {
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start(root.path());
+    client.send(json!({"id":1,"op":"eval","code":"print('running'); while true do end"}));
+    assert_eq!(
+        client.receive(),
+        json!({"id":1,"type":"out","stream":"stdout","text":"running\n"})
+    );
+    client.close();
+    client.done(1, "interrupted");
+}
+
+#[test]
+fn protocol_frames_survive_raw_child_output_and_reject_unframed_input() {
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start(root.path());
+    let input = client.input.as_mut().unwrap();
+    // A bencoded nREPL describe request is a different wire format.
+    input.write_all(b"d2:id1:x2:op8:describee\n").unwrap();
+    let invalid = client.receive();
+    assert_eq!(invalid["id"], Value::Null);
+    assert_eq!(invalid["status"], "invalid");
+
+    client.send(json!({"id":1,"op":"eval"}));
+    let missing_code = client.receive();
+    assert_eq!(missing_code["id"], 1);
+    assert_eq!(missing_code["status"], "invalid");
+    client.send(json!({"id":1,"op":"describe"}));
+    let duplicate = client.receive();
+    assert_eq!(duplicate["id"], Value::Null);
+    assert_eq!(duplicate["status"], "invalid");
+
+    client.send(json!({"id":2,"op":"eval","code":
+        "local process = require('@fino/process'); return process.run(ctx, {'/bin/echo', 'raw stdout'}, {stdout = 'inherit'}).success"
+    }));
+    assert_eq!(
+        client.receive(),
+        json!({"id":2,"type":"value","value":"true"})
+    );
+    client.done(2, "ok");
+
+    let input = client.input.as_mut().unwrap();
+    write!(
+        input,
+        "{}",
+        json!({"id":3,"op":"eval","code":"ctx.fs.write('unframed.txt', 'discarded')"})
+    )
+    .unwrap();
+    client.close();
+    assert_eq!(
+        client.receive(),
+        json!({"id":null,"type":"done","status":"invalid","error":"request is missing its newline delimiter"})
+    );
+    assert!(!root.path().join("unframed.txt").exists());
+}
+
+#[test]
+fn an_oversized_frame_ends_the_session_without_accepting_more_input() {
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start(root.path());
+    client
+        .input
+        .as_mut()
+        .unwrap()
+        .write_all(&vec![b' '; (1 << 20) + 1])
+        .unwrap();
+    assert_eq!(
+        client.receive(),
+        json!({"id":null,"type":"done","status":"invalid","error":"request exceeds 1 MiB"})
+    );
+    client.close();
+}

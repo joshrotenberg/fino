@@ -262,7 +262,7 @@ fn run_suite(
 ) -> Result<(), Box<dyn Error>> {
     super::with_vm(false, interrupt, |lua| {
         let input = cli_input::Input::new(interrupt.clone());
-        let ctx = super::cli_context(lua, interrupt, &input, mcp)?;
+        let ctx = super::cli_context(lua, interrupt, Some(&input), mcp)?;
         #[cfg(not(unix))]
         if options.json {
             use fino::mlua::{Function, Table};

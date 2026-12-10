@@ -30,7 +30,7 @@ pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
 
 pub(super) fn install_print_to<W: Write + 'static>(
     lua: &Lua,
-    output: fn() -> W,
+    output: impl Fn() -> W + 'static,
 ) -> mlua::Result<()> {
     let tostring: Function = lua.globals().get("tostring")?;
     let print = lua.create_function(move |_, values: MultiValue| {
@@ -296,7 +296,7 @@ fn scalar(value: &Value) -> mlua::Result<String> {
     }
 }
 
-fn render(value: &Value) -> mlua::Result<String> {
+pub(super) fn render(value: &Value) -> mlua::Result<String> {
     let Value::Table(table) = value else {
         return scalar(value);
     };

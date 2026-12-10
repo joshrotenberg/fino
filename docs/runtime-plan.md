@@ -45,6 +45,8 @@ Fino's filesystem provider supports whole-file byte writes and typed metadata th
 
 Keep one checklist per epic and use runnable examples to track parity. The native CLI, embedded analyzer, task scopes, watch/test workflows, and both MCP transports are available today. A reference project should exercise the same resolver and provider contracts throughout.
 
+The local REPL service reuses the interactive evaluator over private stdio pipes. [Wire protocol and nREPL comparison](local-repl.md)
+
 1. Use the published `.finomcp` artifact to qualify isolated execution with declared inputs, deadlines, cancellation, and repeatable teardown. [Execution provider contract](execution-providers.md) · [Isolation epic](https://github.com/joshrotenberg/fino/issues/14)
 2. Build plain Luau equivalents of one Due session workflow and one Seguimi review workflow. Use those applications to settle opt-in APIs for sessions, streaming, interruption, and durable tool results. [Agent tooling epic](https://github.com/joshrotenberg/fino/issues/15)
 3. Keep broadening the Lune and Lute inventory through runnable compatibility fixtures. Pick API shims and module aliases where they help real projects migrate. Use Bun as the model for the combined run, check, test, watch, package, and build workflow. [Compatibility epic](https://github.com/joshrotenberg/fino/issues/8) · [Developer tooling epic](https://github.com/joshrotenberg/fino/issues/11)
