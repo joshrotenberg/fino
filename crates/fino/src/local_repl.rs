@@ -10,7 +10,7 @@ use std::{
 
 use fino::{
     InlineLanguage, InterruptHandle, Interrupted, Repl, ReplInput, load_inline,
-    mlua::{self, Lua, Table, Value},
+    mlua::{self, Value},
 };
 use serde::{Deserialize, Serialize};
 
@@ -264,60 +264,6 @@ fn evaluate(repl: &mut Repl, session: &Session, eval: Evaluation) -> io::Result<
     }
 }
 
-struct PrintLine {
-    session: Arc<Session>,
-    bytes: Vec<u8>,
-}
-
-impl Write for PrintLine {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.session.output("stdout", &self.bytes)?;
-        self.bytes.clear();
-        Ok(())
-    }
-}
-
-fn install_output(lua: &Lua, ctx: &Table, session: &Arc<Session>) -> mlua::Result<()> {
-    let print = Arc::clone(session);
-    super::cli_repl::install_print_to(lua, move || PrintLine {
-        session: Arc::clone(&print),
-        bytes: Vec::new(),
-    })?;
-    let io = lua.create_table()?;
-    for (operation, stream, newline) in [
-        ("write", "stdout", false),
-        ("write-line", "stdout", true),
-        ("write-error", "stderr", false),
-        ("write-error-line", "stderr", true),
-    ] {
-        let session = Arc::clone(session);
-        io.raw_set(
-            operation,
-            lua.create_function(move |_, value: Value| {
-                let Value::String(value) = value else {
-                    return Err(mlua::Error::runtime(format!(
-                        "io.{operation} expects a string"
-                    )));
-                };
-                if newline {
-                    let mut bytes = value.as_bytes().to_vec();
-                    bytes.push(b'\n');
-                    session.output(stream, &bytes)?;
-                } else {
-                    session.output(stream, &value.as_bytes())?;
-                }
-                Ok(())
-            })?,
-        )?;
-    }
-    ctx.raw_set("io", io)
-}
-
 pub(super) fn run(mcp: bool) -> Result<(), Box<dyn std::error::Error>> {
     let output = super::cli_output::reserve_stdout()?;
     let interrupt = InterruptHandle::default();
@@ -328,7 +274,10 @@ pub(super) fn run(mcp: bool) -> Result<(), Box<dyn std::error::Error>> {
             interrupt: interrupt.clone(),
         });
         let ctx = super::cli_context(lua, &interrupt, None, mcp)?;
-        install_output(lua, &ctx, &session)?;
+        let events = Arc::clone(&session);
+        super::cli_output::install_output(lua, &ctx, move |stream, bytes| {
+            events.output(stream, bytes)
+        })?;
         let environment = load_inline(lua, InlineLanguage::Luau, "")?
             .environment()
             .ok_or_else(|| io::Error::other("REPL environment unavailable"))?;

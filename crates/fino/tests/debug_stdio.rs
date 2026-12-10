@@ -1,0 +1,266 @@
+#![cfg(unix)]
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    path::Path,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+
+const WAIT: Duration = Duration::from_secs(15);
+
+fn fino() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_fino"))
+}
+
+struct Client {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: Receiver<Value>,
+    sequence: u64,
+    events: Vec<Value>,
+}
+
+impl Client {
+    fn start(fino: &Path, directory: &Path) -> Self {
+        let mut child = Command::new(fino)
+            .args(["debug", "--stdio"])
+            .current_dir(directory)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let (send, output) = mpsc::sync_channel(32);
+        thread::spawn(move || {
+            let mut line = String::new();
+            while stdout.read_line(&mut line).unwrap() > 0 {
+                let length: usize = line
+                    .strip_prefix("Content-Length: ")
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap();
+                line.clear();
+                stdout.read_line(&mut line).unwrap();
+                assert_eq!(line, "\r\n");
+                line.clear();
+                let mut body = vec![0; length];
+                stdout.read_exact(&mut body).unwrap();
+                if send.send(serde_json::from_slice(&body).unwrap()).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            child,
+            input,
+            output,
+            sequence: 0,
+            events: Vec::new(),
+        }
+    }
+
+    fn next(&self) -> Value {
+        self.output
+            .recv_timeout(WAIT)
+            .expect("debug adapter response or event")
+    }
+
+    fn request(&mut self, command: &str, arguments: Value) -> Value {
+        self.sequence += 1;
+        let body = serde_json::to_vec(&json!({
+            "type": "request", "seq": self.sequence, "command": command, "arguments": arguments,
+        }))
+        .unwrap();
+        let input = self.input.as_mut().unwrap();
+        write!(input, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
+        input.write_all(&body).unwrap();
+        input.flush().unwrap();
+        loop {
+            let message = self.next();
+            if message["type"] == "event" {
+                self.events.push(message);
+            } else {
+                assert_eq!(message["request_seq"], self.sequence, "{message}");
+                assert_eq!(message["success"], true, "{message}");
+                return message["body"].clone();
+            }
+        }
+    }
+
+    fn event(&mut self, name: &str) -> Value {
+        if let Some(index) = self.events.iter().position(|event| event["event"] == name) {
+            return self.events.remove(index)["body"].clone();
+        }
+        loop {
+            let message = self.next();
+            assert_eq!(message["type"], "event", "{message}");
+            if message["event"] == name {
+                return message["body"].clone();
+            }
+            self.events.push(message);
+        }
+    }
+
+    fn initialize(&mut self) {
+        let capabilities = self.request("initialize", json!({"adapterID": "fino"}));
+        assert_eq!(capabilities["supportsConfigurationDoneRequest"], true);
+        self.event("initialized");
+    }
+
+    fn close(mut self) {
+        self.input.take();
+        assert_eq!(
+            self.output.recv_timeout(WAIT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn relocated_runner_debugs_the_original_reference_project() {
+    let install = tempfile::tempdir().unwrap();
+    let runner = install.path().join("fino");
+    fs::copy(fino(), &runner).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/reference-project");
+    fs::create_dir(root.join("src")).unwrap();
+    for file in ["main.luau", "src/lines.luau", "sample.txt"] {
+        fs::copy(example.join(file), root.join(file)).unwrap();
+    }
+    let ordinary = Command::new(&runner)
+        .current_dir(&root)
+        .arg("main.luau")
+        .output()
+        .unwrap();
+    assert!(ordinary.status.success());
+    assert_eq!(ordinary.stdout, b"sample.txt: 2 lines\n");
+    assert!(ordinary.stderr.is_empty());
+
+    let mut client = Client::start(&runner, install.path());
+    client.initialize();
+    client.request(
+        "launch",
+        json!({"program": "main.luau", "cwd": root, "args": ["sample.txt"]}),
+    );
+    let source = root.join("src/lines.luau");
+    let pending = client.request(
+        "setBreakpoints",
+        json!({
+            "source": {"path": source}, "breakpoints": [{"line": 5}],
+        }),
+    );
+    assert_eq!(pending["breakpoints"][0]["verified"], false);
+    client.request("configurationDone", json!({}));
+    let installed = client.event("breakpoint");
+    assert_eq!(installed["breakpoint"]["verified"], true);
+    assert_eq!(
+        installed["breakpoint"]["id"],
+        pending["breakpoints"][0]["id"]
+    );
+    let stopped = client.event("stopped");
+    assert_eq!(stopped["reason"], "breakpoint");
+    assert!(!client.events.iter().any(|event| event["event"] == "output"));
+
+    let thread = &stopped["threadId"];
+    let stack = client.request("stackTrace", json!({"threadId": thread}));
+    let frame = &stack["stackFrames"][0];
+    assert_eq!(frame["source"]["path"], source.to_str().unwrap());
+    assert_eq!(frame["line"], 5);
+    let scopes = client.request("scopes", json!({"frameId": frame["id"]}));
+    let variables = client.request(
+        "variables",
+        json!({
+            "variablesReference": scopes["scopes"][0]["variablesReference"],
+        }),
+    );
+    assert!(
+        variables["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|local| {
+                local["name"] == "breaks" && local["type"] == "number" && local["value"] == "2"
+            })
+    );
+    client.request("continue", json!({"threadId": thread}));
+    assert_eq!(
+        client.event("output")["output"]
+            .as_str()
+            .unwrap()
+            .as_bytes(),
+        ordinary.stdout
+    );
+    assert_eq!(client.event("exited")["exitCode"], 0);
+    client.event("terminated");
+    client.request("disconnect", json!({}));
+    client.close();
+}
+
+#[test]
+fn the_same_breakpoint_can_stop_again_after_continue() {
+    let project = tempfile::tempdir().unwrap();
+    let source = project.path().join("loop.luau");
+    fs::write(
+        &source,
+        "-- fino: script\nfor index = 1, 2 do\n    print(index)\nend\n",
+    )
+    .unwrap();
+    let mut client = Client::start(fino(), project.path());
+    client.initialize();
+    client.request(
+        "setBreakpoints",
+        json!({"source": {"path": source}, "breakpoints": [{"line": 3}]}),
+    );
+    client.request("configurationDone", json!({}));
+    client.request("launch", json!({"program": source}));
+    for expected in ["1\n", "2\n"] {
+        let stopped = client.event("stopped");
+        client.request("continue", json!({"threadId": stopped["threadId"]}));
+        assert_eq!(client.event("output")["output"], expected);
+    }
+    assert_eq!(client.event("exited")["exitCode"], 0);
+    client.event("terminated");
+    client.request("disconnect", json!({}));
+    client.close();
+}
+
+#[test]
+fn closing_the_command_pipe_interrupts_running_luau() {
+    let project = tempfile::tempdir().unwrap();
+    let source = project.path().join("loop.luau");
+    fs::write(
+        &source,
+        "-- fino: script\nlocal ctx = ...\nassert(ctx.io['read-line']() == nil)\nprint('running')\nwhile true do end\n",
+    )
+    .unwrap();
+    let mut client = Client::start(fino(), project.path());
+    client.initialize();
+    client.request("launch", json!({"program": source}));
+    client.request("configurationDone", json!({}));
+    assert_eq!(client.event("output")["output"], "running\n");
+    for _ in 0..20 {
+        let threads = client.request("threads", json!({}));
+        assert_eq!(threads["threads"][0]["name"], "main");
+    }
+    client.input.take();
+    assert_eq!(client.event("exited")["exitCode"], 1);
+    client.event("terminated");
+    client.close();
+}

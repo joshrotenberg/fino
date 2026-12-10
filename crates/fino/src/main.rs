@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod cli_debug;
 mod cli_input;
 #[cfg(unix)]
 mod cli_output;
@@ -30,6 +32,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino [-i] [--lang luau] -e SOURCE [ARG ...]
        fino [-i] task FILE NAME [ARG ...]
        fino repl --stdio
+       fino debug --stdio
        fino tasks
        fino tasks run NAME [ARG ...]
        fino tasks watch NAME [ARG ...]
@@ -112,6 +115,12 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             local_repl::run(mcp)?;
             #[cfg(not(unix))]
             return Err("the stdio REPL service currently requires Unix".into());
+        }
+        Some("debug") if rest == ["--stdio"] => {
+            #[cfg(unix)]
+            cli_debug::run(mcp)?;
+            #[cfg(not(unix))]
+            return Err("the stdio debugger currently requires Unix".into());
         }
         Some("test") => return test_runner::run(rest, mcp),
         Some("mcp") if mcp => {

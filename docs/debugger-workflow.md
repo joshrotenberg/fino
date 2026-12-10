@@ -1,6 +1,34 @@
 # Debug the reference line-count module
 
-The line-count reference project runs its task graph, type check, and tests in Fino. To debug its shared `src/lines.luau` module, the fixture launches a separate entry in Lute. That entry reads the same `sample.txt` with `@std/fs` and calls the original `lines.count` function. [Reference project workflow](../README.md#test-a-luau-project) · [Lute debug CLI](https://github.com/luau-lang/lute/blob/v1.0.1-nightly.20261209/docs/cli/debug/index.md)
+## Debug the project with Fino
+
+Use the installed `fino` on Unix to run, check, test, watch, and debug the line-count reference project. Set your Debug Adapter Protocol client's executable and arguments to the following command. The command uses stdin and stdout for DAP frames. [Reference project workflow](../README.md#test-a-luau-project) · [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/overview)
+
+```sh
+fino debug --stdio
+```
+
+Set these fields on the client's `launch` request, using the absolute path to your reference project for `cwd`. Set a line breakpoint at `src/lines.luau:5` before the client sends `configurationDone`.
+
+```json
+{
+  "program": "main.luau",
+  "cwd": "/path/to/reference-project",
+  "args": ["sample.txt"]
+}
+```
+
+The breakpoint starts pending and is verified during `require("./src/lines")`. At the stop, the top frame is `src/lines.luau:5` and the Locals scope shows `breaks = 2`. Continue to get `sample.txt: 2 lines` and exit status `0`. The automated test uses the original project source and a copy of the Fino binary outside the checkout. It also verifies repeated hits and interruption on input pipe closure.
+
+The adapter supports one source launch, line breakpoints configured before execution, a top frame with read-only scalar locals for the entry coroutine, continue, and disconnect. Compound values show their type. During execution, the client can list the entry thread or disconnect to request interruption. The adapter runs the debug VM in interpreter mode. The debuggee gets EOF on stdin. Fino's Luau print and I/O functions emit DAP output events, and native or inherited process output goes to the adapter's stderr.
+
+```sh
+cargo test --locked -p fino --test debug_stdio
+```
+
+## Compare with Lute
+
+The Lute fixture launches a separate entry that reads the same `sample.txt` with `@std/fs` and calls the original `lines.count` function. [Lute debug CLI](https://github.com/luau-lang/lute/blob/v1.0.1-nightly.20261209/docs/cli/debug/index.md)
 
 ## Verified on macOS arm64
 
@@ -29,4 +57,4 @@ Luau returns `LUA_BREAK` before the entry writes its report. The example verifie
 
 Use the line and locals captured inside the breakpoint hook. After the hook returns, Luau has backed up the program counter so the breakpoint instruction can run again on resume. In this fixture, a later frame lookup reported line 4 even though the hook stopped at line 5. The example uses Luau's raw resume to handle `LUA_BREAK` separately from normal completion. It uses debug level 2 and disables native codegen in that VM. [Luau breakpoint and frame API](https://github.com/luau-lang/luau/blob/0.748/VM/include/lua.h) · [Luau hook implementation](https://github.com/luau-lang/luau/blob/0.748/VM/src/lvmexecute.cpp)
 
-The caller-owned VM registers the hook with `fino::set_file_chunk_hook`. The callback receives the canonical path and compiled function for filesystem-backed entries and uncached imports. Rejecting a chunk leaves it eligible for a later retry. A debugger on the installed runner still needs to wire this VM path to a client and exchange stop and resume events. [Rust breakpoint example](../crates/fino/examples/debug_breakpoint.rs)
+The caller-owned VM registers the hook with `fino::set_file_chunk_hook`. The callback receives the canonical path and compiled function for filesystem-backed entries and uncached imports. Rejecting a chunk leaves it eligible for a later retry. The installed runner uses this hook in its DAP session. [Rust breakpoint example](../crates/fino/examples/debug_breakpoint.rs)

@@ -401,6 +401,8 @@ fino tasks watch report
 
 The report prints `sample.txt: 2 lines`. While watch is running, change the word `lines` in the output format in `main.luau` to `rows` and save. The task graph runs again and prints `sample.txt: 2 rows`. [Reference project](crates/fino/examples/reference-project)
 
+On Unix, use `fino debug --stdio` with a DAP client to launch the same `main.luau`. Set a breakpoint at `src/lines.luau:5`, inspect `breaks`, and continue to the report. [Debugger setup](docs/debugger-workflow.md#debug-the-project-with-fino)
+
 ## Report Git status from the CLI and Rust
 
 The Git status example uses `@fino/process`, parses Git porcelain, and groups entries by directory. The workspace holds raw paths, and the report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Luau entry](crates/fino/examples/git-status/report.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
