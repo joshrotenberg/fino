@@ -40,6 +40,16 @@ RMDIR_LINKS = {
     "lune": ("ok ok ok ok", (False, True, False, False)),
     "lute": ("ok error ok ok", (True, False, False, True)),
 }
+COPY_FILE = {
+    "fino": "ok error ok ok error",
+    "lune": "ok error ok ok error",
+    "lute": "ok ok ok ok error",
+}
+COPY_FILE_LINKS = {
+    "fino": "ok error error error error error error",
+    "lune": "ok error error ok ok error ok",
+    "lute": "ok error ok ok ok error error",
+}
 ASYNC = [
     "scheduler: immediate spawn, deferred callback, timer, cancellation",
     "http: loopback POST, bytes, headers, non-success response, server close",
@@ -257,6 +267,81 @@ def check_remove_file(name, command, scratch):
     return len(expected.split())
 
 
+def check_copy_file(name, command, scratch):
+    destination = scratch / f"{name}-copy-file"
+    destination.mkdir()
+    payload = b"payload\x00\xff\n"
+    for path, contents in [
+        ("source", payload),
+        ("default-target", b"default"),
+        ("overwrite-target", b"overwrite"),
+        ("self", b"self"),
+    ]:
+        (destination / path).write_bytes(contents)
+    args = ["."] if name == "fino" else []
+    expected = COPY_FILE[name]
+    links = os.name == "posix"
+    if links:
+        (destination / "link-target-default").write_bytes(b"keep by default")
+        (destination / "link-target-overwrite").write_bytes(b"keep on overwrite")
+        (destination / "dir-target").mkdir()
+        (destination / "dir-target/sentinel").write_bytes(b"directory")
+        symlinks = {
+            "source-link": "source",
+            "dangling-source": "missing",
+            "to-link-default": "link-target-default",
+            "to-link-overwrite": "link-target-overwrite",
+            "to-dangling": "absent-target",
+            "to-dir-link": "dir-target",
+            "from-dir-link": "dir-target",
+        }
+        for link, target in symlinks.items():
+            (destination / link).symlink_to(target, target_is_directory=target == "dir-target")
+        args.append("links")
+        expected += f" {COPY_FILE_LINKS[name]}"
+    result = run([*command, HERE / f"{name}-copy-file.luau", *args], cwd=destination)
+    expect(f"{name} copy file", result, [expected])
+    files = {
+        "source": payload,
+        "fresh": payload,
+        "default-target": payload if name == "lute" else b"default",
+        "overwrite-target": payload,
+        "self": b"" if name == "lune" else b"self",
+    }
+    absent = ["missing", "missing-output"]
+    if links:
+        files.update({
+            "from-link": payload,
+            "link-target-default": payload if name == "lute" else b"keep by default",
+            "link-target-overwrite": b"keep on overwrite" if name == "fino" else payload,
+            "dir-target/sentinel": b"directory",
+        })
+        absent.append("from-dangling")
+        if name == "fino":
+            absent.append("absent-target")
+        else:
+            files["absent-target"] = payload
+        if name == "lune":
+            if (destination / "from-dir-copy").is_symlink():
+                raise SystemExit("Lune copied the directory link itself")
+            files["from-dir-copy/sentinel"] = b"directory"
+        else:
+            absent.append("from-dir-copy")
+        for link, target in symlinks.items():
+            if (destination / link).readlink() != Path(target):
+                raise SystemExit(f"{name} copy file altered symlink {link}")
+        if set((destination / "dir-target").iterdir()) != {destination / "dir-target/sentinel"}:
+            raise SystemExit(f"{name} copy file added entries to the directory target")
+    for path, contents in files.items():
+        entry = destination / path
+        if entry.is_symlink() or entry.read_bytes() != contents:
+            raise SystemExit(f"{name} copy file left unexpected bytes or entry type at {path}")
+    for path in absent:
+        if os.path.lexists(destination / path):
+            raise SystemExit(f"{name} copy file created an unexpected entry at {path}")
+    return len(expected.split())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in EXPECTED:
@@ -286,6 +371,7 @@ def main():
             check_mkdir(name, command, scratch)
             removal_cases = check_rmdir(name, command, scratch)
             file_cases = check_remove_file(name, command, scratch)
+            copy_cases = check_copy_file(name, command, scratch)
             result = run(
                 [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"],
                 env=env,
@@ -295,7 +381,7 @@ def main():
                 raise SystemExit(f"{name}: mutation fixture did not remove its directory")
             print(
                 f"{name}: {len(expected)} filesystem/process probes, 8 mkdir, "
-                f"{removal_cases} rmdir and {file_cases} file removal cases passed"
+                f"{removal_cases} rmdir, {file_cases} file removal and {copy_cases} file copy cases passed"
             )
     check_async(args.lune, args.lute, args.fino)
 

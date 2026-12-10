@@ -95,6 +95,18 @@ fn remove_file(_: &Lua, path: Value) -> mlua::Result<()> {
     fs::remove_file(path.as_ref()).map_err(|error| path_error("fs.remove_file", &path, error))
 }
 
+fn copy_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> mlua::Result<()> {
+    let source = path_string(&source, "fs.copy_file")?;
+    let destination = path_string(&destination, "fs.copy_file")?;
+    let overwrite = boolean_option(options, "fs.copy_file", "overwrite")?;
+    crate::InterruptHandle::check_active()?;
+    write::copy_file(&source, &destination, overwrite).map_err(|error| {
+        Error::runtime(format!(
+            "fs.copy_file {source:?} to {destination:?}: {error}"
+        ))
+    })
+}
+
 fn kind(file_type: fs::FileType) -> &'static str {
     if file_type.is_file() {
         "file"
@@ -146,7 +158,7 @@ pub fn filesystem(
     Ok(fs)
 }
 
-/// Create a disk-backed `ctx.fs` with byte reads and writes, metadata, file removal,
+/// Create a disk-backed `ctx.fs` with byte reads and writes, metadata, file copy and removal,
 /// directory operations, globbing, and scope-owned temporary paths and watches.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
@@ -164,6 +176,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     provider.raw_set("mkdir", lua.create_function(mkdir)?)?;
     provider.raw_set("rmdir", lua.create_function(rmdir)?)?;
     provider.raw_set("remove_file", lua.create_function(remove_file)?)?;
+    provider.raw_set("copy_file", lua.create_function(copy_file)?)?;
     provider.raw_set(
         "metadata",
         lua.create_function(|lua, value: Value| {

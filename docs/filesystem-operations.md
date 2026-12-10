@@ -23,6 +23,19 @@ cargo run --locked -p fino -- crates/fino/examples/fs-write.luau "$demo/report.b
 
 The script expects a new path. It replaces its initial file with a three-byte binary payload and prints `file 3 bytes`. The integration test runs the same script from the CLI and from Rust with disk and virtual providers. [Runnable script](../crates/fino/examples/fs-write.luau)
 
+## File copy
+
+```luau
+local fs = require("@fino/fs")
+
+fs.copy_file(ctx, "report.csv", "archive/report.csv")
+fs.copy_file(ctx, "report.csv", "archive/report.csv", {overwrite = true})
+```
+
+`fs.copy_file(ctx, source, destination, options?)` copies the bytes of a regular file. A source symlink is resolved to its target, which must be an existing regular file. The destination parent must exist. Existing destinations raise by default. Set `overwrite = true` to replace a writable regular file. A final destination symlink found during lookup raises, even with overwrite enabled. The OS resolves earlier path components normally.
+
+The disk provider stages the copy in a sibling file and publishes the completed file. Overwrite replaces the destination entry, so publication never writes through a final symlink and self-copy with overwrite preserves the bytes. On Unix the copy uses the source's basic read, write, and execute bits. Durability across a crash follows the filesystem's buffering and sync policy. The provider checks for interruption before starting the synchronous copy. Embedded callers can use the disk provider or supply the narrow `CopyFileContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_copy_file.rs)
+
 ## File removal
 
 ```luau

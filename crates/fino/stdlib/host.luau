@@ -13,6 +13,7 @@ export type Context = env.Context
     & fs.Context
     & fs.WriteContext
     & fs.RemoveFileContext
+    & fs.CopyFileContext
     & fs.MkdirContext
     & fs.RmdirContext
     & fs.MetadataContext

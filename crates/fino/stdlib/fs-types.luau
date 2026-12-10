@@ -2,6 +2,10 @@
 export type Context = {read fs: {read: (string) -> string}}
 export type WriteContext = {read fs: {read write: (path: string, contents: string) -> ()}}
 export type RemoveFileContext = {read fs: {read remove_file: (path: string) -> ()}}
+export type CopyFileOptions = {overwrite: boolean?}
+export type CopyFileContext = {
+    read fs: {read copy_file: (source: string, destination: string, options: CopyFileOptions?) -> ()},
+}
 export type MkdirOptions = {parents: boolean?}
 export type MkdirContext = {read fs: {read mkdir: (path: string, options: MkdirOptions?) -> ()}}
 export type RmdirOptions = {recursive: boolean?}

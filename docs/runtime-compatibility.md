@@ -22,11 +22,13 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-mkdir.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-rmdir.luau
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-remove-file.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-copy-file.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute.luau crates/fino/examples/runtime-compat/lute-async.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-paths.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-mkdir.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-rmdir.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-remove-file.luau
+/path/to/lute check crates/fino/examples/runtime-compat/lute-copy-file.luau
 ```
 
 The Fino and Lute check commands were run separately and passed. The Lune entries were run. The filesystem fixture compares paths as strings and uses a POSIX separator in the Lune adapter. The upstream fixtures have been verified on macOS arm64. [Fino platform qualification](runtime-qualification.md)
@@ -53,6 +55,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | List immediate names and kinds | `@fino/fs.list` returns records with `name` and `kind`. | `readDir` returns names. The adapter calls `isFile` and `isDir` for kind. | `listDirectory` returns records with `name` and `type`, including `"dir"`. |
 | Find regular `*.txt` files recursively | `fs.glob(ctx, root, "**/*.txt")` matched both top-level and nested files. | The adapter recurses with `readDir` and applies a suffix filter. | The adapter calls the iterator from `@std/fs.walk` directly and applies a suffix filter. A separate manual test with a generic `for` loop raised a yield-boundary error. |
 | Create directory, write and replace a file, read byte size, remove | `@fino/fs.mkdir`, `write`, `metadata`, `remove_file`, and `rmdir` cover directory creation and removal, whole-file writes, file sizes, and file removal. [Filesystem operations](filesystem-operations.md) | Passed with `writeDir`, `writeFile`, `metadata`, `removeFile` and `removeDir`. | Passed with `createDirectory`, `writeStringToFile`, `metadata`, `remove` and `removeDirectory`. The probe also exercised `@lute/fs.stat`. |
+| Copy a file | `@fino/fs.copy_file` supports staged copies with optional overwrite. | `copy` requires explicit overwrite. | `copy` overwrites the destination by default. |
 
 [Fino provider](../crates/fino/src/fs.rs) · [Lune fs definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/types.d.luau) · [Lute @std/fs](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/fs.luau) · [Lute @lute/fs definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/fs.luau)
 
@@ -102,6 +105,21 @@ Fino `remove_file`, Lune 0.11.2 `removeFile`, and Lute 1.0.0 `remove` agreed on 
 Fino validates trailing separators before calling the OS. Lune and Lute report filesystem errors for those paths.
 
 [Fino removal API](filesystem-operations.md#file-removal) · [Shared fixture](../crates/fino/examples/runtime-compat/remove-file-workload.luau)
+
+### File copy
+
+The macOS arm64 fixture compared 12 cases with Fino `copy_file`, Lune 0.11.2 `copy`, and Lute 1.0.0 `copy`. All three preserved binary bytes in a regular copy to a new path, followed a source symlink to a regular file, and raised for missing sources or dangling source links. It verified the destination entries and symlink targets on disk.
+
+| Case | Fino | Lune 0.11.2 | Lute 1.0.0 |
+| --- | --- | --- | --- |
+| Existing regular destination | Raises unless overwrite is enabled. | Raises unless overwrite is enabled. | Overwrites by default. |
+| Destination link to a file | Raises even with overwrite. The link and target are preserved. | With overwrite, writes to the target and keeps the link. | Writes to the target and keeps the link. |
+| Dangling destination link | Raises even with overwrite. The link remains dangling. | With overwrite, creates the missing target and keeps the link. | Creates the missing target and keeps the link. |
+| Destination link to a directory | Raises and preserves the link and target. | Raises and preserves the link and target. | Raises and preserves the link and target. |
+| Source link to a directory | Raises. | Copies the target directory tree to a new directory. | Raises. |
+| Copy a file to itself | With overwrite, succeeds and preserves the bytes. | With overwrite, reports success and truncates the file in this fixture. | Reports success and preserves the bytes. |
+
+[Fino copy API](filesystem-operations.md#file-copy) · [Shared fixture](../crates/fino/examples/runtime-compat/copy-file-workload.luau)
 
 ## Paths
 

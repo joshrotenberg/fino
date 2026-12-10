@@ -1,13 +1,13 @@
 use std::{
     fs,
     io::{self, Write},
-    path::{self, Path},
+    path::{self, Path, PathBuf},
 };
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-pub(super) fn replace(path: &str, bytes: &[u8]) -> io::Result<()> {
+fn destination(path: &str, overwrite: bool) -> io::Result<(PathBuf, Option<fs::Metadata>)> {
     let path = Path::new(path);
     // Path::file_name normalizes trailing separators and "/.". Preserve
     // their directory-only semantics when resolving the parent first.
@@ -36,24 +36,31 @@ pub(super) fn replace(path: &str, bytes: &[u8]) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    if existing
-        .as_ref()
-        .is_some_and(|metadata| !metadata.is_file())
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "expected a regular file at the destination",
-        ));
+    if let Some(metadata) = &existing {
+        if !overwrite {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "destination already exists",
+            ));
+        }
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a regular file at the destination",
+            ));
+        }
+        if metadata.permissions().readonly() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "destination is read-only",
+            ));
+        }
     }
-    if existing
-        .as_ref()
-        .is_some_and(|metadata| metadata.permissions().readonly())
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "destination is read-only",
-        ));
-    }
+    Ok((path, existing))
+}
+
+pub(super) fn replace(path: &str, bytes: &[u8]) -> io::Result<()> {
+    let (path, existing) = destination(path, true)?;
     let mut builder = tempfile::Builder::new();
     builder.prefix(".fino-write-");
     #[cfg(unix)]
@@ -61,7 +68,7 @@ pub(super) fn replace(path: &str, bytes: &[u8]) -> io::Result<()> {
         // Use ordinary new-file permissions, filtered by the host umask.
         builder.permissions(fs::Permissions::from_mode(0o666));
     }
-    let mut staged = builder.tempfile_in(parent)?;
+    let mut staged = builder.tempfile_in(path.parent().unwrap_or(Path::new(".")))?;
 
     staged.write_all(bytes)?;
     #[cfg(unix)]
@@ -72,5 +79,48 @@ pub(super) fn replace(path: &str, bytes: &[u8]) -> io::Result<()> {
             .set_permissions(fs::Permissions::from_mode(mode))?;
     }
     staged.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+pub(super) fn copy_file(source: &str, path: &str, overwrite: bool) -> io::Result<()> {
+    let (path, _) = destination(path, overwrite)?;
+    // Open without waiting for a pipe writer, then inspect the file that was opened.
+    #[cfg(unix)]
+    let mut source = {
+        use rustix::fs::{Mode, OFlags, open};
+
+        fs::File::from(open(
+            source,
+            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?)
+    };
+    #[cfg(not(unix))]
+    let mut source = fs::File::open(source)?;
+    let metadata = source.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a regular file at the source",
+        ));
+    }
+    let mut staged = tempfile::Builder::new()
+        .prefix(".fino-copy-")
+        .tempfile_in(path.parent().unwrap_or(Path::new(".")))?;
+    io::copy(&mut source, staged.as_file_mut())?;
+    drop(source);
+
+    #[cfg(unix)]
+    staged
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(
+            metadata.permissions().mode() & 0o777,
+        ))?;
+    if overwrite {
+        staged.persist(path)
+    } else {
+        staged.persist_noclobber(path)
+    }
+    .map_err(|error| error.error)?;
     Ok(())
 }
