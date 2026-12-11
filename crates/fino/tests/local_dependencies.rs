@@ -128,7 +128,7 @@ fn the_wrapper_adapter_uses_the_current_scope_for_cached_modules() -> mlua::Resu
             local pipe = uv.new_pipe()
             local fired = 0
             timer:start(0, 0, function() fired += 1 end)
-            local ok = pcall(host.scope, ctx, settings("inner"), function(inner)
+            local ok, problem = pcall(host.scope, ctx, settings("inner"), function(inner)
                 assert(task.current_scope() == inner and uv.cwd() == "inner")
                 assert(not pcall(saved))
                 assert(not pcall(timer.stop, timer))
@@ -136,7 +136,8 @@ fn the_wrapper_adapter_uses_the_current_scope_for_cached_modules() -> mlua::Resu
                 assert(not pcall(pipe.close, pipe))
                 error("inner failure")
             end)
-            assert(not ok and task.current_scope() == outer and saved() == "outer")
+            assert(not ok and tostring(problem):find("inner failure", 1, true), tostring(problem))
+            assert(task.current_scope() == outer and saved() == "outer")
             assert(not timer:is_closing() and not pipe:is_closing())
             outer.wait()
             assert(fired == 1, "the nested scope cancelled the owner's timer")
@@ -155,6 +156,75 @@ fn the_wrapper_adapter_uses_the_current_scope_for_cached_modules() -> mlua::Resu
         assert(not pcall(saved))
         host.scope(ctx, settings("next"), function()
             assert(uv.cwd() == "next" and not pcall(saved))
+        end)
+        "#,
+    )?;
+    program.call::<()>(context)
+}
+
+#[test]
+fn detached_wrapper_methods_use_the_original_handle_and_scope() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let context = fino::standard_context(&lua, Default::default())?;
+    let program = fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+        local host = require("@fino/lua-wrapper-host")
+        local uv = require("@fino/lua-wrapper-host/luv")
+        local ctx = ...
+        local readCount = 0
+        local settings = {
+            cwd = ".",
+            spawn = function()
+                return {
+                    pid = 42,
+                    try_wait = function() return {status = 0} end,
+                    try_read_stdout = function()
+                        readCount += 1
+                        return if readCount == 1 then "owner data" else ""
+                    end,
+                }
+            end,
+        }
+        host.scope(ctx, settings, function(owner)
+            local fired = 0
+            local timer = uv.new_timer()
+            timer:start(0, 0, function() fired += 1 end)
+
+            local stdin, stdout, stderr = uv.new_pipe(), uv.new_pipe(), uv.new_pipe()
+            uv.spawn("synthetic", {detached = true, env = {}, args = {}, stdio = {stdin, stdout, stderr}}, function() end)
+            local start, readStart = timer.start, stdout.read_start
+            local receiver = {
+                arm = timer.arm,
+                is_closing = function() return false end,
+                stop = function() return true end,
+            }
+            host.scope(ctx, settings, function()
+                local timerOk, timerError = pcall(start, receiver, 0, 0, function() fired += 100 end)
+                local readOk, readError = pcall(readStart, receiver, function() end)
+                local ownershipError = "Lua wrapper host resource belongs to another scope"
+                assert(not timerOk and tostring(timerError):find(ownershipError, 1, true), tostring(timerError))
+                assert(not readOk and tostring(readError):find(ownershipError, 1, true), tostring(readError))
+            end)
+            owner.wait()
+            assert(fired == 1 and readCount == 0, "the nested scope changed an owner's handle")
+
+            timer:start(0, 0, function() fired += 1 end)
+            assert(start(receiver, 0, 0, function() fired += 10 end))
+            assert(timer:stop())
+            local received = {}
+            readStart(receiver, function(problem, chunk)
+                assert(problem == nil)
+                table.insert(received, chunk or "EOF")
+            end)
+            owner.wait()
+            assert(fired == 1, "stopping the rearmed timer left a callback pending")
+            assert(table.concat(received, ",") == "owner data,EOF")
+            stdout:close()
+            assert(not pcall(readStart, receiver, function() end))
+            timer:close()
+            assert(not pcall(start, receiver, 0, 0, function() end))
         end)
         "#,
     )?;

@@ -29,76 +29,81 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
         return scope.defer(fn)
     end
 
-    -- Fixture handles defer their close callbacks on the same Fino scope.
+    -- Handle operations use their captured state, including when detached from
+    -- the handle table or invoked with a different receiver.
     local function handle(onClose)
         local closed = false
         local h = {}
+        local function isClosed()
+            return closed
+        end
         function h:is_closing()
             checkOwner()
-            return closed
+            return isClosed()
         end
         function h:close(callback)
             checkOwner()
-            if closed then return end
+            if isClosed() then return end
             closed = true
             if onClose then onClose() end
             if callback then queue(callback) end
         end
-        return h
+        return h, isClosed
     end
+
     local function scheduled()
         local pending
-        local h = handle(function()
+        local function stop()
             if pending then
                 pending.cancel()
                 pending = nil
             end
-        end)
+        end
+        local h, isClosed = handle(stop)
         function h:stop()
             checkOwner()
-            if pending then
-                pending.cancel()
-                pending = nil
-            end
+            stop()
             return true
         end
-        function h:arm(delay, callback)
-            assert(not self:is_closing())
-            self:stop()
+        local function arm(delay, callback)
+            checkOwner()
+            assert(not isClosed())
+            stop()
             pending = scope.delay(delay, function()
                 pending = nil
-                if not self:is_closing() then callback() end
+                if not isClosed() then callback() end
             end)
             return true
         end
-        return h
+        return h, arm
     end
+
     function uv.new_timer()
-        local h = scheduled()
+        local h, arm = scheduled()
         function h:start(ms, repeatMs, callback)
             assert(repeatMs == 0, "only one-shot timers")
-            return self:arm(ms / 1000, callback)
+            return arm(ms / 1000, callback)
         end
         return table.freeze(h)
     end
     function uv.new_prepare()
-        local h = scheduled()
-        function h:start(callback) return self:arm(0, callback) end
+        local h, arm = scheduled()
+        function h:start(callback) return arm(0, callback) end
         return table.freeze(h)
     end
     -- Emulate the wrapper’s writable notification with a scheduled retry.
     function uv.new_poll(id)
         assert(endpoints[id])
-        local h = scheduled()
+        local h, arm = scheduled()
         function h:start(events, callback)
             assert(events == "w")
-            return self:arm(POLL_SECONDS, function() callback(nil, "w") end)
+            return arm(POLL_SECONDS, function() callback(nil, "w") end)
         end
         return table.freeze(h)
     end
     function uv.new_pipe()
         local state = {}
-        local pipe = handle(function()
+        local pipe, isClosed = handle(function()
             if state.descriptor then
                 endpoints[state.descriptor] = nil
                 state.child.close_stdin()
@@ -116,9 +121,10 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
             return true
         end
         function pipe:read_start(callback)
-            assert(state.read and not self:is_closing())
+            checkOwner()
+            assert(state.read and not isClosed())
             queue(function()
-                while not self:is_closing() do
+                while not isClosed() do
                     local chunk = state.read()
                     if chunk == nil then
                         scope.wait(POLL_SECONDS)
