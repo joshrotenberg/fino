@@ -20,12 +20,21 @@ local function serve(scope: task.Scope, listener: http.Server, path: string)
     if target:sub(1, #listener.url + 1) == listener.url .. "/" then
         target = target:sub(#listener.url + 1)
     end
-    if exchange.method ~= "GET" or (target ~= "/watch" and target ~= "/snapshot") then
-        exchange.respond(404).close()
+    local found = exchange.method == "GET" and (target == "/watch" or target == "/snapshot")
+    local headers = if found then {{name = "Content-Type", value = "text/event-stream"}} else nil
+    local ok, writer = pcall(exchange.respond, if found then 200 else 404, headers)
+    if not ok then
+        -- A peer can disconnect while its request waits behind a watch.
+        if string.find(tostring(writer), "@fino/http: closed: HTTP peer disconnected before the response", 1, true) then
+            return
+        end
+        error(writer, 0)
+    end
+    if not found then
+        writer.close()
         return
     end
 
-    local writer = exchange.respond(200, {{name = "Content-Type", value = "text/event-stream"}})
     repeat
         local contents = ctx.fs.read(path)
         local row: sample.Sample = {bytes = #contents, sha256 = hash.sha256(contents)}

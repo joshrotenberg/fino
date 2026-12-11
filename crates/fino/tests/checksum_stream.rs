@@ -71,8 +71,28 @@ fn embedded_client_cancels_the_watch_before_requesting_a_fresh_checksum() -> mlu
 
     let url = address.recv_timeout(timeout).unwrap();
     let lua = Lua::new();
-    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    let budget = InterruptHandle::default();
+    budget.install_vm_hook(&lua);
+    let ctx = fino::standard_context(&lua, budget.clone())?;
     fino::install_http(&lua, &ctx)?;
+    // Probe the real watch reader immediately before the next native request.
+    // A live reader returns nil or data. A released reader returns an empty string.
+    lua.load(
+        r#"
+        local ctx = ...
+        local start = ctx.http.request
+        local watch = nil
+        ctx.http = {request = function(owner, url, options)
+            if watch then
+                assert(watch.try_read() == "", "watch is still open at follow-up")
+            end
+            local connection = start(owner, url, options)
+            watch = connection
+            return connection
+        end}
+    "#,
+    )
+    .call::<()>(&ctx)?;
     let transcript = Rc::new(RefCell::new(Vec::new()));
     let lines = transcript.clone();
     let line = lua.create_function(move |_, line: String| {
@@ -80,7 +100,9 @@ fn embedded_client_cancels_the_watch_before_requesting_a_fresh_checksum() -> mlu
         Ok(())
     })?;
     ctx.raw_set("io", lua.create_table_from([("write-line", line)])?)?;
-    let result = run_script(&lua, ctx, "client.luau", &url);
+    let result = budget.run_until(Instant::now() + timeout, || {
+        run_script(&lua, ctx, "client.luau", &url)
+    });
     stop.request();
     server.join().unwrap();
     result?;
