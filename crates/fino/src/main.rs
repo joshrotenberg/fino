@@ -45,7 +45,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT
        fino --mcp mcp publish [--fs-read] TOOL -o ARTIFACT
-       fino --mcp mcp inspect ARTIFACT\n\
+       fino --mcp mcp inspect ARTIFACT
        fino --mcp mcp serve-offline --help";
 
 const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
