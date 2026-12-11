@@ -6,6 +6,10 @@ local json = require("@fino/json")
 local task = require("@fino/task")
 local host = require("@fino/host")
 
+local SIGTERM = 15
+local SIGKILL = 9
+local TIMER_TOLERANCE_MS = 25
+
 local function await(controls, ready)
     while not ready() do
         controls.wait(0.002)
@@ -28,7 +32,7 @@ end
 local function exercise(ctx: host.Context, args: host.Args): string
     local python, work = args[1], args[2]
     assert(python and work, "expected the Python executable and staged fixture directory")
-    local stats = {spawned = 0, reaped = 0, writable_retries = 0}
+    local stats = {spawned = 0, reaped = 0, writable_retries = 0, lastTermAt = 0}
     local function open(scope)
         local import = wrapperPackage.load(compat.bind(ctx, scope, python, work, stats))
         local wrapper = import("codex_wrapper")
@@ -120,10 +124,16 @@ local function exercise(ctx: host.Context, args: host.Args): string
             await(scope, function() return ready end)
             assert(not op.done and op:cancel())
             await(scope, function() return finished end)
-            assert(op.done and failure and failure.kind == "cancelled" and stats.reaped == before + 1, message(failure))
-            local timeout = newClient(wrapper, "fake-cli.py", stuck, {timeout_ms = 150})
+            assert(op.done and failure and failure.kind == "cancelled", message(failure))
+            assert(failure.signal == SIGTERM and stats.reaped == before + 1, "SIGTERM must settle the cancelled child")
+
+            local timeoutMs = 150
+            local timeout = newClient(wrapper, "fake-cli.py", stuck, {timeout_ms = timeoutMs})
+            local started = ctx.task.now()
             local _, timeoutError = settle(scope, function(done) return timeout:exec("timeout", {}, done) end)
-            assert(timeoutError and timeoutError.kind == "timeout" and stats.reaped == before + 2, message(timeoutError))
+            assert(timeoutError and timeoutError.kind == "timeout", message(timeoutError))
+            assert(stats.lastTermAt - started >= (timeoutMs - TIMER_TOLERANCE_MS) / 1000, "one-shot timer fired prematurely")
+            assert(timeoutError.signal == SIGTERM and stats.reaped == before + 2, "SIGTERM must settle the timed-out child")
             local followup = newClient(wrapper, "fake-cli.py")
             local result, followupError = settle(scope, function(done) return followup:exec("follow-up", {}, done) end)
             assert(not followupError and result.text == "hello λ 🌱" and stats.reaped == before + 3, message(followupError))
@@ -170,16 +180,25 @@ local function exercise(ctx: host.Context, args: host.Args): string
     task.with_timeout(ctx, 5, function()
         task.scope(ctx, function(scope)
             local wrapper = open(scope)
-            local client = newClient(wrapper, "fake-resident.py", nil, {timeout_ms = 300})
+            local timeoutMs = 300
+            -- This upstream scenario ignores SIGTERM and stays alive on stdin EOF.
+            local client = newClient(wrapper, "fake-resident.py", {FAKE_RESIDENT_SCENARIO = "close_hang"}, {
+                timeout_ms = timeoutMs,
+            })
             local app, problem = settle(scope, function(done) return client:app_server({}, done) end)
             assert(app and not problem, message(problem))
-            local closeDone, closeError = false, nil
+            local closeDone, closeError, exit = false, nil, nil
             local before = stats.reaped
-            app:on_close(function(error) closeDone, closeError = true, error end)
+            app:on_close(function(err, status) closeDone, closeError, exit = true, err, status end)
+            local started = ctx.task.now()
             local _, requestError = settle(scope, function(done) return app:request("hold_request", {}, done) end)
             await(scope, function() return closeDone end)
-            assert(requestError and requestError.kind == "timeout" and closeError and closeError.kind == "timeout")
-            assert(not app:is_alive() and stats.reaped == before + 1)
+            assert(requestError and requestError.kind == "timeout", message(requestError))
+            assert(requestError.operation == "request" and requestError.method == "hold_request")
+            assert(requestError.timeout_ms == timeoutMs and closeError and closeError.kind == "timeout")
+            assert(stats.lastTermAt - started >= (timeoutMs - TIMER_TOLERANCE_MS) / 1000, "resident request timer fired prematurely")
+            assert(exit.exit_code == 0 and exit.signal == SIGKILL and stats.reaped == before + 1, json.encode(exit))
+            assert(not app:is_alive())
             print("Resident request deadline: connection closed and child reaped")
         end)
     end)

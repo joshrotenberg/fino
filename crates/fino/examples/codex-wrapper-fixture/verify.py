@@ -13,22 +13,28 @@ import tempfile
 
 REVISION = "4ccf7ad938a636dbbfb4fe2e25c0604e6b06ad89"
 FIXTURE = Path(__file__).resolve().parent
+EXPECTED_SUMMARY = "codex wrapper fixture passed (10 children reaped)"
 
 
 def git(checkout, *args):
     return subprocess.check_output(
-        ["git", "--no-optional-locks", "-C", checkout, *args], text=True
-    ).strip()
+        ["git", "--no-optional-locks", "--no-replace-objects", "-C", checkout, *args]
+    )
+
+
+def read_blob(checkout, name):
+    return git(checkout, "cat-file", "blob", f"{REVISION}:{name}")
 
 
 def stage(checkout, destination):
-    if git(checkout, "rev-parse", "HEAD") != REVISION or git(
+    if git(checkout, "rev-parse", "HEAD").decode().strip() != REVISION or git(
         checkout, "status", "--porcelain"
     ):
         raise ValueError(f"Expected a clean Codex wrapper checkout at {REVISION}")
 
     entries = {}
-    for name in git(checkout, "ls-files", "lua").splitlines():
+    tracked = git(checkout, "ls-tree", "-r", "-z", "--name-only", REVISION, "--", "lua")
+    for name in tracked.decode().rstrip("\0").split("\0"):
         source = Path(name).relative_to("lua")
         if source.suffix != ".lua":
             continue
@@ -46,7 +52,7 @@ def stage(checkout, destination):
         # original source bytes, including all of the bare require calls.
         staged_source.write_bytes(
             b"--!nocheck\n--!nolint\nreturn function(require, ...)\n"
-            + (checkout / name).read_bytes()
+            + read_blob(checkout, name)
             + b"\nend\n"
         )
 
@@ -63,8 +69,17 @@ def stage(checkout, destination):
     for source in FIXTURE.glob("*.luau"):
         shutil.copyfile(source, destination / source.name)
     for peer in ("fake-cli.py", "fake-resident.py"):
-        shutil.copyfile(checkout / "tests" / peer, destination / peer)
+        (destination / peer).write_bytes(read_blob(checkout, f"tests/{peer}"))
     shutil.copyfile(FIXTURE / "interrupt-peer.py", destination / "interrupt-peer.py")
+
+
+def run_fixture(runner, args, work, env):
+    output = subprocess.check_output(
+        [runner, *args], cwd=work, env=env, text=True, timeout=40
+    )
+    if output.splitlines()[-1:] != [EXPECTED_SUMMARY]:
+        raise AssertionError(f"{runner} did not report completed fixture assertions: {output!r}")
+    return output
 
 
 def verify(fino, checkout, embed):
@@ -83,13 +98,9 @@ def verify(fino, checkout, embed):
         entry = work / "main.luau"
         args = [entry, Path(sys.executable).resolve(), work]
         subprocess.run([fino, "check", entry], cwd=work, env=env, check=True, timeout=20)
-        cli_output = subprocess.check_output(
-            [fino, *args], cwd=work, env=env, text=True, timeout=40
-        )
+        cli_output = run_fixture(fino, args, work, env)
         if embed is not None:
-            host_output = subprocess.check_output(
-                [embed, *args], cwd=work, env=env, text=True, timeout=40
-            )
+            host_output = run_fixture(embed, args, work, env)
             if host_output != cli_output:
                 raise AssertionError(f"CLI {cli_output!r} != embedded host {host_output!r}")
         print(cli_output, end="")

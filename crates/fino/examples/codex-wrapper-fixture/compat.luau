@@ -146,6 +146,9 @@ local function bind(ctx, scope, python, work, stats)
         return h, child.pid
     end
     function uv.kill(pid, signal)
+        if signal == "sigterm" then
+            stats.lastTermAt = ctx.task.now()
+        end
         local child = children[math.abs(pid)]
         if child and child.signal(signal:sub(4):upper()) then return true end
         return nil, "ESRCH: process group no longer owned"

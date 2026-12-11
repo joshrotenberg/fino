@@ -221,9 +221,10 @@ local function exercise(scope: task.Scope, client: any, oneShotClient: any, work
             if owner.active then
                 return "busy"
             end
-            response(scope, function(done)
+            local status = response(scope, function(done)
                 owner.app:close(done)
             end)
+            assert(status.exit_code == 0 and status.signal == 0, "resident must close without a signal")
             assert(not owner.app:is_alive(), "released resident still owns a child")
             session = nil
             return "released"
@@ -231,23 +232,33 @@ local function exercise(scope: task.Scope, client: any, oneShotClient: any, work
     }
 
     local connected = agent.connect({agent = provider})
+
+    local function journal(id: string, after: number, kinds: {string}): {agent.Event}
+        local page = connected.read_events(id, after)
+        assert(#page.events == #kinds and page.cursor == after + #kinds, "unexpected journal page")
+        for index, kind in ipairs(kinds) do
+            local event = page.events[index]
+            assert(event.run_id == id and event.sequence == after + index and event.kind == kind, "unexpected journal event")
+        end
+        return page.events
+    end
+
     local resident, first = connected.spawn({prompt = "first turn"})
     local app = assert(session).app
     local pid = app.pid
     assert(first.session_id == resident.id and resident.active_run_id == first.id)
+    journal(first.id, 0, {"started"})
     assert(connected.interrupt(first.id) == "requested")
     await(scope, function() return runs[first.id].acknowledged end)
     assert(connected.interrupt(first.id) == "requested")
     assert(connected.follow_up(resident.id, {prompt = "too early"}).kind == "busy")
     assert(connected.release(resident.id) == "busy")
-    assert(connected.read_events(first.id, 1).cursor == 1)
+    journal(first.id, 1, {})
 
     response(scope, function(done)
         app:request("fixture/settle", {}, done)
     end)
-    local cancelled = connected.read_events(first.id, 1)
-    assert(#cancelled.events == 1)
-    local terminal = cancelled.events[1]
+    local terminal = journal(first.id, 1, {"finished"})[1]
     assert(terminal.kind == "finished" and terminal.outcome.state == "cancelled")
 
     local follow = connected.follow_up(resident.id, {prompt = "follow-up"})
@@ -260,22 +271,29 @@ local function exercise(scope: task.Scope, client: any, oneShotClient: any, work
         app:request("fixture/settle", {}, done)
     end)
 
-    local finished = connected.read_events(follow.run.id, 0).events
-    assert(#finished == 3 and finished[2].kind == "text")
-    local result = finished[3]
+    local finished = journal(follow.run.id, 0, {"started", "text", "finished"})
+    local delta, result = finished[2], finished[3]
+    assert(delta.kind == "text" and delta.delta == "second turn finished")
     assert(result.kind == "finished" and result.outcome.state == "succeeded")
-    assert(result.outcome.text == "second turn finished" and app.pid == pid)
-    assert(#connected.read_events(first.id, cancelled.cursor).events == 0)
+    assert(result.outcome.text == delta.delta and app.pid == pid)
+    journal(follow.run.id, 3, {})
     assert(connected.release(resident.id) == "released")
+
+    local replayed = journal(first.id, 0, {"started", "finished"})[2]
+    assert(replayed.kind == "finished" and replayed.outcome.state == "cancelled")
+    journal(first.id, 2, {})
 
     local oneShot = connected.start({prompt = "one-shot after release"})
     assert(oneShot.session_id == nil)
     local oneShotState = runs[oneShot.id]
     await(scope, function() return oneShotState.settled end)
-    local oneShotEvents = connected.read_events(oneShot.id, 0).events
-    local done = oneShotEvents[#oneShotEvents]
+    local events = journal(oneShot.id, 0, {"started", "text", "text", "finished"})
+    local progress, answer, done = events[2], events[3], events[4]
+    assert(progress.kind == "text" and progress.delta == "working...")
+    assert(answer.kind == "text" and answer.delta == "hello λ 🌱")
     assert(done.kind == "finished" and done.outcome.state == "succeeded")
-    assert(done.outcome.text == "hello λ 🌱")
+    assert(done.outcome.text == answer.delta)
+    journal(oneShot.id, 4, {})
 end
 
 return {exercise = exercise}
