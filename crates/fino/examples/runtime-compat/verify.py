@@ -2,6 +2,8 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 import os
@@ -210,6 +212,20 @@ def check_paths(fino, lune, lute, scratch):
     print("paths: Lune reads through an existing parent and reports a missing parent")
 
 
+def check_stdio_bytes(fino, lune, lute):
+    # One small pipe write, including every byte value and a trailing CRLF.
+    payload = bytes(range(256)) + b"\r\n"
+    for name, command in [
+        ("Fino", [fino, HERE.parent / "stdio-bytes.luau"]),
+        ("Lune", [lune, "run", HERE / "lune-stdio-bytes.luau"]),
+        ("Lute", [lute, "run", HERE / "lute-stdio-bytes.luau"]),
+    ]:
+        result = subprocess.run(command, input=payload, capture_output=True, timeout=10)
+        if result.returncode or result.stderr or result.stdout != payload:
+            raise SystemExit(f"{name} binary stdin: unexpected {result!r}")
+    print("Terminal input: Fino, Lune and Lute preserved all 258 piped bytes")
+
+
 def check_scheduler(fino, lune, lute):
     expect("Fino scheduler", run([fino, HERE / "fino-scheduler.luau"]), [SCHEDULER])
     expect("Lune scheduler", run([lune, "run", HERE / "lune-scheduler.luau"]), [SCHEDULER])
@@ -377,6 +393,40 @@ def check_sse(fino, lune, lute):
                 listener.shutdown()
                 worker.join()
     print("Server-Sent Events: Fino acknowledged the first event before EOF; Lune and Lute HTTP request APIs buffered the response")
+
+
+def check_checksum_stream(fino, lune, lute):
+    example = HERE.parent / "checksum-stream"
+    recovery = HERE / "fino-checksum-recovery.luau"
+    for entry in (example / "server.luau", example / "client.luau", recovery):
+        expect(entry.name, run([fino, "check", entry]), [])
+    payload = b"stream\x00\xff\n"
+    checksum = f"{len(payload)} {hashlib.sha256(payload).hexdigest()}"
+    env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+    with tempfile.TemporaryDirectory(prefix="fino-checksum-stream-") as directory:
+        root = Path(directory)
+        (root / "artifact.bin").write_bytes(payload)
+        (root / "service.toml").write_text('file = "artifact.bin"\n')
+        with subprocess.Popen(
+            [fino, example / "server.luau", "service.toml"], cwd=root,
+            stdout=subprocess.PIPE, text=True,
+        ) as service, ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                try:
+                    url = pool.submit(service.stdout.readline).result(timeout=5).strip()
+                except FutureTimeoutError as error:
+                    raise SystemExit("checksum service did not publish its URL") from error
+                if not url.startswith("http://127.0.0.1:"):
+                    raise SystemExit(f"checksum service returned an invalid loopback URL: {url!r}")
+                expect("Fino checksum source recovery", run([fino, recovery, url, root / "artifact.bin"]), [])
+                expect("Fino checksum feed", run([fino, example / "client.luau", url], env=env),
+                       [f"watch {checksum}", f"watch {checksum}", f"snapshot {checksum}"])
+                for name, executable in [("lune", lune), ("lute", lute)]:
+                    result = run([executable, "run", HERE / f"{name}-checksum-snapshot.luau", url], env=env)
+                    expect(f"{name} checksum snapshot", result, [f"snapshot {checksum}"])
+            finally:
+                service.kill()
+    print("Checksum service: Fino cancelled the live feed and all three clients matched the binary snapshot")
 
 
 def check_tcp_echo(name, command, half_close, host, options=()):
@@ -1041,7 +1091,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_gzip, check_hash, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
+    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_gzip, check_hash, check_stdio_bytes, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_checksum_stream, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

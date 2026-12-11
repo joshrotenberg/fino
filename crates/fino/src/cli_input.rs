@@ -8,7 +8,7 @@ use std::{
 
 use fino::{
     InterruptHandle,
-    mlua::{self, Lua, Table},
+    mlua::{self, Lua, Table, Value},
 };
 
 /// The script and the piped REPL consume the same buffered stream. Interactive
@@ -37,10 +37,31 @@ impl Input {
     pub(super) fn install(&self, lua: &Lua, io: &Table) -> mlua::Result<()> {
         let input = self.clone();
         io.raw_set(
+            "read",
+            lua.create_function(move |lua, size: Value| {
+                let size = match size {
+                    Value::Integer(size) if (1..=16_384).contains(&size) => size as usize,
+                    _ => {
+                        return Err(mlua::Error::runtime(
+                            "stdin read size must be an integer between 1 and 16384",
+                        ));
+                    }
+                };
+                let mut bytes = vec![0; size];
+                let count = input.with_reader(true, |reader| reader.read(&mut bytes))?;
+                if count == 0 {
+                    Ok(None)
+                } else {
+                    lua.create_string(&bytes[..count]).map(Some)
+                }
+            })?,
+        )?;
+        let input = self.clone();
+        io.raw_set(
             "read-line",
             lua.create_function(move |lua, ()| {
                 let mut line = Vec::new();
-                if input.read_line(&mut line, true)? == 0 {
+                if input.with_reader(true, |reader| reader.read_until(b'\n', &mut line))? == 0 {
                     return Ok(None);
                 }
                 if line.last() == Some(&b'\n') {
@@ -56,21 +77,25 @@ impl Input {
 
     /// Keep delimiters for the REPL reader and preserve byte strings for scripts.
     pub(super) fn read_until_newline(&self, line: &mut Vec<u8>) -> mlua::Result<usize> {
-        self.read_line(line, false)
+        self.with_reader(false, |reader| reader.read_until(b'\n', line))
     }
 
-    fn read_line(&self, line: &mut Vec<u8>, script_input: bool) -> mlua::Result<usize> {
+    fn with_reader<T>(
+        &self,
+        script_input: bool,
+        read: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
+    ) -> mlua::Result<T> {
         self.interrupt.check()?;
         #[cfg(unix)]
         let result = {
             let mut reader = self.reader.lock().unwrap();
             reader.get_mut().script_input = script_input;
-            reader.read_until(b'\n', line)
+            read(&mut *reader)
         };
         #[cfg(not(unix))]
         let result = {
             let _ = script_input;
-            io::stdin().lock().read_until(b'\n', line)
+            read(&mut io::stdin().lock())
         };
         self.interrupt.check()?;
         result.map_err(|error| mlua::Error::runtime(format!("stdin: {error}")))

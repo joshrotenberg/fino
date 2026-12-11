@@ -23,6 +23,19 @@ cargo run --locked -p fino -- crates/fino/examples/fs-write.luau "$demo/report.b
 
 The script expects a new path. It replaces its initial file with a three-byte binary payload and prints `file 3 bytes`. The integration test runs the same script from the CLI and from Rust with disk and virtual providers. [Runnable script](../crates/fino/examples/fs-write.luau)
 
+## Bounded binary reads
+
+`fs.read_bounded(ctx, path, maxBytes)` returns all bytes through the first EOF as a Luau string, including NUL and invalid UTF-8. An input exactly at the effective limit succeeds. A larger input raises an error and yields no partial result. Zero accepts an empty input. The disk provider requires a UTF-8 path and a non-negative, exactly representable integer limit up to `2^53 - 1`. The effective limit is the smaller of that value and Luau’s 1 GiB string ceiling. When the caller allows more than 1 GiB, overflow identifies the VM ceiling.
+
+The provider opens the path once and checks the bytes as it reads them. It probes up to one extra byte to detect overflow, even when the source grows or has no known length. It requests up to 32 KiB per read and grows its collection buffer on demand up to the effective limit. Returning a successful Luau string also copies the collected bytes into the VM. A synchronous underlying open or read can block. The provider checks cancellation between reads.
+
+```luau
+local fs = require("@fino/fs")
+local bytes = fs.read_bounded(ctx, "artifact.bin", 16 * 1024 * 1024)
+```
+
+An embedded host can install `fino::disk_filesystem(&lua)` or supply `ctx.fs.read_bounded(path, maxBytes)` under the narrow `fs-types.BoundedReadContext`. A custom implementation must enforce the cap while obtaining the bytes. For a Rust-backed source, install the callback returned by `fino::bounded_file_reader(&lua, open)`. Its opener returns an `io::Read` positioned at the start of the source. It can open a file, a streaming reader, or a cursor over bytes already owned by the host. [Provider and growth tests](../crates/fino/tests/filesystem_read_bounded.rs)
+
 ## File copy
 
 ```luau

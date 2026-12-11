@@ -47,7 +47,7 @@ pub use check::{
 pub use environment::environment;
 #[cfg(feature = "lua-conversion")]
 pub use fino_convert as lua_conversion;
-pub use fs::{disk_filesystem, filesystem};
+pub use fs::{bounded_file_reader, disk_filesystem, filesystem};
 pub use http::HttpError;
 pub use interrupt::{DeadlineExceeded, InterruptHandle, Interrupted};
 pub use json::{encode_json, json_to_luau};

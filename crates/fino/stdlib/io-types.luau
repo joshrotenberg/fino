@@ -1,4 +1,5 @@
 --!strict
+export type ByteInputContext = {read io: {read read: ((maxBytes: number) -> string?)?}}
 export type InputContext = {read io: {["read-line"]: () -> string?}}
 export type OutputContext = {read io: {["write-line"]: (string) -> ()}}
 export type WriteContext = {read io: {write: (string) -> ()}}

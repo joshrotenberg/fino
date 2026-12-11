@@ -4,6 +4,8 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 Taro provides a separate Lisp-to-Luau compiler. Its generated Luau can use the same Fino runner and libraries as handwritten Luau. [Runtime direction and Lisp archives](docs/runtime-plan.md#language-boundary)
 
+To build Fino, test a change, and request review, see the [contributor guide](CONTRIBUTING.md).
+
 ## Run a script
 
 Build from the root of this checkout with Rust and Cargo. The runner embeds Luau 0.748 and its analyzer, so `fino check` works with the installed Fino binary. [Analyzer contract](docs/runtime-plan.md#runtime-contracts)
@@ -267,6 +269,8 @@ return {main = function(ctx)
     end
 end}
 ```
+
+For a binary pipe, `io.read(ctx, maxBytes)` returns a nonempty string of at most `maxBytes` or `nil` on EOF. Pass an integer from 1 through 16,384. A short read can return as soon as bytes arrive, while the writer is still open. CR, LF, NUL and invalid UTF-8 are preserved. A terminal's configured line discipline still applies. Byte reads, line reads and piped REPL commands consume the same buffered input. An embedding host that grants binary input supplies `ctx.io.read(maxBytes)` with these semantics. [Binary copy example](crates/fino/examples/stdio-bytes.luau) · [Runtime comparison](docs/runtime-compatibility.md#terminal-input)
 
 A piped REPL and its scripts take turns reading the same stream. In a terminal, the script reads from stdin during evaluation, and the editor handles commands when control returns to the prompt. On Unix, Ctrl-C interrupts a waiting read and leaves a live REPL usable. On Unix, a script read from a terminal reopens the stdin device for interruptible reads, so the device must be accessible to the runner. An embedded host supplies `ctx.io["read-line"]` to choose the input source. [Input contract](crates/fino/stdlib/io-types.luau) · [CLI and embedding tests](crates/fino/tests/input.rs)
 

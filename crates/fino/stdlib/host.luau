@@ -12,6 +12,7 @@ local tcp = require("@fino/tcp")
 export type Args = process.Args
 export type Context = env.Context
     & fs.Context
+    & fs.BoundedReadContext
     & fs.WriteContext
     & fs.RemoveFileContext
     & fs.SymlinkContext
@@ -29,6 +30,7 @@ export type Context = env.Context
     & fs.TempDirContext
     & fs.TempFileContext
     & http.Context
+    & io.ByteInputContext
     & io.InputContext
     & io.OutputContext
     & io.WriteContext

@@ -94,18 +94,37 @@ local function loadState(ctx: sqlite.Context, path: string): (string, {Run})
     end)
 end
 
-local function replay(ctx: sqlite.Context, path: string)
-    sqlite.with_open(ctx, path, function(db)
-        for _, row in db:query([[
-            SELECT runs.ordinal, events.position, events.item_id, events.kind, events.text, events.payload
-            FROM events JOIN runs ON runs.id = events.run_id
-            ORDER BY runs.ordinal, events.position
-        ]]).rows do
+local eventColumns = "SELECT position, item_id, kind, text, payload FROM events WHERE run_id = ?"
+
+local function replayRun(db: sqlite.Connection, runId: sqlite.Value, ordinal: sqlite.Value)
+    -- Seek along the unique (run_id, position) index without materializing the whole turn.
+    local after = ""
+    local params: sqlite.Parameters = {runId}
+    while true do
+        local rows = db:query(eventColumns .. after .. " ORDER BY position LIMIT 4", params).rows
+        for _, row in rows do
             -- A complete item can already use the JSON codec's entire depth or byte budget.
-            local fields: {string} = {}
-            for i = 1, 5 do fields[i] = json.encode(row[i]) end
-            fields[6] = json.encode(json.decode(row[6] :: string))
+            local fields = {json.encode(ordinal)}
+            for i = 1, 4 do fields[i + 1] = json.encode(row[i]) end
+            fields[6] = json.encode(json.decode(row[5] :: string))
             print("[" .. table.concat(fields, ",") .. "]")
+        end
+        if #rows < 4 then break end
+        after = " AND position > ?"
+        params[2] = rows[#rows][1]
+    end
+end
+
+local function replay(ctx: sqlite.Context, path: string)
+    sqlite.with_snapshot(ctx, path, function(db)
+        local run = db:query("SELECT id, ordinal FROM runs ORDER BY ordinal LIMIT 1").rows[1]
+        if not run then
+            -- Resolve the event projection even when no run will request a page.
+            db:query(eventColumns .. " LIMIT 0", {sqlite.null})
+        end
+        while run do
+            replayRun(db, run[1], run[2])
+            run = db:query("SELECT id, ordinal FROM runs WHERE ordinal > ? ORDER BY ordinal LIMIT 1", {run[2]}).rows[1]
         end
     end)
 end
