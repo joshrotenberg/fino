@@ -10,11 +10,12 @@ local sample = require("./sample")
 
 local ctx, args = host.arguments(...)
 local config = toml.decode(ctx.fs.read(assert(args[1], "pass the service TOML path")))
+local readBounded = assert(ctx.fs.read_bounded, "checksum service requires ctx.fs.read_bounded")
 local file = config.file
 assert(type(file) == "string" and #file > 0, "config.file must name a file")
 
 local function readSample(path: string): sample.Sample
-    local contents = ctx.fs.read(path)
+    local contents = readBounded(path, 16 * 1024 * 1024)
     return {bytes = #contents, sha256 = hash.sha256(contents)}
 end
 

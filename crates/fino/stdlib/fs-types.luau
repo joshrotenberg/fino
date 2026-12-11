@@ -1,5 +1,6 @@
 --!strict
 export type Context = {read fs: {read: (string) -> string}}
+export type BoundedReadContext = {read fs: {read read_bounded: (path: string, maxBytes: number) -> string}}
 export type WriteContext = {read fs: {read write: (path: string, contents: string) -> ()}}
 export type RemoveFileContext = {read fs: {read remove_file: (path: string) -> ()}}
 export type SymlinkKind = "file" | "directory"

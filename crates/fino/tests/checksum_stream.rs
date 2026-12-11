@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    io::{self, Cursor},
     path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc,
@@ -9,7 +10,7 @@ use std::{
 
 use fino::{
     Entry, InterruptHandle, Interrupted,
-    mlua::{self, Lua, LuaString, Table},
+    mlua::{self, Lua, Table},
 };
 
 fn example(name: &str) -> PathBuf {
@@ -62,16 +63,19 @@ fn run_server(
     "#).call::<()>(&ctx)?;
     // The host supplies the config and changes the sampled bytes after the first read.
     let first = Cell::new(true);
-    let fs = lua.create_table()?;
+    let fs = fino::filesystem(&lua, |path| match path {
+        "service.toml" => Ok(b"file = 'artifact.bin'".to_vec()),
+        _ => Err(io::Error::other("unexpected unbounded read")),
+    })?;
     fs.raw_set(
-        "read",
-        lua.create_function(move |lua, path: String| -> mlua::Result<LuaString> {
-            match path.as_str() {
-                "service.toml" => lua.create_string(b"file = 'artifact.bin'"),
-                "artifact.bin" if first.replace(false) => lua.create_string(b""),
-                "artifact.bin" => lua.create_string(b"abc"),
-                _ => Err(mlua::Error::runtime("unexpected path")),
-            }
+        "read_bounded",
+        fino::bounded_file_reader(&lua, move |path| {
+            assert_eq!(path, "artifact.bin");
+            Ok(Cursor::new(if first.replace(false) {
+                b"".as_slice()
+            } else {
+                b"abc"
+            }))
         })?,
     )?;
     ctx.raw_set("fs", fs)?;
@@ -162,6 +166,9 @@ fn interrupted_sample_propagates_before_http_headers_are_sent() -> mlua::Result<
         local ctx, interruptedRead = ...
         ctx.fs = {read = function(path)
             if path == "service.toml" then return "file = 'sample'" end
+            error("unexpected unbounded read")
+        end, read_bounded = function(path, limit)
+            assert(path == "sample" and limit == 16 * 1024 * 1024)
             return interruptedRead()
         end}
         ctx.io = {["write-line"] = function() end}
