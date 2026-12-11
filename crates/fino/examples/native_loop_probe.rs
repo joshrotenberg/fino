@@ -1,0 +1,39 @@
+//! Release timing harness for #17. Use research/native-loop/bench.py.
+use std::{env, path::Path};
+
+use fino::{
+    Entry, InterruptHandle,
+    mlua::{Lua, VmState, chunk::Compiler},
+};
+
+#[path = "../tests/fixtures/native_execution.rs"]
+mod native_execution;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let [file, jit, hook] = args.as_slice() else {
+        return Err("usage: native_loop_probe FILE on|off none|noop|fino".into());
+    };
+    let lua = Lua::new();
+    lua.enable_jit(match jit.as_str() {
+        "on" => true,
+        "off" => false,
+        _ => return Err("expected on or off".into()),
+    });
+    lua.set_compiler(Compiler::new().set_type_info_level(1));
+    let interrupt = InterruptHandle::default();
+    match hook.as_str() {
+        "none" => {}
+        "noop" => lua.set_interrupt(|_| Ok(VmState::Continue)),
+        "fino" => interrupt.install_vm_hook(&lua),
+        _ => return Err("expected none, noop or fino".into()),
+    }
+    // SAFETY: the qualification callback uses the C ABI and pushes one boolean.
+    let probe = unsafe { lua.create_c_function(native_execution::executing_native) }?;
+    lua.globals().set("native_probe", probe)?;
+    let Entry::Script(entry) = fino::load_entry(&lua, Path::new(file))? else {
+        return Err("expected a Luau script".into());
+    };
+    interrupt.run(|| entry.call::<()>(()))?;
+    Ok(())
+}
