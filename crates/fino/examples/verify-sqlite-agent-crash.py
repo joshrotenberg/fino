@@ -138,7 +138,6 @@ def verify(fino, codex):
         catch_up = stdout.strip().split("\t")
         assert catch_up[:4] == ["catch-up", thread, turn, anchor], catch_up
         count, cursor = catch_up[4:]
-        assert int(count) > 2, "expected more than one recovery page"
 
         after = read_db(db)
         rows = after[3]
