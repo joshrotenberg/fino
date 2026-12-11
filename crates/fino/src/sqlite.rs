@@ -6,6 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use mlua::{
@@ -396,6 +397,151 @@ pub fn with_connection<R>(
     lua.scope(|scope| use_connection(scope.create_userdata_ref_mut(&mut database)?))
 }
 
+/// A restarted backup can return More indefinitely while recopying the same prefix.
+struct BackupProgress {
+    furthest: i32,
+    advanced: Instant,
+}
+
+impl BackupProgress {
+    fn wait(&mut self) -> mlua::Result<()> {
+        self.observe(0, Instant::now())?;
+        std::thread::sleep(InterruptHandle::bound_wait(Duration::from_millis(10)));
+        Ok(())
+    }
+
+    fn observe(&mut self, copied: i32, now: Instant) -> mlua::Result<()> {
+        InterruptHandle::check_active()?;
+        if copied > self.furthest {
+            self.furthest = copied;
+            self.advanced = now;
+        } else if now.duration_since(self.advanced) >= Duration::from_secs(5) {
+            return Err(Error::runtime("SQLite snapshot made no forward progress"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn trusted_temp_directory(directory: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let user = rustix::process::geteuid().as_raw();
+    directory.ancestors().all(|ancestor| {
+        std::fs::symlink_metadata(ancestor).is_ok_and(|meta| {
+            meta.is_dir()
+                && (meta.uid() == user || meta.uid() == 0)
+                && (meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0)
+        })
+    })
+}
+
+#[cfg(unix)]
+fn snapshot_destination_in(
+    directories: impl Iterator<Item = std::path::PathBuf>,
+) -> std::io::Result<(Connection, tempfile::TempDir)> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut private = tempfile::Builder::new();
+    private.permissions(std::fs::Permissions::from_mode(0o700));
+    for directory in directories {
+        // Use the canonical parent both for inspection and for the later SQLite open.
+        let Ok(directory) = directory.canonicalize() else {
+            continue;
+        };
+        if trusted_temp_directory(&directory)
+            && let Ok(workspace) = private.tempdir_in(directory)
+            // Establish owner access even when the caller masks owner execute.
+            && std::fs::set_permissions(workspace.path(), std::fs::Permissions::from_mode(0o700)).is_ok()
+            && let Ok(connection) = Connection::open(workspace.path().join("snapshot.db"))
+        {
+            return Ok((connection, workspace));
+        }
+    }
+    Err(std::io::Error::other(
+        "no suitable writable SQLite temporary directory for the snapshot",
+    ))
+}
+
+fn snapshot_destination() -> std::io::Result<(Connection, tempfile::TempDir)> {
+    #[cfg(unix)]
+    {
+        // Match the default Unix SQLite VFS search order while creating a real,
+        // exclusively named file regardless of the compile-time TEMP_STORE setting.
+        use std::path::PathBuf;
+        let configured = ["SQLITE_TMPDIR", "TMPDIR"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let defaults = ["/var/tmp", "/usr/tmp", "/tmp"].map(PathBuf::from);
+        snapshot_destination_in(configured.chain(defaults))
+    }
+    #[cfg(not(unix))]
+    {
+        let workspace = tempfile::tempdir()?;
+        let connection = Connection::open(workspace.path().join("snapshot.db"))
+            .map_err(std::io::Error::other)?;
+        Ok((connection, workspace))
+    }
+}
+
+/// Copy in page-sized steps. SQLite releases its source lock after each step and
+/// reconciles intervening commits. The caller owns the temporary destination until its connection closes.
+fn snapshot(path: &str, mut copy: Connection) -> mlua::Result<Connection> {
+    use rusqlite::backup::{Backup, StepResult};
+
+    InterruptHandle::check_active()?;
+    let source = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(Error::external)?;
+    // Poll lock contention ourselves so a native busy handler cannot mask a host deadline.
+    source
+        .busy_timeout(Duration::ZERO)
+        .map_err(Error::external)?;
+    source
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .map_err(Error::external)?;
+    copy.busy_timeout(Duration::ZERO).map_err(Error::external)?;
+    let mut progress = BackupProgress {
+        furthest: 0,
+        advanced: Instant::now(),
+    };
+    'retry: loop {
+        let backup = Backup::new(&source, &mut copy).map_err(Error::external)?;
+        loop {
+            InterruptHandle::check_active()?;
+            match backup.step(64) {
+                Ok(StepResult::Done) => break 'retry,
+                Ok(StepResult::More) => {
+                    let step = backup.progress();
+                    progress.observe(step.pagecount - step.remaining, Instant::now())?;
+                    std::thread::yield_now();
+                }
+                Ok(StepResult::Busy | StepResult::Locked) => {
+                    progress.wait()?;
+                }
+                Err(error)
+                    if matches!(
+                        error.sqlite_error_code(),
+                        Some(
+                            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                        )
+                    ) =>
+                {
+                    // SQLite retains extended failures such as BUSY_RECOVERY on this handle.
+                    drop(backup);
+                    progress.wait()?;
+                    continue 'retry;
+                }
+                Err(error) => return sql_result(Err(error)),
+                Ok(_) => return Err(Error::runtime("unexpected SQLite backup step result")),
+            }
+        }
+    }
+    Ok(copy)
+}
+
 /// Grant SQLite's scoped file and memory opener in a caller-owned context.
 pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     let provider = lua.create_table()?;
@@ -414,6 +560,134 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
             with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
         })?,
     )?;
+    provider.raw_set(
+        "with_snapshot",
+        lua.create_function(|lua, (path, callback): (Value, Function)| {
+            let path = path_string(&path, "sqlite.with_snapshot")?;
+            if path.is_empty() || path.starts_with("file:") || path == ":memory:" {
+                return Err(Error::runtime(
+                    "SQLite snapshot expects an existing database file",
+                ));
+            }
+            // A named file stays disk-backed even with SQLITE_TEMP_STORE=3.
+            let (destination, _workspace) = snapshot_destination().map_err(Error::external)?;
+            let copy = snapshot(&path, destination)?;
+            with_connection(lua, copy, |db| {
+                InterruptHandle::check_active()?;
+                callback.call::<MultiValue>(db)
+            })
+        })?,
+    )?;
     provider.set_readonly(true);
     ctx.raw_set("sqlite", provider)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn snapshot_uses_the_first_available_directory_and_errors_on_exhaustion() -> std::io::Result<()>
+    {
+        let first = tempfile::tempdir_in("/tmp")?;
+        let second = tempfile::tempdir_in("/tmp")?;
+        let missing = first.path().join("does-not-exist");
+        for (preferred, expected) in [(first.path(), first.path()), (&missing, second.path())] {
+            let (_database, directory) = snapshot_destination_in(
+                [preferred.to_owned(), second.path().to_owned()].into_iter(),
+            )?;
+            assert_eq!(
+                directory.path().parent(),
+                Some(expected.canonicalize()?.as_path())
+            );
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let shared = first.path().join("shared");
+        let nested = shared.join("private");
+        std::fs::create_dir_all(&nested)?;
+        std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777))?;
+        let (_database, chosen) = snapshot_destination_in(
+            [shared.clone(), nested.clone(), second.path().to_owned()].into_iter(),
+        )?;
+        assert_eq!(
+            chosen.path().parent(),
+            Some(second.path().canonicalize()?.as_path())
+        );
+        assert!(snapshot_destination_in([nested].into_iter()).is_err());
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777))?;
+        let (_database, chosen) = snapshot_destination_in([shared.clone()].into_iter())?;
+        assert_eq!(
+            std::fs::metadata(chosen.path())?.permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            chosen.path().parent(),
+            Some(shared.canonicalize()?.as_path())
+        );
+        assert!(snapshot_destination_in([missing].into_iter()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn host_deadline_takes_priority_when_the_backup_is_also_stalled() {
+        let mut progress = BackupProgress {
+            furthest: 8,
+            advanced: Instant::now(),
+        };
+        let deadline = Instant::now() + Duration::from_millis(30);
+        let result = InterruptHandle::default().run_until(deadline, || {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            progress.observe(8, progress.advanced + Duration::from_secs(5))
+        });
+        assert!(
+            result
+                .unwrap_err()
+                .downcast_ref::<crate::DeadlineExceeded>()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn repeated_backup_prefixes_expire_while_forward_progress_extends_the_budget()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use rusqlite::backup::{Backup, StepResult};
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("source.db");
+        let writer = Connection::open(&file)?;
+        writer.execute_batch(
+            "CREATE TABLE data(payload); INSERT INTO data VALUES(zeroblob(1048576))",
+        )?;
+        let source = Connection::open(file)?;
+        let mut target = Connection::open_in_memory()?;
+        let backup = Backup::new(&source, &mut target)?;
+        let start = Instant::now();
+        let mut progress = BackupProgress {
+            furthest: 0,
+            advanced: start,
+        };
+        for second in 0..=5 {
+            // A commit between each native step makes SQLite recopy the first eight pages.
+            writer.execute("UPDATE data SET rowid=rowid+1", [])?;
+            assert_eq!(backup.step(8)?, StepResult::More);
+            let step = backup.progress();
+            let result = progress.observe(
+                step.pagecount - step.remaining,
+                start + Duration::from_secs(second),
+            );
+            assert_eq!(result.is_err(), second == 5);
+        }
+        let mut second = 5;
+        while backup.step(8)? == StepResult::More {
+            second += 4;
+            let step = backup.progress();
+            progress.observe(
+                step.pagecount - step.remaining,
+                start + Duration::from_secs(second),
+            )?;
+        }
+        assert!(second > 10);
+        Ok(())
+    }
 }

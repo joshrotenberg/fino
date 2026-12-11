@@ -33,7 +33,7 @@ mlua-sys = "=0.14.0"
 notify = "9.0.0"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, optional = true }
-rusqlite = { version = "0.43", default-features = false, features = ["bundled", "hooks"], optional = true }
+rusqlite = { version = "0.43", default-features = false, features = ["backup", "bundled", "hooks"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustyline = { version = "19.0", default-features = false }
 saphyr-parser = "0.4"
