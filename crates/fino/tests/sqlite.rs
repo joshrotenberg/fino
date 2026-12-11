@@ -169,6 +169,29 @@ fn sqlite_agent_journal_rolls_back_a_failed_page_and_resumes_in_a_new_process()
 }
 
 #[test]
+fn sqlite_agent_journal_recovers_multiple_provider_pages() -> Result<(), Box<dyn std::error::Error>>
+{
+    let entry = fixture().with_file_name("sqlite-agent-journal-pagination.luau");
+    let checked = Command::new(FINO).arg("check").arg(&entry).output()?;
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let root = tempfile::tempdir()?;
+    let output = Command::new(FINO)
+        .arg(&entry)
+        .arg(root.path().join("pagination.sqlite3"))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn sqlite_batches_use_the_same_binding_and_statement_rules_as_execute() -> fino::mlua::Result<()> {
     let lua = Lua::new();
     let script = lua
@@ -193,10 +216,24 @@ fn sqlite_batches_use_the_same_binding_and_statement_rules_as_execute() -> fino:
         assert(db:transaction(function(tx)
             escaped = tx
             assert(tx:execute_many(insert, {}) == 0)
-            return tx:execute_many(insert, {{1}, {2}})
+            local inserted = tx:execute_many(insert, {{1}, {2}})
+            assert(tx:execute_many("CREATE INDEX IF NOT EXISTS entries_idx ON entries(value)", {{}, {}}) == 0)
+            return inserted
         end) == 2)
         assert(not pcall(function() escaped:execute_many(insert, {{3}}) end))
         assert(db:query("SELECT sum(value) FROM entries").rows[1][1] == 3)
+        db:transaction(function(tx)
+            local ok, err = pcall(function() tx:execute_many(insert, {{4}, {}}) end)
+            assert(not ok and string.find(tostring(err), "expected 1 positional SQLite parameters", 1, true))
+        end)
+        assert(db:query("SELECT sum(value) FROM entries").rows[1][1] == 7)
+
+        db:execute("CREATE TABLE audit (value INTEGER)")
+        db:execute("CREATE TRIGGER track AFTER INSERT ON entries BEGIN INSERT INTO audit VALUES (NEW.value); END")
+        db:transaction(function(tx)
+            assert(tx:execute_many(insert, {{5}, {6}}) == 4)
+        end)
+        assert(db:query("SELECT sum(value) FROM audit").rows[1][1] == 11)
     "#,
         )
         .into_function()?;

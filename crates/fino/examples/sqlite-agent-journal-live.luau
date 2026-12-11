@@ -3,16 +3,15 @@ local http = require("@fino/http")
 local ioTypes = require("@fino/io-types")
 local json = require("@fino/json")
 local process = require("@fino/process")
+local journal = require("./sqlite-agent-journal-store")
 local sqlite = require("@fino/sqlite")
 local task = require("@fino/task")
 local taskTypes = require("@fino/task-types")
 
 type Context = sqlite.Context & process.SpawnContext & taskTypes.Context & http.Context & ioTypes.OutputContext
 type Object = {[string]: unknown}
-type Request = (method: string, params: Object) -> Object
-type Item = {id: string, type: string, text: string?}
-type ItemEntry = {turnId: string, item: Item}
-type Run = {id: string, cursor: string?}
+type Request = journal.Request
+type Run = journal.Run
 type Client = {
     request: Request,
     start_turn: (threadId: string, prompt: string) -> string,
@@ -119,70 +118,6 @@ local function connect(send: (string) -> (), receive: () -> string): Client
     return {request = request, start_turn = startTurn, wait_turn = waitTurn, wait_gate = waitGate}
 end
 
-local function initialize(db: sqlite.Connection)
-    db:transaction(function(tx)
-        tx:execute("CREATE TABLE session (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), id TEXT NOT NULL)")
-        tx:execute("CREATE TABLE runs (id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL UNIQUE, cursor TEXT)")
-        tx:execute([[
-            CREATE TABLE events (
-                run_id TEXT NOT NULL, item_id TEXT NOT NULL, position INTEGER NOT NULL,
-                kind TEXT NOT NULL, text TEXT, payload TEXT NOT NULL,
-                PRIMARY KEY (run_id, item_id), UNIQUE (run_id, position)
-            )
-        ]])
-    end)
-end
-
-local function itemPage(request: Request, threadId: string, run: Run, limit: number): ({ItemEntry}, unknown)
-    local result = request("thread/items/list", {
-        threadId = threadId, turnId = run.id, sortDirection = "asc",
-        cursor = if run.cursor then {type = "item", itemId = run.cursor} else nil, limit = limit,
-    })
-    return result.data :: {ItemEntry}, result.nextCursor
-end
-
-local function journalPage(ctx: sqlite.Context, path: string, request: Request,
-    threadId: string, run: Run, limit: number): number
-    local items, more = itemPage(request, threadId, run, limit)
-    if #items == 0 then
-        assert(more == nil or more == json.null, "empty page must end replay")
-        return 0
-    end
-
-    local nextCursor = items[#items].item.id
-    sqlite.with_open(ctx, path, function(db)
-        db:transaction(function(tx)
-            local total = assert(tx:query("SELECT count(*) FROM events WHERE run_id = ?", {run.id}).rows[1])[1]
-            assert(type(total) == "number")
-            local rows: {sqlite.Parameters} = {}
-            for i, entry in items do
-                assert(entry.turnId == run.id and entry.item.id ~= run.cursor, "replayed the cursor item")
-                table.insert(rows, {
-                    run.id, entry.item.id, total + i, entry.item.type, entry.item.text or sqlite.null,
-                    json.encode(entry.item),
-                })
-            end
-            assert(tx:execute([[
-                UPDATE runs SET cursor = ? WHERE id = ? AND cursor IS ?
-            ]], {nextCursor, run.id, run.cursor or sqlite.null}) == 1, "journal moved")
-            assert(tx:execute_many("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)", rows) == #rows)
-        end)
-    end)
-    run.cursor = nextCursor
-    return #items
-end
-
-local function catchUp(ctx: sqlite.Context, path: string, request: Request, threadId: string, run: Run): number
-    local total = 0
-    while true do
-        local count = journalPage(ctx, path, request, threadId, run, 16)
-        if count == 0 then
-            return total
-        end
-        total += count
-    end
-end
-
 local function loadState(ctx: sqlite.Context, path: string): (string, {Run})
     return sqlite.with_open(ctx, path, function(db)
         local id = assert(db:query("SELECT id FROM session").rows[1])[1] :: string
@@ -218,7 +153,7 @@ local function runStatus(request: Request, threadId: string, runId: string): str
 end
 
 local function seed(ctx: Context, client: Client, path: string, cwd: string, mode: string, marker: string?)
-    sqlite.with_open(ctx, path, initialize)
+    sqlite.with_open(ctx, path, journal.initialize)
     local request = client.request
     local thread = object(request("thread/start", {
         cwd = cwd, sandbox = "read-only", approvalPolicy = "never", historyMode = "paginated",
@@ -244,7 +179,7 @@ local function seed(ctx: Context, client: Client, path: string, cwd: string, mod
         end)
     end)
     local run: Run = {id = runId}
-    assert(journalPage(ctx, path, request, threadId, run, 1) == 1)
+    journal.checkpoint_first(ctx, path, request, threadId, run)
     if live then
         ctx.io["write-line"](table.concat({"armed", threadId, run.id, assert(run.cursor)}, "\t"))
         client.wait_turn(threadId, run.id)
@@ -263,17 +198,9 @@ local function resume(ctx: Context, client: Client, path: string, cwd: string, m
     assert(thread.id == threadId, "Codex resumed a different thread")
     for _, run in runs do
         if mode == "audit" then
-            local source: Run = {id = run.id}
-            while true do
-                local entries = itemPage(request, threadId, source, 16)
-                if #entries == 0 then
-                    break
-                end
-                for _, entry in entries do
-                    print(json.encode(entry))
-                end
-                source.cursor = entries[#entries].item.id
-            end
+            journal.audit(request, threadId, run.id, function(entry)
+                print(json.encode(entry))
+            end)
             continue
         end
         if mode == "recover" then
@@ -286,7 +213,7 @@ local function resume(ctx: Context, client: Client, path: string, cwd: string, m
             end
         end
         local before = run.cursor
-        local added = catchUp(ctx, path, request, threadId, run)
+        local added = journal.catch_up(ctx, path, request, threadId, run)
         print("catch-up", threadId, run.id, before, added, run.cursor)
     end
     if mode == "follow-up" then
@@ -299,7 +226,7 @@ local function resume(ctx: Context, client: Client, path: string, cwd: string, m
             db:execute("INSERT INTO runs VALUES (?, 2, NULL)", {runId})
         end)
         local run: Run = {id = runId}
-        local added = catchUp(ctx, path, request, threadId, run)
+        local added = journal.catch_up(ctx, path, request, threadId, run)
         assert(added > 0, "follow-up had no replayable items")
         print("follow-up", threadId, runId, added, run.cursor)
     end

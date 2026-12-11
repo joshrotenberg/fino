@@ -31,7 +31,7 @@ The same strict Luau fixture runs against in-memory and file-backed databases fr
 
 ## Batch an agent journal page
 
-`tx:execute_many(sql, rows)` prepares one statement and binds each row in order. It uses the same positional parameters and statement restrictions as `execute`. Pass a dense array of parameter arrays. An empty batch returns zero. A successful batch returns the total number of rows changed. Let any batch error leave the transaction callback so Fino rolls back the batch and other writes in that callback together.
+`tx:execute_many(sql, rows)` prepares one statement and binds each row in order. It uses the same positional parameters and statement restrictions as `execute`. Pass a dense array of parameter arrays. The result is the change in SQLite's connection-wide row count during the batch, including writes from triggers and foreign key actions. An empty batch or a batch that only creates indexes returns zero. Let any batch error leave the transaction callback so Fino rolls back the batch and other writes in that callback together. If the callback catches an error and returns normally while the transaction is still active, earlier successful writes can commit. [SQLite total row count](https://www.sqlite.org/c3ref/total_changes.html)
 
 The journal fixture writes the page and its cursor in the same transaction. The failed run inserts one event before it hits a duplicate key. Its cursor update and that first insert roll back together. Each command below starts a new process. The source is synthetic and exposes stable cursors across restarts.
 
@@ -49,7 +49,7 @@ target/debug/fino "$fixture" replay journal.sqlite3 # Cursor 4, events 1 through
 
 ## Resume a live Codex session
 
-The live example uses an authenticated Codex CLI with paginated app-server history. It stores the native thread ID, the turn ID, and the last imported item ID. Each restart reopens the same thread with `thread/resume` and requests the turn's persisted items after the saved ID. The exclusive item anchor skips the checkpoint itself. A primary key on the turn and item IDs rejects duplicate inserts. The item batch and its checkpoint commit together. [Codex app-server protocol](https://developers.openai.com/codex/app-server#list-thread-items)
+The live example uses an authenticated Codex CLI with paginated app-server history. It stores the native thread ID, the turn ID, and the last imported item ID. Each restart reopens the same thread with `thread/resume` and requests the turn's persisted items after the saved ID. The exclusive item anchor skips the checkpoint itself. The importer follows Codex’s continuation token for subsequent pages. A primary key on the turn and item IDs rejects duplicate inserts. The item batch and its checkpoint commit together. [Codex app-server protocol](https://developers.openai.com/codex/app-server#list-thread-items)
 
 Run it from the repository root with a Fino binary built with SQLite. The smoke was verified with Codex CLI 0.176.0. Only the seed and follow-up send model prompts.
 
@@ -83,4 +83,4 @@ cargo build --locked -p fino --features sqlite
 python3 crates/fino/examples/verify-sqlite-agent-crash.py --fino target/debug/fino
 ```
 
-The verifier requires Python 3.11+ on POSIX. It compares the ordered IDs and full item payloads in SQLite with a separate read from Codex. On macOS with Codex CLI 0.176.0, one item survived the kill, three were recovered, and a further fresh process imported zero items. Codex app-server stays alive throughout. The audit covers persisted items. Transient streaming notifications such as individual token deltas have no cursor in this example. [Crash verifier](../crates/fino/examples/verify-sqlite-agent-crash.py)
+The verifier requires Python 3.11+ on POSIX and uses Python’s enabled assertions. Recovery spans multiple pages. The verifier compares the ordered IDs and full item payloads in SQLite with a second read that starts from the beginning and follows only Codex’s continuation tokens. The deterministic pagination fixture checks that an item reachable only through a continuation is recovered and audited. On macOS with Codex CLI 0.176.0, one item survived the kill, three were recovered, and a further fresh process imported zero items. Codex app-server stays alive throughout. The audit covers persisted items. Transient streaming notifications such as individual token deltas have no cursor in this example. [Crash verifier](../crates/fino/examples/verify-sqlite-agent-crash.py) · [Pagination fixture](../crates/fino/examples/sqlite-agent-journal-pagination.luau)

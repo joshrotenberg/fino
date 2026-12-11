@@ -74,6 +74,8 @@ def read_db(path):
 
 
 def verify(fino, codex):
+    if not __debug__:
+        raise SystemExit("Run this verifier without Python optimization so acceptance checks execute.")
     subprocess.run([fino, "check", FIXTURE], check=True, timeout=30)
     with tempfile.TemporaryDirectory(prefix="fino-agent-crash-") as temporary, ExitStack() as cleanup:
         work = Path(temporary)
@@ -136,6 +138,7 @@ def verify(fino, codex):
         catch_up = stdout.strip().split("\t")
         assert catch_up[:4] == ["catch-up", thread, turn, anchor], catch_up
         count, cursor = catch_up[4:]
+        assert int(count) > 2, "expected more than one recovery page"
 
         after = read_db(db)
         rows = after[3]

@@ -243,7 +243,7 @@ fn execute_many(
     script: &AtomicBool,
     sql: &str,
     rows: Table,
-) -> mlua::Result<usize> {
+) -> mlua::Result<u64> {
     let _guard = ScriptStatement::enter(script)?;
     let invalid =
         || Error::runtime("SQLite execute_many expects a dense array of parameter arrays");
@@ -251,17 +251,20 @@ fn execute_many(
     check_array_keys(&rows, count, invalid)?;
 
     let mut statement = prepare_execute(connection, sql)?;
-    let mut changes = 0usize;
+    // SQLite leaves its per-statement DML count unchanged after a statement
+    // such as CREATE INDEX. The connection total gives this batch its own count.
+    let before = connection.total_changes();
     for index in 1..=count {
         InterruptHandle::check_active()?;
         let Value::Table(row) = rows.raw_get::<Value>(index)? else {
             return Err(invalid());
         };
-        changes = changes
-            .checked_add(execute_bound(&mut statement, Some(row))?)
-            .ok_or_else(|| Error::runtime("SQLite execute_many row count overflow"))?;
+        execute_bound(&mut statement, Some(row))?;
     }
-    Ok(changes)
+    connection
+        .total_changes()
+        .checked_sub(before)
+        .ok_or_else(|| Error::runtime("SQLite execute_many row count overflow"))
 }
 
 fn query(
