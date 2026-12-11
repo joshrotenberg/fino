@@ -1,6 +1,6 @@
 # Agent tooling specification
 
-This working specification covers [the agent tooling umbrella epic](https://github.com/joshrotenberg/fino/issues/20). It describes the contracts to exercise in the next slices. [Issue #15](https://github.com/joshrotenberg/fino/issues/15) tracks delivery of the Due and Seguimi reference workflows.
+This working specification covers [the agent tooling umbrella epic](https://github.com/joshrotenberg/fino/issues/20). It describes the contracts to exercise in the next slices. [Issue #15](https://github.com/joshrotenberg/fino/issues/15) tracks delivery of the session and independent review workflows.
 
 ## Ownership
 
@@ -8,7 +8,7 @@ This working specification covers [the agent tooling umbrella epic](https://gith
 | --- | --- |
 | Fino | Run and check Luau in the CLI and embedded Rust. Own host capabilities, task and child lifetimes, MCP transports and schemas, and execution and packaging for reusable tools. |
 | Provider libraries | Speak native provider protocols, normalize provider events at the typed boundary, and preserve provider-specific controls and diagnostics. The existing Codex and Claude Lua wrappers are dependencies for the first integration. |
-| Applications | Choose profiles and permissions, orchestrate runs and reviews, persist workflow state, and decide when a tool can be shared or granted more authority. Due, Seguimi, and Varo are reference applications. |
+| Applications | Choose profiles and permissions, orchestrate runs and reviews, persist workflow state, and decide when a tool can be shared or granted more authority. Seguimi and Varo are reference applications. |
 | Taro and Radice | Taro may supply generated Luau through the ordinary runtime. Radice is a candidate for serving promoted tools. Each can evolve independently of Fino. |
 
 ## Agent runs and sessions
@@ -30,7 +30,7 @@ Make the Codex wrapper spike reproducible before selecting a public compatibilit
 4. Exercise the resident interrupt race in the `@fino/agent` adapter. Have the synthetic peer acknowledge interruption and hold back the terminal event. Assert that follow-up returns `busy` while the run is unsettled and that the first run emits exactly one terminal event. Then start a new turn while retaining the first run ID. An interrupt for that old ID leaves the second turn running, and the second turn completes normally.
 5. Qualify the whole fixture through the CLI and a caller-owned Rust VM before calling the integration supported. Compare the standalone wrapper on the same synthetic inputs where its fixture supports it. Add Claude and authenticated smoke runs after the synthetic path is repeatable.
 
-The adapter can begin as a library or an example. Decide where to ship it after the fixture shows which behaviors the two wrappers share. Use the existing [Due](agent-provider.md#due-resident-workflow) and [Seguimi](seguimi-workflow.md) fixtures to check any change to the common session contract.
+The adapter can begin as a library or an example. Decide where to ship it after the fixture shows which behaviors the two wrappers share. Check changes to the common session contract with the [typed provider fixture](agent-provider.md#deterministic-fixture) and the [Codex and Claude wrapper fixture](../crates/fino/examples/codex-wrapper-fixture/README.md).
 
 ## Code mode and reusable tools
 
@@ -46,7 +46,7 @@ Varo can prototype a registry on top of the existing `.finomcp` artifact metadat
 
 The Fino plugin starts as skills with runnable examples for writing, checking, testing, and running a script, then authoring or calling a typed MCP tool. Verify those examples using only the documented Fino install and explicit provider setup. Use the script and tool interfaces from ordinary Fino so the examples also run outside the plugin.
 
-Use Due and Seguimi's day-to-day workflows to prioritize gaps in Git and GitHub, terminal and workspace access, model APIs, and durable journals and artifacts. Track each integration in its owning repository. Link the evidence from #20 and keep the requirements in this specification aligned as those workflows gain coverage.
+Use day-to-day session management and independent reviews to prioritize gaps in Git and GitHub, terminal and workspace access, model APIs, and durable journals and artifacts. Track each integration in its owning repository. Link the evidence from #20 and keep the requirements in this specification aligned as those workflows gain coverage.
 
 ## Develop Fino with Fino
 
@@ -104,4 +104,4 @@ python3 -B scripts/verify-pr-review-journal.py --kill-after-checkpoint --fino ta
   --checkout "$review_checkout" --pr 29 --base "$review_base" --head "$review_head"
 ```
 
-Qualify the end-to-end workflow from a clean checkout with Due absent. Fino may invoke native model-provider CLIs through its own adapters. At cutover, switch the repository's development instructions and automations to Fino and verify that they make zero Due calls. [Accept the milestone in #23](https://github.com/joshrotenberg/fino/issues/23)
+Qualify the end-to-end workflow from a clean checkout using Fino and its declared provider prerequisites. Use Fino's review runner in contributor workflows and automations. [Accept the milestone in #23](https://github.com/joshrotenberg/fino/issues/23)

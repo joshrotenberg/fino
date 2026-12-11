@@ -36,8 +36,7 @@ R6's fresh-target release build/relocation/example checks remain earlier evidenc
 they were not rerun as a release build for S2. New S2 checks used the current debug
 all-target build, including a copied standalone executable.
 
-Due remains skipped by the user's earlier instruction. Work directly; do not
-substitute other model delegation. No provider calls are needed for the ready queue.
+The ready queue calls for direct implementation and local checks.
 
 ## Run log
 
@@ -95,7 +94,7 @@ stdout; it deliberately leaves cbreak enabled so host restoration is exercised.
 System less also passed within the existing sandbox. This is a fixture constraint,
 not an unresolved pager failure. Other platforms remain unverified. No blockers.
 
-Due remained skipped; implementation and checks were direct, with no delegation,
+Implementation and checks were direct, with no delegation,
 provider calls, A/B trials, remote publication, or schedule changes.
 
 Next bounded action: R2 external editor round trips. Reuse the safe process argv
@@ -166,7 +165,7 @@ hit-enter prompt, so the fixture now handles that terminal behavior before typin
 The actual Vim round trip passed afterward. These were resolved implementation/
 test issues, not outstanding blockers. Other platforms remain unverified.
 
-Due remained skipped: direct implementation/checks, no delegation, provider turns,
+Implementation and checks were direct, with no delegation, provider turns,
 A/B trials, remote publication, wrapper edits, or automation changes.
 
 Next bounded action: R3 reload/startup-tool workflow. Inspect Fennel's existing
@@ -253,7 +252,7 @@ The PTY assertion for a later print was corrected to account for the existing
 queued-diagnostic boundary. No unresolved blockers. Actual platform coverage is
 macOS; other platforms remain unverified.
 
-Due remained skipped: direct implementation/checks, no delegation, provider turns,
+Implementation and checks were direct, with no delegation, provider turns,
 A/B trials, publication, or automation changes.
 
 Next bounded action: R4 source lookup/discovery. Inspect native `,find` and supported
@@ -336,7 +335,7 @@ directly. The PTY's repeated-value expectation was fixed to count ordinary line
 terminators correctly. All final checks passed; no unresolved blockers. Platform
 coverage remains macOS, with other platforms unverified.
 
-Due remained skipped: direct work, no delegation/provider turns/A-B trials,
+The work was completed directly, with no delegation/provider turns/A-B trials,
 publication, wrapper edits, or automation changes.
 
 Next bounded action: R5 configurable rendering. Inspect pinned Fennel view options
@@ -416,8 +415,7 @@ Newly executed final gate, all passed after the final source changes:
 Focused test expectations were corrected for multiline pretty printing, four
 characters of `false`, and completion requiring a separating space before `{`.
 The bare-string failure was fixed in source before the final gate. No unresolved
-blockers; actual platform coverage remains macOS. Due remained skipped: direct
-implementation/checks, no delegation/provider turns/A-B trials, publication,
+blockers; actual platform coverage remains macOS. Implementation and checks were direct, with no delegation/provider turns/A-B trials, publication,
 wrapper edits, repository creation/moves, global installations or automation changes.
 
 Next bounded action: R6 embedding/local distribution polish. Review the public
@@ -499,7 +497,7 @@ No Windows/Linux/cross-version/static-link portability is claimed.
 
 R1–R6 now meet their acceptance criteria. The cadence's own pause is the only
 schedule change authorized at completion; no unrelated schedule is touched.
-Due remained skipped, with direct work/checks and no delegation/provider turns,
+Work and checks were direct, with no delegation/provider turns,
 A/B trials, remote reporting, global installs, repository creation/moves, publication,
 push or deployment. Final cadence status is recorded below after the tool result.
 
@@ -515,8 +513,8 @@ no other automation changed. R1–R6 remain accepted and no work/check is runnin
 ### 2026-10-21 07:56 PDT — S1 complete: stdin, inline code, executable scripts
 
 Direct user request after the ready REPL queue completed. Read current roadmap,
-progress, source, instructions and Due policy before edits; no unfinished increment
-or conflicting user edits were found. Implemented directly, with Due still skipped.
+progress, source and instructions before edits; no unfinished increment
+or conflicting user edits were found. Implemented directly.
 The existing cadence remains paused; no automation was changed or resumed.
 
 CLI now supports `-` for a whole script read from stdin until EOF, `-e CODE` for
@@ -590,10 +588,9 @@ and the hourly cadence paused.
 ### 2026-10-21 08:16 PDT — S2 complete: script-local module resolution
 
 Direct user request to require modules beside a script regardless of launch cwd.
-Read the current checkpoint, roadmap, applicable instructions, Due policy, runtime
+Read the current checkpoint, roadmap, applicable instructions, runtime
 and pinned Fennel loaders before editing; no prior partial increment or conflicting
-user edits were found. Work was direct, with Due still skipped and the cadence
-remaining paused. No wrapper/provider/deferred-track or automation changes.
+user edits were found. Work was direct, and the cadence remained paused. No wrapper/provider/deferred-track or automation changes.
 
 File entry points now derive an absolute import root beside the canonical script
 target, so symlink launchers use the target's siblings. Source/arg[0] still use
@@ -729,7 +726,7 @@ is macOS arm64 with Unix PTYs; earlier release-copy verification is inherited,
 not a new S3 release build.
 
 S3 accepted with no unresolved blockers. Next bounded action: wait for the user's
-next runner priority. The cadence remains paused, Due remains skipped, and no
+next runner priority. The cadence remains paused, and no
 deferred/provider, native-module, editor-protocol or interactive-Lua track was begun.
 
 ## 2026-10-21 10:26 PDT — S4 complete: compile-only `--check`
@@ -807,7 +804,7 @@ running operations remain. Actual evidence is macOS arm64/Unix PTYs; earlier
 release-copy evidence is inherited, not a new S4 release build.
 
 S4 accepted. Next bounded action: wait for the user's next runner priority. The
-cadence remains paused, Due remains skipped, and no deferred integrations or
+cadence remains paused, and no deferred integrations or
 additional compiler/package/toolbox scope was started.
 
 ## 2026-10-21 10:37 PDT — S5 complete: emit Lua with `--compile`
@@ -894,7 +891,7 @@ Actual platform evidence remains macOS arm64/Unix PTYs. Earlier release-copy
 verification is inherited; this was not a fresh S5 release build.
 
 S5 accepted. Next bounded action: wait for the user's next runner priority. The
-cadence remains paused and Due remains skipped. No deferred integrations, compiler
+cadence remains paused. No deferred integrations, compiler
 target flags, bundling, output-file manager or package-management scope was started.
 
 ## 2026-10-21 11:30 PDT — S6 complete: named output with `-o FILE`
@@ -969,7 +966,7 @@ remain. Actual platform evidence is macOS arm64/Unix PTYs; this does not add a
 fresh release-build/copy or other-platform claim.
 
 S6 accepted. Next bounded action: wait for the user's next runner priority. The
-cadence remains paused and Due remains skipped; no deferred integrations, bundling,
+cadence remains paused; no deferred integrations, bundling,
 compiler target settings or package-management work was begun.
 
 ## 2026-10-22 10:39 PDT — Product roadmap refresh and bb-playground target
@@ -1020,13 +1017,11 @@ and executable docs/fixtures. Existing -i/-o semantics are preserved; Babashka's
 streaming flags and Clojure/JVM/EDN/core.async mechanisms are not copied as language
 requirements or advertised as implemented features.
 
-Removed the obsolete instruction to read/run Due's caller workflow from ROADMAP:
-the user's replacement AGENTS.md disables that trial and its reporting/A/B workflow.
-No Due workflow or delegation was used for this refresh.
+Removed an obsolete trial workflow from ROADMAP to match the updated AGENTS.md instructions. This documentation refresh was completed directly.
 
 Validation for this documentation-only increment: local Markdown link targets
 and code fences in ROADMAP.md/README.md passed; all 18 tour levels were mapped
-exactly once; five next-phase milestone headings exist; stale Due caller-policy
+exactly once; five next-phase milestone headings exist; stale workflow
 instructions were removed. Rechecked the reference checkout's clean status/SHA.
 No runtime/source/dependency files changed and no Rust/PTY acceptance gate was
 rerun. The 101 Rust tests / 15 terminal suites remain inherited S6 evidence, not
@@ -1070,7 +1065,7 @@ future decision. Native/async, agents and connected editors remain deferred.
 
 Changed files: ROADMAP.md and docs/progress.md. Validation: checked local Markdown
 links/fences and roadmap structure; no runtime/dependency files changed, so no
-Cargo/PTY suite rerun. No Due, delegation, providers, installation, publishing,
+Cargo/PTY suite rerun. No delegation, providers, installation, publishing,
 or automation changes. Next implementation action remains P1's multi-file report;
 the schema compatibility experiment is a subsequent candidate.
 
@@ -1104,8 +1099,7 @@ aliases/default changes are a separate bounded increment, not mixed into naming.
 
 Changed files: ROADMAP.md and docs/progress.md only. Markdown local-link/fence and
 roadmap-structure checks passed. No runtime changes or Cargo/PTY reruns; prior
-runtime gates remain inherited evidence. No reference checkout changes, Due,
-delegation, providers, repository move, install, publication or cadence changes.
+runtime gates remain inherited evidence. No reference checkout changes, delegation, providers, repository move, install, publication or cadence changes.
 Next bounded implementation action: Fino rename across Cargo/help/examples/tests
 and active docs, preserving historical evidence/path, followed by full gates.
 
@@ -1154,7 +1148,7 @@ updated the existing heartbeat fennel-repl-hourly-development instead of creatin
 a duplicate. Its name is now Fino development, ACTIVE every 30 minutes, attached
 to this same thread. Verified saved status/rule/thread. Prompt now follows the
 current immediate queue and full gate, resumes partial work, forbids overlapping
-chunks and deferred tracks, disables Due/delegation, and requests Done, Next,
+chunks and deferred tracks, disables delegation, and requests Done, Next,
 Blockers, Decisions and Snippet after every interval. Fifteen minutes was not
 chosen as a hard chunk deadline; longer work completes before another starts.
 No unrelated schedule was changed. OpenAI Docs skill was used for schedule setup
@@ -1225,7 +1219,7 @@ plus documenting script-root versus cwd and cached versus late imports. Keep
 those explicit rather than silently bundling or changing loader behavior. The
 report reads complete small files, has no directory walker/CLI options/streaming,
 uses byte-oriented counts and human text output, and does not enforce arbitrary
-table schemas. No Due, subagents, providers, network installs, reference-project
+table schemas. No subagents, providers, network installs, reference-project
 edits, repository moves, publication or automation changes in this interval.
 
 Snippet (real workspace helper usage, verified in the PTY):
@@ -1307,7 +1301,7 @@ point-in-time validation. Explicit protected calls, public forms, metadata and
 upstream formatting suffice for this example; postpone a general structured-error
 protocol until another consumer needs it. This completes only the bounded P2/P4
 qualification, not broader dependency management or P1. Native/async, agents,
-connected editors and Lua frontend remain deferred. No Due/delegation, repository
+connected editors and Lua frontend remain deferred. No delegation, repository
 move, publication, install, unrelated project edits or cadence changes.
 
 Snippet (verified live report formatting):
@@ -1390,7 +1384,7 @@ coercion or implicit arity enforcement. Initializers and task effects happen onl
 on explicit invocation/require; these are trusted programs, not a sandbox. Task
 functions remain directly callable/inspectable from scripts and the REPL. No
 remote dependency resolver, native/event-loop work, agents, editor protocol,
-parallel scheduler, Due/delegation, publication, repository move or cadence change.
+parallel scheduler, delegation, publication, repository move or cadence change.
 
 Snippet (implemented and checked):
 
@@ -1453,7 +1447,7 @@ to complete a tour checklist. Static listing still executes no task code, and
 failure behavior is normal program control flow with honest prior effects.
 This is count comparison, not a content diff; inputs stay live and derived deltas
 do not auto-refresh. P1's broader real-tool work and P2/P4/P5 remain ongoing.
-No Due/delegation, providers, reference-project edits, network/global install,
+No delegation, providers, reference-project edits, network/global install,
 publication, repository move or automation change in this chunk.
 
 Snippet (implemented composition):
@@ -1478,7 +1472,7 @@ Changed files: new docs/process.md and standalone
 tests/fixtures/process_contract_probe.rs; ROADMAP.md, README.md and this log.
 Production Rust/Lua, Cargo dependencies, manifests and example behavior unchanged.
 Read the user's replacement AGENTS.md instruction and its referenced RTK.md;
-Due/delegation remain disabled.
+Delegation remained disabled for this increment.
 
 Verified freshly on macOS: standalone probe compiled with rustc edition 2024 and
 warnings denied; all six observations passed. Literal/empty/Unicode argv caused
@@ -1590,7 +1584,7 @@ post-root descendants are not supervised. Defaults/ceilings remain 1/16 MiB outp
 and 16 MiB input. Interrupted capture is not implicitly printed or retained;
 external effects remain. No hard OS cleanup deadline, inherited/interactive stdio,
 streaming, async handles, pipelines, retries or automatic task failure assertion.
-No deferred tracks, Due/delegation, providers, global installs, unrelated checkout
+No deferred tracks, delegation, providers, global installs, unrelated checkout
 edits, repository moves, publication or automation changes.
 
 Blockers: None. Broader P2 acceptance still needs a real consumer and later stdio
@@ -1668,7 +1662,7 @@ The ordinary helper lets callers choose failure policy, while the task wrapper
 supplies a useful shell status. Emitted tool code still requires Fino's native
 process module; no claim of a process implementation in ordinary Lua.
 The existing schema prepare.py and pinned package/license/receipt path were not
-modified or replaced. Deferred D1-D4 remain closed; no Due/delegation, provider
+modified or replaced. Deferred D1-D4 remain closed; no delegation, provider
 turns, global installs, unrelated checkout edits or publication.
 
 Cadence: all six bounded immediate-queue items are complete, including the first
@@ -1781,7 +1775,7 @@ Keep dependencies/application files explicit, prepared package provenance intact
 and current cwd/module/startup/return/diagnostic semantics. The copied binary does
 not bundle modules/data or remove host system-library dependencies. Broader P5
 platform, licensing/release/update and global installation work remains planned;
-D1-D4 remain closed. No delegated/provider runs, Due trial, repository moves or
+D1-D4 remain closed. No delegated/provider runs, repository moves or
 publication. The file-script help metadata gap is a concrete candidate for a
 future selected increment, not silently fixed in this documentation slice.
 
@@ -1868,7 +1862,7 @@ artifact-format change. Compilation is not a way to preserve these runtime docs
 automatically. Existing diagnostic/source snapshots, module roots, scope, macros,
 result numbering/identity, cancellation/output, script args and Lua behavior passed
 their complete gates. Source lookup remains separate from function documentation.
-No deferred tracks, Due/delegation, providers, global installs, unrelated checkout
+No deferred tracks, delegation, providers, global installs, unrelated checkout
 edits, publication or repository moves.
 
 Schedule: fulfilled the user's direct request to re-enable this cadence. Tool and
@@ -5023,7 +5017,7 @@ fixture copies only.
 
 Josh's later human instruction requires Claude review through kit before merge,
 starting with this branch and future intervals. I read the kit skill and used a read-only Claude review, independently checked
-its claims and recorded the disposition before merging. Direct implementation and disabled Due remain.
+its claims and recorded the disposition before merging. Implementation remained direct.
 Josh also requested planning a separate whole-project Claude audit. ROADMAP
 queues that assessment after this wrapper lands, before further feature work.
 It covers correctness/blind spots, test gaps, runtime/API ownership, dependency/

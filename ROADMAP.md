@@ -1294,10 +1294,8 @@ authoritative next work; older queue-specific pause instructions are historical.
    Keep one coherent, reviewable increment active, with no overlapping edits,
    checks or duplicate operations. Broader product direction does not authorize
    implementing an entire planned milestone in one unbounded run.
-3. Use the current task's authorized execution tools. The Due source trial is
-   disabled by the user's replacement AGENTS.md instructions: do not read/run its
-   reporting or A/B workflow unless explicitly requested. Direct work remains the
-   default here; follow current delegation constraints if delegation is authorized.
+3. Use the current task's authorized execution tools and follow the review
+   instructions in [CONTRIBUTING.md](CONTRIBUTING.md#request-review).
 4. Run relevant behavior checks. Changes at terminal/process boundaries need a
    meaningful PTY/fixture check. Before accepting a completed milestone, run:
 

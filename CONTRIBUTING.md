@@ -19,6 +19,10 @@ The check succeeds silently. The script encodes a configuration, decodes it agai
 - [Integration tests](crates/fino/tests) exercise the CLI and Rust host. They share runnable [examples](crates/fino/examples), including the pinned [runtime compatibility fixtures](crates/fino/examples/runtime-compat). Repository tools such as the [PR queue](scripts/pr-review-queue.luau) live under `scripts/`.
 - The top-level `src/`, `lua/`, `examples/` and `tests/` trees document the earlier Fennel runtime. The optional [fino-convert crate](crates/fino-convert) handles Lua source conversion for the current runtime. [Language history](docs/runtime-plan.md#language-boundary)
 
+## Propose a namespace
+
+Describe the workload and the closest existing API or package. You can open a proposal while the implementation and placement are still open questions. [Decision criteria](docs/runtime-namespaces.md#proposing-a-namespace) · [Namespace proposal form](https://github.com/joshrotenberg/fino/issues/new?template=namespace-proposal.yml)
+
 ## Check your change
 
 Check changes locally while hosted CI and public release work are deferred. Run the integration target for the behavior you changed. For the TOML example above, the target checks the strict Luau API and runs the same fixture through the CLI and an embedded VM.
@@ -37,6 +41,10 @@ Use a lowercase type, an optional scope and a short description for each commit 
 
 ## Request review
 
-Open a focused pull request with the issue link, the behavior changed and the local checks you ran. Include the base and head commit IDs. Request an independent read-only review through Due, or ask a maintainer to arrange it. Record the findings or explicit clearance in the PR and have substantive fixes reviewed at their new head.
+Open a focused PR with the issue link, the behavior changed and the local checks you ran. From a separate trusted Fino checkout on Unix, run the independent reviewer with Git, Fino and an authenticated Codex CLI available. Supply a clean, detached worktree at the exact PR head and the full SHA of the merge base with the target branch.
 
-Fino has run a read-only reviewer against a pinned PR. Due remains the independent review path while the full Fino-driven workflow is being qualified. [Fino review workflow](docs/agent-tooling-spec.md#run-an-independent-review) · [Workflow qualification](https://github.com/joshrotenberg/fino/issues/23)
+```sh
+fino scripts/pr-review.luau "$review_checkout" "$pr_number" "$base_sha" "$head_sha"
+```
+
+The optional fifth and sixth script arguments override the Codex executable and the deadline in milliseconds. On success, record the JSON report’s base, head and findings or explicit clearance in the PR. A nonzero exit means the review did not complete. After substantive fixes, repeat at the new head. [Worked example and prerequisites](docs/agent-tooling-spec.md#run-an-independent-review)

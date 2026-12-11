@@ -2,6 +2,22 @@
 
 The resolver maps a built-in import to one module identity. The CLI, REPL, Rust host and bundle use the same built-in module registration. The checker reads that module's strict Luau source or declaration. Native modules provide exports from the target VM and use Luau declarations for their types. Relative imports resolve from the importing file. A bundle follows literal imports at build time and includes their resolved identities.
 
+## Proposing a namespace
+
+Ship a new namespace when a real Luau workflow or a pinned compatibility requirement benefits from an API that Fino can support over time. Start with the caller. A short script and its expected result are enough to open the discussion. [Open a namespace proposal](https://github.com/joshrotenberg/fino/issues/new?template=namespace-proposal.yml)
+
+| Question | What makes the case |
+| --- | --- |
+| Who needs it? | Show what a script or embedding host does today, where it falls short, and the smallest typed call that would improve it. For compatibility, name the upstream import, release, and behavior a migrating script relies on. |
+| Where should it live? | Compare the closest Fino module and an available Luau or Lua package. Extend a module when the operation belongs to its existing contract. A separate package suits independently evolving APIs and application-specific policy. A compatibility import can delegate to an existing provider. |
+| Why ship it with Fino? | A default built-in should earn its cost for ordinary scripts, embedded hosts, or a documented parity commitment. An opt-in extension suits a specialized workload or a substantial dependency. Explain what users gain from shipping it together and what it adds to the binary, platform support, dependencies, or ongoing maintenance. |
+| Who implements it and who grants access? | Prefer Luau for portable library logic. Justify Rust with a concrete need such as OS access, resource ownership, an existing native library, or measured performance. Identify which capabilities a host grants and what the caller sees when one is missing. Enabling a build feature and granting runtime authority are separate decisions. |
+| How would we know it works? | Give one observable success and one relevant failure. Outline how the same import and types would be checked and exercised in the CLI, a caller-owned VM, and a relocated bundle where applicable. For live resources, include interruption and cleanup. For parity, compare against the pinned upstream fixture. |
+
+Record the decision on the issue with its rationale and the smallest next step. Keeping the current API is a valid outcome. If the answer depends on an unknown, name a bounded experiment and the result that would change the decision.
+
+For example, the argparse review can try `journal replay review.db --limit 5` with the current argument list and with a Luau parser package. Can the checker catch a misspelled option field? Can the host report a bad limit and parse the next command in the same VM? Those results help decide whether Fino should ship a parser, document a package, or leave argument handling as it is. [Argparse review](https://github.com/joshrotenberg/fino/issues/82)
+
 ## Read-only Lune filesystem
 
 Fino's `@lune/fs` compatibility subset exposes `readFile(path: string): string` and `readDir(path: string): {string}`. The first preserves file bytes. The second returns immediate entry names with the provider's directory ordering. Paths and I/O errors follow the supplied provider. Both operations use the same functions available through Fino's filesystem context. [Strict fixture](../crates/fino/examples/runtime-compat/lune-fs.luau)

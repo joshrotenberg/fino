@@ -1,0 +1,34 @@
+name: Namespace proposal
+description: Explain a scripting need or compatibility gap and where its API should live.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A short example is enough to start. If the implementation is still open, say what experiment would help decide. [Namespace criteria](https://github.com/joshrotenberg/fino/blob/main/docs/runtime-namespaces.md#proposing-a-namespace)
+  - type: textarea
+    id: workload
+    attributes:
+      label: Workload and proposed call
+      description: Who would use this? Show the current workaround, a small Luau call or upstream import, and its expected result.
+    validations:
+      required: true
+  - type: textarea
+    id: placement
+    attributes:
+      label: Alternatives and justification
+      description: Compare the closest Fino module and available packages. What would justify a new default or opt-in namespace, a compatibility alias, an extension to an existing module, or keeping the current API?
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Acceptance or experiment
+      description: Give a success case and a relevant failure. What could a script, the checker, an embedded host, or a relocated bundle demonstrate? For parity, identify the upstream version and behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: implementation
+    attributes:
+      label: Implementation and support costs
+      description: If known, describe what belongs in Luau or Rust, host grants and resource cleanup, new dependencies, platform limits, and maintenance costs.
