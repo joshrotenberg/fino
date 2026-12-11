@@ -59,7 +59,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
 | Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. `@fino/tcp` provides plain and TLS outbound streams and IPv4 loopback listeners. |
-| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,yaml,array,regex}`; other codecs, time and crypto pending |
+| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,yaml,array,regex,time}`; other codecs and crypto pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
 
 ## TOML decoding
@@ -85,6 +85,10 @@ On macOS arm64, Fino and Lune 0.11.2 decoded the same nested job configuration a
 ## Regular-expression matching
 
 Fino and Lune 0.11.2 found the same first Unicode match at byte positions 5 through 8, returned an empty match at the end of a multibyte string, returned nil on a miss and rejected an unclosed character class. The Fino API compiles the pattern on each call. Lune lets callers reuse a compiled expression through `regex.new(pattern):find(text)`. On macOS arm64, the Lute 1.0.0 probe verified resolution errors for `@std/regex`, `@lute/regex` and `@lune/regex`. [Shared workload](../crates/fino/examples/runtime-compat/regex-workload.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-regex.luau)
+
+## Timestamp conversion
+
+On macOS arm64, Fino and Lune 0.11.2 parsed the same offset timestamps, including a leap day and the millisecond before the Unix epoch. Fino formatted UTC with `Z` and Lune used `+00:00`. Both parsed the pre-epoch string as −1 ms. Formatting −1 ms in Fino reproduced the instant. Lune’s `fromUnixTimestamp(-0.001)` produced the epoch. Lune accepted a four-digit fraction and exposed zero through `unixTimestampMillis` for an instant 0.1 ms after the epoch. Fino rejected that precision. The Lute 1.0.0 probe found clocks and durations in `@std/time` and `@lute/time`, and verified the absence of the probed timestamp converters and datetime modules. [Shared workload](../crates/fino/examples/runtime-compat/time-workload.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-time.luau)
 
 ## Filesystem
 
