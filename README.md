@@ -310,7 +310,7 @@ Both entries write `file, bytes, lines, words` columns, the sorted file rows, an
 
 ## Decode TOML
 
-`require("@fino/toml").decode(text)` takes a UTF-8 TOML document up to 16 MiB and returns a `toml.Document` in the CLI or a caller-owned VM. TOML tables use string keys, arrays use dense 1-based indices, and arrays of tables follow the same rules. The exported `toml.Value` type covers tables, arrays, booleans, numbers and strings. A missing key reads as `nil`. [Typed module](crates/fino/stdlib/toml.luau)
+`require("@fino/toml").decode(text)` takes a UTF-8 TOML document up to 16 MiB and returns a `toml.Document` in the CLI or a caller-owned VM. TOML tables use string keys, arrays use dense 1-based indices, and arrays of tables follow the same rules. The exported `toml.Value` type covers tables, arrays, booleans, numbers and strings. A missing key reads as `nil`. Within each assignment, the decoder accepts up to 64 levels of keys and array elements, counting from the current table header. [Typed module](crates/fino/stdlib/toml.luau)
 
 ```luau
 --!strict

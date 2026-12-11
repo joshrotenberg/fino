@@ -6,4 +6,4 @@ local function decode(_text: string): Document
     error("native TOML module")
 end
 
-return {decode = decode}
+return {decode = decode} :: {read decode: (string) -> Document}

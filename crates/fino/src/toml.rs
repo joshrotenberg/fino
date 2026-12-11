@@ -5,10 +5,12 @@ use ::toml::{
 };
 use mlua::{Error, Lua, Table, Value};
 use serde::Deserialize;
+use toml_parser::parser::{Event, EventKind, RecursionGuard, parse_document};
 
 use crate::{InterruptHandle, json::MAX_SAFE_INTEGER};
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_VALUE_DEPTH: u32 = 64;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let exports = lua.create_table()?;
@@ -28,11 +30,62 @@ fn decode(lua: &Lua, value: Value) -> mlua::Result<Table> {
     }
     let source = std::str::from_utf8(&bytes)
         .map_err(|_| Error::runtime("toml.decode: document must be valid UTF-8"))?;
+    let depth = check_value_depth(source);
+    InterruptHandle::check_active()?;
+    depth?;
     let parsed = DeTable::parse(source);
     InterruptHandle::check_active()?;
     let parsed = parsed
         .map_err(|error| source_error(source, error.span().map(|s| s.start), error.message()))?;
     decode_table(lua, source, parsed.get_ref())
+}
+
+// A dotted key can create several tables inside one inline table. Count their
+// combined depth before the TOML parser allocates its recursively owned tree.
+fn check_value_depth(source: &str) -> mlua::Result<()> {
+    let tokens = toml_parser::Source::new(source).lex().into_vec();
+    let mut parents = Vec::new();
+    let mut key_parts = 0;
+    let mut too_deep = None;
+    let mut visit = |event: Event| match event.kind() {
+        EventKind::SimpleKey => key_parts += 1,
+        EventKind::Scalar | EventKind::ArrayOpen | EventKind::InlineTableOpen => {
+            let depth = parents.last().copied().unwrap_or(0) + key_parts.max(1);
+            if depth > MAX_VALUE_DEPTH && too_deep.is_none() {
+                too_deep = Some(event.span().start());
+            }
+            if event.kind() != EventKind::Scalar {
+                parents.push(depth);
+            }
+            key_parts = 0;
+        }
+        EventKind::ArrayClose | EventKind::InlineTableClose => {
+            parents.pop();
+        }
+        EventKind::StdTableClose | EventKind::ArrayTableClose => key_parts = 0,
+        _ => {}
+    };
+    let mut error = None;
+    parse_document(
+        &tokens,
+        &mut RecursionGuard::new(&mut visit, MAX_VALUE_DEPTH),
+        &mut error,
+    );
+    if let Some(error) = error {
+        return Err(source_error(
+            source,
+            error.unexpected().map(|span| span.start()),
+            error.description(),
+        ));
+    }
+    if let Some(offset) = too_deep {
+        return Err(source_error(
+            source,
+            Some(offset),
+            "value nesting exceeds 64 levels",
+        ));
+    }
+    Ok(())
 }
 
 fn source_error(source: &str, offset: Option<usize>, message: &str) -> Error {

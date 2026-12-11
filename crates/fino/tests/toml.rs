@@ -51,6 +51,7 @@ fn strict_callers_get_a_recursive_value_type_and_a_string_argument() -> std::io:
     fino::check_file(&entry).unwrap();
     for invalid in [
         "toml.decode(42)",
+        "toml.decode = toml.decode",
         "local n: number = toml.decode('x = 2').x",
     ] {
         fs::write(&entry, format!("{prefix}{invalid}"))?;
@@ -119,6 +120,18 @@ fn conversion_preserves_keys_and_checks_numeric_and_input_limits() -> mlua::Resu
             .unwrap_err()
             .to_string()
             .contains("expects a string")
+    );
+    // Each individual dotted key and inline table meets the parser's limits.
+    let path = vec!["k"; 32].join(".");
+    let at_limit = format!("{path} = {{ {path} = 1 }}");
+    assert!(decode.call::<Table>(at_limit).is_ok());
+    let over_limit = format!("{path} = {{ {path}.k = 1 }}");
+    assert!(
+        decode
+            .call::<Table>(over_limit)
+            .unwrap_err()
+            .to_string()
+            .contains("value nesting exceeds 64 levels")
     );
     assert!(decode.call::<Table>("")?.is_empty());
     Ok(())
