@@ -131,11 +131,11 @@ def verify(args):
                         if time.monotonic() >= deadline:
                             raise RuntimeError("consumer timed out before its checkpoint")
                         time.sleep(0.05)
-                    assert len(snapshot(db)[5]) == 1
                 finally:
                     consumer.kill()
                     stdout, stderr = consumer.communicate(timeout=10)
                 assert consumer.returncode == -signal.SIGKILL and stdout == "", stderr
+                assert len(snapshot(db)[5]) == 1
             report = {"provider": "codex", "pr": args.pr, "base": args.base, "head": args.head, **snapshot(db)[6]}
         else:
             report, _ = run(*start, args.codex)

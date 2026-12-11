@@ -31,6 +31,9 @@ The same strict Luau fixture runs against in-memory and file-backed databases fr
 
 Use `sqlite.with_read_only(ctx, path, callback)` to query an existing file without granting SQLite a writable database handle. The callback receives a scoped reader with `query`. An embedding host can omit this capability; the wrapper then fails before opening the file.
 
+On POSIX, `sqlite.with_owned_file(ctx, path, validate, use)` runs a callback on a single, exclusively owned database connection. Passing `nil` for `validate` creates a new, private file. To reopen an existing file, supply a validation callback that receives a query-only reader on a private recovery copy. Validation runs before crash recovery can change the original. Use a stable path in a caller-controlled directory and access the owned file only through the supplied connection during the callback. SQLite releases the lock when the owner exits.
+
+
 ## Batch an agent journal page
 
 `tx:execute_many(sql, rows)` prepares one statement and binds each row in order. It uses the same positional parameters and statement restrictions as `execute`. Pass a dense array of parameter arrays. The result is the change in SQLite's connection-wide row count during the batch, including writes from triggers and foreign key actions. An empty batch or a batch that only creates indexes returns zero. Let any batch error leave the transaction callback so Fino rolls back the batch and other writes in that callback together. If the callback catches an error and returns normally while the transaction is still active, earlier successful writes can commit. [SQLite total row count](https://www.sqlite.org/c3ref/total_changes.html)

@@ -16,10 +16,12 @@ export type Connection = Statements & {
 }
 export type Reader = {read query: (Reader, string, Parameters?) -> Result}
 type OpenReadOnly = <R...>(string, (Reader) -> (R...)) -> (R...)
+type OpenOwned = <R...>(string, ((Reader) -> ())?, (Connection) -> (R...)) -> (R...)
 export type Context = {
     read sqlite: {
         read with_open: <R...>(string, (Connection) -> (R...)) -> (R...),
         read with_read_only: OpenReadOnly?,
+        read with_owned_file: OpenOwned?,
     }?,
 }
 
@@ -42,4 +44,9 @@ local function withReadOnly<R...>(ctx: Context, path: string, use: (Reader) -> (
     return open(path, use)
 end
 
-return table.freeze({null = null, integer = integer, with_open = withOpen, with_read_only = withReadOnly})
+local function withOwned<R...>(ctx: Context, path: string, validate: ((Reader) -> ())?, use: (Connection) -> (R...)): (R...)
+    local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
+    return assert(provider.with_owned_file, "host does not provide exclusive SQLite journal ownership")(path, validate, use)
+end
+
+return table.freeze({null = null, integer = integer, with_open = withOpen, with_read_only = withReadOnly, with_owned_file = withOwned})

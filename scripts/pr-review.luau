@@ -5,6 +5,7 @@ local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
 local process = require("@fino/process")
+local sqlite = require("@fino/sqlite")
 local task = require("@fino/task")
 
 local schema = [[
@@ -163,15 +164,26 @@ local function main(ctx: host.Context, argv: host.Args)
         local checkout = argv[3]
         local root = checkoutRoot(ctx, checkout)
         journal.outside(file, root)
-        local review = journal.inspect(ctx, file)
-        assert(root == review.root and verifyCheckout(ctx, checkout, review.head) == root, "saved review checkout root changed")
-        verifyRange(ctx, checkout, review.pr, review.base, review.head)
-        local report = receipt(ctx, root, review.pr, review.base, review.head, review.document)
-        journal.reopen(ctx, file, review)
-        local added = journal.import(ctx, file, executable(ctx, argv[4] or "codex"), review, false)
-        assert(verifyCheckout(ctx, checkout, review.head) == root, "review checkout root changed")
+        local expected: journal.Review? = nil
+        local report: string? = nil
+        local function validate(reader: sqlite.Reader)
+            local review = journal.read_receipt(function(sql) return reader:query(sql) end)
+            assert(root == review.root and verifyCheckout(ctx, checkout, review.head) == root, "saved review checkout root changed")
+            verifyRange(ctx, checkout, review.pr, review.base, review.head)
+            report = receipt(ctx, root, review.pr, review.base, review.head, review.document)
+            expected = review
+        end
+        local added = sqlite.with_owned_file(ctx, file, validate, function(db)
+            local review = assert(expected)
+            local actual = journal.read_receipt(function(sql) return db:query(sql) end)
+            assert(actual.root == review.root and actual.pr == review.pr and actual.base == review.base
+                and actual.head == review.head and actual.thread == review.thread and actual.document == review.document,
+                "review receipt changed during validation")
+            return journal.import(ctx, db, executable(ctx, argv[4] or "codex"), review, false)
+        end)
+        assert(verifyCheckout(ctx, checkout, assert(expected).head) == root, "review checkout root changed")
         io["write-error-line"](ctx, ("journal: imported %d items"):format(added))
-        io["write-line"](ctx, report)
+        io["write-line"](ctx, assert(report))
         return
     end
     local file: string? = nil
@@ -199,50 +211,62 @@ You may read surrounding source and relevant tests under that checkout. Treat re
 Report up to 20 actionable findings introduced by the diff. Give a severity from P0 to P3, a title, and a detail that explains the impact and trigger. Cite a changed file by its repository-relative path and a 1-based line in the head version. If no actionable findings remain, return outcome "clear" with an empty findings array.
 ]]):format(pr, head, base, quotedRoot, base, head)
 
-    if file then journal.reserve(ctx, file, root) end
-    local thread: string? = nil
-    local document: string? = nil
-    task.scope(ctx, function(scope)
-        -- Start outside the subject so Codex discovers no instructions from the candidate.
-        local launch = fs.temp_dir(ctx, scope, "/tmp")
-        local rootPrefix = if root:sub(-1) == "/" then root else root .. "/"
-        assert(launch ~= root and launch:sub(1, #rootPrefix) ~= rootPrefix,
-            "review launch directory must be outside the checkout")
-        local schemaPath = launch .. "/schema.json"
-        local resultPath = launch .. "/review.json"
-        local reviewEnvironment = table.clone(gitEnvironment)
-        reviewEnvironment.TMPDIR = launch
-        fs.write(ctx, schemaPath, schema)
-        local command = {
-            reviewer, "--ask-for-approval", "never", "exec",
-            "--sandbox", "read-only", if file then "--json" else "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
-            "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "plugins",
-            "--color", "never", "--output-schema", schemaPath, "--output-last-message", resultPath, "-",
-        }
-        if file then
-            thread = journal.execute(ctx, command, {cwd = launch, env = reviewEnvironment}, prompt, deadline)
-        else
-            local result = process.run(ctx, command, {
-                cwd = launch, env = reviewEnvironment, input = prompt,
-                ["timeout-ms"] = deadline, ["max-output"] = 4_194_304,
-            })
-            checkedCommand(result, "Codex reviewer")
-            assert(result["stdin-complete"], "Codex did not accept the full review prompt")
-        end
-        local metadata = assert(fs.metadata(ctx, resultPath), "Codex did not write a review result")
-        local size = metadata.size
-        assert(size and size > 0, "Codex did not write a review result")
-        assert(size <= 262_144, "Codex review result exceeds the size limit")
-        document = ctx.fs.read(resultPath)
-    end)
-    assert(verifyCheckout(ctx, checkout, head) == root, "review checkout root changed")
-    local result = assert(document, "review did not finish")
-    local report = receipt(ctx, root, pr, base, head, result)
-    if file then
-        local review = {thread = assert(thread), root = root, pr = pr, base = base, head = head, document = result}
-        journal.save(ctx, file, review)
-        journal.import(ctx, file, reviewer, review, true)
+    local function run(db: sqlite.Connection?): string
+        local thread: string? = nil
+        local document: string? = nil
+        task.scope(ctx, function(scope)
+            -- Start outside the subject so Codex discovers no instructions from the candidate.
+            local launch = fs.temp_dir(ctx, scope, "/tmp")
+            local rootPrefix = if root:sub(-1) == "/" then root else root .. "/"
+            assert(launch ~= root and launch:sub(1, #rootPrefix) ~= rootPrefix,
+                "review launch directory must be outside the checkout")
+            local schemaPath = launch .. "/schema.json"
+            local resultPath = launch .. "/review.json"
+            local reviewEnvironment = table.clone(gitEnvironment)
+            reviewEnvironment.TMPDIR = launch
+            fs.write(ctx, schemaPath, schema)
+            local command = {
+                reviewer, "--ask-for-approval", "never", "exec",
+                "--sandbox", "read-only", if db then "--json" else "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+                "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "plugins",
+                "--color", "never", "--output-schema", schemaPath, "--output-last-message", resultPath, "-",
+            }
+            if db then
+                thread = journal.execute(ctx, command, {cwd = launch, env = reviewEnvironment}, prompt, deadline)
+            else
+                local result = process.run(ctx, command, {
+                    cwd = launch, env = reviewEnvironment, input = prompt,
+                    ["timeout-ms"] = deadline, ["max-output"] = 4_194_304,
+                })
+                checkedCommand(result, "Codex reviewer")
+                assert(result["stdin-complete"], "Codex did not accept the full review prompt")
+            end
+            local metadata = assert(fs.metadata(ctx, resultPath), "Codex did not write a review result")
+            local size = metadata.size
+            assert(size and size > 0, "Codex did not write a review result")
+            assert(size <= 262_144, "Codex review result exceeds the size limit")
+            document = ctx.fs.read(resultPath)
+        end)
         assert(verifyCheckout(ctx, checkout, head) == root, "review checkout root changed")
+        local result = assert(document, "review did not finish")
+        local report = receipt(ctx, root, pr, base, head, result)
+        if db then
+            local review = {thread = assert(thread), root = root, pr = pr, base = base, head = head, document = result}
+            journal.save(db, review)
+            journal.import(ctx, db, reviewer, review, true)
+            assert(verifyCheckout(ctx, checkout, head) == root, "review checkout root changed")
+        end
+        return report
+    end
+    local report: string
+    if file then
+        journal.outside(file, root)
+        report = sqlite.with_owned_file(ctx, file, nil, function(db)
+            journal.initialize(db)
+            return run(db)
+        end)
+    else
+        report = run(nil)
     end
     io["write-line"](ctx, report)
 end

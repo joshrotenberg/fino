@@ -65,7 +65,7 @@ local function main(ctx: sqlite.Context, args: {string})
         end)
         seeding = true
         local seed: journal.Run = {id = RUN}
-        journal.checkpoint_first(ctx, path, request, THREAD, seed)
+        sqlite.with_open(ctx, path, function(db) return journal.checkpoint_first(db, request, THREAD, seed) end)
         seeding = false
         assert(seed.cursor == user.item.id)
         if mode == "legacy" then
@@ -81,7 +81,7 @@ local function main(ctx: sqlite.Context, args: {string})
         run.cursor = cursor
     end)
     local before = run.cursor
-    local added = journal.catch_up(ctx, path, request, THREAD, run)
+    local added = sqlite.with_open(ctx, path, function(db) return journal.catch_up(db, request, THREAD, run) end)
     assert(run.cursor == reply.item.id)
     if mode == "resume" then
         assert(before == command.item.id and added == 2)

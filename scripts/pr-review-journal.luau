@@ -24,19 +24,10 @@ local function outside(file: string, root: string)
     assert(file ~= root and file:sub(1, #prefix) ~= prefix, "journal must be outside the review checkout")
 end
 
-local function reserve(ctx: host.Context, file: string, root: string)
-    outside(file, root)
-    assert(not fs.metadata(ctx, file), "journal already exists; use --resume")
-    task.scope(ctx, function(scope)
-        local staged = fs.temp_file(ctx, scope, path.dirname(ctx, file))
-        sqlite.with_open(ctx, staged, function(db)
-            journal.initialize(db)
-            db:execute([[CREATE TABLE review (singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                root TEXT NOT NULL, pr INTEGER NOT NULL, base TEXT NOT NULL, head TEXT NOT NULL, document TEXT NOT NULL)]])
-        end)
-        -- copy_file publishes with persist_noclobber, including when another starter won the race.
-        fs.copy_file(ctx, staged, file)
-    end)
+local function initialize(db: sqlite.Connection)
+    journal.initialize(db)
+    db:execute([[CREATE TABLE review (singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        root TEXT NOT NULL, pr INTEGER NOT NULL, base TEXT NOT NULL, head TEXT NOT NULL, document TEXT NOT NULL)]])
 end
 
 local function execute(ctx: host.Context, command: {string}, options: process.SpawnOptions, prompt: string, timeout: number): string
@@ -97,68 +88,24 @@ local function execute(ctx: host.Context, command: {string}, options: process.Sp
     return assert(id, "Codex did not return a review thread ID")
 end
 
-local function existingFile(ctx: host.Context, file: string)
-    local meta = fs.metadata(ctx, file)
-    assert(meta and meta.kind == "file", "saved review journal is missing")
-    assert(meta.links == 1, "review journal must have a single filesystem link")
-    for _, suffix in {"-journal", "-wal", "-shm"} do
-        local sidecar = fs.metadata(ctx, file .. suffix)
-        assert(not sidecar or (sidecar.kind == "file" and sidecar.links == 1), "invalid review journal sidecar")
-    end
-end
-
-local function save(ctx: host.Context, file: string, review: Review)
-    existingFile(ctx, file)
-    sqlite.with_open(ctx, file, function(db)
-        db:transaction(function(tx)
-            tx:execute("INSERT INTO session VALUES (1, ?)", {review.thread})
-            tx:execute("INSERT INTO review VALUES (1, ?, ?, ?, ?, ?)",
-                {review.root, review.pr, review.base, review.head, review.document})
-        end)
+local function save(db: sqlite.Connection, review: Review)
+    db:transaction(function(tx)
+        tx:execute("INSERT INTO session VALUES (1, ?)", {review.thread})
+        tx:execute("INSERT INTO review VALUES (1, ?, ?, ?, ?, ?)",
+            {review.root, review.pr, review.base, review.head, review.document})
     end)
 end
 
-local function readReceipt(db: sqlite.Reader): Review
-    local row = assert(db:query([[
+local function readReceipt(query: (string) -> sqlite.Result): Review
+    local row = assert(query([[
         SELECT id, root, pr, base, head, document FROM session JOIN review USING (singleton)
     ]]).rows[1], "journal has no completed review receipt")
     return {thread = row[1] :: string, root = row[2] :: string, pr = row[3] :: number,
         base = row[4] :: string, head = row[5] :: string, document = row[6] :: string}
 end
 
-local function inspect(ctx: host.Context, file: string): Review
-    existingFile(ctx, file)
-    -- Before accepting the receipt, even rollback recovery or WAL sidecar creation must
-    -- be confined to private files. Never restore these copies over the source.
-    local review: Review? = nil
-    task.scope(ctx, function(scope)
-        local directory = fs.temp_dir(ctx, scope, "/tmp")
-        local copy = directory .. "/receipt.sqlite3"
-        fs.copy_file(ctx, file, copy)
-        for _, suffix in {"-wal", "-journal"} do
-            if fs.metadata(ctx, file .. suffix) then fs.copy_file(ctx, file .. suffix, copy .. suffix) end
-        end
-        sqlite.with_open(ctx, copy, function(db) db:query("SELECT id FROM session") end)
-        review = sqlite.with_read_only(ctx, copy, readReceipt)
-    end)
-    return assert(review)
-end
-
-local function reopen(ctx: host.Context, file: string, expected: Review)
-    existingFile(ctx, file)
-    if fs.metadata(ctx, file .. "-journal") then
-        sqlite.with_open(ctx, file, function(db) db:query("SELECT id FROM session") end)
-    end
-    local actual = sqlite.with_read_only(ctx, file, readReceipt)
-    assert(actual.root == expected.root and actual.pr == expected.pr and actual.base == expected.base
-        and actual.head == expected.head and actual.thread == expected.thread and actual.document == expected.document,
-        "review receipt changed during validation")
-end
-
-local function savedRun(ctx: host.Context, file: string, request: rpc.Request, thread: string): journal.Run
-    local rows = sqlite.with_open(ctx, file, function(db)
-        return db:query("SELECT id, cursor FROM runs WHERE ordinal = 1").rows
-    end)
+local function savedRun(db: sqlite.Connection, request: rpc.Request, thread: string): journal.Run
+    local rows = db:query("SELECT id, cursor FROM runs WHERE ordinal = 1").rows
     if rows[1] then
         local cursor = rows[1][2]
         return {id = rows[1][1] :: string, cursor = if type(cursor) == "string" then cursor else nil}
@@ -170,12 +117,11 @@ local function savedRun(ctx: host.Context, file: string, request: rpc.Request, t
         and turns[1].status == "completed" and type(turns[1].id) == "string" and #turns[1].id > 0,
         "expected exactly one completed turn in the review thread")
     local id = turns[1].id
-    sqlite.with_open(ctx, file, function(db) db:execute("INSERT INTO runs VALUES (?, 1, NULL)", {id}) end)
+    db:execute("INSERT INTO runs VALUES (?, 1, NULL)", {id})
     return {id = id}
 end
 
-local function import(ctx: host.Context, file: string, reviewer: string, review: Review, first: boolean): number
-    existingFile(ctx, file)
+local function import(ctx: host.Context, db: sqlite.Connection, reviewer: string, review: Review, first: boolean): number
     local added = 0
     task.with_timeout(ctx, 60, function()
         task.scope(ctx, function(scope)
@@ -186,7 +132,7 @@ local function import(ctx: host.Context, file: string, reviewer: string, review:
             local request = rpc.connect("fino_review_history", send, receive, function(message)
                 assert(message.id == nil, "unexpected Codex history request")
             end)
-            local run = savedRun(ctx, file, request, review.thread)
+            local run = savedRun(db, request, review.thread)
             -- Compare with the current provider even on a zero-item retry. Reject a changed
             -- terminal page before handing it to catch_up for its atomic SQLite commit.
             local last = request("thread/items/list", {
@@ -215,17 +161,15 @@ local function import(ctx: host.Context, file: string, reviewer: string, review:
                 return page
             end
             if first then
-                journal.checkpoint_first(ctx, file, checkedPage, review.thread, run)
+                journal.checkpoint_first(db, checkedPage, review.thread, run)
                 added = 1
             else
-                added = journal.catch_up(ctx, file, checkedPage, review.thread, run)
-                sqlite.with_open(ctx, file, function(db)
-                    local row = assert(db:query([[SELECT text FROM events WHERE run_id = ? AND item_id = ?]],
-                        {run.id, terminal.item.id}).rows[1], "missing terminal review item")
-                    local text = row[1]
-                    assert(type(text) == "string" and text:match("^%s*(.-)%s*$") == review.document:match("^%s*(.-)%s*$"),
-                        "stored terminal item disagrees with the saved review result")
-                end)
+                added = journal.catch_up(db, checkedPage, review.thread, run)
+                local row = assert(db:query([[SELECT text FROM events WHERE run_id = ? AND item_id = ?]],
+                    {run.id, terminal.item.id}).rows[1], "missing terminal review item")
+                local text = row[1]
+                assert(type(text) == "string" and text:match("^%s*(.-)%s*$") == review.document:match("^%s*(.-)%s*$"),
+                    "stored terminal item disagrees with the saved review result")
             end
             child.close_stdin()
             assert(child.wait().success, "Codex history reader failed")
@@ -234,4 +178,4 @@ local function import(ctx: host.Context, file: string, reviewer: string, review:
     return added
 end
 
-return {file_path = filePath, outside = outside, reserve = reserve, execute = execute, save = save, inspect = inspect, reopen = reopen, import = import}
+return {file_path = filePath, outside = outside, initialize = initialize, execute = execute, save = save, read_receipt = readReceipt, import = import}

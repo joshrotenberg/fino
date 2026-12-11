@@ -100,6 +100,8 @@ def synthetic_history():
             continue
         method, params = msg["method"], msg["params"]
         if method == "initialize":
+            if name := os.environ.get("FINO_REPLACE_JOURNAL"):
+                os.replace(name + ".substitute", name)
             result = {}
         elif method == "thread/turns/list":
             assert params["threadId"] == "review-thread"
@@ -235,9 +237,53 @@ def verify(fino, scratch, sqlite):
         shutil.copyfile(db, moved)
         before = moved.read_bytes()
 
-        def resume(mode, file=db, subject=checkout):
+        def resume(mode, file=db, subject=checkout, **env):
             return subprocess.run([fino, entry, "--resume", file, subject, peer], cwd=caller,
-                                  env={**os.environ, "FINO_HISTORY_TEST": mode}, text=True, capture_output=True, timeout=20)
+                                  env={**os.environ, "FINO_HISTORY_TEST": mode, **env}, text=True, capture_output=True, timeout=20)
+        for suffix in ("-journal", "-wal", "-shm"):
+            fresh = scratch / "new.sqlite3"
+            sidecar = Path(str(fresh) + suffix)
+            sidecar.write_bytes(b"left by previous job")
+            run("journal", prefix=("--journal", fresh), expected_error="orphan SQLite sidecar", launches=False)
+            assert not fresh.exists() and sidecar.read_bytes() == b"left by previous job"
+            sidecar.unlink()
+        for mode in ("delete", "wal"):
+            busy = scratch / f"busy-{mode}.sqlite3"
+            shutil.copyfile(db, busy)
+            with closing(sqlite3.connect(busy)) as writer:
+                assert writer.execute(f"PRAGMA journal_mode={mode}").fetchone() == (mode,)
+                writer.execute("BEGIN IMMEDIATE")
+                writer.execute("UPDATE review SET base='uncommitted'")
+                active = resume("normal", busy)
+                assert active.returncode and not active.stdout and "busy" in active.stderr, active
+                writer.rollback()
+            assert resume("normal", busy).stderr.strip() == "journal: imported 2 items"
+
+        # A crashed WAL writer leaves committed data in the WAL, including the real receipt.
+        wal_hot = scratch / "wal-receipt.sqlite3"
+        shutil.copyfile(db, wal_hot)
+        subprocess.run([sys.executable, "-c", """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA journal_mode=WAL")
+db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("UPDATE review SET pr=31")
+db.commit()
+os._exit(0)
+""", wal_hot], check=True)
+        assert Path(str(wal_hot) + "-wal").stat().st_size > 0
+        wal_resumed = resume("normal", wal_hot)
+        assert wal_resumed.returncode == 0 and json.loads(wal_resumed.stdout)["pr"] == 31, wal_resumed
+
+        # Swap a pathname after validation. Every write must stay on the original connection.
+        switched = scratch / "switched.sqlite3"
+        substitute = Path(str(switched) + ".substitute")
+        shutil.copyfile(db, switched)
+        shutil.copyfile(db, substitute)
+        expected_bytes = substitute.read_bytes()
+        switched_result = resume("normal", switched, FINO_REPLACE_JOURNAL=str(switched))
+        assert switched_result.returncode and not switched_result.stdout, switched_result
+        assert switched.read_bytes() == expected_bytes
         moved_result = resume("normal", moved)
         assert moved_result.returncode != 0 and moved_result.stdout == "" and "outside" in moved_result.stderr, moved_result
         assert moved.read_bytes() == before
