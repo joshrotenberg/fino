@@ -265,16 +265,52 @@ pub fn build_with_namespaces(
         chunks,
     };
     collector.add(&ModuleId::File(entry))?;
-    let manifest = serde_json::to_vec(&collector.manifest).map_err(|e| e.to_string())?;
-    let mut payload = Vec::new();
-    payload.extend_from_slice(MAGIC);
-    payload.extend_from_slice(&(manifest.len() as u64).to_le_bytes());
-    payload.extend_from_slice(&manifest);
-    payload.extend(collector.chunks);
+    let payload = encode_payload(&collector.manifest, &collector.chunks)?;
     Ok(BuiltBundle {
         payload,
         inputs: collector.files.protected_inputs(),
     })
+}
+
+/// Package an already converted, pre-resolved graph as a source-only payload.
+/// The caller retains the graph's per-module source maps. The payload can be
+/// loaded by [`SourceBundle`] in a build without the conversion feature.
+#[cfg(feature = "lua-conversion")]
+pub fn pack_lua_graph(graph: &crate::lua_conversion::ConvertedGraph) -> Result<Vec<u8>, String> {
+    let mut chunks = Vec::new();
+    let modules = graph
+        .modules()
+        .iter()
+        .map(|module| {
+            let luau = module.converted.luau.as_bytes();
+            chunks.extend_from_slice(luau);
+            Module {
+                name: module.converted.source_map.path.clone(),
+                imports: module.imports.clone(),
+                size: luau.len(),
+                native: None,
+                source: None,
+            }
+        })
+        .collect();
+    let manifest = Manifest {
+        bytecode_abi: None,
+        loader_size: 0,
+        entry_script: false,
+        print_result: false,
+        modules,
+    };
+    encode_payload(&manifest, &chunks)
+}
+
+fn encode_payload(manifest: &Manifest, chunks: &[u8]) -> Result<Vec<u8>, String> {
+    let manifest = serde_json::to_vec(manifest).map_err(|e| e.to_string())?;
+    let mut payload = Vec::new();
+    payload.extend_from_slice(MAGIC);
+    payload.extend_from_slice(&(manifest.len() as u64).to_le_bytes());
+    payload.extend_from_slice(&manifest);
+    payload.extend_from_slice(chunks);
+    Ok(payload)
 }
 
 fn take<'a>(cursor: &mut &'a [u8], count: usize) -> mlua::Result<&'a [u8]> {

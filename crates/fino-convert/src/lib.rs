@@ -11,6 +11,10 @@ use full_moon::{
 };
 use serde::Serialize;
 
+mod graph;
+
+pub use graph::{ConvertedGraph, GraphError, GraphModule, GraphSource, convert_graph};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Dialect {
     Lua51,
