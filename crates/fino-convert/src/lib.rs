@@ -5,7 +5,7 @@ use std::{borrow::Cow, fmt, ops::Range, str::FromStr};
 
 use full_moon::{
     LuaVersion,
-    ast::{Expression, Field, Index, LocalAssignment},
+    ast::{BinOp, Expression, Field, Index, LocalAssignment, UnOp},
     tokenizer::{StringLiteralQuoteType, Token, TokenReference, TokenType},
     visitors::Visitor,
 };
@@ -284,6 +284,31 @@ impl Visitor for Lowering {
         }
     }
 
+    fn visit_expression(&mut self, expression: &Expression) {
+        // Luau has no bitwise operators. Report them here because the Luau
+        // validation parse cannot recover from `&` and `|` in an expression.
+        let operator = match expression {
+            Expression::BinaryOperator {
+                binop:
+                    BinOp::Ampersand(token)
+                    | BinOp::Pipe(token)
+                    | BinOp::Tilde(token)
+                    | BinOp::DoubleLessThan(token)
+                    | BinOp::DoubleGreaterThan(token),
+                ..
+            } => token,
+            Expression::UnaryOperator {
+                unop: UnOp::Tilde(token),
+                ..
+            } => token,
+            _ => return,
+        };
+        self.reject(
+            operator.token(),
+            "Lua bitwise operators are unsupported; use the bit32 library",
+        );
+    }
+
     fn visit_field(&mut self, field: &Field) {
         if let Field::ExpressionKey { key, .. } = field {
             self.check_literal_pairs_key(key);
@@ -404,6 +429,13 @@ mod tests {
             ("return {__pairs = pairs}", "__pairs"),
             ("return {[\"__pairs\"] = pairs}", "\"__pairs\""),
             ("local mt = {}; mt['__pairs'] = pairs", "'__pairs'"),
+            ("return 5 & 3", "&"),
+            ("return 5 | 3", "|"),
+            ("return 5 ~ 3", "~"),
+            ("return 1 << 2", "<<"),
+            ("return 8 >> 2", ">>"),
+            ("return ~5", "~"),
+            ("return f(1 | 2) ~= 3", "|"),
         ] {
             let error = convert_module("legacy.lua", source, Dialect::Lua54).unwrap_err();
             assert_eq!(&source[error.span], token);
@@ -411,5 +443,6 @@ mod tests {
         assert!(convert_module("legacy.lua", "return 0x1e4", Dialect::Lua54).is_ok());
         assert!(convert_module("legacy.lua", "local _ENV = nil; return 1", Dialect::Lua51).is_ok());
         assert!(convert_module("legacy.lua", "return '__pairs'", Dialect::Lua54).is_ok());
+        assert!(convert_module("legacy.lua", "return 1 ~= 2, '&|~'", Dialect::Lua54).is_ok());
     }
 }
