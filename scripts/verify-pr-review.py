@@ -245,19 +245,31 @@ def verify(fino, scratch, sqlite):
 
         # Leave a real hot rollback journal at the misplaced path. A writable open would
         # perform SQLite recovery before it could read the receipt and reject the location.
-        subprocess.run([sys.executable, "-c", """
+        def interrupt_write(file):
+            subprocess.run([sys.executable, "-c", """
 import os, sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
 db.execute("PRAGMA cache_size=1")
 db.execute("BEGIN IMMEDIATE")
 db.execute("UPDATE review SET document=randomblob(200000)")
 os._exit(0)
-""", moved], check=True)
+""", file], check=True)
+
+        interrupt_write(moved)
         rollback = Path(str(moved) + "-journal")
         hot = moved.read_bytes(), rollback.read_bytes()
         rejected = resume("normal", moved)
         assert rejected.returncode != 0 and not rejected.stdout
         assert (moved.read_bytes(), rollback.read_bytes()) == hot
+        valid_hot = scratch / "external-hot.sqlite3"
+        shutil.copyfile(db, valid_hot)
+        interrupt_write(valid_hot)
+        assert Path(str(valid_hot) + "-journal").exists()
+        recovered_hot = resume("normal", valid_hot)
+        assert recovered_hot.returncode == 0 and json.loads(recovered_hot.stdout) == original, recovered_hot
+        assert recovered_hot.stderr.strip() == "journal: imported 2 items"
+        assert resume("normal", valid_hot).stderr.strip() == "journal: imported 0 items"
+
         # Even a read-only open can create sidecars for a checkpointed WAL database.
         wal = ignored / "wal.sqlite3"
         shutil.copyfile(db, wal)

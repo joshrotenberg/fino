@@ -420,6 +420,22 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
                 let connection =
                     Connection::open_with_flags(&*path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
                         .map_err(Error::external)?;
+                if flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                    let db = Database::new(connection)?;
+                    return lua.scope(|scope| {
+                        let reader = lua.create_table()?;
+                        reader.raw_set(
+                            "query",
+                            scope.create_function(
+                                |lua, (_, sql, args): (Table, String, Option<Table>)| {
+                                    query(lua, &db.connection, &db.script, &sql, args)
+                                },
+                            )?,
+                        )?;
+                        reader.set_readonly(true);
+                        callback.call::<MultiValue>(reader)
+                    });
+                }
                 with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
             })?,
         )?;

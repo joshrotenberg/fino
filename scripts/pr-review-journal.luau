@@ -96,6 +96,10 @@ local function existingFile(ctx: host.Context, file: string)
     local meta = fs.metadata(ctx, file)
     assert(meta and meta.kind == "file", "saved review journal is missing")
     assert(meta.links == 1, "review journal must have a single filesystem link")
+    for _, suffix in {"-journal", "-wal", "-shm"} do
+        local sidecar = fs.metadata(ctx, file .. suffix)
+        assert(not sidecar or (sidecar.kind == "file" and sidecar.links == 1), "invalid review journal sidecar")
+    end
 end
 
 local function save(ctx: host.Context, file: string, review: Review)
@@ -111,6 +115,11 @@ end
 
 local function load(ctx: host.Context, file: string): Review
     existingFile(ctx, file)
+    -- Placement and link checks have already passed. Let SQLite roll back an interrupted
+    -- write on this external journal before opening the query-only receipt reader.
+    if fs.metadata(ctx, file .. "-journal") then
+        sqlite.with_open(ctx, file, function(db) db:query("SELECT id FROM session") end)
+    end
     return sqlite.with_read_only(ctx, file, function(db)
         local row = assert(db:query([[
             SELECT id, root, pr, base, head, document FROM session JOIN review USING (singleton)

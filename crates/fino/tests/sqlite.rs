@@ -111,7 +111,9 @@ fn read_only_opener_reads_existing_rows_and_cannot_create_or_update_a_database()
         local open = ctx.sqlite.with_read_only
         open(path, function(db)
             assert(db:query("SELECT value FROM entries").rows[1][1] == 7)
-            assert(not pcall(function() db:execute("DELETE FROM entries") end))
+            assert(db.execute == nil and db.transaction == nil and db.execute_many == nil)
+            assert(not pcall(function() db:query("CREATE TEMP TABLE unexpected(x)") end))
+            assert(not pcall(function() db:query("DELETE FROM entries RETURNING value") end))
         end)
         assert(not pcall(open, missing, function() end))
     "#,
