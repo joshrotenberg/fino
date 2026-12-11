@@ -108,9 +108,11 @@ impl Encoder<'_> {
             }
             Value::Number(value) => self.output.value(value),
             Value::Table(table) => return self.table(table, depth),
-            Value::UserData(data) if data.is::<DateLiteral>() => self
-                .output
-                .write_str(data.borrow::<DateLiteral>()?.0.to_str()?.as_ref()),
+            Value::UserData(data) if data.is::<DateLiteral>() => {
+                let literal = data.borrow::<DateLiteral>()?;
+                let text = self.output.text(&literal.0)?;
+                self.output.write_str(text.as_ref())
+            }
             other => {
                 return Err(Error::runtime(format!(
                     "toml.encode: cannot encode {}",
