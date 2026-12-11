@@ -214,6 +214,7 @@ fn run_terminal(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<()
     loop {
         let line = editor.readline(prompt);
         let terminal = editor.helper_mut().expect("editor has a REPL");
+        let mut completed = None;
         match line {
             Ok(_) if terminal.discarding => {}
             Ok(line) => {
@@ -228,6 +229,7 @@ fn run_terminal(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<()
                     prompt = "...=> ";
                     continue;
                 }
+                completed = Some(terminal.prefix.trim_end().to_owned());
             }
             Err(ReadlineError::Eof) if terminal.prefix.is_empty() => return Ok(()),
             Err(ReadlineError::Eof) => {}
@@ -254,6 +256,12 @@ fn run_terminal(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<()
         } else {
             "fino=> "
         };
+        // Record a complete form, including a multiline one, as one entry.
+        if let Some(entry) = completed.filter(|entry| !entry.trim().is_empty()) {
+            editor
+                .add_history_entry(entry)
+                .map_err(mlua::Error::external)?;
+        }
     }
 }
 
