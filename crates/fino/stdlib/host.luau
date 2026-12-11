@@ -30,6 +30,7 @@ export type Context = env.Context
     & fs.TempDirContext
     & fs.TempFileContext
     & http.Context
+    & io.ByteInputContext
     & io.InputContext
     & io.OutputContext
     & io.WriteContext

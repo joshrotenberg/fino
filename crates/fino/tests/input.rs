@@ -10,12 +10,17 @@ use fino::mlua::{Function, Lua, LuaString};
 const SCRIPT: &str = r#"--!strict
 local io = require("@fino/io")
 local types = require("@fino/io-types")
-type Context = types.InputContext & types.OutputContext
+type Context = types.InputContext & types.ByteInputContext & types.OutputContext
 local readLine = io["read-line"]
 return {
     nextLine = readLine,
+    nextBytes = io.read,
     main = function(ctx: Context, argv: {string})
-        if argv[1] == "copy" then
+        if argv[1] == "mixed" then
+            assert(io.read(ctx, 2) == "AB")
+            assert(readLine(ctx) == "rest")
+            assert(io.read(ctx, 1) == "C")
+        elseif argv[1] == "copy" then
             while true do
                 local line = readLine(ctx)
                 if line == nil then break end
@@ -99,6 +104,18 @@ fn piped_repl_and_script_share_stdin_in_order() -> io::Result<()> {
         output.stdout,
         b"\"before prompt\"\n\"script input\"\n4\nnil\n"
     );
+    Ok(())
+}
+
+#[test]
+fn byte_line_and_repl_reads_share_the_buffer() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.luau");
+    fs::write(&entry, SCRIPT)?;
+    let output = run(&entry, true, "mixed",
+        b"ABrest\r\nCworkspace.quantity\nnextBytes(ctx, 2)\nXYworkspace.quantity\nnextBytes(ctx, 1)\n")?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"4\n\"XY\"\n4\nnil\n");
     Ok(())
 }
 

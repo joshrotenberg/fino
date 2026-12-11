@@ -2,6 +2,10 @@
 local types = require("@fino/io-types")
 
 return {
+    read = function(ctx: types.ByteInputContext, maxBytes: number): string?
+        local read = assert(ctx.io.read, "host does not provide byte input")
+        return read(maxBytes)
+    end,
     ["read-line"] = function(ctx: types.InputContext): string?
         return ctx.io["read-line"]()
     end,
