@@ -6,6 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use mlua::{
@@ -396,11 +397,28 @@ pub fn with_connection<R>(
     lua.scope(|scope| use_connection(scope.create_userdata_ref_mut(&mut database)?))
 }
 
+/// A restarted backup can return More indefinitely while recopying the same prefix.
+struct BackupProgress {
+    furthest: i32,
+    advanced: Instant,
+}
+
+impl BackupProgress {
+    fn observe(&mut self, copied: i32, now: Instant) -> mlua::Result<()> {
+        if copied > self.furthest {
+            self.furthest = copied;
+            self.advanced = now;
+        } else if now.duration_since(self.advanced) >= Duration::from_secs(5) {
+            return Err(Error::runtime("SQLite snapshot made no forward progress"));
+        }
+        Ok(())
+    }
+}
+
 /// Copy in page-sized steps. SQLite releases its source lock after each step and
 /// reconciles intervening commits. The private temporary database is delete-on-close.
 fn snapshot(path: &str) -> mlua::Result<Connection> {
     use rusqlite::backup::{Backup, StepResult};
-    use std::time::{Duration, Instant};
 
     InterruptHandle::check_active()?;
     let source = Connection::open_with_flags(
@@ -408,23 +426,32 @@ fn snapshot(path: &str) -> mlua::Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(Error::external)?;
+    // Poll lock contention ourselves so a native busy handler cannot mask a host deadline.
+    source
+        .busy_timeout(Duration::ZERO)
+        .map_err(Error::external)?;
+    source
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .map_err(Error::external)?;
     let mut copy = Connection::open("").map_err(Error::external)?;
+    copy.busy_timeout(Duration::ZERO).map_err(Error::external)?;
     {
         let backup = Backup::new(&source, &mut copy).map_err(Error::external)?;
-        let mut blocked = None;
+        let mut progress = BackupProgress {
+            furthest: 0,
+            advanced: Instant::now(),
+        };
         loop {
             InterruptHandle::check_active()?;
             match sql_result(backup.step(64))? {
                 StepResult::Done => break,
                 StepResult::More => {
-                    blocked = None;
+                    let step = backup.progress();
+                    progress.observe(step.pagecount - step.remaining, Instant::now())?;
                     std::thread::yield_now();
                 }
                 StepResult::Busy | StepResult::Locked => {
-                    if blocked.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(5)
-                    {
-                        return Err(Error::runtime("SQLite snapshot source remained busy"));
-                    }
+                    progress.observe(0, Instant::now())?;
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 _ => return Err(Error::runtime("unexpected SQLite backup step result")),
@@ -466,4 +493,51 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     )?;
     provider.set_readonly(true);
     ctx.raw_set("sqlite", provider)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_backup_prefixes_expire_while_forward_progress_extends_the_budget()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use rusqlite::backup::{Backup, StepResult};
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("source.db");
+        let writer = Connection::open(&file)?;
+        writer.execute_batch(
+            "CREATE TABLE data(payload); INSERT INTO data VALUES(zeroblob(1048576))",
+        )?;
+        let source = Connection::open(file)?;
+        let mut target = Connection::open_in_memory()?;
+        let backup = Backup::new(&source, &mut target)?;
+        let start = Instant::now();
+        let mut progress = BackupProgress {
+            furthest: 0,
+            advanced: start,
+        };
+        for second in 0..=5 {
+            // A commit between each native step makes SQLite recopy the first eight pages.
+            writer.execute("UPDATE data SET rowid=rowid+1", [])?;
+            assert_eq!(backup.step(8)?, StepResult::More);
+            let step = backup.progress();
+            let result = progress.observe(
+                step.pagecount - step.remaining,
+                start + Duration::from_secs(second),
+            );
+            assert_eq!(result.is_err(), second == 5);
+        }
+        let mut second = 5;
+        while backup.step(8)? == StepResult::More {
+            second += 4;
+            let step = backup.progress();
+            progress.observe(
+                step.pagecount - step.remaining,
+                start + Duration::from_secs(second),
+            )?;
+        }
+        assert!(second > 10);
+        Ok(())
+    }
 }

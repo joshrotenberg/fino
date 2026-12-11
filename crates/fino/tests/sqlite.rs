@@ -395,6 +395,16 @@ fn offline_replay_uses_one_snapshot_across_batches_and_turns()
             [],
         )?;
         update.commit()?;
+        if mode == "wal" {
+            let checkpoint = writer.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?;
+            assert_eq!(checkpoint, (0, 0, 0));
+        }
         for line in lines {
             seen.push(id(&line?)?);
         }
@@ -431,6 +441,60 @@ fn offline_replay_uses_one_snapshot_across_batches_and_turns()
             mode
         );
     }
+    Ok(())
+}
+
+#[test]
+fn snapshot_honors_a_deadline_during_exclusive_source_contention()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("locked.db");
+    let writer = Connection::open(&disk)?;
+    writer.execute_batch("CREATE TABLE data(i); BEGIN EXCLUSIVE")?;
+    let lua = Lua::new();
+    let ctx = lua.create_table()?;
+    sqlite::install(&lua, &ctx)?;
+    let work = lua.load("local ctx, path = ...; ctx.sqlite.with_snapshot(path, function() error('unexpected callback') end)").into_function()?;
+    let start = Instant::now();
+    let failure = InterruptHandle::default()
+        .run_until(start + Duration::from_millis(100), || {
+            work.call::<()>((ctx, disk.to_str()))
+        })
+        .unwrap_err();
+    assert!(
+        failure.downcast_ref::<fino::DeadlineExceeded>().is_some(),
+        "{failure}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(2));
+    Ok(())
+}
+
+#[test]
+fn last_snapshot_reader_leaves_committed_wal_frames_in_place()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("source.db");
+    let wal = root.path().join("source.db-wal");
+    let writer = Connection::open(&disk)?;
+    writer.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )?;
+    writer.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        CREATE TABLE data(i); INSERT INTO data VALUES (7)",
+    )?;
+    drop(writer);
+    let original = std::fs::read(&disk)?;
+    let frames = std::fs::read(&wal)?;
+    assert!(!frames.is_empty());
+    let lua = Lua::new();
+    let ctx = lua.create_table()?;
+    sqlite::install(&lua, &ctx)?;
+    let work = lua.load("local ctx, path = ...; return ctx.sqlite.with_snapshot(path, function(db) return db:query('SELECT i FROM data').rows[1][1] end)").into_function()?;
+    assert_eq!(work.call::<i64>((ctx, disk.to_str()))?, 7);
+    assert_eq!(std::fs::read(disk)?, original);
+    assert_eq!(std::fs::read(wal)?, frames);
     Ok(())
 }
 
