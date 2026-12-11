@@ -261,7 +261,7 @@ pub(super) fn start(
 ) -> mlua::Result<OwnedChild> {
     interrupt.check()?;
     command.spawn().map(OwnedChild::new).map_err(|error| {
-        Error::external(ProcessError::spawn(program, error).for_operation(operation))
+        Error::external(ProcessError::launch(command, program, error).for_operation(operation))
     })
 }
 

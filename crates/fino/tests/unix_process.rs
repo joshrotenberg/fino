@@ -45,6 +45,24 @@ fn child_exit_is_data_and_spawn_failure_is_a_typed_error() -> mlua::Result<()> {
     assert!(!diagnostic.contains("private-argument"));
     assert!(failure.partial_output().is_none());
 
+    let options = lua.create_table()?;
+    options.set("cwd", "private-directory/absent")?;
+    let args = lua.create_sequence_from(["true"])?;
+    let error = run.call::<Table>((&ctx, args, options)).unwrap_err();
+    let failure = error.downcast_ref::<ProcessError>().expect("spawn error");
+    assert_eq!(failure.kind, "spawn");
+    assert_eq!(
+        failure.os_code,
+        Some(rustix::io::Errno::NOENT.raw_os_error())
+    );
+    assert!(
+        failure
+            .to_string()
+            .starts_with("ctx.process.run: spawn: cwd \"absent\": "),
+        "{failure}"
+    );
+    assert!(!failure.to_string().contains("private-directory"));
+
     for (path, name) in [("./", "."), ("private-directory/missing/..", "..")] {
         let args = lua.create_sequence_from([path])?;
         let error = run.call::<Table>((&ctx, args, &opts)).unwrap_err();
