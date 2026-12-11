@@ -269,8 +269,11 @@ impl ProcessError {
 
     #[cfg(unix)]
     fn spawn(program: &str, error: std::io::Error) -> Self {
-        let program = std::ffi::OsStr::new(program);
-        let name = std::path::Path::new(program).file_name().unwrap_or(program);
+        let name = std::path::Path::new(program)
+            .components()
+            .next_back()
+            .expect("validated nonempty executable")
+            .as_os_str();
         Self {
             os_code: error.raw_os_error(),
             ..Self::new("spawn", format!("{name:?}: {error}"))

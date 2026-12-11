@@ -45,10 +45,42 @@ fn child_exit_is_data_and_spawn_failure_is_a_typed_error() -> mlua::Result<()> {
     assert!(!diagnostic.contains("private-argument"));
     assert!(failure.partial_output().is_none());
 
-    let directory = lua.create_sequence_from(["./"])?;
-    let error = run.call::<Table>((ctx, directory, opts)).unwrap_err();
-    assert!(error.to_string().contains("spawn: \"./\": "), "{error}");
+    for (path, name) in [("./", "."), ("private-directory/missing/..", "..")] {
+        let args = lua.create_sequence_from([path])?;
+        let error = run.call::<Table>((&ctx, args, &opts)).unwrap_err();
+        let failure = error.downcast_ref::<ProcessError>().expect("spawn error");
+        assert!(
+            failure
+                .to_string()
+                .starts_with(&format!("ctx.process.run: spawn: {name:?}: ")),
+            "{failure}"
+        );
+    }
     Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn scoped_processes_report_only_the_failing_executable() -> mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let missing = temp.path().join("missing");
+    let lua = Lua::new();
+    let ctx = standard_context(&lua, InterruptHandle::default())?;
+    fino::load_inline(&lua, fino::InlineLanguage::Luau, r#"
+        local ctx, missing = ...
+        local process = require("@fino/process")
+        local task = require("@fino/task")
+        local argv = {missing, "private-argument"}
+        task.scope(ctx, function(scope)
+            for _, name in {"spawn", "pipeline", "spawn_pty"} do
+                local args = if name == "pipeline" then {argv} else argv
+                local ok, err = pcall(process[name], ctx, scope, args)
+                local diagnostic = tostring(err)
+                assert(not ok and diagnostic:find('ctx.process.' .. name .. ': spawn: "missing": ', 1, true), diagnostic)
+                assert(not diagnostic:find("private-argument", 1, true), diagnostic)
+            end
+        end)
+    "#)?.call((ctx, missing.to_str().unwrap()))
 }
 
 #[test]
