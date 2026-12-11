@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Thread
+import time
 from urllib.parse import urlsplit
 
 
@@ -229,6 +230,35 @@ def check_http_redirects(fino, lune, lute):
     if hostname == "localhost.":
         print("HTTP hostnames: all three resolved localhost. and connected over IPv4 loopback")
     print("HTTP redirects: Fino bounded the chain, Lune stopped at relative Locations, and Lute reached the fixture cap")
+
+
+def check_websocket(fino, lune, lute):
+    expect("Fino WebSocket echo", run([fino, HERE.parent / "websocket-loopback.luau"]),
+           ["websocket echoed text, binary, and empty messages"])
+    with tempfile.TemporaryDirectory(prefix="fino-ws-compat-") as directory:
+        ready = Path(directory) / "ready"
+        with subprocess.Popen(
+            [fino, HERE / "fino-websocket-server.luau", ready],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as server:
+            try:
+                until = time.monotonic() + 4
+                while not ready.exists():
+                    if server.poll() is not None or time.monotonic() >= until:
+                        raise SystemExit("Fino WebSocket listener did not publish its loopback URL")
+                    time.sleep(0.02)
+                url = ready.read_text()
+                for name, executable in [("lune", lune), ("lute", lute)]:
+                    result = run([executable, "run", HERE / f"{name}-websocket.luau", url])
+                    expect(f"{name} WebSocket echo", result, ["websocket: text and binary echoes"])
+                stdout, stderr = server.communicate(timeout=5)
+                if server.returncode or stdout or stderr:
+                    raise SystemExit(f"Fino WebSocket listener exited {server.returncode}\n{stdout}{stderr}")
+            finally:
+                if server.poll() is None:
+                    server.kill()
+                    server.communicate()
+    print("WebSockets: Fino, Lune, and Lute exchanged text and binary messages with Fino's loopback listener")
 
 
 def check_mkdir(name, command, scratch):
@@ -780,7 +810,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_scheduler, check_http, check_http_redirects):
+    for check in (check_scheduler, check_http, check_http_redirects, check_websocket):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

@@ -1,6 +1,7 @@
 use std::{
     fmt,
     future::Future,
+    net::{Ipv4Addr, TcpListener},
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
 };
@@ -18,6 +19,7 @@ mod client;
 mod resolve;
 mod server;
 pub(crate) mod tls;
+mod websocket;
 
 const CHUNK: usize = 16 * 1024;
 const BODY_QUEUE: usize = 4;
@@ -208,6 +210,26 @@ fn header_table(lua: &Lua, headers: &HeaderMap) -> mlua::Result<Table> {
     Ok(result)
 }
 
+fn listen_port(port: Value) -> mlua::Result<u16> {
+    match port {
+        Value::Nil => Ok(0),
+        Value::Integer(port) if (0..=65535).contains(&port) => Ok(port as u16),
+        _ => Err(HttpError::lua(
+            "invalid",
+            "listen port must be an integer between 0 and 65535",
+        )),
+    }
+}
+
+fn bind_loopback(port: u16) -> mlua::Result<TcpListener> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .map_err(|error| HttpError::lua("listen", error))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| HttpError::lua("listen", error))?;
+    Ok(listener)
+}
+
 pub(crate) fn module(lua: &Lua, trust: Option<Arc<rustls::ClientConfig>>) -> mlua::Result<Table> {
     module_with_resolver(lua, trust, resolve::Resolver::default())
 }
@@ -226,9 +248,19 @@ fn module_with_resolver(
             client::start(lua, &requests, trust.clone(), resolver.clone(), args)
         })?,
     )?;
+    let listeners = slots.clone();
     provider.raw_set(
         "listen",
-        lua.create_function(move |lua, args| server::listen(lua, &slots, args))?,
+        lua.create_function(move |lua, args| server::listen(lua, &listeners, args))?,
+    )?;
+    let sockets = slots.clone();
+    provider.raw_set(
+        "websocket",
+        lua.create_function(move |lua, args| websocket::connect(lua, &sockets, args))?,
+    )?;
+    provider.raw_set(
+        "listen_websocket",
+        lua.create_function(move |lua, args| websocket::listen(lua, &slots, args))?,
     )?;
     Ok(provider)
 }

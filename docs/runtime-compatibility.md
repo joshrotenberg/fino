@@ -58,7 +58,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and a CLI test runner. Luau lint, editor setup and an `@std/test` adapter remain open. |
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
-| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides a scoped HTTP client and loopback server. General sockets and WebSockets remain open. |
+| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides a scoped HTTP client, HTTP loopback server, and plain loopback WebSockets. Remote WebSockets, secure WebSockets and general sockets remain open. |
 | Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,array}`; other codecs, time, regex and crypto pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
 
@@ -253,6 +253,12 @@ Fino's default returns the first response. The opt-in limit applies within one t
 On macOS arm64, Fino rejected an untrusted private CA and a certificate whose name did not match the URL. With the local CA supplied explicitly, the CLI used a DNS SAN over TLS 1.3 and an embedded Rust host used an IP SAN over TLS 1.2. Both ran the same strict Luau script through a relative HTTPS redirect and streamed the final bytes. A deadline closed a stalled TLS handshake.
 
 Lune 0.11.2 and Lute 1.0.0 both rejected the private CA in a separate loopback probe on this Mac. Neither pinned binary accepted that CA when launched with `SSL_CERT_FILE` and `CURL_CA_BUNDLE` set to the test CA. Fino exposes its own host-supplied PEM option for that case. [HTTPS fixture and trust policy](http.md#https-trust)
+
+### WebSockets
+
+On macOS arm64, Lune 0.11.2 used `@lune/net.socket` and Lute 1.0.0 used callbacks from `@lute/net/client.websocket` to connect to the same Fino listener. Both clients received the original text and binary bytes. Lune returned both payloads as strings. Lute returned text as a string and binary data as a buffer. Fino returns the payload string and a message type for both frame kinds. [Compatibility fixtures](../crates/fino/examples/runtime-compat/verify.py) · [Lune API](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-net/types.d.luau) · [Lute API](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/net/client.luau)
+
+Fino also exercised empty messages, explicit close, deadlines during a handshake and a read, and scope cancellation. Independent peers observed the TCP disconnect before a follow-up request in the same VM and confirmed that a cancelled listener released its port. [Fino WebSocket tests](../crates/fino/tests/websocket_loopback.rs) · [WebSocket API](http.md#loopback-websockets)
 
 ## First compatibility choices
 

@@ -60,3 +60,28 @@ local response = http.request(ctx, scope, url, {max_redirects = 2})
 `max_redirects` is an integer from 0 through 10 and defaults to 0, which returns the first response. Enabling redirects validates the initial URL as an RFC 3986 URI before connecting. On 301, 302, 303, 307, and 308, the standard provider follows a single `Location` at the same scheme, host, and effective port. Host spelling must match apart from ASCII case. Relative references are resolved against the current URL, and fragments are omitted from requests. Missing `Location` leaves the response available to the caller. Invalid targets, credentials in redirect URLs, cross-origin targets, multiple `Location` fields, and exhausted limits raise a typed `HttpError` with kind `redirect`. [HTTP redirect semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4)
 
 301 and 302 convert POST to GET. 303 uses GET or keeps HEAD. Those conversions discard the request body and its content-specific headers. 307 and 308 preserve the method and body. Caller headers such as `Authorization` and `Cookie` are replayed on same-origin hops. Fino discards intermediate responses and closes their connections before starting the next hop. The same task scope and deadline cover the entire chain, and the final response still streams through `read`. [Redirect tests](../crates/fino/tests/http_loopback/redirects.rs)
+
+## Loopback WebSockets
+
+The same HTTP provider grants `http.websocket(ctx, scope, url)` and `http.listen_websocket(ctx, scope, port?)`. The client takes a plain `ws://` URL with a numeric loopback address or `localhost`. The dedicated listener binds `127.0.0.1`. Omit the port or pass zero to allocate one, then use its `url` and call `accept()` for a socket after its WebSocket handshake.
+
+```luau
+local listener = http.listen_websocket(ctx, scope)
+scope.spawn(function()
+    local peer = listener.accept()
+    local message = assert(peer.receive())
+    peer.send(message.data, message.type == "binary")
+    peer.close()
+end)
+local socket = http.websocket(ctx, scope, listener.url .. "/echo")
+socket.send("echo\0\255", true)
+assert(assert(socket.receive()).data == "echo\0\255")
+assert(socket.receive() == nil)
+```
+
+- `send(data, binary?)` yields until the message is written. Text is UTF-8. Set `binary` to send arbitrary bytes. The maximum message size is 1 MiB.
+- `receive()` yields for one complete message and returns `{type = "text" | "binary", data = string}` or `nil` after a clean close. An empty payload is a message.
+- `close()` sends a normal close frame and gives the peer up to one second to reply before releasing the socket. Closing the listener releases its accepted sockets. Scope cancellation and deadlines close the transport immediately, even when a handshake or read is outstanding. The listener allows eight simultaneous connections and gives each inbound handshake ten seconds. [WebSocket closing handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-7.1.2)
+- This dedicated loopback listener accepts native peers and responds with HTTP 403 when a handshake supplies an `Origin` header. [WebSocket origin handling](https://www.rfc-editor.org/rfc/rfc6455.html#section-10.2)
+
+[Runnable Luau fixture](../crates/fino/examples/websocket-loopback.luau) · [CLI and embedding tests](../crates/fino/tests/websocket_loopback.rs)

@@ -28,6 +28,18 @@ export type Server = {
     read close: () -> (),
 }
 
+export type WebSocketMessage = {read type: "text" | "binary", read data: string}
+export type WebSocket = {
+    read send: (data: string, binary: boolean?) -> (),
+    read receive: () -> WebSocketMessage?,
+    read close: () -> (),
+}
+export type WebSocketListener = {
+    read url: string,
+    read accept: () -> WebSocket,
+    read close: () -> (),
+}
+
 type Head = {status: number, headers: Headers}
 type Client = {
     read poll_head: () -> Head?,
@@ -50,10 +62,23 @@ type Listener = {
     read poll_accept: () -> PendingExchange?,
     read close: () -> (),
 }
+type PendingSocket = {
+    read try_send: (data: string?, binary: boolean) -> (() -> boolean)?,
+    read poll_receive: () -> (WebSocketMessage?, boolean),
+}
+type PendingHandshake = {read poll_open: () -> PendingSocket?}
+type PendingSocketListener = {
+    read url: string,
+    read poll_accept: () -> PendingSocket?,
+    read close: () -> (),
+}
+
 export type Context = {
     read http: {
         read request: ((owner: unknown, url: string, options: RequestOptions?) -> Client)?,
         read listen: ((owner: unknown, port: number?) -> Listener)?,
+        read websocket: ((owner: unknown, url: string) -> PendingHandshake)?,
+        read listen_websocket: ((owner: unknown, port: number?) -> PendingSocketListener)?,
     }?,
 }
 
@@ -149,4 +174,65 @@ local function listen(ctx: Context, scope: task.Scope, port: number?): Server
     })
 end
 
-return table.freeze({request = request, listen = listen})
+local function websocketHandle(scope: task.Scope, socket: PendingSocket): WebSocket
+    local closed = false
+    local function write(data: string?, binary: boolean)
+        local finish = await(scope, function()
+            return socket.try_send(data, binary)
+        end)
+        await(scope, function()
+            return if finish() then true else nil
+        end)
+    end
+    return table.freeze({
+        send = function(data: string, binary: boolean?)
+            scope.resource_owner()
+            assert(type(data) == "string", "WebSocket message must be a string")
+            write(data, binary == true)
+        end,
+        receive = function(): WebSocketMessage?
+            scope.resource_owner()
+            while not closed do
+                local message, eof = socket.poll_receive()
+                if message ~= nil or eof then
+                    return message
+                end
+                scope.wait(POLL)
+            end
+            return nil
+        end,
+        close = function()
+            scope.resource_owner()
+            if not closed then
+                closed = true
+                write(nil, false)
+            end
+        end,
+    })
+end
+
+local function websocket(ctx: Context, scope: task.Scope, url: string): WebSocket
+    local provider = assert(ctx.http, "host does not provide HTTP")
+    local connect = assert(provider.websocket, "host does not provide WebSocket connections")
+    local pending = connect(scope.resource_owner(), url)
+    return websocketHandle(scope, await(scope, pending.poll_open))
+end
+
+local function listen_websocket(ctx: Context, scope: task.Scope, port: number?): WebSocketListener
+    local provider = assert(ctx.http, "host does not provide HTTP")
+    local bind = assert(provider.listen_websocket, "host does not provide a WebSocket listener")
+    local listener = bind(scope.resource_owner(), port)
+    return table.freeze({
+        url = listener.url,
+        accept = function(): WebSocket
+            scope.resource_owner()
+            return websocketHandle(scope, await(scope, listener.poll_accept))
+        end,
+        close = function()
+            scope.resource_owner()
+            listener.close()
+        end,
+    })
+end
+
+return table.freeze({request = request, listen = listen, websocket = websocket, listen_websocket = listen_websocket})

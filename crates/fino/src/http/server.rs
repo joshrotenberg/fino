@@ -1,6 +1,6 @@
 use std::{
     convert::Infallible,
-    net::{Ipv4Addr, TcpListener as StdListener},
+    net::TcpListener as StdListener,
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll},
@@ -23,7 +23,8 @@ use tokio::{
 };
 
 use super::{
-    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, header_table, headers, worker_permit,
+    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bind_loopback, header_table, headers,
+    listen_port, worker_permit,
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
@@ -231,16 +232,7 @@ pub(super) fn listen(
     slots: &Arc<Semaphore>,
     (owner, port): (AnyUserData, Value),
 ) -> mlua::Result<Table> {
-    let port = match port {
-        Value::Nil => 0,
-        Value::Integer(port) if (0..=65535).contains(&port) => port as u16,
-        _ => {
-            return Err(HttpError::lua(
-                "invalid",
-                "listen port must be an integer between 0 and 65535",
-            ));
-        }
-    };
+    let port = listen_port(port)?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = worker_permit(slots)?;
     let worker = WorkerSlot::owned(&owner)?;
@@ -252,11 +244,7 @@ pub(super) fn listen(
         Ok(())
     })?;
     InterruptHandle::check_active()?;
-    let listener = StdListener::bind((Ipv4Addr::LOCALHOST, port))
-        .map_err(|error| HttpError::lua("listen", error))?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|error| HttpError::lua("listen", error))?;
+    let listener = bind_loopback(port)?;
     let addr = listener
         .local_addr()
         .map_err(|error| HttpError::lua("listen", error))?;

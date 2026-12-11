@@ -1,0 +1,91 @@
+--!strict
+-- fino: script
+local http = require("@fino/http")
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx, args = host.arguments(...)
+
+local bytes = "echo\0\255"
+local text = "loopback · echo"
+
+task.with_timeout(ctx, 5, function()
+    assert(task.scope(ctx, function(scope)
+        local listener = http.listen_websocket(ctx, scope)
+        scope.spawn(function()
+            local peer = listener.accept()
+            for _, expected in {text, bytes, ""} do
+                local message = assert(peer.receive())
+                assert(message.data == expected)
+                peer.send(message.data, message.type == "binary")
+            end
+            assert(peer.receive() == nil)
+        end)
+        local socket = http.websocket(ctx, scope, listener.url .. "/echo")
+        for _, fixture in {{data = text, binary = false}, {data = bytes, binary = true}, {data = "", binary = false}} do
+            socket.send(fixture.data, fixture.binary)
+            local message = assert(socket.receive())
+            assert(message.data == fixture.data)
+            assert(message.type == (if fixture.binary then "binary" else "text"))
+        end
+        socket.close()
+        socket.close()
+        assert(socket.receive() == nil)
+        local sent, reason = pcall(function()
+            socket.send("after close")
+        end)
+        assert(not sent and string.find(tostring(reason), "@fino/http: closed:", 1, true))
+    end) == "completed")
+end)
+print("websocket echoed text, binary, and empty messages")
+
+local url = args[1]
+if url ~= nil then
+    local connected, handshakeError = pcall(function()
+        task.with_timeout(ctx, 1, function()
+            task.scope(ctx, function(scope)
+                http.websocket(ctx, scope, url .. "?stall")
+                error("stalled handshake returned")
+            end)
+        end)
+    end)
+    assert(not connected and string.find(tostring(handshakeError), "evaluation deadline exceeded", 1, true))
+    print("websocket handshake deadline settled")
+
+    local expired, reason = pcall(function()
+        task.with_timeout(ctx, 1, function()
+            task.scope(ctx, function(scope)
+                local socket = http.websocket(ctx, scope, url)
+                socket.send("deadline")
+                error("unexpected result: " .. tostring(socket.receive()))
+            end)
+        end)
+    end)
+    assert(not expired and string.find(tostring(reason), "evaluation deadline exceeded", 1, true))
+    print("websocket read deadline settled")
+
+    assert(task.with_timeout(ctx, 4, function()
+        return task.scope(ctx, function(scope)
+            local socket = http.websocket(ctx, scope, url)
+            socket.send("cancel")
+            scope.spawn(function()
+                socket.receive()
+                error("cancelled socket resumed")
+            end)
+            scope.defer(function()
+                assert(scope.cancel())
+            end)
+        end)
+    end) == "cancelled")
+    print("websocket scope cancellation settled")
+
+    assert(task.with_timeout(ctx, 4, function()
+        return task.scope(ctx, function(scope)
+            local socket = http.websocket(ctx, scope, url)
+            socket.send(bytes, true)
+            local message = assert(socket.receive())
+            assert(message.data == bytes and message.type == "binary")
+            socket.close()
+        end)
+    end) == "completed")
+    print("websocket follow-up settled")
+end
