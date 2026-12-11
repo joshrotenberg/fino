@@ -436,9 +436,9 @@ fn trusted_temp_directory(directory: &std::path::Path) -> bool {
 }
 
 #[cfg(unix)]
-fn snapshot_directory_in(
+fn snapshot_destination_in(
     directories: impl Iterator<Item = std::path::PathBuf>,
-) -> std::io::Result<tempfile::TempDir> {
+) -> std::io::Result<(Connection, tempfile::TempDir)> {
     use std::os::unix::fs::PermissionsExt;
     let mut private = tempfile::Builder::new();
     private.permissions(std::fs::Permissions::from_mode(0o700));
@@ -449,8 +449,11 @@ fn snapshot_directory_in(
         };
         if trusted_temp_directory(&directory)
             && let Ok(workspace) = private.tempdir_in(directory)
+            // Establish owner access even when the caller masks owner execute.
+            && std::fs::set_permissions(workspace.path(), std::fs::Permissions::from_mode(0o700)).is_ok()
+            && let Ok(connection) = Connection::open(workspace.path().join("snapshot.db"))
         {
-            return Ok(workspace);
+            return Ok((connection, workspace));
         }
     }
     Err(std::io::Error::other(
@@ -458,7 +461,7 @@ fn snapshot_directory_in(
     ))
 }
 
-fn snapshot_directory() -> std::io::Result<tempfile::TempDir> {
+fn snapshot_destination() -> std::io::Result<(Connection, tempfile::TempDir)> {
     #[cfg(unix)]
     {
         // Match the default Unix SQLite VFS search order while creating a real,
@@ -470,15 +473,20 @@ fn snapshot_directory() -> std::io::Result<tempfile::TempDir> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
         let defaults = ["/var/tmp", "/usr/tmp", "/tmp"].map(PathBuf::from);
-        snapshot_directory_in(configured.chain(defaults))
+        snapshot_destination_in(configured.chain(defaults))
     }
     #[cfg(not(unix))]
-    tempfile::tempdir()
+    {
+        let workspace = tempfile::tempdir()?;
+        let connection = Connection::open(workspace.path().join("snapshot.db"))
+            .map_err(std::io::Error::other)?;
+        Ok((connection, workspace))
+    }
 }
 
 /// Copy in page-sized steps. SQLite releases its source lock after each step and
 /// reconciles intervening commits. The caller owns the temporary destination until its connection closes.
-fn snapshot(path: &str, destination: &std::path::Path) -> mlua::Result<Connection> {
+fn snapshot(path: &str, mut copy: Connection) -> mlua::Result<Connection> {
     use rusqlite::backup::{Backup, StepResult};
 
     InterruptHandle::check_active()?;
@@ -494,7 +502,6 @@ fn snapshot(path: &str, destination: &std::path::Path) -> mlua::Result<Connectio
     source
         .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
         .map_err(Error::external)?;
-    let mut copy = Connection::open(destination).map_err(Error::external)?;
     copy.busy_timeout(Duration::ZERO).map_err(Error::external)?;
     let mut progress = BackupProgress {
         furthest: 0,
@@ -563,8 +570,8 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
                 ));
             }
             // A named file stays disk-backed even with SQLITE_TEMP_STORE=3.
-            let destination = snapshot_directory().map_err(Error::external)?;
-            let copy = snapshot(&path, &destination.path().join("snapshot.db"))?;
+            let (destination, _workspace) = snapshot_destination().map_err(Error::external)?;
+            let copy = snapshot(&path, destination)?;
             with_connection(lua, copy, |db| {
                 InterruptHandle::check_active()?;
                 callback.call::<MultiValue>(db)
@@ -587,7 +594,7 @@ mod tests {
         let second = tempfile::tempdir_in("/tmp")?;
         let missing = first.path().join("does-not-exist");
         for (preferred, expected) in [(first.path(), first.path()), (&missing, second.path())] {
-            let directory = snapshot_directory_in(
+            let (_database, directory) = snapshot_destination_in(
                 [preferred.to_owned(), second.path().to_owned()].into_iter(),
             )?;
             assert_eq!(
@@ -601,16 +608,16 @@ mod tests {
         std::fs::create_dir_all(&nested)?;
         std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o700))?;
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777))?;
-        let chosen = snapshot_directory_in(
+        let (_database, chosen) = snapshot_destination_in(
             [shared.clone(), nested.clone(), second.path().to_owned()].into_iter(),
         )?;
         assert_eq!(
             chosen.path().parent(),
             Some(second.path().canonicalize()?.as_path())
         );
-        assert!(snapshot_directory_in([nested].into_iter()).is_err());
+        assert!(snapshot_destination_in([nested].into_iter()).is_err());
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777))?;
-        let chosen = snapshot_directory_in([shared.clone()].into_iter())?;
+        let (_database, chosen) = snapshot_destination_in([shared.clone()].into_iter())?;
         assert_eq!(
             std::fs::metadata(chosen.path())?.permissions().mode() & 0o777,
             0o700
@@ -619,7 +626,7 @@ mod tests {
             chosen.path().parent(),
             Some(shared.canonicalize()?.as_path())
         );
-        assert!(snapshot_directory_in([missing].into_iter()).is_err());
+        assert!(snapshot_destination_in([missing].into_iter()).is_err());
         Ok(())
     }
 
