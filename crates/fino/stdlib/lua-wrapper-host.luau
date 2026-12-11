@@ -1,15 +1,23 @@
 --!nonstrict
--- Only the libuv and JSON operations exercised by the pinned synthetic peers.
+-- Process, timer and JSON compatibility for Lua clients using Fino task scopes.
 local json = require("@fino/json")
+local task = require("@fino/task")
+local process = require("@fino/process")
 
 local POLL_SECONDS = 0.002
 
-local function bind(ctx, scope, python, work, wrapperModule, stats)
-    local peers = {
-        [work .. "/fake-cli.py"] = true,
-        [work .. "/fake-resident.py"] = true,
-        [work .. "/interrupt-peer.py"] = true,
-    }
+export type SpawnOptions = {
+    read cwd: string?,
+    read env: {[string]: string},
+}
+
+export type Settings = {
+    read cwd: string,
+    read environment: {[string]: string}?,
+    read spawn: (task.Scope, string, {string}, SpawnOptions) -> process.LivePipes,
+}
+
+local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Settings)
     local descriptor, children, endpoints = 0, {}, {}
     local uv = {}
     local function queue(fn)
@@ -73,7 +81,6 @@ local function bind(ctx, scope, python, work, wrapperModule, stats)
         local h = scheduled()
         function h:start(events, callback)
             assert(events == "w")
-            stats.writable_retries += 1
             return self:arm(POLL_SECONDS, function() callback(nil, "w") end)
         end
         return h
@@ -112,19 +119,14 @@ local function bind(ctx, scope, python, work, wrapperModule, stats)
         return pipe
     end
     function uv.spawn(binary, options, onExit)
-        assert(peers[binary] and options.cwd == work, "only staged synthetic peers are allowed")
         assert(options.detached)
         local env = {}
         for _, assignment in ipairs(options.env) do
             local key, value = assignment:match("^([^=]+)=(.*)$")
             env[key] = value
         end
-        local argv = {python, "-B", binary}
-        for _, argument in ipairs(options.args) do table.insert(argv, argument) end
-        local child = ctx.process.spawn(scope.resource_owner(), argv, {cwd = options.cwd, env = env})
+        local child = settings.spawn(scope, binary, options.args, {cwd = options.cwd, env = env})
         children[child.pid] = child
-        stats.termSentAt[child.pid] = nil
-        stats.spawned += 1
         local stdin, stdout, stderr = table.unpack(options.stdio)
         descriptor += 1
         stdin.descriptor, stdin.raw = descriptor, child
@@ -137,7 +139,6 @@ local function bind(ctx, scope, python, work, wrapperModule, stats)
                 local status = child.try_wait()
                 if status then
                     children[child.pid] = nil
-                    stats.reaped += 1
                     onExit(status.signal and 0 or status.status, status.signal or 0)
                     return
                 end
@@ -149,18 +150,16 @@ local function bind(ctx, scope, python, work, wrapperModule, stats)
     function uv.kill(pid, signal)
         local target = math.abs(pid)
         local child = children[target]
-        if child and child.signal(signal:sub(4):upper()) then
-            if signal == "sigterm" then
-                stats.termSentAt[target] = ctx.task.now()
-            end
+        local send = child and child.signal
+        if send and send(signal:sub(4):upper() :: process.SignalName) then
             return true
         end
         return nil, "ESRCH: process group no longer owned"
     end
     function uv.hrtime() return ctx.task.now() * 1e9 end
-    function uv.cwd() return work end
+    function uv.cwd() return settings.cwd end
     function uv.os_uname() return {sysname = "POSIX"} end
-    function uv.os_environ() return {} end
+    function uv.os_environ() return if settings.environment then table.clone(settings.environment) else {} end
     function uv.loop_mode() return "fino" end
 
     local native = {supported = true}
@@ -178,29 +177,54 @@ local function bind(ctx, scope, python, work, wrapperModule, stats)
         return count
     end
 
-    local function markObjects(value)
-        if type(value) ~= "table" or value == json.null then return end
-        if not json.is_array(value) then
-            setmetatable(value, {__jsontype = "object"})
-        end
-        for _, nested in pairs(value) do markObjects(nested) end
-    end
-
-    return {
-        luv = uv,
-        dkjson = {
-            null = json.null,
-            encode = json.encode,
-            decode = function(text, index, null)
-                assert(index == 1 and null == json.null)
-                local ok, value = pcall(json.decode, text)
-                if not ok then return nil, 1, tostring(value) end
-                markObjects(value)
-                return value, #text + 1
-            end,
-        },
-        [wrapperModule .. ".posix_stdin"] = native,
-    }
+    return {luv = uv, stdin = native}
 end
 
-return {bind = bind}
+local function markObjects(value)
+    if type(value) ~= "table" or value == json.null then return end
+    if not json.is_array(value) then
+        setmetatable(value, {__jsontype = "object"})
+    end
+    for _, nested in pairs(value) do markObjects(nested) end
+end
+
+local dkjson = table.freeze({
+    null = json.null,
+    encode = json.encode,
+    decode = function(text, index, null)
+        assert(index == 1 and null == json.null)
+        local ok, value = pcall(json.decode, text)
+        if not ok then return nil, 1, tostring(value) end
+        markObjects(value)
+        return value, #text + 1
+    end,
+})
+
+local active = {}
+
+local function runScope(ctx: task.Context, settings: Settings, body: (task.Scope) -> ()): task.Status
+    local ownedScope: task.Scope? = nil
+    local ok, result = pcall(task.scope, ctx, function(scope)
+        ownedScope = scope
+        active[scope] = scopedBindings(ctx, scope, settings)
+        body(scope)
+    end)
+    if ownedScope then
+        active[ownedScope] = nil
+    end
+    if not ok then error(result, 0) end
+    return result
+end
+
+local function proxy(name)
+    local metatable = table.freeze({
+        __index = function(_, key)
+            local scope = task.current_scope()
+            local bindings = assert(scope and active[scope], "Lua wrapper host requires an active wrapper scope")
+            return bindings[name][key]
+        end,
+    })
+    return table.freeze(setmetatable({}, metatable))
+end
+
+return table.freeze({scope = runScope, luv = proxy("luv"), stdin = proxy("stdin"), dkjson = dkjson})

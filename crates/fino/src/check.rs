@@ -7,6 +7,10 @@ use std::{
     sync::Arc,
 };
 
+use full_moon::{
+    ast::LuaVersion,
+    tokenizer::{Lexer, LexerResult, TokenType},
+};
 use serde::Serialize;
 
 use crate::modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites};
@@ -149,6 +153,7 @@ struct Analyzer {
     sources: SourceFiles,
     ids: HashMap<ModuleId, usize>,
     active: Vec<ModuleId>,
+    deferred: Vec<ModuleId>,
     files: HashMap<usize, SourceMap>,
 }
 
@@ -159,16 +164,34 @@ struct SourceMap {
     edits: Vec<(Range<usize>, Range<usize>)>,
 }
 
+fn has_check_mode(source: &str) -> bool {
+    let lexer = Lexer::new(source, LuaVersion::luau());
+    let Some(LexerResult::Ok(first) | LexerResult::Recovered(first, _)) = lexer.current() else {
+        return false;
+    };
+    first.leading_trivia().any(|token| {
+        matches!(
+            token.token_type(),
+            TokenType::SingleLineComment { comment }
+                if matches!(comment.trim_end(), "!strict" | "!nonstrict" | "!nocheck")
+        )
+    })
+}
+
 impl Analyzer {
+    fn reserve(&mut self, module_id: &ModuleId) -> usize {
+        let next = self.ids.len();
+        *self.ids.entry(module_id.clone()).or_insert(next)
+    }
+
     fn module(&mut self, module_id: &ModuleId, path: &Path) -> Result<usize, Box<CheckDiagnostic>> {
         if let Some(message) = modules::cycle(&self.active, module_id) {
             return Err(CheckDiagnostic::error("ImportCycle", message, Some(path)).into());
         }
-        if let Some(id) = self.ids.get(module_id) {
-            return Ok(*id);
+        let id = self.reserve(module_id);
+        if self.files.contains_key(&id) {
+            return Ok(id);
         }
-        let id = self.ids.len();
-        self.ids.insert(module_id.clone(), id);
         self.active.push(module_id.clone());
         let module = self
             .sources
@@ -186,10 +209,15 @@ impl Analyzer {
         let mut staged = String::new();
         let mut edits = Vec::new();
         let mut copied = 0;
+        let untyped = self.sources.is_untyped_lua(module_id) && !has_check_mode(text);
+        if untyped {
+            staged.push_str("--!nocheck\n--!nolint\n");
+            edits.push((0..staged.len(), 0..0));
+        }
         let diagnostic = |code, span, message| {
             CheckDiagnostic::error(code, message, None).with_span(path, text, span, Underline::Span)
         };
-        let imports = import_sites(text).map_err(|error| {
+        let imports = import_sites(text, &self.sources).map_err(|error| {
             let (start, end) = error.range();
             diagnostic(
                 "SyntaxError",
@@ -197,12 +225,21 @@ impl Analyzer {
                 format!("cannot parse module: {}", error.error_message()),
             )
         })?;
-        for (literal, spec) in imports {
+        for site in imports {
+            let literal = site.literal;
             let child = self
                 .sources
-                .resolve(module_id, &spec)
+                .resolve(module_id, &site.spec)
                 .map_err(|message| diagnostic("ImportError", literal.clone(), message))?;
-            let child_id = self.module(&child, child.as_ref())?;
+            let child_id = if untyped && site.deferred {
+                // Visit this module's eager imports after unwinding the current chain.
+                // Lazy legacy requires may point back at a module that initializes first.
+                let id = self.reserve(&child);
+                self.deferred.push(child);
+                id
+            } else {
+                self.module(&child, child.as_ref())?
+            };
             staged.push_str(&text[copied..literal.start]);
             let start = staged.len();
             staged.push_str(&format!("\"./{child_id}\""));
@@ -319,11 +356,13 @@ pub fn file_report(path: &Path, namespaces: crate::Namespaces) -> CheckReport {
             return CheckReport::failed(CheckDiagnostic::error("SourceError", message, Some(path)));
         }
     };
-    check_graph(
-        &id,
-        path,
-        SourceFiles::recording().with_namespaces(namespaces),
-    )
+    let sources = match SourceFiles::recording().with_entry(id.as_ref()) {
+        Ok(sources) => sources.with_namespaces(namespaces),
+        Err(message) => {
+            return CheckReport::failed(CheckDiagnostic::error("ImportError", message, Some(path)));
+        }
+    };
+    check_graph(&id, path, sources)
 }
 
 pub(crate) fn check_inline(
@@ -359,12 +398,18 @@ fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> CheckReport 
         sources,
         ids: HashMap::new(),
         active: Vec::new(),
+        deferred: Vec::new(),
         files: HashMap::new(),
     };
     let root = match analyzer.module(id, path) {
         Ok(root) => root,
         Err(diagnostic) => return CheckReport::failed(*diagnostic),
     };
+    while let Some(child) = analyzer.deferred.pop() {
+        if let Err(diagnostic) = analyzer.module(&child, child.as_ref()) {
+            return CheckReport::failed(*diagnostic);
+        }
+    }
     let sources: Vec<_> = (0..analyzer.files.len())
         .map(|id| analyzer.files[&id].staged.as_str())
         .collect();

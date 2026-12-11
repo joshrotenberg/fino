@@ -1,6 +1,5 @@
 --!nonstrict
-local compat = require("./compat")
-local wrapperPackage = require("./package")
+local wrapper = require("claude_wrapper")
 local support = require("./support")
 local host = require("@fino/host")
 local json = require("@fino/json")
@@ -12,11 +11,6 @@ local function exercise(ctx: host.Context, args: host.Args): string
     local python, work = args[1], args[2]
     assert(python and work, "expected the Python executable and staged fixture directory")
     local stats = {spawned = 0, reaped = 0, writable_retries = 0, termSentAt = {}}
-
-    local function open(scope)
-        local load = wrapperPackage.load(compat.bind(ctx, scope, python, work, "claude_wrapper", stats))
-        return load("claude_wrapper")
-    end
 
     local function newClient(wrapper, peer, env, options)
         return support.client(wrapper, "claude", work, peer, env, options)
@@ -40,8 +34,8 @@ local function exercise(ctx: host.Context, args: host.Args): string
     end
 
     task.with_timeout(ctx, 15, function()
-        task.scope(ctx, function(scope)
-            local client = newClient(open(scope), "fake-cli.py", {FAKE_STREAM_STDERR = "1"})
+        support.scope(ctx, python, work, stats, function(scope)
+            local client = newClient(wrapper, "fake-cli.py", {FAKE_STREAM_STDERR = "1"})
             local kinds, deltas, stderr = {}, {}, ""
             local complete, result, failure = false, nil, nil
             local op = client:stream("probe input", {}, {
@@ -68,8 +62,8 @@ local function exercise(ctx: host.Context, args: host.Args): string
             print("Claude stream: native text delta, Unicode, stderr and JSON null")
         end)
 
-        task.scope(ctx, function(scope)
-            local client = newClient(open(scope), "fake-cli.py", {FAKE_SCENARIO = "capture"})
+        support.scope(ctx, python, work, stats, function(scope)
+            local client = newClient(wrapper, "fake-cli.py", {FAKE_SCENARIO = "capture"})
             local session = assert(client:session({history_limit = 2}))
             local first, err = settle(scope, function(done)
                 return session:send("first marker", {}, done)
@@ -94,8 +88,7 @@ local function exercise(ctx: host.Context, args: host.Args): string
             print("Claude resume: same native ID and exact stdin bytes under backpressure")
         end)
 
-        task.scope(ctx, function(scope)
-            local wrapper = open(scope)
+        support.scope(ctx, python, work, stats, function(scope)
             local hang = {FAKE_SESSION_HANG = "1"}
             local client = newClient(wrapper, "fake-cli.py", hang)
             local live, complete, failure = false, false, nil
@@ -128,8 +121,8 @@ local function exercise(ctx: host.Context, args: host.Args): string
             print("Claude one-shot lifecycle: live cancellation, deadline and child reaping")
         end)
 
-        task.scope(ctx, function(scope)
-            local session = duplex(scope, newClient(open(scope), "fake-resident.py"))
+        support.scope(ctx, python, work, stats, function(scope)
+            local session = duplex(scope, newClient(wrapper, "fake-resident.py"))
             local pid = session.pid
             local initIds, deltas = {}, {}
             session:subscribe(function(event)
@@ -153,8 +146,8 @@ local function exercise(ctx: host.Context, args: host.Args): string
             print("Claude duplex: two streamed turns on one native session and PID")
         end)
 
-        task.scope(ctx, function(scope)
-            local session = duplex(scope, newClient(open(scope), "interrupt-peer.py"))
+        support.scope(ctx, python, work, stats, function(scope)
+            local session = duplex(scope, newClient(wrapper, "interrupt-peer.py"))
             local pid = session.pid
             local live, settled, interruption = false, false, nil
             session:subscribe(function(event)

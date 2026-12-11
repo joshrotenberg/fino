@@ -52,7 +52,7 @@ type LiveControl = {
     read signal: ((SignalName) -> boolean)?,
     read try_wait: () -> ExitStatus?,
 }
-type LivePipes = LiveControl & {
+export type LivePipes = LiveControl & {
     read try_write: Writer,
     read close_stdin: () -> (),
     read try_read_stdout: Reader,

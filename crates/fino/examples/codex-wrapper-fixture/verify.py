@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Stage the pinned wrapper without rewriting its Lua source."""
+"""Verify pinned, unchanged Lua wrapper dependencies in the checker, CLI and Rust host."""
 
 import argparse
-import json
 import os
 from pathlib import Path
 import shutil
@@ -39,65 +38,64 @@ def stage(checkout, destination, provider):
     ):
         raise ValueError(f"Expected a clean {provider} wrapper checkout at {revision}")
 
-    entries = {}
     tracked = git(checkout, "ls-tree", "-r", "-z", "--name-only", revision, "--", "lua")
     for name in tracked.decode().rstrip("\0").split("\0"):
-        source = Path(name).relative_to("lua")
-        if source.suffix != ".lua":
-            continue
-        parts = source.with_suffix("").parts
-        if parts[-1] == "init":
-            parts = parts[:-1]
-        key = ".".join(parts)
-        if key in entries:
-            raise ValueError(f"Duplicate module name: {key}")
-        filename = Path("upstream", *parts).with_suffix(".luau")
-        entries[key] = filename.with_suffix("").as_posix()
-        staged_source = destination / filename
-        staged_source.parent.mkdir(parents=True, exist_ok=True)
-        # The resolver is a parameter of the enclosing function. Keep the
-        # original source bytes, including all of the bare require calls.
-        staged_source.write_bytes(
-            b"--!nocheck\n--!nolint\nreturn function(require, ...)\n"
-            + read_blob(checkout, revision, name)
-            + b"\nend\n"
-        )
+        if Path(name).suffix == ".lua":
+            staged_source = destination / name
+            staged_source.parent.mkdir(parents=True, exist_ok=True)
+            staged_source.write_bytes(read_blob(checkout, revision, name))
 
-    manifest = [
-        "--!strict\nlocal modules: {[string]: any} = {",
-        *(
-            f"    [{json.dumps(key)}] = require(\"./{path}\") :: any,"
-            for key, path in entries.items()
-        ),
-        "}",
-        "return modules",
-    ]
-    (destination / "modules.luau").write_text("\n".join(manifest) + "\n")
-    for source in ("main.luau", "package.luau", "compat.luau", "support.luau"):
-        shutil.copyfile(FIXTURE / source, destination / source)
-    exercise = "exercise.luau" if provider == "codex" else "claude-exercise.luau"
-    shutil.copyfile(FIXTURE / exercise, destination / "exercise.luau")
-    if provider == "codex":
-        shutil.copyfile(FIXTURE / "resident-agent.luau", destination / "resident-agent.luau")
     for peer in ("fake-cli.py", "fake-resident.py"):
         (destination / peer).write_bytes(read_blob(checkout, revision, f"tests/{peer}"))
     interrupt_peer = "interrupt-peer.py" if provider == "codex" else "claude-interrupt-peer.py"
     shutil.copyfile(FIXTURE / interrupt_peer, destination / "interrupt-peer.py")
 
 
-def run_fixture(runner, args, work, env, expected_summary):
+def prepare(work, checkouts):
+    for provider, checkout in checkouts.items():
+        stage(checkout, work / provider, provider)
+    manifest = [
+        "[packages]",
+        *(f'{provider}_wrapper = {{ root = "{provider}/lua", untyped = true }}' for provider in checkouts),
+        "",
+        "[aliases]",
+        'luv = "@fino/lua-wrapper-host/luv"',
+        'dkjson = "@fino/lua-wrapper-host/dkjson"',
+        *(
+            f'"{provider}_wrapper.posix_stdin" = "@fino/lua-wrapper-host/posix-stdin"'
+            for provider in checkouts
+        ),
+    ]
+    (work / "fino.modules.toml").write_text("\n".join(manifest) + "\n")
+    shutil.copyfile(FIXTURE / "support.luau", work / "support.luau")
+
+    if len(checkouts) == 2:
+        shutil.copyfile(FIXTURE / "both.luau", work / "main.luau")
+        shutil.copyfile(FIXTURE / "exercise.luau", work / "codex-exercise.luau")
+        shutil.copyfile(FIXTURE / "claude-exercise.luau", work / "claude-exercise.luau")
+    else:
+        exercise = "exercise.luau" if "codex" in checkouts else "claude-exercise.luau"
+        shutil.copyfile(FIXTURE / "main.luau", work / "main.luau")
+        shutil.copyfile(FIXTURE / exercise, work / "exercise.luau")
+
+    if "codex" in checkouts:
+        shutil.copyfile(FIXTURE / "resident-agent.luau", work / "resident-agent.luau")
+
+
+def run_fixture(runner, args, work, env, expected_summaries):
     output = subprocess.check_output(
         [runner, *args], cwd=work, env=env, text=True, timeout=40
     )
-    if output.splitlines()[-1:] != [expected_summary]:
+    complete = [line for line in output.splitlines() if "wrapper fixture passed" in line]
+    if complete != expected_summaries:
         raise AssertionError(f"{runner} did not report completed fixture assertions: {output!r}")
     return output
 
 
-def verify(fino, checkout, embed, provider):
-    with tempfile.TemporaryDirectory(prefix=f"fino-{provider}-wrapper-") as directory:
+def verify(fino, checkouts, embed):
+    with tempfile.TemporaryDirectory(prefix="fino-lua-wrappers-") as directory:
         work = Path(directory).resolve()
-        stage(checkout, work, provider)
+        prepare(work, checkouts)
         home = work / "home"
         home.mkdir()
         env = {
@@ -108,9 +106,10 @@ def verify(fino, checkout, embed, provider):
             "PYTHONUTF8": "1",
         }
         entry = work / "main.luau"
-        args = [entry, Path(sys.executable).resolve(), work]
+        peers = work if len(checkouts) == 2 else work / next(iter(checkouts))
+        args = [entry, Path(sys.executable).resolve(), peers]
         subprocess.run([fino, "check", entry], cwd=work, env=env, check=True, timeout=20)
-        expected = EXPECTED_SUMMARIES[provider]
+        expected = [EXPECTED_SUMMARIES[provider] for provider in checkouts]
         cli_output = run_fixture(fino, args, work, env, expected)
         if embed is not None:
             host_output = run_fixture(embed, args, work, env, expected)
@@ -121,16 +120,29 @@ def verify(fino, checkout, embed, provider):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--provider", choices=REVISIONS, default="codex")
+    parser.add_argument("--provider", choices=(*REVISIONS, "both"), default="codex")
     parser.add_argument("--fino", type=Path, required=True)
     parser.add_argument("--wrapper", type=Path, required=True)
     parser.add_argument("--embed", type=Path)
+    parser.add_argument(
+        "--claude-wrapper", type=Path, help="Claude checkout when --provider both (pass Codex to --wrapper)"
+    )
     args = parser.parse_args()
+    if args.provider == "both":
+        if args.claude_wrapper is None:
+            parser.error("--provider both requires --claude-wrapper")
+        checkouts = {
+            "codex": args.wrapper.resolve(strict=True),
+            "claude": args.claude_wrapper.resolve(strict=True),
+        }
+    else:
+        if args.claude_wrapper is not None:
+            parser.error("--claude-wrapper requires --provider both")
+        checkouts = {args.provider: args.wrapper.resolve(strict=True)}
     verify(
         args.fino.resolve(strict=True),
-        args.wrapper.resolve(strict=True),
+        checkouts,
         args.embed.resolve(strict=True) if args.embed else None,
-        args.provider,
     )
 
 

@@ -211,9 +211,10 @@ impl Collector {
         if native.is_some() {
             return Ok(id);
         }
-        let sites = bundle_imports(luau)
+        let sites = bundle_imports(luau, &self.files)
             .map_err(|(span, message)| source.diagnostic(path, span, &message))?;
-        for (literal, spec) in sites {
+        for site in sites {
+            let (literal, spec) = (site.literal, site.spec);
             let child = self
                 .files
                 .resolve(module_id, &spec)
@@ -247,7 +248,9 @@ pub fn build_with_namespaces(
         Vec::new()
     };
     let mut collector = Collector {
-        files: SourceFiles::for_bundle().with_namespaces(namespaces),
+        files: SourceFiles::for_bundle()
+            .with_namespaces(namespaces)
+            .with_entry(&entry)?,
         compiler,
         root: entry.parent().unwrap_or(Path::new(".")).to_owned(),
         ids: HashMap::new(),

@@ -38,7 +38,7 @@ impl Repl {
         argv: Table,
     ) -> mlua::Result<Self> {
         let entry = entry.canonicalize()?;
-        let environment = modules::environment(lua, &entry, &SourceFiles::for_vm(lua))?;
+        let environment = modules::environment(lua, &entry, &SourceFiles::for_vm(lua, &entry)?)?;
         Self::in_environment(lua, environment, exports, workspace, ctx, argv)
     }
 

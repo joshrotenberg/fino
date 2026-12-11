@@ -2,6 +2,8 @@
 //! `require` are ordinary data and never participate in dependency discovery.
 use std::{collections::BTreeMap, ops::Range};
 
+use super::SourceFiles;
+
 use full_moon::{
     ast::{self, Call, Expression, FunctionArgs, Prefix, Suffix, Var},
     node::Node,
@@ -10,9 +12,11 @@ use full_moon::{
 };
 
 #[derive(Default)]
-struct Finder {
-    sites: BTreeMap<usize, (Range<usize>, String)>,
+struct Finder<'a> {
+    files: Option<&'a SourceFiles>,
+    sites: BTreeMap<usize, ImportSite>,
     shadowed: Vec<Range<usize>>,
+    function_bodies: Vec<Range<usize>>,
     bundle: bool,
     error: Option<(Range<usize>, String)>,
 }
@@ -90,7 +94,7 @@ fn function_body_start(body: &ast::FunctionBody) -> Position {
         .unwrap_or_else(|| body.end_token().token().start_position())
 }
 
-impl Finder {
+impl Finder<'_> {
     fn hide(&mut self, region: Option<(Position, Position)>) {
         if let Some((start, end)) = region {
             self.shadowed.push(start.bytes()..end.bytes());
@@ -134,29 +138,34 @@ impl Finder {
             _ => None,
         };
         let Some(arg) = arg else {
-            self.reject(name, "bundled require expects one literal relative path");
+            self.reject(
+                name,
+                "bundled require expects one literal relative path or module name",
+            );
             return;
         };
         match path_text(arg) {
             Ok(path)
                 if path.starts_with("./")
                     || path.starts_with("../")
-                    || crate::stdlib::Module::named(&path).is_some() =>
+                    || crate::stdlib::Module::named(&path).is_some()
+                    || self.files.is_some_and(|files| files.declares(&path)) =>
             {
                 let token = arg.token();
                 let span = token.start_position().bytes()..token.end_position().bytes();
-                self.sites.insert(span.start, (span, path));
+                let deferred = self.function_bodies.iter().any(|body| body.contains(&span.start));
+                self.sites.insert(span.start, ImportSite { literal: span, spec: path, deferred });
             }
             Ok(_) => self.reject(
                 arg,
-                "bundled require expects a relative ./ or ../ path or a built-in module name",
+                "bundled require expects a relative ./ or ../ path, a built-in or a declared module name",
             ),
             Err(error) => self.reject(arg, &error),
         }
     }
 }
 
-impl Visitor for Finder {
+impl Visitor for Finder<'_> {
     fn visit_block(&mut self, block: &ast::Block) {
         self.hide(first_local_require(block).zip(block.end_position()));
     }
@@ -169,6 +178,9 @@ impl Visitor for Finder {
     }
 
     fn visit_function_body(&mut self, node: &ast::FunctionBody) {
+        if let Some((start, end)) = node.block().range() {
+            self.function_bodies.push(start.bytes()..end.bytes());
+        }
         if node
             .parameters()
             .iter()
@@ -192,7 +204,7 @@ impl Visitor for Finder {
         {
             self.reject(
                 name,
-                "bundled require must be called directly with a literal relative path",
+                "bundled require must be called directly with a literal relative path or module name",
             );
         }
     }
@@ -218,9 +230,14 @@ impl Visitor for Finder {
     }
 }
 
-fn scan(source: &str, bundle: bool) -> Result<Finder, Box<full_moon::Error>> {
+fn scan<'a>(
+    source: &str,
+    bundle: bool,
+    files: &'a SourceFiles,
+) -> Result<Finder<'a>, Box<full_moon::Error>> {
     let mut finder = Finder {
         bundle,
+        files: Some(files),
         ..Finder::default()
     };
     if source.contains("require") {
@@ -237,14 +254,26 @@ fn scan(source: &str, bundle: bool) -> Result<Finder, Box<full_moon::Error>> {
     Ok(finder)
 }
 
-type Sites = Vec<(Range<usize>, String)>;
-
-pub(crate) fn import_sites(source: &str) -> Result<Sites, Box<full_moon::Error>> {
-    Ok(scan(source, false)?.sites.into_values().collect())
+pub(crate) struct ImportSite {
+    pub literal: Range<usize>,
+    pub spec: String,
+    pub deferred: bool,
 }
 
-pub(crate) fn bundle_imports(source: &str) -> Result<Sites, (Range<usize>, String)> {
-    let finder = scan(source, true).map_err(|error| {
+type Sites = Vec<ImportSite>;
+
+pub(crate) fn import_sites(
+    source: &str,
+    files: &SourceFiles,
+) -> Result<Sites, Box<full_moon::Error>> {
+    Ok(scan(source, false, files)?.sites.into_values().collect())
+}
+
+pub(crate) fn bundle_imports(
+    source: &str,
+    files: &SourceFiles,
+) -> Result<Sites, (Range<usize>, String)> {
+    let finder = scan(source, true, files).map_err(|error| {
         let (start, end) = error.range();
         (
             start.bytes()..end.bytes(),
@@ -291,11 +320,11 @@ mod tests {
             end
             return require("./real-after").value
         "#;
-        let sites = import_sites(source).unwrap();
+        let sites = import_sites(source, &SourceFiles::default()).unwrap();
         assert_eq!(
             sites
                 .iter()
-                .map(|(_, path)| path.as_str())
+                .map(|site| site.spec.as_str())
                 .collect::<Vec<_>>(),
             [
                 "./real-rhs",
@@ -305,7 +334,12 @@ mod tests {
                 "./real-after"
             ],
         );
-        for (span, path) in sites {
+        for ImportSite {
+            literal: span,
+            spec: path,
+            ..
+        } in sites
+        {
             assert_eq!(&source[span], format!("\"{path}\""));
         }
     }
