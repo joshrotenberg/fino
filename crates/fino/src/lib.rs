@@ -31,6 +31,7 @@ mod task_resources;
 mod task_worker;
 mod tcp;
 mod toml;
+mod yaml;
 
 use std::path::Path;
 

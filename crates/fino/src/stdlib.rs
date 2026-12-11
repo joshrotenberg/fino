@@ -38,6 +38,7 @@ pub(crate) enum Module {
     Tcp,
     Test,
     Toml,
+    Yaml,
 }
 
 impl Module {
@@ -77,6 +78,7 @@ impl Module {
             "@fino/tcp" => Some(Self::Tcp),
             "@fino/test" => Some(Self::Test),
             "@fino/toml" => Some(Self::Toml),
+            "@fino/yaml" => Some(Self::Yaml),
             _ => None,
         }
     }
@@ -117,6 +119,7 @@ impl Module {
             Self::Tcp => "@fino/tcp.luau",
             Self::Test => "@fino/test.luau",
             Self::Toml => "@fino/toml.luau",
+            Self::Yaml => "@fino/yaml.luau",
         }
     }
 
@@ -129,6 +132,7 @@ impl Module {
             Self::LuneProcess => Some(NativeModule::LuneProcess),
             Self::SseParser => Some(NativeModule::SseParser),
             Self::Toml => Some(NativeModule::Toml),
+            Self::Yaml => Some(NativeModule::Yaml),
             _ => None,
         }
     }
@@ -176,6 +180,7 @@ impl Module {
             Self::Tcp => include_str!("../stdlib/tcp.luau"),
             Self::Test => include_str!("../stdlib/test.luau"),
             Self::Toml => include_str!("../stdlib/toml.luau"),
+            Self::Yaml => include_str!("../stdlib/yaml.luau"),
         }
     }
 }
@@ -190,6 +195,7 @@ pub(crate) enum NativeModule {
     LuneProcess,
     SseParser,
     Toml,
+    Yaml,
 }
 
 impl NativeModule {
@@ -210,6 +216,7 @@ impl NativeModule {
             Self::LuneProcess => crate::namespaces::captured_lune_process(lua),
             Self::SseParser => crate::http::sse::module(lua),
             Self::Toml => crate::toml::module(lua),
+            Self::Yaml => crate::yaml::module(lua),
         }
     }
 }

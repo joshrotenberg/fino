@@ -110,6 +110,16 @@ def check_toml(fino, lune, lute):
             print(f"{name} TOML encoding: configuration round trip")
 
 
+def check_yaml(fino, lune, lute):
+    for name, command, expected in [
+        ("fino", [fino], "nested configuration and located parse error"),
+        ("lune", [lune, "run"], "nested configuration and located parse error"),
+        ("lute", [lute, "run"], "YAML module unavailable"),
+    ]:
+        expect(f"{name} YAML", run([*command, HERE / f"{name}-yaml.luau"]), [expected])
+        print(f"{name} YAML: {expected}")
+
+
 def check_paths(fino, lune, lute, scratch):
     (scratch / "existing").mkdir()
     (scratch / "path-compat.txt").write_bytes(b"control")
@@ -981,7 +991,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_toml, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
+    for check in (check_toml, check_yaml, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:
