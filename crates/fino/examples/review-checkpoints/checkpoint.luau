@@ -29,8 +29,10 @@ local function stringField(value: unknown, label: string, maxBytes: number): str
     return value
 end
 
+local MAX_SAFE_TURN = 9007199254740991
+
 local function turnNumber(value: unknown): number
-    assert(type(value) == "number" and value >= 1 and value < math.huge and value % 1 == 0, "invalid turn number")
+    assert(type(value) == "number" and value >= 1 and value <= MAX_SAFE_TURN and value % 1 == 0, "invalid turn number")
     return value
 end
 

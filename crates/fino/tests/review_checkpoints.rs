@@ -68,5 +68,16 @@ fn saved_turn_reports_can_be_recovered_delivered_and_acknowledged()
     assert!(ack("1")?.status.success());
     assert!(!ack("3")?.status.success());
     assert_eq!(fs::read(&state)?, acknowledged);
+    turn["turn"] = json!(9_007_199_254_740_992_u64);
+    fs::write(&report, serde_json::to_vec(&turn)?)?;
+    let invalid_turn = import()?;
+    assert!(!invalid_turn.status.success());
+    assert!(String::from_utf8_lossy(&invalid_turn.stderr).contains("invalid turn number"));
+    assert_eq!(fs::read(&state)?, acknowledged);
+
+    turn["turn"] = json!(9_007_199_254_740_991_u64);
+    fs::write(&report, serde_json::to_vec(&turn)?)?;
+    assert!(import()?.status.success());
+    assert_eq!(pending()?["pending"][1]["turn"], turn["turn"]);
     Ok(())
 }
