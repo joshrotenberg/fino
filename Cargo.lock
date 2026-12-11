@@ -553,6 +553,7 @@ dependencies = [
  "cc",
  "csv",
  "fino-convert",
+ "flate2",
  "fluent-uri",
  "full_moon",
  "futures-util",
