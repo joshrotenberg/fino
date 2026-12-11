@@ -93,6 +93,7 @@ def synthetic_reviewer():
 
 
 def synthetic_history():
+    assert Path(os.environ["TMPDIR"]).resolve() == Path.cwd().resolve()
     turn = "review-turn"
     mode = os.environ.get("FINO_HISTORY_TEST", "normal")
     for line in sys.stdin:
@@ -293,7 +294,7 @@ def verify(fino, scratch, sqlite):
 
         def resume(mode, file=db, subject=checkout, **env):
             return subprocess.run([fino, entry, "--resume", file, subject, peer], cwd=caller,
-                                  env={**os.environ, "FINO_HISTORY_TEST": mode, **env}, text=True, capture_output=True, timeout=20)
+                                  env={**os.environ, "TMPDIR": str(subject), "FINO_HISTORY_TEST": mode, **env}, text=True, capture_output=True, timeout=20)
         burst = scratch / "shutdown-burst.sqlite3"
         assert run("journal", prefix=("--journal", burst), history="burst") == original
         for expected in (2, 0):

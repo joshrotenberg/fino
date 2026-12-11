@@ -220,6 +220,11 @@ pub(super) fn with_owned(
     connection
         .pragma_update(None, "locking_mode", "EXCLUSIVE")
         .map_err(Error::external)?;
+    // The mode retains a lock once acquired. Take it now so even a read-first
+    // callback owns writes before it can invoke a second same-process opener.
+    connection
+        .execute_batch("BEGIN EXCLUSIVE; COMMIT")
+        .map_err(Error::external)?;
     let mut database = super::Database::new(connection)?;
     let result = lua.scope(|scope| {
         callback.call::<MultiValue>(scope.create_userdata_ref_mut(&mut database)?)
@@ -231,6 +236,42 @@ pub(super) fn with_owned(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_first_owner_excludes_a_second_writer_in_the_same_lua_vm()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("review.db");
+        Connection::open(&path)?.execute("CREATE TABLE review(id)", [])?;
+        let lua = Lua::new();
+        let ctx = lua.create_table()?;
+        super::super::install(&lua, &ctx)?;
+        lua.load(
+            r#"
+            local ctx, path = ...
+            ctx.sqlite.with_owned_file(path, function() end, function(owner)
+                owner:query("SELECT id FROM review")
+                local wrote = false
+                local ok = pcall(ctx.sqlite.with_open, path, function(other)
+                    other:transaction(function(tx)
+                        tx:execute("INSERT INTO review VALUES (2)")
+                        wrote = true
+                        error("roll back the competing writer")
+                    end)
+                end)
+                assert(not ok and not wrote, "second writer entered while the owner was reading")
+                owner:execute("INSERT INTO review VALUES (1)")
+            end)
+        "#,
+        )
+        .call::<()>((ctx, path.to_str()))?;
+        assert_eq!(
+            Connection::open(path)?
+                .query_row("SELECT id FROM review", [], |r| r.get::<_, i64>(0))?,
+            1
+        );
+        Ok(())
+    }
 
     #[test]
     fn publication_stays_locked_until_the_final_connection_takes_ownership()

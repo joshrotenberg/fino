@@ -126,7 +126,9 @@ local function import(ctx: host.Context, db: sqlite.Connection, reviewer: string
     task.with_timeout(ctx, 60, function()
         task.scope(ctx, function(scope)
             local launch = fs.temp_dir(ctx, scope, "/tmp")
-            local child = process.spawn(ctx, scope, {reviewer, "app-server", "--disable", "plugins"}, {cwd = launch})
+            local child = process.spawn(ctx, scope, {reviewer, "app-server", "--disable", "plugins"}, {
+                cwd = launch, env = {TMPDIR = launch},
+            })
             scope.spawn(function() while child.read_stderr() do end end)
             local send, receive = rpc.stdio(child, 16 * 1024 * 1024)
             local request = rpc.connect("fino_review_history", send, receive, function(message)
