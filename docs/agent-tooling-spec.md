@@ -47,3 +47,9 @@ Varo can prototype a registry on top of the existing `.finomcp` artifact metadat
 The Fino plugin starts as skills with runnable examples for writing, checking, testing, and running a script, then authoring or calling a typed MCP tool. Verify those examples using only the documented Fino install and explicit provider setup. Use the script and tool interfaces from ordinary Fino so the examples also run outside the plugin.
 
 Use Due and Seguimi's day-to-day workflows to prioritize gaps in Git and GitHub, terminal and workspace access, model APIs, and durable journals and artifacts. Track each integration in its owning repository. Link the evidence from #20 and keep the requirements in this specification aligned as those workflows gain coverage.
+
+## Develop Fino with Fino
+
+Use the Fino agent toolkit for day-to-day development of this repository. Exercise worker orchestration, live events, exact-run cancellation, and recovery from persisted state. Use Fino to take real changes through isolated workspaces, checks, independent read-only review, and merge.
+
+Qualify the end-to-end workflow from a clean checkout with Due absent. Fino may invoke native model-provider CLIs through its own adapters. At cutover, switch the repository's development instructions and automations to Fino and verify that they make zero Due calls. [Accept the milestone in #23](https://github.com/joshrotenberg/fino/issues/23)

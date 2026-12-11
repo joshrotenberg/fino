@@ -9,6 +9,7 @@ mod http;
 mod interrupt;
 mod introspection;
 mod json;
+pub mod jsonrpc;
 #[cfg(test)]
 #[path = "../tests/support/loopback.rs"]
 mod loopback;

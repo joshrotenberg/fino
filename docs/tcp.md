@@ -35,6 +35,10 @@ end
 
 The task deadline covers waiting for a resolver slot, system lookup, and all connection attempts. Fino tries addresses in resolver order and reports the successful peer in `remote_address`. TCP, HTTP, and WebSocket share a process-wide cap of eight system lookups. A lookup that outlives the task can hold its slot until the OS returns. Fino discards a late result without connecting. Failed and empty lookups raise `TcpError` with kind `dns`. If no resolved address accepts the connection, the kind is `connect`. [Resolver and scope tests](../crates/fino/src/network/tcp_tests.rs)
 
+## Socket TTL
+
+Pass `{ttl = 37}` to set the outgoing packet TTL on IPv4 or the unicast hop limit on IPv6. Fino accepts an integer from 1 through 255. Omitting `ttl` keeps the OS default. Fino applies the setting to the connected socket before handing it to the script or starting a TLS handshake. With this option, IPv4-mapped destinations use an IPv4 socket. TLS still verifies the identity supplied to `connect`. Malformed values raise `TcpError` of kind `invalid` before dialing. OS socket-option failures raise `socket_option`. [Socket tests](../crates/fino/src/tcp/tests.rs)
+
 [Runnable plain TCP echo](../crates/fino/examples/tcp-loopback.luau) · [CLI and embedding tests](../crates/fino/tests/tcp_loopback.rs)
 
 ## Verified TLS

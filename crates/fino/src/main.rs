@@ -31,7 +31,7 @@ const USAGE: &str = "\
 Usage: fino [-i] FILE [ARG ...]
        fino [-i] [--lang luau] -e SOURCE [ARG ...]
        fino [-i] task FILE NAME [ARG ...]
-       fino repl --stdio
+       fino repl --stdio [--jsonrpc]
        fino debug --stdio
        fino tasks
        fino tasks run NAME [ARG ...]
@@ -117,9 +117,9 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         Some("convert") => convert(rest)?,
         Some("build") => build(rest, namespaces)?,
         Some("tasks") => project_tasks(rest, mcp)?,
-        Some("repl") if rest == ["--stdio"] => {
+        Some("repl") if rest == ["--stdio"] || rest == ["--stdio", "--jsonrpc"] => {
             #[cfg(unix)]
-            local_repl::run(mcp)?;
+            local_repl::run(mcp, rest.len() == 2)?;
             #[cfg(not(unix))]
             return Err("the stdio REPL service currently requires Unix".into());
         }

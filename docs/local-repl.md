@@ -38,3 +38,34 @@ cargo test --locked --test local_repl
 ```
 
 The client fixture requires a project module, evaluates twice in the same workspace, reads output before a running evaluation settles, tries an older interrupt target, interrupts the active ID, and reads the changed workspace afterward. Other cases verify binary output, EOF interruption, recovery from malformed JSON and schema errors, and closure on broken framing. A separate Python client reproduced the live `41` to `42` exchange on macOS arm64. [Client fixture](../crates/fino/tests/local_repl.rs)
+
+## JSON-RPC over stdio
+
+`fino repl --stdio --jsonrpc` selects JSON-RPC 2.0 over the same private pipes, with one message per line and the same 1 MiB input limit. Each process owns one workspace. Send `repl/describe` to see the methods and notifications.
+
+Send an eval request, then keep reading stdout while it runs.
+
+```jsonl
+{"jsonrpc":"2.0","id":"eval","method":"repl/eval","params":{"code":"workspace.count = 42; print(workspace.count); while true do end"}}
+```
+
+The server sends `repl/started` before entering Luau and `repl/output` as output arrives. The server-assigned `evaluation` identifies one eval even if a client reuses a completed request ID. Output carries `stream` and either UTF-8 `text` or a `bytes` array.
+
+```jsonl
+{"jsonrpc":"2.0","method":"repl/started","params":{"evaluation":1,"request_id":"eval"}}
+{"jsonrpc":"2.0","method":"repl/output","params":{"evaluation":1,"stream":"stdout","text":"42\n"}}
+```
+
+Send `repl/interrupt` using the evaluation ID from `repl/started`.
+
+```jsonl
+{"jsonrpc":"2.0","id":"stop","method":"repl/interrupt","params":{"evaluation":1}}
+```
+
+The interrupt returns `requested` or `not_running`. Wait for the original eval's terminal response before sending another eval. An interrupted eval returns `{"status":"interrupted","values":[]}`, and a subsequent eval of `return workspace.count` returns `{"status":"ok","values":["42"]}`. Request IDs must be distinct while their calls are pending. Use string IDs or integers from −9007199254740991 through 9007199254740991 written in JSON integer syntax. Write zero as `0`. JSON null is accepted as an explicit ID. Hold the connection open and drain stdout for live output and interrupt acknowledgements.
+
+The REPL accepts individual requests with named parameter objects and ignores client notifications. An unknown method returns `-32601`, invalid method parameters return `-32602`, a busy workspace returns `-32001`, and a Luau evaluation error returns `-32002`. Closing stdin interrupts the active eval and ends the process. [JSON-RPC 2.0 specification](https://www.jsonrpc.org/specification)
+
+### Built-in codec
+
+`require("@fino/jsonrpc")` exposes `encode(message)` and `decode(text)` in the CLI and caller-owned VMs. The codec handles a single request, notification, or response, with a 16 MiB message limit. `decode` returns the message or `nil` and an error, including `-32000` when a JSON value cannot be represented in Luau. `encode` raises on invalid messages. Both use Fino's JSON value rules, including `@fino/json.null` for explicit nulls and `@fino/json.array` for empty arrays. The codec also works with relocated standalones. Stdio framing and REPL methods belong to the REPL service.

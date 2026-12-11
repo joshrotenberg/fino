@@ -22,7 +22,7 @@ use crate::{
 };
 
 #[path = "../../tests/http_loopback/peer.rs"]
-mod peer;
+pub(super) mod peer;
 
 #[tokio::test]
 async fn a_queued_lookup_runs_when_capacity_is_restored() {

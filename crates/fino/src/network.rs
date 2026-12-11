@@ -111,6 +111,7 @@ impl Target {
     pub(crate) async fn connect(
         &self,
         resolver: &Resolver,
+        socket_address: impl Fn(SocketAddr) -> SocketAddr,
     ) -> Result<(TcpStream, SocketAddr), ConnectError> {
         let resolved;
         let addresses = match &self.route {
@@ -128,6 +129,7 @@ impl Target {
         };
         let mut last_error = None;
         for &address in addresses {
+            let address = socket_address(address);
             match TcpStream::connect(address).await {
                 Ok(stream) => return Ok((stream, address)),
                 Err(error) => last_error = Some(error),
@@ -142,5 +144,7 @@ impl Target {
 
 #[cfg(test)]
 mod http_tests;
+#[cfg(test)]
+pub(crate) use http_tests::peer::Certificates;
 #[cfg(test)]
 mod tcp_tests;

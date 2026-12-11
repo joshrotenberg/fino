@@ -278,3 +278,48 @@ end)
     }
     Ok(())
 }
+
+#[test]
+fn invalid_ttl_values_fail_before_starting_a_connection() -> mlua::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_tcp(&lua, &ctx)?;
+    let script = fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local ctx, port, value = ...
+local task = require("@fino/task")
+local tcp = require("@fino/tcp")
+task.with_timeout(ctx, 2, function()
+    task.scope(ctx, function(scope)
+        tcp.connect(ctx, scope, "127.0.0.1", port, {ttl = value})
+    end)
+end)
+"#,
+    )?;
+    for value in [
+        mlua::Value::Integer(0),
+        mlua::Value::Integer(-1),
+        mlua::Value::Integer(256),
+        mlua::Value::Number(4_294_967_295.0),
+        mlua::Value::Number(1.5),
+        mlua::Value::Number(f64::NAN),
+        mlua::Value::Number(f64::INFINITY),
+        mlua::Value::String(lua.create_string("64")?),
+        mlua::Value::Boolean(true),
+    ] {
+        let error = script.call::<()>((&ctx, port, value)).unwrap_err();
+        let error = error.downcast_ref::<TcpError>().unwrap();
+        assert_eq!(error.kind, "invalid");
+        assert!(error.to_string().contains("TTL must be an integer"));
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
