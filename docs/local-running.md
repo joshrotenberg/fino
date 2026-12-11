@@ -1,5 +1,7 @@
 # Build and run locally
 
+> This build guide and its notice inventory describe the archived Fennel runner. For the current Luau executable and its packaging gaps, see the [local Luau runner rehearsal](runtime-qualification.md#installed-runner-and-relocated-apps).
+
 The [end-to-end quickstart](quickstart.md) stages a private local executable and
 the exact application files it uses, then runs scripts, live values, tasks, an
 optional prepared library and compiled tools outside this checkout. The reference

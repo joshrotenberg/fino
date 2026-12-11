@@ -125,7 +125,7 @@ local function refresh(row: rows.Row): rows.Row
 end
 ```
 
-Use `fino check FILE` for static type diagnostics before building. Packaging runs in the installed Fino runner.
+Use `fino check FILE` for static type diagnostics before building. Packaging runs in the installed Fino runner. [Local install and relocation rehearsal](docs/runtime-qualification.md#installed-runner-and-relocated-apps)
 
 ### Inspect and complete a live row
 
