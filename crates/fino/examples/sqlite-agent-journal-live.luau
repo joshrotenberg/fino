@@ -133,12 +133,18 @@ end
 local function replay(ctx: sqlite.Context, path: string)
     sqlite.with_open(ctx, path, function(db)
         for _, row in db:query([[
-            SELECT runs.ordinal, events.position, events.item_id, events.kind, events.text, events.payload
+            SELECT runs.ordinal, events.position, events.item_id, events.kind, events.text,
+                CASE WHEN json_valid(events.payload) THEN json(events.payload) END
             FROM events JOIN runs ON runs.id = events.run_id
             ORDER BY runs.ordinal, events.position
         ]]).rows do
-            local payload = json.decode(row[6] :: string)
-            print(json.encode({row[1], row[2], row[3], row[4], row[5], payload}))
+            -- A complete item can already use the JSON codec's entire depth or byte budget.
+            local fields: {string} = {}
+            for i = 1, 5 do fields[i] = json.encode(row[i]) end
+            local payload = row[6]
+            assert(type(payload) == "string", "journal contains an invalid JSON payload")
+            fields[6] = payload
+            print("[" .. table.concat(fields, ",") .. "]")
         end
     end)
 end

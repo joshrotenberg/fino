@@ -206,6 +206,19 @@ fn sqlite_agent_journal_recovers_multiple_provider_pages() -> Result<(), Box<dyn
     Ok(())
 }
 
+fn initialize_live_journal(disk: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let lua = Lua::new();
+    let store = load_module(
+        &lua,
+        &fixture().with_file_name("sqlite-agent-journal-store.luau"),
+    )?;
+    let initialize: Function = store.raw_get("initialize")?;
+    sqlite::with_connection(&lua, Connection::open(disk)?, |db| {
+        initialize.call::<()>(db)
+    })?;
+    Ok(())
+}
+
 #[test]
 fn live_journal_replays_full_payloads_offline_in_turn_and_item_order()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -213,15 +226,7 @@ fn live_journal_replays_full_payloads_offline_in_turn_and_item_order()
 
     let root = tempfile::tempdir()?;
     let disk = root.path().join("journal.sqlite3");
-    let lua = Lua::new();
-    let store = load_module(
-        &lua,
-        &fixture().with_file_name("sqlite-agent-journal-store.luau"),
-    )?;
-    let initialize: Function = store.raw_get("initialize")?;
-    sqlite::with_connection(&lua, Connection::open(&disk)?, |db| {
-        initialize.call::<()>(db)
-    })?;
+    initialize_live_journal(&disk)?;
 
     let user = json!({"id": "user", "type": "userMessage",
         "content": [{"type": "text", "text": "run the command", "text_elements": []}]});
@@ -269,6 +274,55 @@ fn live_journal_replays_full_payloads_offline_in_turn_and_item_order()
             json!([2, 1, "reply", "agentMessage", "done", reply]),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn offline_replay_accepts_items_at_the_json_depth_and_byte_limits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("limits.sqlite3");
+    initialize_live_journal(&disk)?;
+    let mut deep = r#"{"id":"deep","type":"commandExecution","body":"#.to_owned();
+    deep.push_str(&"[".repeat(126));
+    deep.push('0');
+    deep.push_str(&"]".repeat(126));
+    deep.push('}');
+    let prefix = r#"{"id":"large","type":"commandExecution","out":""#;
+    let mut large = prefix.to_owned();
+    large.push_str(&"x".repeat(16 * 1024 * 1024 - prefix.len() - 2));
+    large.push_str(r#""}"#);
+    {
+        let db = Connection::open(&disk)?;
+        db.execute("INSERT INTO runs VALUES ('turn', 1, 'large')", [])?;
+        for (pos, id, payload) in [(1, "deep", &deep), (2, "large", &large)] {
+            db.execute(
+                "INSERT INTO events VALUES ('turn', ?, ?, 'commandExecution', NULL, ?)",
+                rusqlite::params![id, pos, payload],
+            )?;
+        }
+    }
+    let output = Command::new(FINO)
+        .arg(fixture().with_file_name("sqlite-agent-journal-live.luau"))
+        .arg("replay")
+        .arg(&disk)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut rows = std::str::from_utf8(&output.stdout)?.lines();
+    for (pos, id, payload) in [(1, "deep", &deep), (2, "large", &large)] {
+        let prefix = format!(r#"[1,{pos},"{id}","commandExecution",{{"kind":"null"}},"#);
+        let row = rows.next().expect("missing replay item");
+        let actual = row.strip_prefix(&prefix).and_then(|s| s.strip_suffix(']'));
+        assert!(
+            actual == Some(payload.as_str()),
+            "replay changed the {id} item"
+        );
+    }
+    assert!(rows.next().is_none());
     Ok(())
 }
 
