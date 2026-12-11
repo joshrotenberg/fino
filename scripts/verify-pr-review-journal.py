@@ -103,6 +103,10 @@ async def read_native(codex, cwd, thread, turn):
                 return message["result"]
         raise RuntimeError(f"history server closed before {method} replied")
 
+    async def drain_output():
+        while await proc.stdout.read(64 * 1024):
+            pass
+
     try:
         async with asyncio.timeout(40):
             await request(1, "initialize", {"clientInfo": {"name": "fino_review_audit", "version": "1"},
@@ -115,13 +119,14 @@ async def read_native(codex, cwd, thread, turn):
             return native["items"]
     finally:
         proc.stdin.close()
+        draining = asyncio.create_task(drain_output())
         try:
             await asyncio.wait_for(proc.wait(), 5)
         except TimeoutError:
             pass
         finally:
             kill_session(proc.pid)
-            await asyncio.wait_for(proc.wait(), 5)
+            await asyncio.wait_for(asyncio.gather(draining, proc.wait()), 5)
 
 
 def verify(args):

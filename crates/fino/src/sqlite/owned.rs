@@ -1,9 +1,9 @@
 //! POSIX single-owner journal sessions. The SQLite connection that owns the
 //! native lock also runs every transaction after receipt validation.
 use std::{
-    fs::{self, File, OpenOptions},
-    io,
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    fs::{self, File},
+    io::{self, Write},
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     ptr,
 };
@@ -24,6 +24,40 @@ struct ValidationLock<'a> {
     _connection: &'a Connection,
     file: *mut ffi::sqlite3_file,
     unlock: unsafe extern "C" fn(*mut ffi::sqlite3_file, i32) -> i32,
+}
+
+impl ValidationLock<'_> {
+    fn copy_main(&self, destination: &Path) -> mlua::Result<()> {
+        // SAFETY: the connection and its exclusive VFS file are held through this
+        // call. SQLite supplies the methods; xFileSize writes one i64, and xRead
+        // writes at most the requested bytes into our buffer at each offset.
+        let methods = unsafe { &*(*self.file).pMethods };
+        let file_size = methods
+            .xFileSize
+            .ok_or_else(|| Error::runtime("SQLite file has no size method"))?;
+        let read = methods
+            .xRead
+            .ok_or_else(|| Error::runtime("SQLite file has no read method"))?;
+        let mut size = 0;
+        if unsafe { file_size(self.file, &mut size) } != ffi::SQLITE_OK || size < 0 {
+            return Err(Error::runtime("could not size the owned SQLite file"));
+        }
+        let mut copy = File::create(destination).map_err(Error::external)?;
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut offset = 0;
+        while offset < size {
+            crate::InterruptHandle::check_active()?;
+            let length = (size - offset).min(buffer.len() as i64) as usize;
+            if unsafe { read(self.file, buffer.as_mut_ptr().cast(), length as i32, offset) }
+                != ffi::SQLITE_OK
+            {
+                return Err(Error::runtime("could not read the owned SQLite file"));
+            }
+            copy.write_all(&buffer[..length]).map_err(Error::external)?;
+            offset += length as i64;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for ValidationLock<'_> {
@@ -71,9 +105,20 @@ fn claim(connection: &Connection) -> mlua::Result<ValidationLock<'_>> {
     }
 }
 
-fn check_identity(connection: &Connection, file: &File, path: &Path) -> mlua::Result<()> {
-    let open = file.metadata().map_err(Error::external)?;
-    let named = fs::symlink_metadata(path).map_err(Error::external)?;
+fn file_identity(path: &Path) -> mlua::Result<(u64, u64)> {
+    let meta = fs::symlink_metadata(path).map_err(Error::external)?;
+    if !meta.is_file() {
+        return Err(Error::runtime("expected a regular SQLite journal"));
+    }
+    if meta.nlink() != 1 {
+        return Err(Error::runtime(
+            "review journal must have a single filesystem link",
+        ));
+    }
+    Ok((meta.dev(), meta.ino()))
+}
+
+fn check_identity(connection: &Connection, expected: (u64, u64), path: &Path) -> mlua::Result<()> {
     let mut moved: std::ffi::c_int = 0;
     // SAFETY: HAS_MOVED writes one integer while the connection is live.
     let rc = unsafe {
@@ -84,17 +129,8 @@ fn check_identity(connection: &Connection, file: &File, path: &Path) -> mlua::Re
             (&raw mut moved).cast(),
         )
     };
-    if rc != ffi::SQLITE_OK
-        || moved != 0
-        || !named.is_file()
-        || (open.dev(), open.ino()) != (named.dev(), named.ino())
-    {
+    if rc != ffi::SQLITE_OK || moved != 0 || file_identity(path)? != expected {
         return Err(Error::runtime("review journal pathname changed"));
-    }
-    if open.nlink() != 1 {
-        return Err(Error::runtime(
-            "review journal must have a single filesystem link",
-        ));
     }
     Ok(())
 }
@@ -138,7 +174,7 @@ fn open_connection(path: &Path) -> mlua::Result<Connection> {
 
 // Lock the private inode before publishing its name. Another process can see
 // either no destination or a database that the starter already owns.
-fn publish_claimed(path: &Path) -> mlua::Result<Connection> {
+fn publish_claimed(path: &Path) -> mlua::Result<(Connection, (u64, u64))> {
     sidecars(path, true, None)?;
     let parent = path
         .parent()
@@ -149,11 +185,12 @@ fn publish_claimed(path: &Path) -> mlua::Result<Connection> {
         .into_temp_path();
     let owner = open_connection(&staged)?;
     let lock = claim(&owner)?;
+    let identity = file_identity(&staged)?;
     staged
         .persist_noclobber(path)
         .map_err(|e| Error::external(e.error))?;
     drop(lock);
-    Ok(owner)
+    Ok((owner, identity))
 }
 
 pub(super) fn with_owned(
@@ -171,48 +208,28 @@ pub(super) fn with_owned(
         .unwrap_or(Path::new("."));
     let path = parent.canonicalize().map_err(Error::external)?.join(name);
     let path = path.as_path();
-    // Declare the raw copy descriptor before the SQLite handle so SQLite closes
-    // first. A failed claimant must never open and close a raw fd for this inode.
-    let mut file;
-    let staged = if validate.is_none() {
-        Some(publish_claimed(path)?)
+    let (staged, identity) = if validate.is_none() {
+        let (owner, id) = publish_claimed(path)?;
+        (Some(owner), id)
     } else {
-        let meta = fs::symlink_metadata(path).map_err(Error::external)?;
-        if !meta.is_file() {
-            return Err(Error::runtime("expected a regular SQLite journal"));
-        }
-        if meta.nlink() != 1 {
-            return Err(Error::runtime(
-                "review journal must have a single filesystem link",
-            ));
-        }
-        None
+        (None, file_identity(path)?)
     };
     let connection = open_connection(path)?;
     let validation_lock = claim(&connection)?;
     drop(staged);
-    file = OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(path)
-        .map_err(Error::external)?;
-    check_identity(&connection, &file, path)?;
+    check_identity(&connection, identity, path)?;
     if let Some(validate) = validate {
         let directory = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in("/tmp")
             .map_err(Error::external)?;
         let copy = directory.path().join("receipt.db");
-        io::copy(
-            &mut file,
-            &mut File::create(&copy).map_err(Error::external)?,
-        )
-        .map_err(Error::external)?;
+        validation_lock.copy_main(&copy)?;
         sidecars(path, false, Some(&copy))?;
         // Recovery happens only on the private copy until the caller accepts the receipt.
         let preview = Connection::open(&copy).map_err(Error::external)?;
         super::with_reader(lua, preview, validate)?;
-        check_identity(&connection, &file, path)?;
+        check_identity(&connection, identity, path)?;
     } else {
         sidecars(path, true, None)?;
     }
@@ -229,7 +246,7 @@ pub(super) fn with_owned(
     let result = lua.scope(|scope| {
         callback.call::<MultiValue>(scope.create_userdata_ref_mut(&mut database)?)
     })?;
-    check_identity(&database.connection, &file, path)?;
+    check_identity(&database.connection, identity, path)?;
     Ok(result)
 }
 
@@ -306,7 +323,7 @@ mod tests {
             assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
             Ok(())
         };
-        let staged = publish_claimed(&path)?;
+        let (staged, _) = publish_claimed(&path)?;
         probe()?;
         let owned = open_connection(&path)?;
         let lock = claim(&owned)?;
@@ -319,6 +336,8 @@ mod tests {
 
         // Try a second owned opener and an ordinary SQLite writer from inside the
         // receipt validator, then check that closing both leaves external writers excluded.
+        let host = Connection::open(&path)?;
+        host.query_row("SELECT count(*) FROM review", [], |_| Ok(()))?;
         let lua = Lua::new();
         lua.scope(|scope| {
             let noop = lua.create_function(|_, _: mlua::Value| Ok(()))?;
@@ -341,6 +360,11 @@ mod tests {
             with_owned(&lua, &path, Some(validate), noop)?;
             Ok(())
         })?;
+        // The embedding host retained this ordinary connection across the owned
+        // session. Closing that session must leave its subsequent lock effective.
+        host.execute_batch("BEGIN IMMEDIATE")?;
+        probe()?;
+        host.execute_batch("ROLLBACK")?;
         Ok(())
     }
 }

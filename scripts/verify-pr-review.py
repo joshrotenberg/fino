@@ -93,6 +93,20 @@ def synthetic_reviewer():
 
 
 def synthetic_history():
+    if flushed := os.environ.get("FINO_AUDIT_BURST"):
+        for line in sys.stdin:
+            msg = json.loads(line)
+            if "id" in msg:
+                result = {} if msg["method"] == "initialize" else {
+                    "thread": {"id": "thread", "turns": [{"id": "turn", "status": "completed", "items": []}]}}
+                print(json.dumps({"id": msg["id"], "result": result}), flush=True)
+        # Exceed twice the native audit StreamReader's 32 MiB limit, then mark natural exit.
+        notice = json.dumps({"method": "history/settled", "params": {"text": "x" * (256 * 1024)}})
+        for _ in range(272):
+            print(notice)
+        sys.stdout.flush()
+        Path(flushed).touch()
+        return 0
     turn = "review-turn"
     mode = os.environ.get("FINO_HISTORY_TEST", "normal")
     if mode != "delayed-live":
@@ -184,6 +198,21 @@ def verify_delayed_live(fino, entry, scratch, peer):
     assert run.stdout.strip().split()[-2:] == ["0", "final"], run.stdout
 
 
+def audit_subprocess(rehearsal, peer, scratch):
+    return [sys.executable, "-c", "import asyncio, runpy, sys; "
+            "asyncio.run(runpy.run_path(sys.argv[1])['read_native'](sys.argv[2], sys.argv[3], 'thread', 'turn'))",
+            rehearsal, peer, scratch]
+
+
+def verify_audit_shutdown(scratch, peer):
+    rehearsal = Path(__file__).with_name("verify-pr-review-journal.py").resolve()
+    flushed = scratch / "audit-flushed"
+    run = subprocess.run(audit_subprocess(rehearsal, peer, scratch),
+                         env={**os.environ, "FINO_AUDIT_BURST": str(flushed)},
+                         capture_output=True, text=True, timeout=15)
+    assert run.returncode == 0 and flushed.exists(), run
+
+
 def verify_failed_rehearsal_cleanup(scratch):
     rehearsal = Path(__file__).with_name("verify-pr-review-journal.py").resolve()
     broken = scratch / "early-exit"
@@ -203,9 +232,7 @@ sys.exit(7)
     checks = [
         [sys.executable, rehearsal, "--fino", broken, "--codex", broken, "--checkout", scratch, "--pr", "1",
          "--base", "a" * 40, "--head", "b" * 40, "--kill-after-checkpoint"],
-        [sys.executable, "-c", "import asyncio, runpy, sys; "
-         "asyncio.run(runpy.run_path(sys.argv[1])['read_native'](sys.argv[2], sys.argv[3], 'thread', 'turn'))",
-         rehearsal, broken, scratch],
+        audit_subprocess(rehearsal, broken, scratch),
     ]
     for command in checks:
         failed = subprocess.run(command, env=env, text=True, capture_output=True, timeout=10)
@@ -310,6 +337,7 @@ def verify(fino, scratch, sqlite):
         live_entry = entry.parent.parent / "crates/fino/examples/sqlite-agent-journal-live.luau"
         verify_delayed_live(fino, live_entry, scratch, peer)
         verify_failed_rehearsal_cleanup(scratch)
+        verify_audit_shutdown(scratch, peer)
         db = scratch / "review.sqlite3"
         original = run("journal", prefix=("--journal", db))
         ignored = checkout / "ignored"
