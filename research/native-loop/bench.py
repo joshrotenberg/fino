@@ -77,6 +77,7 @@ def benchmark(opts):
     # Preserve previous measurements and never replace files in an existing directory.
     opts.out.mkdir(parents=True, exist_ok=False)
     cases = {}
+    expected_table_frames = {}
     digests = {}
     for shape in SHAPES:
         for probe in (False, True):
@@ -92,7 +93,9 @@ def benchmark(opts):
             elif shape == "table":
                 for jit in ("off", "on"):
                     for hook in ("none", "noop", "fino"):
-                        cases[f"vm/table/{jit}/{hook}"] = ([opts.probe, path, jit, hook], True)
+                        label = f"vm/table/{jit}/{hook}"
+                        cases[label] = ([opts.probe, path, jit, hook], True)
+                        expected_table_frames[label] = jit == "on"
             else:
                 cases[f"vm/{shape}/on/fino"] = ([opts.probe, path, "on", "fino"], True)
     report = {name: {"process_medians_ms": []} for name in cases}
@@ -102,6 +105,10 @@ def benchmark(opts):
         offset = round_index * 3 % len(labels)
         for label in labels[offset:] + labels[:offset]:
             ms, native = run_case(*cases[label])
+            if label in expected_table_frames and native != expected_table_frames[label]:
+                raise ValueError(
+                    f"{label}: expected native frame {expected_table_frames[label]}, observed {native}"
+                )
             row = report[label]
             if native is not None:
                 if "native_before_and_after" in row and row["native_before_and_after"] != native:

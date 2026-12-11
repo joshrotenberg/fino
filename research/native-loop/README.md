@@ -45,7 +45,7 @@ cargo test --locked --release -p fino --test input --test shared_deadline --test
 cargo test --locked --release -p fino --lib interrupt::
 ```
 
-The driver generates both Luau sources per call shape. Each fresh process takes three warmups and nine timed samples using `os.clock()`, checking the checksum `1000001000000` after every call. It rotates the starting case across seven rounds and takes the median of the seven process medians. Every paired frame sample in the embedded variants was stable, including warmups. The saved report includes each process median and SHA-256 hashes of the generated sources, release executables and disassembler. [Measured report](macos-arm64-120b00d.json)
+The driver generates both Luau sources per call shape. Each fresh process takes three warmups and nine timed samples using `os.clock()`, checking the checksum `1000001000000` after every call. It rotates the starting case across seven rounds and takes the median of the seven process medians. The driver requires interpreted frames for every JIT-off table trial and native frames for every JIT-on table trial. Every paired frame sample in the embedded variants was stable, including warmups. The saved report includes each process median and SHA-256 hashes of the generated sources, release executables and disassembler. [Measured report](macos-arm64-120b00d.json)
 
 The measured Fino runtime was `120b00db668402c65e2bd9b707a18ff60be6e613`, version 0.1.0, default features. The host ran macOS 27.2.1 (26B131) arm64, Rust 1.100.1 (20ddd0171), Cargo 1.100.1, Apple clang 21.0.0 and Python 3.13.0. Cargo.lock SHA-256 was `76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1`. It pinned mlua 0.12.3, mlua-sys 0.14.0 and luau0-src 0.24.1+luau748.
 
