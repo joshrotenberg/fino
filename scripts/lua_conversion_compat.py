@@ -89,7 +89,7 @@ def stage(root, modules):
 
 def run(binary, root, *args, status=0):
     result = subprocess.run(
-        [binary, *args], cwd=root, capture_output=True, text=True, timeout=30
+        [binary, *args], cwd=root, capture_output=True, encoding="utf-8", timeout=30
     )
     if result.returncode != status:
         raise ValueError(f"{binary.name} {args}: {result.returncode}\n{result.stdout}{result.stderr}")

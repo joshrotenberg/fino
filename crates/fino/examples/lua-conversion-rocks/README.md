@@ -32,6 +32,19 @@ python3 -B scripts/lua_conversion_conformance.py \
 
 The runner compares stock Lua to on-load conversion and to ahead-of-time output executed with conversion disabled. It checks legacy Lua 5.1 escapes, Lua 5.4 hex and whitespace escapes, source maps, and unsupported constructs. The Lua 5.4 large-integer example records its existing precision difference explicitly.
 
+## Qualify named LuaRocks dependencies
+
+Lunajson 1.2.3-1 uses a root module and three transitive modules. The fixture adds dialect headers to the SHA-256-pinned sources and preserves the package's import names. Its `fino.modules.toml` maps the package and provides an alternate alias for the root module. [Lunajson release](https://luarocks.org/modules/grafi/lunajson/1.2.3-1) · [Dependency maps](../../../../docs/local-lua-dependencies.md)
+
+```sh
+python3 -B scripts/lua_conversion_named_compat.py \
+  target/lua-enabled/debug/fino target/lua-disabled/debug/fino
+```
+
+Pass `--archives DIRECTORY` for a local copy of `lunajson-1.2.3-1.src.rock`. Both paths exercise decoding, encoding, SAX parsing from a string, strict caller checks, alias identity, and an authored decoder failure. The fixture moves the source and bytecode executables to a separate recipient directory and tests them after removing the build directory, sources, and dependency manifests.
+
+Lunajson's SAX module captures `io.open` when it loads. The fixture supplies a temporary `io.open` function that rejects file access, then restores the VM's previous `io` after loading the package. The JSON and SAX string APIs need no file access.
+
 ## Measure conversion overhead
 
 ```sh
