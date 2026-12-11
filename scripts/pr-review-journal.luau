@@ -11,12 +11,22 @@ local journal = require("../crates/fino/examples/sqlite-agent-journal-store")
 
 export type Review = {root: string, pr: number, base: string, head: string, document: string, thread: string}
 
-local function reserve(ctx: host.Context, file: string, root: string)
-    assert(not fs.metadata(ctx, file), "journal already exists; use --resume")
+local function filePath(ctx: host.Context, file: string): string
+    assert(#file > 0 and file ~= ":memory:" and file:sub(1, 5) ~= "file:", "expected a durable filesystem path")
     local parent = process.run(ctx, {"/bin/pwd", "-P"}, {cwd = path.dirname(ctx, file), ["timeout-ms"] = 10_000})
     assert(parent.success, "journal parent directory is unavailable")
     local dir = (assert(parent.stdout):gsub("\n$", ""))
-    assert(dir ~= root and dir:sub(1, #root + 1) ~= root .. "/", "journal must be outside the review checkout")
+    return path.join(ctx, dir, assert(path.basename(ctx, file), "expected a journal filename"))
+end
+
+local function outside(file: string, root: string)
+    local prefix = if root:sub(-1) == "/" then root else root .. "/"
+    assert(file ~= root and file:sub(1, #prefix) ~= prefix, "journal must be outside the review checkout")
+end
+
+local function reserve(ctx: host.Context, file: string, root: string)
+    outside(file, root)
+    assert(not fs.metadata(ctx, file), "journal already exists; use --resume")
     sqlite.with_open(ctx, file, function(db)
         journal.initialize(db)
         db:execute([[CREATE TABLE review (singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -182,4 +192,4 @@ local function import(ctx: host.Context, file: string, reviewer: string, review:
     return added
 end
 
-return {reserve = reserve, execute = execute, save = save, load = load, import = import}
+return {file_path = filePath, outside = outside, reserve = reserve, execute = execute, save = save, load = load, import = import}

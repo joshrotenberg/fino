@@ -146,9 +146,10 @@ end
 local function main(ctx: host.Context, argv: host.Args)
     if argv[1] == "--resume" then
         assert(#argv == 2 or #argv == 3, "usage: fino scripts/pr-review.luau --resume DB [CODEX]")
-        local file = argv[2]
+        local file = journal.file_path(ctx, argv[2])
         local review = journal.load(ctx, file)
         local root = verifyCheckout(ctx, review.root, review.head)
+        journal.outside(file, root)
         local report = receipt(ctx, root, review.pr, review.base, review.head, review.document)
         local added = journal.import(ctx, file, executable(ctx, argv[3] or "codex"), review, false)
         assert(verifyCheckout(ctx, root, review.head) == root, "review checkout root changed")
@@ -158,7 +159,7 @@ local function main(ctx: host.Context, argv: host.Args)
     end
     local file: string? = nil
     if argv[1] == "--journal" then
-        file = assert(argv[2], "expected a new review journal path")
+        file = journal.file_path(ctx, assert(argv[2], "expected a new review journal path"))
         argv = table.move(argv, 3, #argv, 1, {})
     end
     assert(#argv >= 4 and #argv <= 6,

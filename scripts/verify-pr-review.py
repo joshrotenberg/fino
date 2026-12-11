@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -147,6 +148,7 @@ def verify(fino, scratch, sqlite):
     git(checkout, "init", "-q")
     git(checkout, "config", "user.name", "Review Fixture")
     git(checkout, "config", "user.email", "review-fixture@example.invalid")
+    (checkout / ".gitignore").write_text("ignored/\n")
     changed = checkout / "changed file.luau"
     changed.write_text("local size = 1\nreturn size\n")
     (checkout / "unrelated.txt").write_text("untouched\n")
@@ -221,9 +223,19 @@ def verify(fino, scratch, sqlite):
     if sqlite:
         db = scratch / "review.sqlite3"
         original = run("journal", prefix=("--journal", db))
-        def resume(mode):
-            return subprocess.run([fino, entry, "--resume", db, peer], cwd=caller,
+        ignored = checkout / "ignored"
+        ignored.mkdir()
+        moved = ignored / "review.sqlite3"
+        shutil.copyfile(db, moved)
+        before = moved.read_bytes()
+
+        def resume(mode, file=db):
+            return subprocess.run([fino, entry, "--resume", file, peer], cwd=caller,
                                   env={**os.environ, "FINO_HISTORY_TEST": mode}, text=True, capture_output=True, timeout=20)
+        moved_result = resume("normal", moved)
+        assert moved_result.returncode != 0 and moved_result.stdout == "" and "outside" in moved_result.stderr, moved_result
+        assert moved.read_bytes() == before
+        run("journal", prefix=("--journal", ":memory:"), expected_error="durable filesystem path", launches=False)
         for mode, expected in [("bad-page", "terminal review item changed"),
                                ("normal", "journal: imported 1 items"),
                                ("changed", "provider history disagrees"),
