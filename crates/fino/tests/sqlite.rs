@@ -124,3 +124,134 @@ fn an_embedded_deadline_cancels_a_busy_query_and_rolls_back_the_file()
     assert_eq!(stored_rows(&disk)?, 0);
     Ok(())
 }
+
+#[test]
+fn sqlite_agent_journal_rolls_back_a_failed_page_and_resumes_in_a_new_process()
+-> Result<(), Box<dyn std::error::Error>> {
+    let entry = fixture().with_file_name("sqlite-agent-journal.luau");
+    let checked = Command::new(FINO).arg("check").arg(&entry).output()?;
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("journal.sqlite3");
+    let run = |mode| Command::new(FINO).arg(&entry).arg(mode).arg(&disk).output();
+    let expect = |mode, expected: &str| -> std::io::Result<()> {
+        let output = run(mode)?;
+        assert!(
+            output.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), expected);
+        Ok(())
+    };
+
+    expect("seed", "saved cursor 2 from 0")?;
+    let failed = run("fail")?;
+    assert!(!failed.status.success());
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("UNIQUE constraint failed: events.run_id, events.sequence"),
+        "{stderr}"
+    );
+    expect("replay", "cursor 2 running\n1 started\n2 text planning")?;
+    expect("resume", "saved cursor 4 from 2")?;
+    expect("resume", "no new events after cursor 4")?;
+    expect(
+        "replay",
+        "cursor 4 succeeded\n1 started\n2 text planning\n3 text resumed\n4 finished succeeded",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn sqlite_agent_journal_recovers_multiple_provider_pages() -> Result<(), Box<dyn std::error::Error>>
+{
+    let entry = fixture().with_file_name("sqlite-agent-journal-pagination.luau");
+    let checked = Command::new(FINO).arg("check").arg(&entry).output()?;
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let root = tempfile::tempdir()?;
+    for (seed, scenario) in [("seed", "paged"), ("seed", "active"), ("legacy", "older")] {
+        let disk = root.path().join(format!("{scenario}.sqlite3"));
+        for (mode, interruption) in [
+            (seed, None),
+            ("interrupt", Some("command")),
+            ("interrupt-empty", Some("empty")),
+            ("resume", None),
+            ("retry", None),
+        ] {
+            let output = Command::new(FINO)
+                .arg(&entry)
+                .arg(&disk)
+                .args([mode, scenario])
+                .output()?;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if let Some(checkpoint) = interruption {
+                assert!(!output.status.success());
+                let expected = format!("injected interruption after {checkpoint} checkpoint");
+                assert!(stderr.contains(&expected), "{stderr}");
+            } else {
+                assert!(output.status.success(), "{scenario} {mode}: {stderr}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn sqlite_batches_use_the_same_binding_and_statement_rules_as_execute() -> fino::mlua::Result<()> {
+    let lua = Lua::new();
+    let script = lua
+        .load(
+            r#"
+        local db = ...
+        db:execute("CREATE TABLE entries (value INTEGER)")
+        local insert = "INSERT INTO entries VALUES (?)"
+        local function reject(sql, rows, message)
+            local ok, err = pcall(function()
+                db:transaction(function(tx) tx:execute_many(sql, rows) end)
+            end)
+            assert(not ok and string.find(tostring(err), message, 1, true), tostring(err))
+            assert(db:query("SELECT count(*) FROM entries").rows[1][1] == 0)
+        end
+        reject(insert, {[1] = {1}, [3] = {3}}, "dense array")
+        reject(insert, {{1}, false}, "dense array")
+        reject(insert, {{1}, {}}, "expected 1 positional SQLite parameters")
+        reject("SELECT 1", {{}}, "statement without results")
+        reject("COMMIT", {{}}, "not authorized")
+        local escaped
+        assert(db:transaction(function(tx)
+            escaped = tx
+            assert(tx:execute_many(insert, {}) == 0)
+            local inserted = tx:execute_many(insert, {{1}, {2}})
+            assert(tx:execute_many("CREATE INDEX IF NOT EXISTS entries_idx ON entries(value)", {{}, {}}) == 0)
+            return inserted
+        end) == 2)
+        assert(not pcall(function() escaped:execute_many(insert, {{3}}) end))
+        assert(db:query("SELECT sum(value) FROM entries").rows[1][1] == 3)
+        db:transaction(function(tx)
+            local ok, err = pcall(function() tx:execute_many(insert, {{4}, {}}) end)
+            assert(not ok and string.find(tostring(err), "expected 1 positional SQLite parameters", 1, true))
+        end)
+        assert(db:query("SELECT sum(value) FROM entries").rows[1][1] == 7)
+
+        db:execute("CREATE TABLE audit (value INTEGER)")
+        db:execute("CREATE TRIGGER track AFTER INSERT ON entries BEGIN INSERT INTO audit VALUES (NEW.value); END")
+        db:transaction(function(tx)
+            assert(tx:execute_many(insert, {{5}, {6}}) == 4)
+        end)
+        assert(db:query("SELECT sum(value) FROM audit").rows[1][1] == 11)
+    "#,
+        )
+        .into_function()?;
+    let db = Connection::open_in_memory().map_err(fino::mlua::Error::external)?;
+    sqlite::with_connection(&lua, db, |db| script.call::<()>(db))
+}

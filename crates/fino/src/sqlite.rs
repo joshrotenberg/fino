@@ -12,7 +12,7 @@ use mlua::{
     AnyUserData, Error, Function, Lua, MultiValue, Table, UserData, UserDataMethods, Value,
 };
 use rusqlite::{
-    OpenFlags,
+    OpenFlags, Statement,
     config::DbConfig,
     hooks::{AuthAction, AuthContext, Authorization},
     params_from_iter,
@@ -138,6 +138,13 @@ impl UserData for Database {
                     )?,
                 )?;
                 methods.raw_set(
+                    "execute_many",
+                    scope.create_function(|_, (_, sql, rows): (Value, String, Table)| {
+                        check_transaction(&tx)?;
+                        execute_many(&tx, &db.script, &sql, rows)
+                    })?,
+                )?;
+                methods.raw_set(
                     "query",
                     scope.create_function(
                         |lua, (_, sql, args): (Value, String, Option<Table>)| {
@@ -205,6 +212,22 @@ fn check_statement(mut sql: &str) -> mlua::Result<()> {
     Ok(())
 }
 
+fn prepare_execute<'a>(connection: &'a Connection, sql: &str) -> mlua::Result<Statement<'a>> {
+    check_statement(sql)?;
+    let statement = sql_result(connection.prepare(sql))?;
+    if statement.column_count() != 0 {
+        return Err(Error::runtime(
+            "SQLite execute requires a statement without results",
+        ));
+    }
+    Ok(statement)
+}
+
+fn execute_bound(statement: &mut Statement<'_>, args: Option<Table>) -> mlua::Result<usize> {
+    let params = parameters(args, statement.parameter_count())?;
+    sql_result(statement.execute(params_from_iter(params)))
+}
+
 fn execute(
     connection: &Connection,
     script: &AtomicBool,
@@ -212,15 +235,36 @@ fn execute(
     args: Option<Table>,
 ) -> mlua::Result<usize> {
     let _guard = ScriptStatement::enter(script)?;
-    check_statement(sql)?;
-    let mut statement = sql_result(connection.prepare(sql))?;
-    if statement.column_count() != 0 {
-        return Err(Error::runtime(
-            "SQLite execute requires a statement without results",
-        ));
+    execute_bound(&mut prepare_execute(connection, sql)?, args)
+}
+
+fn execute_many(
+    connection: &Connection,
+    script: &AtomicBool,
+    sql: &str,
+    rows: Table,
+) -> mlua::Result<u64> {
+    let _guard = ScriptStatement::enter(script)?;
+    let invalid =
+        || Error::runtime("SQLite execute_many expects a dense array of parameter arrays");
+    let count = rows.raw_len();
+    check_array_keys(&rows, count, invalid)?;
+
+    let mut statement = prepare_execute(connection, sql)?;
+    // SQLite leaves its per-statement DML count unchanged after a statement
+    // such as CREATE INDEX. The connection total gives this batch its own count.
+    let before = connection.total_changes();
+    for index in 1..=count {
+        InterruptHandle::check_active()?;
+        let Value::Table(row) = rows.raw_get::<Value>(index)? else {
+            return Err(invalid());
+        };
+        execute_bound(&mut statement, Some(row))?;
     }
-    let params = parameters(args, statement.parameter_count())?;
-    sql_result(statement.execute(params_from_iter(params)))
+    connection
+        .total_changes()
+        .checked_sub(before)
+        .ok_or_else(|| Error::runtime("SQLite execute_many row count overflow"))
 }
 
 fn query(
@@ -256,6 +300,19 @@ fn query(
     lua.create_table_from([("columns", columns), ("rows", rows)])
 }
 
+fn check_array_keys(table: &Table, count: usize, invalid: impl Fn() -> Error) -> mlua::Result<()> {
+    if table.raw_len() != count {
+        return Err(invalid());
+    }
+    for key in table.pairs::<Value, Value>() {
+        let (key, _) = key?;
+        if !matches!(key, Value::Integer(index) if index > 0 && index as u64 <= count as u64) {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
 fn parameters(table: Option<Table>, count: usize) -> mlua::Result<Vec<SqlValue>> {
     let bad = || Error::runtime(format!("expected {count} positional SQLite parameters"));
     let Some(table) = table else {
@@ -265,15 +322,7 @@ fn parameters(table: Option<Table>, count: usize) -> mlua::Result<Vec<SqlValue>>
             Err(bad())
         };
     };
-    if table.raw_len() != count {
-        return Err(bad());
-    }
-    for key in table.pairs::<Value, Value>() {
-        let (key, _) = key?;
-        if !matches!(key, Value::Integer(index) if index > 0 && index as u64 <= count as u64) {
-            return Err(bad());
-        }
-    }
+    check_array_keys(&table, count, bad)?;
     (1..=count)
         .map(|index| {
             let value = table.raw_get::<Value>(index)?;

@@ -8,8 +8,11 @@ export type Statements = {
     read execute: (Statements, string, Parameters?) -> number,
     read query: (Statements, string, Parameters?) -> Result,
 }
+export type Transaction = Statements & {
+    read execute_many: (Transaction, string, {Parameters}) -> number,
+}
 export type Connection = Statements & {
-    read transaction: <R...>(Connection, (Statements) -> (R...)) -> (R...),
+    read transaction: <R...>(Connection, (Transaction) -> (R...)) -> (R...),
 }
 export type Context = {
     read sqlite: {read with_open: <R...>(string, (Connection) -> (R...)) -> (R...)}?,
