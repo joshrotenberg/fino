@@ -323,6 +323,21 @@ cmp "$data/task.csv" "$data/script.csv"
 
 Both entries write `file, bytes, lines, words` columns, the sorted file rows, and a final `TOTAL` row. They use `io.write` to send the complete CSV document to stdout. A Rust host can supply a `ctx.io.write` callback to capture the same bytes. [Named task](crates/fino/examples/file-summary/main.luau) · [Luau script](crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](crates/fino/tests/file_summary.rs)
 
+## Decode TOML
+
+`require("@fino/toml").decode(text)` takes a UTF-8 TOML document up to 16 MiB and returns a `toml.Document` in the CLI or a caller-owned VM. TOML tables use string keys, arrays use dense 1-based indices, and arrays of tables follow the same rules. The exported `toml.Value` type covers tables, arrays, booleans, numbers and strings. A missing key reads as `nil`. Within each assignment, the decoder accepts up to 64 levels of keys and array elements, counting from the current table header. A header can contain up to 64 key components. [Typed module](crates/fino/stdlib/toml.luau)
+
+```luau
+--!strict
+local toml = require("@fino/toml")
+local config = toml.decode("port = 8080")
+local port = config.port
+assert(type(port) == "number")
+print(port + 1)
+```
+
+Local dates, local times, local date-times and offset date-times become strings with the exact spelling in the source, including fractional seconds and offsets. Integers must be within ±9,007,199,254,740,991. Floats use binary64 precision and accept TOML's explicit infinities and NaNs. A finite literal that overflows binary64 raises an error. Use `pcall` to catch decode errors. Syntax diagnostics include a 1-based line and column when the parser supplies a location. [CLI and embedding tests](crates/fino/tests/toml.rs) · [Pinned runtime comparison](docs/runtime-compatibility.md#toml-decoding)
+
 ## Compose named tasks
 
 The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](crates/fino/examples/toolkit-tasks.luau)

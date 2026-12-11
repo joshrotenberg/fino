@@ -1,0 +1,171 @@
+//! Decode a TOML document into ordinary Luau values.
+use ::toml::{
+    Spanned,
+    de::{DeTable, DeValue, ValueDeserializer},
+};
+use mlua::{Error, Lua, Table, Value};
+use serde::Deserialize;
+use toml_parser::parser::{Event, EventKind, RecursionGuard, parse_document};
+
+use crate::{InterruptHandle, json::MAX_SAFE_INTEGER};
+
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_VALUE_DEPTH: u32 = 64;
+
+pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
+    let exports = lua.create_table()?;
+    exports.raw_set("decode", lua.create_function(decode)?)?;
+    exports.set_readonly(true);
+    Ok(exports)
+}
+
+fn decode(lua: &Lua, value: Value) -> mlua::Result<Table> {
+    InterruptHandle::check_active()?;
+    let Value::String(text) = value else {
+        return Err(Error::runtime("toml.decode expects a string"));
+    };
+    let bytes = text.as_bytes();
+    if bytes.len() > MAX_BYTES {
+        return Err(Error::runtime("toml.decode: document exceeds 16 MiB"));
+    }
+    let source = std::str::from_utf8(&bytes)
+        .map_err(|_| Error::runtime("toml.decode: document must be valid UTF-8"))?;
+    let depth = check_value_depth(source);
+    InterruptHandle::check_active()?;
+    depth?;
+    let parsed = DeTable::parse(source);
+    InterruptHandle::check_active()?;
+    let parsed = parsed
+        .map_err(|error| source_error(source, error.span().map(|s| s.start), error.message()))?;
+    decode_table(lua, source, parsed.get_ref())
+}
+
+// A dotted key can create several tables inside one inline table. Count their
+// combined depth before the TOML parser allocates its recursively owned tree.
+fn check_value_depth(source: &str) -> mlua::Result<()> {
+    let tokens = toml_parser::Source::new(source).lex().into_vec();
+    let mut parents = Vec::new();
+    let mut key_parts = 0;
+    let mut too_deep = None;
+    let mut visit = |event: Event| {
+        let parent = parents.last().copied().unwrap_or(0);
+        let depth = match event.kind() {
+            EventKind::SimpleKey => {
+                key_parts += 1;
+                parent + key_parts
+            }
+            EventKind::Scalar | EventKind::ArrayOpen | EventKind::InlineTableOpen => {
+                let depth = parent + key_parts.max(1);
+                if event.kind() != EventKind::Scalar {
+                    parents.push(depth);
+                }
+                key_parts = 0;
+                depth
+            }
+            EventKind::ArrayClose | EventKind::InlineTableClose => {
+                parents.pop();
+                return;
+            }
+            EventKind::StdTableClose | EventKind::ArrayTableClose => {
+                key_parts = 0;
+                return;
+            }
+            _ => return,
+        };
+        if depth > MAX_VALUE_DEPTH {
+            too_deep.get_or_insert(event.span().start());
+        }
+    };
+    let mut error = None;
+    parse_document(
+        &tokens,
+        &mut RecursionGuard::new(&mut visit, MAX_VALUE_DEPTH),
+        &mut error,
+    );
+    if let Some(error) = error {
+        let mut message = error.description().to_owned();
+        if let Some(expected) = error.expected() {
+            let tokens = expected
+                .iter()
+                .map(|token| match token {
+                    toml_parser::Expected::Literal(text) => format!("{text:?}"),
+                    toml_parser::Expected::Description(text) => text.to_string(),
+                    _ => String::from("another token"),
+                })
+                .collect::<Vec<_>>();
+            message.push_str(", expected ");
+            if tokens.is_empty() {
+                message.push_str("nothing");
+            } else {
+                message.push_str(&tokens.join(" or "));
+            }
+        }
+        return Err(source_error(
+            source,
+            error.unexpected().map(|span| span.start()),
+            &message,
+        ));
+    }
+    if let Some(offset) = too_deep {
+        return Err(source_error(
+            source,
+            Some(offset),
+            "value nesting exceeds 64 levels",
+        ));
+    }
+    Ok(())
+}
+
+fn source_error(source: &str, offset: Option<usize>, message: &str) -> Error {
+    if let Some(prefix) = offset.and_then(|offset| source.get(..offset)) {
+        let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
+        let column = prefix
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .count()
+            + 1;
+        Error::runtime(format!(
+            "toml.decode: line {line}, column {column}: {message}"
+        ))
+    } else {
+        Error::runtime(format!("toml.decode: {message}"))
+    }
+}
+
+fn decode_table(lua: &Lua, source: &str, items: &DeTable) -> mlua::Result<Table> {
+    let table = lua.create_table_with_capacity(0, items.len())?;
+    for (key, item) in items {
+        table.raw_set(key.get_ref().as_ref(), decode_value(lua, source, item)?)?;
+    }
+    Ok(table)
+}
+
+fn decode_value(lua: &Lua, source: &str, item: &Spanned<DeValue>) -> mlua::Result<Value> {
+    InterruptHandle::check_active()?;
+    let error = |message| source_error(source, Some(item.span().start), message);
+    match item.get_ref() {
+        DeValue::String(text) => lua.create_string(text.as_ref()).map(Value::String),
+        DeValue::Boolean(value) => Ok(Value::Boolean(*value)),
+        DeValue::Integer(value) => {
+            let n = i64::from_str_radix(value.as_str(), value.radix())
+                .ok()
+                .filter(|n| (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(n))
+                .ok_or_else(|| error("integer exceeds the safe Luau range"))?;
+            Ok(Value::Number(n as f64))
+        }
+        DeValue::Float(_) => f64::deserialize(ValueDeserializer::from(item.clone()))
+            .map(Value::Number)
+            .map_err(|_| error("float is out of range")),
+        DeValue::Datetime(_) => lua.create_string(&source[item.span()]).map(Value::String),
+        DeValue::Array(items) => {
+            let table = lua.create_table_with_capacity(items.len(), 0)?;
+            for (index, item) in items.iter().enumerate() {
+                table.raw_set(index + 1, decode_value(lua, source, item)?)?;
+            }
+            Ok(Value::Table(table))
+        }
+        DeValue::Table(items) => decode_table(lua, source, items).map(Value::Table),
+    }
+}
