@@ -114,7 +114,6 @@ fn invalid_limits_fail_before_the_opener_and_large_limits_allow_small_inputs() -
     )
     .call::<()>(&read)?;
     assert_eq!(opens.get(), 0);
-    #[cfg(target_pointer_width = "64")]
     assert_eq!(read.call::<String>(("input", (1_u64 << 53) - 1))?, "x");
     Ok(())
 }

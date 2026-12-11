@@ -25,9 +25,9 @@ The script expects a new path. It replaces its initial file with a three-byte bi
 
 ## Bounded binary reads
 
-`fs.read_bounded(ctx, path, maxBytes)` returns all bytes through the first EOF as a Luau string, including NUL and invalid UTF-8. A file of exactly `maxBytes` succeeds. A larger input raises an error and yields no partial result. Zero accepts an empty input. The disk provider requires a UTF-8 path and a non-negative, exactly representable integer limit up to `2^53 - 1` that fits the host's `usize`.
+`fs.read_bounded(ctx, path, maxBytes)` returns all bytes through the first EOF as a Luau string, including NUL and invalid UTF-8. An input exactly at the effective limit succeeds. A larger input raises an error and yields no partial result. Zero accepts an empty input. The disk provider requires a UTF-8 path and a non-negative, exactly representable integer limit up to `2^53 - 1`. The effective limit is the smaller of that value and Luau’s 1 GiB string ceiling. When the caller allows more than 1 GiB, overflow identifies the VM ceiling.
 
-The provider opens the path once and checks the bytes as it reads them. It probes up to one extra byte to detect overflow, even when the source grows or has no known length. It requests up to 32 KiB per read and grows its collection buffer on demand up to the caller's limit. Returning a successful Luau string also copies the collected bytes into the VM. A synchronous underlying open or read can block. The provider checks cancellation between reads.
+The provider opens the path once and checks the bytes as it reads them. It probes up to one extra byte to detect overflow, even when the source grows or has no known length. It requests up to 32 KiB per read and grows its collection buffer on demand up to the effective limit. Returning a successful Luau string also copies the collected bytes into the VM. A synchronous underlying open or read can block. The provider checks cancellation between reads.
 
 ```luau
 local fs = require("@fino/fs")
