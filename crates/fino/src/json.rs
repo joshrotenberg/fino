@@ -10,9 +10,9 @@ use serde_json::Value as Json;
 
 use crate::InterruptHandle;
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 127;
-const MAX_INTEGER: f64 = 9_007_199_254_740_991.0;
+pub(crate) const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let arrays = array_marks(lua)?;
@@ -171,7 +171,7 @@ fn shape(table: &Table, marked: bool) -> mlua::Result<Shape> {
 fn number(n: f64) -> Result<f64, &'static str> {
     if !n.is_finite() {
         Err("numbers must be finite")
-    } else if n.fract() == 0.0 && n.abs() > MAX_INTEGER {
+    } else if n.fract() == 0.0 && n.abs() > MAX_SAFE_INTEGER as f64 {
         Err("integer exceeds the safe JSON range")
     } else {
         Ok(n)

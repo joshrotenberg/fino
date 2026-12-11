@@ -22,8 +22,12 @@ struct Client {
 
 impl Client {
     fn start(root: &Path) -> Self {
+        Self::start_with(root, &["repl", "--stdio"])
+    }
+
+    fn start_with(root: &Path, args: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))
-            .args(["repl", "--stdio"])
+            .args(args)
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -219,4 +223,146 @@ fn an_oversized_frame_ends_the_session_without_accepting_more_input() {
         json!({"id":null,"type":"done","status":"invalid","error":"request exceeds 1 MiB"})
     );
     client.close();
+}
+
+fn rpc_request(id: &str, method: &str, params: Value) -> Value {
+    json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params})
+}
+
+fn rpc_started(client: &Client, id: &str) -> u64 {
+    let frame = client.receive();
+    let evaluation = frame["params"]["evaluation"].as_u64().unwrap();
+    assert_eq!(
+        frame,
+        json!({"jsonrpc":"2.0", "method":"repl/started", "params":{"evaluation":evaluation,"request_id":id}}),
+    );
+    evaluation
+}
+
+#[test]
+fn jsonrpc_streams_and_interrupts_an_exact_evaluation_in_one_live_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start_with(root.path(), &["repl", "--stdio", "--jsonrpc"]);
+    client.send(rpc_request("hello", "repl/describe", json!({})));
+    assert_eq!(
+        client.receive(),
+        json!({
+            "jsonrpc":"2.0", "id":"hello",
+            "result":{"protocol":1,"language":"luau","methods":["repl/describe","repl/eval","repl/interrupt"],
+                      "notifications":["repl/started","repl/output"]}
+        })
+    );
+
+    client.send(rpc_request(
+        "eval",
+        "repl/eval",
+        json!({"code":"workspace.count = 41; return workspace.count"}),
+    ));
+    let first = rpc_started(&client, "eval");
+    assert_eq!(
+        client.receive(),
+        json!({"jsonrpc":"2.0","id":"eval","result":{"status":"ok","values":["41"]}})
+    );
+
+    // Reusing a completed request ID cannot make a stale interrupt affect the new eval.
+    client.send(rpc_request(
+        "eval",
+        "repl/eval",
+        json!({"code":"workspace.count += 1; print(workspace.count); ctx.io.write(string.char(255)); while true do end"}),
+    ));
+    let running = rpc_started(&client, "eval");
+    assert_ne!(running, first);
+    assert_eq!(
+        client.receive(),
+        json!({"jsonrpc":"2.0","method":"repl/output","params":{"evaluation":running,"stream":"stdout","text":"42\n"}})
+    );
+    assert_eq!(
+        client.receive(),
+        json!({"jsonrpc":"2.0","method":"repl/output","params":{"evaluation":running,"stream":"stdout","bytes":[255]}})
+    );
+
+    client.send(rpc_request(
+        "stale",
+        "repl/interrupt",
+        json!({"evaluation":first}),
+    ));
+    assert_eq!(
+        client.receive(),
+        json!({"jsonrpc":"2.0","id":"stale","result":{"status":"not_running"}})
+    );
+    client.send(rpc_request(
+        "busy",
+        "repl/eval",
+        json!({"code":"workspace.count = 0"}),
+    ));
+    assert_eq!(client.receive()["error"]["code"], -32001);
+
+    client.send(rpc_request(
+        "stop",
+        "repl/interrupt",
+        json!({"evaluation":running}),
+    ));
+    let mut completed = [client.receive(), client.receive()];
+    completed.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+    assert_eq!(
+        completed,
+        [
+            json!({"jsonrpc":"2.0","id":"eval","result":{"status":"interrupted","values":[]}}),
+            json!({"jsonrpc":"2.0","id":"stop","result":{"status":"requested"}}),
+        ],
+    );
+
+    client.send(rpc_request(
+        "after",
+        "repl/eval",
+        json!({"code":"local rpc = require('@fino/jsonrpc'); local message = rpc.decode(rpc.encode({jsonrpc = '2.0', id = 'local', result = workspace.count})); return message.result"}),
+    ));
+    rpc_started(&client, "after");
+    assert_eq!(
+        client.receive(),
+        json!({"jsonrpc":"2.0","id":"after","result":{"status":"ok","values":["42"]}})
+    );
+    client.close();
+}
+
+#[test]
+fn jsonrpc_reports_invalid_requests_and_reaps_on_disconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start_with(root.path(), &["repl", "--stdio", "--jsonrpc"]);
+    client.input.as_mut().unwrap().write_all(b"{\n").unwrap();
+    assert_eq!(
+        client.receive(),
+        json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})
+    );
+    client.send(json!({"jsonrpc":"2.0","id":-9007199254740991_i64,"method":"repl/describe"}));
+    assert_eq!(client.receive()["id"], -9007199254740991_i64);
+    client
+        .input
+        .as_mut()
+        .unwrap()
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":18446744073709551617,\"method\":\"repl/eval\",\"params\":{\"code\":\"while true do end\"}}\n")
+        .unwrap();
+    assert_eq!(
+        client.receive(),
+        json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}})
+    );
+    client.send(rpc_request("unknown", "repl/no-such-method", json!({})));
+    assert_eq!(client.receive()["error"]["code"], -32601);
+    client.send(rpc_request("missing-code", "repl/eval", json!({})));
+    let invalid = client.receive();
+    assert_eq!(invalid["id"], "missing-code");
+    assert_eq!(invalid["error"]["code"], -32602);
+
+    client.send(json!({"jsonrpc":"2.0","method":"repl/eval","params":{"code":"error('unexpected notification handler')"}}));
+    client.send(rpc_request(
+        "forever",
+        "repl/eval",
+        json!({"code":"while true do end"}),
+    ));
+    rpc_started(&client, "forever");
+    client.close();
+    assert_eq!(
+        client.receive(),
+        json!({"jsonrpc":"2.0","id":"forever","result":{"status":"interrupted","values":[]}})
+    );
 }
