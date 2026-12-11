@@ -2,6 +2,7 @@
 local task = require("@fino/task-types")
 
 export type Address = {read ip: string, read port: number}
+export type ConnectOptions = {read tls: boolean?}
 export type Stream = {
     read local_address: Address,
     read remote_address: Address,
@@ -21,7 +22,8 @@ type PendingStream = {
     read remote_address: Address,
     read try_read: (size: number?) -> string?,
     read try_write: (data: string, offset: number) -> number?,
-    read shutdown_write: () -> (),
+    read try_flush: (() -> boolean)?,
+    read shutdown_write: () -> boolean?,
     read close: () -> (),
 }
 type PendingConnection = {read poll_connect: () -> PendingStream?, read close: () -> ()}
@@ -32,7 +34,7 @@ type PendingListener = {
 }
 export type Context = {
     read tcp: {
-        read connect: ((owner: unknown, host: string, port: number) -> PendingConnection)?,
+        read connect: ((owner: unknown, host: string, port: number, tls: boolean?) -> PendingConnection)?,
         read listen: ((owner: unknown, port: number?) -> PendingListener)?,
     }?,
 }
@@ -75,6 +77,12 @@ local function streamHandle(scope: task.Scope, socket: PendingStream): Stream
                 scope.wait(if written == nil then POLL else 0)
             end
         until offset == #data
+        local flush = socket.try_flush
+        if flush ~= nil then
+            while not flush() do
+                scope.wait(POLL)
+            end
+        end
     end
 
     return table.freeze({
@@ -105,7 +113,16 @@ local function streamHandle(scope: task.Scope, socket: PendingStream): Stream
         shutdown_write = function()
             scope.resource_owner()
             assert(idle(writer), "TCP stream already has a pending write")
-            socket.shutdown_write()
+            writer = coroutine.running()
+            local ok, failure = pcall(function()
+                while socket.shutdown_write() == false do
+                    scope.wait(POLL)
+                end
+            end)
+            writer = nil
+            if not ok then
+                error(failure, 0)
+            end
         end,
         close = function()
             scope.resource_owner()
@@ -114,10 +131,12 @@ local function streamHandle(scope: task.Scope, socket: PendingStream): Stream
     })
 end
 
-local function connect(ctx: Context, scope: task.Scope, host: string, port: number): Stream
+local function connect(ctx: Context, scope: task.Scope, host: string, port: number, options: ConnectOptions?): Stream
     local provider = assert(ctx.tcp, "host does not provide TCP")
     local dial = assert(provider.connect, "host does not provide TCP connections")
-    local pending = dial(scope.resource_owner(), host, port)
+    assert(options == nil or type(options) == "table", "TCP connect options must be a table")
+    local tls = if options == nil then nil else options.tls
+    local pending = dial(scope.resource_owner(), host, port, tls)
     local dialer = coroutine.running()
     local cleanup = scope.spawn(function()
         while coroutine.status(dialer) ~= "dead" do

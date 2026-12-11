@@ -6,6 +6,7 @@ use std::{
 };
 
 use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value};
+use rustls::ClientConfig;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use crate::{
@@ -14,6 +15,9 @@ use crate::{
     task_resources::{Registration, ResourceOwner},
     task_worker::WorkerSlot,
 };
+
+mod tls;
+pub(crate) use tls::custom_ca;
 
 const CHUNK: usize = 16 * 1024;
 const SOCKET_LIMIT: usize = 32;
@@ -51,8 +55,13 @@ struct Socket<T> {
     permit: OwnedSemaphorePermit,
 }
 
+enum Transport {
+    Plain(TcpStream),
+    Tls(Box<tls::Stream>),
+}
+
 struct Connected {
-    stream: TcpStream,
+    stream: Transport,
     local: SocketAddr,
     remote: SocketAddr,
     write_closed: bool,
@@ -64,7 +73,13 @@ struct OwnedSocket<T> {
     _registration: Registration,
 }
 
-type Handle<T> = Arc<Mutex<Option<OwnedSocket<T>>>>;
+enum SocketState<T> {
+    Open(OwnedSocket<T>),
+    Closed,
+    ReadFailed(TcpError),
+}
+
+type Handle<T> = Arc<Mutex<SocketState<T>>>;
 type DialResult = Result<Socket<Connected>, TcpError>;
 
 struct Dial {
@@ -100,15 +115,15 @@ fn owned<T: Send + 'static>(
     value: T,
     permit: OwnedSemaphorePermit,
 ) -> mlua::Result<Handle<T>> {
-    let handle: Handle<T> = Arc::new(Mutex::new(None));
+    let handle: Handle<T> = Arc::new(Mutex::new(SocketState::Closed));
     let cleanup = Arc::downgrade(&handle);
     let registration = owner.track(move || {
         if let Some(handle) = cleanup.upgrade() {
-            handle.lock().unwrap().take();
+            *handle.lock().unwrap() = SocketState::Closed;
         }
         Ok(())
     })?;
-    *handle.lock().unwrap() = Some(OwnedSocket {
+    *handle.lock().unwrap() = SocketState::Open(OwnedSocket {
         value,
         _permit: permit,
         _registration: registration,
@@ -124,7 +139,7 @@ fn install_close<T: Send + 'static>(
     table.raw_set(
         "close",
         lua.create_function(move |_, ()| {
-            handle.lock().unwrap().take();
+            *handle.lock().unwrap() = SocketState::Closed;
             Ok(())
         })?,
     )
@@ -177,6 +192,7 @@ fn stream_table(
     let table = lua.create_table()?;
     table.raw_set("local_address", address(lua, socket.value.local)?)?;
     table.raw_set("remote_address", address(lua, socket.value.remote)?)?;
+    let encrypted = matches!(socket.value.stream, Transport::Tls(_));
     let handle = owned(owner, socket.value, socket.permit)?;
 
     let read = handle.clone();
@@ -194,14 +210,27 @@ fn stream_table(
                     ));
                 }
             };
-            let slot = read.lock().unwrap();
-            let Some(socket) = slot.as_ref() else {
-                return lua.create_string("").map(Some);
+            let mut slot = read.lock().unwrap();
+            let socket = match &mut *slot {
+                SocketState::Open(socket) => socket,
+                SocketState::Closed => return lua.create_string("").map(Some),
+                SocketState::ReadFailed(error) => return Err(Error::external(error.clone())),
             };
-            match (&socket.value.stream).read(&mut buffer[..size]) {
+            let buf = &mut buffer[..size];
+            let result = match &mut socket.value.stream {
+                Transport::Plain(stream) => stream.read(buf),
+                Transport::Tls(stream) => stream.read(buf),
+            };
+            match result {
                 Ok(count) => lua.create_string(&buffer[..count]).map(Some),
                 Err(error) if pending(&error) => Ok(None),
-                Err(error) => Err(TcpError::lua("read", error)),
+                Err(error) => {
+                    let error = TcpError::new("read", error);
+                    if encrypted {
+                        *slot = SocketState::ReadFailed(error.clone());
+                    }
+                    Err(Error::external(error))
+                }
             }
         })?,
     )?;
@@ -214,18 +243,31 @@ fn stream_table(
             let data = bytes
                 .get(offset..)
                 .ok_or_else(|| TcpError::lua("invalid", "TCP write offset is out of range"))?;
-            let slot = write.lock().unwrap();
-            let socket = slot
-                .as_ref()
-                .ok_or_else(|| TcpError::lua("closed", "TCP stream is closed"))?;
-            if socket.value.write_closed {
+            let mut slot = write.lock().unwrap();
+            let SocketState::Open(socket) = &mut *slot else {
+                return Err(TcpError::lua("closed", "TCP stream is closed"));
+            };
+            if socket.value.write_closed
+                || matches!(&socket.value.stream, Transport::Tls(stream) if stream.is_closing())
+            {
                 return Err(TcpError::lua("closed", "TCP write side is closed"));
             }
             if data.is_empty() {
                 return Ok(Some(0));
             }
-            match (&socket.value.stream).write(&data[..data.len().min(CHUNK)]) {
-                Ok(0) => Err(TcpError::lua("write", io::ErrorKind::WriteZero)),
+            let chunk = &data[..data.len().min(CHUNK)];
+            let result = match &mut socket.value.stream {
+                Transport::Plain(stream) => stream.write(chunk),
+                Transport::Tls(stream) => stream.write(chunk),
+            };
+            let result = result.and_then(|count| {
+                if count == 0 {
+                    Err(io::ErrorKind::WriteZero.into())
+                } else {
+                    Ok(count)
+                }
+            });
+            match result {
                 Ok(count) => Ok(Some(count)),
                 Err(error) if pending(&error) => Ok(None),
                 Err(error) => Err(TcpError::lua("write", error)),
@@ -233,23 +275,50 @@ fn stream_table(
         })?,
     )?;
 
+    if encrypted {
+        let flush = handle.clone();
+        table.raw_set(
+            "try_flush",
+            lua.create_function(move |_, ()| {
+                let mut slot = flush.lock().unwrap();
+                let SocketState::Open(socket) = &mut *slot else {
+                    return Err(TcpError::lua("closed", "TCP stream is closed"));
+                };
+                let Transport::Tls(stream) = &mut socket.value.stream else {
+                    unreachable!("only TLS streams expose try_flush");
+                };
+                match stream.flush() {
+                    Ok(()) => Ok(true),
+                    Err(error) if pending(&error) => Ok(false),
+                    Err(error) => Err(TcpError::lua("write", error)),
+                }
+            })?,
+        )?;
+    }
+
     let shutdown = handle.clone();
     table.raw_set(
         "shutdown_write",
         lua.create_function(move |_, ()| {
             let mut slot = shutdown.lock().unwrap();
-            let socket = slot
-                .as_mut()
-                .ok_or_else(|| TcpError::lua("closed", "TCP stream is closed"))?;
-            if !socket.value.write_closed {
-                socket
-                    .value
-                    .stream
-                    .shutdown(Shutdown::Write)
-                    .map_err(|error| TcpError::lua("shutdown", error))?;
-                socket.value.write_closed = true;
+            let SocketState::Open(socket) = &mut *slot else {
+                return Err(TcpError::lua("closed", "TCP stream is closed"));
+            };
+            if socket.value.write_closed {
+                return Ok(true);
             }
-            Ok(())
+            let result = match &mut socket.value.stream {
+                Transport::Plain(stream) => stream.shutdown(Shutdown::Write),
+                Transport::Tls(stream) => stream.shutdown_write(),
+            };
+            match result {
+                Ok(()) => {
+                    socket.value.write_closed = true;
+                    Ok(true)
+                }
+                Err(error) if pending(&error) => Ok(false),
+                Err(error) => Err(TcpError::lua("shutdown", error)),
+            }
         })?,
     )?;
     install_close(lua, &table, handle)?;
@@ -261,9 +330,15 @@ fn connect(
     lua: &Lua,
     slots: &Arc<Semaphore>,
     resolver: Resolver,
-    (owner, host, port): (AnyUserData, Value, Value),
+    trust: Option<Arc<ClientConfig>>,
+    (owner, host, port, encrypted): (AnyUserData, Value, Value, Value),
 ) -> mlua::Result<Table> {
     let target = endpoint(host, port)?;
+    let encrypted = match encrypted {
+        Value::Nil | Value::Boolean(false) => false,
+        Value::Boolean(true) => true,
+        _ => return Err(TcpError::lua("invalid", "TLS option must be a boolean")),
+    };
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = reserve(slots)?;
     let worker = WorkerSlot::new("fino-tcp", |error| TcpError::lua("runtime", error));
@@ -313,7 +388,13 @@ fn connect(
                 .map_err(|error| TcpError::new(error.kind, error.source))?;
             let failure = |error| TcpError::new("connect", error);
             let local = socket.local_addr().map_err(failure)?;
-            let stream = socket.into_std().map_err(failure)?;
+            let stream = if encrypted {
+                let stream =
+                    tls::Stream::connect(socket, target.server_name, trust.as_ref()).await?;
+                Transport::Tls(Box::new(stream))
+            } else {
+                Transport::Plain(socket.into_std().map_err(failure)?)
+            };
             let value = Connected {
                 stream,
                 local,
@@ -354,9 +435,9 @@ fn listen(
         "poll_accept",
         lua.create_function(move |lua, ()| {
             let slot = accept.lock().unwrap();
-            let listener = slot
-                .as_ref()
-                .ok_or_else(|| TcpError::lua("closed", "TCP listener is closed"))?;
+            let SocketState::Open(listener) = &*slot else {
+                return Err(TcpError::lua("closed", "TCP listener is closed"));
+            };
             let Ok(permit) = slots.clone().try_acquire_owned() else {
                 return Ok(None);
             };
@@ -378,7 +459,7 @@ fn listen(
                 &owner,
                 Socket {
                     value: Connected {
-                        stream,
+                        stream: Transport::Plain(stream),
                         local,
                         remote,
                         write_closed: false,
@@ -394,17 +475,23 @@ fn listen(
     Ok(table)
 }
 
-pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
-    module_with_resolver(lua, Resolver::default())
+pub(crate) fn module(lua: &Lua, trust: Option<Arc<ClientConfig>>) -> mlua::Result<Table> {
+    module_with_resolver(lua, trust, Resolver::default())
 }
 
-pub(crate) fn module_with_resolver(lua: &Lua, resolver: Resolver) -> mlua::Result<Table> {
+pub(crate) fn module_with_resolver(
+    lua: &Lua,
+    trust: Option<Arc<ClientConfig>>,
+    resolver: Resolver,
+) -> mlua::Result<Table> {
     let slots = Arc::new(Semaphore::new(SOCKET_LIMIT));
     let provider = lua.create_table()?;
     let clients = slots.clone();
     provider.raw_set(
         "connect",
-        lua.create_function(move |lua, args| connect(lua, &clients, resolver.clone(), args))?,
+        lua.create_function(move |lua, args| {
+            connect(lua, &clients, resolver.clone(), trust.clone(), args)
+        })?,
     )?;
     provider.raw_set(
         "listen",

@@ -486,7 +486,14 @@ fn cli_context(
     } else {
         fino::install_http(lua, &ctx)?;
     }
-    fino::install_tcp(lua, &ctx)?;
+    if let Some(path) = env::var_os("FINO_TCP_CA_FILE") {
+        std::fs::read(&path)
+            .map_err(mlua::Error::external)
+            .and_then(|pem| fino::install_tcp_with_ca(lua, &ctx, &pem))
+            .with_context(|_| format!("load FINO_TCP_CA_FILE {path:?}"))?;
+    } else {
+        fino::install_tcp(lua, &ctx)?;
+    }
     let filesystem = fino::disk_filesystem(lua)?;
     fino::install_lune_fs(lua, &filesystem)?;
     ctx.raw_set("fs", filesystem)?;

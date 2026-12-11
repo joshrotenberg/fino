@@ -149,9 +149,15 @@ pub fn install_http_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Resu
     ctx.raw_set("http", http::module(lua, Some(trust))?)
 }
 
-/// Grant plain outbound TCP connections and loopback listeners in a caller-owned context.
+/// Grant plain and verified TLS outbound TCP connections and plain loopback listeners.
 pub fn install_tcp(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
-    ctx.raw_set("tcp", tcp::module(lua)?)
+    ctx.raw_set("tcp", tcp::module(lua, None)?)
+}
+
+/// Grant the TCP provider with the supplied PEM certificates as its TLS trust roots.
+pub fn install_tcp_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Result<()> {
+    let trust = tcp::custom_ca(ca_pem)?;
+    ctx.raw_set("tcp", tcp::module(lua, Some(trust))?)
 }
 
 /// Check the reachable module graph. Runtime entry points stay dormant.

@@ -59,7 +59,10 @@ fn tcp_deadline_drops_late_resolution_and_fallback_reports_the_selected_peer() -
 
     let lua = Lua::new();
     let ctx = standard_context(&lua, InterruptHandle::default())?;
-    ctx.raw_set("tcp", tcp::module_with_resolver(&lua, resolver.clone())?)?;
+    ctx.raw_set(
+        "tcp",
+        tcp::module_with_resolver(&lua, None, resolver.clone())?,
+    )?;
     ctx.raw_set(
         "http",
         http::module_with_resolver(&lua, None, resolver.clone())?,
@@ -182,7 +185,10 @@ fn cancelling_a_tcp_dialer_releases_its_socket_slot_before_dns_returns() -> mlua
     };
     let lua = Lua::new();
     let ctx = standard_context(&lua, InterruptHandle::default())?;
-    ctx.raw_set("tcp", tcp::module_with_resolver(&lua, resolver.clone())?)?;
+    ctx.raw_set(
+        "tcp",
+        tcp::module_with_resolver(&lua, None, resolver.clone())?,
+    )?;
     lua.globals().raw_set(
         "lookup_started",
         lua.create_function(move |_, ()| Ok(entered.try_recv().is_ok()))?,

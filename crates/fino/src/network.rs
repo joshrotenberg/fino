@@ -11,6 +11,8 @@ use tokio::{
     sync::{Semaphore, oneshot},
 };
 
+pub(crate) mod tls;
+
 static LOOKUP_SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(8)));
 
 type Lookup = dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync;
