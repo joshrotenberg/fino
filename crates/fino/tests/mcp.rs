@@ -381,6 +381,73 @@ end)
     }
 
     #[test]
+    fn generated_wrapper_preserves_optional_filters_and_checks_enum_members()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let tool =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp-metrics-tool.luau");
+        let generator = Command::new(FINO)
+            .arg("--mcp")
+            .arg(example("generate-wrapper.luau"))
+            .args(["select_metrics", FINO, "--mcp", "mcp", "serve", "--root"])
+            .arg(dir.path())
+            .arg(&tool)
+            .output()?;
+        assert!(generator.status.success(), "{generator:?}");
+        fs::write(dir.path().join("metrics.luau"), generator.stdout)?;
+        let script = dir.path().join("client.luau");
+        let source = r#"--!strict
+-- fino: script
+local json = require("@fino/json")
+local mcp = require("@fino/mcp")
+local metrics = require("./metrics")
+
+local function main(ctx: mcp.Context, argv: mcp.Args)
+    mcp.with_stdio(ctx, {command = argv[1], args = {"--mcp", "mcp", "serve", "--root", argv[2], argv[3]}}, function(client)
+        local omitted = metrics.call(client, {})
+        assert(omitted.metrics == nil and omitted.limit == nil)
+        local empty = metrics.call(client, {metrics = {}})
+        assert(json.encode(empty.metrics) == "[]")
+        local selected = metrics.call(client, {metrics = {"words"}, limit = 2})
+        assert(json.encode(selected.metrics) == '["words"]' and selected.limit == 2)
+        return true
+    end)
+end
+
+return main(...)
+"#;
+        fs::write(&script, source)?;
+        let check = || {
+            Command::new(FINO)
+                .args(["--mcp", "check"])
+                .arg(&script)
+                .output()
+        };
+        let checked = check()?;
+        assert!(checked.status.success(), "{checked:?}");
+        let output = Command::new(FINO)
+            .arg("--mcp")
+            .arg(&script)
+            .arg(FINO)
+            .arg(dir.path())
+            .arg(tool)
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+
+        fs::write(
+            &script,
+            source.replace(r#"{"words"}"#, r#"{"unknown-metric"}"#),
+        )?;
+        let invalid = check()?;
+        assert_eq!(invalid.status.code(), Some(1), "{invalid:?}");
+        assert!(
+            String::from_utf8_lossy(&invalid.stderr).contains("unknown-metric"),
+            "{invalid:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn callbacks_close_the_server_and_expire_the_session_on_success_and_failure()
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;

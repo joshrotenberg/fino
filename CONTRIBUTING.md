@@ -37,6 +37,10 @@ Use a lowercase type, an optional scope and a short description for each commit 
 
 ## Request review
 
-Open a focused pull request with the issue link, the behavior changed and the local checks you ran. Include the base and head commit IDs. Request an independent read-only review through Due, or ask a maintainer to arrange it. Record the findings or explicit clearance in the PR and have substantive fixes reviewed at their new head.
+Open a focused PR with the issue link, the behavior changed and the local checks you ran. From a separate trusted Fino checkout on Unix, run the independent reviewer with Git, Fino and an authenticated Codex CLI available. Supply a clean, detached worktree at the exact PR head and the full SHA of the merge base with the target branch.
 
-Fino has run a read-only reviewer against a pinned PR. Due remains the independent review path while the full Fino-driven workflow is being qualified. [Fino review workflow](docs/agent-tooling-spec.md#run-an-independent-review) · [Workflow qualification](https://github.com/joshrotenberg/fino/issues/23)
+```sh
+fino scripts/pr-review.luau "$review_checkout" "$pr_number" "$base_sha" "$head_sha"
+```
+
+The optional fifth and sixth script arguments override the Codex executable and the deadline in milliseconds. On success, record the JSON report’s base, head and findings or explicit clearance in the PR. A nonzero exit means the review did not complete. After substantive fixes, repeat at the new head. [Worked example and prerequisites](docs/agent-tooling-spec.md#run-an-independent-review)

@@ -1,6 +1,6 @@
 # Fino runtime roadmap
 
-Fino is a standalone Luau runtime and a single CLI for running, checking, testing, packaging, and shipping Luau tools. The baseline for its runtime scope is feature-for-feature replacement of both Lune and Lute. Fino also brings Bun's integrated workflows to Luau and adds opt-in namespaces for agent tools. The first day-to-day workloads are project automation, MCP tools, and plain Luau implementations of Due and Seguimi.
+Fino is a standalone Luau runtime and a single CLI for running, checking, testing, packaging, and shipping Luau tools. The baseline for its runtime scope is feature-for-feature replacement of both Lune and Lute. Fino also brings Bun's integrated workflows to Luau and adds opt-in namespaces for agent tools. The first day-to-day workloads are project automation, MCP tools, and agent sessions and independent reviews written in Luau.
 
 Fino embeds upstream Luau, including its compiler and native codegen, through `mlua`. Its source inputs are plain Luau and Luau-compatible Lua. The same language powers the REPL, CLI, embedded Rust library, standard library, and bundled tools. [Existing runtime and examples](../README.md)
 
@@ -47,7 +47,7 @@ Fino's filesystem provider supports whole-file byte writes and typed metadata th
 | [Packages, standalone builds, and releases](https://github.com/joshrotenberg/fino/issues/12) | A locked project restores and produces a standalone executable that runs away from its checkout. |
 | [MCP transports, typed tools, and publishing](https://github.com/joshrotenberg/fino/issues/13) | One authored Luau tool is discovered, checked, and called over stdio and Streamable HTTP. |
 | [Isolated execution and reusable environments](https://github.com/joshrotenberg/fino/issues/14) | A published tool runs in an offline pack with declared inputs and verified teardown. |
-| [Agent namespaces and Due/Seguimi reference tools](https://github.com/joshrotenberg/fino/issues/15) | A Due-style session and a Seguimi-style review run end to end as plain Luau projects. |
+| [Agent namespaces and reference tools](https://github.com/joshrotenberg/fino/issues/15) | A resident agent session and an independent review run end to end as plain Luau projects. |
 
 Keep one checklist per epic and use runnable examples to track parity. The native CLI, embedded analyzer, task scopes, watch/test workflows, and both MCP transports are available today. A reference project should exercise the same resolver and provider contracts throughout.
 
@@ -64,7 +64,7 @@ The editor fixture resolves `@fino` modules in a real Luau LSP session and compa
 On macOS arm64, `fino debug --stdio` debugs the original line-count entry with its Fino providers. The session installs a pending breakpoint during import, stops to inspect a local, and resumes to the same output as the ordinary run. [Debugger workflow](debugger-workflow.md)
 
 1. Use the published `.finomcp` artifact to qualify isolated execution with declared inputs, deadlines, cancellation, and repeatable teardown. [Execution provider contract](execution-providers.md) · [Isolation epic](https://github.com/joshrotenberg/fino/issues/14)
-2. Build plain Luau equivalents of one Due session workflow and one Seguimi review workflow. Use those applications to settle opt-in APIs for sessions, streaming, interruption, and durable tool results. [Agent tooling epic](https://github.com/joshrotenberg/fino/issues/15)
+2. Build one resident session workflow and one independent review workflow in plain Luau. Use those applications to settle opt-in APIs for sessions, streaming, interruption, and durable tool results. [Agent tooling epic](https://github.com/joshrotenberg/fino/issues/15)
 3. Keep broadening the Lune and Lute inventory through runnable compatibility fixtures. Pick API shims and module aliases where they help real projects migrate. Use Bun as the model for the combined run, check, test, watch, package, and build workflow. [Compatibility epic](https://github.com/joshrotenberg/fino/issues/8) · [Developer tooling epic](https://github.com/joshrotenberg/fino/issues/11)
 4. Revisit locked dependency restoration, distribution, and the hosted platform matrix for public 0.1.0. Existing local source and bytecode builds cover standalone use during development. [Distribution epic](https://github.com/joshrotenberg/fino/issues/12)
 
@@ -72,19 +72,17 @@ On macOS arm64, `fino debug --stdio` debugs the original line-count entry with i
 
 The [agent tooling specification](agent-tooling-spec.md) describes scope, ownership, and the next acceptance fixtures. [Umbrella epic #20](https://github.com/joshrotenberg/fino/issues/20) tracks this work across Fino and supporting projects. The playground entries below record local prototype results.
 
-- **On main** at the start of this roadmap, Fino has file and process primitives, JSON and CSV, task manifests, source and bytecode standalone builds, Rust embedding, and opt-in MCP stdio client and serving. The typed wrapper generator calls file-summary and Due 0.2.1's `session_list`. [Starting revision](https://github.com/joshrotenberg/fino/commit/201c24103f0832ede991e75ac3f26081f47acf8a) · [Due session example](../README.md#list-due-sessions-over-mcp)
-- **Lunario** in the local `luau-playground/experiments/fino-agent` prototype exercised a real Claude session with live events, interruption, and a follow-up in the same session. The typed Luau fixture exercises those boundaries with an injected mock. The resident Due workflow covers Claude and Codex and includes a verifier that compares it with direct MCP calls. [Agent provider contract and Due workflow](agent-provider.md)
+- **On main** at the start of this roadmap, Fino has file and process primitives, JSON and CSV, task manifests, source and bytecode standalone builds, Rust embedding, and opt-in MCP stdio client and serving. The typed wrapper generator supplies a Luau caller for file-summary. [Starting revision](https://github.com/joshrotenberg/fino/commit/201c24103f0832ede991e75ac3f26081f47acf8a) · [Typed wrapper example](../README.md#generate-a-typed-luau-wrapper)
+- **Lunario** in the local `luau-playground/experiments/fino-agent` prototype exercised a real Claude session with live events, interruption, and a follow-up in the same session. The typed Luau fixture exercises those boundaries with an injected mock. [Agent provider contract and fixtures](agent-provider.md)
 - **Tool publishing and isolation** in `luau-playground/experiments/fino-mcp` exercised discovery of a published tool and execution from a reusable offline Smol pack. The side chat verified that both callers discovered a tool and returned the same value as the host. An undeclared input produced a guest error. The verifier observed teardown after success, error, timeout, and disconnect. See the playground's `README.md` and `verify_code_smol.py` for the reproduction. Review the artifact contract and provider lifecycle in their epics before promoting the prototypes to main.
 
 The MCP consumer evaluation records the keyword baseline, the local artifact metadata, and the replay against the offline provider. The isolation epic owns the handoff from the current artifact to an isolated guest. [MCP consumer evaluation](mcp-consumers.md) · [Epic #14](https://github.com/joshrotenberg/fino/issues/14)
 
 ## Reference applications
 
-Use [Due](https://github.com/joshrotenberg/due) to qualify session discovery, resident worker runs, event streaming, exact interruption, and follow-up. Use [Seguimi](https://github.com/joshrotenberg/seguimi) to qualify independent read-only review, result delivery, and state recovery. Validate each replacement workflow before switching that workflow over.
+Use the provider fixtures to qualify session discovery, resident workers, streaming, interruption, and follow-up. The Fino PR reviewer exercises read-only review and structured result delivery against a pinned Git diff. [Agent provider fixtures](agent-provider.md) · [PR reviewer](agent-tooling-spec.md#run-an-independent-review) · [Saved session review delivery](review-checkpoints.md)
 
-The Seguimi example reviews a completed native turn through Due, restores the same reviewer for a later turn, and retains pending findings until acknowledged. [Seguimi-style review and recovery](seguimi-workflow.md)
-
-The Develop Fino with Fino milestone makes Fino's agent toolkit the default for developing this repository and retires Due from the workflow. Completion requires two real Fino changes, one in the runtime and one in agent tooling, to go from issue to merge through Fino with independent review and no Due installation. [GitHub milestone](https://github.com/joshrotenberg/fino/milestone/1) · [Acceptance checklist](https://github.com/joshrotenberg/fino/issues/23)
+The Develop Fino with Fino milestone requires two real changes, one in the runtime and one in agent tooling, to go from issue to merge through Fino with independent review. [GitHub milestone](https://github.com/joshrotenberg/fino/milestone/1) · [Acceptance checklist](https://github.com/joshrotenberg/fino/issues/23)
 
 The optional SQLite provider exercises bound parameters and transaction rollback from both the CLI and a host-supplied connection. [SQLite provider and fixture](sqlite.md)
 

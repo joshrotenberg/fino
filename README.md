@@ -634,25 +634,6 @@ Copy the artifact to another workspace and use it with an MCP-enabled Fino runne
 
 For offline execution, configure `fino --mcp mcp serve-offline` as the stdio server for the published artifact. The launcher verifies a digest-pinned Smol pack and stages the files listed with `--input`. Clients discover and call the tool over the same MCP interface. [Offline artifact workflow](docs/execution-providers.md#serve-a-published-artifact-offline)
 
-### List Due sessions over MCP
-
-The same generator works against Due 0.2.1. Give it the installed `due` executable and `mcp --cwd DIRECTORY` as the stdio server command.
-
-```sh
-due_bin=$(command -v due)
-due_example="$PWD/crates/fino/examples/mcp-due"
-directory="$PWD"
-generated=$(mktemp)
-"$runner" --mcp "$example/generate-wrapper.luau" session_list \
-    "$due_bin" mcp --cwd "$directory" > "$generated" &&
-    mv "$generated" "$due_example/session-list.luau"
-
-"$runner" --mcp check "$due_example/list.luau"
-"$runner" --mcp "$due_example/list.luau" "$due_bin" "$directory"
-```
-
-Set `directory` to the workspace whose sessions you want to list. The example requests up to three recent non-pilot sessions in that directory and show the session ID, provider, and state. The generated `state` filter accepts an array drawn from Due's seven state names. Due publishes the input schema and returns a structured object with no advertised output schema; each field starts as `unknown`. The example validates and projects the fields it displays in a shared Luau module. [Generated Due wrapper](crates/fino/examples/mcp-due/session-list.luau) · [Luau caller](crates/fino/examples/mcp-due/list.luau)
-
 ## Development
 
 ```sh
