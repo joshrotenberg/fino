@@ -58,26 +58,49 @@ The JSON records medians, p10 and p90, and the paired difference between on-load
 
 ## Release qualification
 
-Build on each native target. Use Python 3.11 or newer and the pinned stock Lua executables from the conformance fixture. On Windows, use the corresponding `.exe` paths. Git checks out the Lua and Luau fixtures and dependency manifest with LF endings. The scripts preserve those bytes. The conformance check normalizes CRLF from stock Lua's Windows stdout and compares Fino's stdout byte for byte. Run the portable comparator regressions with `python3 -B -m unittest discover -s scripts -p test_lua_conversion_conformance.py`.
+Run this recipe from the repository root in a POSIX-compatible shell. On Windows, open Git Bash and use the native Windows Rust toolchain, Python, and stock Lua executables. Use Python 3.11 or newer and stock Lua 5.1.5 and 5.4.8.
+
+Set these values on macOS or Linux, replacing the example Lua paths with your own.
 
 ```sh
+python=python3
+exe=
+lua51='/path/to/lua-5.1.5/src/lua'
+lua54='/path/to/lua-5.4.8/src/lua'
+```
+
+Set these values in Git Bash on Windows. Use forward slashes in native Windows paths and point `python` to your Python executable if `python.exe` is outside PATH. The `exe` suffix applies to both Fino runners and their Rust examples.
+
+```sh
+python=python.exe
+exe=.exe
+lua51='C:/path/to/lua-5.1.5/src/lua.exe'
+lua54='C:/path/to/lua-5.4.8/src/lua.exe'
+```
+
+Git checks out the Lua and Luau fixtures and dependency manifest with LF endings. The scripts preserve those bytes. The conformance check normalizes CRLF from stock Lua's Windows stdout and compares Fino's stdout byte for byte.
+
+```sh
+enabled="target/lua-enabled/release/fino$exe"
+disabled="target/lua-disabled/release/fino$exe"
+emit_graph="target/lua-enabled/release/examples/lua_graph_bundle$exe"
+run_graph="target/lua-disabled/release/examples/lua_graph_bundle$exe"
+
+"$python" -B -m unittest discover -s scripts -p test_lua_conversion_conformance.py
 cargo build --locked --release -p fino --features lua-conversion \
   --target-dir target/lua-enabled --bin fino --example lua_graph_bundle --example bench_lua_conversion
 cargo build --locked --release -p fino \
   --target-dir target/lua-disabled --bin fino --example lua_graph_bundle
 
-enabled=target/lua-enabled/release/fino
-disabled=target/lua-disabled/release/fino
-python3 -B scripts/lua_conversion_conformance.py "$enabled" "$disabled" \
-  --lua51 /path/to/lua-5.1.5/src/lua --lua54 /path/to/lua-5.4.8/src/lua
-python3 -B scripts/lua_conversion_compat.py "$enabled" "$disabled"
-python3 -B scripts/lua_conversion_named_compat.py "$enabled" "$disabled"
+"$python" -B scripts/lua_conversion_conformance.py "$enabled" "$disabled" \
+  --lua51 "$lua51" --lua54 "$lua54"
+"$python" -B scripts/lua_conversion_compat.py "$enabled" "$disabled"
+"$python" -B scripts/lua_conversion_named_compat.py "$enabled" "$disabled"
 
-target/lua-enabled/release/examples/lua_graph_bundle emit target/lua-enabled/graph.fino \
-  > target/lua-enabled/graph.map.json
-target/lua-disabled/release/examples/lua_graph_bundle run target/lua-enabled/graph.fino
+"$emit_graph" emit target/lua-enabled/graph.fino > target/lua-enabled/graph.map.json
+"$run_graph" run target/lua-enabled/graph.fino
 
-python3 -B scripts/bench_lua_conversion.py "$enabled" --revision "$(git rev-parse HEAD)" \
+"$python" -B scripts/bench_lua_conversion.py "$enabled" --revision "$(git rev-parse HEAD)" \
   > lua-conversion-timings.json
 ```
 
