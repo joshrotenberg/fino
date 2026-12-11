@@ -110,6 +110,30 @@ mod enabled {
     }
 
     #[test]
+    fn conversion_reports_bare_cr_instead_of_silently_skipping_the_lua_source() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        fs::write(
+            root.join("legacy.lua"),
+            "-- fino: lua54\rlocal x <const> = 1\rerror('example')\r",
+        )
+        .unwrap();
+        for args in [
+            &["convert", "--from", "lua54", "legacy.lua"][..],
+            &["-e", "return require('./legacy')"][..],
+            &["check", "legacy.lua"][..],
+        ] {
+            let output = run(root, args);
+            assert!(!output.status.success(), "{output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                error.contains("legacy.lua:1:15: bare CR line endings"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn mixed_graph_keeps_its_typed_caller_and_original_runtime_locations() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();

@@ -5,7 +5,7 @@ use std::{fmt, ops::Range, str::FromStr};
 
 use full_moon::{
     LuaVersion,
-    ast::LocalAssignment,
+    ast::{Expression, Field, Index, LocalAssignment},
     tokenizer::{Token, TokenReference, TokenType},
     visitors::Visitor,
 };
@@ -58,13 +58,38 @@ impl fmt::Display for Diagnostic {
 
 impl std::error::Error for Diagnostic {}
 
+/// Return the dialect selected by a Fino marker on the first nonblank line.
+pub fn marked_dialect(source: &str) -> Option<Dialect> {
+    dialect_marker(source).map(|(dialect, _)| dialect)
+}
+
+fn dialect_marker(source: &str) -> Option<(Dialect, Range<usize>)> {
+    let leading = source.trim_start();
+    let line = leading.split(['\r', '\n']).next()?.trim_end();
+    let dialect = line.strip_prefix("-- fino: ")?.parse().ok()?;
+    let start = source.len() - leading.len();
+    Some((dialect, start..start + line.len()))
+}
+
 /// Convert one source module using the selected input grammar and Luau
-/// runtime semantics. Import names remain relative to the supplied host.
+/// runtime semantics. Import names remain relative to the supplied host. A
+/// Fino dialect marker becomes a per-module nocheck directive in the output.
 pub fn convert_module(
     path: &str,
     source: &str,
     dialect: Dialect,
 ) -> Result<ConvertedModule, Diagnostic> {
+    // The input parser treats only LF as a line break. Reject bare CR rather
+    // than allowing a Lua line comment to swallow source or emit a false map.
+    let bytes = source.as_bytes();
+    if let Some(offset) = bytes.iter().enumerate().find_map(|(index, &byte)| {
+        (byte == b'\r' && bytes.get(index + 1) != Some(&b'\n')).then_some(index)
+    }) {
+        return Err(Diagnostic {
+            message: "bare CR line endings are unsupported; use LF or CRLF".to_owned(),
+            span: offset..offset + 1,
+        });
+    }
     let version = match dialect {
         Dialect::Lua51 => LuaVersion::lua51(),
         Dialect::Lua54 => LuaVersion::lua54(),
@@ -82,6 +107,10 @@ pub fn convert_module(
     let mut luau = source.to_owned();
     for (span, replacement) in lowering.edits {
         luau.replace_range(span, replacement);
+    }
+    if let Some((_, marker)) = dialect_marker(source) {
+        let directive = format!("{:width$}", "--!nocheck", width = marker.len());
+        luau.replace_range(marker, &directive);
     }
     parse(&luau, LuaVersion::luau(), "unsupported Luau syntax")?;
     Ok(ConvertedModule {
@@ -135,6 +164,16 @@ impl Lowering {
         debug_assert_eq!(span.len(), replacement.len());
         self.edits.push((span, replacement));
     }
+
+    fn check_literal_pairs_key(&mut self, expression: &Expression) {
+        if self.dialect == Dialect::Lua54
+            && let Expression::String(key) = expression
+            && let TokenType::StringLiteral { literal, .. } = key.token_type()
+            && literal.as_str() == "__pairs"
+        {
+            self.reject(key.token(), "the Lua __pairs metamethod is unsupported");
+        }
+    }
 }
 
 impl Visitor for Lowering {
@@ -170,6 +209,18 @@ impl Visitor for Lowering {
                 "__pairs" => self.reject(token, "the Lua __pairs metamethod is unsupported"),
                 _ => {}
             }
+        }
+    }
+
+    fn visit_field(&mut self, field: &Field) {
+        if let Field::ExpressionKey { key, .. } = field {
+            self.check_literal_pairs_key(key);
+        }
+    }
+
+    fn visit_index(&mut self, index: &Index) {
+        if let Index::Brackets { expression, .. } = index {
+            self.check_literal_pairs_key(expression);
         }
     }
 
@@ -215,6 +266,20 @@ mod tests {
     }
 
     #[test]
+    fn accepts_crlf_and_reports_bare_cr_before_the_parser_can_skip_lines() {
+        let crlf = "-- fino: lua54\r\nlocal key <const> = 42\r\nreturn key\r\n";
+        let result = convert_module("legacy.lua", crlf, Dialect::Lua54).unwrap();
+        assert_eq!(result.source_map.generated_end, 3);
+        assert!(result.luau.starts_with("--!nocheck"));
+        assert_eq!(result.luau.len(), crlf.len());
+        assert!(result.luau.contains("\r\nconst key"));
+        let cr = crlf.replace("\r\n", "\r");
+        let error = convert_module("legacy.lua", &cr, Dialect::Lua54).unwrap_err();
+        assert!(error.message.contains("bare CR line endings"));
+        assert_eq!(error.span.start, cr.find('\r').unwrap());
+    }
+
+    #[test]
     fn reports_detectable_unsupported_features_at_the_original_token() {
         for (source, token) in [
             ("local _ENV = {}; return value", "_ENV"),
@@ -222,11 +287,14 @@ mod tests {
             ("return 9007199254740993", "9007199254740993"),
             ("return 0x20000000000001", "0x20000000000001"),
             ("return {__pairs = pairs}", "__pairs"),
+            ("return {[\"__pairs\"] = pairs}", "\"__pairs\""),
+            ("local mt = {}; mt['__pairs'] = pairs", "'__pairs'"),
         ] {
             let error = convert_module("legacy.lua", source, Dialect::Lua54).unwrap_err();
             assert_eq!(&source[error.span], token);
         }
         assert!(convert_module("legacy.lua", "return 0x1e4", Dialect::Lua54).is_ok());
         assert!(convert_module("legacy.lua", "local _ENV = nil; return 1", Dialect::Lua51).is_ok());
+        assert!(convert_module("legacy.lua", "return '__pairs'", Dialect::Lua54).is_ok());
     }
 }

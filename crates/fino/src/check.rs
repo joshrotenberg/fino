@@ -161,7 +161,15 @@ struct SourceMap {
 
 impl Analyzer {
     fn module(&mut self, module_id: &ModuleId, path: &Path) -> Result<usize, Box<CheckDiagnostic>> {
-        if let Some(message) = modules::cycle(&self.active, module_id) {
+        if let Some(start) = self
+            .active
+            .iter()
+            .position(|ancestor| ancestor == module_id)
+            && !self.active[start..]
+                .iter()
+                .all(|id| self.legacy_nocheck(id))
+        {
+            let message = modules::cycle(&self.active, module_id).expect("active cycle");
             return Err(CheckDiagnostic::error("ImportCycle", message, Some(path)).into());
         }
         if let Some(id) = self.ids.get(module_id) {
@@ -226,6 +234,16 @@ impl Analyzer {
         );
         self.active.pop();
         Ok(id)
+    }
+
+    // Legacy packages use deferred requires that create cycles in the static
+    // graph. Luau accepts them in nocheck mode. The runtime still detects
+    // cycles encountered while executing module initializers.
+    fn legacy_nocheck(&self, id: &ModuleId) -> bool {
+        id.as_ref().extension().is_some_and(|ext| ext == "lua")
+            && self.sources.read(id).is_ok_and(|source| {
+                source.luau().trim_start().lines().next().map(str::trim_end) == Some("--!nocheck")
+            })
     }
 
     fn diagnostic(&self, native: native::Diagnostic) -> CheckDiagnostic {
@@ -395,6 +413,31 @@ mod tests {
     use std::fs;
 
     use crate::check_file;
+
+    #[test]
+    fn legacy_nocheck_cycles_do_not_mask_strict_import_cycles() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("entry.luau");
+        let first = dir.path().join("first.lua");
+        let second = dir.path().join("second.lua");
+        fs::write(
+            &entry,
+            "--!strict\nlocal value: number = require('./first.lua').value\nreturn value",
+        )
+        .unwrap();
+        fs::write(
+            &first,
+            "--!nocheck\nlocal function later() return require('./second.lua') end\nreturn {value = 42, later = later}",
+        )
+        .unwrap();
+        fs::write(&second, "--!nocheck\nreturn require('./first.lua')").unwrap();
+        assert!(crate::check_file_report(&entry, Default::default()).ok);
+
+        fs::write(&second, "--!strict\nreturn require('./first.lua')").unwrap();
+        let report = crate::check_file_report(&entry, Default::default());
+        assert!(!report.ok);
+        assert_eq!(report.diagnostics[0].code, "ImportCycle");
+    }
 
     #[test]
     fn malformed_handwritten_import_reports_its_own_file_and_token() {
