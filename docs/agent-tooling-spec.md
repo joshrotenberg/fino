@@ -59,4 +59,27 @@ fino scripts/pr-review-queue.luau
 fino test scripts/pr-review-queue.test.luau
 ```
 
+### Run an independent review
+
+Use a clean detached checkout at the full head SHA from the queue or PR metadata. Run the reviewer from a separate checkout containing the runner. Pass the PR number and the full diff base and head SHAs. The runner checks HEAD and the clean checkout both before and after review. It starts an ephemeral Codex CLI session with a read-only policy and approval prompts disabled. Use a Codex CLI that supports `--output-schema`, `--output-last-message`, and `--ignore-user-config`.
+
+This example uses the original head of [PR #29](https://github.com/joshrotenberg/fino/pull/29), including after the PR has merged.
+
+```sh
+review_base=7dd560d0e861cc1a3ff5f64a2768dc38cb4a441a
+review_head=2aa6d86a3c12a317ef5a9fd1fb383bd09ad84180
+review_checkout=/absolute/path/to/fino-pr29-review
+git worktree add --detach "$review_checkout" "$review_head"
+fino scripts/pr-review.luau "$review_checkout" 29 "$review_base" "$review_head"
+```
+
+A completed review prints one JSON line with the PR, base, head, provider, and an outcome of `findings` or `clear`. Each finding carries severity, title, detail, and a repository-relative file and line verified against the pinned head. Save or pass this line to the review owner. To verify a fix, repeat with its new exact head. The script writes no GitHub comments. A stale or dirty checkout, a failed or timed-out provider, and an invalid report all fail without publishing a review. Fino owns the direct reviewer process and the temporary schema and result files. The caller owns the detached checkout. The default review deadline is five minutes. To override the executable and deadline, append the Codex path and timeout in milliseconds.
+
+Run the synthetic verifier without provider credentials. It exercises the Fino CLI against a real local Git history and verifies positive and negative report delivery, direct-child reaping, and temporary-file cleanup.
+
+```sh
+cargo build --locked -p fino --bin fino
+python3 -B scripts/verify-pr-review.py --fino target/debug/fino
+```
+
 Qualify the end-to-end workflow from a clean checkout with Due absent. Fino may invoke native model-provider CLIs through its own adapters. At cutover, switch the repository's development instructions and automations to Fino and verify that they make zero Due calls. [Accept the milestone in #23](https://github.com/joshrotenberg/fino/issues/23)
