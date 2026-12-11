@@ -104,11 +104,18 @@ local function readReceipt(query: (string) -> sqlite.Result): Review
         base = row[4] :: string, head = row[5] :: string, document = row[6] :: string}
 end
 
-local function savedRun(db: sqlite.Connection, request: rpc.Request, thread: string): journal.Run
+local function findRun(db: sqlite.Connection, request: rpc.Request, thread: string): (journal.Run, boolean)
     local rows = db:query("SELECT id, cursor FROM runs WHERE ordinal = 1").rows
     if rows[1] then
         local cursor = rows[1][2]
-        return {id = rows[1][1] :: string, cursor = if type(cursor) == "string" then cursor else nil}
+        local id = rows[1][1] :: string
+        if type(cursor) == "string" then return {id = id, cursor = cursor}, false end
+        -- A saved empty recovery page can have a continuation before the first
+        -- item. Keep its run pinned too. Older, unverified bindings have neither.
+        if db:query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'page_checkpoints'").rows[1]
+            and db:query("SELECT 1 FROM page_checkpoints WHERE run_id = ?", {id}).rows[1] then
+            return {id = id}, false
+        end
     end
     -- exec emits a thread ID but no turn ID. Only bind an unambiguous completed turn.
     local page = request("thread/turns/list", {threadId = thread, itemsView = "notLoaded", limit = 2})
@@ -116,9 +123,7 @@ local function savedRun(db: sqlite.Connection, request: rpc.Request, thread: str
     assert(#turns == 1 and (page.nextCursor == nil or page.nextCursor == json.null)
         and turns[1].status == "completed" and type(turns[1].id) == "string" and #turns[1].id > 0,
         "expected exactly one completed turn in the review thread")
-    local id = turns[1].id
-    db:execute("INSERT INTO runs VALUES (?, 1, NULL)", {id})
-    return {id = id}
+    return {id = turns[1].id}, true
 end
 
 local function import(ctx: host.Context, db: sqlite.Connection, reviewer: string, review: Review, first: boolean): number
@@ -134,7 +139,7 @@ local function import(ctx: host.Context, db: sqlite.Connection, reviewer: string
             local request = rpc.connect("fino_review_history", send, receive, function(message)
                 assert(message.id == nil, "unexpected Codex history request")
             end)
-            local run = savedRun(db, request, review.thread)
+            local run, unbound = findRun(db, request, review.thread)
             -- Compare with the current provider even on a zero-item retry. Reject a changed
             -- terminal page before handing it to catch_up for its atomic SQLite commit.
             local last = request("thread/items/list", {
@@ -147,6 +152,10 @@ local function import(ctx: host.Context, db: sqlite.Connection, reviewer: string
                     and type(text) == "string" and text:match("^%s*(.-)%s*$") == review.document:match("^%s*(.-)%s*$")
             end
             assert(matches(terminal), "provider history disagrees with the saved review result")
+            if unbound then
+                db:execute([[INSERT INTO runs VALUES (?, 1, NULL)
+                    ON CONFLICT(ordinal) DO UPDATE SET id = excluded.id]], {run.id})
+            end
             local function checkedPage(method: string, params: {[string]: unknown}): {[string]: unknown}
                 local page = request(method, params)
                 local items = page.data :: {journal.ItemEntry}

@@ -107,8 +107,8 @@ def synthetic_history():
         sys.stdout.flush()
         Path(flushed).touch()
         return 0
-    turn = "review-turn"
     mode = os.environ.get("FINO_HISTORY_TEST", "normal")
+    turn = "unrelated-turn" if mode == "wrong-turn" else "review-turn"
     if mode != "delayed-live":
         assert Path(os.environ["TMPDIR"]).resolve() == Path.cwd().resolve()
     for line in sys.stdin:
@@ -141,7 +141,7 @@ def synthetic_history():
             if mode == "delayed-live":
                 time.sleep(0.1)
             descending = params["sortDirection"] == "desc"
-            if mode == "changed" or (mode == "bad-page" and not descending):
+            if mode in ("changed", "wrong-turn") or (mode == "bad-page" and not descending):
                 doc = "changed terminal text"
             items = [{"id": "first", "type": "userMessage"},
                      {"id": "large", "type": "commandExecution", "output": "delayed" if mode == "delayed-live" else "x" * (3 * 1024 * 1024)},
@@ -349,6 +349,25 @@ def verify(fino, scratch, sqlite):
         def resume(mode, file=db, subject=checkout, **env):
             return subprocess.run([fino, entry, "--resume", file, subject, peer], cwd=caller,
                                   env={**os.environ, "TMPDIR": str(subject), "FINO_HISTORY_TEST": mode, **env}, text=True, capture_output=True, timeout=20)
+        unbound = scratch / "unbound.sqlite3"
+        run("journal", prefix=("--journal", unbound), history="wrong-turn",
+            expected_error="provider history disagrees")
+        with closing(sqlite3.connect(unbound)) as unbound_db:
+            assert unbound_db.execute("SELECT id FROM session").fetchone() == ("review-thread",)
+            assert unbound_db.execute("SELECT id FROM runs").fetchall() == []
+        # An earlier runner saved the unverified ID before its first checkpoint.
+        legacy = scratch / "unverified-legacy.sqlite3"
+        shutil.copyfile(unbound, legacy)
+        with closing(sqlite3.connect(legacy)) as old:
+            old.execute("INSERT INTO runs VALUES ('unrelated-turn', 1, NULL)")
+            old.commit()
+        for receipt in (unbound, legacy):
+            for expected in (3, 0):
+                recovered = resume("normal", receipt)
+                assert recovered.returncode == 0 and json.loads(recovered.stdout) == original, recovered
+                assert recovered.stderr.strip() == f"journal: imported {expected} items"
+            with closing(sqlite3.connect(receipt)) as restored:
+                assert restored.execute("SELECT id, cursor FROM runs").fetchall() == [("review-turn", "final")]
         burst = scratch / "shutdown-burst.sqlite3"
         assert run("journal", prefix=("--journal", burst), history="burst") == original
         for expected in (2, 0):

@@ -33,7 +33,7 @@ The same strict Luau fixture runs against in-memory and file-backed databases fr
 
 Use `sqlite.with_read_only(ctx, path, callback)` to query an existing file without granting SQLite a writable database handle. The callback receives a scoped reader with `query`. An embedding host can omit this capability; the wrapper then fails before opening the file.
 
-On POSIX, `sqlite.with_owned_file(ctx, path, validate, use)` runs a callback on a single, exclusively owned database connection. Passing `nil` for `validate` creates a new, private file. To reopen an existing file, supply a validation callback that receives a query-only reader on a private recovery copy. Validation runs before crash recovery can change the original. Use a stable path in a caller-controlled directory and access the owned file only through the supplied connection during the callback. SQLite releases the lock when the owner exits.
+On POSIX, `sqlite.with_owned_file(ctx, path, validate, use)` runs a callback on a single, exclusively owned database connection. Passing `nil` for `validate` creates a new, private file. To reopen an existing file, supply a validation callback that receives a query-only reader on a private recovery copy. Validation runs before crash recovery can change the original. Use a stable path in a caller-controlled directory and access the owned file only through the supplied connection during the callback. The owner holds the ordinary POSIX SQLite lock across validation and every page commit. The lock ends when the scoped operation returns, including when an embedding host keeps an idle connection open.
 
 
 ## Batch an agent journal page
