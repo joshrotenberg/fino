@@ -422,6 +422,20 @@ impl BackupProgress {
     }
 }
 
+#[cfg(unix)]
+fn snapshot_file_in(
+    directories: impl Iterator<Item = std::path::PathBuf>,
+) -> std::io::Result<tempfile::NamedTempFile> {
+    for directory in directories {
+        if let Ok(file) = tempfile::NamedTempFile::new_in(directory) {
+            return Ok(file);
+        }
+    }
+    Err(std::io::Error::other(
+        "no writable SQLite temporary directory for the snapshot",
+    ))
+}
+
 fn snapshot_file() -> std::io::Result<tempfile::NamedTempFile> {
     #[cfg(unix)]
     {
@@ -434,12 +448,7 @@ fn snapshot_file() -> std::io::Result<tempfile::NamedTempFile> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
         let defaults = ["/var/tmp", "/usr/tmp", "/tmp"].map(PathBuf::from);
-        for base in configured.chain(defaults) {
-            if let Ok(file) = tempfile::NamedTempFile::new_in(base) {
-                return Ok(file);
-            }
-        }
-        tempfile::NamedTempFile::new_in(".")
+        snapshot_file_in(configured.chain(defaults))
     }
     #[cfg(not(unix))]
     tempfile::NamedTempFile::new()
@@ -547,6 +556,41 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn snapshot_uses_the_first_available_directory_and_errors_on_exhaustion() -> std::io::Result<()>
+    {
+        let first = tempfile::tempdir()?;
+        let second = tempfile::tempdir()?;
+        let missing = first.path().join("does-not-exist");
+        for (preferred, expected) in [(first.path(), first.path()), (&missing, second.path())] {
+            let file =
+                snapshot_file_in([preferred.to_owned(), second.path().to_owned()].into_iter())?;
+            assert_eq!(file.path().parent(), Some(expected));
+        }
+        assert!(snapshot_file_in([missing].into_iter()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn host_deadline_takes_priority_when_the_backup_is_also_stalled() {
+        let mut progress = BackupProgress {
+            furthest: 8,
+            advanced: Instant::now(),
+        };
+        let deadline = Instant::now() + Duration::from_millis(30);
+        let result = InterruptHandle::default().run_until(deadline, || {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            progress.observe(8, progress.advanced + Duration::from_secs(5))
+        });
+        assert!(
+            result
+                .unwrap_err()
+                .downcast_ref::<crate::DeadlineExceeded>()
+                .is_some()
+        );
+    }
 
     #[test]
     fn repeated_backup_prefixes_expire_while_forward_progress_extends_the_budget()
