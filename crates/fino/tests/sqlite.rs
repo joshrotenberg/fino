@@ -352,7 +352,7 @@ fn offline_replay_uses_one_snapshot_across_batches_and_turns()
     initialize_live_journal(&disk)?;
     let mut writer = Connection::open(&disk)?;
     writer.pragma_update(None, "journal_mode", "WAL")?;
-    let payload = serde_json::json!({"type": "commandExecution", "output": "x".repeat(128 * 1024)});
+    let body = "x".repeat(512 * 1024);
     let initial = writer.transaction()?;
     // Noncontiguous ordinals and positions, including zero, exercise the two ordered seeks.
     for ordinal in [9, 0] {
@@ -362,14 +362,11 @@ fn offline_replay_uses_one_snapshot_across_batches_and_turns()
             rusqlite::params![turn, ordinal],
         )?;
         for pos in (0..12).rev() {
+            let id = format!("{ordinal}-{pos}");
+            let payload = serde_json::json!({"id": id, "type": "commandExecution", "output": body});
             initial.execute(
                 "INSERT INTO events VALUES (?, ?, ?, 'commandExecution', NULL, ?)",
-                rusqlite::params![
-                    turn,
-                    format!("{ordinal}-{pos}"),
-                    pos * 2,
-                    payload.to_string()
-                ],
+                rusqlite::params![turn, id, pos * 2, payload.to_string()],
             )?;
         }
     }
@@ -405,16 +402,25 @@ fn offline_replay_uses_one_snapshot_across_batches_and_turns()
         .collect();
     assert_eq!(seen, expected);
 
-    let next = command.output()?;
-    assert!(
-        next.status.success(),
-        "{}",
-        String::from_utf8_lossy(&next.stderr)
-    );
-    let ids = std::str::from_utf8(&next.stdout)?
-        .lines()
-        .map(id)
-        .collect::<Result<Vec<_>, _>>()?;
+    // A fresh VM has less heap than the 12 MiB of distinct stored payloads.
+    let lua = Lua::new();
+    let entry = fixture().with_file_name("sqlite-agent-journal-live.luau");
+    let main: Function = load_module(&lua, &entry)?.raw_get("main")?;
+    let ctx = fino::standard_context(&lua, Default::default())?;
+    sqlite::install(&lua, &ctx)?;
+    let ids = lua.create_table()?;
+    let collected = ids.clone();
+    lua.globals().set(
+        "print",
+        lua.create_function(move |_, line: String| {
+            let row: serde_json::Value =
+                serde_json::from_str(&line).map_err(fino::mlua::Error::external)?;
+            collected.raw_push(row[2].as_str().expect("item ID"))
+        })?,
+    )?;
+    lua.set_memory_limit(10 * 1024 * 1024)?;
+    main.call::<()>((ctx, vec!["replay", disk.to_str().unwrap()]))?;
+    let ids: Vec<String> = ids.sequence_values().collect::<Result<_, _>>()?;
     expected.splice(12..12, ["new-item".to_owned(), "new-turn".to_owned()]);
     assert_eq!(ids, expected);
     Ok(())
