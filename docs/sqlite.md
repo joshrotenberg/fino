@@ -76,7 +76,7 @@ The seed waits for the native turn to finish, commits just its first stored item
 
 ### Kill Fino during a live turn
 
-This opt-in smoke runs Codex app-server separately on a temporary loopback WebSocket. It starts a real turn in a read-only scratch workspace and holds a shell command at a file gate. Once Fino commits the first item, the verifier sends it `SIGKILL`. A fresh Fino process reconnects while the saved turn is still active. The verifier then opens the gate, waits for completion, and checks the catch-up.
+This opt-in smoke runs Codex app-server separately on a temporary loopback WebSocket. It starts a real turn in a read-only scratch workspace and holds a shell command at a file gate. By default, the verifier sends Fino `SIGKILL` once it commits the first item. With `--before-first-checkpoint`, it kills Fino after it saves the thread and turn IDs, while the journal has zero items and a NULL cursor. Recovery then starts at the beginning of the turn. The tab-separated status output uses an empty field for an absent cursor. A fresh Fino process reconnects while the saved turn is still active. The verifier then opens the gate, waits for completion, and checks the catch-up.
 
 ```sh
 cargo build --locked -p fino --features sqlite

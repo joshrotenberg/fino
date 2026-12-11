@@ -73,7 +73,7 @@ def read_db(path):
         return thread, turn, cursor, events
 
 
-def verify(fino, codex):
+def verify(fino, codex, before_first_checkpoint=False):
     if not __debug__:
         raise SystemExit("Run this verifier without Python optimization so acceptance checks execute.")
     subprocess.run([fino, "check", FIXTURE], check=True, timeout=30)
@@ -115,23 +115,26 @@ def verify(fino, codex):
             assert output.returncode == 0, (mode, output.stderr)
             return output.stdout.splitlines()
 
-        first, first_log = launch("arm-crash")
+        first, first_log = launch("arm-before-checkpoint" if before_first_checkpoint else "arm-crash")
         thread, turn, anchor = wait_for_line(first, "armed", first_log, 55)
         before = read_db(db)
         prefix = before[3]
-        assert before[:3] == (thread, turn, anchor), before
-        assert len(prefix) == 1 and prefix[0][:4] == (turn, anchor, 1, "userMessage"), prefix
+        assert before[:3] == (thread, turn, anchor or None), before
+        if before_first_checkpoint:
+            assert anchor == "" and prefix == [], before
+        else:
+            assert anchor and len(prefix) == 1 and prefix[0][:4] == (turn, anchor, 1, "userMessage"), before
         assert not gate.exists()
         first.kill()
         assert first.wait(timeout=5) == -signal.SIGKILL
         assert read_db(db) == before and server.poll() is None
-        print("SIGKILL: first process exited with one intact journal item", flush=True)
+        print(f"SIGKILL: saved turn survived with {len(prefix)} journal items", flush=True)
 
         second, second_log = launch("recover")
         resumed = wait_for_line(second, "reconnected", second_log, 12)
         assert resumed == [thread, turn, "inProgress", anchor], resumed
         assert second.pid != first.pid and server.poll() is None
-        print("Restart: same Codex server, thread, active turn, and committed cursor", flush=True)
+        print("Restart: same Codex server, thread, active turn, and saved journal state", flush=True)
         gate.touch()
         stdout, _ = second.communicate(timeout=40)
         assert second.returncode == 0, second_log.read_text()[-2000:]
@@ -141,8 +144,8 @@ def verify(fino, codex):
 
         after = read_db(db)
         rows = after[3]
-        assert after[:3] == (thread, turn, cursor) and rows[:1] == prefix
-        assert int(count) == len(rows) - 1 and cursor == rows[-1][1]
+        assert after[:3] == (thread, turn, cursor) and rows[:len(prefix)] == prefix
+        assert int(count) == len(rows) - len(prefix) and cursor == rows[-1][1]
         assert len(rows) == len({row[1] for row in rows})
         native = [json.loads(line) for line in run("audit")]
         assert [entry["turnId"] for entry in native] == [turn] * len(rows)
@@ -169,7 +172,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fino", type=lambda value: str(Path(value).resolve()), required=True)
     parser.add_argument("--codex", default=shutil.which("codex"))
+    parser.add_argument("--before-first-checkpoint", action="store_true",
+                        help="kill Fino after saving the turn ID, before storing any item")
     args = parser.parse_args()
     if args.codex is None:
         parser.error("Codex is required. Pass --codex or put codex on PATH.")
-    verify(args.fino, args.codex)
+    verify(args.fino, args.codex, args.before_first_checkpoint)
