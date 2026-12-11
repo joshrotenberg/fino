@@ -172,6 +172,8 @@ local function import(ctx: host.Context, db: sqlite.Connection, reviewer: string
                     "stored terminal item disagrees with the saved review result")
             end
             child.close_stdin()
+            -- The server can flush notifications after its last response and before exit.
+            while child.read_stdout() do end
             assert(child.wait().success, "Codex history reader failed")
         end)
     end)

@@ -118,8 +118,10 @@ async def read_native(codex, cwd, thread, turn):
         try:
             await asyncio.wait_for(proc.wait(), 5)
         except TimeoutError:
+            pass
+        finally:
             kill_session(proc.pid)
-            await proc.wait()
+            await asyncio.wait_for(proc.wait(), 5)
 
 
 def verify(args):
@@ -158,13 +160,15 @@ def verify(args):
                     deadline = time.monotonic() + 360
                     while not ready.exists():
                         if consumer.poll() is not None:
-                            raise RuntimeError(f"consumer exited before its checkpoint: {consumer.stderr.read()[-2048:]}")
+                            break
                         if time.monotonic() >= deadline:
                             raise RuntimeError("consumer timed out before its checkpoint")
                         time.sleep(0.05)
                 finally:
                     kill_session(consumer.pid)
                     stdout, stderr = consumer.communicate(timeout=10)
+                if not ready.exists():
+                    raise RuntimeError(f"consumer exited before its checkpoint: {stderr[-2048:]}")
                 assert consumer.returncode == -signal.SIGKILL and stdout == "", stderr
                 assert len(snapshot(db)[5]) == 1
             report = {"provider": "codex", "pr": args.pr, "base": args.base, "head": args.head, **snapshot(db)[6]}

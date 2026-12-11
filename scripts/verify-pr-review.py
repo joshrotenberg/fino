@@ -9,6 +9,7 @@ from pathlib import Path
 from contextlib import closing
 import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -133,6 +134,13 @@ def synthetic_history():
             if mode == "dirty" and not descending:
                 Path(os.environ["FINO_DIRTY_FILE"]).touch()
         print(json.dumps({"id": msg["id"], "result": result}), flush=True)
+    if mode == "burst":
+        # Finish in bounded time even when an old consumer waits with its pipe full.
+        signal.alarm(3)
+        for _ in range(256):
+            print(json.dumps({"method": "history/settled", "params": {"text": "x" * 4096}}))
+        sys.stdout.flush()
+        signal.alarm(0)
     return 0
 
 
@@ -149,6 +157,43 @@ def assert_reaped(pid):
     except ProcessLookupError:
         return
     raise AssertionError(f"reviewer {pid} still exists after Fino returned")
+
+
+def verify_failed_rehearsal_cleanup(scratch):
+    rehearsal = Path(__file__).with_name("verify-pr-review-journal.py").resolve()
+    broken = scratch / "early-exit"
+    marker = scratch / "leftover.pid"
+    broken.write_text(f"""#!{sys.executable}
+import os, pathlib, subprocess, sys
+# Inherit stderr to catch a blocking diagnostic read before the cleanup sweep.
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, process_group=0)
+pathlib.Path(os.environ["FINO_TEST_DESCENDANT"]).write_text(str(child.pid))
+if sys.argv[1] == "app-server":
+    sys.stdin.readline()
+sys.exit(7)
+""")
+    broken.chmod(0o700)
+    env = {**os.environ, "FINO_TEST_DESCENDANT": str(marker)}
+    checks = [
+        [sys.executable, rehearsal, "--fino", broken, "--codex", broken, "--checkout", scratch, "--pr", "1",
+         "--base", "a" * 40, "--head", "b" * 40, "--kill-after-checkpoint"],
+        [sys.executable, "-c", "import asyncio, runpy, sys; "
+         "asyncio.run(runpy.run_path(sys.argv[1])['read_native'](sys.argv[2], sys.argv[3], 'thread', 'turn'))",
+         rehearsal, broken, scratch],
+    ]
+    for command in checks:
+        failed = subprocess.run(command, env=env, text=True, capture_output=True, timeout=10)
+        assert failed.returncode and marker.exists(), failed
+        pid = int(marker.read_text())
+        marker.unlink()
+        for _ in range(50):
+            state = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "stat="], text=True, capture_output=True).stdout.strip()
+            if not state or state.startswith("Z"):
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("failed rehearsal left its child running")
 
 
 def verify(fino, scratch, sqlite):
@@ -237,6 +282,7 @@ def verify(fino, scratch, sqlite):
     assert run("clear")["outcome"] == "clear"
     assert git(checkout, "status", "--porcelain") == ""
     if sqlite:
+        verify_failed_rehearsal_cleanup(scratch)
         db = scratch / "review.sqlite3"
         original = run("journal", prefix=("--journal", db))
         ignored = checkout / "ignored"
@@ -248,6 +294,12 @@ def verify(fino, scratch, sqlite):
         def resume(mode, file=db, subject=checkout, **env):
             return subprocess.run([fino, entry, "--resume", file, subject, peer], cwd=caller,
                                   env={**os.environ, "FINO_HISTORY_TEST": mode, **env}, text=True, capture_output=True, timeout=20)
+        burst = scratch / "shutdown-burst.sqlite3"
+        assert run("journal", prefix=("--journal", burst), history="burst") == original
+        for expected in (2, 0):
+            drained = resume("burst", burst)
+            assert drained.returncode == 0 and json.loads(drained.stdout) == original, drained
+            assert drained.stderr.strip() == f"journal: imported {expected} items"
         for suffix in ("-journal", "-wal", "-shm"):
             fresh = scratch / "new.sqlite3"
             sidecar = Path(str(fresh) + suffix)
