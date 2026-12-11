@@ -58,7 +58,7 @@ The JSON records medians, p10 and p90, and the paired difference between on-load
 
 ## Release qualification
 
-Build on each native target. Use Python 3.11 or newer and the pinned stock Lua executables from the conformance fixture. On Windows, use the corresponding `.exe` paths. The scripts preserve LF fixture bytes and normalize Windows stdout line endings for the stock-Lua text comparisons.
+Build on each native target. Use Python 3.11 or newer and the pinned stock Lua executables from the conformance fixture. On Windows, use the corresponding `.exe` paths. Git checks out the Lua and Luau fixtures and dependency manifest with LF endings. The scripts preserve those bytes and normalize Windows stdout line endings for the stock-Lua text comparisons.
 
 ```sh
 cargo build --locked --release -p fino --features lua-conversion \
