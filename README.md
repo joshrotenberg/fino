@@ -68,6 +68,17 @@ For conversion on load, put `-- fino: lua51` or `-- fino: lua54` on the first no
 
 The experimental converter accepts a subset of Lua 5.1 and 5.4 and emits code with Luau runtime semantics. It preserves Lua 5.1's literal interpretation of legacy escape spellings such as `\x` and `\z`, supports single initialized Lua 5.4 `<const>` locals, and reports some incompatible constructs at their original locations. Source must use LF or CRLF line endings. Lua 5.4 integer arithmetic, proper tail calls, automatic LuaRocks package resolution, and native Lua extension modules are outside this preview's compatibility contract. [Stock Lua and LuaRocks qualification](crates/fino/examples/lua-conversion-rocks)
 
+### Convert an in-memory Lua graph from Rust
+
+`fino::lua_conversion::convert_graph` takes a logical entry path and a caller-owned resolver. Supply each module's source, Lua dialect, and resolved import map, including imports deferred inside functions. It returns converted modules and per-module source maps without opening files or starting a VM. Use `fino::bundle::pack_lua_graph` to serialize that graph as a source bundle. [Two-module Rust example](crates/fino/examples/lua_graph_bundle.rs)
+
+```sh
+cargo run --locked -p fino --features lua-conversion --example lua_graph_bundle -- emit graph.fino
+cargo run --locked -p fino --example lua_graph_bundle -- run graph.fino
+```
+
+The first command writes the bundle and prints its source maps as JSON. The second loads it in a fresh VM with conversion disabled and prints `42`. The bundle can also be loaded by calling `fino::bundle::SourceBundle::parse` and `load_module` in a Rust application.
+
 ## Edit a live row
 
 ```text
