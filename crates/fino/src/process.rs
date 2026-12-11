@@ -280,6 +280,25 @@ impl ProcessError {
         }
     }
 
+    /// Describe a failed launch. The child reports a failed chdir with the
+    /// same OS error as a missing executable, so name the working directory
+    /// when it is the part that cannot be entered.
+    #[cfg(unix)]
+    fn launch(command: &std::process::Command, program: &str, error: std::io::Error) -> Self {
+        let Some(cwd) = command.get_current_dir().filter(|cwd| !cwd.is_dir()) else {
+            return Self::spawn(program, error);
+        };
+        // Like the executable, report only the final component.
+        let name = cwd
+            .components()
+            .next_back()
+            .map_or(cwd.as_os_str(), |component| component.as_os_str());
+        Self {
+            os_code: error.raw_os_error(),
+            ..Self::new("spawn", format!("cwd {name:?}: {error}"))
+        }
+    }
+
     fn for_operation(mut self, operation: Operation) -> Self {
         self.operation = operation;
         self
@@ -664,7 +683,9 @@ mod unix {
         interrupt.check()?;
         let child = match command.spawn() {
             Ok(child) => child,
-            Err(error) => return Ok(Err(ProcessError::spawn(&request.argv[0], error))),
+            Err(error) => {
+                return Ok(Err(ProcessError::launch(&command, &request.argv[0], error)));
+            }
         };
         let started = Instant::now();
         let mut owned = OwnedChild::new(child);
