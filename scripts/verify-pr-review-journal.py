@@ -7,6 +7,8 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import signal
+import time
 import shutil
 import sqlite3
 import subprocess
@@ -45,6 +47,19 @@ def history_only():
             server.stdin.close()
             if server.wait(timeout=10):
                 raise RuntimeError("history server failed")
+
+
+def initial_reviewer():
+    # Delay only transport shutdown. By the time Fino closes stdin, it has committed page one.
+    exe = os.environ["FINO_AUDIT_CODEX"]
+    if sys.argv[1:2] != ["app-server"]:
+        os.execv(exe, [exe, *sys.argv[1:]])
+    parent = os.getppid()
+    subprocess.run([exe, *sys.argv[1:]], check=True)
+    Path(os.environ["FINO_CHECKPOINT_READY"]).touch()
+    deadline = time.monotonic() + 20
+    while os.getppid() == parent and time.monotonic() < deadline:
+        time.sleep(0.05)
 
 
 async def read_native(codex, cwd, thread, turn):
@@ -99,7 +114,31 @@ def verify(args):
             assert result.returncode == 0, result.stderr
             return json.loads(result.stdout), result.stderr.strip()
 
-        report, _ = run("--journal", db, args.checkout, str(args.pr), args.base, args.head, args.codex)
+        start = ["--journal", db, args.checkout, str(args.pr), args.base, args.head]
+        if args.kill_after_checkpoint:
+            first = work / "initial-reviewer"
+            first.write_bytes(Path(__file__).read_bytes())
+            first.chmod(0o700)
+            ready = work / "checkpoint-ready"
+            env["FINO_CHECKPOINT_READY"] = str(ready)
+            with subprocess.Popen([args.fino, ENTRY, *start, first], cwd=work, env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as consumer:
+                try:
+                    deadline = time.monotonic() + 360
+                    while not ready.exists():
+                        if consumer.poll() is not None:
+                            raise RuntimeError(f"consumer exited before its checkpoint: {consumer.stderr.read()[-2048:]}")
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError("consumer timed out before its checkpoint")
+                        time.sleep(0.05)
+                    assert len(snapshot(db)[5]) == 1
+                finally:
+                    consumer.kill()
+                    stdout, stderr = consumer.communicate(timeout=10)
+                assert consumer.returncode == -signal.SIGKILL and stdout == "", stderr
+            report = {"provider": "codex", "pr": args.pr, "base": args.base, "head": args.head, **snapshot(db)[6]}
+        else:
+            report, _ = run(*start, args.codex)
         before = snapshot(db)
         thread, turn, first, token, size, prefix, document = before
         assert len(prefix) == 1 and first == prefix[0][2] and token and size == 1
@@ -127,13 +166,16 @@ def verify(args):
 
 
 if __name__ == "__main__":
-    if os.environ.get("FINO_AUDIT_CODEX") and Path(sys.argv[0]).name == "history-reader":
+    if os.environ.get("FINO_CHECKPOINT_READY") and Path(sys.argv[0]).name == "initial-reviewer":
+        initial_reviewer()
+    elif os.environ.get("FINO_AUDIT_CODEX") and Path(sys.argv[0]).name == "history-reader":
         history_only()
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--fino", required=True, type=lambda name: Path(name).resolve())
         parser.add_argument("--codex", default=shutil.which("codex"))
         parser.add_argument("--checkout", required=True, type=lambda name: Path(name).resolve())
+        parser.add_argument("--kill-after-checkpoint", action="store_true", help="SIGKILL the first Fino consumer")
         parser.add_argument("--pr", required=True, type=int)
         parser.add_argument("--base", required=True)
         parser.add_argument("--head", required=True)

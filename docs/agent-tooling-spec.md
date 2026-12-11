@@ -93,12 +93,12 @@ fino scripts/pr-review.luau --resume "$journal"
 fino scripts/pr-review.luau --resume "$journal"
 ```
 
-Use an existing private directory for `scratch`. The first command validates the receipt from one Codex exec, records its thread ID, resolves its unique completed turn, and commits the first item and continuation. It then prints the usual JSON report and exits. A fresh consumer reopens the original clean detached checkout, reads the saved turn through a new local Codex app-server, and imports the remaining items. It checks the saved result against the provider's final message, prints the review on stdout, and reports the import count on stderr. A subsequent resume imports zero items. A restart requires the same provider history and pinned checkout. It can recover after losing the first Fino process and its app-server. An absent receipt, ambiguous turn, rejected continuation, or mismatched result fails the command. Resume never starts a model turn. A failure before the initial review receipt is saved leaves a reserved journal and requires explicit investigation.
+Use an existing private directory for `scratch`. The first command validates the receipt from one Codex exec, records its thread ID, resolves its unique completed turn, and commits the first item and continuation. It verifies the provider’s terminal item against the saved receipt and prints the usual JSON report and exits. A fresh consumer reopens the original clean detached checkout, reads the saved turn through a new local Codex app-server, and imports the remaining items. It checks the saved result against the provider's current final message before committing the terminal page, including on a zero-item retry, prints the review on stdout, and reports the import count on stderr. A subsequent resume imports zero items. A restart requires the same provider history and pinned checkout. It can recover after losing the first Fino process and its app-server. An absent receipt, ambiguous turn, rejected continuation, or mismatched result fails the command. Resume never starts a model turn. A failure before the initial review receipt is saved leaves a reserved journal and requires explicit investigation.
 
 Run the live acceptance check on a pinned review. It launches one real reviewer, then restricts restarted consumers to history reads. It compares every ordered item against a separate `thread/read` request and checks the result and unchanged journal on retry.
 
 ```sh
-python3 -B scripts/verify-pr-review-journal.py --fino target/debug/fino \
+python3 -B scripts/verify-pr-review-journal.py --kill-after-checkpoint --fino target/debug/fino \
   --checkout "$review_checkout" --pr 29 --base "$review_base" --head "$review_head"
 ```
 

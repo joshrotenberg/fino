@@ -24,15 +24,61 @@ local function reserve(ctx: host.Context, file: string, root: string)
     end)
 end
 
-local function threadId(events: string): string
+local function execute(ctx: host.Context, command: {string}, options: process.SpawnOptions, prompt: string, timeout: number): string
     local id: string? = nil
-    for line in events:gmatch("[^\n]+") do
-        local event = json.decode(line) :: {type: string, thread_id: string?}
-        if event.type == "thread.started" then
-            assert(not id and type(event.thread_id) == "string" and #event.thread_id > 0, "invalid review thread identity")
-            id = event.thread_id
-        end
-    end
+    local errorTail = ""
+    local status: process.ExitStatus? = nil
+    task.with_timeout(ctx, timeout / 1000, function()
+        task.scope(ctx, function(scope)
+            local child = process.spawn(ctx, scope, command, options)
+            scope.spawn(function()
+                child.write(prompt)
+                child.close_stdin()
+            end)
+            scope.spawn(function()
+                while true do
+                    local chunk = child.read_stderr()
+                    if not chunk then break end
+                    errorTail = (errorTail .. chunk):sub(-2048)
+                end
+            end)
+            -- Codex writes one compact JSON record per line. Only thread.started is needed.
+            -- Keep its short record; discard potentially multi-megabyte item bodies as they arrive.
+            local line = ""
+            local skipping = false
+            while true do
+                local chunk = child.read_stdout()
+                if not chunk then break end
+                local offset = 1
+                while offset <= #chunk do
+                    local stop = chunk:find("\n", offset, true)
+                    if not skipping then
+                        local part = chunk:sub(offset, if stop then stop - 1 else #chunk)
+                        if #line + #part > 4096 then
+                            assert((line .. part):match('^%s*{%s*"type"%s*:%s*"item%.'), "oversized Codex identity or status event")
+                            skipping = true
+                        else
+                            line ..= part
+                        end
+                    end
+                    if not stop then break end
+                    if not skipping then
+                        local event = json.decode(line) :: {type: string, thread_id: string?}
+                        if event.type == "thread.started" then
+                            assert(not id and type(event.thread_id) == "string" and #event.thread_id > 0,
+                                "invalid review thread identity")
+                            id = event.thread_id
+                        end
+                    end
+                    line, skipping, offset = "", false, stop + 1
+                end
+            end
+            assert(line == "" and not skipping, "incomplete Codex event stream")
+            status = child.wait()
+        end)
+    end)
+    local exit = assert(status)
+    assert(exit.success, ("Codex reviewer exited with status %d: %s"):format(exit.status, errorTail))
     return assert(id, "Codex did not return a review thread ID")
 end
 
@@ -89,17 +135,44 @@ local function import(ctx: host.Context, file: string, reviewer: string, review:
                 assert(message.id == nil, "unexpected Codex history request")
             end)
             local run = savedRun(ctx, file, request, review.thread)
+            -- Compare with the current provider even on a zero-item retry. Reject a changed
+            -- terminal page before handing it to catch_up for its atomic SQLite commit.
+            local last = request("thread/items/list", {
+                threadId = review.thread, turnId = run.id, sortDirection = "desc", limit = 1,
+            })
+            local terminal = assert((last.data :: {journal.ItemEntry})[1], "review turn is empty")
+            local function matches(entry: journal.ItemEntry): boolean
+                local text = entry.item.text
+                return entry.turnId == run.id and entry.item.id == terminal.item.id and entry.item.type == "agentMessage"
+                    and type(text) == "string" and text:match("^%s*(.-)%s*$") == review.document:match("^%s*(.-)%s*$")
+            end
+            assert(matches(terminal), "provider history disagrees with the saved review result")
+            local function checkedPage(method: string, params: {[string]: unknown}): {[string]: unknown}
+                local page = request(method, params)
+                local items = page.data :: {journal.ItemEntry}
+                for _, entry in items do
+                    if entry.item.id == terminal.item.id then
+                        assert(matches(entry), "terminal review item changed during import")
+                    end
+                end
+                if page.nextCursor == nil or page.nextCursor == json.null then
+                    local final = items[#items]
+                    assert((if final then final.item.id else run.cursor) == terminal.item.id,
+                        "provider traversal ended before the final review item")
+                end
+                return page
+            end
             if first then
-                journal.checkpoint_first(ctx, file, request, review.thread, run)
+                journal.checkpoint_first(ctx, file, checkedPage, review.thread, run)
                 added = 1
             else
-                added = journal.catch_up(ctx, file, request, review.thread, run)
+                added = journal.catch_up(ctx, file, checkedPage, review.thread, run)
                 sqlite.with_open(ctx, file, function(db)
-                    local row = assert(db:query([[SELECT text FROM events WHERE run_id = ? AND kind = 'agentMessage'
-                        ORDER BY position DESC LIMIT 1]], {run.id}).rows[1], "review history has no final message")
+                    local row = assert(db:query([[SELECT text FROM events WHERE run_id = ? AND item_id = ?]],
+                        {run.id, terminal.item.id}).rows[1], "missing terminal review item")
                     local text = row[1]
                     assert(type(text) == "string" and text:match("^%s*(.-)%s*$") == review.document:match("^%s*(.-)%s*$"),
-                        "provider history disagrees with the saved review result")
+                        "stored terminal item disagrees with the saved review result")
                 end)
             end
             child.close_stdin()
@@ -109,4 +182,4 @@ local function import(ctx: host.Context, file: string, reviewer: string, review:
     return added
 end
 
-return {reserve = reserve, thread_id = threadId, save = save, load = load, import = import}
+return {reserve = reserve, execute = execute, save = save, load = load, import = import}

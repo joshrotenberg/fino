@@ -197,18 +197,22 @@ Report up to 20 actionable findings introduced by the diff. Give a severity from
         local reviewEnvironment = table.clone(gitEnvironment)
         reviewEnvironment.TMPDIR = launch
         fs.write(ctx, schemaPath, schema)
-        local result = process.run(ctx, {
+        local command = {
             reviewer, "--ask-for-approval", "never", "exec",
             "--sandbox", "read-only", if file then "--json" else "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
             "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "plugins",
             "--color", "never", "--output-schema", schemaPath, "--output-last-message", resultPath, "-",
-        }, {
-            cwd = launch, env = reviewEnvironment, input = prompt,
-            ["timeout-ms"] = deadline, ["max-output"] = 4_194_304,
-        })
-        local stdout = checkedCommand(result, "Codex reviewer")
-        if file then thread = journal.thread_id(stdout) end
-        assert(result["stdin-complete"], "Codex did not accept the full review prompt")
+        }
+        if file then
+            thread = journal.execute(ctx, command, {cwd = launch, env = reviewEnvironment}, prompt, deadline)
+        else
+            local result = process.run(ctx, command, {
+                cwd = launch, env = reviewEnvironment, input = prompt,
+                ["timeout-ms"] = deadline, ["max-output"] = 4_194_304,
+            })
+            checkedCommand(result, "Codex reviewer")
+            assert(result["stdin-complete"], "Codex did not accept the full review prompt")
+        end
         local metadata = assert(fs.metadata(ctx, resultPath), "Codex did not write a review result")
         local size = metadata.size
         assert(size and size > 0, "Codex did not write a review result")
