@@ -421,6 +421,15 @@ assert(gzip.decompress(parts) == "first" .. string.char(0, 255))
 
 The decoder verifies each member’s CRC32 and uncompressed size before returning the complete result. An empty input stream, truncated member, damaged trailer or trailing nonmember bytes raises an error. An encoded empty member decompresses to an empty string. Optional filename and comment header fields may each contain up to 65,535 bytes.
 
+## Compute a SHA-256 checksum
+
+`require("@fino/hash").sha256(bytes)` returns the 64 lowercase hexadecimal digits of the SHA-256 digest. It hashes up to 16 MiB of Luau string bytes, including NUL and invalid UTF-8, and checks for interruption every 64 KiB. Pass `buffer.tostring(data)` to hash a Luau buffer. [SHA-256 specification](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) · [Strict fixture](crates/fino/examples/runtime-compat/fino-hash.luau)
+
+```luau
+local hash = require("@fino/hash")
+assert(hash.sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+```
+
 ## Compose named tasks
 
 The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](crates/fino/examples/toolkit-tasks.luau)

@@ -110,6 +110,13 @@ def check_toml(fino, lune, lute):
             print(f"{name} TOML encoding: configuration round trip")
 
 
+def check_hash(fino, lune, lute):
+    expected = "SHA-256 empty, ASCII, binary and block-boundary vectors"
+    for name, command in [("fino", [fino]), ("lune", [lune, "run"]), ("lute", [lute, "run"])]:
+        expect(f"{name} SHA-256", run([*command, HERE / f"{name}-hash.luau"]), [expected])
+        print(f"{name} SHA-256: {expected}")
+
+
 def check_gzip(fino, lune, lute):
     common = "binary round trip, external member, trailers and concatenation"
     for name, command, expected in [
@@ -1034,7 +1041,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_gzip, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
+    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_gzip, check_hash, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

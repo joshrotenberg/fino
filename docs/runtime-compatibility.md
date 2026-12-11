@@ -59,7 +59,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
 | Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. `@fino/tcp` provides plain and TLS outbound streams and IPv4 loopback listeners. |
-| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,yaml,array,regex,time,base64,gzip}`; hashing pending |
+| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,yaml,array,regex,time,base64,gzip,hash}` |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
 
 ## TOML decoding
@@ -97,6 +97,10 @@ On macOS arm64, Fino passed the RFC 4648 vectors and binary round trips and reje
 ## Gzip compression
 
 On macOS arm64, Fino and Lune 0.11.2 round-tripped binary strings and empty payloads, decoded a Python-produced gzip member and rejected a damaged CRC or a truncated trailer. Fino decoded all concatenated members and rejected trailing junk. Lune’s `serde.decompress("gzip", bytes)` returned the first member’s bytes in both cases. The Lute 1.0.0 probe verified resolution errors for the gzip and compression imports under `@std` and `@lute`, and for `@lune/serde`. [Shared workload](../crates/fino/examples/runtime-compat/gzip-workload.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-gzip.luau)
+
+## SHA-256 checksums
+
+On macOS arm64, Fino, Lune 0.11.2 and Lute 1.0.0 produced the same digests for empty, ASCII and binary inputs and for lengths on either side of SHA-256 padding and block boundaries. Fino’s `hash.sha256(bytes)` and Lune’s `serde.hash("sha256", bytes)` returned lowercase hexadecimal text. Lute’s `crypto.digest(crypto.hash.sha256, bytes)` returned 32 bytes in a buffer. The Lute adapter converted each byte to two hex digits for the shared assertions. [Shared vectors](../crates/fino/examples/runtime-compat/hash-workload.luau) · [Lute adapter](../crates/fino/examples/runtime-compat/lute-hash.luau)
 
 ## Filesystem
 
