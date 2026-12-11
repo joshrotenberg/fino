@@ -33,6 +33,7 @@ pub(crate) enum Module {
     TaskTypes,
     Tcp,
     Test,
+    Toml,
 }
 
 impl Module {
@@ -67,6 +68,7 @@ impl Module {
             "@fino/task-types" => Some(Self::TaskTypes),
             "@fino/tcp" => Some(Self::Tcp),
             "@fino/test" => Some(Self::Test),
+            "@fino/toml" => Some(Self::Toml),
             _ => None,
         }
     }
@@ -102,6 +104,7 @@ impl Module {
             Self::TaskTypes => "@fino/task-types.luau",
             Self::Tcp => "@fino/tcp.luau",
             Self::Test => "@fino/test.luau",
+            Self::Toml => "@fino/toml.luau",
         }
     }
 
@@ -113,6 +116,7 @@ impl Module {
             Self::LuneFs => Some(NativeModule::LuneFs),
             Self::LuneProcess => Some(NativeModule::LuneProcess),
             Self::SseParser => Some(NativeModule::SseParser),
+            Self::Toml => Some(NativeModule::Toml),
             _ => None,
         }
     }
@@ -155,6 +159,7 @@ impl Module {
             Self::TaskTypes => include_str!("../stdlib/task-types.luau"),
             Self::Tcp => include_str!("../stdlib/tcp.luau"),
             Self::Test => include_str!("../stdlib/test.luau"),
+            Self::Toml => include_str!("../stdlib/toml.luau"),
         }
     }
 }
@@ -168,6 +173,7 @@ pub(crate) enum NativeModule {
     LuneFs,
     LuneProcess,
     SseParser,
+    Toml,
 }
 
 impl NativeModule {
@@ -187,6 +193,7 @@ impl NativeModule {
             Self::LuneFs => crate::namespaces::lune_fs(lua),
             Self::LuneProcess => crate::namespaces::captured_lune_process(lua),
             Self::SseParser => crate::http::sse::module(lua),
+            Self::Toml => crate::toml::module(lua),
         }
     }
 }

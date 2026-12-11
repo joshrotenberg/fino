@@ -29,6 +29,7 @@ mod task_clock;
 mod task_resources;
 mod task_worker;
 mod tcp;
+mod toml;
 
 use std::path::Path;
 

@@ -94,6 +94,18 @@ def expect(name, result, expected):
         raise SystemExit(f"{name}: expected {expected!r}, got {actual!r}\nstderr: {result.stderr}")
 
 
+def check_toml(fino, lune, lute):
+    common = "nested tables and arrays, located error, "
+    for name, command, expected in [
+        ("fino", [fino], common + "string dates, rejected integer"),
+        ("lune", [lune, "run"], common + "table dates, rounded integer"),
+        ("lute", [lute, "run"], "TOML module unavailable"),
+    ]:
+        result = run([*command, HERE / f"{name}-toml.luau"])
+        expect(f"{name} TOML", result, [expected])
+        print(f"{name} TOML: {expected}")
+
+
 def check_paths(fino, lune, lute, scratch):
     (scratch / "existing").mkdir()
     (scratch / "path-compat.txt").write_bytes(b"control")
@@ -965,7 +977,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
+    for check in (check_toml, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

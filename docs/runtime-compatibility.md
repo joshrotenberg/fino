@@ -59,8 +59,20 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
 | Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. `@fino/tcp` provides plain and TLS outbound streams and IPv4 loopback listeners. |
-| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,array}`; other codecs, time, regex and crypto pending |
+| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,array}`; other codecs, time, regex and crypto pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
+
+## TOML decoding
+
+On macOS arm64 the shared fixture decoded nested tables, ordered arrays, an array of tables, scalar values, and both safe-integer boundaries in Fino and Lune 0.11.2. Both reported line 2, column 7 for a malformed value after a quoted non-ASCII key. The Fino CLI and a caller-owned Rust VM checked and ran the same strict entry. [Shared fixture](../crates/fino/examples/runtime-compat/toml-workload.luau) · [CLI and Rust tests](../crates/fino/tests/toml.rs)
+
+| Case | Fino `@fino/toml.decode` | Lune 0.11.2 `@lune/serde.decode("toml", text)` |
+| --- | --- | --- |
+| Date, time and date-time | String with the original TOML spelling | Table with a string at `$__toml_private_datetime` |
+| `1979-05-27 07:32:00.100-07:00` | Preserved the space separator and fractional precision | Formatted the wrapped value as `1979-05-27T07:32:00.1-07:00` |
+| Integer `9007199254740993` | Raised a safe-integer range error | Returned `9007199254740992` |
+
+Lute 1.0.0 could not run the decoding workload. Imports of `@std/toml`, `@lute/toml` and `@lune/serde` all failed in the pinned binary. [Lute probe](../crates/fino/examples/runtime-compat/lute-toml.luau)
 
 ## Filesystem
 
