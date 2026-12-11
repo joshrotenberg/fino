@@ -19,6 +19,10 @@ The check succeeds silently. The script encodes a configuration, decodes it agai
 - [Integration tests](crates/fino/tests) exercise the CLI and Rust host. They share runnable [examples](crates/fino/examples), including the pinned [runtime compatibility fixtures](crates/fino/examples/runtime-compat). Repository tools such as the [PR queue](scripts/pr-review-queue.luau) live under `scripts/`.
 - The top-level `src/`, `lua/`, `examples/` and `tests/` trees document the earlier Fennel runtime. The optional [fino-convert crate](crates/fino-convert) handles Lua source conversion for the current runtime. [Language history](docs/runtime-plan.md#language-boundary)
 
+## Propose a namespace
+
+Describe the workload and the closest existing API or package. You can open a proposal while the implementation and placement are still open questions. [Decision criteria](docs/runtime-namespaces.md#proposing-a-namespace) · [Namespace proposal form](https://github.com/joshrotenberg/fino/issues/new?template=namespace-proposal.yml)
+
 ## Check your change
 
 Check changes locally while hosted CI and public release work are deferred. Run the integration target for the behavior you changed. For the TOML example above, the target checks the strict Luau API and runs the same fixture through the CLI and an embedded VM.
