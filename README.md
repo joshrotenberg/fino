@@ -4,6 +4,8 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 Taro provides a separate Lisp-to-Luau compiler. Its generated Luau can use the same Fino runner and libraries as handwritten Luau. [Runtime direction and Lisp archives](docs/runtime-plan.md#language-boundary)
 
+To build Fino, test a change, and request review, see the [contributor guide](CONTRIBUTING.md).
+
 ## Run a script
 
 Build from the root of this checkout with Rust and Cargo. The runner embeds Luau 0.748 and its analyzer, so `fino check` works with the installed Fino binary. [Analyzer contract](docs/runtime-plan.md#runtime-contracts)
