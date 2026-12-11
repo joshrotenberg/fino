@@ -27,3 +27,60 @@ cargo test --locked --features sqlite --test sqlite
 The same strict Luau fixture runs against in-memory and file-backed databases from the CLI and a Rust-owned Lua VM. It checks bound data, NULL and BLOB round trips, the full signed integer representation, callback rollback, commit, and query deadlines. Rust reopens the database files to verify committed rows and the absence of rolled-back writes. An embedding can set its connection options before transferring ownership. On macOS arm64 both paths used bundled SQLite 3.54.1. The CLI reported that version from `sqlite_version()` and `otool` showed no dynamic SQLite library.
 
 [Luau fixture](../crates/fino/examples/sqlite.luau) · [Tests](../crates/fino/tests/sqlite.rs) · [Networking and data epic #10](https://github.com/joshrotenberg/fino/issues/10)
+
+
+## Batch an agent journal page
+
+`tx:execute_many(sql, rows)` prepares one statement and binds each row in order. It uses the same positional parameters and statement restrictions as `execute`. Pass a dense array of parameter arrays. An empty batch returns zero. A successful batch returns the total number of rows changed. Let any batch error leave the transaction callback so Fino rolls back the batch and other writes in that callback together.
+
+The journal fixture writes the page and its cursor in the same transaction. The failed run inserts one event before it hits a duplicate key. Its cursor update and that first insert roll back together. Each command below starts a new process. The source is synthetic and exposes stable cursors across restarts.
+
+```sh
+cargo build --locked -p fino --features sqlite
+fixture=crates/fino/examples/sqlite-agent-journal.luau
+target/debug/fino "$fixture" seed journal.sqlite3
+target/debug/fino "$fixture" fail journal.sqlite3   # Expected duplicate-key error
+target/debug/fino "$fixture" replay journal.sqlite3 # Cursor 2, events 1 and 2
+target/debug/fino "$fixture" resume journal.sqlite3 # Reads after cursor 2 and saves cursor 4
+target/debug/fino "$fixture" replay journal.sqlite3 # Cursor 4, events 1 through 4
+```
+
+[Runnable journal fixture](../crates/fino/examples/sqlite-agent-journal.luau) · [Cross-process test](../crates/fino/tests/sqlite.rs)
+
+## Resume a live Codex session
+
+The live example uses an authenticated Codex CLI with paginated app-server history. It stores the native thread ID, the turn ID, and the last imported item ID. Each restart reopens the same thread with `thread/resume` and requests the turn's persisted items after the saved ID. The exclusive item anchor skips the checkpoint itself. A primary key on the turn and item IDs rejects duplicate inserts. The item batch and its checkpoint commit together. [Codex app-server protocol](https://developers.openai.com/codex/app-server#list-thread-items)
+
+Run it from the repository root with a Fino binary built with SQLite. The smoke was verified with Codex CLI 0.176.0. Only the seed and follow-up send model prompts.
+
+```sh
+fixture=crates/fino/examples/sqlite-agent-journal-live.luau
+scratch=$(mktemp -d)
+db="$scratch/journal.sqlite3"
+codex_bin=$(command -v codex)
+fino=target/debug/fino
+
+"$fino" check "$fixture"
+"$fino" "$fixture" seed "$db" "$scratch" "$codex_bin" fino-lilac-73
+"$fino" "$fixture" catch-up "$db" "$scratch" "$codex_bin"
+"$fino" "$fixture" catch-up "$db" "$scratch" "$codex_bin" # Zero new items
+"$fino" "$fixture" follow-up "$db" "$scratch" "$codex_bin"
+"$fino" "$fixture" catch-up "$db" "$scratch" "$codex_bin" # Zero new items on either turn
+"$fino" "$fixture" replay "$db"
+```
+
+The seed waits for the native turn to finish, commits just its first stored item, and exits. A new process retrieves the remaining items. The follow-up test asks Codex to recall a marker from the first turn without supplying it again. Offline replay prints the stored items in turn and item order.
+
+[Live journal example](../crates/fino/examples/sqlite-agent-journal-live.luau)
+
+
+### Kill Fino during a live turn
+
+This opt-in smoke runs Codex app-server separately on a temporary loopback WebSocket. It starts a real turn in a read-only scratch workspace and holds a shell command at a file gate. Once Fino commits the first item, the verifier sends it `SIGKILL`. A fresh Fino process reconnects while the saved turn is still active. The verifier then opens the gate, waits for completion, and checks the catch-up.
+
+```sh
+cargo build --locked -p fino --features sqlite
+python3 crates/fino/examples/verify-sqlite-agent-crash.py --fino target/debug/fino
+```
+
+The verifier requires Python 3.11+ on POSIX. It compares the ordered IDs and full item payloads in SQLite with a separate read from Codex. On macOS with Codex CLI 0.176.0, one item survived the kill, three were recovered, and a further fresh process imported zero items. Codex app-server stays alive throughout. The audit covers persisted items. Transient streaming notifications such as individual token deltas have no cursor in this example. [Crash verifier](../crates/fino/examples/verify-sqlite-agent-crash.py)

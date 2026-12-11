@@ -1,0 +1,173 @@
+"""Opt-in live smoke for the SQLite journal. Uses an authenticated Codex CLI."""
+
+import argparse
+from contextlib import ExitStack, closing
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+import tomllib
+
+
+FIXTURE = Path(__file__).with_name("sqlite-agent-journal-live.luau").resolve()
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def disable_user_mcp():
+    config_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+    path = config_home / "config.toml"
+    if not path.is_file():
+        return []
+    with path.open("rb") as file:
+        names = tomllib.load(file).get("mcp_servers", {})
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in names), "unsupported MCP config key"
+    return [arg for name in names for arg in ("-c", f"mcp_servers.{name}.enabled=false")]
+
+
+def wait_for_socket(server, port, log):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and server.poll() is None:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.025)
+    raise RuntimeError(f"Codex did not start listening: {log.read_text()[-2000:]}")
+
+
+def wait_for_line(process, label, log, timeout):
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        if not selector.select(timeout=timeout):
+            raise RuntimeError(f"timed out waiting for {label}: {log.read_text()[-2000:]}")
+        fields = process.stdout.readline().rstrip("\n").split("\t")
+    assert fields[0] == label, (fields, log.read_text()[-2000:])
+    return fields[1:]
+
+
+def read_db(path):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        (thread,), = db.execute("SELECT id FROM session")
+        (turn, cursor), = db.execute("SELECT id, cursor FROM runs")
+        events = db.execute("""
+            SELECT run_id, item_id, position, kind, payload FROM events ORDER BY position
+        """).fetchall()
+        return thread, turn, cursor, events
+
+
+def verify(fino, codex):
+    subprocess.run([fino, "check", FIXTURE], check=True, timeout=30)
+    with tempfile.TemporaryDirectory(prefix="fino-agent-crash-") as temporary, ExitStack() as cleanup:
+        work = Path(temporary)
+        db = work / "journal.sqlite3"
+        gate = work / "allow-finish"
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        endpoint = f"ws://127.0.0.1:{port}"
+        server_log = work / "codex.stderr"
+        with server_log.open("w") as stderr:
+            server = subprocess.Popen(
+                [codex, "app-server", "--listen", endpoint, "--disable", "plugins",
+                 "--disable", "multi_agent", "--enable", "shell_tool",
+                 "-c", 'web_search="disabled"', *disable_user_mcp()],
+                cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr,
+            )
+        cleanup.callback(stop, server)
+        wait_for_socket(server, port, server_log)
+        # Release an active read-only command before tearing down the server on failure.
+        cleanup.callback(gate.touch)
+
+        def command(mode):
+            return [fino, FIXTURE, mode, db, work, endpoint]
+
+        def launch(mode):
+            log = work / f"{mode}.stderr"
+            with log.open("w") as stderr:
+                runner = subprocess.Popen(command(mode), cwd=work, text=True,
+                                          stdout=subprocess.PIPE, stderr=stderr)
+            cleanup.callback(runner.stdout.close)
+            cleanup.callback(stop, runner)
+            return runner, log
+
+        def run(mode):
+            output = subprocess.run(command(mode), cwd=work, text=True, capture_output=True, timeout=30)
+            assert output.returncode == 0, (mode, output.stderr)
+            return output.stdout.splitlines()
+
+        first, first_log = launch("arm-crash")
+        thread, turn, anchor = wait_for_line(first, "armed", first_log, 55)
+        before = read_db(db)
+        prefix = before[3]
+        assert before[:3] == (thread, turn, anchor), before
+        assert len(prefix) == 1 and prefix[0][:4] == (turn, anchor, 1, "userMessage"), prefix
+        assert not gate.exists()
+        first.kill()
+        assert first.wait(timeout=5) == -signal.SIGKILL
+        assert read_db(db) == before and server.poll() is None
+        print("SIGKILL: first process exited with one intact journal item", flush=True)
+
+        second, second_log = launch("recover")
+        resumed = wait_for_line(second, "reconnected", second_log, 12)
+        assert resumed == [thread, turn, "inProgress", anchor], resumed
+        assert second.pid != first.pid and server.poll() is None
+        print("Restart: same Codex server, thread, active turn, and committed cursor", flush=True)
+        gate.touch()
+        stdout, _ = second.communicate(timeout=40)
+        assert second.returncode == 0, second_log.read_text()[-2000:]
+        catch_up = stdout.strip().split("\t")
+        assert catch_up[:4] == ["catch-up", thread, turn, anchor], catch_up
+        count, cursor = catch_up[4:]
+
+        after = read_db(db)
+        rows = after[3]
+        assert after[:3] == (thread, turn, cursor) and rows[:1] == prefix
+        assert int(count) == len(rows) - 1 and cursor == rows[-1][1]
+        assert len(rows) == len({row[1] for row in rows})
+        native = [json.loads(line) for line in run("audit")]
+        assert [entry["turnId"] for entry in native] == [turn] * len(rows)
+        assert [entry["item"] for entry in native] == [json.loads(row[4]) for row in rows]
+        assert [row[1:4] for row in rows] == [
+            (entry["item"]["id"], position, entry["item"]["type"]) for position, entry in enumerate(native, 1)
+        ]
+        commands = [entry["item"] for entry in native if entry["item"]["type"] == "commandExecution"]
+        assert len(commands) == 1, commands
+        assert commands[0]["exitCode"] == 0 and commands[0]["aggregatedOutput"].strip() == "gate-open", commands
+        replies = [entry["item"]["text"] for entry in native if entry["item"]["type"] == "agentMessage"]
+        assert replies[-1].strip() == "FINO-RECOVERED", replies
+
+        retry = run("recover")
+        assert retry == [
+            "\t".join(("reconnected", thread, turn, "completed", cursor)),
+            "\t".join(("catch-up", thread, turn, cursor, "0", cursor)),
+        ], retry
+        assert read_db(db) == after
+        print(f"Audit: {len(rows)} ordered items match Codex exactly, {count} recovered, zero on retry")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fino", type=lambda value: str(Path(value).resolve()), required=True)
+    parser.add_argument("--codex", default=shutil.which("codex"))
+    args = parser.parse_args()
+    if args.codex is None:
+        parser.error("Codex is required. Pass --codex or put codex on PATH.")
+    verify(args.fino, args.codex)
