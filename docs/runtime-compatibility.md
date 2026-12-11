@@ -249,6 +249,10 @@ Fino's basename and dirname use the host's filename and parent components. The f
 
 Lune 0.11.2 rejected the `@lune/path` import. Its `fs.readFile` read through `existing/../path-compat.txt` and failed on `missing/../path-compat.txt`. The lexical normalizers returned `path-compat.txt` for the latter string. [Shared path workload](../crates/fino/examples/runtime-compat/path-workload.luau) · [Lune filesystem source](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/src/lib.rs)
 
+## Terminal input
+
+On macOS arm64, Fino, Lune 0.11.2 and Lute 1.0.0 copied the same 258-byte pipe input, including NUL, invalid UTF-8 and trailing CRLF. Fino’s `@fino/io.read(ctx, maxBytes)` accepts a caller-selected chunk size. A separate open-pipe fixture received a three-byte write immediately with a 4,096-byte request. Lune’s `@lune/stdio.readToEnd()` collects through EOF. Lute’s `@std/io.input()` returned the complete small pipe delivery and has no size parameter. [Fino example](../crates/fino/examples/stdio-bytes.luau) · [Lune probe](../crates/fino/examples/runtime-compat/lune-stdio-bytes.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-stdio-bytes.luau)
+
 ## Subprocesses
 
 One strict Luau `@lune/process.exec` workload now runs on Fino and pinned Lune 0.11.2 on macOS arm64. They returned matching status and byte fields in five cases covering nonzero exit, argv and cwd, environment overlay, binary captured streams, string and buffer input, default capture and a signal exit. Both raised on the sixth case, a missing executable. The Fino adapter uses the existing captured process provider. [Shared fixture](../crates/fino/examples/runtime-compat/lune-process-exec-workload.luau) · [Provider grant and supported modes](runtime-namespaces.md#captured-lune-processes)

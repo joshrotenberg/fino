@@ -212,6 +212,20 @@ def check_paths(fino, lune, lute, scratch):
     print("paths: Lune reads through an existing parent and reports a missing parent")
 
 
+def check_stdio_bytes(fino, lune, lute):
+    # One small pipe write, including every byte value and a trailing CRLF.
+    payload = bytes(range(256)) + b"\r\n"
+    for name, command in [
+        ("Fino", [fino, HERE.parent / "stdio-bytes.luau"]),
+        ("Lune", [lune, "run", HERE / "lune-stdio-bytes.luau"]),
+        ("Lute", [lute, "run", HERE / "lute-stdio-bytes.luau"]),
+    ]:
+        result = subprocess.run(command, input=payload, capture_output=True, timeout=10)
+        if result.returncode or result.stderr or result.stdout != payload:
+            raise SystemExit(f"{name} binary stdin: unexpected {result!r}")
+    print("Terminal input: Fino, Lune and Lute preserved all 258 piped bytes")
+
+
 def check_scheduler(fino, lune, lute):
     expect("Fino scheduler", run([fino, HERE / "fino-scheduler.luau"]), [SCHEDULER])
     expect("Lune scheduler", run([lune, "run", HERE / "lune-scheduler.luau"]), [SCHEDULER])
@@ -1077,7 +1091,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_gzip, check_hash, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_checksum_stream, check_tcp):
+    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_gzip, check_hash, check_stdio_bytes, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_checksum_stream, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

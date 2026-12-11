@@ -10,12 +10,23 @@ use fino::mlua::{Function, Lua, LuaString};
 const SCRIPT: &str = r#"--!strict
 local io = require("@fino/io")
 local types = require("@fino/io-types")
-type Context = types.InputContext & types.OutputContext
+type Context = types.InputContext & types.ByteInputContext & types.OutputContext & types.WriteContext
 local readLine = io["read-line"]
 return {
     nextLine = readLine,
+    nextBytes = io.read,
     main = function(ctx: Context, argv: {string})
-        if argv[1] == "copy" then
+        if argv[1] == "mixed" then
+            assert(io.read(ctx, 2) == "AB")
+            assert(readLine(ctx) == "rest")
+            assert(io.read(ctx, 1) == "C")
+        elseif argv[1] == "bytes" then
+            while true do
+                local chunk = io.read(ctx, 3)
+                if chunk == nil then break end
+                io.write(ctx, chunk)
+            end
+        elseif argv[1] == "copy" then
             while true do
                 local line = readLine(ctx)
                 if line == nil then break end
@@ -103,6 +114,18 @@ fn piped_repl_and_script_share_stdin_in_order() -> io::Result<()> {
 }
 
 #[test]
+fn byte_line_and_repl_reads_share_the_buffer() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.luau");
+    fs::write(&entry, SCRIPT)?;
+    let output = run(&entry, true, "mixed",
+        b"ABrest\r\nCworkspace.quantity\nnextBytes(ctx, 2)\nXYworkspace.quantity\nnextBytes(ctx, 1)\n")?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"4\n\"XY\"\n4\nnil\n");
+    Ok(())
+}
+
+#[test]
 fn an_embedded_host_supplies_its_own_byte_lines() -> fino::mlua::Result<()> {
     let dir = tempfile::tempdir()?;
     let entry = dir.path().join("entry.luau");
@@ -181,19 +204,25 @@ fn relocated_bundles_read_stdin() -> io::Result<()> {
     }
     build.close()?;
     for app in apps {
-        let mut child = Command::new(app)
-            .current_dir(install.path())
-            .env("PATH", "")
-            .arg("copy")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        child.stdin.take().unwrap().write_all(b"hello\r\n\ntail")?;
-        let output = child.wait_with_output()?;
-        assert!(output.status.success(), "{output:?}");
-        assert!(output.stderr.is_empty(), "{output:?}");
-        assert_eq!(output.stdout, b"hello\n\ntail\n");
+        let input = b"hello\r\n\n\0\xff\ntail";
+        for (mode, expected) in [
+            ("copy", &b"hello\n\n\0\xff\ntail\n"[..]),
+            ("bytes", &input[..]),
+        ] {
+            let mut child = Command::new(&app)
+                .current_dir(install.path())
+                .env("PATH", "")
+                .arg(mode)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            child.stdin.take().unwrap().write_all(input)?;
+            let output = child.wait_with_output()?;
+            assert!(output.status.success(), "{output:?}");
+            assert!(output.stderr.is_empty(), "{output:?}");
+            assert_eq!(output.stdout, expected, "{app:?} {mode}");
+        }
     }
     Ok(())
 }

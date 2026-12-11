@@ -66,29 +66,42 @@ def check(executable, entry, terminal):
                     expect(b"3\r\n")
                     expect(b"fino=> ")
                 else:
-                    os.write(master, b'workspace.quantity = 6; print("waiting"); nextLine(ctx)\r')
-                    expect(b"\r\nwaiting\r\n")
-                    assert not pending
-                    assert not select.select([master], [], [], 0.1)[0], "read did not wait for stdin"
-                    # Queue a line while the child is stopped, then let Ctrl-C
-                    # flush it before the reader can take it.
-                    child.send_signal(signal.SIGSTOP)
-                    _, status = os.waitpid(child.pid, os.WUNTRACED)
-                    assert os.WIFSTOPPED(status)
-                    os.write(master, b"discard me\r\x03")
-                    child.send_signal(signal.SIGCONT)
-                    expect(b"evaluation interrupted")
+                    os.write(master, b'require("@fino/task").with_timeout(ctx, 0.5, function() '
+                             b'print("awaiting byte"); workspace.readOK, workspace.readError = pcall(ctx.io.read, 1) end)\r')
+                    expect(b"\r\nawaiting byte\r\n")
+                    expect(b"evaluation deadline exceeded")
                     expect(b"fino=> ")
-                    os.write(master, b'(function() print("reading"); return nextLine(ctx) end)()\r')
-                    expect(b"\r\nreading\r\n")
-                    os.write(master, b"fresh input\r")
-                    expect(b'"fresh input"\r\n')
+                    os.write(master, b'workspace.readOK == false and string.find(tostring(workspace.readError), '
+                             b'"evaluation deadline exceeded", 1, true) ~= nil\r')
+                    expect(b"\r\ntrue\r\n")
                     expect(b"fino=> ")
-                    os.write(master, b'(function() print("waiting for EOF"); return nextLine(ctx) end)()\r')
-                    expect(b"\r\nwaiting for EOF\r\n")
-                    os.write(master, b"\x04")
-                    expect(b"nil\r\n")
-                    expect(b"fino=> ")
+                    for native_read, expected in [
+                        (b"nextLine(ctx)", b'"fresh input"\r\n'),
+                        (b"nextBytes(ctx, 128)", b'"fresh input\\n"\r\n'),
+                    ]:
+                        os.write(master, b'workspace.quantity = 6; print("waiting"); ' + native_read + b"\r")
+                        expect(b"\r\nwaiting\r\n")
+                        assert not pending
+                        assert not select.select([master], [], [], 0.1)[0], "read did not wait for stdin"
+                        # Queue a line while the child is stopped, then let Ctrl-C
+                        # flush it before the reader can take it.
+                        child.send_signal(signal.SIGSTOP)
+                        _, status = os.waitpid(child.pid, os.WUNTRACED)
+                        assert os.WIFSTOPPED(status)
+                        os.write(master, b"discard me\r\x03")
+                        child.send_signal(signal.SIGCONT)
+                        expect(b"evaluation interrupted")
+                        expect(b"fino=> ")
+                        os.write(master, b'(function() print("reading"); return ' + native_read + b" end)()\r")
+                        expect(b"\r\nreading\r\n")
+                        os.write(master, b"fresh input\r")
+                        expect(expected)
+                        expect(b"fino=> ")
+                        os.write(master, b'(function() print("waiting for EOF"); return ' + native_read + b" end)()\r")
+                        expect(b"\r\nwaiting for EOF\r\n")
+                        os.write(master, b"\x04")
+                        expect(b"nil\r\n")
+                        expect(b"fino=> ")
                     os.write(master, b"workspace.quantity\r")
                     expect(b"\r\n6\r\n")
                     expect(b"fino=> ")
