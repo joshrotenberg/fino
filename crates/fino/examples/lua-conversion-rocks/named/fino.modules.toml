@@ -1,0 +1,5 @@
+[packages]
+lunajson = { root = "vendor", untyped = true }
+
+[aliases]
+jsonalias = "./vendor/lunajson.lua"
