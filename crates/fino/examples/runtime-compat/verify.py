@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import time
 from urllib.parse import urlsplit
 
@@ -259,6 +259,48 @@ def check_websocket(fino, lune, lute):
                     server.kill()
                     server.communicate()
     print("WebSockets: Fino, Lune, and Lute exchanged text and binary messages with Fino's loopback listener")
+
+
+def check_sse(fino, lune, lute):
+    cases = [("fino", [fino], True), ("lune", [lune, "run"], False), ("lute", [lute, "run"], False)]
+    env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+    for name, command, expected_early in cases:
+        acknowledged = Event()
+        observations = []
+
+        class Events(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                if urlsplit(self.path).path == "/ack":
+                    acknowledged.set()
+                    self.send_response(204)
+                    self.end_headers()
+                    return
+                first, second = b"data: first\n\n", b"data: second\n\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(first) + len(second)))
+                self.end_headers()
+                self.wfile.write(first)
+                self.wfile.flush()
+                observations.append(acknowledged.wait(2))
+                self.wfile.write(second)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Events) as listener:
+            url = f"http://127.0.0.1:{listener.server_port}"
+            worker = Thread(target=listener.serve_forever)
+            worker.start()
+            try:
+                expect(f"{name} event stream", run([*command, HERE / f"{name}-sse.luau", url], env=env),
+                       ["sse: received both events"])
+                if observations != [expected_early]:
+                    raise SystemExit(f"{name}: expected acknowledgement before EOF={expected_early}, got {observations!r}")
+            finally:
+                listener.shutdown()
+                worker.join()
+    print("Server-Sent Events: Fino acknowledged the first event before EOF; Lune and Lute HTTP request APIs buffered the response")
 
 
 def check_mkdir(name, command, scratch):
@@ -810,7 +852,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_scheduler, check_http, check_http_redirects, check_websocket):
+    for check in (check_scheduler, check_http, check_http_redirects, check_websocket, check_sse):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

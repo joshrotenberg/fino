@@ -1,0 +1,17 @@
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local http = require("@fino/http")
+local sse = require("@fino/sse")
+local task = require("@fino/task")
+local ctx, args = host.arguments(...)
+local url = assert(args[1])
+task.with_timeout(ctx, 6, function()
+    task.scope(ctx, function(scope)
+        local stream = sse.open(ctx, scope, url .. "/events")
+        assert(assert(stream.next()).data == "first")
+        assert(http.request(ctx, scope, url .. "/ack").status == 204)
+        assert(assert(stream.next()).data == "second" and stream.next() == nil)
+    end)
+end)
+print("sse: received both events")

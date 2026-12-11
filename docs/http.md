@@ -87,3 +87,23 @@ assert(socket.receive() == nil)
 - This dedicated loopback listener accepts native peers and responds with HTTP 403 when a handshake supplies an `Origin` header. [WebSocket origin handling](https://www.rfc-editor.org/rfc/rfc6455.html#section-10.2)
 
 [Loopback fixture](../crates/fino/examples/websocket-loopback.luau) · [Outbound client example](../crates/fino/examples/websocket-client.luau) · [Host and CLI TLS tests](../crates/fino/tests/websocket_loopback/wss.rs)
+
+## Server-Sent Events
+
+`@fino/sse` reads one event stream through the same HTTP provider and task scope. `sse.open(ctx, scope, url, options?)` takes the standard HTTP request options, defaults to GET, and sets `Accept: text/event-stream` if the caller has supplied no Accept header. A successful stream needs status 200, a single `text/event-stream` Content-Type, and absent or identity Content-Encoding. Status 204 returns an empty stream. Invalid responses raise an error and release the response.
+
+```luau
+local sse = require("@fino/sse")
+local stream = sse.open(ctx, scope, url)
+local event = stream.next()
+while event ~= nil do
+    print(event.event, event.id, event.data)
+    event = stream.next()
+end
+```
+
+- `next()` yields for one event or returns `nil` at EOF. A stream supports one pending read. Cancelling that reader task allows another task in the same scope to continue from the buffered data. Each event exposes `event` (default `"message"`), `data`, and the current `id`. The decoder handles split UTF-8, an initial BOM, LF, CRLF, and CR. It replaces malformed UTF-8, joins multiline data with newlines, and discards the unfinished event at EOF.
+- `last_event_id()` exposes the ID committed by the last complete event block. `retry_ms()` exposes the latest valid retry interval as an exact Luau integer, up to `2^53 - 1`. Callers can use these values to open another stream, including passing `Last-Event-ID` in the request headers.
+- `close()` releases the HTTP response and discards buffered event data. The owning scope also releases the response on a deadline or cancellation. The decoder limits each raw line and the assembled data buffer to 1 MiB, including the newlines between data fields.
+
+[Event-stream specification](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) · [CLI and embedding fixture](../crates/fino/examples/sse-loopback.luau)

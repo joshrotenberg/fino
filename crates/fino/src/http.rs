@@ -19,6 +19,7 @@ mod client;
 mod endpoint;
 mod resolve;
 mod server;
+pub(crate) mod sse;
 pub(crate) mod tls;
 mod websocket;
 

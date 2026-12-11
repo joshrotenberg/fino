@@ -25,6 +25,8 @@ pub(crate) enum Module {
     Path,
     PathTypes,
     Process,
+    Sse,
+    SseParser,
     Sqlite,
     Task,
     TaskTypes,
@@ -55,6 +57,8 @@ impl Module {
             "@fino/path" => Some(Self::Path),
             "@fino/path-types" => Some(Self::PathTypes),
             "@fino/process" => Some(Self::Process),
+            "@fino/sse" => Some(Self::Sse),
+            "@fino/sse-parser" => Some(Self::SseParser),
             "@fino/sqlite" => Some(Self::Sqlite),
             "@fino/task" => Some(Self::Task),
             "@fino/task-types" => Some(Self::TaskTypes),
@@ -86,6 +90,8 @@ impl Module {
             Self::Path => "@fino/path.luau",
             Self::PathTypes => "@fino/path-types.luau",
             Self::Process => "@fino/process.luau",
+            Self::Sse => "@fino/sse.luau",
+            Self::SseParser => "@fino/sse-parser.luau",
             Self::Sqlite => "@fino/sqlite.luau",
             Self::Task => "@fino/task.luau",
             Self::TaskTypes => "@fino/task-types.luau",
@@ -99,6 +105,7 @@ impl Module {
             Self::Json => Some(NativeModule::Json),
             Self::LuneFs => Some(NativeModule::LuneFs),
             Self::LuneProcess => Some(NativeModule::LuneProcess),
+            Self::SseParser => Some(NativeModule::SseParser),
             _ => None,
         }
     }
@@ -133,6 +140,8 @@ impl Module {
             Self::Path => include_str!("../stdlib/path.luau"),
             Self::PathTypes => include_str!("../stdlib/path-types.luau"),
             Self::Process => include_str!("../stdlib/process.luau"),
+            Self::Sse => include_str!("../stdlib/sse.luau"),
+            Self::SseParser => include_str!("../stdlib/sse-parser.luau"),
             Self::Sqlite => include_str!("../stdlib/sqlite.luau"),
             Self::Task => include_str!("../stdlib/task.luau"),
             Self::TaskTypes => include_str!("../stdlib/task-types.luau"),
@@ -148,6 +157,7 @@ pub(crate) enum NativeModule {
     Json,
     LuneFs,
     LuneProcess,
+    SseParser,
 }
 
 impl NativeModule {
@@ -165,6 +175,7 @@ impl NativeModule {
             Self::Json => crate::json::module(lua),
             Self::LuneFs => crate::namespaces::lune_fs(lua),
             Self::LuneProcess => crate::namespaces::captured_lune_process(lua),
+            Self::SseParser => crate::http::sse::module(lua),
         }
     }
 }

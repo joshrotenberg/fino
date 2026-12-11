@@ -18,6 +18,8 @@ use fino::{
 mod peer_fixture;
 #[path = "http_loopback/redirects.rs"]
 mod redirects;
+#[path = "http_loopback/sse.rs"]
+mod sse;
 #[path = "http_loopback/tls.rs"]
 mod tls;
 

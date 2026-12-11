@@ -58,7 +58,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and a CLI test runner. Luau lint, editor setup and an `@std/test` adapter remain open. |
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
-| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. TLS listeners and general sockets remain open. |
+| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. TLS listeners and general sockets remain open. |
 | Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,array}`; other codecs, time, regex and crypto pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
 
@@ -263,6 +263,10 @@ Fino also exercised empty messages, explicit close, deadlines during a handshake
 Fino's secure WebSocket client shares the HTTP resolver and certificate roots. A local TLS peer echoed text and binary frames from the same strict script in the CLI and a Rust host. The CLI tested a DNS name over TLS 1.3, and the host tested an IP subject alternative name over TLS 1.2. The fixtures distinguish certificate failures from a rejected upgrade and confirm deadline cleanup during a stalled TLS handshake. [Secure WebSocket tests](../crates/fino/tests/websocket_loopback/wss.rs)
 
 In a separate macOS arm64 probe, all three clients rejected a private CA under their default trust settings. Fino reached the upgrade with `FINO_HTTP_CA_FILE` and `wss://localhost.`, preserving the URL authority and sending `localhost` as the TLS server name. Lune 0.11.2 and Lute 1.0.0 rejected the same certificate when launched with `SSL_CERT_FILE` and `CURL_CA_BUNDLE` set to the CA file. [Fino trust settings](http.md#https-trust)
+
+### Server-Sent Events
+
+The macOS arm64 loopback fixture sends two events and waits for a separate acknowledgement after the first one. Fino's typed `@fino/sse` reader acknowledged it before EOF. Lune 0.11.2's `@lune/net.request` and Lute 1.0.0's `@std/net.request` returned the complete body after EOF. Fino's CLI and Rust fixture also checks split UTF-8 and newlines, cancellation and deadline cleanup, and a follow-up stream in the same VM. [Compatibility verifier](../crates/fino/examples/runtime-compat/verify.py) · [SSE API](http.md#server-sent-events)
 
 ## First compatibility choices
 
