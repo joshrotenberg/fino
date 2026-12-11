@@ -436,18 +436,21 @@ fn trusted_temp_directory(directory: &std::path::Path) -> bool {
 }
 
 #[cfg(unix)]
-fn snapshot_file_in(
+fn snapshot_directory_in(
     directories: impl Iterator<Item = std::path::PathBuf>,
-) -> std::io::Result<tempfile::NamedTempFile> {
+) -> std::io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut private = tempfile::Builder::new();
+    private.permissions(std::fs::Permissions::from_mode(0o700));
     for directory in directories {
         // Use the canonical parent both for inspection and for the later SQLite open.
         let Ok(directory) = directory.canonicalize() else {
             continue;
         };
         if trusted_temp_directory(&directory)
-            && let Ok(file) = tempfile::NamedTempFile::new_in(directory)
+            && let Ok(workspace) = private.tempdir_in(directory)
         {
-            return Ok(file);
+            return Ok(workspace);
         }
     }
     Err(std::io::Error::other(
@@ -455,7 +458,7 @@ fn snapshot_file_in(
     ))
 }
 
-fn snapshot_file() -> std::io::Result<tempfile::NamedTempFile> {
+fn snapshot_directory() -> std::io::Result<tempfile::TempDir> {
     #[cfg(unix)]
     {
         // Match the default Unix SQLite VFS search order while creating a real,
@@ -467,10 +470,10 @@ fn snapshot_file() -> std::io::Result<tempfile::NamedTempFile> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
         let defaults = ["/var/tmp", "/usr/tmp", "/tmp"].map(PathBuf::from);
-        snapshot_file_in(configured.chain(defaults))
+        snapshot_directory_in(configured.chain(defaults))
     }
     #[cfg(not(unix))]
-    tempfile::NamedTempFile::new()
+    tempfile::tempdir()
 }
 
 /// Copy in page-sized steps. SQLite releases its source lock after each step and
@@ -560,8 +563,8 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
                 ));
             }
             // A named file stays disk-backed even with SQLITE_TEMP_STORE=3.
-            let destination = snapshot_file().map_err(Error::external)?;
-            let copy = snapshot(&path, destination.path())?;
+            let destination = snapshot_directory().map_err(Error::external)?;
+            let copy = snapshot(&path, &destination.path().join("snapshot.db"))?;
             with_connection(lua, copy, |db| {
                 InterruptHandle::check_active()?;
                 callback.call::<MultiValue>(db)
@@ -580,14 +583,15 @@ mod tests {
     #[test]
     fn snapshot_uses_the_first_available_directory_and_errors_on_exhaustion() -> std::io::Result<()>
     {
-        let first = tempfile::tempdir()?;
-        let second = tempfile::tempdir()?;
+        let first = tempfile::tempdir_in("/tmp")?;
+        let second = tempfile::tempdir_in("/tmp")?;
         let missing = first.path().join("does-not-exist");
         for (preferred, expected) in [(first.path(), first.path()), (&missing, second.path())] {
-            let file =
-                snapshot_file_in([preferred.to_owned(), second.path().to_owned()].into_iter())?;
+            let directory = snapshot_directory_in(
+                [preferred.to_owned(), second.path().to_owned()].into_iter(),
+            )?;
             assert_eq!(
-                file.path().parent(),
+                directory.path().parent(),
                 Some(expected.canonicalize()?.as_path())
             );
         }
@@ -597,21 +601,25 @@ mod tests {
         std::fs::create_dir_all(&nested)?;
         std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o700))?;
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777))?;
-        let chosen = snapshot_file_in(
+        let chosen = snapshot_directory_in(
             [shared.clone(), nested.clone(), second.path().to_owned()].into_iter(),
         )?;
         assert_eq!(
             chosen.path().parent(),
             Some(second.path().canonicalize()?.as_path())
         );
-        assert!(snapshot_file_in([nested].into_iter()).is_err());
+        assert!(snapshot_directory_in([nested].into_iter()).is_err());
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777))?;
-        let chosen = snapshot_file_in([shared.clone()].into_iter())?;
+        let chosen = snapshot_directory_in([shared.clone()].into_iter())?;
+        assert_eq!(
+            std::fs::metadata(chosen.path())?.permissions().mode() & 0o777,
+            0o700
+        );
         assert_eq!(
             chosen.path().parent(),
             Some(shared.canonicalize()?.as_path())
         );
-        assert!(snapshot_file_in([missing].into_iter()).is_err());
+        assert!(snapshot_directory_in([missing].into_iter()).is_err());
         Ok(())
     }
 
