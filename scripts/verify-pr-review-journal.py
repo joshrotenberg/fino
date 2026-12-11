@@ -19,6 +19,31 @@ import tempfile
 ENTRY = Path(__file__).with_name("pr-review.luau").resolve()
 
 
+def kill_session(leader):
+    # Fino places each spawned provider in its own process group. POSIX session
+    # membership survives reparenting if the consumer has already exited.
+    signaled = set()
+    while True:
+        members = subprocess.check_output(["/bin/ps", "-ax", "-o", "pid="], text=True).split()
+        groups = set()
+        for member in members:
+            try:
+                pid = int(member)
+                if os.getsid(pid) == leader:
+                    groups.add(os.getpgid(pid))
+            except ProcessLookupError:
+                pass
+        new_groups = groups - signaled
+        if not new_groups:
+            return
+        for group in new_groups:
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        signaled.update(new_groups)
+
+
 def snapshot(file):
     with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True)) as db:
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
@@ -65,7 +90,7 @@ def initial_reviewer():
 async def read_native(codex, cwd, thread, turn):
     # Independent reference: read the completed native turn in one request, without journal cursors.
     proc = await asyncio.create_subprocess_exec(
-        codex, "app-server", "--disable", "plugins", cwd=cwd, stdin=asyncio.subprocess.PIPE,
+        codex, "app-server", "--disable", "plugins", cwd=cwd, start_new_session=True, stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=32 * 1024 * 1024,
     )
 
@@ -93,7 +118,7 @@ async def read_native(codex, cwd, thread, turn):
         try:
             await asyncio.wait_for(proc.wait(), 5)
         except TimeoutError:
-            proc.kill()
+            kill_session(proc.pid)
             await proc.wait()
 
 
@@ -109,10 +134,16 @@ def verify(args):
         env = {**os.environ, "FINO_AUDIT_CODEX": args.codex}
 
         def run(*command):
-            result = subprocess.run([args.fino, ENTRY, *command], cwd=work, env=env, timeout=360,
-                                    capture_output=True, text=True)
-            assert result.returncode == 0, result.stderr
-            return json.loads(result.stdout), result.stderr.strip()
+            with subprocess.Popen([args.fino, ENTRY, *command], cwd=work, env=env, start_new_session=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as consumer:
+                try:
+                    stdout, stderr = consumer.communicate(timeout=360)
+                    assert consumer.returncode == 0, stderr
+                    return json.loads(stdout), stderr.strip()
+                except BaseException:
+                    kill_session(consumer.pid)
+                    consumer.communicate(timeout=10)
+                    raise
 
         start = ["--journal", db, args.checkout, str(args.pr), args.base, args.head]
         if args.kill_after_checkpoint:
@@ -121,7 +152,7 @@ def verify(args):
             first.chmod(0o700)
             ready = work / "checkpoint-ready"
             env["FINO_CHECKPOINT_READY"] = str(ready)
-            with subprocess.Popen([args.fino, ENTRY, *start, first], cwd=work, env=env,
+            with subprocess.Popen([args.fino, ENTRY, *start, first], cwd=work, env=env, start_new_session=True,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as consumer:
                 try:
                     deadline = time.monotonic() + 360
@@ -132,7 +163,7 @@ def verify(args):
                             raise RuntimeError("consumer timed out before its checkpoint")
                         time.sleep(0.05)
                 finally:
-                    consumer.kill()
+                    kill_session(consumer.pid)
                     stdout, stderr = consumer.communicate(timeout=10)
                 assert consumer.returncode == -signal.SIGKILL and stdout == "", stderr
                 assert len(snapshot(db)[5]) == 1

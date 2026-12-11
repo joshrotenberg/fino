@@ -100,6 +100,14 @@ def synthetic_history():
             continue
         method, params = msg["method"], msg["params"]
         if method == "initialize":
+            if name := os.environ.get("FINO_PROBE_OWNER"):
+                with closing(sqlite3.connect(name, timeout=0)) as candidate:
+                    try:
+                        candidate.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError as failure:
+                        assert failure.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                    else:
+                        raise AssertionError("writer entered during history import")
             if name := os.environ.get("FINO_REPLACE_JOURNAL"):
                 os.replace(name + ".substitute", name)
             result = {}
@@ -257,7 +265,7 @@ def verify(fino, scratch, sqlite):
                 active = resume("normal", busy)
                 assert active.returncode and not active.stdout and "busy" in active.stderr, active
                 writer.rollback()
-            assert resume("normal", busy).stderr.strip() == "journal: imported 2 items"
+            assert resume("normal", busy, FINO_PROBE_OWNER=str(busy)).stderr.strip() == "journal: imported 2 items"
 
         # A crashed WAL writer leaves committed data in the WAL, including the real receipt.
         wal_hot = scratch / "wal-receipt.sqlite3"

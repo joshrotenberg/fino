@@ -17,14 +17,29 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
-// unix-excl takes its process-wide exclusive lock at the first VFS lock request
-// and retains it until close. Prime it before SQL can recover a hot journal.
-fn claim(connection: &Connection) -> mlua::Result<()> {
+// unix-excl keeps an OS process lock until the last SQLite handle closes.
+// An exclusive VFS lock also excludes other SQLite handles in this process
+// while the caller inspects the unmodified source, before any SQL recovery.
+struct ValidationLock<'a> {
+    _connection: &'a Connection,
+    file: *mut ffi::sqlite3_file,
+    unlock: unsafe extern "C" fn(*mut ffi::sqlite3_file, i32) -> i32,
+}
+
+impl Drop for ValidationLock<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the borrowed connection owns the file and its VFS method table.
+        unsafe {
+            (self.unlock)(self.file, ffi::SQLITE_LOCK_NONE);
+        }
+    }
+}
+
+fn claim(connection: &Connection) -> mlua::Result<ValidationLock<'_>> {
     let mut file: *mut ffi::sqlite3_file = ptr::null_mut();
-    // SAFETY: this connection is exclusively borrowed by this thread. SQLite owns
-    // the main file and its method table until the connection closes. Pair the
-    // VFS lock/unlock so the pager starts with its normal logical lock state.
-    let result = unsafe {
+    // SAFETY: SQLite owns the main file and its method table for the lifetime
+    // of the borrowed connection. The guard releases all acquired VFS locks.
+    unsafe {
         let rc = ffi::sqlite3_file_control(
             connection.handle(),
             c"main".as_ptr(),
@@ -41,17 +56,19 @@ fn claim(connection: &Connection) -> mlua::Result<()> {
         let unlock = methods
             .xUnlock
             .ok_or_else(|| Error::runtime("SQLite file cannot be unlocked"))?;
-        let rc = lock(file, ffi::SQLITE_LOCK_SHARED);
-        if rc == ffi::SQLITE_OK {
-            unlock(file, ffi::SQLITE_LOCK_NONE)
-        } else {
-            rc
+        if lock(file, ffi::SQLITE_LOCK_SHARED) != ffi::SQLITE_OK {
+            return Err(Error::runtime("review journal is busy"));
         }
-    };
-    if result != ffi::SQLITE_OK {
-        return Err(Error::runtime("review journal is busy"));
+        let guard = ValidationLock {
+            _connection: connection,
+            file,
+            unlock,
+        };
+        if lock(file, ffi::SQLITE_LOCK_EXCLUSIVE) != ffi::SQLITE_OK {
+            return Err(Error::runtime("review journal is busy"));
+        }
+        Ok(guard)
     }
-    Ok(())
 }
 
 fn check_identity(connection: &Connection, file: &File, path: &Path) -> mlua::Result<()> {
@@ -104,40 +121,7 @@ fn sidecars(path: &Path, creating: bool, destination: Option<&Path>) -> mlua::Re
     Ok(())
 }
 
-pub(super) fn with_owned(
-    lua: &Lua,
-    path: &Path,
-    validate: Option<Function>,
-    callback: Function,
-) -> mlua::Result<MultiValue> {
-    let creating = validate.is_none();
-    if creating {
-        sidecars(path, true, None)?;
-    }
-    if !creating {
-        let meta = fs::symlink_metadata(path).map_err(Error::external)?;
-        if !meta.is_file() {
-            return Err(Error::runtime("expected a regular SQLite journal"));
-        }
-        if meta.nlink() != 1 {
-            return Err(Error::runtime(
-                "review journal must have a single filesystem link",
-            ));
-        }
-    }
-    // Retain this descriptor through SQLite close: closing any fd for this inode
-    // mid-session would release process-associated POSIX record locks.
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(creating)
-        .mode(0o600)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(path)
-        .map_err(Error::external)?;
-    if !file.metadata().map_err(Error::external)?.is_file() {
-        return Err(Error::runtime("expected a regular SQLite journal"));
-    }
+fn open_connection(path: &Path) -> mlua::Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
         | OpenFlags::SQLITE_OPEN_NOFOLLOW
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -149,7 +133,69 @@ pub(super) fn with_owned(
     {
         return Err(Error::runtime("review journal requires writable ownership"));
     }
-    claim(&connection)?;
+    Ok(connection)
+}
+
+// Lock the private inode before publishing its name. Another process can see
+// either no destination or a database that the starter already owns.
+fn publish_claimed(path: &Path) -> mlua::Result<Connection> {
+    sidecars(path, true, None)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let staged = tempfile::NamedTempFile::new_in(parent)
+        .map_err(Error::external)?
+        .into_temp_path();
+    let owner = open_connection(&staged)?;
+    let lock = claim(&owner)?;
+    staged
+        .persist_noclobber(path)
+        .map_err(|e| Error::external(e.error))?;
+    drop(lock);
+    Ok(owner)
+}
+
+pub(super) fn with_owned(
+    lua: &Lua,
+    path: &Path,
+    validate: Option<Function>,
+    callback: Function,
+) -> mlua::Result<MultiValue> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::runtime("expected a database filename"))?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let path = parent.canonicalize().map_err(Error::external)?.join(name);
+    let path = path.as_path();
+    // Declare the raw copy descriptor before the SQLite handle so SQLite closes
+    // first. A failed claimant must never open and close a raw fd for this inode.
+    let mut file;
+    let staged = if validate.is_none() {
+        Some(publish_claimed(path)?)
+    } else {
+        let meta = fs::symlink_metadata(path).map_err(Error::external)?;
+        if !meta.is_file() {
+            return Err(Error::runtime("expected a regular SQLite journal"));
+        }
+        if meta.nlink() != 1 {
+            return Err(Error::runtime(
+                "review journal must have a single filesystem link",
+            ));
+        }
+        None
+    };
+    let connection = open_connection(path)?;
+    let validation_lock = claim(&connection)?;
+    drop(staged);
+    file = OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(path)
+        .map_err(Error::external)?;
     check_identity(&connection, &file, path)?;
     if let Some(validate) = validate {
         let directory = tempfile::Builder::new()
@@ -170,6 +216,7 @@ pub(super) fn with_owned(
     } else {
         sidecars(path, true, None)?;
     }
+    drop(validation_lock);
     connection
         .pragma_update(None, "locking_mode", "EXCLUSIVE")
         .map_err(Error::external)?;
@@ -179,4 +226,80 @@ pub(super) fn with_owned(
     })?;
     check_identity(&database.connection, &file, path)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publication_stays_locked_until_the_final_connection_takes_ownership()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const PROBE: &str = "FINO_SQLITE_PUBLICATION_PROBE";
+        if let Some(path) = std::env::var_os(PROBE) {
+            let path = Path::new(&path);
+            assert!(
+                claim(&open_connection(path)?).is_err(),
+                "a concurrent resumer acquired the journal"
+            );
+            let ordinary = Connection::open(path)?;
+            ordinary.busy_timeout(std::time::Duration::ZERO)?;
+            let busy = ordinary.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+            assert_eq!(
+                busy.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy)
+            );
+            return Ok(());
+        }
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().canonicalize()?.join("journal.db");
+        let probe = || -> std::io::Result<()> {
+            let child = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "sqlite::owned::tests::publication_stays_locked_until_the_final_connection_takes_ownership"])
+                .env(PROBE, &path).output()?;
+            assert!(
+                child.status.success(),
+                "{}",
+                String::from_utf8_lossy(&child.stdout)
+            );
+            assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+            Ok(())
+        };
+        let staged = publish_claimed(&path)?;
+        probe()?;
+        let owned = open_connection(&path)?;
+        let lock = claim(&owned)?;
+        drop(staged);
+        probe()?;
+        drop(lock);
+        owned.execute_batch("CREATE TABLE review(id)")?;
+        drop(owned);
+        Connection::open(&path)?.execute("INSERT INTO review VALUES (1)", [])?;
+
+        // Try a second owned opener and an ordinary SQLite writer from inside the
+        // receipt validator, then check that closing both leaves external writers excluded.
+        let lua = Lua::new();
+        lua.scope(|scope| {
+            let noop = lua.create_function(|_, _: mlua::Value| Ok(()))?;
+            let validate = scope.create_function(|lua, _: mlua::Table| {
+                let nested = lua.create_function(|_, _: mlua::Value| Ok(()))?;
+                let failure = with_owned(lua, &path, Some(nested.clone()), nested).unwrap_err();
+                assert!(failure.to_string().contains("busy"), "{failure}");
+                let local = Connection::open(&path).map_err(Error::external)?;
+                local
+                    .busy_timeout(std::time::Duration::ZERO)
+                    .map_err(Error::external)?;
+                let busy = local.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+                assert_eq!(
+                    busy.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseBusy)
+                );
+                drop(local);
+                probe().map_err(Error::external)
+            })?;
+            with_owned(&lua, &path, Some(validate), noop)?;
+            Ok(())
+        })?;
+        Ok(())
+    }
 }
