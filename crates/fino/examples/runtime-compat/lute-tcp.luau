@@ -1,0 +1,8 @@
+local net = require("@std/net")
+local client = require("@lute/net/client")
+local server = require("@lute/net/server")
+assert(net.tcp == nil and net.connect == nil and net.listen == nil)
+assert(client.tcp == nil and client.connect == nil)
+assert(server.tcp == nil and server.listen == nil)
+assert(not pcall(require, "@lute/net/tcp"))
+print("tcp: no public raw TCP surface")

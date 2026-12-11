@@ -7,6 +7,7 @@ local path = require("@fino/path-types")
 local process = require("@fino/process")
 local sqlite = require("@fino/sqlite")
 local task = require("@fino/task-types")
+local tcp = require("@fino/tcp")
 
 export type Args = process.Args
 export type Context = env.Context
@@ -43,6 +44,7 @@ export type Context = env.Context
     & process.PtyContext
     & sqlite.Context
     & task.Context
+    & tcp.Context
 
 local function arguments(ctx: Context, argv: Args): (Context, Args)
     return ctx, argv

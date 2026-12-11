@@ -58,7 +58,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and a CLI test runner. Luau lint, editor setup and an `@std/test` adapter remain open. |
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
-| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. TLS listeners and general sockets remain open. |
+| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. `@fino/tcp` provides plain loopback streams and listeners. |
 | Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,array}`; other codecs, time, regex and crypto pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
 
@@ -267,6 +267,10 @@ In a separate macOS arm64 probe, all three clients rejected a private CA under t
 ### Server-Sent Events
 
 The macOS arm64 loopback fixture sends two events and waits for a separate acknowledgement after the first one. Fino's typed `@fino/sse` reader acknowledged it before EOF. Lune 0.11.2's `@lune/net.request` and Lute 1.0.0's `@std/net.request` returned the complete body after EOF. Fino's CLI and Rust fixture also checks split UTF-8 and newlines, cancellation and deadline cleanup, and a follow-up stream in the same VM. [Compatibility verifier](../crates/fino/examples/runtime-compat/verify.py) · [SSE API](http.md#server-sent-events)
+
+### TCP streams
+
+On macOS arm64, Fino and Lune 0.11.2 echoed the same binary payload through a plain loopback TCP connection. Fino half-closed its write side before receiving the reply. Lune exposes `net.tcp.connect`, stream addresses, `read`, `write` and `close`. The pinned probe found no write-half-close method or TCP listener. Lute 1.0.0 exposed no raw TCP API in the probed `@std/net`, `@lute/net/client` and `@lute/net/server` surfaces. [Fino TCP API](tcp.md) · [Compatibility fixtures](../crates/fino/examples/runtime-compat/verify.py) · [Lune TCP API](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-net/types.d.luau) · [Lute network definitions](https://github.com/luau-lang/lute/tree/v1.0.0/definitions/net)
 
 ## First compatibility choices
 

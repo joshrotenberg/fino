@@ -17,8 +17,8 @@ use tokio::{
 };
 
 use super::{
-    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bytes, endpoint::Endpoint,
-    header_table, headers, resolve::Resolver, tls, worker_permit,
+    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, bytes, endpoint::Endpoint, header_table, headers,
+    resolve::Resolver, tls, worker, worker_permit,
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
@@ -292,7 +292,7 @@ pub(super) fn start(
     let outgoing = Outgoing::parse(url, options, trust)?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = worker_permit(slots)?;
-    let worker = WorkerSlot::owned(&owner)?;
+    let worker = worker(&owner)?;
     let (ready, head) = oneshot::channel::<Result<Head, HttpError>>();
     let (chunks, incoming) = mpsc::channel(BODY_QUEUE);
     let head = Arc::new(Mutex::new(Some(head)));

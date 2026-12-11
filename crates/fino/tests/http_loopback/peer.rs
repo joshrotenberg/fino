@@ -1,9 +1,9 @@
 use std::{
     io::{self, BufRead, BufReader, Write},
-    net::{IpAddr, Ipv4Addr, TcpListener, TcpStream},
+    net::{IpAddr, Ipv4Addr, TcpListener},
     sync::Arc,
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
@@ -12,20 +12,9 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 mod certificates;
 pub(crate) use certificates::Certificates;
 
-pub(crate) fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        match listener.accept() {
-            Ok((socket, _)) => return Ok(socket),
-            Err(error)
-                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-            {
-                thread::sleep(Duration::from_millis(5));
-            }
-            Err(error) => return Err(error),
-        }
-    }
-}
+#[path = "../support/loopback.rs"]
+mod loopback;
+pub(crate) use loopback::accept;
 
 pub(crate) fn tls_endpoint(
     config: &Arc<ServerConfig>,

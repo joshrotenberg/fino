@@ -486,6 +486,7 @@ fn cli_context(
     } else {
         fino::install_http(lua, &ctx)?;
     }
+    fino::install_tcp(lua, &ctx)?;
     let filesystem = fino::disk_filesystem(lua)?;
     fino::install_lune_fs(lua, &filesystem)?;
     ctx.raw_set("fs", filesystem)?;

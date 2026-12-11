@@ -30,6 +30,7 @@ pub(crate) enum Module {
     Sqlite,
     Task,
     TaskTypes,
+    Tcp,
     Test,
 }
 
@@ -62,6 +63,7 @@ impl Module {
             "@fino/sqlite" => Some(Self::Sqlite),
             "@fino/task" => Some(Self::Task),
             "@fino/task-types" => Some(Self::TaskTypes),
+            "@fino/tcp" => Some(Self::Tcp),
             "@fino/test" => Some(Self::Test),
             _ => None,
         }
@@ -95,6 +97,7 @@ impl Module {
             Self::Sqlite => "@fino/sqlite.luau",
             Self::Task => "@fino/task.luau",
             Self::TaskTypes => "@fino/task-types.luau",
+            Self::Tcp => "@fino/tcp.luau",
             Self::Test => "@fino/test.luau",
         }
     }
@@ -145,6 +148,7 @@ impl Module {
             Self::Sqlite => include_str!("../stdlib/sqlite.luau"),
             Self::Task => include_str!("../stdlib/task.luau"),
             Self::TaskTypes => include_str!("../stdlib/task-types.luau"),
+            Self::Tcp => include_str!("../stdlib/tcp.luau"),
             Self::Test => include_str!("../stdlib/test.luau"),
         }
     }

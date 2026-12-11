@@ -25,7 +25,7 @@ use tokio_tungstenite::{
 
 use super::{
     HttpError, WorkerSlot, bind_loopback, bytes, endpoint::Endpoint, listen_port,
-    resolve::Resolver, tls, worker_permit,
+    resolve::Resolver, tls, worker, worker_permit,
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
@@ -364,7 +364,7 @@ pub(super) fn connect(
     let (uri, endpoint) = destination(url.as_ref())?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = worker_permit(slots)?;
-    let worker = WorkerSlot::owned(&owner)?;
+    let worker = worker(&owner)?;
     let (ready, mut connected) = oneshot::channel::<PeerResult>();
     let result = lua.create_table()?;
     let handshake_worker = worker.clone();
@@ -441,7 +441,7 @@ pub(super) fn listen(
     let port = listen_port(port)?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = worker_permit(slots)?;
-    let worker = WorkerSlot::owned(&owner)?;
+    let worker = worker(&owner)?;
     let (incoming, queue) = mpsc::channel::<PeerResult>(CONNECTIONS);
     let queue = Arc::new(Mutex::new(Some(queue)));
     let cleanup = queue.clone();
