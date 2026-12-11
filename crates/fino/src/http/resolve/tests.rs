@@ -49,6 +49,44 @@ async fn a_queued_lookup_runs_when_capacity_is_restored() {
 }
 
 #[test]
+fn websocket_schemes_share_the_system_resolver_and_pick_their_default_ports() -> mlua::Result<()> {
+    let (requests, observed) = mpsc::channel();
+    let resolver = Resolver {
+        slots: Arc::new(Semaphore::new(1)),
+        lookup: Arc::new(move |host, port| {
+            requests.send((host.to_owned(), port)).unwrap();
+            Err(io::ErrorKind::NotFound.into())
+        }),
+    };
+    let lua = Lua::new();
+    let ctx = standard_context(&lua, InterruptHandle::default())?;
+    ctx.raw_set("http", module_with_resolver(&lua, None, resolver)?)?;
+    let run = load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local ctx, url = ...
+local http = require("@fino/http")
+local task = require("@fino/task")
+return task.with_timeout(ctx, 2, function()
+    return task.scope(ctx, function(scope)
+        http.websocket(ctx, scope, url)
+    end)
+end)
+"#,
+    )?;
+    for (url, port) in [("ws://resolver.test./", 80), ("wss://resolver.test./", 443)] {
+        let error = run.call::<()>((&ctx, url)).unwrap_err();
+        assert_eq!(error.downcast_ref::<HttpError>().unwrap().kind, "dns");
+        assert_eq!(
+            observed.try_recv().unwrap(),
+            ("resolver.test.".into(), port)
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn lookup_deadline_releases_the_scope_and_ignores_the_late_address() -> mlua::Result<()> {
     let late_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     late_listener.set_nonblocking(true)?;

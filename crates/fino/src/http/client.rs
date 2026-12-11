@@ -1,7 +1,4 @@
-use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use http_body_util::{BodyExt, Full};
 use hyper::{
@@ -12,21 +9,16 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use mlua::{AnyUserData, Error, Lua, Table, Value};
-use rustls::{
-    ClientConfig,
-    pki_types::{DnsName, ServerName},
-};
+use rustls::ClientConfig;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::TcpStream,
     sync::{Semaphore, mpsc, oneshot},
     task::JoinHandle,
 };
-use tokio_rustls::TlsConnector;
 
 use super::{
-    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bytes, header_table, headers,
-    resolve::Resolver, tls, worker_permit,
+    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bytes, endpoint::Endpoint,
+    header_table, headers, resolve::Resolver, tls, worker_permit,
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
@@ -38,14 +30,8 @@ type Driver = JoinHandle<Result<(), hyper::Error>>;
 
 const MAX_REDIRECTS: i64 = 10;
 
-enum Target {
-    Address(SocketAddr),
-    Name(String, u16),
-}
-
 struct Outgoing {
-    target: Target,
-    tls_name: Option<ServerName<'static>>,
+    endpoint: Endpoint,
     trust: Option<Arc<ClientConfig>>,
     uri: Uri,
     method: Method,
@@ -75,36 +61,7 @@ impl Outgoing {
                 "expected an absolute HTTP or HTTPS URL without credentials or a fragment",
             ));
         }
-        let secure = uri.scheme_str() == Some("https");
-        let port = uri.port_u16().unwrap_or(default_port(secure));
-        if port == 0
-            || (authority.as_str().contains(':')
-                && !authority.as_str().ends_with(']')
-                && uri.port_u16().is_none())
-        {
-            return Err(HttpError::lua(
-                "invalid",
-                "URL port must be between 1 and 65535",
-            ));
-        }
-        let host = authority.host();
-        let (target, server_name) = if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>()
-        {
-            (
-                Target::Address(SocketAddr::new(ip, port)),
-                ServerName::IpAddress(ip.into()),
-            )
-        } else {
-            let localhost = host.eq_ignore_ascii_case("localhost");
-            let name = DnsName::try_from(if localhost { "localhost" } else { host })
-                .map_err(|error| HttpError::lua("invalid", error))?;
-            let target = if localhost {
-                Target::Address(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
-            } else {
-                Target::Name(host.to_owned(), port)
-            };
-            (target, ServerName::DnsName(name.to_owned()))
-        };
+        let endpoint = Endpoint::parse(authority, default_port(uri.scheme_str() == Some("https")))?;
         let mut method = Method::GET;
         let mut fields = HeaderMap::new();
         let mut body = Bytes::new();
@@ -169,8 +126,7 @@ impl Outgoing {
             .try_insert(header::CONNECTION, HeaderValue::from_static("close"))
             .map_err(|error| HttpError::lua("invalid", error))?;
         Ok(Self {
-            target,
-            tls_name: secure.then_some(server_name),
+            endpoint,
             trust,
             uri,
             method,
@@ -198,33 +154,19 @@ impl Outgoing {
         Ok(request)
     }
 
-    async fn connect(&mut self, resolver: &Resolver) -> Result<TcpStream, HttpError> {
-        let connect_error = |error| HttpError::new("connect", error);
-        match &self.target {
-            Target::Address(address) => TcpStream::connect(*address).await.map_err(connect_error),
-            Target::Name(host, port) => {
-                let addresses = resolver.lookup(host.clone(), *port).await?;
-                let socket = TcpStream::connect(addresses.as_slice())
-                    .await
-                    .map_err(connect_error)?;
-                self.target = Target::Address(socket.peer_addr().map_err(connect_error)?);
-                Ok(socket)
-            }
-        }
-    }
-
     async fn send(
         &mut self,
         resolver: &Resolver,
     ) -> Result<(Response<Incoming>, Driver), HttpError> {
         let request = self.request()?;
-        let socket = self.connect(resolver).await?;
-        if let Some(name) = &self.tls_name {
-            let config = tls::trust(self.trust.as_ref())?;
-            let stream = TlsConnector::from(config)
-                .connect(name.clone(), socket)
-                .await
-                .map_err(|error| HttpError::new("tls", error))?;
+        let socket = self.endpoint.connect(resolver).await?;
+        if self.uri.scheme_str() == Some("https") {
+            let stream = tls::connect(
+                socket,
+                self.endpoint.server_name.clone(),
+                self.trust.as_ref(),
+            )
+            .await?;
             send_http(stream, request).await
         } else {
             send_http(socket, request).await

@@ -61,9 +61,11 @@ local response = http.request(ctx, scope, url, {max_redirects = 2})
 
 301 and 302 convert POST to GET. 303 uses GET or keeps HEAD. Those conversions discard the request body and its content-specific headers. 307 and 308 preserve the method and body. Caller headers such as `Authorization` and `Cookie` are replayed on same-origin hops. Fino discards intermediate responses and closes their connections before starting the next hop. The same task scope and deadline cover the entire chain, and the final response still streams through `read`. [Redirect tests](../crates/fino/tests/http_loopback/redirects.rs)
 
-## Loopback WebSockets
+## WebSockets
 
-The same HTTP provider grants `http.websocket(ctx, scope, url)` and `http.listen_websocket(ctx, scope, port?)`. The client takes a plain `ws://` URL with a numeric loopback address or `localhost`. The dedicated listener binds `127.0.0.1`. Omit the port or pass zero to allocate one, then use its `url` and call `accept()` for a socket after its WebSocket handshake.
+The same HTTP provider grants `http.websocket(ctx, scope, url)` and `http.listen_websocket(ctx, scope, port?)`. The client accepts `ws://` and `wss://` URLs with the same [hostname resolution](#hostname-resolution) as HTTP. Their default ports are 80 and 443. The secure client applies the [HTTPS trust settings](#https-trust), including `FINO_HTTP_CA_FILE` in the CLI and `install_http_with_ca` in a Rust host. It verifies the certificate against the URL hostname or IP before sending the upgrade request. The task deadline covers lookup, connection, TLS, and upgrade. Certificate and TLS negotiation failures raise a typed `tls` error. Upgrade failures, including redirect responses, raise `websocket_handshake`. [Opening handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-4.1)
+
+The dedicated plain WebSocket listener binds `127.0.0.1`. Omit the port or pass zero to allocate one, then use its `url` and call `accept()` for a socket after its WebSocket handshake.
 
 ```luau
 local listener = http.listen_websocket(ctx, scope)
@@ -81,7 +83,7 @@ assert(socket.receive() == nil)
 
 - `send(data, binary?)` yields until the message is written. Text is UTF-8. Set `binary` to send arbitrary bytes. The maximum message size is 1 MiB.
 - `receive()` yields for one complete message and returns `{type = "text" | "binary", data = string}` or `nil` after a clean close. An empty payload is a message.
-- `close()` sends a normal close frame and gives the peer up to one second to reply before releasing the socket. Closing the listener releases its accepted sockets. Scope cancellation and deadlines close the transport immediately, even when a handshake or read is outstanding. The listener allows eight simultaneous connections and gives each inbound handshake ten seconds. [WebSocket closing handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-7.1.2)
+- `close()` sends a normal close frame and gives the peer up to one second for the reply and transport shutdown. Fino uses the same limit when the peer closes first and raises `websocket` if the reply and shutdown time out. Orderly WSS shutdown sends a TLS close notification. Closing the listener releases its accepted sockets. Scope cancellation and deadlines close the transport immediately, even when a handshake or read is outstanding. The listener allows eight simultaneous connections and gives each inbound handshake ten seconds. [WebSocket closing handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-7.1.2)
 - This dedicated loopback listener accepts native peers and responds with HTTP 403 when a handshake supplies an `Origin` header. [WebSocket origin handling](https://www.rfc-editor.org/rfc/rfc6455.html#section-10.2)
 
-[Runnable Luau fixture](../crates/fino/examples/websocket-loopback.luau) · [CLI and embedding tests](../crates/fino/tests/websocket_loopback.rs)
+[Loopback fixture](../crates/fino/examples/websocket-loopback.luau) · [Outbound client example](../crates/fino/examples/websocket-client.luau) · [Host and CLI TLS tests](../crates/fino/tests/websocket_loopback/wss.rs)

@@ -2,8 +2,10 @@ use std::sync::{Arc, OnceLock};
 
 use rustls::{
     ClientConfig, RootCertStore,
-    pki_types::{CertificateDer, pem::PemObject},
+    pki_types::{CertificateDer, ServerName, pem::PemObject},
 };
+use tokio::net::TcpStream;
+use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use super::HttpError;
 
@@ -36,7 +38,7 @@ pub(crate) fn custom_ca(pem: &[u8]) -> Result<Arc<ClientConfig>, HttpError> {
     client_config(roots)
 }
 
-pub(super) fn trust(custom: Option<&Arc<ClientConfig>>) -> Result<Arc<ClientConfig>, HttpError> {
+fn trust(custom: Option<&Arc<ClientConfig>>) -> Result<Arc<ClientConfig>, HttpError> {
     if let Some(config) = custom {
         return Ok(config.clone());
     }
@@ -44,4 +46,15 @@ pub(super) fn trust(custom: Option<&Arc<ClientConfig>>) -> Result<Arc<ClientConf
     BUNDLED
         .get_or_init(|| client_config(webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect()))
         .clone()
+}
+
+pub(super) async fn connect(
+    socket: TcpStream,
+    name: ServerName<'static>,
+    custom: Option<&Arc<ClientConfig>>,
+) -> Result<TlsStream<TcpStream>, HttpError> {
+    TlsConnector::from(trust(custom)?)
+        .connect(name, socket)
+        .await
+        .map_err(|error| HttpError::new("tls", error))
 }

@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener as StdListener},
+    net::TcpListener as StdListener,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -7,8 +7,10 @@ use std::{
 use futures_util::{SinkExt, StreamExt};
 use hyper::{StatusCode, Uri, header};
 use mlua::{AnyUserData, Error, Lua, Table, Value};
+use rustls::ClientConfig;
 use tokio::{
-    net::{TcpListener, TcpStream},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
+    net::TcpListener,
     sync::{Semaphore, mpsc, oneshot},
     task::JoinSet,
 };
@@ -21,7 +23,10 @@ use tokio_tungstenite::{
     },
 };
 
-use super::{HttpError, WorkerSlot, bind_loopback, bytes, listen_port, worker_permit};
+use super::{
+    HttpError, WorkerSlot, bind_loopback, bytes, endpoint::Endpoint, listen_port,
+    resolve::Resolver, tls, worker_permit,
+};
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
 const CONNECTIONS: usize = 8;
@@ -85,7 +90,7 @@ impl Session {
         )
     }
 
-    async fn run(mut self, socket: WebSocketStream<TcpStream>) {
+    async fn run<S: AsyncRead + AsyncWrite + Unpin>(mut self, socket: WebSocketStream<S>) {
         let (mut writer, mut reader) = socket.split();
         let received = async {
             while let Some(message) = reader.next().await {
@@ -124,25 +129,39 @@ impl Session {
             result = sent => result,
         };
         let result = match result {
-            // Tungstenite queues the close reply when it reads the peer's frame.
-            Ok(Finish::PeerClose) => writer
-                .flush()
-                .await
-                .map_err(|error| HttpError::new("websocket", error)),
-            Ok(Finish::LocalClose(done)) => {
-                let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
-                    while let Some(Ok(message)) = reader.next().await {
-                        if message.is_close() {
-                            let _ = writer.flush().await;
-                            break;
+            Ok(finish @ (Finish::PeerClose | Finish::LocalClose(_))) => {
+                let local_close = matches!(finish, Finish::LocalClose(_));
+                let drained = tokio::time::timeout(CLOSE_TIMEOUT, async move {
+                    if local_close {
+                        while let Some(Ok(message)) = reader.next().await {
+                            if message.is_close() {
+                                break;
+                            }
                         }
                     }
+                    // Reading a peer Close can queue a reply. Flush before shutting down the transport.
+                    writer
+                        .flush()
+                        .await
+                        .map_err(|error| HttpError::new("websocket", error))?;
+                    let socket = writer
+                        .reunite(reader)
+                        .unwrap_or_else(|_| unreachable!("split halves belong to one socket"));
+                    let _ = socket.into_inner().shutdown().await;
+                    Ok(())
                 })
                 .await;
-                drop(reader);
-                drop(writer);
-                let _ = done.send(Ok(()));
-                Ok(())
+                if let Finish::LocalClose(done) = finish {
+                    let _ = done.send(Ok(()));
+                    Ok(())
+                } else {
+                    drained.unwrap_or_else(|_| {
+                        Err(HttpError::new(
+                            "websocket",
+                            "WebSocket closing handshake timed out",
+                        ))
+                    })
+                }
             }
             Ok(Finish::Closed) => Ok(()),
             Err(error) => Err(error),
@@ -250,54 +269,78 @@ fn closed(failure: &Failure) -> Error {
         .unwrap_or_else(|| HttpError::lua("closed", "WebSocket is closed"))
 }
 
-fn address(text: &str) -> mlua::Result<SocketAddr> {
+fn destination(text: &str) -> mlua::Result<(Uri, Endpoint)> {
     let invalid = || {
         HttpError::lua(
             "invalid",
-            "expected a ws:// URL with a loopback address and without credentials or fragment",
+            "expected an absolute ws:// or wss:// URL without credentials or fragment",
         )
     };
     let uri: Uri = text.parse().map_err(|_| invalid())?;
     let authority = uri.authority().ok_or_else(invalid)?;
-    if uri.scheme_str() != Some("ws") || text.contains('#') || authority.as_str().contains('@') {
+    if !matches!(uri.scheme_str(), Some("ws" | "wss"))
+        || text.contains('#')
+        || authority.as_str().contains('@')
+    {
         return Err(invalid());
     }
-    let host = authority.host();
-    let ip = if host.eq_ignore_ascii_case("localhost") {
-        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    let port = if uri.scheme_str() == Some("wss") {
+        443
     } else {
-        host.trim_matches(['[', ']'])
-            .parse::<IpAddr>()
-            .map_err(|_| invalid())?
+        80
     };
-    if !ip.is_loopback() {
-        return Err(invalid());
-    }
-    let port = uri.port_u16().unwrap_or(80);
-    if port == 0 || (authority.as_str().len() > host.len() && uri.port_u16().is_none()) {
-        return Err(HttpError::lua(
-            "invalid",
-            "URL port must be between 1 and 65535",
-        ));
-    }
-    Ok(SocketAddr::new(ip, port))
+    let endpoint = Endpoint::parse(authority, port)?;
+    let uri = if let Some(target) = uri
+        .path_and_query()
+        .filter(|target| target.as_str().starts_with('?'))
+    {
+        let target = format!("/{}", target.as_str())
+            .parse()
+            .map_err(|error| HttpError::lua("invalid", error))?;
+        let mut parts = uri.into_parts();
+        parts.path_and_query = Some(target);
+        Uri::from_parts(parts).map_err(|error| HttpError::lua("invalid", error))?
+    } else {
+        uri
+    };
+    Ok((uri, endpoint))
 }
 
-async fn dial(text: String, address: SocketAddr, ready: oneshot::Sender<PeerResult>) {
-    let connected = async {
-        let stream = TcpStream::connect(address)
-            .await
-            .map_err(|error| HttpError::new("connect", error))?;
-        client_async_with_config(text, stream, Some(socket_config()))
-            .await
-            .map(|(socket, _)| socket)
-            .map_err(|error| HttpError::new("websocket_handshake", error))
-    }
-    .await;
-    let socket = match connected {
+async fn dial(
+    uri: Uri,
+    mut endpoint: Endpoint,
+    trust: Option<Arc<ClientConfig>>,
+    resolver: Resolver,
+    ready: oneshot::Sender<PeerResult>,
+) {
+    let socket = match endpoint.connect(&resolver).await {
         Ok(socket) => socket,
         Err(error) => {
             let _ = ready.send(Err(error));
+            return;
+        }
+    };
+    if uri.scheme_str() == Some("wss") {
+        match tls::connect(socket, endpoint.server_name, trust.as_ref()).await {
+            Ok(tls) => upgrade(uri, tls, ready).await,
+            Err(error) => {
+                let _ = ready.send(Err(error));
+            }
+        }
+    } else {
+        upgrade(uri, socket, ready).await;
+    }
+}
+
+async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
+    uri: Uri,
+    stream: S,
+    ready: oneshot::Sender<PeerResult>,
+) {
+    let socket = match client_async_with_config(uri, stream, Some(socket_config())).await {
+        Ok((socket, _)) => socket,
+        Err(error) => {
+            let _ = ready.send(Err(HttpError::new("websocket_handshake", error)));
             return;
         }
     };
@@ -310,13 +353,15 @@ async fn dial(text: String, address: SocketAddr, ready: oneshot::Sender<PeerResu
 pub(super) fn connect(
     lua: &Lua,
     slots: &Arc<Semaphore>,
+    trust: Option<Arc<ClientConfig>>,
+    resolver: Resolver,
     (owner, url): (AnyUserData, Value),
 ) -> mlua::Result<Table> {
     let url = bytes(url, "WebSocket URL")?;
     let url = url
         .to_str()
         .map_err(|error| HttpError::lua("invalid", error))?;
-    let remote = address(url.as_ref())?;
+    let (uri, endpoint) = destination(url.as_ref())?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = worker_permit(slots)?;
     let worker = WorkerSlot::owned(&owner)?;
@@ -340,7 +385,7 @@ pub(super) fn connect(
     )?;
     result.set_readonly(true);
     InterruptHandle::check_active()?;
-    worker.start(permit, dial(url.to_string(), remote, ready))?;
+    worker.start(permit, dial(uri, endpoint, trust, resolver, ready))?;
     Ok(result)
 }
 

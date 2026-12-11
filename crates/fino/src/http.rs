@@ -16,6 +16,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use crate::task_resources::ResourceOwner;
 
 mod client;
+mod endpoint;
 mod resolve;
 mod server;
 pub(crate) mod tls;
@@ -242,10 +243,18 @@ fn module_with_resolver(
     let provider = lua.create_table()?;
     let slots = Arc::new(Semaphore::new(WORKER_LIMIT));
     let requests = slots.clone();
+    let http_trust = trust.clone();
+    let http_resolver = resolver.clone();
     provider.raw_set(
         "request",
         lua.create_function(move |lua, args| {
-            client::start(lua, &requests, trust.clone(), resolver.clone(), args)
+            client::start(
+                lua,
+                &requests,
+                http_trust.clone(),
+                http_resolver.clone(),
+                args,
+            )
         })?,
     )?;
     let listeners = slots.clone();
@@ -256,7 +265,9 @@ fn module_with_resolver(
     let sockets = slots.clone();
     provider.raw_set(
         "websocket",
-        lua.create_function(move |lua, args| websocket::connect(lua, &sockets, args))?,
+        lua.create_function(move |lua, args| {
+            websocket::connect(lua, &sockets, trust.clone(), resolver.clone(), args)
+        })?,
     )?;
     provider.raw_set(
         "listen_websocket",
