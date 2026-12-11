@@ -98,6 +98,8 @@ def verify(fino, scratch):
     peer = scratch / "fake codex"
     peer.write_bytes(Path(__file__).read_bytes())
     peer.chmod(0o700)
+    caller = scratch / "caller"
+    caller.mkdir()
     checkout = scratch / "subject's checkout"
     checkout.mkdir()
     git(checkout, "init", "-q")
@@ -118,7 +120,7 @@ def verify(fino, scratch):
     git(checkout, "switch", "--detach", head)
     proof = scratch / "peer.json"
 
-    def run(mode, *, expected_error=None, requested_head=head, location=checkout, launches=True):
+    def run(mode, *, expected_error=None, requested_head=head, location=checkout, reviewer=peer, launches=True):
         proof.unlink(missing_ok=True)
         spec = {
             "pr": 29, "mode": mode, "path": changed.name, "line": 2, "base": base, "head": head,
@@ -126,8 +128,8 @@ def verify(fino, scratch):
         }
         env = {**os.environ, "TMPDIR": str(checkout), "FINO_REVIEW_TEST_SPEC": json.dumps(spec)}
         result = subprocess.run(
-            [fino, entry, location, "29", base, requested_head, peer, "1500" if mode == "timeout" else "5000"],
-            env=env, capture_output=True, text=True, timeout=12,
+            [fino, entry, location, "29", base, requested_head, reviewer, "1500" if mode == "timeout" else "5000"],
+            cwd=caller, env=env, capture_output=True, text=True, timeout=12,
         )
         if launches:
             assert proof.exists(), (mode, result)
@@ -150,7 +152,7 @@ def verify(fino, scratch):
     assert report["outcome"] == "findings"
     assert len(report["findings"]) == 1
     assert (report["findings"][0]["path"], report["findings"][0]["line"]) == (changed.name, 2)
-    report = run("clear")
+    report = run("clear", reviewer="../fake codex")
     assert report["outcome"] == "clear" and report["findings"] == []
     run("wrong-path", expected_error="outside the pinned diff")
     run("wrong-line", expected_error="outside the pinned file")

@@ -128,13 +128,22 @@ local function commit(value: string?): string
     return value:lower()
 end
 
+local function executable(ctx: process.Context, name: string): string
+    assert(name ~= "", "Codex executable must be a nonempty name or path")
+    if name:sub(1, 1) == "/" or not name:find("/", 1, true) then
+        return name
+    end
+    local cwd = checkedCommand(process.run(ctx, {"/bin/pwd", "-P"}, {["timeout-ms"] = 10_000}), "pwd")
+    return cwd:gsub("\n$", "") .. "/" .. name
+end
+
 local function main(ctx: host.Context, argv: host.Args)
     assert(#argv >= 4 and #argv <= 6,
         "usage: fino scripts/pr-review.luau CHECKOUT PR BASE_SHA HEAD_SHA [CODEX [TIMEOUT_MS]]")
     local checkout = argv[1]
     local pr = tonumber(argv[2])
     local base, head = commit(argv[3]), commit(argv[4])
-    local reviewer = argv[5] or "codex"
+    local reviewer = executable(ctx, argv[5] or "codex")
     local deadline = tonumber(argv[6] or "300000")
     assert(pr and pr >= 1 and pr <= 2^31 - 1 and pr % 1 == 0, "invalid pull request number")
     assert(deadline and deadline >= 1 and deadline <= 1_800_000 and deadline % 1 == 0, "invalid review deadline")
