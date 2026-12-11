@@ -67,7 +67,7 @@ pub(crate) fn describe(
         .raw_get::<Option<String>>(chunk)?
         .ok_or_else(unavailable)?;
     let mut finder = Definition { line, end: None };
-    if let Ok(ast) = full_moon::parse(&text) {
+    if let Ok(ast) = full_moon::parse_fallible(&text, full_moon::LuaVersion::luau()).into_result() {
         finder.visit_ast(&ast);
     }
     let source = text

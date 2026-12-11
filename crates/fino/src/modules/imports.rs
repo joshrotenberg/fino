@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, ops::Range};
 
 use full_moon::{
+    LuaVersion,
     ast::{self, Call, Expression, FunctionArgs, Prefix, Suffix, Var},
     node::Node,
     tokenizer::{Position, StringLiteralQuoteType, TokenReference, TokenType},
@@ -224,14 +225,16 @@ fn scan(source: &str, bundle: bool) -> Result<Finder, Box<full_moon::Error>> {
         ..Finder::default()
     };
     if source.contains("require") {
-        let ast = full_moon::parse(source).map_err(|errors| {
-            Box::new(
-                errors
-                    .into_iter()
-                    .next()
-                    .expect("parse error has a diagnostic"),
-            )
-        })?;
+        let ast = full_moon::parse_fallible(source, LuaVersion::luau())
+            .into_result()
+            .map_err(|errors| {
+                Box::new(
+                    errors
+                        .into_iter()
+                        .next()
+                        .expect("parse error has a diagnostic"),
+                )
+            })?;
         finder.visit_ast(&ast);
     }
     Ok(finder)
@@ -260,6 +263,12 @@ pub(crate) fn bundle_imports(source: &str) -> Result<Sites, (Range<usize>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unconverted_import_scanning_uses_only_luau_syntax() {
+        assert!(import_sites("local value <const> = require('./other')").is_err());
+        assert!(import_sites("const value = require('./other')").is_ok());
+    }
 
     #[test]
     fn checker_tracks_global_requires_around_shadowed_scopes() {
