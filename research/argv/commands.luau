@@ -43,9 +43,10 @@ local function parse(argv: {string}): Result
             format = if value == "csv" then "csv" else "text"
         elseif options and not file and token == "--limit" then
             index += 1
-            local value = tonumber(argv[index])
-            if not value or value < 1 or value % 1 ~= 0 then
-                return {kind = "error", text = "--limit expects a positive integer"}
+            local tokenValue = argv[index]
+            local value = if tokenValue and tokenValue:match("^%d+$") then tonumber(tokenValue) else nil
+            if not value or value < 1 or value > 2^53 - 1 then
+                return {kind = "error", text = "--limit expects a positive integer up to 9007199254740991"}
             end
             limit = value
         elseif options and token:sub(1, 1) == "-" then

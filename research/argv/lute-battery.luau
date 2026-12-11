@@ -24,6 +24,6 @@ elseif file then
     print(string.format("%s %s %s", assert(parser:get("directory")), tostring(parser:has("recursive")), format))
 else
     local n = tonumber(parser:get("limit"))
-    assert(n and n >= 1 and n % 1 == 0, "--limit expects a positive integer")
+    assert(n and n >= 1 and n <= 2^53 - 1 and n % 1 == 0, "--limit expects a positive integer")
     print(string.format("%s %d", assert(parser:get("database")), n))
 end

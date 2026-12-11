@@ -3,7 +3,7 @@ return function(argparse, wrapper, implementation, program, argv)
     assert(file or program == "journal")
     local function replay(database, value)
         local n = tonumber(value)
-        if not n or n < 1 or n % 1 ~= 0 then return "error: --limit expects a positive integer" end
+        if not n or n < 1 or n > 2^53 - 1 or n % 1 ~= 0 then return "error: --limit expects a positive integer" end
         return ("%s %d"):format(database, n)
     end
     local function parse_builder()

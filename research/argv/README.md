@@ -12,7 +12,7 @@ Lune 0.11.2 exposed the script tail via `@lune/process.args` and the disk script
 
 ## Two commands, five approaches
 
-All five approaches produced `src true csv` for `file-summary src -r --format csv` and `review.db 5` for `journal replay review.db --limit 5`. Omitting the options produced `src false text` and `review.db 10`. The examples apply a positive-integer policy to the replay limit. They are small independent grammars with different policies for untested tokens.
+All five approaches produced `src true csv` for `file-summary src -r --format csv` and `review.db 5` for `journal replay review.db --limit 5`. Omitting the options produced `src false text` and `review.db 10`. The comparison bounds replay limits to the contiguous exact positive integer range shared by Luau and Lua, 1 through 9,007,199,254,740,991. The local parser additionally checks for decimal digits before converting the token. They are small independent grammars with different policies for untested tokens.
 
 | Approach | Declarations and caller work | Help, errors and embedding |
 | --- | --- | --- |

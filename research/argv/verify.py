@@ -7,6 +7,9 @@ import subprocess
 import tarfile
 import tempfile
 
+if not __debug__:
+    raise SystemExit("Run without -O or PYTHONOPTIMIZE so verification assertions stay enabled")
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 ARCHIVE_SHA = "9b31ad62b53b3708dd5077bb3db3eb840ef755a379567055df47eae3c6fbbf9f"
@@ -66,7 +69,13 @@ def study(opts, tmp):
     shutil.copyfile(opts.lute_cli, tmp/"lute-cli.luau")
     for name in ("lute-battery", "lune-builder", "commands"):
         shutil.copyfile(HERE/f"{name}.luau", tmp/f"{name}.luau")
-    verify_cases("Fino local Luau", [opts.fino, HERE/"cli.luau"])
+    local_cli = [opts.fino, HERE/"cli.luau"]
+    verify_cases("Fino local Luau", local_cli)
+    for token in ("9007199254740992", "9007199254740993", "1e20", "9007199254740990.5"):
+        p = run([*local_cli, "journal", "replay", "review.db", "--limit", token])
+        assert p.returncode == 0 and not p.stdout and "--limit expects a positive integer" in p.stderr, p
+    p = run([*local_cli, "journal", "replay", "review.db", "--limit", "9007199254740991"])
+    assert p.returncode == 0 and p.stdout.strip() == "review.db 9007199254740991" and not p.stderr, p
     verify_cases("Lute battery", [opts.lute, "run", tmp/"lute-battery.luau"])
     verify_cases("Lune cli_builder", [opts.lune, "run", tmp/"lune-builder.luau"])
 

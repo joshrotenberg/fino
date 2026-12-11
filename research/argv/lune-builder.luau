@@ -13,7 +13,7 @@ local replay = b.command.new():setName("replay")
     :addOption(b.option.new():setName("limit"):setType("number"):setDefaultValue(10):build())
     :setCallback(function(ctx)
         local n = ctx.commandOptions.limit
-        assert(type(n) == "number" and n >= 1 and n % 1 == 0, "--limit expects a positive integer")
+        assert(type(n) == "number" and n >= 1 and n <= 2^53 - 1 and n % 1 == 0, "--limit expects a positive integer")
         print(string.format("%s %d", ctx.commandArguments.database, n))
     end):build()
 local app = b.cli.new():setName("probe"):addCommand(summary)
