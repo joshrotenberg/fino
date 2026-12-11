@@ -133,6 +133,18 @@ fn conversion_preserves_keys_and_checks_numeric_and_input_limits() -> mlua::Resu
             .to_string()
             .contains("value nesting exceeds 64 levels")
     );
+    let header = vec!["k"; 64].join(".");
+    assert!(decode.call::<Table>(format!("[{header}]\nx = 1")).is_ok());
+    assert!(
+        decode
+            .call::<Table>(format!("[{header}.k]\nx = 1"))
+            .is_err()
+    );
+    let error = decode.call::<Table>("[[jobs]").unwrap_err().to_string();
+    assert!(
+        error.contains("line 1, column") && error.contains("expected") && error.contains(']'),
+        "{error}"
+    );
     assert!(decode.call::<Table>("")?.is_empty());
     Ok(())
 }

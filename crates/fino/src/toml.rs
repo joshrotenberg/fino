@@ -47,23 +47,34 @@ fn check_value_depth(source: &str) -> mlua::Result<()> {
     let mut parents = Vec::new();
     let mut key_parts = 0;
     let mut too_deep = None;
-    let mut visit = |event: Event| match event.kind() {
-        EventKind::SimpleKey => key_parts += 1,
-        EventKind::Scalar | EventKind::ArrayOpen | EventKind::InlineTableOpen => {
-            let depth = parents.last().copied().unwrap_or(0) + key_parts.max(1);
-            if depth > MAX_VALUE_DEPTH && too_deep.is_none() {
-                too_deep = Some(event.span().start());
+    let mut visit = |event: Event| {
+        let parent = parents.last().copied().unwrap_or(0);
+        let depth = match event.kind() {
+            EventKind::SimpleKey => {
+                key_parts += 1;
+                parent + key_parts
             }
-            if event.kind() != EventKind::Scalar {
-                parents.push(depth);
+            EventKind::Scalar | EventKind::ArrayOpen | EventKind::InlineTableOpen => {
+                let depth = parent + key_parts.max(1);
+                if event.kind() != EventKind::Scalar {
+                    parents.push(depth);
+                }
+                key_parts = 0;
+                depth
             }
-            key_parts = 0;
+            EventKind::ArrayClose | EventKind::InlineTableClose => {
+                parents.pop();
+                return;
+            }
+            EventKind::StdTableClose | EventKind::ArrayTableClose => {
+                key_parts = 0;
+                return;
+            }
+            _ => return,
+        };
+        if depth > MAX_VALUE_DEPTH {
+            too_deep.get_or_insert(event.span().start());
         }
-        EventKind::ArrayClose | EventKind::InlineTableClose => {
-            parents.pop();
-        }
-        EventKind::StdTableClose | EventKind::ArrayTableClose => key_parts = 0,
-        _ => {}
     };
     let mut error = None;
     parse_document(
@@ -72,10 +83,27 @@ fn check_value_depth(source: &str) -> mlua::Result<()> {
         &mut error,
     );
     if let Some(error) = error {
+        let mut message = error.description().to_owned();
+        if let Some(expected) = error.expected() {
+            let tokens = expected
+                .iter()
+                .map(|token| match token {
+                    toml_parser::Expected::Literal(text) => format!("{text:?}"),
+                    toml_parser::Expected::Description(text) => text.to_string(),
+                    _ => String::from("another token"),
+                })
+                .collect::<Vec<_>>();
+            message.push_str(", expected ");
+            if tokens.is_empty() {
+                message.push_str("nothing");
+            } else {
+                message.push_str(&tokens.join(" or "));
+            }
+        }
         return Err(source_error(
             source,
             error.unexpected().map(|span| span.start()),
-            error.description(),
+            &message,
         ));
     }
     if let Some(offset) = too_deep {
