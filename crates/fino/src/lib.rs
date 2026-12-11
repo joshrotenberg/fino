@@ -8,6 +8,7 @@ mod data_tables;
 mod environment;
 mod fs;
 mod gzip;
+mod hash;
 mod http;
 mod interrupt;
 mod introspection;

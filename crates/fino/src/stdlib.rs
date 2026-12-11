@@ -43,6 +43,7 @@ pub(crate) enum Module {
     Time,
     Base64,
     Gzip,
+    Hash,
 }
 
 impl Module {
@@ -87,6 +88,7 @@ impl Module {
             "@fino/time" => Some(Self::Time),
             "@fino/base64" => Some(Self::Base64),
             "@fino/gzip" => Some(Self::Gzip),
+            "@fino/hash" => Some(Self::Hash),
             _ => None,
         }
     }
@@ -132,6 +134,7 @@ impl Module {
             Self::Time => "@fino/time.luau",
             Self::Base64 => "@fino/base64.luau",
             Self::Gzip => "@fino/gzip.luau",
+            Self::Hash => "@fino/hash.luau",
         }
     }
 
@@ -149,6 +152,7 @@ impl Module {
             Self::Time => Some(NativeModule::Time),
             Self::Base64 => Some(NativeModule::Base64),
             Self::Gzip => Some(NativeModule::Gzip),
+            Self::Hash => Some(NativeModule::Hash),
             _ => None,
         }
     }
@@ -201,6 +205,7 @@ impl Module {
             Self::Time => include_str!("../stdlib/time.luau"),
             Self::Base64 => include_str!("../stdlib/base64.luau"),
             Self::Gzip => include_str!("../stdlib/gzip.luau"),
+            Self::Hash => include_str!("../stdlib/hash.luau"),
         }
     }
 }
@@ -220,6 +225,7 @@ pub(crate) enum NativeModule {
     Time,
     Base64,
     Gzip,
+    Hash,
 }
 
 impl NativeModule {
@@ -245,6 +251,7 @@ impl NativeModule {
             Self::Time => crate::time::module(lua),
             Self::Base64 => crate::base64::module(lua),
             Self::Gzip => crate::gzip::module(lua),
+            Self::Hash => crate::hash::module(lua),
         }
     }
 }
