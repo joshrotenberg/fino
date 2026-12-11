@@ -43,10 +43,18 @@ end
 
 type Page = {token: string?, size: number}
 
+type Access = <R...>((sqlite.Connection) -> (R...)) -> (R...)
+
+local function fileAccess(ctx: sqlite.Context, path: string): Access
+    return function<R...>(use: (sqlite.Connection) -> (R...)): (R...)
+        return sqlite.with_open(ctx, path, use)
+    end
+end
+
 -- A side table keeps the original journal schema readable. An absent row on an
 -- existing run denotes a journal created before continuations were recorded.
-local function pageState(ctx: sqlite.Context, path: string, run: Run): Page?
-    return sqlite.with_open(ctx, path, function(db): Page?
+local function pageState(access: Access, run: Run): Page?
+    return access(function(db): Page?
         db:execute([[CREATE TABLE IF NOT EXISTS page_checkpoints (
             run_id TEXT PRIMARY KEY, token TEXT, page_size INTEGER NOT NULL
         )]])
@@ -61,10 +69,10 @@ local function pageState(ctx: sqlite.Context, path: string, run: Run): Page?
     end)
 end
 
-local function appendPage(ctx: sqlite.Context, path: string, run: Run, items: {ItemEntry},
+local function appendPage(access: Access, run: Run, items: {ItemEntry},
     previousToken: string?, nextToken: string?, size: number)
     local nextCursor = if #items > 0 then items[#items].item.id else run.cursor
-    sqlite.with_open(ctx, path, function(db)
+    access(function(db)
         db:transaction(function(tx)
             local total = assert(tx:query("SELECT count(*) FROM events WHERE run_id = ?", {run.id}).rows[1])[1]
             assert(type(total) == "number")
@@ -90,18 +98,18 @@ local function appendPage(ctx: sqlite.Context, path: string, run: Run, items: {I
     run.cursor = nextCursor
 end
 
-local function checkpointFirst(ctx: sqlite.Context, path: string, request: Request, threadId: string, run: Run)
-    assert(not pageState(ctx, path, run) and not run.cursor, "run is already checkpointed")
+local function checkpointFirst(access: Access, request: Request, threadId: string, run: Run)
+    assert(not pageState(access, run) and not run.cursor, "run is already checkpointed")
     local items, nextToken = itemPage(request, threadId, run.id, nil, 1)
     assert(#items == 1, "Codex did not return the first persisted item")
-    appendPage(ctx, path, run, items, nil, nextToken, 1)
+    appendPage(access, run, items, nil, nextToken, 1)
 end
 
 -- Old checkpoints have only an item ID. Reconstruct the continuation from the
 -- provider's ordered history before importing anything beyond the stored prefix.
-local function recoverLegacyPage(ctx: sqlite.Context, path: string, request: Request,
+local function recoverLegacyPage(access: Access, request: Request,
     threadId: string, run: Run): Page
-    local stored = sqlite.with_open(ctx, path, function(db)
+    local stored = access(function(db)
         return db:query("SELECT item_id FROM events WHERE run_id = ? ORDER BY position", {run.id}).rows
     end)
     assert(#stored > 0 and stored[#stored][1] == run.cursor, "journal checkpoint disagrees with its events")
@@ -116,17 +124,17 @@ local function recoverLegacyPage(ctx: sqlite.Context, path: string, request: Req
         end
         cursor = nextToken
         if position > #stored then
-            appendPage(ctx, path, run, {}, nil, cursor, 1)
+            appendPage(access, run, {}, nil, cursor, 1)
             return {token = cursor, size = 1}
         end
     until not cursor
     error("provider history ended before the journal checkpoint")
 end
 
-local function catchUp(ctx: sqlite.Context, path: string, request: Request, threadId: string, run: Run): number
-    local state = pageState(ctx, path, run)
+local function catchUp(access: Access, request: Request, threadId: string, run: Run): number
+    local state = pageState(access, run)
     if not state and run.cursor then
-        state = recoverLegacyPage(ctx, path, request, threadId, run)
+        state = recoverLegacyPage(access, request, threadId, run)
     end
     local token = if state then state.token else nil
     local size = if state and token then state.size else RECOVERY_PAGE_SIZE
@@ -135,7 +143,7 @@ local function catchUp(ctx: sqlite.Context, path: string, request: Request, thre
     repeat
         local items, nextToken = itemPage(request, threadId, run.id, cursor, size)
         if #items > 0 or token ~= nextToken then
-            appendPage(ctx, path, run, items, token, nextToken, size)
+            appendPage(access, run, items, token, nextToken, size)
             total += #items
         end
         cursor = nextToken
@@ -164,4 +172,15 @@ local function audit(request: Request, threadId: string, runId: string, visit: (
     end
 end
 
-return {initialize = initialize, checkpoint_first = checkpointFirst, catch_up = catchUp, audit = audit}
+local function checkpointFile(ctx: sqlite.Context, path: string, request: Request, threadId: string, run: Run)
+    checkpointFirst(fileAccess(ctx, path), request, threadId, run)
+end
+
+local function catchUpFile(ctx: sqlite.Context, path: string, request: Request, threadId: string, run: Run): number
+    return catchUp(fileAccess(ctx, path), request, threadId, run)
+end
+
+return {
+    initialize = initialize, audit = audit, checkpoint_first = checkpointFile, catch_up = catchUpFile,
+    checkpoint_first_with = checkpointFirst, catch_up_with = catchUp,
+}

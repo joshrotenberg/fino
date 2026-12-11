@@ -231,6 +231,11 @@ fn metadata(lua: &Lua, path: &str) -> mlua::Result<Option<Table>> {
     let result = lua.create_table()?;
     result.raw_set("kind", kind(metadata.file_type()))?;
     result.raw_set("size", metadata.is_file().then_some(metadata.len()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        result.raw_set("links", metadata.nlink())?;
+    }
     result.raw_set("readonly", metadata.permissions().readonly())?;
     let modified = metadata.modified().ok().map(|time| {
         time.duration_since(UNIX_EPOCH).map_or_else(

@@ -1,4 +1,5 @@
 --!strict
+local rpc = require("./codex-journal-rpc")
 local http = require("@fino/http")
 local ioTypes = require("@fino/io-types")
 local json = require("@fino/json")
@@ -24,25 +25,7 @@ local function object(value: unknown): Object
     return value :: Object
 end
 
-local function stdio(child: process.Child): ((string) -> (), () -> string)
-    local pending = ""
-    local function receive(): string
-        while true do
-            local newline = string.find(pending, "\n", 1, true)
-            if newline then
-                local line = string.sub(pending, 1, newline - 1)
-                pending = string.sub(pending, newline + 1)
-                return line
-            end
-            pending ..= assert(child.read_stdout(), "Codex closed stdio")
-            assert(#pending <= 2 * 1024 * 1024, "Codex response exceeded the fixture limit")
-        end
-    end
-    return function(data) child.write(data .. "\n") end, receive
-end
-
 local function connect(send: (string) -> (), receive: () -> string): Client
-    local nextId = 0
     local completed: {[string]: Object} = {}
     local gateStarted: {[string]: boolean} = {}
 
@@ -66,26 +49,7 @@ local function connect(send: (string) -> (), receive: () -> string): Client
         end
     end
 
-    local function request(method: string, params: Object): Object
-        nextId += 1
-        send(json.encode({id = nextId, method = method, params = params}))
-        while true do
-            local message = readMessage()
-            if message.id == nextId and message.method == nil then
-                if message.error ~= nil then
-                    error(method .. " failed: " .. json.encode(message.error))
-                end
-                return object(message.result)
-            end
-            observe(message)
-        end
-    end
-
-    request("initialize", {
-        clientInfo = {name = "fino_sqlite_journal", version = "0.1.0"},
-        capabilities = {experimentalApi = true},
-    })
-    send('{"method":"initialized"}')
+    local request = rpc.connect("fino_sqlite_journal", send, receive, observe)
 
     local function startTurn(threadId: string, prompt: string): string
         local result = request("turn/start", {
@@ -290,7 +254,7 @@ local function main(ctx: Context, args: {string})
                 scope.spawn(function()
                     while child.read_stderr() do end
                 end)
-                local client = connect(stdio(child))
+                local client = connect(rpc.stdio(child))
                 if mode == "seed" then
                     seed(ctx, client, path, cwd, mode, args[5])
                 else

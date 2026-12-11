@@ -14,9 +14,17 @@ export type Transaction = Statements & {
 export type Connection = Statements & {
     read transaction: <R...>(Connection, (Transaction) -> (R...)) -> (R...),
 }
+export type Reader = {read query: (Reader, string, Parameters?) -> Result}
 type Open = <R...>(string, (Connection) -> (R...)) -> (R...)
+type OpenReadOnly = <R...>(string, (Reader) -> (R...)) -> (R...)
+type OpenOwned = <R...>(string, ((Reader) -> ())?, (Connection) -> (R...)) -> (R...)
 export type Context = {
-    read sqlite: {read with_open: Open, read with_snapshot: Open?}?,
+    read sqlite: {
+        read with_open: Open,
+        read with_snapshot: Open?,
+        read with_read_only: OpenReadOnly?,
+        read with_owned_file: OpenOwned?,
+    }?,
 }
 
 local null: Null = {kind = "null"}
@@ -32,10 +40,24 @@ local function withOpen<R...>(ctx: Context, path: string, use: (Connection) -> (
     return provider.with_open(path, use)
 end
 
+local function withReadOnly<R...>(ctx: Context, path: string, use: (Reader) -> (R...)): (R...)
+    local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
+    local open = assert(provider.with_read_only, "host does not provide a read-only SQLite opener")
+    return open(path, use)
+end
+
+local function withOwned<R...>(ctx: Context, path: string, validate: ((Reader) -> ())?, use: (Connection) -> (R...)): (R...)
+    local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
+    return assert(provider.with_owned_file, "host does not provide exclusive SQLite journal ownership")(path, validate, use)
+end
+
 local function withSnapshot<R...>(ctx: Context, path: string, use: (Connection) -> (R...)): (R...)
     local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
     local snapshot = assert(provider.with_snapshot, "host does not provide SQLite snapshots")
     return snapshot(path, use)
 end
 
-return table.freeze({null = null, integer = integer, with_open = withOpen, with_snapshot = withSnapshot})
+return table.freeze({
+    null = null, integer = integer, with_open = withOpen, with_snapshot = withSnapshot,
+    with_read_only = withReadOnly, with_owned_file = withOwned,
+})

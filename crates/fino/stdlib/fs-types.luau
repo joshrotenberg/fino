@@ -32,6 +32,7 @@ export type Metadata = {
     kind: Kind,
     size: number?,
     readonly: boolean,
+    links: number?,
     modified: number?,
 }
 export type MetadataContext = {read fs: {read metadata: (path: string) -> Metadata?}}

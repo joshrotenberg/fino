@@ -95,6 +95,36 @@ fn rust_host_can_transfer_one_connection_without_granting_a_file_opener()
 }
 
 #[test]
+fn read_only_opener_reads_existing_rows_and_cannot_create_or_update_a_database()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("existing.sqlite3");
+    let missing = root.path().join("missing.sqlite3");
+    Connection::open(&disk)?
+        .execute_batch("CREATE TABLE entries(value); INSERT INTO entries VALUES(7)")?;
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, Default::default())?;
+    sqlite::install(&lua, &ctx)?;
+    lua.load(
+        r#"
+        local ctx, path, missing = ...
+        local open = ctx.sqlite.with_read_only
+        open(path, function(db)
+            assert(db:query("SELECT value FROM entries").rows[1][1] == 7)
+            assert(db.execute == nil and db.transaction == nil and db.execute_many == nil)
+            assert(not pcall(function() db:query("CREATE TEMP TABLE unexpected(x)") end))
+            assert(not pcall(function() db:query("DELETE FROM entries RETURNING value") end))
+        end)
+        assert(not pcall(open, missing, function() end))
+    "#,
+    )
+    .call::<()>((ctx, disk.to_str().unwrap(), missing.to_str().unwrap()))?;
+    assert!(!missing.exists());
+    assert_eq!(stored_rows(&disk)?, 1);
+    Ok(())
+}
+
+#[test]
 fn an_embedded_deadline_cancels_a_busy_query_and_rolls_back_the_file()
 -> Result<(), Box<dyn std::error::Error>> {
     let lua = Lua::new();

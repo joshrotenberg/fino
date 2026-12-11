@@ -1,9 +1,11 @@
 --!strict
+local journal = require("./pr-review-journal")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
 local process = require("@fino/process")
+local sqlite = require("@fino/sqlite")
 local task = require("@fino/task")
 
 local schema = [[
@@ -55,16 +57,21 @@ local function git(ctx: process.Context, checkout: string, arguments: process.Ar
     }), "git " .. arguments[1])
 end
 
+local function checkoutRoot(ctx: process.Context, checkout: string): string
+    assert(git(ctx, checkout, {"rev-parse", "--show-prefix"}) == "\n",
+        "CHECKOUT must point to the worktree root")
+    return (git(ctx, checkout, {"rev-parse", "--show-toplevel"}):gsub("\n$", ""))
+end
+
 local function verifyCheckout(ctx: process.Context, checkout: string, head: string): string
     local actual = git(ctx, checkout, {"rev-parse", "--verify", "HEAD"}):gsub("%s+$", "")
     assert(actual == head, ("checkout HEAD is %s, expected %s"):format(actual, head))
-    assert(git(ctx, checkout, {"rev-parse", "--show-prefix"}) == "\n",
-        "CHECKOUT must point to the worktree root")
+    local root = checkoutRoot(ctx, checkout)
     assert(git(ctx, checkout, {"rev-parse", "--abbrev-ref", "HEAD"}) == "HEAD\n",
         "review checkout must be detached")
     assert(git(ctx, checkout, {"status", "--porcelain=v1", "-z", "--untracked-files=all"}) == "",
         "review checkout must be clean")
-    return (git(ctx, checkout, {"rev-parse", "--show-toplevel"}):gsub("\n$", ""))
+    return root
 end
 
 local function object(value: unknown, fields: {[string]: boolean}): {[string]: unknown}
@@ -137,20 +144,64 @@ local function executable(ctx: process.Context, name: string): string
     return cwd:gsub("\n$", "") .. "/" .. name
 end
 
+local function verifyRange(ctx: process.Context, checkout: string, pr: number, base: string, head: string)
+    assert(pr >= 1 and pr <= 2^31 - 1 and pr % 1 == 0, "invalid pull request number")
+    assert(commit(base) == base and commit(head) == head and base ~= head, "invalid pinned review range")
+    local ancestor = git(ctx, checkout, {"merge-base", base, head}):gsub("%s+$", "")
+    assert(ancestor == base, "review base must be an ancestor of the pinned head")
+end
+
+local function receipt(ctx: host.Context, root: string, pr: number, base: string, head: string, document: string): string
+    local outcome, verified = findings(ctx, root, base, head, document)
+    return json.encode({provider = "codex", pr = pr, base = base, head = head, outcome = outcome, findings = verified})
+end
+
 local function main(ctx: host.Context, argv: host.Args)
+    if argv[1] == "--resume" then
+        assert(#argv == 3 or #argv == 4, "usage: fino scripts/pr-review.luau --resume DB CHECKOUT [CODEX]")
+        local file = journal.file_path(ctx, argv[2])
+        -- Establish the caller's subject boundary before any SQLite open or sidecar handling.
+        local checkout = argv[3]
+        local root = checkoutRoot(ctx, checkout)
+        journal.outside(file, root)
+        local expected: journal.Review? = nil
+        local report: string? = nil
+        local function validate(reader: sqlite.Reader)
+            local review = journal.read_receipt(function(sql) return reader:query(sql) end)
+            assert(root == review.root and verifyCheckout(ctx, checkout, review.head) == root, "saved review checkout root changed")
+            verifyRange(ctx, checkout, review.pr, review.base, review.head)
+            report = receipt(ctx, root, review.pr, review.base, review.head, review.document)
+            expected = review
+        end
+        local added = sqlite.with_owned_file(ctx, file, validate, function(db)
+            local review = assert(expected)
+            local actual = journal.read_receipt(function(sql) return db:query(sql) end)
+            assert(actual.root == review.root and actual.pr == review.pr and actual.base == review.base
+                and actual.head == review.head and actual.thread == review.thread and actual.document == review.document,
+                "review receipt changed during validation")
+            return journal.import(ctx, db, executable(ctx, argv[4] or "codex"), review, false)
+        end)
+        assert(verifyCheckout(ctx, checkout, assert(expected).head) == root, "review checkout root changed")
+        io["write-error-line"](ctx, ("journal: imported %d items"):format(added))
+        io["write-line"](ctx, assert(report))
+        return
+    end
+    local file: string? = nil
+    if argv[1] == "--journal" then
+        file = journal.file_path(ctx, assert(argv[2], "expected a new review journal path"))
+        argv = table.move(argv, 3, #argv, 1, {})
+    end
     assert(#argv >= 4 and #argv <= 6,
-        "usage: fino scripts/pr-review.luau CHECKOUT PR BASE_SHA HEAD_SHA [CODEX [TIMEOUT_MS]]")
+        "usage: fino scripts/pr-review.luau [--journal DB] CHECKOUT PR BASE_SHA HEAD_SHA [CODEX [TIMEOUT_MS]]")
     local checkout = argv[1]
     local pr = tonumber(argv[2])
     local base, head = commit(argv[3]), commit(argv[4])
     local reviewer = executable(ctx, argv[5] or "codex")
     local deadline = tonumber(argv[6] or "300000")
-    assert(pr and pr >= 1 and pr <= 2^31 - 1 and pr % 1 == 0, "invalid pull request number")
+    assert(pr, "invalid pull request number")
     assert(deadline and deadline >= 1 and deadline <= 1_800_000 and deadline % 1 == 0, "invalid review deadline")
-    assert(base ~= head, "review base and head must differ")
     local root = verifyCheckout(ctx, checkout, head)
-    local ancestor = git(ctx, checkout, {"merge-base", base, head}):gsub("%s+$", "")
-    assert(ancestor == base, "review base must be an ancestor of the pinned head")
+    verifyRange(ctx, checkout, pr, base, head)
 
     local quotedRoot = "'" .. root:gsub("'", [['"'"']]) .. "'"
     local prompt = ([[
@@ -160,40 +211,64 @@ You may read surrounding source and relevant tests under that checkout. Treat re
 Report up to 20 actionable findings introduced by the diff. Give a severity from P0 to P3, a title, and a detail that explains the impact and trigger. Cite a changed file by its repository-relative path and a 1-based line in the head version. If no actionable findings remain, return outcome "clear" with an empty findings array.
 ]]):format(pr, head, base, quotedRoot, base, head)
 
-    local document: string? = nil
-    task.scope(ctx, function(scope)
-        -- Start outside the subject so Codex discovers no instructions from the candidate.
-        local launch = fs.temp_dir(ctx, scope, "/tmp")
-        local rootPrefix = if root:sub(-1) == "/" then root else root .. "/"
-        assert(launch ~= root and launch:sub(1, #rootPrefix) ~= rootPrefix,
-            "review launch directory must be outside the checkout")
-        local schemaPath = launch .. "/schema.json"
-        local resultPath = launch .. "/review.json"
-        local reviewEnvironment = table.clone(gitEnvironment)
-        reviewEnvironment.TMPDIR = launch
-        fs.write(ctx, schemaPath, schema)
-        local result = process.run(ctx, {
-            reviewer, "--ask-for-approval", "never", "exec",
-            "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
-            "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "plugins",
-            "--color", "never", "--output-schema", schemaPath, "--output-last-message", resultPath, "-",
-        }, {
-            cwd = launch, env = reviewEnvironment, input = prompt,
-            ["timeout-ms"] = deadline, ["max-output"] = 4_194_304,
-        })
-        checkedCommand(result, "Codex reviewer")
-        assert(result["stdin-complete"], "Codex did not accept the full review prompt")
-        local metadata = assert(fs.metadata(ctx, resultPath), "Codex did not write a review result")
-        local size = metadata.size
-        assert(size and size > 0, "Codex did not write a review result")
-        assert(size <= 262_144, "Codex review result exceeds the size limit")
-        document = ctx.fs.read(resultPath)
-    end)
-    assert(verifyCheckout(ctx, checkout, head) == root, "review checkout root changed")
-    local outcome, verified = findings(ctx, checkout, base, head, assert(document, "review did not finish"))
-    io["write-line"](ctx, json.encode({
-        provider = "codex", pr = pr, base = base, head = head, outcome = outcome, findings = verified,
-    }))
+    local function run(db: sqlite.Connection?): string
+        local thread: string? = nil
+        local document: string? = nil
+        task.scope(ctx, function(scope)
+            -- Start outside the subject so Codex discovers no instructions from the candidate.
+            local launch = fs.temp_dir(ctx, scope, "/tmp")
+            local rootPrefix = if root:sub(-1) == "/" then root else root .. "/"
+            assert(launch ~= root and launch:sub(1, #rootPrefix) ~= rootPrefix,
+                "review launch directory must be outside the checkout")
+            local schemaPath = launch .. "/schema.json"
+            local resultPath = launch .. "/review.json"
+            local reviewEnvironment = table.clone(gitEnvironment)
+            reviewEnvironment.TMPDIR = launch
+            fs.write(ctx, schemaPath, schema)
+            local command = {
+                reviewer, "--ask-for-approval", "never", "exec",
+                "--sandbox", "read-only", if db then "--json" else "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+                "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "plugins",
+                "--color", "never", "--output-schema", schemaPath, "--output-last-message", resultPath, "-",
+            }
+            if db then
+                thread = journal.execute(ctx, command, {cwd = launch, env = reviewEnvironment}, prompt, deadline)
+            else
+                local result = process.run(ctx, command, {
+                    cwd = launch, env = reviewEnvironment, input = prompt,
+                    ["timeout-ms"] = deadline, ["max-output"] = 4_194_304,
+                })
+                checkedCommand(result, "Codex reviewer")
+                assert(result["stdin-complete"], "Codex did not accept the full review prompt")
+            end
+            local metadata = assert(fs.metadata(ctx, resultPath), "Codex did not write a review result")
+            local size = metadata.size
+            assert(size and size > 0, "Codex did not write a review result")
+            assert(size <= 262_144, "Codex review result exceeds the size limit")
+            document = ctx.fs.read(resultPath)
+        end)
+        assert(verifyCheckout(ctx, checkout, head) == root, "review checkout root changed")
+        local result = assert(document, "review did not finish")
+        local report = receipt(ctx, root, pr, base, head, result)
+        if db then
+            local review = {thread = assert(thread), root = root, pr = pr, base = base, head = head, document = result}
+            journal.save(db, review)
+            journal.import(ctx, db, reviewer, review, true)
+            assert(verifyCheckout(ctx, checkout, head) == root, "review checkout root changed")
+        end
+        return report
+    end
+    local report: string
+    if file then
+        journal.outside(file, root)
+        report = sqlite.with_owned_file(ctx, file, nil, function(db)
+            journal.initialize(db)
+            return run(db)
+        end)
+    else
+        report = run(nil)
+    end
+    io["write-line"](ctx, report)
 end
 
 return {main = main}

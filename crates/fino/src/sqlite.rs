@@ -1,5 +1,8 @@
 //! Scoped SQLite operations for a CLI-opened or host-supplied connection.
 
+#[cfg(unix)]
+mod owned;
+
 use std::{
     str,
     sync::{
@@ -397,6 +400,21 @@ pub fn with_connection<R>(
     lua.scope(|scope| use_connection(scope.create_userdata_ref_mut(&mut database)?))
 }
 
+fn with_reader(lua: &Lua, connection: Connection, callback: Function) -> mlua::Result<MultiValue> {
+    let db = Database::new(connection)?;
+    lua.scope(|scope| {
+        let reader = lua.create_table()?;
+        reader.raw_set(
+            "query",
+            scope.create_function(|lua, (_, sql, args): (Table, String, Option<Table>)| {
+                query(lua, &db.connection, &db.script, &sql, args)
+            })?,
+        )?;
+        reader.set_readonly(true);
+        callback.call::<MultiValue>(reader)
+    })
+}
+
 /// A restarted backup can return More indefinitely while recopying the same prefix.
 struct BackupProgress {
     furthest: i32,
@@ -545,20 +563,47 @@ fn snapshot(path: &str, mut copy: Connection) -> mlua::Result<Connection> {
 /// Grant SQLite's scoped file and memory opener in a caller-owned context.
 pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     let provider = lua.create_table()?;
+    let writable = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+    for (method, flags) in [
+        ("with_open", writable),
+        ("with_read_only", OpenFlags::SQLITE_OPEN_READ_ONLY),
+    ] {
+        provider.raw_set(
+            method,
+            lua.create_function(move |lua, (path, callback): (Value, Function)| {
+                InterruptHandle::check_active()?;
+                let operation = if method == "with_open" {
+                    "sqlite.with_open"
+                } else {
+                    "sqlite.with_read_only"
+                };
+                let path = path_string(&path, operation)?;
+                if path.is_empty() || path.starts_with("file:") {
+                    return Err(Error::runtime("SQLite opener expects a path or :memory:"));
+                }
+                let connection =
+                    Connection::open_with_flags(&*path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+                        .map_err(Error::external)?;
+                if flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                    return with_reader(lua, connection, callback);
+                }
+                with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
+            })?,
+        )?;
+    }
+    #[cfg(unix)]
     provider.raw_set(
-        "with_open",
-        lua.create_function(|lua, (path, callback): (Value, Function)| {
-            InterruptHandle::check_active()?;
-            let path = path_string(&path, "sqlite.with_open")?;
-            if path.is_empty() || path.starts_with("file:") {
-                return Err(Error::runtime("SQLite opener expects a path or :memory:"));
-            }
-            let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-            let connection = Connection::open_with_flags(&*path, flags).map_err(Error::external)?;
-            with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
-        })?,
+        "with_owned_file",
+        lua.create_function(
+            |lua, (path, validate, callback): (Value, Option<Function>, Function)| {
+                InterruptHandle::check_active()?;
+                let path = path_string(&path, "sqlite.with_owned_file")?;
+                if path.is_empty() || path.starts_with("file:") || path == ":memory:" {
+                    return Err(Error::runtime("expected a durable SQLite journal path"));
+                }
+                owned::with_owned(lua, std::path::Path::new(&*path), validate, callback)
+            },
+        )?,
     )?;
     provider.raw_set(
         "with_snapshot",
