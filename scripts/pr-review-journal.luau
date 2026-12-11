@@ -27,10 +27,15 @@ end
 local function reserve(ctx: host.Context, file: string, root: string)
     outside(file, root)
     assert(not fs.metadata(ctx, file), "journal already exists; use --resume")
-    sqlite.with_open(ctx, file, function(db)
-        journal.initialize(db)
-        db:execute([[CREATE TABLE review (singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-            root TEXT NOT NULL, pr INTEGER NOT NULL, base TEXT NOT NULL, head TEXT NOT NULL, document TEXT NOT NULL)]])
+    task.scope(ctx, function(scope)
+        local staged = fs.temp_file(ctx, scope, path.dirname(ctx, file))
+        sqlite.with_open(ctx, staged, function(db)
+            journal.initialize(db)
+            db:execute([[CREATE TABLE review (singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                root TEXT NOT NULL, pr INTEGER NOT NULL, base TEXT NOT NULL, head TEXT NOT NULL, document TEXT NOT NULL)]])
+        end)
+        -- copy_file publishes with persist_noclobber, including when another starter won the race.
+        fs.copy_file(ctx, staged, file)
     end)
 end
 
@@ -113,20 +118,41 @@ local function save(ctx: host.Context, file: string, review: Review)
     end)
 end
 
-local function load(ctx: host.Context, file: string): Review
+local function readReceipt(db: sqlite.Reader): Review
+    local row = assert(db:query([[
+        SELECT id, root, pr, base, head, document FROM session JOIN review USING (singleton)
+    ]]).rows[1], "journal has no completed review receipt")
+    return {thread = row[1] :: string, root = row[2] :: string, pr = row[3] :: number,
+        base = row[4] :: string, head = row[5] :: string, document = row[6] :: string}
+end
+
+local function inspect(ctx: host.Context, file: string): Review
     existingFile(ctx, file)
-    -- Placement and link checks have already passed. Let SQLite roll back an interrupted
-    -- write on this external journal before opening the query-only receipt reader.
+    -- Before accepting the receipt, even rollback recovery or WAL sidecar creation must
+    -- be confined to private files. Never restore these copies over the source.
+    local review: Review? = nil
+    task.scope(ctx, function(scope)
+        local directory = fs.temp_dir(ctx, scope, "/tmp")
+        local copy = directory .. "/receipt.sqlite3"
+        fs.copy_file(ctx, file, copy)
+        for _, suffix in {"-wal", "-journal"} do
+            if fs.metadata(ctx, file .. suffix) then fs.copy_file(ctx, file .. suffix, copy .. suffix) end
+        end
+        sqlite.with_open(ctx, copy, function(db) db:query("SELECT id FROM session") end)
+        review = sqlite.with_read_only(ctx, copy, readReceipt)
+    end)
+    return assert(review)
+end
+
+local function reopen(ctx: host.Context, file: string, expected: Review)
+    existingFile(ctx, file)
     if fs.metadata(ctx, file .. "-journal") then
         sqlite.with_open(ctx, file, function(db) db:query("SELECT id FROM session") end)
     end
-    return sqlite.with_read_only(ctx, file, function(db)
-        local row = assert(db:query([[
-            SELECT id, root, pr, base, head, document FROM session JOIN review USING (singleton)
-        ]]).rows[1], "journal has no completed review receipt")
-        return {thread = row[1] :: string, root = row[2] :: string, pr = row[3] :: number,
-            base = row[4] :: string, head = row[5] :: string, document = row[6] :: string}
-    end)
+    local actual = sqlite.with_read_only(ctx, file, readReceipt)
+    assert(actual.root == expected.root and actual.pr == expected.pr and actual.base == expected.base
+        and actual.head == expected.head and actual.thread == expected.thread and actual.document == expected.document,
+        "review receipt changed during validation")
 end
 
 local function savedRun(ctx: host.Context, file: string, request: rpc.Request, thread: string): journal.Run
@@ -208,4 +234,4 @@ local function import(ctx: host.Context, file: string, reviewer: string, review:
     return added
 end
 
-return {file_path = filePath, outside = outside, reserve = reserve, execute = execute, save = save, load = load, import = import}
+return {file_path = filePath, outside = outside, reserve = reserve, execute = execute, save = save, inspect = inspect, reopen = reopen, import = import}

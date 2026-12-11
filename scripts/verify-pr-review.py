@@ -2,9 +2,11 @@
 """Exercise the Fino review runner without credentials or a live provider."""
 
 import argparse
+import concurrent.futures
 import json
 import os
 from pathlib import Path
+from contextlib import closing
 import shlex
 import shutil
 import sqlite3
@@ -57,6 +59,9 @@ def synthetic_reviewer():
         return 0
 
     if "--json" in args:
+        if counter := os.environ.get("FINO_STARTS"):
+            with open(counter, "a") as log:
+                log.write("exec\n")
         assert mode == "journal"
         print('{"type":"thread.started","thread_id":"review-thread"}')
         print(json.dumps({"type": "item.completed", "item": {"output": "x" * (5 * 1024 * 1024)}}))
@@ -230,8 +235,8 @@ def verify(fino, scratch, sqlite):
         shutil.copyfile(db, moved)
         before = moved.read_bytes()
 
-        def resume(mode, file=db):
-            return subprocess.run([fino, entry, "--resume", file, checkout, peer], cwd=caller,
+        def resume(mode, file=db, subject=checkout):
+            return subprocess.run([fino, entry, "--resume", file, subject, peer], cwd=caller,
                                   env={**os.environ, "FINO_HISTORY_TEST": mode}, text=True, capture_output=True, timeout=20)
         moved_result = resume("normal", moved)
         assert moved_result.returncode != 0 and moved_result.stdout == "" and "outside" in moved_result.stderr, moved_result
@@ -261,6 +266,26 @@ os._exit(0)
         rejected = resume("normal", moved)
         assert rejected.returncode != 0 and not rejected.stdout
         assert (moved.read_bytes(), rollback.read_bytes()) == hot
+        other = scratch / "another-clean-checkout"
+        git(checkout, "worktree", "add", "--detach", str(other), head)
+        wrong_checkout = resume("normal", moved, other)
+        assert wrong_checkout.returncode != 0 and not wrong_checkout.stdout and "root changed" in wrong_checkout.stderr
+        assert (moved.read_bytes(), rollback.read_bytes()) == hot
+        git(other, "commit", "--allow-empty", "-qm", "test: create a divergent ancestry control")
+        stray = git(other, "rev-parse", "HEAD")
+        for value in ("HEAD", head, stray):
+            invalid = scratch / f"bad-base-{value}.sqlite3"
+            shutil.copyfile(db, invalid)
+            with closing(sqlite3.connect(invalid)) as connection:
+                connection.execute("UPDATE review SET base = ?", (value,))
+                connection.commit()
+            interrupt_write(invalid)
+            undo = Path(str(invalid) + "-journal")
+            unchanged = invalid.read_bytes(), undo.read_bytes()
+            failed = resume("normal", invalid)
+            assert failed.returncode != 0 and not failed.stdout
+            assert "commit SHAs" in failed.stderr or "pinned review range" in failed.stderr or "ancestor" in failed.stderr
+            assert (invalid.read_bytes(), undo.read_bytes()) == unchanged
         valid_hot = scratch / "external-hot.sqlite3"
         shutil.copyfile(db, valid_hot)
         interrupt_write(valid_hot)
@@ -292,6 +317,20 @@ os._exit(0)
                 assert result.returncode != 0 and result.stdout == ""
         run("journal", prefix=("--journal", scratch / "changed.sqlite3"), history="dirty", expected_error="checkout must be clean")
         (checkout / "introduced-by-peer").unlink()
+        # Competing starts publish one initialized DB. Only its owner may run the reviewer.
+        raced = scratch / "one-owner.sqlite3"
+        counter = scratch / "started.txt"
+        def start(ident):
+            spec = {"pr": 29, "mode": "journal", "base": base, "head": head,
+                    "checkout": str(checkout.resolve()), "proof": str(scratch / f"proof-{ident}")}
+            return subprocess.run([fino, entry, "--journal", raced, checkout, "29", base, head, peer],
+                                  cwd=caller, text=True, capture_output=True, timeout=20,
+                                  env={**os.environ, "FINO_STARTS": str(counter), "FINO_REVIEW_TEST_SPEC": json.dumps(spec)})
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            contenders = list(pool.map(start, range(2)))
+        assert sorted(p.returncode == 0 for p in contenders) == [False, True], contenders
+        assert counter.read_text().splitlines() == ["exec"]
+        assert all(not p.stdout for p in contenders if p.returncode)
         old = scratch / "original-checkout"
         checkout.rename(old)
         substitute = scratch / "substitute"

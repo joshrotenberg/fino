@@ -143,6 +143,13 @@ local function executable(ctx: process.Context, name: string): string
     return cwd:gsub("\n$", "") .. "/" .. name
 end
 
+local function verifyRange(ctx: process.Context, checkout: string, pr: number, base: string, head: string)
+    assert(pr >= 1 and pr <= 2^31 - 1 and pr % 1 == 0, "invalid pull request number")
+    assert(commit(base) == base and commit(head) == head and base ~= head, "invalid pinned review range")
+    local ancestor = git(ctx, checkout, {"merge-base", base, head}):gsub("%s+$", "")
+    assert(ancestor == base, "review base must be an ancestor of the pinned head")
+end
+
 local function receipt(ctx: host.Context, root: string, pr: number, base: string, head: string, document: string): string
     local outcome, verified = findings(ctx, root, base, head, document)
     return json.encode({provider = "codex", pr = pr, base = base, head = head, outcome = outcome, findings = verified})
@@ -156,9 +163,11 @@ local function main(ctx: host.Context, argv: host.Args)
         local checkout = argv[3]
         local root = checkoutRoot(ctx, checkout)
         journal.outside(file, root)
-        local review = journal.load(ctx, file)
+        local review = journal.inspect(ctx, file)
         assert(root == review.root and verifyCheckout(ctx, checkout, review.head) == root, "saved review checkout root changed")
+        verifyRange(ctx, checkout, review.pr, review.base, review.head)
         local report = receipt(ctx, root, review.pr, review.base, review.head, review.document)
+        journal.reopen(ctx, file, review)
         local added = journal.import(ctx, file, executable(ctx, argv[4] or "codex"), review, false)
         assert(verifyCheckout(ctx, checkout, review.head) == root, "review checkout root changed")
         io["write-error-line"](ctx, ("journal: imported %d items"):format(added))
@@ -177,12 +186,10 @@ local function main(ctx: host.Context, argv: host.Args)
     local base, head = commit(argv[3]), commit(argv[4])
     local reviewer = executable(ctx, argv[5] or "codex")
     local deadline = tonumber(argv[6] or "300000")
-    assert(pr and pr >= 1 and pr <= 2^31 - 1 and pr % 1 == 0, "invalid pull request number")
+    assert(pr, "invalid pull request number")
     assert(deadline and deadline >= 1 and deadline <= 1_800_000 and deadline % 1 == 0, "invalid review deadline")
-    assert(base ~= head, "review base and head must differ")
     local root = verifyCheckout(ctx, checkout, head)
-    local ancestor = git(ctx, checkout, {"merge-base", base, head}):gsub("%s+$", "")
-    assert(ancestor == base, "review base must be an ancestor of the pinned head")
+    verifyRange(ctx, checkout, pr, base, head)
 
     local quotedRoot = "'" .. root:gsub("'", [['"'"']]) .. "'"
     local prompt = ([[
