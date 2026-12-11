@@ -342,6 +342,85 @@ fn offline_replay_accepts_items_at_the_json_depth_and_byte_limits()
 }
 
 #[test]
+fn offline_replay_uses_one_snapshot_across_batches_and_turns()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("snapshot.sqlite3");
+    initialize_live_journal(&disk)?;
+    let mut writer = Connection::open(&disk)?;
+    writer.pragma_update(None, "journal_mode", "WAL")?;
+    let payload = serde_json::json!({"type": "commandExecution", "output": "x".repeat(128 * 1024)});
+    let initial = writer.transaction()?;
+    // Noncontiguous ordinals and positions, including zero, exercise the two ordered seeks.
+    for ordinal in [9, 0] {
+        let turn = format!("turn-{ordinal}");
+        initial.execute(
+            "INSERT INTO runs VALUES (?, ?, NULL)",
+            rusqlite::params![turn, ordinal],
+        )?;
+        for pos in (0..12).rev() {
+            initial.execute(
+                "INSERT INTO events VALUES (?, ?, ?, 'commandExecution', NULL, ?)",
+                rusqlite::params![
+                    turn,
+                    format!("{ordinal}-{pos}"),
+                    pos * 2,
+                    payload.to_string()
+                ],
+            )?;
+        }
+    }
+    initial.commit()?;
+    let mut command = Command::new(FINO);
+    command
+        .arg(fixture().with_file_name("sqlite-agent-journal-live.luau"))
+        .arg("replay")
+        .arg(&disk);
+    let mut child = command.stdout(Stdio::piped()).spawn()?;
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let id = |line: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let row: serde_json::Value = serde_json::from_str(line)?;
+        Ok(row[2].as_str().expect("item ID").to_owned())
+    };
+    let mut seen = vec![id(&lines.next().expect("first replay row")?)?];
+    // The pipe holds less than the remaining output. The first reader still owns its snapshot.
+    let update = writer.transaction()?;
+    update.execute("INSERT INTO runs VALUES ('new', 4, NULL)", [])?;
+    update.execute(
+        "INSERT INTO events VALUES ('new', 'new-turn', 1, 'agentMessage', 'ok', '{}'),
+        ('turn-0', 'new-item', 25, 'agentMessage', 'ok', '{}')",
+        [],
+    )?;
+    update.commit()?;
+    for line in lines {
+        seen.push(id(&line?)?);
+    }
+    assert!(child.wait()?.success());
+    let mut expected: Vec<_> = [0, 9]
+        .into_iter()
+        .flat_map(|ordinal| (0..12).map(move |pos| format!("{ordinal}-{pos}")))
+        .collect();
+    assert_eq!(seen, expected);
+
+    let next = command.output()?;
+    assert!(
+        next.status.success(),
+        "{}",
+        String::from_utf8_lossy(&next.stderr)
+    );
+    let ids = std::str::from_utf8(&next.stdout)?
+        .lines()
+        .map(id)
+        .collect::<Result<Vec<_>, _>>()?;
+    expected.splice(12..12, ["new-item".to_owned(), "new-turn".to_owned()]);
+    assert_eq!(ids, expected);
+    Ok(())
+}
+
+#[test]
 fn sqlite_batches_use_the_same_binding_and_statement_rules_as_execute() -> fino::mlua::Result<()> {
     let lua = Lua::new();
     let script = lua

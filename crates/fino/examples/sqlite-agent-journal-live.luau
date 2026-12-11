@@ -130,19 +130,35 @@ local function loadState(ctx: sqlite.Context, path: string): (string, {Run})
     end)
 end
 
-local function replay(ctx: sqlite.Context, path: string)
-    sqlite.with_open(ctx, path, function(db)
-        for _, row in db:query([[
-            SELECT runs.ordinal, events.position, events.item_id, events.kind, events.text, events.payload
-            FROM events JOIN runs ON runs.id = events.run_id
-            ORDER BY runs.ordinal, events.position
-        ]]).rows do
+local function replayRun(tx: sqlite.Transaction, runId: sqlite.Value, ordinal: sqlite.Value)
+    -- Seek along the unique (run_id, position) index without materializing the whole turn.
+    local selectItems = "SELECT position, item_id, kind, text, payload FROM events WHERE run_id = ?"
+    local after = ""
+    local params: sqlite.Parameters = {runId}
+    while true do
+        local rows = tx:query(selectItems .. after .. " ORDER BY position LIMIT 4", params).rows
+        for _, row in rows do
             -- A complete item can already use the JSON codec's entire depth or byte budget.
-            local fields: {string} = {}
-            for i = 1, 5 do fields[i] = json.encode(row[i]) end
-            fields[6] = json.encode(json.decode(row[6] :: string))
+            local fields = {json.encode(ordinal)}
+            for i = 1, 4 do fields[i + 1] = json.encode(row[i]) end
+            fields[6] = json.encode(json.decode(row[5] :: string))
             print("[" .. table.concat(fields, ",") .. "]")
         end
+        if #rows < 4 then break end
+        after = " AND position > ?"
+        params[2] = rows[#rows][1]
+    end
+end
+
+local function replay(ctx: sqlite.Context, path: string)
+    sqlite.with_open(ctx, path, function(db)
+        db:transaction(function(tx)
+            local run = tx:query("SELECT id, ordinal FROM runs ORDER BY ordinal LIMIT 1").rows[1]
+            while run do
+                replayRun(tx, run[1], run[2])
+                run = tx:query("SELECT id, ordinal FROM runs WHERE ordinal > ? ORDER BY ordinal LIMIT 1", {run[2]}).rows[1]
+            end
+        end)
     end)
 end
 
