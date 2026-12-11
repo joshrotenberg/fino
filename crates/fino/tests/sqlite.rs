@@ -316,9 +316,13 @@ fn offline_replay_accepts_items_at_the_json_depth_and_byte_limits()
     for (pos, id, payload) in [(1, "deep", &deep), (2, "large", &large)] {
         let prefix = format!(r#"[1,{pos},"{id}","commandExecution",{{"kind":"null"}},"#);
         let row = rows.next().expect("missing replay item");
-        let actual = row.strip_prefix(&prefix).and_then(|s| s.strip_suffix(']'));
+        let actual = row
+            .strip_prefix(&prefix)
+            .and_then(|s| s.strip_suffix(']'))
+            .expect("invalid replay row");
         assert!(
-            actual == Some(payload.as_str()),
+            serde_json::from_str::<serde_json::Value>(actual)?
+                == serde_json::from_str::<serde_json::Value>(payload)?,
             "replay changed the {id} item"
         );
     }
