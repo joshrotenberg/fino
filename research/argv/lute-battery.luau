@@ -23,7 +23,8 @@ elseif file then
     assert(format == "text" or format == "csv", "--format expects text or csv")
     print(string.format("%s %s %s", assert(parser:get("directory")), tostring(parser:has("recursive")), format))
 else
-    local n = tonumber(parser:get("limit"))
-    assert(n and n >= 1 and n <= 2^53 - 1 and n % 1 == 0, "--limit expects a positive integer")
+    local token = assert(parser:get("limit"))
+    local n = token:match("^%d+$") and tonumber(token)
+    assert(n and n >= 1 and n <= 2^53 - 1, "--limit expects a positive integer")
     print(string.format("%s %d", assert(parser:get("database")), n))
 end

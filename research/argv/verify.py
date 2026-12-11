@@ -21,30 +21,39 @@ def run(args):
 
 
 def verify_cases(name, command):
-    for argv, expected in [
-        ("file-summary src -r --format csv", "src true csv"),
-        ("file-summary src --recursive", "src true text"),
-        ("file-summary src", "src false text"),
-        ("journal replay review.db --limit 5", "review.db 5"),
-        ("journal replay review.db", "review.db 10"),
-        ("file-summary --help", "format"),
-        ("journal replay --help", "limit"),
-        ("file-summary src --format xml", "format"),
-        ("journal replay review.db --limit bogus", "bogus"),
+    choice = "--format expects text or csv"
+    if name.endswith("cli_builder"):
+        choice = "error: option '--format' must be one of text, csv (got 'xml')"
+    elif name.endswith(" builder"):
+        choice = "argument for option '--format' must be one of 'text', 'csv'"
+    limit = "--limit expects a positive integer"
+    for argv, expected, kind in [
+        ("file-summary src -r --format csv", "src true csv", "ok"),
+        ("file-summary src --recursive", "src true text", "ok"),
+        ("file-summary src", "src false text", "ok"),
+        ("journal replay review.db --limit 5", "review.db 5", "ok"),
+        ("journal replay review.db", "review.db 10", "ok"),
+        ("file-summary --help", "format", "help"),
+        ("journal replay --help", "limit", "help"),
+        ("file-summary src --format xml", choice, "error"),
+        ("journal replay review.db --limit bogus", limit, "error"),
+        ("journal replay review.db --limit 9007199254740991", "review.db 9007199254740991", "ok"),
+        ("journal replay review.db --limit 9007199254740992", limit, "error"),
+        ("journal replay review.db --limit 9007199254740993", limit, "error"),
+        ("journal replay review.db --limit 1e20", limit, "error"),
+        ("journal replay review.db --limit 9007199254740990.5", limit, "error"),
     ]:
         p = run([*command, *argv.split()])
         output = p.stdout + p.stderr
-        invalid = argv.endswith(("xml", "bogus"))
+        invalid = kind == "error"
         expected_status = 1 if invalid and name == "Lute battery" else 0
-        if argv.endswith("bogus") and "bogus" not in output:
-            expected = "--limit expects a positive integer"
         assert p.returncode == expected_status and expected in output, (name, argv, p)
-        if argv.endswith("--help"):
+        if kind == "help":
             assert "Usage:" in output and "error:" not in output.lower(), (name, argv, p)
-        elif not invalid:
+        elif kind == "ok":
             assert output.splitlines()[0] == expected, (name, argv, p)
-        if invalid:
-            assert any(s in output for s in ("error:", "expects", "malformed")), (name, argv, p)
+        if invalid and name == "Fino local Luau":
+            assert not p.stdout and expected in p.stderr, p
         if name.endswith("cli_builder"):
             assert output.splitlines()[-1].split() == ["status", "2" if invalid else "0"], p
     print(f"{name}: both commands, alias, defaults, help and invalid inputs passed")
@@ -71,11 +80,6 @@ def study(opts, tmp):
         shutil.copyfile(HERE/f"{name}.luau", tmp/f"{name}.luau")
     local_cli = [opts.fino, HERE/"cli.luau"]
     verify_cases("Fino local Luau", local_cli)
-    for token in ("9007199254740992", "9007199254740993", "1e20", "9007199254740990.5"):
-        p = run([*local_cli, "journal", "replay", "review.db", "--limit", token])
-        assert p.returncode == 0 and not p.stdout and "--limit expects a positive integer" in p.stderr, p
-    p = run([*local_cli, "journal", "replay", "review.db", "--limit", "9007199254740991"])
-    assert p.returncode == 0 and p.stdout.strip() == "review.db 9007199254740991" and not p.stderr, p
     verify_cases("Lute battery", [opts.lute, "run", tmp/"lute-battery.luau"])
     verify_cases("Lune cli_builder", [opts.lune, "run", tmp/"lune-builder.luau"])
 

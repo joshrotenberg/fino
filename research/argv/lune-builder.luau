@@ -8,15 +8,22 @@ local summary = b.command.new():setName("file-summary")
     :setCallback(function(ctx)
         print(string.format("%s %s %s", ctx.commandArguments.directory, tostring(ctx.commandOptions.recursive), ctx.commandOptions.format))
     end):build()
+local problem: string? = nil
 local replay = b.command.new():setName("replay")
     :addArgument(b.argument.new():setName("database"):setRequired(true):build())
-    :addOption(b.option.new():setName("limit"):setType("number"):setDefaultValue(10):build())
+    :addOption(b.option.new():setName("limit"):setType("string"):setDefaultValue("10"):build())
     :setCallback(function(ctx)
-        local n = ctx.commandOptions.limit
-        assert(type(n) == "number" and n >= 1 and n <= 2^53 - 1 and n % 1 == 0, "--limit expects a positive integer")
+        local token = ctx.commandOptions.limit
+        local n = if type(token) == "string" and token:match("^%d+$") then tonumber(token) else nil
+        if not n or n < 1 or n > 2^53 - 1 then
+            problem = "error: --limit expects a positive integer"
+            return
+        end
         print(string.format("%s %d", ctx.commandArguments.database, n))
     end):build()
 local app = b.cli.new():setName("probe"):addCommand(summary)
     :addCommand(b.command.new():setName("journal"):setCallback(function() print("expected journal replay") end):addSubCommand(replay):build())
 app:configure({ansiColorEnabled = false, completions = false, output = print})
-print("status", app:run(process.args))
+local status = app:run(process.args)
+if problem then print(problem) end
+print("status", if problem then 2 else status)
