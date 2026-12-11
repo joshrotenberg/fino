@@ -31,50 +31,10 @@ The qualification and namespace tests also passed `cargo check` from macOS for `
 The following rehearsal runs on Apple Silicon. From the checkout root, build one locked release runner in a fresh Cargo target. The staged runner checks and runs the strict line-total example, including its local imports, then builds source and bytecode apps. Each recipient directory gets a single executable.
 
 ```sh
-(
-  set -eu
-  checkout=$(pwd -P)
-  primary=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
-  demo=$(mktemp -d /private/tmp/fino-install.XXXXXXXX)
-  export CARGO_TARGET_DIR="$demo/target"
-  cargo build --locked --release -p fino --bin fino
-  mkdir -p "$demo/author/bin" "$demo/home" "$demo/empty-path" "$demo/tmp" \
-    "$demo/source-app" "$demo/bytecode-app"
-  cp "$CARGO_TARGET_DIR/release/fino" "$demo/author/bin/fino"
-  cp -R crates/fino/examples/line-total "$demo/author/project"
-
-  restricted() {
-    app=$1
-    shift
-    /usr/bin/env -i HOME="$demo/home" PATH="$demo/empty-path" TMPDIR="$demo/tmp" \
-      /usr/bin/sandbox-exec -D "APP=$app" -D "CHECKOUT=$checkout" \
-      -D "PRIMARY=$primary" -D "TARGET=$CARGO_TARGET_DIR" -p '
-        (version 1)
-        (allow default)
-        (deny file-read* (subpath (param "CHECKOUT")) (subpath (param "PRIMARY"))
-                         (subpath (param "TARGET")))
-        (deny process-exec)
-        (allow process-exec (literal (param "APP")))
-      ' "$app" "$@"
-  }
-
-  cd "$demo/author"
-  runner="$PWD/bin/fino"
-  restricted "$runner" check project/main.luau
-  restricted "$runner" project/main.luau coffee
-  restricted "$runner" build project/main.luau -o source
-  restricted "$runner" build --bytecode project/main.luau -o bytecode
-  mv source "$demo/source-app/line-total"
-  mv bytecode "$demo/bytecode-app/line-total"
-  cd "$demo"
-  rm -r author
-  (cd source-app && restricted "$PWD/line-total" coffee)
-  (cd bytecode-app && restricted "$PWD/line-total" coffee)
-  echo "Local rehearsal files: $demo"
-)
+sh scripts/rehearse-standalones-macos.sh
 ```
 
-All three invocations of line-total should print `coffee 18.00` and exit 0. The policy denies reads of the build checkout, primary worktree and Cargo target. It limits execution to the named Fino binary for each invocation. The runner and the project files are removed before the recipient launches. The final line gives the temporary directory for inspection and cleanup.
+The rehearsal verifies that each invocation of line-total prints exactly `coffee 18.00` followed by a newline, writes nothing to stderr and exits 0. The policy denies reads of the build checkout, primary worktree and Cargo target. It limits execution to the named Fino binary for each invocation. The runner and the project files are removed before the recipient launches. The final line gives the temporary directory for inspection and cleanup.
 
 ### Measured local run
 
@@ -85,7 +45,7 @@ All three invocations of line-total should print `coffee 18.00` and exit 0. The 
 | Source | 18,035,266 | 203.78 ms | 12.57 ms |
 | Bytecode | 18,035,266 | 201.37 ms | 12.41 ms |
 
-A Python driver already running inside the restricted environment timed process creation through exit and captured stdout and stderr. Each sample launched a fresh process with `coffee` from the directory containing only that app. The first launch was the newly built file's first execution. OS caches were left in their normal state.
+A Python driver already running inside the restricted environment timed process creation through exit and captured stdout and stderr. Each sample launched a fresh process with `coffee` from the directory containing only that app. The first launch was the newly built file's first execution on the build host. Download quarantine and Gatekeeper behavior on another Mac remain untested. OS caches were left in their normal state.
 
 A second strict script round-tripped the arguments `--help`, an empty string, `two words` and `café`. Its requested error exited 1 and identified the authored Luau line in both apps. Sending SIGINT after the script printed a ready marker in a busy-loop test yielded `evaluation interrupted` and exit 130 from the CLI and both apps. The checked [task-scope example](../crates/fino/examples/task-scope.luau) also ran in all three forms. It cancelled a suspended task and timers and completed a second scope in the same VM with identical output.
 
@@ -93,5 +53,5 @@ A second strict script round-tripped the arguments `--help`, an empty string, `t
 
 - The binary alone ran these examples. Its Mach-O load commands referenced macOS system libraries and frameworks. Scripts that invoke external tools need those programs on the recipient host.
 - The default runner embeds the [Luau 0.748 analyzer and linked VM](../vendor/luau-analysis/README.md). The checkout contains [Luau](../vendor/luau-analysis/LICENSE.txt) and [Lua](../vendor/luau-analysis/lua_LICENSE.txt) notices. The old Fennel runner has a separate inventory.
-- The workspace has no top-level project license file at the measured revision. The staged handoff contains no notice bundle. A project license decision and a reviewed notice inventory for the selected features and target remain open. Include compiled native components and embedded data, such as AWS-LC and the webpki root certificates, when reconciling the locked dependency graph.
+- The workspace has no top-level project license file at the measured revision. The staged handoff contains no notice bundle. A project license decision and a reviewed notice inventory for the selected features and target remain open. Reconcile the locked graph with native components and embedded data. Inputs include the `luau0-src` crate notice, the `libsui` executable writer, AWS-LC and the webpki root certificates.
 - This run covers literal relative imports and built-in namespaces. [Package and standalone work](https://github.com/joshrotenberg/fino/issues/12) tracks declared dependencies, non-code assets, locked restore and external executable requirements. [Agent tooling](https://github.com/joshrotenberg/fino/issues/20) owns its dependency-map consumer. Linux x86-64 and Windows x86-64 still need native installation and relocation evidence.
