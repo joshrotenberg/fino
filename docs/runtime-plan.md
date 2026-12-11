@@ -84,6 +84,8 @@ Use [Due](https://github.com/joshrotenberg/due) to qualify session discovery, re
 
 The Seguimi example reviews a completed native turn through Due, restores the same reviewer for a later turn, and retains pending findings until acknowledged. [Seguimi-style review and recovery](seguimi-workflow.md)
 
+The Develop Fino with Fino milestone makes Fino's agent toolkit the default for developing this repository and retires Due from the workflow. Completion requires two real Fino changes, one in the runtime and one in agent tooling, to go from issue to merge through Fino with independent review and no Due installation. [GitHub milestone](https://github.com/joshrotenberg/fino/milestone/1) · [Acceptance checklist](https://github.com/joshrotenberg/fino/issues/23)
+
 The optional SQLite provider exercises bound parameters and transaction rollback from both the CLI and a host-supplied connection. [SQLite provider and fixture](sqlite.md)
 
 ## Language boundary
