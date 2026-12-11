@@ -303,7 +303,7 @@ def check_sse(fino, lune, lute):
     print("Server-Sent Events: Fino acknowledged the first event before EOF; Lune and Lute HTTP request APIs buffered the response")
 
 
-def check_tcp_echo(name, command, half_close, host):
+def check_tcp_echo(name, command, half_close, host, options=()):
     payload = b"tcp\0\xff"
     observed = []
     with socket.socket() as listener:
@@ -328,12 +328,67 @@ def check_tcp_echo(name, command, half_close, host):
         worker = Thread(target=echo)
         worker.start()
         try:
-            result = run([*command, str(listener.getsockname()[1]), host])
+            result = run([*command, str(listener.getsockname()[1]), host, *options])
             expect(f"{name} TCP echo via {host}", result, ["tcp: exact binary echo"])
         finally:
             worker.join()
         if observed != [payload]:
             raise SystemExit(f"{name} TCP peer via {host}: expected {payload!r}, got {observed!r}")
+
+
+def check_lune_tcp_ttl(lune):
+    cases = {
+        "omitted", "0", "1", "64", "255", "256", "u32_max",
+        "negative", "fraction", "numeric_string", "boolean", "nan", "infinity",
+    }
+    for family, address in [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")]:
+        try:
+            listener = socket.socket(family)
+        except OSError:
+            if family != socket.AF_INET6:
+                raise
+            print("TCP TTL: skipped pinned Lune IPv6 probe because IPv6 sockets are unavailable")
+            continue
+        with listener:
+            try:
+                listener.bind((address, 0))
+            except OSError:
+                if family != socket.AF_INET6:
+                    raise
+                print("TCP TTL: skipped pinned Lune IPv6 probe because loopback is unavailable")
+                continue
+            listener.listen()
+            listener.settimeout(0.1)
+            stopped = Event()
+
+            def drain():
+                while not stopped.is_set():
+                    try:
+                        connection, _ = listener.accept()
+                    except TimeoutError:
+                        continue
+                    connection.close()
+
+            worker = Thread(target=drain)
+            worker.start()
+            try:
+                command = [lune, "run", HERE / "lune-tcp-ttl.luau", str(listener.getsockname()[1]), address]
+                result = run(command)
+            finally:
+                stopped.set()
+                worker.join()
+            rows = [line.split() for line in result.stdout.splitlines()]
+            if (len(rows) != len(cases) or any(len(row) != 2 for row in rows)
+                    or {row[0] for row in rows} != cases
+                    or any(row[1] not in {"accepted", "rejected"} for row in rows)
+                    or result.stderr):
+                raise SystemExit(f"Lune TCP TTL via {address}: unexpected report {result!r}")
+            accepted = {name for name, status in rows if status == "accepted"}
+            if "omitted" not in accepted or accepted & {"negative", "fraction", "boolean", "nan", "infinity"}:
+                raise SystemExit(f"Lune TCP TTL via {address}: unexpected types {accepted!r}")
+            if family == socket.AF_INET and not {"1", "64", "255"} <= accepted:
+                raise SystemExit(f"Lune TCP TTL via {address}: missing standard IPv4 TTL settings")
+            print(f"Lune TCP TTL via {address}: accepted {', '.join(sorted(accepted))}")
 
 
 def check_tcp(fino, lune, lute):
@@ -356,6 +411,9 @@ def check_tcp(fino, lune, lute):
             check_tcp_echo(name, command, half_close, host)
     print(f"TCP: Fino and Lune echoed exact bytes via {', '.join(repr(host) for host in hosts)}. "
           "Fino also half-closed before reply. Lute exposed no raw TCP API in the probe.")
+    for host in ["127.0.0.1", "::ffff:127.0.0.1"]:
+        check_tcp_echo("Fino TCP TTL 37", [fino, HERE / "fino-tcp.luau"], True, host, ("37",))
+    check_lune_tcp_ttl(lune)
 
 
 def check_mkdir(name, command, scratch):

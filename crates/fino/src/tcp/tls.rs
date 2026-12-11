@@ -43,6 +43,11 @@ impl Stream {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn socket(&self) -> &TcpStream {
+        &self.socket
+    }
+
     pub(super) fn flush(&mut self) -> io::Result<()> {
         if self.session.wants_write() && self.session.write_tls(&mut self.socket)? == 0 {
             return Err(io::ErrorKind::WriteZero.into());

@@ -24,7 +24,7 @@ end
 
 assert(task.with_timeout(ctx, 6, function()
     return task.scope(ctx, function(scope)
-        local stream = tcp.connect(ctx, scope, hostname, port, {tls = true})
+        local stream = tcp.connect(ctx, scope, hostname, port, {tls = true, ttl = 37})
         assert(stream.remote_address.port == port)
         assert(stream.local_address.port > 0)
         scope.spawn(function()

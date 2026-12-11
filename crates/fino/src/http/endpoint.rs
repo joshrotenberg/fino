@@ -30,7 +30,7 @@ impl Endpoint {
     pub(super) async fn connect(&mut self, resolver: &Resolver) -> Result<TcpStream, HttpError> {
         let (socket, address) = self
             .0
-            .connect(resolver)
+            .connect(resolver, std::convert::identity)
             .await
             .map_err(|error| HttpError::new(error.kind, error.source))?;
         // Same-origin HTTP redirects keep the selected address and the original TLS identity.

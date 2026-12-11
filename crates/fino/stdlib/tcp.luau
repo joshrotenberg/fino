@@ -2,7 +2,7 @@
 local task = require("@fino/task-types")
 
 export type Address = {read ip: string, read port: number}
-export type ConnectOptions = {read tls: boolean?}
+export type ConnectOptions = {read tls: boolean?, read ttl: number?}
 export type Stream = {
     read local_address: Address,
     read remote_address: Address,
@@ -34,7 +34,7 @@ type PendingListener = {
 }
 export type Context = {
     read tcp: {
-        read connect: ((owner: unknown, host: string, port: number, tls: boolean?) -> PendingConnection)?,
+        read connect: ((owner: unknown, host: string, port: number, tls: boolean?, ttl: number?) -> PendingConnection)?,
         read listen: ((owner: unknown, port: number?) -> PendingListener)?,
     }?,
 }
@@ -135,8 +135,9 @@ local function connect(ctx: Context, scope: task.Scope, host: string, port: numb
     local provider = assert(ctx.tcp, "host does not provide TCP")
     local dial = assert(provider.connect, "host does not provide TCP connections")
     assert(options == nil or type(options) == "table", "TCP connect options must be a table")
-    local tls = if options == nil then nil else options.tls
-    local pending = dial(scope.resource_owner(), host, port, tls)
+    local tls = if options ~= nil then options.tls else nil
+    local ttl = if options ~= nil then options.ttl else nil
+    local pending = dial(scope.resource_owner(), host, port, tls, ttl)
     local dialer = coroutine.running()
     local cleanup = scope.spawn(function()
         while coroutine.status(dialer) ~= "dead" do

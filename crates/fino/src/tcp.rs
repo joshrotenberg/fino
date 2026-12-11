@@ -7,6 +7,7 @@ use std::{
 
 use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value};
 use rustls::ClientConfig;
+use socket2::SockRef;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use crate::{
@@ -16,6 +17,8 @@ use crate::{
     task_worker::WorkerSlot,
 };
 
+#[cfg(test)]
+mod tests;
 mod tls;
 pub(crate) use tls::custom_ca;
 
@@ -156,6 +159,20 @@ fn port(value: Value, allow_zero: bool) -> mlua::Result<u16> {
             } else {
                 "connect port must be an integer between 1 and 65535"
             },
+        )),
+    }
+}
+
+fn ttl(value: Value) -> mlua::Result<Option<u8>> {
+    match value {
+        Value::Nil => Ok(None),
+        Value::Integer(value) if (1..=255).contains(&value) => Ok(Some(value as u8)),
+        Value::Number(value) if value.fract() == 0.0 && (1.0..=255.0).contains(&value) => {
+            Ok(Some(value as u8))
+        }
+        _ => Err(TcpError::lua(
+            "invalid",
+            "TCP TTL must be an integer between 1 and 255",
         )),
     }
 }
@@ -326,14 +343,62 @@ fn stream_table(
     Ok(table)
 }
 
+async fn open_stream(
+    target: Target,
+    resolver: &Resolver,
+    trust: Option<&Arc<ClientConfig>>,
+    encrypted: bool,
+    ttl: Option<u8>,
+) -> Result<Connected, TcpError> {
+    let socket_address = |address| {
+        // On some platforms an IPv6 socket cannot set IP_TTL even when it
+        // connects to IPv4. Use an IPv4 socket for mapped addresses with TTL.
+        if ttl.is_some()
+            && let SocketAddr::V6(address) = address
+            && let Some(ip) = address.ip().to_ipv4_mapped()
+        {
+            return SocketAddr::from((ip, address.port()));
+        }
+        address
+    };
+    let (socket, remote) = target
+        .connect(resolver, socket_address)
+        .await
+        .map_err(|error| TcpError::new(error.kind, error.source))?;
+    if let Some(ttl) = ttl {
+        let handle = SockRef::from(&socket);
+        let result = if remote.is_ipv4() {
+            handle.set_ttl_v4(ttl.into())
+        } else {
+            handle.set_unicast_hops_v6(ttl.into())
+        };
+        result.map_err(|error| TcpError::new("socket_option", error))?;
+    }
+    let failure = |error| TcpError::new("connect", error);
+    let local = socket.local_addr().map_err(failure)?;
+    let stream = if encrypted {
+        let stream = tls::Stream::connect(socket, target.server_name, trust).await?;
+        Transport::Tls(Box::new(stream))
+    } else {
+        Transport::Plain(socket.into_std().map_err(failure)?)
+    };
+    Ok(Connected {
+        stream,
+        local,
+        remote,
+        write_closed: false,
+    })
+}
+
 fn connect(
     lua: &Lua,
     slots: &Arc<Semaphore>,
     resolver: Resolver,
     trust: Option<Arc<ClientConfig>>,
-    (owner, host, port, encrypted): (AnyUserData, Value, Value, Value),
+    (owner, host, port, encrypted, hop_limit): (AnyUserData, Value, Value, Value, Value),
 ) -> mlua::Result<Table> {
     let target = endpoint(host, port)?;
+    let ttl = ttl(hop_limit)?;
     let encrypted = match encrypted {
         Value::Nil | Value::Boolean(false) => false,
         Value::Boolean(true) => true,
@@ -381,29 +446,9 @@ fn connect(
     table.set_readonly(true);
     InterruptHandle::check_active()?;
     worker.start((), async move {
-        let result = async {
-            let (socket, remote) = target
-                .connect(&resolver)
-                .await
-                .map_err(|error| TcpError::new(error.kind, error.source))?;
-            let failure = |error| TcpError::new("connect", error);
-            let local = socket.local_addr().map_err(failure)?;
-            let stream = if encrypted {
-                let stream =
-                    tls::Stream::connect(socket, target.server_name, trust.as_ref()).await?;
-                Transport::Tls(Box::new(stream))
-            } else {
-                Transport::Plain(socket.into_std().map_err(failure)?)
-            };
-            let value = Connected {
-                stream,
-                local,
-                remote,
-                write_closed: false,
-            };
-            Ok(Socket { value, permit })
-        }
-        .await;
+        let result = open_stream(target, &resolver, trust.as_ref(), encrypted, ttl)
+            .await
+            .map(|value| Socket { value, permit });
         let _ = send.send(result);
     })?;
     Ok(table)
