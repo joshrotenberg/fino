@@ -123,12 +123,29 @@ fn the_wrapper_adapter_uses_the_current_scope_for_cached_modules() -> mlua::Resu
             local env = uv.os_environ()
             env.TEST = "changed"
             assert(uv.os_environ().TEST == "outer")
+
+            local timer = uv.new_timer()
+            local pipe = uv.new_pipe()
+            local fired = 0
+            timer:start(0, 0, function() fired += 1 end)
             local ok = pcall(host.scope, ctx, settings("inner"), function(inner)
                 assert(task.current_scope() == inner and uv.cwd() == "inner")
                 assert(not pcall(saved))
+                assert(not pcall(timer.stop, timer))
+                assert(not pcall(timer.close, timer))
+                assert(not pcall(pipe.close, pipe))
                 error("inner failure")
             end)
             assert(not ok and task.current_scope() == outer and saved() == "outer")
+            assert(not timer:is_closing() and not pipe:is_closing())
+            outer.wait()
+            assert(fired == 1, "the nested scope cancelled the owner's timer")
+            timer:start(0, 0, function() fired += 1 end)
+            assert(timer:stop())
+            pipe:close()
+            timer:close()
+            outer.wait()
+            assert(pipe:is_closing() and timer:is_closing() and fired == 1)
             outer.defer(function()
                 assert(task.current_scope() == outer and uv.cwd() == "outer")
             end)
@@ -285,4 +302,56 @@ fn mixed_package_converted_and_strict_cycles_fail_in_both_import_orders() {
             });
         assert_eq!(diagnostics[0], diagnostics[1]);
     }
+}
+
+#[test]
+fn an_untyped_package_reports_a_required_missing_import_but_allows_optional_lookups() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let vendor = base.join("vendor");
+    fs::create_dir(&vendor).unwrap();
+    fs::write(
+        base.join("fino.modules.toml"),
+        "[packages]\nold = { root = 'vendor', untyped = true }\n",
+    )
+    .unwrap();
+    let module = vendor.join("old.lua");
+    let entry = base.join("entry.luau");
+    fs::write(&entry, "return require('old')").unwrap();
+
+    fs::write(&module, "return require('odl.peer')").unwrap();
+    let report = fino::check_file_report(&entry, Default::default());
+    assert!(!report.ok);
+    let error = &report.diagnostics[0];
+    assert_eq!(error.code, "ImportError");
+    assert_eq!(error.range.as_ref().unwrap().start.line, 1);
+    assert!(Path::new(error.path.as_ref().unwrap()).ends_with(Path::new("vendor").join("old.lua")));
+    assert!(error.message.contains("odl.peer"));
+
+    fs::write(
+        &module,
+        r#"
+        if false then
+            require("optional.branch")
+        end
+        local short = false and require("optional.short")
+        local available = pcall(require, "optional.protected")
+        local function later()
+            return require("optional.lazy")
+        end
+        return {optional = short or available, later = later}
+        "#,
+    )
+    .unwrap();
+    fino::check_file(&entry).unwrap();
+    let lua = Lua::new();
+    let exports = fino::load_module(&lua, &entry).unwrap();
+    assert!(!exports.raw_get::<bool>("optional").unwrap());
+    assert!(
+        exports
+            .raw_get::<Function>("later")
+            .unwrap()
+            .call::<()>(())
+            .is_err()
+    );
 }

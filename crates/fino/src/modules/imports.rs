@@ -20,6 +20,8 @@ struct Finder<'a> {
     files: Option<&'a SourceFiles>,
     sites: BTreeMap<usize, ImportSite>,
     shadowed: Vec<Range<usize>>,
+    conditional: Vec<Range<usize>>,
+    check_unknown: bool,
     immediate_functions: BTreeSet<usize>,
     deferred_scope: Vec<bool>,
     bundle: bool,
@@ -125,6 +127,20 @@ impl Finder<'_> {
         }
     }
 
+    fn conditional(&mut self, boundary: Option<(Position, Position)>) {
+        if self.check_unknown
+            && let Some((start, end)) = boundary
+        {
+            self.conditional.push(start.bytes()..end.bytes());
+        }
+    }
+
+    fn check_required_import(&self, offset: usize) -> bool {
+        self.check_unknown
+            && !self.deferred_scope.last().copied().unwrap_or(false)
+            && !self.conditional.iter().any(|range| range.contains(&offset))
+    }
+
     fn visible_require(&self, name: &TokenReference) -> bool {
         is_require(name)
             && !self
@@ -180,7 +196,9 @@ impl Finder<'_> {
                 if path.starts_with("./")
                     || path.starts_with("../")
                     || crate::stdlib::Module::named(&path).is_some()
-                    || self.files.is_some_and(|files| files.declares(&path)) =>
+                    || self.files.is_some_and(|files| files.declares(&path))
+                    || (!path.starts_with('@')
+                        && self.check_required_import(arg.token().start_position().bytes())) =>
             {
                 let token = arg.token();
                 let span = token.start_position().bytes()..token.end_position().bytes();
@@ -207,7 +225,43 @@ impl Visitor for Finder<'_> {
         self.hide(first_local_require(block).zip(block.end_position()));
     }
 
+    fn visit_if(&mut self, node: &ast::If) {
+        self.conditional(node.block().range());
+        if let Some(block) = node.else_block() {
+            self.conditional(block.range());
+        }
+    }
+
+    fn visit_else_if(&mut self, node: &ast::ElseIf) {
+        self.conditional(node.range());
+    }
+
+    fn visit_while(&mut self, node: &ast::While) {
+        self.conditional(node.block().range());
+    }
+
+    fn visit_expression(&mut self, expression: &Expression) {
+        match expression {
+            Expression::BinaryOperator {
+                binop: ast::BinOp::And(_) | ast::BinOp::Or(_),
+                rhs,
+                ..
+            } => {
+                self.conditional(rhs.range());
+            }
+            Expression::IfExpression(branch) => {
+                self.conditional(branch.if_expression().range());
+                self.conditional(branch.else_expression().range());
+                for branch in branch.else_if_expressions().into_iter().flatten() {
+                    self.conditional(branch.range());
+                }
+            }
+            _ => (),
+        }
+    }
+
     fn visit_repeat(&mut self, node: &ast::Repeat) {
+        self.conditional(node.range());
         // The repeat body's locals also scope over its until condition.
         if first_local_require(node.block()).is_some() {
             self.hide(node.until().range());
@@ -261,12 +315,14 @@ impl Visitor for Finder<'_> {
     }
 
     fn visit_numeric_for(&mut self, node: &ast::NumericFor) {
+        self.conditional(node.block().range());
         if is_require(node.index_variable()) {
             self.hide(node.block().range());
         }
     }
 
     fn visit_generic_for(&mut self, node: &ast::GenericFor) {
+        self.conditional(node.block().range());
         if node.names().iter().any(is_require) {
             self.hide(node.block().range());
         }
@@ -277,10 +333,12 @@ fn scan<'a>(
     source: &str,
     bundle: bool,
     files: &'a SourceFiles,
+    check_unknown: bool,
 ) -> Result<Finder<'a>, Box<full_moon::Error>> {
     let mut finder = Finder {
         bundle,
         files: Some(files),
+        check_unknown,
         ..Finder::default()
     };
     if source.contains("require") {
@@ -304,15 +362,19 @@ type Sites = Vec<ImportSite>;
 pub(crate) fn import_sites(
     source: &str,
     files: &SourceFiles,
+    check_unknown: bool,
 ) -> Result<Sites, Box<full_moon::Error>> {
-    Ok(scan(source, false, files)?.sites.into_values().collect())
+    Ok(scan(source, false, files, check_unknown)?
+        .sites
+        .into_values()
+        .collect())
 }
 
 pub(crate) fn bundle_imports(
     source: &str,
     files: &SourceFiles,
 ) -> Result<Sites, (Range<usize>, String)> {
-    let finder = scan(source, true, files).map_err(|error| {
+    let finder = scan(source, true, files, false).map_err(|error| {
         let (start, end) = error.range();
         (
             start.bytes()..end.bytes(),
@@ -334,11 +396,19 @@ mod tests {
         assert!(
             import_sites(
                 "local value <const> = require('./other')",
-                &SourceFiles::default()
+                &SourceFiles::default(),
+                false
             )
             .is_err()
         );
-        assert!(import_sites("const value = require('./other')", &SourceFiles::default()).is_ok());
+        assert!(
+            import_sites(
+                "const value = require('./other')",
+                &SourceFiles::default(),
+                false
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -351,7 +421,7 @@ mod tests {
                 return (function() return require("./nested") end)()
             end
         "#;
-        let sites = import_sites(source, &SourceFiles::default()).unwrap();
+        let sites = import_sites(source, &SourceFiles::default(), false).unwrap();
         let actual: Vec<_> = sites
             .iter()
             .map(|site| (site.spec.as_str(), site.deferred))
@@ -397,7 +467,7 @@ mod tests {
             end
             return require("./real-after").value
         "#;
-        let sites = import_sites(source, &SourceFiles::default()).unwrap();
+        let sites = import_sites(source, &SourceFiles::default(), false).unwrap();
         assert_eq!(
             sites
                 .iter()

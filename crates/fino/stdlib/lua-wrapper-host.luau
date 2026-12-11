@@ -19,18 +19,28 @@ export type Settings = {
 
 local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Settings)
     local descriptor, children, endpoints = 0, {}, {}
+    local pipes = setmetatable({}, {__mode = "k"})
     local uv = {}
+
+    local function checkOwner()
+        assert(task.current_scope() == scope, "Lua wrapper host resource belongs to another scope")
+    end
     local function queue(fn)
         return scope.defer(fn)
     end
 
     -- Fixture handles defer their close callbacks on the same Fino scope.
     local function handle(onClose)
-        local h = {closed = false}
-        function h:is_closing() return self.closed end
+        local closed = false
+        local h = {}
+        function h:is_closing()
+            checkOwner()
+            return closed
+        end
         function h:close(callback)
-            if self.closed then return end
-            self.closed = true
+            checkOwner()
+            if closed then return end
+            closed = true
             if onClose then onClose() end
             if callback then queue(callback) end
         end
@@ -45,6 +55,7 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
             end
         end)
         function h:stop()
+            checkOwner()
             if pending then
                 pending.cancel()
                 pending = nil
@@ -52,11 +63,11 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
             return true
         end
         function h:arm(delay, callback)
-            assert(not self.closed)
+            assert(not self:is_closing())
             self:stop()
             pending = scope.delay(delay, function()
                 pending = nil
-                if not self.closed then callback() end
+                if not self:is_closing() then callback() end
             end)
             return true
         end
@@ -68,12 +79,12 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
             assert(repeatMs == 0, "only one-shot timers")
             return self:arm(ms / 1000, callback)
         end
-        return h
+        return table.freeze(h)
     end
     function uv.new_prepare()
         local h = scheduled()
         function h:start(callback) return self:arm(0, callback) end
-        return h
+        return table.freeze(h)
     end
     -- Emulate the wrapper’s writable notification with a scheduled retry.
     function uv.new_poll(id)
@@ -83,27 +94,32 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
             assert(events == "w")
             return self:arm(POLL_SECONDS, function() callback(nil, "w") end)
         end
-        return h
+        return table.freeze(h)
     end
     function uv.new_pipe()
-        local pipe
-        pipe = handle(function()
-            if pipe.descriptor then
-                endpoints[pipe.descriptor] = nil
-                pipe.raw.close_stdin()
+        local state = {}
+        local pipe = handle(function()
+            if state.descriptor then
+                endpoints[state.descriptor] = nil
+                state.child.close_stdin()
             end
         end)
-        function pipe:fileno() return assert(self.descriptor) end
+        pipes[pipe] = state
+        function pipe:fileno()
+            checkOwner()
+            return assert(state.descriptor)
+        end
         function pipe:shutdown(callback)
-            self.raw.close_stdin()
+            checkOwner()
+            state.child.close_stdin()
             queue(callback)
             return true
         end
         function pipe:read_start(callback)
-            assert(self.read and not self.closed)
+            assert(state.read and not self:is_closing())
             queue(function()
-                while not self.closed do
-                    local chunk = self.read()
+                while not self:is_closing() do
+                    local chunk = state.read()
                     if chunk == nil then
                         scope.wait(POLL_SECONDS)
                     elseif chunk == "" then
@@ -116,8 +132,9 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
             end)
             return true
         end
-        return pipe
+        return table.freeze(pipe)
     end
+
     function uv.spawn(binary, options, onExit)
         assert(options.detached)
         local env = {}
@@ -125,11 +142,13 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
             local key, value = assignment:match("^([^=]+)=(.*)$")
             env[key] = value
         end
+        local input, output, errorPipe = table.unpack(options.stdio)
+        local stdin, stdout, stderr = pipes[input], pipes[output], pipes[errorPipe]
+        assert(stdin and stdout and stderr, "Lua wrapper host pipes must belong to the spawning scope")
         local child = settings.spawn(scope, binary, options.args, {cwd = options.cwd, env = env})
         children[child.pid] = child
-        local stdin, stdout, stderr = table.unpack(options.stdio)
         descriptor += 1
-        stdin.descriptor, stdin.raw = descriptor, child
+        stdin.descriptor, stdin.child = descriptor, child
         endpoints[descriptor] = child
         stdout.read, stderr.read = child.try_read_stdout, child.try_read_stderr
         local h = handle()
@@ -145,7 +164,7 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
                 scope.wait(POLL_SECONDS)
             end
         end)
-        return h, child.pid
+        return table.freeze(h), child.pid
     end
     function uv.kill(pid, signal)
         local target = math.abs(pid)
@@ -181,7 +200,7 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
     -- Keep that method's resource authority tied to the scope that supplied it.
     local function guard(method)
         return function(...)
-            assert(task.current_scope() == scope, "Lua wrapper host method belongs to another scope")
+            checkOwner()
             return method(...)
         end
     end

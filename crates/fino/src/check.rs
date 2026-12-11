@@ -240,14 +240,15 @@ impl Analyzer {
                 Underline::Span,
             )
         };
-        let imports = import_sites(text, &self.sources).map_err(|error| {
-            let (start, end) = error.range();
-            diagnostic(
-                "SyntaxError",
-                start.bytes()..end.bytes(),
-                format!("cannot parse module: {}", error.error_message()),
-            )
-        })?;
+        let imports = import_sites(text, &self.sources, self.sources.is_untyped_lua(module_id))
+            .map_err(|error| {
+                let (start, end) = error.range();
+                diagnostic(
+                    "SyntaxError",
+                    start.bytes()..end.bytes(),
+                    format!("cannot parse module: {}", error.error_message()),
+                )
+            })?;
         for site in imports {
             let child = self
                 .sources
