@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "revision": "ba80b6cbe4d5f8017e0d1577fc868c5b40a1dbf0",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "runner_sha256": "b6d51a894688ce7d4337c19e70b8b1e673daf1b14c4410ad30f244942f4f1a60",
+  "fixture_archives_sha256": {
+    "luassert-1.9.0-1": "146a7b2ec8e0cadf7dbca6dc993debcd2090e0e4fdf5c632d9f4ec20670357dd",
+    "say-1.4.1-3": "90a1c0253ec38d6628007eef0b424d0707d0f3e0442fce478a627111eb02bb07"
+  },
+  "compilation": {
+    "all_lua": {
+      "conversion_and_compile_ms": {
+        "samples": 21,
+        "median": 7.751808333333333,
+        "p10": 7.578686133333334,
+        "p90": 8.228747199999999
+      },
+      "conversion_ms": {
+        "samples": 21,
+        "median": 5.116108333333333,
+        "p10": 5.047233333333334,
+        "p90": 5.295661133333334
+      },
+      "luau_ms": {
+        "samples": 21,
+        "median": 2.3982250000000005,
+        "p10": 2.3670666666666667,
+        "p90": 2.4605444666666667
+      },
+      "modules": 31,
+      "source_bytes": 93982
+    },
+    "bridge": {
+      "conversion_and_compile_ms": {
+        "samples": 21,
+        "median": 0.026348541250000003,
+        "p10": 0.0261615625,
+        "p90": 0.026612238749999996
+      },
+      "conversion_ms": {
+        "samples": 21,
+        "median": 0.01780395875,
+        "p10": 0.0176288025,
+        "p90": 0.01790645875
+      },
+      "luau_ms": {
+        "samples": 21,
+        "median": 0.00735833375,
+        "p10": 0.00729927,
+        "p90": 0.00741375
+      },
+      "modules": 1,
+      "source_bytes": 298
+    }
+  },
+  "cli": {
+    "launch_ms": {
+      "preconverted": {
+        "samples": 80,
+        "median": 20.390207966556773,
+        "p10": 20.03704203525558,
+        "p90": 21.90612500999123
+      },
+      "on_load": {
+        "samples": 80,
+        "median": 24.72577101434581,
+        "p10": 24.281375051941723,
+        "p90": 26.472500001545995
+      },
+      "on_load_minus_preconverted": {
+        "samples": 80,
+        "median": 4.394750052597374,
+        "p10": 3.9267090032808483,
+        "p90": 5.028541025239974
+      }
+    },
+    "hot_microseconds_per_call": {
+      "calls_per_sample": 30000,
+      "preconverted": {
+        "samples": 24,
+        "median": 13.33916388975922,
+        "p10": 13.08724305514867,
+        "p90": 14.175862500754496
+      },
+      "on_load": {
+        "samples": 24,
+        "median": 13.346118749662612,
+        "p10": 13.059620834731808,
+        "p90": 15.525922221907726
+      },
+      "on_load_minus_preconverted": {
+        "samples": 24,
+        "median": 0.0412319447301952,
+        "p10": -0.22467638676365098,
+        "p90": 0.37949027804036994
+      }
+    }
+  }
+}

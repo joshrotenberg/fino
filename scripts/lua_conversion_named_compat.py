@@ -2,12 +2,11 @@
 
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import tempfile
 
-from lua_conversion_compat import FIXTURE, archive, require_text, run, write_aot
+from lua_conversion_compat import FIXTURE, archive, relocate_bundles, require_text, run, write_aot
 
 PACKAGE = "lunajson-1.2.3-1"
 DIGEST = "7ed424b5ba8952a1fb3ec444c9443f0ca61e217dc1cd749173a158e8c682dd61"
@@ -76,21 +75,9 @@ def qualify(enabled, disabled, archives):
         unavailable = run(disabled, source, "main.luau", status=1)
         require_text(unavailable.stderr, "build with --features lua-conversion")
 
-        build = root / "build"
-        recipient = root / "recipient"
-        build.mkdir()
-        recipient.mkdir()
-        suffix = ".exe" if os.name == "nt" else ""
-        source_app = build / f"lunajson-source{suffix}"
-        bytecode_app = build / f"lunajson-bytecode{suffix}"
-        run(enabled, source, "build", "main.luau", "-o", str(source_app))
-        run(disabled, emitted, "build", "--bytecode", "main.luau", "-o", str(bytecode_app))
-        source_app = source_app.rename(recipient / source_app.name)
-        bytecode_app = bytecode_app.rename(recipient / bytecode_app.name)
-        for tree in (build, source, emitted):
-            shutil.rmtree(tree)
-        check_output(source_app, recipient)
-        check_output(bytecode_app, recipient)
+        recipient, apps = relocate_bundles(root, enabled, disabled, source, emitted)
+        for app in apps:
+            check_output(app, recipient)
         print("Pinned Lunajson passed named on-load, ahead-of-time, and relocated bundle qualification.")
 
 

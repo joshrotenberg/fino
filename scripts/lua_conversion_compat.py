@@ -84,7 +84,7 @@ def stage(root, modules):
                 'host.debug, host.io, host.package '
                 + source
             )
-        (rocks / f"{name}.lua").write_text("-- fino: lua51\n" + source, encoding="utf-8")
+        (rocks / f"{name}.lua").write_bytes(("-- fino: lua51\n" + source).encode("utf-8"))
 
 
 def run(binary, root, *args, status=0):
@@ -117,7 +117,7 @@ def write_aot(enabled, source_root, output_root):
             "original_start": 1,
         }:
             raise ValueError(f"unexpected source map for {relative}: {source_map}")
-        (output_root / relative).write_text(emitted["luau"], encoding="utf-8")
+        (output_root / relative).write_bytes(emitted["luau"].encode("utf-8"))
 
 
 def check_output(binary, root, *entry):
@@ -146,7 +146,7 @@ def check_project(binary, root):
 
 def check_shebang_conversion(enabled, disabled, root):
     shebang = "#!/usr/bin/env lua\n-- fino: lua54\nlocal n <const> = 42\nreturn n\n"
-    (root / "shebang.lua").write_text(shebang, encoding="utf-8")
+    (root / "shebang.lua").write_bytes(shebang.encode("utf-8"))
     emitted = run(enabled, root, "convert", "--json", "--from", "lua54", "shebang.lua")
     result = json.loads(emitted.stdout)
     if result["source_map"] != {
@@ -162,10 +162,26 @@ def check_shebang_conversion(enabled, disabled, root):
         raise ValueError(f"unexpected shebang module result: {original.stdout!r}")
     for extension in ("lua", "luau"):
         name = f"shebang-emitted.{extension}"
-        (root / name).write_text(result["luau"], encoding="utf-8")
+        (root / name).write_bytes(result["luau"].encode("utf-8"))
         output = run(disabled, root, "-e", f'return require("./{name}")')
         if output.stdout != original.stdout:
             raise ValueError(f"unexpected emitted shebang module result: {output.stdout!r}")
+
+
+def relocate_bundles(root, enabled, disabled, source, emitted):
+    build = root / "build"
+    recipient = root / "recipient"
+    build.mkdir()
+    recipient.mkdir()
+    suffix = ".exe" if os.name == "nt" else ""
+    source_app = build / f"source-app{suffix}"
+    bytecode_app = build / f"bytecode-app{suffix}"
+    run(enabled, source, "build", "main.luau", "-o", str(source_app))
+    run(disabled, emitted, "build", "--bytecode", "main.luau", "-o", str(bytecode_app))
+    apps = [app.rename(recipient / app.name) for app in (source_app, bytecode_app)]
+    for tree in (build, source, emitted):
+        shutil.rmtree(tree)
+    return recipient, apps
 
 
 def qualify(enabled, disabled, archive_dir):
@@ -187,17 +203,9 @@ def qualify(enabled, disabled, archive_dir):
             missing = run(disabled, source, *args, status=1)
             require_text(missing.stderr, "build with --features lua-conversion")
 
-        relocated = root / "relocated"
-        relocated.mkdir()
-        suffix = ".exe" if os.name == "nt" else ""
-        on_load_image = relocated / f"on-load{suffix}"
-        aot_image = relocated / f"ahead-of-time{suffix}"
-        run(enabled, source, "build", "main.luau", "-o", str(on_load_image))
-        run(disabled, eager, "build", "--bytecode", "main.luau", "-o", str(aot_image))
-        shutil.rmtree(source)
-        shutil.rmtree(eager)
-        check_output(on_load_image, relocated)
-        check_output(aot_image, relocated)
+        recipient, apps = relocate_bundles(root, enabled, disabled, source, eager)
+        for app in apps:
+            check_output(app, recipient)
         print("Pinned luassert and say passed ahead-of-time and on-load qualification.")
 
 

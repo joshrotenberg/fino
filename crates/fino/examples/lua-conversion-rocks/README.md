@@ -14,7 +14,7 @@ Pass `--archives DIRECTORY` to use local copies of `luassert-1.9.0-1.src.rock` a
 
 The fixture maps the rocks' declared Lua modules and aliases to relative imports. Its local host adapter provides the parts of `debug`, `io` and `package.config` used by these assertions and disables the optional terminal formatter. It keeps the upstream packages out of Fino's default runtime and exercises the resulting project through the production CLI.
 
-The script checks on-load conversion and uses `fino convert --json` to emit the same modules ahead of time. The feature-disabled binary checks, runs, and builds those emitted modules. Both paths preserve the strict caller's type error, the intentional Lua failure at `check-values.lua:7`, and the Luau call at `main.luau:8`. A source bundle and a bytecode bundle repeat the runtime checks after both source trees have been deleted.
+The script checks on-load conversion and uses `fino convert --json` to emit the same modules ahead of time. The feature-disabled binary checks, runs, and builds those emitted modules. Both paths preserve the strict caller's type error, the intentional Lua failure at `check-values.lua:7`, and the Luau call at `main.luau:8`. The source and bytecode executables move to a separate recipient directory and repeat the runtime checks after deleting the original build directory and source trees.
 
 The checker permits cycles within a group of mutually reachable converted Lua modules when removing imports deferred inside functions leaves an acyclic graph. It rejects cycles involving handwritten Luau or ordinary unmarked Lua and catches direct eager cycles between converted modules. The runtime also detects initializer cycles reached through indirect calls.
 
@@ -55,3 +55,30 @@ python3 -B scripts/bench_lua_conversion.py target/release/fino --revision "$(git
 The benchmark uses Python 3.11 or newer, reuses the pinned fixture, and accepts the same `--archives` option. It measures in-memory conversion and bytecode compilation for one small Lua bridge and all 31 Lua files. It also measures a French assertion in paired fresh processes with warm file caches and repeated English assertions after module load. Both CLI paths use the same release binary. Sample timing excludes fixture preparation and ahead-of-time conversion.
 
 The JSON records medians, p10 and p90, and the paired difference between on-load and preconverted runs. Compare `cli.launch_ms.on_load_minus_preconverted.median` across runs on the same machine. The initial release run used an Apple M4 Pro. [Initial release run](release-baseline.json)
+
+## Release qualification
+
+Build on each native target. Use Python 3.11 or newer and the pinned stock Lua executables from the conformance fixture. On Windows, use the corresponding `.exe` paths. Git checks out the Lua and Luau fixtures and dependency manifest with LF endings. The scripts preserve those bytes and normalize Windows stdout line endings for the stock-Lua text comparisons.
+
+```sh
+cargo build --locked --release -p fino --features lua-conversion \
+  --target-dir target/lua-enabled --bin fino --example lua_graph_bundle --example bench_lua_conversion
+cargo build --locked --release -p fino \
+  --target-dir target/lua-disabled --bin fino --example lua_graph_bundle
+
+enabled=target/lua-enabled/release/fino
+disabled=target/lua-disabled/release/fino
+python3 -B scripts/lua_conversion_conformance.py "$enabled" "$disabled" \
+  --lua51 /path/to/lua-5.1.5/src/lua --lua54 /path/to/lua-5.4.8/src/lua
+python3 -B scripts/lua_conversion_compat.py "$enabled" "$disabled"
+python3 -B scripts/lua_conversion_named_compat.py "$enabled" "$disabled"
+
+target/lua-enabled/release/examples/lua_graph_bundle emit target/lua-enabled/graph.fino \
+  > target/lua-enabled/graph.map.json
+target/lua-disabled/release/examples/lua_graph_bundle run target/lua-enabled/graph.fino
+
+python3 -B scripts/bench_lua_conversion.py "$enabled" --revision "$(git rev-parse HEAD)" \
+  > lua-conversion-timings.json
+```
+
+Repeat the graph emission to a second path and compare the bundle and map byte for byte. The feature-disabled consumer should print `42`. Keep the timing JSON with the platform and measured revision. [Qualification results](../../../../docs/runtime-qualification.md#optional-lua-conversion)
