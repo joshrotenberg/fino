@@ -123,6 +123,7 @@ local function bind(ctx, scope, python, work, stats)
         for _, argument in ipairs(options.args) do table.insert(argv, argument) end
         local child = ctx.process.spawn(scope.resource_owner(), argv, {cwd = options.cwd, env = env})
         children[child.pid] = child
+        stats.termSentAt[child.pid] = nil
         stats.spawned += 1
         local stdin, stdout, stderr = table.unpack(options.stdio)
         descriptor += 1
@@ -146,11 +147,14 @@ local function bind(ctx, scope, python, work, stats)
         return h, child.pid
     end
     function uv.kill(pid, signal)
-        if signal == "sigterm" then
-            stats.lastTermAt = ctx.task.now()
+        local target = math.abs(pid)
+        local child = children[target]
+        if child and child.signal(signal:sub(4):upper()) then
+            if signal == "sigterm" then
+                stats.termSentAt[target] = ctx.task.now()
+            end
+            return true
         end
-        local child = children[math.abs(pid)]
-        if child and child.signal(signal:sub(4):upper()) then return true end
         return nil, "ESRCH: process group no longer owned"
     end
     function uv.hrtime() return ctx.task.now() * 1e9 end

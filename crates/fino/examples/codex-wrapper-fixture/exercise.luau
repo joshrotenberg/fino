@@ -22,7 +22,7 @@ local function settle(scope, start)
     end)
     await(scope, function() return done end)
     if op and op.done ~= nil then assert(op.done) end
-    return result, failure
+    return result, failure, op
 end
 local function message(err)
     if not err then return nil end
@@ -32,7 +32,7 @@ end
 local function exercise(ctx: host.Context, args: host.Args): string
     local python, work = args[1], args[2]
     assert(python and work, "expected the Python executable and staged fixture directory")
-    local stats = {spawned = 0, reaped = 0, writable_retries = 0, lastTermAt = 0}
+    local stats = {spawned = 0, reaped = 0, writable_retries = 0, termSentAt = {}}
     local function open(scope)
         local import = wrapperPackage.load(compat.bind(ctx, scope, python, work, stats))
         local wrapper = import("codex_wrapper")
@@ -130,9 +130,12 @@ local function exercise(ctx: host.Context, args: host.Args): string
             local timeoutMs = 150
             local timeout = newClient(wrapper, "fake-cli.py", stuck, {timeout_ms = timeoutMs})
             local started = ctx.task.now()
-            local _, timeoutError = settle(scope, function(done) return timeout:exec("timeout", {}, done) end)
+            local _, timeoutError, timedOut = settle(scope, function(done)
+                return timeout:exec("timeout", {}, done)
+            end)
             assert(timeoutError and timeoutError.kind == "timeout", message(timeoutError))
-            assert(stats.lastTermAt - started >= (timeoutMs - TIMER_TOLERANCE_MS) / 1000, "one-shot timer fired prematurely")
+            local termAt = assert(stats.termSentAt[timedOut.pid], "timed-out one-shot never received SIGTERM")
+            assert(termAt - started >= (timeoutMs - TIMER_TOLERANCE_MS) / 1000, "one-shot timer fired prematurely")
             assert(timeoutError.signal == SIGTERM and stats.reaped == before + 2, "SIGTERM must settle the timed-out child")
             local followup = newClient(wrapper, "fake-cli.py")
             local result, followupError = settle(scope, function(done) return followup:exec("follow-up", {}, done) end)
@@ -196,7 +199,8 @@ local function exercise(ctx: host.Context, args: host.Args): string
             assert(requestError and requestError.kind == "timeout", message(requestError))
             assert(requestError.operation == "request" and requestError.method == "hold_request")
             assert(requestError.timeout_ms == timeoutMs and closeError and closeError.kind == "timeout")
-            assert(stats.lastTermAt - started >= (timeoutMs - TIMER_TOLERANCE_MS) / 1000, "resident request timer fired prematurely")
+            local termAt = assert(stats.termSentAt[app.pid], "timed-out resident never received SIGTERM")
+            assert(termAt - started >= (timeoutMs - TIMER_TOLERANCE_MS) / 1000, "resident request timer fired prematurely")
             assert(exit.exit_code == 0 and exit.signal == SIGKILL and stats.reaped == before + 1, json.encode(exit))
             assert(not app:is_alive())
             print("Resident request deadline: connection closed and child reaped")
