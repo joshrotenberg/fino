@@ -398,19 +398,23 @@ end)
         let script = dir.path().join("client.luau");
         let source = r#"--!strict
 -- fino: script
-local host = require("@fino/host")
 local json = require("@fino/json")
 local mcp = require("@fino/mcp")
 local metrics = require("./metrics")
-local ctx, argv = host.arguments(...)
-mcp.with_stdio(ctx, {command = argv[1], args = {"--mcp", "mcp", "serve", "--root", argv[2], argv[3]}}, function(client)
-    local omitted = metrics.call(client, {})
-    assert(omitted.metrics == nil and omitted.limit == nil)
-    local empty = metrics.call(client, {metrics = {}})
-    assert(json.encode(empty.metrics) == "[]")
-    local selected = metrics.call(client, {metrics = {"words"}, limit = 2})
-    assert(json.encode(selected.metrics) == '["words"]' and selected.limit == 2)
-end)
+
+local function main(ctx: mcp.Context, argv: mcp.Args)
+    mcp.with_stdio(ctx, {command = argv[1], args = {"--mcp", "mcp", "serve", "--root", argv[2], argv[3]}}, function(client)
+        local omitted = metrics.call(client, {})
+        assert(omitted.metrics == nil and omitted.limit == nil)
+        local empty = metrics.call(client, {metrics = {}})
+        assert(json.encode(empty.metrics) == "[]")
+        local selected = metrics.call(client, {metrics = {"words"}, limit = 2})
+        assert(json.encode(selected.metrics) == '["words"]' and selected.limit == 2)
+        return true
+    end)
+end
+
+return main(...)
 "#;
         fs::write(&script, source)?;
         let check = || {
