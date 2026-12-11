@@ -416,7 +416,20 @@ def check_checksum_stream(fino, lune, lute):
                 url = pool.submit(service.stdout.readline).result(timeout=5).strip()
                 if not url.startswith("http://127.0.0.1:"):
                     raise SystemExit(f"checksum service returned an invalid loopback URL: {url!r}")
-                abandon_queued_snapshot(url)
+                # TCP delivery and peer shutdown race. Require the service to actually
+                # observe a pre-response disconnect before checking recovery.
+                observed = pool.submit(service.stdout.readline)
+                for _ in range(5):
+                    abandon_queued_snapshot(url)
+                    try:
+                        line = observed.result(timeout=0.5)
+                    except TimeoutError:
+                        continue
+                    if line.strip() != "peer disconnected before response":
+                        raise SystemExit(f"expected the queued peer to disconnect, got {line!r}")
+                    break
+                else:
+                    raise SystemExit("service never observed the queued peer disconnect")
                 expect("Fino checksum feed", run([fino, example / "client.luau", url], env=env),
                        [f"watch {checksum}", f"watch {checksum}", f"snapshot {checksum}"])
                 for name, executable in [("lune", lune), ("lute", lute)]:
