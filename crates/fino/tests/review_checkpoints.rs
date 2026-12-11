@@ -72,12 +72,18 @@ fn saved_turn_reports_can_be_recovered_delivered_and_acknowledged()
     fs::write(&report, serde_json::to_vec(&turn)?)?;
     let invalid_turn = import()?;
     assert!(!invalid_turn.status.success());
-    assert!(String::from_utf8_lossy(&invalid_turn.stderr).contains("invalid turn number"));
+    assert!(
+        String::from_utf8_lossy(&invalid_turn.stderr)
+            .contains("integer exceeds the safe JSON range")
+    );
     assert_eq!(fs::read(&state)?, acknowledged);
 
     turn["turn"] = json!(9_007_199_254_740_991_u64);
     fs::write(&report, serde_json::to_vec(&turn)?)?;
     assert!(import()?.status.success());
-    assert_eq!(pending()?["pending"][1]["turn"], turn["turn"]);
+    assert_eq!(
+        pending()?["pending"][1]["turn"].as_f64(),
+        turn["turn"].as_f64()
+    );
     Ok(())
 }
