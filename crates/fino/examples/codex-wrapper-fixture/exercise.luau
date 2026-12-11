@@ -1,6 +1,5 @@
 --!nonstrict
-local compat = require("./compat")
-local wrapperPackage = require("./package")
+local wrapper = require("codex_wrapper")
 local residentAgent = require("./resident-agent")
 local support = require("./support")
 local json = require("@fino/json")
@@ -17,20 +16,13 @@ local function exercise(ctx: host.Context, args: host.Args): string
     local python, work = args[1], args[2]
     assert(python and work, "expected the Python executable and staged fixture directory")
     local stats = {spawned = 0, reaped = 0, writable_retries = 0, termSentAt = {}}
-    local function open(scope)
-        local import = wrapperPackage.load(compat.bind(ctx, scope, python, work, "codex_wrapper", stats))
-        local wrapper = import("codex_wrapper")
-        return wrapper, import
-    end
-
     local function newClient(wrapper, fixture, env, extra)
         return support.client(wrapper, "codex", work, fixture, env, extra)
     end
 
     task.with_timeout(ctx, 15, function()
-        task.scope(ctx, function(scope)
-            local wrapper, import = open(scope)
-            local runtime = import("codex_wrapper.runtime").load()
+        support.scope(ctx, python, work, stats, function(scope)
+            local runtime = require("codex_wrapper.runtime").load()
             local sample = runtime.json.decode('{"a":[],"o":{},"n":null}')
             assert(runtime.json.is_object(sample) and runtime.json.is_object(sample.o) and not runtime.json.is_object(sample.a))
             assert(runtime.json.encode(sample.a) == "[]" and runtime.json.encode(sample.o) == "{}" and sample.n == json.null)
@@ -60,8 +52,7 @@ local function exercise(ctx: host.Context, args: host.Args): string
             local _, syncError = client:exec_sync("sync probe", {})
             assert(syncError and syncError.kind == "unsupported")
         end)
-        task.scope(ctx, function(scope)
-            local wrapper = open(scope)
+        support.scope(ctx, python, work, stats, function(scope)
             local client = newClient(wrapper, "fake-cli.py", {FAKE_SCENARIO = "capture"})
             local session = assert(client:session({history_limit = 2}))
             local first, failure = settle(scope, function(done)
@@ -86,8 +77,7 @@ local function exercise(ctx: host.Context, args: host.Args): string
             print("Resume: same native ID, exact stdin bytes under backpressure")
         end)
 
-        task.scope(ctx, function(scope)
-            local wrapper = open(scope)
+        support.scope(ctx, python, work, stats, function(scope)
             local stuck = {FAKE_SESSION_HANG = "1"}
             local client = newClient(wrapper, "fake-cli.py", stuck)
             local ready, finished, failure = false, false, nil
@@ -118,8 +108,7 @@ local function exercise(ctx: host.Context, args: host.Args): string
             print("One-shot lifecycle: interrupt, deadline, reap and reuse")
         end)
 
-        task.scope(ctx, function(scope)
-            local wrapper = open(scope)
+        support.scope(ctx, python, work, stats, function(scope)
             local client = newClient(wrapper, "fake-resident.py")
             local app, failure = settle(scope, function(done) return client:app_server({}, done) end)
             assert(app and not failure, message(failure))
@@ -156,8 +145,7 @@ local function exercise(ctx: host.Context, args: host.Args): string
         end)
     end)
     task.with_timeout(ctx, 5, function()
-        task.scope(ctx, function(scope)
-            local wrapper = open(scope)
+        support.scope(ctx, python, work, stats, function(scope)
             local timeoutMs = 300
             -- This upstream scenario ignores SIGTERM and stays alive on stdin EOF.
             local client = newClient(wrapper, "fake-resident.py", {FAKE_RESIDENT_SCENARIO = "close_hang"}, {
@@ -182,8 +170,7 @@ local function exercise(ctx: host.Context, args: host.Args): string
         end)
     end)
     task.with_timeout(ctx, 5, function()
-        task.scope(ctx, function(scope)
-            local wrapper = open(scope)
+        support.scope(ctx, python, work, stats, function(scope)
             residentAgent.exercise(
                 scope, newClient(wrapper, "interrupt-peer.py"), newClient(wrapper, "fake-cli.py"), work
             )

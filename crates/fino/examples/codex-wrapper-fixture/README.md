@@ -24,11 +24,13 @@ python3 -B crates/fino/examples/codex-wrapper-fixture/verify.py \
 
 Omit `--embed` to run just the analyzer and CLI. The verifier cleans its staged files when it exits.
 
+To run both providers in the same CLI or embedded VM, use the Codex checkout for `--wrapper` and add `--provider both --claude-wrapper /path/to/claude-wrapper-lua`.
+
 ## What runs
 
-The verifier reads the upstream files from pinned Git blobs and stages the Lua source as functions accepting a resolver, keeping the original source bytes intact inside each generated module. A generated Luau module maps bare names to those files. The checker, CLI, and Rust host use that same staged graph. The checker validates the shared strict entry and the Codex agent adapter. The upstream code retains its untyped Lua boundary. The fixture works with Fino's standard features and uses no Lua conversion or dialect markers in the upstream checkout.
+The verifier copies pinned Git blobs to their original `.lua` paths and declares local package roots and aliases in `fino.modules.toml`. The fixtures import `codex_wrapper` and `claude_wrapper` by name. The checker, CLI and Rust host load the same dependency graph through Fino's ordinary resolver. Each upstream checkout remains untouched. The checker observes the manifest's untyped boundary for the legacy packages, and checks the strict Luau entry and Codex agent adapter.
 
-The fixture binds `luv`, `dkjson`, and each wrapper's POSIX stdin module to Fino's task scope, child pipes, and JSON. It uses scheduled writable retries and permits only the staged synthetic peers. Both wrappers use the same process, timer, pipe, and JSON shim. The module map selects the provider's pinned sources, and the stdin binding is registered under the selected wrapper's namespace.
+Both wrappers use `@fino/lua-wrapper-host` for scoped processes, timers, pipes and JSON. The fixture's spawn callback limits execution to its staged peers. The shared host aliases supply `luv`, `dkjson` and both POSIX stdin module names. [Local dependency maps and the host API](../../../../docs/local-lua-dependencies.md)
 
 ### Codex
 

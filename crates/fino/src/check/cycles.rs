@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 
-use super::SourceMap;
+use super::{CycleMode, SourceMap};
 
-/// Any cycle in a mixed component is checked as before. Inside a component
-/// made solely of converted Lua, the eager edges must form an acyclic graph.
+/// A mixed component still rejects cycles. Within homogeneous converted Lua
+/// or homogeneous untyped package Lua, deferred imports can break a cycle.
 pub(super) fn find_cycle(
     files: &HashMap<usize, SourceMap>,
     postorder: &[usize],
 ) -> Option<Vec<usize>> {
-    let (component_of, converted) = import_components(files, postorder);
+    let (component_of, allows_deferred) = import_components(files, postorder);
     let mut graph = vec![Vec::new(); files.len()];
     for (&from, file) in files {
         let component = component_of[from];
@@ -17,7 +17,7 @@ pub(super) fn find_cycle(
                 .iter()
                 .filter(|edge| {
                     component_of[edge.target] == component
-                        && (!converted[component] || !edge.deferred)
+                        && (!allows_deferred[component] || !edge.deferred)
                 })
                 .map(|edge| edge.target),
         );
@@ -47,25 +47,26 @@ fn import_components(
     }
 
     let mut component_of = vec![usize::MAX; files.len()];
-    let mut converted = Vec::new();
+    let mut allows_deferred = Vec::new();
     let mut pending = Vec::new();
     for &root in postorder.iter().rev() {
         if component_of[root] != usize::MAX {
             continue;
         }
-        let component = converted.len();
-        let mut all_converted = true;
+        let component = allows_deferred.len();
+        let mode = files[&root].cycle_mode;
+        let mut homogeneous_untyped = mode != CycleMode::Checked;
         pending.push(root);
         while let Some(id) = pending.pop() {
             if component_of[id] == usize::MAX {
                 component_of[id] = component;
-                all_converted &= files[&id].converted_lua;
+                homogeneous_untyped &= files[&id].cycle_mode == mode;
                 pending.extend(&reversed[id]);
             }
         }
-        converted.push(all_converted);
+        allows_deferred.push(homogeneous_untyped);
     }
-    (component_of, converted)
+    (component_of, allows_deferred)
 }
 
 #[derive(Clone, Copy)]

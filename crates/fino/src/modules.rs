@@ -12,7 +12,10 @@ use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, chunk::C
 
 use crate::{Entry, InlineLanguage, LoadedFile, introspection, stdlib};
 
+mod dependencies;
 pub(crate) mod imports;
+
+use dependencies::{Dependencies, Target};
 
 const EXTENSIONS: [&str; 2] = ["luau", "lua"];
 
@@ -314,6 +317,7 @@ pub(crate) struct SourceFiles {
     snapshots: Option<Arc<Mutex<Snapshots>>>,
     candidates: Option<Arc<Mutex<BTreeSet<PathBuf>>>>,
     inline: Option<Arc<InlineSource>>,
+    dependencies: Option<Arc<Dependencies>>,
 }
 
 struct InlineSource {
@@ -323,8 +327,16 @@ struct InlineSource {
 }
 
 impl SourceFiles {
-    pub fn for_vm(lua: &Lua) -> Self {
-        Self::default().with_namespaces(crate::Namespaces::for_vm(lua))
+    pub fn for_vm(lua: &Lua, entry: &Path) -> mlua::Result<Self> {
+        Self::default()
+            .with_namespaces(crate::Namespaces::for_vm(lua))
+            .with_entry(entry)
+            .map_err(Error::runtime)
+    }
+
+    pub fn with_entry(mut self, entry: &Path) -> Result<Self, String> {
+        self.dependencies = Dependencies::discover(entry)?.map(Arc::new);
+        Ok(self)
     }
 
     pub fn with_namespaces(mut self, namespaces: crate::Namespaces) -> Self {
@@ -342,14 +354,14 @@ impl SourceFiles {
     pub fn for_inline(language: InlineLanguage, text: &str) -> Result<Self, String> {
         let name = language.path();
         let directory = std::env::current_dir().map_err(|e| format!("{}: {e}", name.display()))?;
-        Ok(Self {
-            inline: Some(Arc::new(InlineSource {
-                language,
-                anchor: directory.join(name),
-                text: text.to_owned(),
-            })),
-            ..Self::recording()
-        })
+        let anchor = directory.join(name);
+        let mut sources = Self::recording().with_entry(&anchor)?;
+        sources.inline = Some(Arc::new(InlineSource {
+            language,
+            anchor,
+            text: text.to_owned(),
+        }));
+        Ok(sources)
     }
 
     pub fn for_bundle() -> Self {
@@ -365,6 +377,9 @@ impl SourceFiles {
             .as_ref()
             .map(|c| c.lock().unwrap().clone())
             .unwrap_or_default();
+        if let Some(dependencies) = &self.dependencies {
+            paths.insert(dependencies.path.clone());
+        }
         paths.extend(self.modules().into_iter().filter_map(|id| match id {
             ModuleId::File(path) => Some(path),
             ModuleId::Inline(_) | ModuleId::Standard(_) => None,
@@ -380,11 +395,56 @@ impl SourceFiles {
             }
             return Ok(ModuleId::Standard(module));
         }
-        match importer {
-            ModuleId::File(_) | ModuleId::Inline(_) => {
-                self.resolve_relative(importer.as_ref(), spec)
-            }
-            ModuleId::Standard(_) => Err(format!("unknown standard-library dependency {spec:?}")),
+        if matches!(importer, ModuleId::Standard(_)) {
+            return Err(format!("unknown standard-library dependency {spec:?}"));
+        }
+        if let Some(dependencies) = &self.dependencies
+            && let Some(target) = dependencies.target(spec)
+        {
+            let manifest = &dependencies.path;
+            let resolved = match target {
+                Target::Alias(alias) => match stdlib::Module::named(alias) {
+                    Some(_) => self.resolve(importer, alias),
+                    None => self.resolve_relative(manifest, alias),
+                },
+                Target::Package(root) => {
+                    let anchor = manifest
+                        .parent()
+                        .expect("manifest directory")
+                        .join(root)
+                        .join("entry.lua");
+                    self.resolve_relative(&anchor, &format!("./{}", spec.replace('.', "/")))
+                }
+            };
+            return resolved.map_err(|error| format!("dependency {spec:?}: {error}"));
+        }
+        self.resolve_relative(importer.as_ref(), spec)
+    }
+
+    fn declares(&self, spec: &str) -> bool {
+        self.dependencies
+            .as_ref()
+            .is_some_and(|dependencies| dependencies.target(spec).is_some())
+    }
+
+    pub fn is_untyped_lua(&self, id: &ModuleId) -> bool {
+        let ModuleId::File(path) = id else {
+            return false;
+        };
+        path.extension().is_some_and(|ext| ext == "lua")
+            && self
+                .dependencies
+                .as_ref()
+                .is_some_and(|deps| deps.untyped(path))
+    }
+
+    fn cache_key(&self, id: &ModuleId) -> CacheKey {
+        CacheKey {
+            module: id.clone(),
+            project: match id {
+                ModuleId::File(_) => self.dependencies.as_ref().map(|deps| deps.path.clone()),
+                ModuleId::Inline(_) | ModuleId::Standard(_) => None,
+            },
         }
     }
 
@@ -435,10 +495,22 @@ pub(crate) fn cycle<T: AsRef<Path> + PartialEq>(stack: &[T], path: &T) -> Option
     Some(format!("cyclic import: {chain}"))
 }
 
+#[derive(Clone, Debug, Hash, Eq, PartialEq)]
+struct CacheKey {
+    module: ModuleId,
+    project: Option<PathBuf>,
+}
+
+impl AsRef<Path> for CacheKey {
+    fn as_ref(&self) -> &Path {
+        self.module.as_ref()
+    }
+}
+
 #[derive(Default)]
 struct ModuleCache {
-    values: HashMap<ModuleId, Value>,
-    active: Vec<ModuleId>,
+    values: HashMap<CacheKey, Value>,
+    active: Vec<CacheKey>,
 }
 
 impl ModuleCache {
@@ -463,7 +535,8 @@ impl Drop for Loading<'_> {
 
 pub(crate) fn eval_file(lua: &Lua, path: &Path) -> mlua::Result<Value> {
     let id = ModuleId::file(path).map_err(Error::runtime)?;
-    eval_with_sources(lua, &id, &SourceFiles::for_vm(lua))
+    let files = SourceFiles::for_vm(lua, id.as_ref())?;
+    eval_with_sources(lua, &id, &files)
 }
 
 pub(crate) fn load_inline(
@@ -482,19 +555,20 @@ pub(crate) fn load_inline(
 
 pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
     let id = ModuleId::file(path).map_err(Error::runtime)?;
-    let files = SourceFiles::for_vm(lua);
+    let files = SourceFiles::for_vm(lua, id.as_ref())?;
+    let key = files.cache_key(&id);
     let mut entry_source = None;
     if id.as_ref().extension().is_some_and(|ext| ext == "luau") {
         let cache = ModuleCache::for_vm(lua)?;
         {
             let state = cache.borrow::<ModuleCache>()?;
-            if let Some(module) = state.values.get(&id) {
+            if let Some(module) = state.values.get(&key) {
                 return Ok(LoadedFile {
                     entry: Entry::Module(crate::module_exports(path, module.clone())?),
                     print_result: false,
                 });
             }
-            if let Some(error) = cycle(&state.active, &id) {
+            if let Some(error) = cycle(&state.active, &key) {
                 return Err(Error::runtime(error));
             }
         }
@@ -538,16 +612,17 @@ fn eval_module(
     entry_source: Option<Arc<ModuleSource>>,
 ) -> mlua::Result<Value> {
     let path = id.as_ref();
+    let key = files.cache_key(id);
     let cache = ModuleCache::for_vm(lua)?;
     {
         let mut state = cache.borrow_mut::<ModuleCache>()?;
-        if let Some(value) = state.values.get(id) {
+        if let Some(value) = state.values.get(&key) {
             return Ok(value.clone());
         }
-        if let Some(error) = cycle(&state.active, id) {
+        if let Some(error) = cycle(&state.active, &key) {
             return Err(Error::runtime(error));
         }
-        state.active.push(id.clone());
+        state.active.push(key.clone());
     }
     let _loading = Loading(&cache);
     let source = entry_source.map_or_else(|| files.read(id), Ok);
@@ -571,7 +646,7 @@ fn eval_module(
     cache
         .borrow_mut::<ModuleCache>()?
         .values
-        .insert(id.clone(), export.clone());
+        .insert(key, export.clone());
     Ok(export)
 }
 

@@ -4,6 +4,7 @@ local types = require("@fino/task-types")
 type Callback = () -> ()
 export type Handle = types.Handle
 export type Scope = types.Scope
+export type Context = types.Context
 export type Status = types.Status
 
 type Scheduled = {
@@ -14,12 +15,14 @@ type Scheduled = {
 }
 
 local WAIT = {}
+local activeScopes: {[thread]: Scope?} = {}
 
 local function validateDuration(seconds: number)
     assert(seconds >= 0 and seconds < math.huge, "task duration must be finite and non-negative")
 end
 
 local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknown): Status
+    local scope: Scope
     local clock = ctx.task
     local live: {[thread]: boolean} = {}
     local pending: {[thread]: Scheduled} = {}
@@ -47,7 +50,9 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     end
 
     local function resume(worker: thread, elapsed: number?, driver: boolean)
+        activeScopes[worker] = scope
         local ok, yielded, seconds = coroutine.resume(worker, elapsed)
+        activeScopes[worker] = nil
         if not ok then
             live[worker] = nil
             -- Preserve host error values, including the typed interrupt.
@@ -106,7 +111,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         return coroutine.yield(WAIT, duration)
     end
 
-    local scope: Scope = table.freeze({
+    scope = table.freeze({
         spawn = spawn,
         defer = function(callback)
             return delay(0, callback)
@@ -192,4 +197,8 @@ local function withTimeout<R...>(ctx: types.Context, seconds: number, body: () -
     return run(seconds, body)
 end
 
-return table.freeze({scope = runScope, with_timeout = withTimeout})
+local function currentScope(): Scope?
+    return activeScopes[coroutine.running()]
+end
+
+return table.freeze({scope = runScope, with_timeout = withTimeout, current_scope = currentScope})

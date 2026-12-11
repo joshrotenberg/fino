@@ -7,6 +7,10 @@ use std::{
     sync::Arc,
 };
 
+use full_moon::{
+    LuaVersion,
+    tokenizer::{Lexer, LexerResult, TokenType},
+};
 use serde::Serialize;
 
 use crate::modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites};
@@ -159,12 +163,33 @@ struct SourceMap {
     staged: String,
     edits: Vec<(Range<usize>, Range<usize>)>,
     imports: Vec<Dependency>,
-    converted_lua: bool,
+    cycle_mode: CycleMode,
 }
 
 struct Dependency {
     target: usize,
     deferred: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CycleMode {
+    Checked,
+    ConvertedLua,
+    UntypedLuaPackage,
+}
+
+fn has_check_mode(source: &str) -> bool {
+    let lexer = Lexer::new(source, LuaVersion::luau());
+    let Some(LexerResult::Ok(first) | LexerResult::Recovered(first, _)) = lexer.current() else {
+        return false;
+    };
+    first.leading_trivia().any(|token| {
+        matches!(
+            token.token_type(),
+            TokenType::SingleLineComment { comment }
+                if matches!(comment.trim_end(), "!strict" | "!nonstrict" | "!nocheck")
+        )
+    })
 }
 
 impl Analyzer {
@@ -191,6 +216,22 @@ impl Analyzer {
         let mut edits = Vec::new();
         let mut dependencies = Vec::new();
         let mut copied = 0;
+        let marker = if matches!(module_id, ModuleId::File(_)) {
+            converted_lua_marker(text)
+        } else {
+            None
+        };
+        let cycle_mode = if marker.is_some() {
+            CycleMode::ConvertedLua
+        } else if self.sources.is_untyped_lua(module_id) {
+            if !has_check_mode(text) {
+                staged.push_str("--!nocheck\n--!nolint\n");
+                edits.push((0..staged.len(), 0..0));
+            }
+            CycleMode::UntypedLuaPackage
+        } else {
+            CycleMode::Checked
+        };
         let diagnostic = |code, span, message| {
             CheckDiagnostic::error(code, message, None).with_span(
                 path,
@@ -199,14 +240,15 @@ impl Analyzer {
                 Underline::Span,
             )
         };
-        let imports = import_sites(text).map_err(|error| {
-            let (start, end) = error.range();
-            diagnostic(
-                "SyntaxError",
-                start.bytes()..end.bytes(),
-                format!("cannot parse module: {}", error.error_message()),
-            )
-        })?;
+        let imports = import_sites(text, &self.sources, self.sources.is_untyped_lua(module_id))
+            .map_err(|error| {
+                let (start, end) = error.range();
+                diagnostic(
+                    "SyntaxError",
+                    start.bytes()..end.bytes(),
+                    format!("cannot parse module: {}", error.error_message()),
+                )
+            })?;
         for site in imports {
             let child = self
                 .sources
@@ -224,8 +266,11 @@ impl Analyzer {
             edits.push((start..staged.len(), site.literal));
         }
         staged.push_str(&text[copied..]);
-        let converted_lua =
-            matches!(module_id, ModuleId::File(_)) && stage_converted_lua(&mut staged);
+        if let Some(marker) = marker {
+            // Translate the emitted marker without changing any diagnostic offsets.
+            let directive = format!("{:width$}", "--!nocheck", width = marker.len());
+            staged.replace_range(marker, &directive);
+        }
         self.files.insert(
             id,
             SourceMap {
@@ -234,7 +279,7 @@ impl Analyzer {
                 staged,
                 edits,
                 imports: dependencies,
-                converted_lua,
+                cycle_mode,
             },
         );
         self.postorder.push(id);
@@ -307,17 +352,14 @@ impl Analyzer {
     }
 }
 
-fn stage_converted_lua(source: &mut String) -> bool {
+fn converted_lua_marker(source: &str) -> Option<Range<usize>> {
     const AOT_MARKER: &str = "-- fino: aot";
     let leading = source.trim_start();
-    let Some(AOT_MARKER) = leading.lines().next().map(str::trim_end) else {
-        return false;
-    };
+    if leading.lines().next().map(str::trim_end) != Some(AOT_MARKER) {
+        return None;
+    }
     let start = source.len() - leading.len();
-    // Keep offsets intact when translating the emitted marker for Luau.Analysis.
-    let directive = format!("{:width$}", "--!nocheck", width = AOT_MARKER.len());
-    source.replace_range(start..start + AOT_MARKER.len(), &directive);
-    true
+    Some(start..start + AOT_MARKER.len())
 }
 
 impl SourceMap {
@@ -364,11 +406,13 @@ pub fn file_report(path: &Path, namespaces: crate::Namespaces) -> CheckReport {
             return CheckReport::failed(CheckDiagnostic::error("SourceError", message, Some(path)));
         }
     };
-    check_graph(
-        &id,
-        path,
-        SourceFiles::recording().with_namespaces(namespaces),
-    )
+    let sources = match SourceFiles::recording().with_entry(id.as_ref()) {
+        Ok(sources) => sources.with_namespaces(namespaces),
+        Err(message) => {
+            return CheckReport::failed(CheckDiagnostic::error("ImportError", message, Some(path)));
+        }
+    };
+    check_graph(&id, path, sources)
 }
 
 pub(crate) fn check_inline(
