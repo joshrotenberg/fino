@@ -237,7 +237,9 @@ The verifier runs HTTP in separate processes and reports its result even if the 
 
 ### HTTP redirects
 
-On macOS arm64, all three runtimes followed the same two-hop absolute redirect chain on a shared loopback server. The shared probe obtained these results.
+On macOS arm64, Fino, Lune 0.11.2, and Lute 1.0.0 resolved `localhost.` and followed the same two-hop absolute redirect chain on a shared IPv4 loopback server. The trailing dot exercises Fino's system resolver. When the system cannot resolve that name to the expected loopback addresses, the verifier reports that the hostname probe was skipped and runs the redirect comparison with a numeric URL. A separate Fino fixture holds a lookup past the task deadline, verifies that the late address is ignored, and follows a verified HTTPS redirect in the same VM. [Fino hostname resolution](http.md#hostname-resolution)
+
+The shared probe obtained these results.
 
 | Probe | Fino with `max_redirects = 2` | Lune 0.11.2 | Lute 1.0.0 |
 | --- | --- | --- | --- |

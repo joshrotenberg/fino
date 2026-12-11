@@ -165,6 +165,14 @@ def check_http(fino, lune, lute):
 
 def check_http_redirects(fino, lune, lute):
     hits = Counter()
+    hostname = "localhost."
+    try:
+        addresses = {result[4][0] for result in socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)}
+    except socket.gaierror:
+        addresses = set()
+    if "127.0.0.1" not in addresses or not addresses <= {"127.0.0.1", "::1"}:
+        print(f"HTTP hostname probe skipped because {hostname} did not resolve to the expected loopback addresses")
+        hostname = "127.0.0.1"
 
     class Redirects(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -174,7 +182,7 @@ def check_http_redirects(fino, lune, lute):
             # Lune sends absolute-form request targets even on a direct connection.
             path = urlsplit(self.path).path
             hits[path] += 1
-            base = f"http://127.0.0.1:{self.server.server_port}"
+            base = f"http://{hostname}:{self.server.server_port}"
             routes = {
                 "/absolute": (302, f"{base}/middle", b""),
                 "/relative": (302, "./middle", b""),
@@ -198,9 +206,10 @@ def check_http_redirects(fino, lune, lute):
         ("Lune", [lune, "run", HERE / "lune-http-redirects.luau"], "302:", "error", "error", 11),
         ("Lute", [lute, "run", HERE / "lute-http-redirects.luau"], "200:done", "200:done", "508:fixture cap", 25),
     ]
-    env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+    bypass = "127.0.0.1,localhost,localhost."
+    env = {**os.environ, "NO_PROXY": bypass, "no_proxy": bypass}
     with HTTPServer(("127.0.0.1", 0), Redirects) as listener:
-        url = f"http://127.0.0.1:{listener.server_port}"
+        url = f"http://{hostname}:{listener.server_port}"
         server = Thread(target=listener.serve_forever)
         server.start()
         try:
@@ -217,6 +226,8 @@ def check_http_redirects(fino, lune, lute):
         finally:
             listener.shutdown()
             server.join()
+    if hostname == "localhost.":
+        print("HTTP hostnames: all three resolved localhost. and connected over IPv4 loopback")
     print("HTTP redirects: Fino bounded the chain, Lune stopped at relative Locations, and Lute reached the fixture cap")
 
 

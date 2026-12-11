@@ -12,7 +12,10 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use mlua::{AnyUserData, Error, Lua, Table, Value};
-use rustls::{ClientConfig, pki_types::ServerName};
+use rustls::{
+    ClientConfig,
+    pki_types::{DnsName, ServerName},
+};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
@@ -22,8 +25,8 @@ use tokio::{
 use tokio_rustls::TlsConnector;
 
 use super::{
-    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bytes, header_table, headers, tls,
-    worker_permit,
+    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bytes, header_table, headers,
+    resolve::Resolver, tls, worker_permit,
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
@@ -35,8 +38,13 @@ type Driver = JoinHandle<Result<(), hyper::Error>>;
 
 const MAX_REDIRECTS: i64 = 10;
 
+enum Target {
+    Address(SocketAddr),
+    Name(String, u16),
+}
+
 struct Outgoing {
-    address: SocketAddr,
+    target: Target,
     tls_name: Option<ServerName<'static>>,
     trust: Option<Arc<ClientConfig>>,
     uri: Uri,
@@ -68,21 +76,6 @@ impl Outgoing {
             ));
         }
         let secure = uri.scheme_str() == Some("https");
-        let host = authority.host();
-        let localhost = host.eq_ignore_ascii_case("localhost");
-        let address = if localhost {
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
-        } else {
-            host.trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse()
-                .map_err(|_| {
-                    HttpError::lua(
-                        "invalid",
-                        "the HTTP provider accepts numeric addresses and localhost",
-                    )
-                })?
-        };
         let port = uri.port_u16().unwrap_or(default_port(secure));
         if port == 0
             || (authority.as_str().contains(':')
@@ -94,6 +87,24 @@ impl Outgoing {
                 "URL port must be between 1 and 65535",
             ));
         }
+        let host = authority.host();
+        let (target, server_name) = if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>()
+        {
+            (
+                Target::Address(SocketAddr::new(ip, port)),
+                ServerName::IpAddress(ip.into()),
+            )
+        } else {
+            let localhost = host.eq_ignore_ascii_case("localhost");
+            let name = DnsName::try_from(if localhost { "localhost" } else { host })
+                .map_err(|error| HttpError::lua("invalid", error))?;
+            let target = if localhost {
+                Target::Address(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            } else {
+                Target::Name(host.to_owned(), port)
+            };
+            (target, ServerName::DnsName(name.to_owned()))
+        };
         let mut method = Method::GET;
         let mut fields = HeaderMap::new();
         let mut body = Bytes::new();
@@ -157,19 +168,9 @@ impl Outgoing {
         fields
             .try_insert(header::CONNECTION, HeaderValue::from_static("close"))
             .map_err(|error| HttpError::lua("invalid", error))?;
-        let tls_name = if secure && localhost {
-            Some(
-                ServerName::try_from("localhost")
-                    .map_err(|error| HttpError::lua("invalid", error))?,
-            )
-        } else if secure {
-            Some(ServerName::IpAddress(address.into()))
-        } else {
-            None
-        };
         Ok(Self {
-            address: SocketAddr::new(address, port),
-            tls_name,
+            target,
+            tls_name: secure.then_some(server_name),
             trust,
             uri,
             method,
@@ -197,11 +198,27 @@ impl Outgoing {
         Ok(request)
     }
 
-    async fn send(&self) -> Result<(Response<Incoming>, Driver), HttpError> {
+    async fn connect(&mut self, resolver: &Resolver) -> Result<TcpStream, HttpError> {
+        let connect_error = |error| HttpError::new("connect", error);
+        match &self.target {
+            Target::Address(address) => TcpStream::connect(*address).await.map_err(connect_error),
+            Target::Name(host, port) => {
+                let addresses = resolver.lookup(host.clone(), *port).await?;
+                let socket = TcpStream::connect(addresses.as_slice())
+                    .await
+                    .map_err(connect_error)?;
+                self.target = Target::Address(socket.peer_addr().map_err(connect_error)?);
+                Ok(socket)
+            }
+        }
+    }
+
+    async fn send(
+        &mut self,
+        resolver: &Resolver,
+    ) -> Result<(Response<Incoming>, Driver), HttpError> {
         let request = self.request()?;
-        let socket = TcpStream::connect(self.address)
-            .await
-            .map_err(|error| HttpError::new("connect", error))?;
+        let socket = self.connect(resolver).await?;
         if let Some(name) = &self.tls_name {
             let config = tls::trust(self.trust.as_ref())?;
             let stream = TlsConnector::from(config)
@@ -214,10 +231,10 @@ impl Outgoing {
         }
     }
 
-    async fn response(mut self) -> Result<Response<Incoming>, HttpError> {
+    async fn response(mut self, resolver: &Resolver) -> Result<Response<Incoming>, HttpError> {
         let mut remaining = self.max_redirects;
         loop {
-            let (response, driver) = self.send().await?;
+            let (response, driver) = self.send(resolver).await?;
             if self.max_redirects == 0 {
                 return Ok(response);
             }
@@ -263,10 +280,11 @@ where
 
 async fn stream(
     outgoing: Outgoing,
+    resolver: Resolver,
     ready: oneshot::Sender<Result<Head, HttpError>>,
     chunks: mpsc::Sender<Part>,
 ) {
-    let (parts, mut body) = match outgoing.response().await {
+    let (parts, mut body) = match outgoing.response(&resolver).await {
         Ok(response) => response.into_parts(),
         Err(error) => {
             let _ = ready.send(Err(error));
@@ -326,6 +344,7 @@ pub(super) fn start(
     lua: &Lua,
     slots: &Arc<Semaphore>,
     trust: Option<Arc<ClientConfig>>,
+    resolver: Resolver,
     (owner, url, options): (AnyUserData, Value, Value),
 ) -> mlua::Result<Table> {
     let outgoing = Outgoing::parse(url, options, trust)?;
@@ -420,6 +439,6 @@ pub(super) fn start(
     )?;
     connection.set_readonly(true);
     InterruptHandle::check_active()?;
-    worker.start(permit, stream(outgoing, ready, chunks))?;
+    worker.start(permit, stream(outgoing, resolver, ready, chunks))?;
     Ok(connection)
 }

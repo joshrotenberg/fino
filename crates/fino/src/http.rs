@@ -15,6 +15,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use crate::task_resources::ResourceOwner;
 
 mod client;
+mod resolve;
 mod server;
 pub(crate) mod tls;
 
@@ -208,12 +209,22 @@ fn header_table(lua: &Lua, headers: &HeaderMap) -> mlua::Result<Table> {
 }
 
 pub(crate) fn module(lua: &Lua, trust: Option<Arc<rustls::ClientConfig>>) -> mlua::Result<Table> {
+    module_with_resolver(lua, trust, resolve::Resolver::default())
+}
+
+fn module_with_resolver(
+    lua: &Lua,
+    trust: Option<Arc<rustls::ClientConfig>>,
+    resolver: resolve::Resolver,
+) -> mlua::Result<Table> {
     let provider = lua.create_table()?;
     let slots = Arc::new(Semaphore::new(WORKER_LIMIT));
     let requests = slots.clone();
     provider.raw_set(
         "request",
-        lua.create_function(move |lua, args| client::start(lua, &requests, trust.clone(), args))?,
+        lua.create_function(move |lua, args| {
+            client::start(lua, &requests, trust.clone(), resolver.clone(), args)
+        })?,
     )?;
     provider.raw_set(
         "listen",

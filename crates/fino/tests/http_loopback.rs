@@ -6,7 +6,7 @@ use std::{
     process::Command,
     rc::Rc,
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use fino::{
@@ -14,10 +14,14 @@ use fino::{
     mlua::{self, Lua},
 };
 
+#[path = "http_loopback/peer.rs"]
+mod peer_fixture;
 #[path = "http_loopback/redirects.rs"]
 mod redirects;
 #[path = "http_loopback/tls.rs"]
 mod tls;
+
+use peer_fixture::accept;
 
 const TRANSCRIPT: &str = concat!(
     "loopback streamed typed binary data\n",
@@ -28,21 +32,6 @@ const TRANSCRIPT: &str = concat!(
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/http-loopback.luau")
-}
-
-fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        match listener.accept() {
-            Ok((socket, _)) => return Ok(socket),
-            Err(error)
-                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-            {
-                thread::sleep(Duration::from_millis(5));
-            }
-            Err(error) => return Err(error),
-        }
-    }
 }
 
 fn peer() -> io::Result<(String, JoinHandle<io::Result<()>>)> {
