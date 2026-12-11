@@ -4,7 +4,6 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import hashlib
-from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 import os
@@ -382,40 +381,11 @@ def check_sse(fino, lune, lute):
     print("Server-Sent Events: Fino acknowledged the first event before EOF; Lune and Lute HTTP request APIs buffered the response")
 
 
-def check_checksum_source_recovery(url, source, payload):
-    endpoint = urlsplit(url)
-    conn = HTTPConnection(endpoint.hostname, endpoint.port, timeout=4)
-    try:
-        conn.request("GET", "/watch")
-        with conn.getresponse() as live:
-            if live.status != 200 or live.readline() != b"event: checksum\n":
-                raise SystemExit("expected a live checksum before removing its source")
-            source.unlink()
-            # Drain any samples already queued, then require a clean EOF.
-            deadline = time.monotonic() + 4
-            while live.readline():
-                if time.monotonic() >= deadline:
-                    raise SystemExit("watch stayed open after its source disappeared")
-
-        def expect_unavailable():
-            conn.request("GET", "/snapshot")
-            with conn.getresponse() as response:
-                if response.status != 503 or response.read() != b"":
-                    raise SystemExit(f"expected an empty 503 response, got {response.status}")
-
-        expect_unavailable()
-        with source.open("wb") as oversized:
-            oversized.truncate(16 * 1024 * 1024 + 1)
-        expect_unavailable()
-        source.write_bytes(payload)
-    finally:
-        conn.close()
-
-
 def check_checksum_stream(fino, lune, lute):
     example = HERE.parent / "checksum-stream"
-    for entry in ("server.luau", "client.luau"):
-        expect(entry, run([fino, "check", example / entry]), [])
+    recovery = HERE / "fino-checksum-recovery.luau"
+    for entry in (example / "server.luau", example / "client.luau", recovery):
+        expect(entry.name, run([fino, "check", entry]), [])
     payload = b"stream\x00\xff\n"
     checksum = f"{len(payload)} {hashlib.sha256(payload).hexdigest()}"
     env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
@@ -434,7 +404,7 @@ def check_checksum_stream(fino, lune, lute):
                     raise SystemExit("checksum service did not publish its URL") from error
                 if not url.startswith("http://127.0.0.1:"):
                     raise SystemExit(f"checksum service returned an invalid loopback URL: {url!r}")
-                check_checksum_source_recovery(url, root / "artifact.bin", payload)
+                expect("Fino checksum source recovery", run([fino, recovery, url, root / "artifact.bin"]), [])
                 expect("Fino checksum feed", run([fino, example / "client.luau", url], env=env),
                        [f"watch {checksum}", f"watch {checksum}", f"snapshot {checksum}"])
                 for name, executable in [("lune", lune), ("lute", lute)]:
