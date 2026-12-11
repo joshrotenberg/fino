@@ -52,4 +52,11 @@ Use Due and Seguimi's day-to-day workflows to prioritize gaps in Git and GitHub,
 
 Use the Fino agent toolkit for day-to-day development of this repository. Exercise worker orchestration, live events, exact-run cancellation, and recovery from persisted state. Use Fino to take real changes through isolated workspaces, checks, independent read-only review, and merge.
 
+At each review interval, run the queue tool from the checkout on Unix with Fino and an authenticated `gh` on PATH. It lists the open PRs for `joshrotenberg/fino` in PR number order. Each tab-separated line gives the PR number, draft or ready status, full head SHA, and JSON-quoted title. The tool reads GitHub through paginated GET requests. A failed request exits nonzero and leaves stdout empty. [Queue tool issue #27](https://github.com/joshrotenberg/fino/issues/27)
+
+```sh
+fino scripts/pr-review-queue.luau
+fino test scripts/pr-review-queue.test.luau
+```
+
 Qualify the end-to-end workflow from a clean checkout with Due absent. Fino may invoke native model-provider CLIs through its own adapters. At cutover, switch the repository's development instructions and automations to Fino and verify that they make zero Due calls. [Accept the milestone in #23](https://github.com/joshrotenberg/fino/issues/23)
