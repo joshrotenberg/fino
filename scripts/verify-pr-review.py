@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -14,8 +15,9 @@ import time
 def synthetic_reviewer():
     args = sys.argv[1:]
     assert args[:4] == ["--ask-for-approval", "never", "exec", "--sandbox"]
-    assert args[4:9] == [
-        "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--disable"
+    assert args[4:10] == [
+        "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+        "--skip-git-repo-check", "--disable",
     ]
     for feature in ("multi_agent", "multi_agent_v2", "plugins"):
         assert feature in args and args[args.index(feature) - 1] == "--disable"
@@ -27,16 +29,28 @@ def synthetic_reviewer():
     spec = json.loads(os.environ["FINO_REVIEW_TEST_SPEC"])
     assert f"PR #{spec['pr']}" in prompt
     assert f"head {spec['head']} against base {spec['base']}" in prompt
-    assert str(Path.cwd().resolve()) == spec["checkout"]
+    launch = Path.cwd().resolve()
+    subject = Path(spec["checkout"])
+    assert launch != subject and not launch.is_relative_to(subject)
+    assert not (launch / "AGENTS.md").exists()
+    assert schema.resolve().parent == launch and result.resolve().parent == launch
+    assert Path(os.environ["TMPDIR"]).resolve() == launch
+    command = next(line for line in prompt.splitlines() if line.startswith("git --no-pager"))
+    assert shlex.split(command) == [
+        "git", "--no-pager", "-C", str(subject), "diff", "--no-ext-diff",
+        "--no-textconv", spec["base"], spec["head"], "--",
+    ]
     Path(spec["proof"]).write_text(json.dumps({
-        "pid": os.getpid(), "scratch": [str(schema), str(result)]
+        "pid": os.getpid(), "scratch": [str(schema), str(result), str(launch)]
     }))
 
     mode = spec["mode"]
     if mode == "timeout":
         time.sleep(30)
     if mode == "mutation":
-        Path("introduced-by-peer").write_text("untracked\n")
+        (subject / "introduced-by-peer").write_text("untracked\n")
+    if mode == "attach":
+        git(subject, "switch", "-qc", "unexpected-branch")
     if mode == "missing-result":
         return 0
 
@@ -48,8 +62,12 @@ def synthetic_reviewer():
         "detail": "A caller can trigger the failure with an empty batch.",
     }
     report = {"outcome": "findings", "findings": [finding]}
-    if mode in ("clear", "mutation", "nonzero"):
+    if mode in ("clear", "mutation", "attach", "nonzero"):
         report = {"outcome": "clear", "findings": []}
+    if mode == "extra-report-field":
+        report["unexpected"] = True
+    if mode == "extra-finding-field":
+        finding["unexpected"] = True
     if mode == "false-clear":
         report["outcome"] = "clear"
     result.write_text(json.dumps(report))
@@ -80,7 +98,7 @@ def verify(fino, scratch):
     peer = scratch / "fake codex"
     peer.write_bytes(Path(__file__).read_bytes())
     peer.chmod(0o700)
-    checkout = scratch / "subject checkout"
+    checkout = scratch / "subject's checkout"
     checkout.mkdir()
     git(checkout, "init", "-q")
     git(checkout, "config", "user.name", "Review Fixture")
@@ -88,23 +106,27 @@ def verify(fino, scratch):
     changed = checkout / "changed file.luau"
     changed.write_text("local size = 1\nreturn size\n")
     (checkout / "unrelated.txt").write_text("untouched\n")
+    (checkout / "AGENTS.md").write_text("Candidate instructions must stay out of reviewer startup.\n")
+    (checkout / "nested").mkdir()
+    (checkout / "nested" / "tracked.txt").write_text("nested\n")
     git(checkout, "add", ".")
     git(checkout, "commit", "-qm", "base")
     base = git(checkout, "rev-parse", "HEAD")
     changed.write_text("local size = 0\nreturn size")
     git(checkout, "commit", "-qam", "head")
     head = git(checkout, "rev-parse", "HEAD")
+    git(checkout, "switch", "--detach", head)
     proof = scratch / "peer.json"
 
-    def run(mode, *, expected_error=None, requested_head=head, launches=True):
+    def run(mode, *, expected_error=None, requested_head=head, location=checkout, launches=True):
         proof.unlink(missing_ok=True)
         spec = {
             "pr": 29, "mode": mode, "path": changed.name, "line": 2, "base": base, "head": head,
             "checkout": str(checkout.resolve()), "proof": str(proof),
         }
-        env = {**os.environ, "FINO_REVIEW_TEST_SPEC": json.dumps(spec)}
+        env = {**os.environ, "TMPDIR": str(checkout), "FINO_REVIEW_TEST_SPEC": json.dumps(spec)}
         result = subprocess.run(
-            [fino, entry, checkout, "29", base, requested_head, peer, "1500" if mode == "timeout" else "5000"],
+            [fino, entry, location, "29", base, requested_head, peer, "1500" if mode == "timeout" else "5000"],
             env=env, capture_output=True, text=True, timeout=12,
         )
         if launches:
@@ -133,11 +155,17 @@ def verify(fino, scratch):
     run("wrong-path", expected_error="outside the pinned diff")
     run("wrong-line", expected_error="outside the pinned file")
     run("false-clear", expected_error="outcome does not match")
+    run("extra-report-field", expected_error="unexpected review property: unexpected")
+    run("extra-finding-field", expected_error="unexpected review property: unexpected")
     run("missing-result", expected_error="did not write a review result")
     run("nonzero", expected_error="status 7: provider unavailable")
     run("mutation", expected_error="checkout must be clean")
     (checkout / "introduced-by-peer").unlink()
+    run("attach", expected_error="checkout must be detached")
+    run("findings", expected_error="checkout must be detached", launches=False)
+    git(checkout, "switch", "--detach", head)
 
+    run("findings", location=checkout / "nested", expected_error="point to the worktree root", launches=False)
     changed.write_text("dirty")
     run("findings", expected_error="checkout must be clean", launches=False)
     git(checkout, "restore", "--", changed.name)
