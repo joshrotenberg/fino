@@ -207,6 +207,72 @@ fn sqlite_agent_journal_recovers_multiple_provider_pages() -> Result<(), Box<dyn
 }
 
 #[test]
+fn live_journal_replays_full_payloads_offline_in_turn_and_item_order()
+-> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::{Value as Json, json};
+
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("journal.sqlite3");
+    let lua = Lua::new();
+    let store = load_module(
+        &lua,
+        &fixture().with_file_name("sqlite-agent-journal-store.luau"),
+    )?;
+    let initialize: Function = store.raw_get("initialize")?;
+    sqlite::with_connection(&lua, Connection::open(&disk)?, |db| {
+        initialize.call::<()>(db)
+    })?;
+
+    let user = json!({"id": "user", "type": "userMessage",
+        "content": [{"type": "text", "text": "run the command", "text_elements": []}]});
+    let command = json!({"id": "cmd", "type": "commandExecution", "exitCode": 7,
+        "aggregatedOutput": "first line\nsecond line", "processId": null});
+    let reply = json!({"id": "reply", "type": "agentMessage", "text": "done"});
+    {
+        let db = Connection::open(&disk)?;
+        db.execute(
+            "INSERT INTO runs VALUES ('second', 2, 'reply'), ('first', 1, 'cmd')",
+            [],
+        )?;
+        for (turn, position, item) in [
+            ("second", 1, &reply),
+            ("first", 2, &command),
+            ("first", 1, &user),
+        ] {
+            db.execute(
+                "INSERT INTO events (run_id, item_id, position, kind, text, payload) VALUES (?, ?, ?, ?, ?, ?)",
+                rusqlite::params![turn, item["id"].as_str(), position, item["type"].as_str(), item["text"].as_str(), item.to_string()],
+            )?;
+        }
+    }
+    let output = Command::new(FINO)
+        .arg(fixture().with_file_name("sqlite-agent-journal-live.luau"))
+        .arg("replay")
+        .arg(&disk)
+        .env("PATH", "")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rows: Vec<Json> = std::str::from_utf8(&output.stdout)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    let absent = json!({"kind": "null"});
+    assert_eq!(
+        rows,
+        [
+            json!([1, 1, "user", "userMessage", absent, user]),
+            json!([1, 2, "cmd", "commandExecution", absent, command]),
+            json!([2, 1, "reply", "agentMessage", "done", reply]),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn sqlite_batches_use_the_same_binding_and_statement_rules_as_execute() -> fino::mlua::Result<()> {
     let lua = Lua::new();
     let script = lua

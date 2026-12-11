@@ -133,11 +133,12 @@ end
 local function replay(ctx: sqlite.Context, path: string)
     sqlite.with_open(ctx, path, function(db)
         for _, row in db:query([[
-            SELECT runs.ordinal, events.position, events.item_id, events.kind, events.text
+            SELECT runs.ordinal, events.position, events.item_id, events.kind, events.text, events.payload
             FROM events JOIN runs ON runs.id = events.run_id
             ORDER BY runs.ordinal, events.position
         ]]).rows do
-            print(json.encode(row))
+            local payload = json.decode(row[6] :: string)
+            print(json.encode({row[1], row[2], row[3], row[4], row[5], payload}))
         end
     end)
 end
