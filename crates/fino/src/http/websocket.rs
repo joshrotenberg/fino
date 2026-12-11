@@ -24,8 +24,8 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    HttpError, WorkerSlot, bind_loopback, bytes, endpoint::Endpoint, listen_port,
-    resolve::Resolver, tls, worker, worker_permit,
+    HttpError, Resolver, WorkerSlot, bind_loopback, bytes, endpoint::Endpoint, listen_port, tls,
+    worker, worker_permit,
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
@@ -321,7 +321,7 @@ async fn dial(
         }
     };
     if uri.scheme_str() == Some("wss") {
-        match tls::connect(socket, endpoint.server_name, trust.as_ref()).await {
+        match tls::connect(socket, endpoint.server_name(), trust.as_ref()).await {
             Ok(tls) => upgrade(uri, tls, ready).await,
             Err(error) => {
                 let _ = ready.send(Err(error));

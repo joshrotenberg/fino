@@ -9,10 +9,14 @@ mod http;
 mod interrupt;
 mod introspection;
 mod json;
+#[cfg(test)]
+#[path = "../tests/support/loopback.rs"]
+mod loopback;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 mod modules;
 mod namespaces;
+mod network;
 mod output;
 mod paths;
 mod process;
@@ -145,7 +149,7 @@ pub fn install_http_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Resu
     ctx.raw_set("http", http::module(lua, Some(trust))?)
 }
 
-/// Grant plain loopback TCP connections and listeners in a caller-owned context.
+/// Grant plain outbound TCP connections and loopback listeners in a caller-owned context.
 pub fn install_tcp(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     ctx.raw_set("tcp", tcp::module(lua)?)
 }

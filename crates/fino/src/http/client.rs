@@ -17,8 +17,8 @@ use tokio::{
 };
 
 use super::{
-    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, bytes, endpoint::Endpoint, header_table, headers,
-    resolve::Resolver, tls, worker, worker_permit,
+    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, Resolver, bytes, endpoint::Endpoint, header_table,
+    headers, tls, worker, worker_permit,
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
@@ -161,12 +161,8 @@ impl Outgoing {
         let request = self.request()?;
         let socket = self.endpoint.connect(resolver).await?;
         if self.uri.scheme_str() == Some("https") {
-            let stream = tls::connect(
-                socket,
-                self.endpoint.server_name.clone(),
-                self.trust.as_ref(),
-            )
-            .await?;
+            let stream =
+                tls::connect(socket, self.endpoint.server_name(), self.trust.as_ref()).await?;
             send_http(stream, request).await
         } else {
             send_http(socket, request).await

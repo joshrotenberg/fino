@@ -11,11 +11,10 @@ use hyper::{
 use mlua::{Error, Lua, LuaString, Table, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::{task_resources::ResourceOwner, task_worker::WorkerSlot};
+use crate::{network::Resolver, task_resources::ResourceOwner, task_worker::WorkerSlot};
 
 mod client;
 mod endpoint;
-mod resolve;
 mod server;
 pub(crate) mod sse;
 pub(crate) mod tls;
@@ -161,13 +160,13 @@ fn bind_loopback(port: u16) -> mlua::Result<TcpListener> {
 }
 
 pub(crate) fn module(lua: &Lua, trust: Option<Arc<rustls::ClientConfig>>) -> mlua::Result<Table> {
-    module_with_resolver(lua, trust, resolve::Resolver::default())
+    module_with_resolver(lua, trust, Resolver::default())
 }
 
-fn module_with_resolver(
+pub(crate) fn module_with_resolver(
     lua: &Lua,
     trust: Option<Arc<rustls::ClientConfig>>,
-    resolver: resolve::Resolver,
+    resolver: Resolver,
 ) -> mlua::Result<Table> {
     let provider = lua.create_table()?;
     let slots = Arc::new(Semaphore::new(WORKER_LIMIT));

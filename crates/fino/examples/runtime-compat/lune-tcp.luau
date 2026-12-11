@@ -1,7 +1,8 @@
 --!strict
 local net = require("@lune/net")
-local port = assert(tonumber(require("@lune/process").args[1]))
-local socket = net.tcp.connect("127.0.0.1", port)
+local args = require("@lune/process").args
+local port = assert(tonumber(args[1]))
+local socket = net.tcp.connect(args[2] or "127.0.0.1", port)
 local bytes = "tcp\0\255"
 assert(socket.remotePort == port)
 socket:write(bytes)

@@ -303,44 +303,59 @@ def check_sse(fino, lune, lute):
     print("Server-Sent Events: Fino acknowledged the first event before EOF; Lune and Lute HTTP request APIs buffered the response")
 
 
-def check_tcp(fino, lune, lute):
+def check_tcp_echo(name, command, half_close, host):
     payload = b"tcp\0\xff"
+    observed = []
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(5)
+
+        def echo():
+            try:
+                with listener.accept()[0] as peer:
+                    peer.settimeout(4)
+                    with peer.makefile("rb") as incoming:
+                        data = incoming.read(len(payload))
+                        if half_close and incoming.read(1) != b"":
+                            raise AssertionError("expected EOF before replying to Fino")
+                        peer.sendall(data)
+                        peer.shutdown(socket.SHUT_WR)
+                        observed.append(data)
+            except (OSError, AssertionError) as error:
+                observed.append(error)
+
+        worker = Thread(target=echo)
+        worker.start()
+        try:
+            result = run([*command, str(listener.getsockname()[1]), host])
+            expect(f"{name} TCP echo via {host}", result, ["tcp: exact binary echo"])
+        finally:
+            worker.join()
+        if observed != [payload]:
+            raise SystemExit(f"{name} TCP peer via {host}: expected {payload!r}, got {observed!r}")
+
+
+def check_tcp(fino, lune, lute):
     expect("Lute TCP surface", run([lute, "run", HERE / "lute-tcp.luau"]),
            ["tcp: no public raw TCP surface"])
+    hosts = ["127.0.0.1"]
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo("localhost.", None, type=socket.SOCK_STREAM)}
+    except socket.gaierror:
+        addresses = set()
+    if "127.0.0.1" in addresses and addresses <= {"127.0.0.1", "::1"}:
+        hosts.append("localhost.")
+    else:
+        print("TCP: skipped 'localhost.' because system resolution did not return IPv4 loopback with only loopback addresses")
     for name, command, half_close in [
         ("Fino", [fino, HERE / "fino-tcp.luau"], True),
         ("Lune", [lune, "run", HERE / "lune-tcp.luau"], False),
     ]:
-        observed = []
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            listener.listen()
-            listener.settimeout(5)
-
-            def echo():
-                try:
-                    with listener.accept()[0] as peer:
-                        peer.settimeout(4)
-                        with peer.makefile("rb") as incoming:
-                            data = incoming.read(len(payload))
-                            if half_close and incoming.read(1) != b"":
-                                raise AssertionError("expected EOF before replying to Fino")
-                            peer.sendall(data)
-                            peer.shutdown(socket.SHUT_WR)
-                            observed.append(data)
-                except (OSError, AssertionError) as error:
-                    observed.append(error)
-
-            worker = Thread(target=echo)
-            worker.start()
-            try:
-                result = run([*command, str(listener.getsockname()[1])])
-                expect(f"{name} TCP echo", result, ["tcp: exact binary echo"])
-            finally:
-                worker.join()
-            if observed != [payload]:
-                raise SystemExit(f"{name} TCP peer: expected {payload!r}, got {observed!r}")
-    print("TCP: Fino and Lune echoed exact bytes; Fino also half-closed before reply; Lute exposed no raw TCP API in the probe")
+        for host in hosts:
+            check_tcp_echo(name, command, half_close, host)
+    print(f"TCP: Fino and Lune echoed exact bytes via {', '.join(repr(host) for host in hosts)}. "
+          "Fino also half-closed before reply. Lute exposed no raw TCP API in the probe.")
 
 
 def check_mkdir(name, command, scratch):

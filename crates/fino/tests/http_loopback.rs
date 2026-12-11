@@ -14,6 +14,8 @@ use fino::{
     mlua::{self, Lua},
 };
 
+#[path = "support/loopback.rs"]
+mod loopback;
 #[path = "http_loopback/peer.rs"]
 mod peer_fixture;
 #[path = "http_loopback/redirects.rs"]

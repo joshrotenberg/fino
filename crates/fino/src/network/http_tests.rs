@@ -1,6 +1,6 @@
 use std::{
     cell::Cell,
-    net::{Ipv4Addr, TcpListener},
+    net::TcpListener,
     path::Path,
     rc::Rc,
     sync::{
@@ -17,11 +17,11 @@ use rustls::version;
 use super::*;
 use crate::{
     DeadlineExceeded, Entry, InlineLanguage, InterruptHandle,
-    http::{module_with_resolver, tls},
+    http::{HttpError, module_with_resolver, tls},
     load_entry, load_inline, standard_context,
 };
 
-#[path = "../../../tests/http_loopback/peer.rs"]
+#[path = "../../tests/http_loopback/peer.rs"]
 mod peer;
 
 #[tokio::test]

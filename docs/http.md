@@ -37,7 +37,7 @@ The example waits for the client to acknowledge the first response bytes before 
 
 The client uses the system resolver for hostnames and tries the returned addresses in order. Numeric addresses and the exact name `localhost` (case-insensitive) bypass lookup. The latter connects to IPv4 loopback. The client sends the URL authority in the Host header and uses the URL hostname for TLS identity. A redirect chain reuses the address that accepted the first connection.
 
-The task deadline covers waiting for a lookup slot, resolution, and connection setup. If cancellation or a deadline ends the scope during a system lookup, Fino drops the pending result and closes the HTTP worker. The system lookup may keep running until the OS returns. Fino caps active system lookups at eight per process, including lookups still settling after cancellation. Further lookups wait for a slot within their task deadlines. Lookup failures and empty results raise `dns`. A failure to connect to any resolved address raises `connect`. [Scope and resolver tests](../crates/fino/src/http/resolve/tests.rs)
+The task deadline covers waiting for a lookup slot, resolution, and connection setup. If cancellation or a deadline ends the scope during a system lookup, Fino drops the pending result and closes the HTTP worker. The system lookup may keep running until the OS returns. Fino shares a cap of eight active system lookups per process across [TCP](tcp.md), HTTP, and WebSocket, including lookups still settling after cancellation. Further lookups wait for a slot within their task deadlines. Lookup failures and empty results raise `dns`. A failure to connect to any resolved address raises `connect`. [Scope and resolver tests](../crates/fino/src/network/http_tests.rs)
 
 ## HTTPS trust
 

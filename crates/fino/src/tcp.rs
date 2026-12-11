@@ -1,7 +1,7 @@
 use std::{
     fmt,
     io::{self, Read, Write},
-    net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{Arc, Mutex},
 };
 
@@ -10,6 +10,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use crate::{
     InterruptHandle,
+    network::{Resolver, Target},
     task_resources::{Registration, ResourceOwner},
     task_worker::WorkerSlot,
 };
@@ -144,31 +145,13 @@ fn port(value: Value, allow_zero: bool) -> mlua::Result<u16> {
     }
 }
 
-fn endpoint(host: Value, remote_port: Value) -> mlua::Result<SocketAddr> {
-    let invalid = || {
-        TcpError::lua(
-            "invalid",
-            "TCP host must be localhost or a numeric loopback address",
-        )
-    };
+fn endpoint(host: Value, remote_port: Value) -> mlua::Result<Target> {
+    let invalid = || TcpError::lua("invalid", "TCP host must be a hostname or numeric address");
     let Value::String(host) = host else {
         return Err(invalid());
     };
     let host = host.to_str().map_err(|_| invalid())?;
-    let ip = if host.eq_ignore_ascii_case("localhost") {
-        IpAddr::V4(Ipv4Addr::LOCALHOST)
-    } else {
-        let literal = host
-            .strip_prefix('[')
-            .and_then(|value| value.strip_suffix(']'))
-            .unwrap_or(host.as_ref());
-        literal
-            .parse::<IpAddr>()
-            .ok()
-            .filter(IpAddr::is_loopback)
-            .ok_or_else(invalid)?
-    };
-    Ok(SocketAddr::new(ip, port(remote_port, false)?))
+    Target::parse(&host, port(remote_port, false)?).map_err(|error| TcpError::lua("invalid", error))
 }
 
 fn address(lua: &Lua, address: SocketAddr) -> mlua::Result<Table> {
@@ -277,9 +260,10 @@ fn stream_table(
 fn connect(
     lua: &Lua,
     slots: &Arc<Semaphore>,
+    resolver: Resolver,
     (owner, host, port): (AnyUserData, Value, Value),
 ) -> mlua::Result<Table> {
-    let remote = endpoint(host, port)?;
+    let target = endpoint(host, port)?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = reserve(slots)?;
     let worker = WorkerSlot::new("fino-tcp", |error| TcpError::lua("runtime", error));
@@ -322,19 +306,23 @@ fn connect(
     table.set_readonly(true);
     InterruptHandle::check_active()?;
     worker.start((), async move {
-        let result = tokio::net::TcpStream::connect(remote)
-            .await
-            .and_then(|socket| {
-                let local = socket.local_addr()?;
-                Ok(Connected {
-                    stream: socket.into_std()?,
-                    local,
-                    remote,
-                    write_closed: false,
-                })
-            })
-            .map(|value| Socket { value, permit })
-            .map_err(|error| TcpError::new("connect", error));
+        let result = async {
+            let (socket, remote) = target
+                .connect(&resolver)
+                .await
+                .map_err(|error| TcpError::new(error.kind, error.source))?;
+            let failure = |error| TcpError::new("connect", error);
+            let local = socket.local_addr().map_err(failure)?;
+            let stream = socket.into_std().map_err(failure)?;
+            let value = Connected {
+                stream,
+                local,
+                remote,
+                write_closed: false,
+            };
+            Ok(Socket { value, permit })
+        }
+        .await;
         let _ = send.send(result);
     })?;
     Ok(table)
@@ -407,12 +395,16 @@ fn listen(
 }
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
+    module_with_resolver(lua, Resolver::default())
+}
+
+pub(crate) fn module_with_resolver(lua: &Lua, resolver: Resolver) -> mlua::Result<Table> {
     let slots = Arc::new(Semaphore::new(SOCKET_LIMIT));
     let provider = lua.create_table()?;
     let clients = slots.clone();
     provider.raw_set(
         "connect",
-        lua.create_function(move |lua, args| connect(lua, &clients, args))?,
+        lua.create_function(move |lua, args| connect(lua, &clients, resolver.clone(), args))?,
     )?;
     provider.raw_set(
         "listen",

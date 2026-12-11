@@ -240,7 +240,7 @@ end)
 }
 
 #[test]
-fn tcp_rejects_invalid_or_nonloopback_endpoints_before_connecting() -> mlua::Result<()> {
+fn tcp_rejects_malformed_endpoints_before_connecting() -> mlua::Result<()> {
     let lua = Lua::new();
     let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
     fino::install_tcp(&lua, &ctx)?;
@@ -258,9 +258,16 @@ end)
         ("localhost", 0.0),
         ("localhost", 65536.0),
         ("localhost", 1.5),
-        ("192.0.2.1", 80.0),
-        ("example.test", 80.0),
-        ("localhost.", 80.0),
+        ("", 80.0),
+        ("127.1", 80.0),
+        ("2130706433", 80.0),
+        ("0x7f000001", 80.0),
+        ("[localhost]", 80.0),
+        ("fe80::1%lo0", 80.0),
+        ("http://localhost", 80.0),
+        ("user@localhost", 80.0),
+        ("localhost:80", 80.0),
+        ("localhost\0", 80.0),
     ] {
         let error = run.call::<()>((&ctx, host, port)).unwrap_err();
         assert_eq!(

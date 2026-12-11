@@ -12,9 +12,7 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 mod certificates;
 pub(crate) use certificates::Certificates;
 
-#[path = "../support/loopback.rs"]
-mod loopback;
-pub(crate) use loopback::accept;
+pub(crate) use crate::loopback::accept;
 
 pub(crate) fn tls_endpoint(
     config: &Arc<ServerConfig>,
