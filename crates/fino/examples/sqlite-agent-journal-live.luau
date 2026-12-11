@@ -130,13 +130,13 @@ local function loadState(ctx: sqlite.Context, path: string): (string, {Run})
     end)
 end
 
-local function replayRun(tx: sqlite.Transaction, runId: sqlite.Value, ordinal: sqlite.Value)
+local function replayRun(db: sqlite.Connection, runId: sqlite.Value, ordinal: sqlite.Value)
     -- Seek along the unique (run_id, position) index without materializing the whole turn.
     local selectItems = "SELECT position, item_id, kind, text, payload FROM events WHERE run_id = ?"
     local after = ""
     local params: sqlite.Parameters = {runId}
     while true do
-        local rows = tx:query(selectItems .. after .. " ORDER BY position LIMIT 4", params).rows
+        local rows = db:query(selectItems .. after .. " ORDER BY position LIMIT 4", params).rows
         for _, row in rows do
             -- A complete item can already use the JSON codec's entire depth or byte budget.
             local fields = {json.encode(ordinal)}
@@ -151,14 +151,12 @@ local function replayRun(tx: sqlite.Transaction, runId: sqlite.Value, ordinal: s
 end
 
 local function replay(ctx: sqlite.Context, path: string)
-    sqlite.with_open(ctx, path, function(db)
-        db:transaction(function(tx)
-            local run = tx:query("SELECT id, ordinal FROM runs ORDER BY ordinal LIMIT 1").rows[1]
-            while run do
-                replayRun(tx, run[1], run[2])
-                run = tx:query("SELECT id, ordinal FROM runs WHERE ordinal > ? ORDER BY ordinal LIMIT 1", {run[2]}).rows[1]
-            end
-        end)
+    sqlite.with_snapshot(ctx, path, function(db)
+        local run = db:query("SELECT id, ordinal FROM runs ORDER BY ordinal LIMIT 1").rows[1]
+        while run do
+            replayRun(db, run[1], run[2])
+            run = db:query("SELECT id, ordinal FROM runs WHERE ordinal > ? ORDER BY ordinal LIMIT 1", {run[2]}).rows[1]
+        end
     end)
 end
 

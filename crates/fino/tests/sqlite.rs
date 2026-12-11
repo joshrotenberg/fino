@@ -348,81 +348,89 @@ fn offline_replay_uses_one_snapshot_across_batches_and_turns()
     use std::process::Stdio;
 
     let root = tempfile::tempdir()?;
-    let disk = root.path().join("snapshot.sqlite3");
-    initialize_live_journal(&disk)?;
-    let mut writer = Connection::open(&disk)?;
-    writer.pragma_update(None, "journal_mode", "WAL")?;
-    let body = "x".repeat(512 * 1024);
-    let initial = writer.transaction()?;
-    // Noncontiguous ordinals and positions, including zero, exercise the two ordered seeks.
-    for ordinal in [9, 0] {
-        let turn = format!("turn-{ordinal}");
-        initial.execute(
-            "INSERT INTO runs VALUES (?, ?, NULL)",
-            rusqlite::params![turn, ordinal],
-        )?;
-        for pos in (0..12).rev() {
-            let id = format!("{ordinal}-{pos}");
-            let payload = serde_json::json!({"id": id, "type": "commandExecution", "output": body});
+    for mode in ["delete", "wal"] {
+        let disk = root.path().join(format!("snapshot-{mode}.sqlite3"));
+        initialize_live_journal(&disk)?;
+        let mut writer = Connection::open(&disk)?;
+        writer.pragma_update(None, "journal_mode", mode)?;
+        writer.busy_timeout(Duration::from_millis(400))?;
+        let body = "x".repeat(512 * 1024);
+        let initial = writer.transaction()?;
+        // Noncontiguous ordinals and positions, including zero, exercise the two ordered seeks.
+        for ordinal in [9, 0] {
+            let turn = format!("turn-{ordinal}");
             initial.execute(
-                "INSERT INTO events VALUES (?, ?, ?, 'commandExecution', NULL, ?)",
-                rusqlite::params![turn, id, pos * 2, payload.to_string()],
+                "INSERT INTO runs VALUES (?, ?, NULL)",
+                rusqlite::params![turn, ordinal],
             )?;
+            for pos in (0..12).rev() {
+                let id = format!("{ordinal}-{pos}");
+                let payload =
+                    serde_json::json!({"id": id, "type": "commandExecution", "output": body});
+                initial.execute(
+                    "INSERT INTO events VALUES (?, ?, ?, 'commandExecution', NULL, ?)",
+                    rusqlite::params![turn, id, pos * 2, payload.to_string()],
+                )?;
+            }
         }
-    }
-    initial.commit()?;
-    let mut command = Command::new(FINO);
-    command
-        .arg(fixture().with_file_name("sqlite-agent-journal-live.luau"))
-        .arg("replay")
-        .arg(&disk);
-    let mut child = command.stdout(Stdio::piped()).spawn()?;
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let id = |line: &str| -> Result<String, Box<dyn std::error::Error>> {
-        let row: serde_json::Value = serde_json::from_str(line)?;
-        Ok(row[2].as_str().expect("item ID").to_owned())
-    };
-    let mut seen = vec![id(&lines.next().expect("first replay row")?)?];
-    // The pipe holds less than the remaining output. The first reader still owns its snapshot.
-    let update = writer.transaction()?;
-    update.execute("INSERT INTO runs VALUES ('new', 4, NULL)", [])?;
-    update.execute(
-        "INSERT INTO events VALUES ('new', 'new-turn', 1, 'agentMessage', 'ok', '{}'),
+        initial.commit()?;
+        let mut command = Command::new(FINO);
+        command
+            .arg(fixture().with_file_name("sqlite-agent-journal-live.luau"))
+            .arg("replay")
+            .arg(&disk);
+        let mut child = command.stdout(Stdio::piped()).spawn()?;
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let id = |line: &str| -> Result<String, Box<dyn std::error::Error>> {
+            let row: serde_json::Value = serde_json::from_str(line)?;
+            Ok(row[2].as_str().expect("item ID").to_owned())
+        };
+        let mut seen = vec![id(&lines.next().expect("first replay row")?)?];
+        // The pipe holds less than the remaining output. The first reader still owns its snapshot.
+        let update = writer.transaction()?;
+        update.execute("INSERT INTO runs VALUES ('new', 4, NULL)", [])?;
+        update.execute(
+            "INSERT INTO events VALUES ('new', 'new-turn', 1, 'agentMessage', 'ok', '{}'),
         ('turn-0', 'new-item', 25, 'agentMessage', 'ok', '{}')",
-        [],
-    )?;
-    update.commit()?;
-    for line in lines {
-        seen.push(id(&line?)?);
-    }
-    assert!(child.wait()?.success());
-    let mut expected: Vec<_> = [0, 9]
-        .into_iter()
-        .flat_map(|ordinal| (0..12).map(move |pos| format!("{ordinal}-{pos}")))
-        .collect();
-    assert_eq!(seen, expected);
+            [],
+        )?;
+        update.commit()?;
+        for line in lines {
+            seen.push(id(&line?)?);
+        }
+        assert!(child.wait()?.success());
+        let mut expected: Vec<_> = [0, 9]
+            .into_iter()
+            .flat_map(|ordinal| (0..12).map(move |pos| format!("{ordinal}-{pos}")))
+            .collect();
+        assert_eq!(seen, expected);
 
-    // A fresh VM has less heap than the 12 MiB of distinct stored payloads.
-    let lua = Lua::new();
-    let entry = fixture().with_file_name("sqlite-agent-journal-live.luau");
-    let main: Function = load_module(&lua, &entry)?.raw_get("main")?;
-    let ctx = fino::standard_context(&lua, Default::default())?;
-    sqlite::install(&lua, &ctx)?;
-    let ids = lua.create_table()?;
-    let collected = ids.clone();
-    lua.globals().set(
-        "print",
-        lua.create_function(move |_, line: String| {
-            let row: serde_json::Value =
-                serde_json::from_str(&line).map_err(fino::mlua::Error::external)?;
-            collected.raw_push(row[2].as_str().expect("item ID"))
-        })?,
-    )?;
-    lua.set_memory_limit(10 * 1024 * 1024)?;
-    main.call::<()>((ctx, vec!["replay", disk.to_str().unwrap()]))?;
-    let ids: Vec<String> = ids.sequence_values().collect::<Result<_, _>>()?;
-    expected.splice(12..12, ["new-item".to_owned(), "new-turn".to_owned()]);
-    assert_eq!(ids, expected);
+        // A fresh VM has less heap than the 12 MiB of distinct stored payloads.
+        let lua = Lua::new();
+        let entry = fixture().with_file_name("sqlite-agent-journal-live.luau");
+        let main: Function = load_module(&lua, &entry)?.raw_get("main")?;
+        let ctx = fino::standard_context(&lua, Default::default())?;
+        sqlite::install(&lua, &ctx)?;
+        let ids = lua.create_table()?;
+        let collected = ids.clone();
+        lua.globals().set(
+            "print",
+            lua.create_function(move |_, line: String| {
+                let row: serde_json::Value =
+                    serde_json::from_str(&line).map_err(fino::mlua::Error::external)?;
+                collected.raw_push(row[2].as_str().expect("item ID"))
+            })?,
+        )?;
+        lua.set_memory_limit(10 * 1024 * 1024)?;
+        main.call::<()>((ctx, vec!["replay", disk.to_str().unwrap()]))?;
+        let ids: Vec<String> = ids.sequence_values().collect::<Result<_, _>>()?;
+        expected.splice(12..12, ["new-item".to_owned(), "new-turn".to_owned()]);
+        assert_eq!(ids, expected);
+        assert_eq!(
+            writer.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))?,
+            mode
+        );
+    }
     Ok(())
 }
 

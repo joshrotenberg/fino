@@ -396,6 +396,44 @@ pub fn with_connection<R>(
     lua.scope(|scope| use_connection(scope.create_userdata_ref_mut(&mut database)?))
 }
 
+/// Copy in page-sized steps. SQLite releases its source lock after each step and
+/// reconciles intervening commits. The private temporary database is delete-on-close.
+fn snapshot(path: &str) -> mlua::Result<Connection> {
+    use rusqlite::backup::{Backup, StepResult};
+    use std::time::{Duration, Instant};
+
+    InterruptHandle::check_active()?;
+    let source = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(Error::external)?;
+    let mut copy = Connection::open("").map_err(Error::external)?;
+    {
+        let backup = Backup::new(&source, &mut copy).map_err(Error::external)?;
+        let mut blocked = None;
+        loop {
+            InterruptHandle::check_active()?;
+            match sql_result(backup.step(64))? {
+                StepResult::Done => break,
+                StepResult::More => {
+                    blocked = None;
+                    std::thread::yield_now();
+                }
+                StepResult::Busy | StepResult::Locked => {
+                    if blocked.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(5)
+                    {
+                        return Err(Error::runtime("SQLite snapshot source remained busy"));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => return Err(Error::runtime("unexpected SQLite backup step result")),
+            }
+        }
+    }
+    Ok(copy)
+}
+
 /// Grant SQLite's scoped file and memory opener in a caller-owned context.
 pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     let provider = lua.create_table()?;
@@ -412,6 +450,18 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX;
             let connection = Connection::open_with_flags(&*path, flags).map_err(Error::external)?;
             with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
+        })?,
+    )?;
+    provider.raw_set(
+        "with_snapshot",
+        lua.create_function(|lua, (path, callback): (Value, Function)| {
+            let path = path_string(&path, "sqlite.with_snapshot")?;
+            if path.is_empty() || path.starts_with("file:") || path == ":memory:" {
+                return Err(Error::runtime(
+                    "SQLite snapshot expects an existing database file",
+                ));
+            }
+            with_connection(lua, snapshot(&path)?, |db| callback.call::<MultiValue>(db))
         })?,
     )?;
     provider.set_readonly(true);
