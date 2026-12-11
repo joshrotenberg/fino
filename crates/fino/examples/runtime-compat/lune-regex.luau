@@ -1,0 +1,5 @@
+local regex = require("@lune/regex")
+local workload = require("./regex-workload")
+print(workload(function(pattern, text)
+    return regex.new(pattern):find(text)
+end))

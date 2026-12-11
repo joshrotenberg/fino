@@ -22,6 +22,7 @@ mod network;
 mod output;
 mod paths;
 mod process;
+mod regex;
 mod repl;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
