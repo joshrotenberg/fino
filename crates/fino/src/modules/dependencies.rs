@@ -25,10 +25,26 @@ struct Package {
     untyped: bool,
 }
 
+struct PackageScope {
+    directory: Option<PathBuf>,
+    entry: Option<PathBuf>,
+    untyped: bool,
+}
+
+impl PackageScope {
+    fn contains(&self, path: &Path) -> bool {
+        self.entry.as_deref() == Some(path)
+            || self
+                .directory
+                .as_ref()
+                .is_some_and(|root| path.starts_with(root))
+    }
+}
+
 pub(super) struct Dependencies {
     pub path: PathBuf,
     manifest: Manifest,
-    untyped_roots: Vec<PathBuf>,
+    scopes: Vec<PackageScope>,
 }
 
 fn segment(name: &str) -> bool {
@@ -94,21 +110,36 @@ impl Dependencies {
             }
         }
         let base = path.parent().expect("manifest directory");
-        let untyped_roots = manifest
+        let scopes = manifest
             .packages
-            .values()
-            .filter(|package| package.untyped)
-            .filter_map(|package| base.join(&package.root).canonicalize().ok())
+            .iter()
+            .map(|(name, package)| {
+                let root = base.join(&package.root).join(name);
+                PackageScope {
+                    directory: root.canonicalize().ok().filter(|path| path.is_dir()),
+                    entry: root
+                        .with_extension("lua")
+                        .canonicalize()
+                        .ok()
+                        .filter(|path| path.is_file()),
+                    untyped: package.untyped,
+                }
+            })
             .collect();
         Ok(Self {
             path,
             manifest,
-            untyped_roots,
+            scopes,
         })
     }
 
     pub fn untyped(&self, path: &Path) -> bool {
-        self.untyped_roots.iter().any(|root| path.starts_with(root))
+        let mut matches = self
+            .scopes
+            .iter()
+            .filter(|scope| scope.contains(path))
+            .peekable();
+        matches.peek().is_some() && matches.all(|scope| scope.untyped)
     }
 
     pub fn target(&self, spec: &str) -> Option<Target<'_>> {

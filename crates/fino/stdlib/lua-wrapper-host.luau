@@ -177,6 +177,21 @@ local function scopedBindings(ctx: task.Context, scope: task.Scope, settings: Se
         return count
     end
 
+    -- A wrapper may save a method rather than keep looking it up on the module.
+    -- Keep that method's resource authority tied to the scope that supplied it.
+    local function guard(method)
+        return function(...)
+            assert(task.current_scope() == scope, "Lua wrapper host method belongs to another scope")
+            return method(...)
+        end
+    end
+    for _, family in {uv, native} do
+        for name, member in family do
+            if type(member) == "function" then
+                family[name] = guard(member)
+            end
+        end
+    end
     return {luv = uv, stdin = native}
 end
 

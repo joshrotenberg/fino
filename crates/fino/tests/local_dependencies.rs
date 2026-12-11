@@ -115,24 +115,29 @@ fn the_wrapper_adapter_uses_the_current_scope_for_cached_modules() -> mlua::Resu
         end
         assert(task.current_scope() == nil)
         assert(not pcall(function() return uv.cwd() end))
+        local saved
         host.scope(ctx, settings("outer"), function(outer)
             assert(task.current_scope() == outer and uv.cwd() == "outer")
+            saved = uv.cwd
+            assert(saved() == "outer")
             local env = uv.os_environ()
             env.TEST = "changed"
             assert(uv.os_environ().TEST == "outer")
             local ok = pcall(host.scope, ctx, settings("inner"), function(inner)
                 assert(task.current_scope() == inner and uv.cwd() == "inner")
+                assert(not pcall(saved))
                 error("inner failure")
             end)
-            assert(not ok and task.current_scope() == outer and uv.cwd() == "outer")
+            assert(not ok and task.current_scope() == outer and saved() == "outer")
             outer.defer(function()
                 assert(task.current_scope() == outer and uv.cwd() == "outer")
             end)
         end)
         assert(task.current_scope() == nil)
         assert(not pcall(function() return uv.cwd() end))
+        assert(not pcall(saved))
         host.scope(ctx, settings("next"), function()
-            assert(uv.cwd() == "next")
+            assert(uv.cwd() == "next" and not pcall(saved))
         end)
         "#,
     )?;
@@ -148,11 +153,6 @@ fn untyped_lua_packages_keep_lazy_requires_and_authored_modes() {
     fs::write(
         base.join("fino.modules.toml"),
         "[packages]\nold = { root = 'vendor', untyped = true }\n",
-    )
-    .unwrap();
-    fs::write(
-        package.join("init.lua"),
-        "return {late = function() return require('old.peer').value end}",
     )
     .unwrap();
     fs::write(
@@ -173,10 +173,17 @@ fn untyped_lua_packages_keep_lazy_requires_and_authored_modes() {
             ),
         )
         .unwrap();
-        fino::check_file(&entry).unwrap();
-        let lua = Lua::new();
-        let exports = fino::load_module(&lua, &entry).unwrap();
-        assert_eq!(exports.raw_get::<String>("value").unwrap(), "ready");
+        for mode in ["", "--!nocheck\n"] {
+            fs::write(
+                package.join("init.lua"),
+                format!("{mode}return {{late = function() return require('old.peer').value end}}"),
+            )
+            .unwrap();
+            fino::check_file(&entry).unwrap();
+            let lua = Lua::new();
+            let exports = fino::load_module(&lua, &entry).unwrap();
+            assert_eq!(exports.raw_get::<String>("value").unwrap(), "ready");
+        }
     }
 
     fs::write(
@@ -192,9 +199,90 @@ fn untyped_lua_packages_keep_lazy_requires_and_authored_modes() {
         "{error}"
     );
 
-    fs::write(package.join("init.lua"), "return require('old.peer')").unwrap();
-    for filename in ["root-first.luau", "peer-first.luau"] {
-        let error = fino::check_file(&base.join(filename)).unwrap_err();
-        assert!(error.contains("cyclic import:"), "{error}");
+    for code in [
+        "return require('old.peer')",
+        "return (function() return require('old.peer') end)()",
+    ] {
+        fs::write(package.join("init.lua"), code).unwrap();
+        for filename in ["root-first.luau", "peer-first.luau"] {
+            let error = fino::check_file(&base.join(filename)).unwrap_err();
+            assert!(error.contains("cyclic import:"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn an_untyped_package_does_not_disable_checking_in_a_sibling_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    fs::write(
+        base.join("fino.modules.toml"),
+        "[packages]\nold = { root = 'vendor', untyped = true }\ntyped = { root = 'vendor' }\n",
+    )
+    .unwrap();
+    for package in ["old", "typed"] {
+        let source = base.join("vendor").join(package);
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("init.lua"), "return math.sqrt('wrong')").unwrap();
+    }
+
+    let old = base.join("old.luau");
+    fs::write(&old, "return require('old')").unwrap();
+    fino::check_file(&old).unwrap();
+    let typed = base.join("typed.luau");
+    fs::write(&typed, "return require('typed')").unwrap();
+    let error = fino::check_file(&typed).unwrap_err();
+    assert!(
+        error.contains("typed/init.lua:1:") && error.contains("number"),
+        "{error}"
+    );
+}
+
+#[test]
+fn mixed_package_converted_and_strict_cycles_fail_in_both_import_orders() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let package = base.join("vendor/old");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        base.join("fino.modules.toml"),
+        "[packages]\nold = { root = 'vendor', untyped = true }\n",
+    )
+    .unwrap();
+    fs::write(
+        package.join("init.lua"),
+        "return function() return require('../../converted.lua') end",
+    )
+    .unwrap();
+    fs::write(
+        base.join("strict.luau"),
+        "--!strict\nreturn function() return require('old') end",
+    )
+    .unwrap();
+
+    let mut markers = vec!["-- fino: aot"];
+    if cfg!(feature = "lua-conversion") {
+        markers.push("-- fino: lua54");
+    }
+    for marker in markers {
+        fs::write(
+            base.join("converted.lua"),
+            format!("{marker}\nreturn function() return require('./strict.luau') end"),
+        )
+        .unwrap();
+        let entry = base.join("entry.luau");
+        let diagnostics =
+            [("old", "./converted.lua"), ("./converted.lua", "old")].map(|(first, second)| {
+                fs::write(
+                    &entry,
+                    format!("require({first:?}); return require({second:?})"),
+                )
+                .unwrap();
+                let report = fino::check_file_report(&entry, Default::default());
+                assert!(!report.ok);
+                assert_eq!(report.diagnostics[0].code, "ImportCycle");
+                report.diagnostics[0].clone()
+            });
+        assert_eq!(diagnostics[0], diagnostics[1]);
     }
 }

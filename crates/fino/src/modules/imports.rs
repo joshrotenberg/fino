@@ -1,10 +1,14 @@
 //! Recognize only direct, static imports. Table fields and type names called
 //! `require` are ordinary data and never participate in dependency discovery.
-use std::{collections::BTreeMap, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 use super::SourceFiles;
 
 use full_moon::{
+    LuaVersion,
     ast::{self, Call, Expression, FunctionArgs, Prefix, Suffix, Var},
     node::Node,
     tokenizer::{Position, StringLiteralQuoteType, TokenReference, TokenType},
@@ -16,9 +20,16 @@ struct Finder<'a> {
     files: Option<&'a SourceFiles>,
     sites: BTreeMap<usize, ImportSite>,
     shadowed: Vec<Range<usize>>,
-    function_bodies: Vec<Range<usize>>,
+    immediate_functions: BTreeSet<usize>,
+    deferred_scope: Vec<bool>,
     bundle: bool,
     error: Option<(Range<usize>, String)>,
+}
+
+pub(crate) struct ImportSite {
+    pub literal: Range<usize>,
+    pub spec: String,
+    pub deferred: bool,
 }
 
 fn is_require(name: &TokenReference) -> bool {
@@ -94,6 +105,19 @@ fn function_body_start(body: &ast::FunctionBody) -> Position {
         .unwrap_or_else(|| body.end_token().token().start_position())
 }
 
+fn anonymous_function(mut expression: &Expression) -> Option<&ast::AnonymousFunction> {
+    while let Expression::Parentheses {
+        expression: inner, ..
+    } = expression
+    {
+        expression = inner;
+    }
+    match expression {
+        Expression::Function(function) => Some(function),
+        _ => None,
+    }
+}
+
 impl Finder<'_> {
     fn hide(&mut self, region: Option<(Position, Position)>) {
         if let Some((start, end)) = region {
@@ -120,6 +144,13 @@ impl Finder<'_> {
     }
 
     fn call(&mut self, prefix: &Prefix, suffix: Option<&Suffix>) {
+        if let Prefix::Expression(expression) = prefix
+            && matches!(suffix, Some(Suffix::Call(Call::AnonymousCall(_))))
+            && let Some(function) = anonymous_function(expression)
+        {
+            self.immediate_functions
+                .insert(function_body_start(function.body()).bytes());
+        }
         let Prefix::Name(name) = prefix else { return };
         if !self.visible_require(name) {
             return;
@@ -153,8 +184,14 @@ impl Finder<'_> {
             {
                 let token = arg.token();
                 let span = token.start_position().bytes()..token.end_position().bytes();
-                let deferred = self.function_bodies.iter().any(|body| body.contains(&span.start));
-                self.sites.insert(span.start, ImportSite { literal: span, spec: path, deferred });
+                self.sites.insert(
+                    span.start,
+                    ImportSite {
+                        literal: span,
+                        spec: path,
+                        deferred: self.deferred_scope.last().copied().unwrap_or(false),
+                    },
+                );
             }
             Ok(_) => self.reject(
                 arg,
@@ -178,9 +215,11 @@ impl Visitor for Finder<'_> {
     }
 
     fn visit_function_body(&mut self, node: &ast::FunctionBody) {
-        if let Some((start, end)) = node.block().range() {
-            self.function_bodies.push(start.bytes()..end.bytes());
-        }
+        let immediate = self
+            .immediate_functions
+            .contains(&function_body_start(node).bytes());
+        let outer_deferred = self.deferred_scope.last().copied().unwrap_or(false);
+        self.deferred_scope.push(outer_deferred || !immediate);
         if node
             .parameters()
             .iter()
@@ -188,6 +227,10 @@ impl Visitor for Finder<'_> {
         {
             self.hide(node.block().range());
         }
+    }
+
+    fn visit_function_body_end(&mut self, _: &ast::FunctionBody) {
+        self.deferred_scope.pop();
     }
 
     fn visit_function_call(&mut self, node: &ast::FunctionCall) {
@@ -241,23 +284,19 @@ fn scan<'a>(
         ..Finder::default()
     };
     if source.contains("require") {
-        let ast = full_moon::parse(source).map_err(|errors| {
-            Box::new(
-                errors
-                    .into_iter()
-                    .next()
-                    .expect("parse error has a diagnostic"),
-            )
-        })?;
+        let ast = full_moon::parse_fallible(source, LuaVersion::luau())
+            .into_result()
+            .map_err(|errors| {
+                Box::new(
+                    errors
+                        .into_iter()
+                        .next()
+                        .expect("parse error has a diagnostic"),
+                )
+            })?;
         finder.visit_ast(&ast);
     }
     Ok(finder)
-}
-
-pub(crate) struct ImportSite {
-    pub literal: Range<usize>,
-    pub spec: String,
-    pub deferred: bool,
 }
 
 type Sites = Vec<ImportSite>;
@@ -289,6 +328,44 @@ pub(crate) fn bundle_imports(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unconverted_import_scanning_uses_only_luau_syntax() {
+        assert!(
+            import_sites(
+                "local value <const> = require('./other')",
+                &SourceFiles::default()
+            )
+            .is_err()
+        );
+        assert!(import_sites("const value = require('./other')", &SourceFiles::default()).is_ok());
+    }
+
+    #[test]
+    fn requires_inside_functions_are_deferred_until_the_function_is_called() {
+        let source = r#"
+            local eager = require("./eager")
+            local init = (function() return require("./immediate") end)()
+            return function()
+                local deferred = require("./deferred")
+                return (function() return require("./nested") end)()
+            end
+        "#;
+        let sites = import_sites(source, &SourceFiles::default()).unwrap();
+        let actual: Vec<_> = sites
+            .iter()
+            .map(|site| (site.spec.as_str(), site.deferred))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("./eager", false),
+                ("./immediate", false),
+                ("./deferred", true),
+                ("./nested", true),
+            ],
+        );
+    }
 
     #[test]
     fn checker_tracks_global_requires_around_shadowed_scopes() {
@@ -334,13 +411,8 @@ mod tests {
                 "./real-after"
             ],
         );
-        for ImportSite {
-            literal: span,
-            spec: path,
-            ..
-        } in sites
-        {
-            assert_eq!(&source[span], format!("\"{path}\""));
+        for site in sites {
+            assert_eq!(&source[site.literal], format!("{:?}", site.spec));
         }
     }
 }

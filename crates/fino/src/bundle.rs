@@ -214,13 +214,14 @@ impl Collector {
         let sites = bundle_imports(luau, &self.files)
             .map_err(|(span, message)| source.diagnostic(path, span, &message))?;
         for site in sites {
-            let (literal, spec) = (site.literal, site.spec);
             let child = self
                 .files
-                .resolve(module_id, &spec)
-                .map_err(|error| source.diagnostic(path, literal, &error))?;
+                .resolve(module_id, &site.spec)
+                .map_err(|error| source.diagnostic(path, site.literal, &error))?;
             let child_id = self.add(&child)?;
-            self.manifest.modules[id].imports.insert(spec, child_id);
+            self.manifest.modules[id]
+                .imports
+                .insert(site.spec, child_id);
         }
         Ok(id)
     }
