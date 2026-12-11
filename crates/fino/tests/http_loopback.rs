@@ -14,10 +14,14 @@ use fino::{
     mlua::{self, Lua},
 };
 
+#[path = "support/loopback.rs"]
+mod loopback;
 #[path = "http_loopback/peer.rs"]
 mod peer_fixture;
 #[path = "http_loopback/redirects.rs"]
 mod redirects;
+#[path = "http_loopback/sse.rs"]
+mod sse;
 #[path = "http_loopback/tls.rs"]
 mod tls;
 

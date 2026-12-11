@@ -58,7 +58,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and a CLI test runner. Luau lint, editor setup and an `@std/test` adapter remain open. |
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
-| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides a scoped HTTP client, HTTP loopback server, and plain loopback WebSockets. Remote WebSockets, secure WebSockets and general sockets remain open. |
+| Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. `@fino/tcp` provides plain and TLS outbound streams and IPv4 loopback listeners. |
 | Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,array}`; other codecs, time, regex and crypto pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
 
@@ -258,7 +258,26 @@ Lune 0.11.2 and Lute 1.0.0 both rejected the private CA in a separate loopback p
 
 On macOS arm64, Lune 0.11.2 used `@lune/net.socket` and Lute 1.0.0 used callbacks from `@lute/net/client.websocket` to connect to the same Fino listener. Both clients received the original text and binary bytes. Lune returned both payloads as strings. Lute returned text as a string and binary data as a buffer. Fino returns the payload string and a message type for both frame kinds. [Compatibility fixtures](../crates/fino/examples/runtime-compat/verify.py) · [Lune API](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-net/types.d.luau) · [Lute API](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/net/client.luau)
 
-Fino also exercised empty messages, explicit close, deadlines during a handshake and a read, and scope cancellation. Independent peers observed the TCP disconnect before a follow-up request in the same VM and confirmed that a cancelled listener released its port. [Fino WebSocket tests](../crates/fino/tests/websocket_loopback.rs) · [WebSocket API](http.md#loopback-websockets)
+Fino also exercised empty messages, explicit close, deadlines during a handshake and a read, and scope cancellation. Independent peers observed the TCP disconnect before a follow-up request in the same VM and confirmed that a cancelled listener released its port. [Fino WebSocket tests](../crates/fino/tests/websocket_loopback.rs) · [WebSocket API](http.md#websockets)
+
+Fino's secure WebSocket client shares the HTTP resolver and certificate roots. A local TLS peer echoed text and binary frames from the same strict script in the CLI and a Rust host. The CLI tested a DNS name over TLS 1.3, and the host tested an IP subject alternative name over TLS 1.2. The fixtures distinguish certificate failures from a rejected upgrade and confirm deadline cleanup during a stalled TLS handshake. [Secure WebSocket tests](../crates/fino/tests/websocket_loopback/wss.rs)
+
+In a separate macOS arm64 probe, all three clients rejected a private CA under their default trust settings. Fino reached the upgrade with `FINO_HTTP_CA_FILE` and `wss://localhost.`, preserving the URL authority and sending `localhost` as the TLS server name. Lune 0.11.2 and Lute 1.0.0 rejected the same certificate when launched with `SSL_CERT_FILE` and `CURL_CA_BUNDLE` set to the CA file. [Fino trust settings](http.md#https-trust)
+
+### Server-Sent Events
+
+The macOS arm64 loopback fixture sends two events and waits for a separate acknowledgement after the first one. Fino's typed `@fino/sse` reader acknowledged it before EOF. Lune 0.11.2's `@lune/net.request` and Lute 1.0.0's `@std/net.request` returned the complete body after EOF. Fino's CLI and Rust fixture also checks split UTF-8 and newlines, cancellation and deadline cleanup, and a follow-up stream in the same VM. [Compatibility verifier](../crates/fino/examples/runtime-compat/verify.py) · [SSE API](http.md#server-sent-events)
+
+### TCP streams
+
+On macOS arm64, Fino and Lune 0.11.2 echoed the same binary payload over TCP using both the numeric address `127.0.0.1` and the DNS name `localhost.`. Fino’s injected resolver tests also exercise address fallback and prevent late DNS results from connecting after a timeout or cancellation. Fino half-closed its write side before receiving the reply. Lune exposes `net.tcp.connect`, stream addresses, `read`, `write` and `close`. The pinned probe found no write-half-close method or TCP listener. Lute 1.0.0 exposed no raw TCP API in the probed `@std/net`, `@lute/net/client` and `@lute/net/server` surfaces. [Fino TCP API](tcp.md) · [Compatibility fixtures](../crates/fino/examples/runtime-compat/verify.py) · [Lune TCP API](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-net/types.d.luau) · [Lute network definitions](https://github.com/luau-lang/lute/tree/v1.0.0/definitions/net)
+
+On macOS arm64, Fino and Lune 0.11.2 rejected a fresh private CA under their bundled trust. Lune's raw TCP client also rejected it with `SSL_CERT_FILE` and `CURL_CA_BUNDLE` set. Fino accepted the same CA via `FINO_TCP_CA_FILE` and echoed binary data after a TLS write half-close. The pinned Lute 1.0.0 probe reported no raw TCP API. Fino's Rust host tests also verified IP SAN matching and an exhausted handshake deadline followed by a new stream in the same VM. [Fino TLS API](tcp.md#verified-tls) · [Lune trust implementation](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-net/src/client/rustls.rs) · [Loopback tests](../crates/fino/tests/tcp_tls.rs)
+
+```sh
+FINO_COMPAT_LUNE=/path/to/lune FINO_COMPAT_LUTE=/path/to/lute \
+  cargo test --locked -p fino --test tcp_tls pinned_tcp_tls_private_ca -- --ignored
+```
 
 ## First compatibility choices
 

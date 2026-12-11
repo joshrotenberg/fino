@@ -9,10 +9,14 @@ mod http;
 mod interrupt;
 mod introspection;
 mod json;
+#[cfg(test)]
+#[path = "../tests/support/loopback.rs"]
+mod loopback;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 mod modules;
 mod namespaces;
+mod network;
 mod output;
 mod paths;
 mod process;
@@ -22,6 +26,8 @@ pub mod sqlite;
 mod stdlib;
 mod task_clock;
 mod task_resources;
+mod task_worker;
+mod tcp;
 
 use std::path::Path;
 
@@ -44,6 +50,7 @@ pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
 pub use process::ProcessError;
 pub use repl::{Repl, ReplInput};
+pub use tcp::TcpError;
 
 /// A runnable file. A top-level script is a callable chunk that takes
 /// the same `(ctx, argv)` tables as a module's `main` function.
@@ -133,15 +140,26 @@ pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<T
     Ok(ctx)
 }
 
-/// Grant the standard HTTP client and loopback listener in a caller-owned context.
+/// Grant the standard outbound HTTP and WebSocket clients and plain loopback listeners.
 pub fn install_http(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     ctx.raw_set("http", http::module(lua, None)?)
 }
 
-/// Grant the standard HTTP provider with the supplied PEM certificates as its HTTPS trust roots.
+/// Grant the HTTP provider with the supplied PEM certificates as HTTPS and WSS trust roots.
 pub fn install_http_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Result<()> {
     let trust = http::tls::custom_ca(ca_pem).map_err(mlua::Error::external)?;
     ctx.raw_set("http", http::module(lua, Some(trust))?)
+}
+
+/// Grant plain and verified TLS outbound TCP connections and plain loopback listeners.
+pub fn install_tcp(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
+    ctx.raw_set("tcp", tcp::module(lua, None)?)
+}
+
+/// Grant the TCP provider with the supplied PEM certificates as its TLS trust roots.
+pub fn install_tcp_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Result<()> {
+    let trust = tcp::custom_ca(ca_pem)?;
+    ctx.raw_set("tcp", tcp::module(lua, Some(trust))?)
 }
 
 /// Check the reachable module graph. Runtime entry points stay dormant.

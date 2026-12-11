@@ -25,6 +25,9 @@ use tokio_tungstenite::{
     },
 };
 
+#[path = "websocket_loopback/wss.rs"]
+mod wss;
+
 const TRANSCRIPT: &str = concat!(
     "websocket echoed text, binary, and empty messages\n",
     "websocket handshake deadline settled\n",
@@ -238,8 +241,9 @@ end)
     )?;
     for url in [
         "http://localhost",
-        "wss://localhost",
-        "ws://example.test",
+        "wss://",
+        "wss://localhost:",
+        "ws://[::1]:65536",
         "ws://127.0.0.1:0",
         "ws://localhost:",
         "ws://localhost/#fragment",

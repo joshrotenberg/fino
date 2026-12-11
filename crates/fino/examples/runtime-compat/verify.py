@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import time
 from urllib.parse import urlsplit
 
@@ -259,6 +259,103 @@ def check_websocket(fino, lune, lute):
                     server.kill()
                     server.communicate()
     print("WebSockets: Fino, Lune, and Lute exchanged text and binary messages with Fino's loopback listener")
+
+
+def check_sse(fino, lune, lute):
+    cases = [("fino", [fino], True), ("lune", [lune, "run"], False), ("lute", [lute, "run"], False)]
+    env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+    for name, command, expected_early in cases:
+        acknowledged = Event()
+        observations = []
+
+        class Events(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                if urlsplit(self.path).path == "/ack":
+                    acknowledged.set()
+                    self.send_response(204)
+                    self.end_headers()
+                    return
+                first, second = b"data: first\n\n", b"data: second\n\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(first) + len(second)))
+                self.end_headers()
+                self.wfile.write(first)
+                self.wfile.flush()
+                observations.append(acknowledged.wait(2))
+                self.wfile.write(second)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Events) as listener:
+            url = f"http://127.0.0.1:{listener.server_port}"
+            worker = Thread(target=listener.serve_forever)
+            worker.start()
+            try:
+                expect(f"{name} event stream", run([*command, HERE / f"{name}-sse.luau", url], env=env),
+                       ["sse: received both events"])
+                if observations != [expected_early]:
+                    raise SystemExit(f"{name}: expected acknowledgement before EOF={expected_early}, got {observations!r}")
+            finally:
+                listener.shutdown()
+                worker.join()
+    print("Server-Sent Events: Fino acknowledged the first event before EOF; Lune and Lute HTTP request APIs buffered the response")
+
+
+def check_tcp_echo(name, command, half_close, host):
+    payload = b"tcp\0\xff"
+    observed = []
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(5)
+
+        def echo():
+            try:
+                with listener.accept()[0] as peer:
+                    peer.settimeout(4)
+                    with peer.makefile("rb") as incoming:
+                        data = incoming.read(len(payload))
+                        if half_close and incoming.read(1) != b"":
+                            raise AssertionError("expected EOF before replying to Fino")
+                        peer.sendall(data)
+                        peer.shutdown(socket.SHUT_WR)
+                        observed.append(data)
+            except (OSError, AssertionError) as error:
+                observed.append(error)
+
+        worker = Thread(target=echo)
+        worker.start()
+        try:
+            result = run([*command, str(listener.getsockname()[1]), host])
+            expect(f"{name} TCP echo via {host}", result, ["tcp: exact binary echo"])
+        finally:
+            worker.join()
+        if observed != [payload]:
+            raise SystemExit(f"{name} TCP peer via {host}: expected {payload!r}, got {observed!r}")
+
+
+def check_tcp(fino, lune, lute):
+    expect("Lute TCP surface", run([lute, "run", HERE / "lute-tcp.luau"]),
+           ["tcp: no public raw TCP surface"])
+    hosts = ["127.0.0.1"]
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo("localhost.", None, type=socket.SOCK_STREAM)}
+    except socket.gaierror:
+        addresses = set()
+    if "127.0.0.1" in addresses and addresses <= {"127.0.0.1", "::1"}:
+        hosts.append("localhost.")
+    else:
+        print("TCP: skipped 'localhost.' because system resolution did not return IPv4 loopback with only loopback addresses")
+    for name, command, half_close in [
+        ("Fino", [fino, HERE / "fino-tcp.luau"], True),
+        ("Lune", [lune, "run", HERE / "lune-tcp.luau"], False),
+    ]:
+        for host in hosts:
+            check_tcp_echo(name, command, half_close, host)
+    print(f"TCP: Fino and Lune echoed exact bytes via {', '.join(repr(host) for host in hosts)}. "
+          "Fino also half-closed before reply. Lute exposed no raw TCP API in the probe.")
 
 
 def check_mkdir(name, command, scratch):
@@ -810,7 +907,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_scheduler, check_http, check_http_redirects, check_websocket):
+    for check in (check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

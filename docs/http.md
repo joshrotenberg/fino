@@ -37,7 +37,7 @@ The example waits for the client to acknowledge the first response bytes before 
 
 The client uses the system resolver for hostnames and tries the returned addresses in order. Numeric addresses and the exact name `localhost` (case-insensitive) bypass lookup. The latter connects to IPv4 loopback. The client sends the URL authority in the Host header and uses the URL hostname for TLS identity. A redirect chain reuses the address that accepted the first connection.
 
-The task deadline covers waiting for a lookup slot, resolution, and connection setup. If cancellation or a deadline ends the scope during a system lookup, Fino drops the pending result and closes the HTTP worker. The system lookup may keep running until the OS returns. Fino caps active system lookups at eight per process, including lookups still settling after cancellation. Further lookups wait for a slot within their task deadlines. Lookup failures and empty results raise `dns`. A failure to connect to any resolved address raises `connect`. [Scope and resolver tests](../crates/fino/src/http/resolve/tests.rs)
+The task deadline covers waiting for a lookup slot, resolution, and connection setup. If cancellation or a deadline ends the scope during a system lookup, Fino drops the pending result and closes the HTTP worker. The system lookup may keep running until the OS returns. Fino shares a cap of eight active system lookups per process across [TCP](tcp.md), HTTP, and WebSocket, including lookups still settling after cancellation. Further lookups wait for a slot within their task deadlines. Lookup failures and empty results raise `dns`. A failure to connect to any resolved address raises `connect`. [Scope and resolver tests](../crates/fino/src/network/http_tests.rs)
 
 ## HTTPS trust
 
@@ -61,9 +61,11 @@ local response = http.request(ctx, scope, url, {max_redirects = 2})
 
 301 and 302 convert POST to GET. 303 uses GET or keeps HEAD. Those conversions discard the request body and its content-specific headers. 307 and 308 preserve the method and body. Caller headers such as `Authorization` and `Cookie` are replayed on same-origin hops. Fino discards intermediate responses and closes their connections before starting the next hop. The same task scope and deadline cover the entire chain, and the final response still streams through `read`. [Redirect tests](../crates/fino/tests/http_loopback/redirects.rs)
 
-## Loopback WebSockets
+## WebSockets
 
-The same HTTP provider grants `http.websocket(ctx, scope, url)` and `http.listen_websocket(ctx, scope, port?)`. The client takes a plain `ws://` URL with a numeric loopback address or `localhost`. The dedicated listener binds `127.0.0.1`. Omit the port or pass zero to allocate one, then use its `url` and call `accept()` for a socket after its WebSocket handshake.
+The same HTTP provider grants `http.websocket(ctx, scope, url)` and `http.listen_websocket(ctx, scope, port?)`. The client accepts `ws://` and `wss://` URLs with the same [hostname resolution](#hostname-resolution) as HTTP. Their default ports are 80 and 443. The secure client applies the [HTTPS trust settings](#https-trust), including `FINO_HTTP_CA_FILE` in the CLI and `install_http_with_ca` in a Rust host. It verifies the certificate against the URL hostname or IP before sending the upgrade request. The task deadline covers lookup, connection, TLS, and upgrade. Certificate and TLS negotiation failures raise a typed `tls` error. Upgrade failures, including redirect responses, raise `websocket_handshake`. [Opening handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-4.1)
+
+The dedicated plain WebSocket listener binds `127.0.0.1`. Omit the port or pass zero to allocate one, then use its `url` and call `accept()` for a socket after its WebSocket handshake.
 
 ```luau
 local listener = http.listen_websocket(ctx, scope)
@@ -81,7 +83,27 @@ assert(socket.receive() == nil)
 
 - `send(data, binary?)` yields until the message is written. Text is UTF-8. Set `binary` to send arbitrary bytes. The maximum message size is 1 MiB.
 - `receive()` yields for one complete message and returns `{type = "text" | "binary", data = string}` or `nil` after a clean close. An empty payload is a message.
-- `close()` sends a normal close frame and gives the peer up to one second to reply before releasing the socket. Closing the listener releases its accepted sockets. Scope cancellation and deadlines close the transport immediately, even when a handshake or read is outstanding. The listener allows eight simultaneous connections and gives each inbound handshake ten seconds. [WebSocket closing handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-7.1.2)
+- `close()` sends a normal close frame and gives the peer up to one second for the reply and transport shutdown. Fino uses the same limit when the peer closes first and raises `websocket` if the reply and shutdown time out. Orderly WSS shutdown sends a TLS close notification. Closing the listener releases its accepted sockets. Scope cancellation and deadlines close the transport immediately, even when a handshake or read is outstanding. The listener allows eight simultaneous connections and gives each inbound handshake ten seconds. [WebSocket closing handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-7.1.2)
 - This dedicated loopback listener accepts native peers and responds with HTTP 403 when a handshake supplies an `Origin` header. [WebSocket origin handling](https://www.rfc-editor.org/rfc/rfc6455.html#section-10.2)
 
-[Runnable Luau fixture](../crates/fino/examples/websocket-loopback.luau) · [CLI and embedding tests](../crates/fino/tests/websocket_loopback.rs)
+[Loopback fixture](../crates/fino/examples/websocket-loopback.luau) · [Outbound client example](../crates/fino/examples/websocket-client.luau) · [Host and CLI TLS tests](../crates/fino/tests/websocket_loopback/wss.rs)
+
+## Server-Sent Events
+
+`@fino/sse` reads one event stream through the same HTTP provider and task scope. `sse.open(ctx, scope, url, options?)` takes the standard HTTP request options, defaults to GET, and sets `Accept: text/event-stream` if the caller has supplied no Accept header. A successful stream needs status 200, a single `text/event-stream` Content-Type, and absent or identity Content-Encoding. Status 204 returns an empty stream. Invalid responses raise an error and release the response.
+
+```luau
+local sse = require("@fino/sse")
+local stream = sse.open(ctx, scope, url)
+local event = stream.next()
+while event ~= nil do
+    print(event.event, event.id, event.data)
+    event = stream.next()
+end
+```
+
+- `next()` yields for one event or returns `nil` at EOF. A stream supports one pending read. Cancelling that reader task allows another task in the same scope to continue from the buffered data. Each event exposes `event` (default `"message"`), `data`, and the current `id`. The decoder handles split UTF-8, an initial BOM, LF, CRLF, and CR. It replaces malformed UTF-8, joins multiline data with newlines, and discards the unfinished event at EOF.
+- `last_event_id()` exposes the ID committed by the last complete event block. `retry_ms()` exposes the latest valid retry interval as an exact Luau integer, up to `2^53 - 1`. Callers can use these values to open another stream, including passing `Last-Event-ID` in the request headers.
+- `close()` releases the HTTP response and discards buffered event data. The owning scope also releases the response on a deadline or cancellation. The decoder limits each raw line and the assembled data buffer to 1 MiB, including the newlines between data fields.
+
+[Event-stream specification](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) · [CLI and embedding fixture](../crates/fino/examples/sse-loopback.luau)

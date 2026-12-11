@@ -1,9 +1,7 @@
 use std::{
     fmt,
-    future::Future,
     net::{Ipv4Addr, TcpListener},
-    sync::{Arc, Mutex, mpsc},
-    thread::{self, JoinHandle},
+    sync::Arc,
 };
 
 use hyper::{
@@ -11,13 +9,14 @@ use hyper::{
     header::{self, HeaderName, HeaderValue},
 };
 use mlua::{Error, Lua, LuaString, Table, Value};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::task_resources::ResourceOwner;
+use crate::{network::Resolver, task_resources::ResourceOwner, task_worker::WorkerSlot};
 
 mod client;
-mod resolve;
+mod endpoint;
 mod server;
+pub(crate) mod sse;
 pub(crate) mod tls;
 mod websocket;
 
@@ -54,14 +53,6 @@ impl fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
-#[derive(Clone, Default)]
-struct WorkerSlot(Arc<Mutex<Option<Worker>>>);
-
-struct Worker {
-    cancel: oneshot::Sender<()>,
-    thread: JoinHandle<()>,
-}
-
 fn worker_permit(slots: &Arc<Semaphore>) -> mlua::Result<OwnedSemaphorePermit> {
     slots
         .clone()
@@ -69,70 +60,8 @@ fn worker_permit(slots: &Arc<Semaphore>) -> mlua::Result<OwnedSemaphorePermit> {
         .map_err(|_| HttpError::lua("busy", "too many active HTTP requests or listeners"))
 }
 
-impl WorkerSlot {
-    fn owned(owner: &ResourceOwner) -> mlua::Result<Self> {
-        let slot = Self::default();
-        let cleanup = slot.clone();
-        owner.register(move || cleanup.close())?;
-        Ok(slot)
-    }
-
-    fn start(
-        &self,
-        permit: OwnedSemaphorePermit,
-        future: impl Future<Output = ()> + Send + 'static,
-    ) -> mlua::Result<()> {
-        let (cancel, stop) = oneshot::channel();
-        let (started, startup) = mpsc::sync_channel(1);
-        let thread = thread::Builder::new()
-            .name("fino-http".into())
-            .spawn(move || {
-                let _permit = permit;
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(runtime) => runtime,
-                    Err(error) => {
-                        let _ = started.send(Err(error));
-                        return;
-                    }
-                };
-                if started.send(Ok(())).is_err() {
-                    return;
-                }
-                runtime.block_on(async {
-                    tokio::select! {
-                        biased;
-                        _ = stop => {}
-                        _ = future => {}
-                    }
-                });
-            })
-            .map_err(|error| HttpError::lua("runtime", error))?;
-        let result = startup
-            .recv()
-            .map_err(|error| HttpError::lua("runtime", error))
-            .and_then(|result| result.map_err(|error| HttpError::lua("runtime", error)));
-        if let Err(error) = result {
-            let _ = thread.join();
-            return Err(error);
-        }
-        *self.0.lock().unwrap() = Some(Worker { cancel, thread });
-        Ok(())
-    }
-
-    fn close(&self) -> mlua::Result<()> {
-        let worker = self.0.lock().unwrap().take();
-        if let Some(worker) = worker {
-            let _ = worker.cancel.send(());
-            worker
-                .thread
-                .join()
-                .map_err(|_| HttpError::lua("runtime", "HTTP worker panicked"))?;
-        }
-        Ok(())
-    }
+fn worker(owner: &ResourceOwner) -> mlua::Result<WorkerSlot> {
+    WorkerSlot::owned(owner, "fino-http", |error| HttpError::lua("runtime", error))
 }
 
 fn bytes(value: Value, label: &'static str) -> mlua::Result<LuaString> {
@@ -231,21 +160,29 @@ fn bind_loopback(port: u16) -> mlua::Result<TcpListener> {
 }
 
 pub(crate) fn module(lua: &Lua, trust: Option<Arc<rustls::ClientConfig>>) -> mlua::Result<Table> {
-    module_with_resolver(lua, trust, resolve::Resolver::default())
+    module_with_resolver(lua, trust, Resolver::default())
 }
 
-fn module_with_resolver(
+pub(crate) fn module_with_resolver(
     lua: &Lua,
     trust: Option<Arc<rustls::ClientConfig>>,
-    resolver: resolve::Resolver,
+    resolver: Resolver,
 ) -> mlua::Result<Table> {
     let provider = lua.create_table()?;
     let slots = Arc::new(Semaphore::new(WORKER_LIMIT));
     let requests = slots.clone();
+    let http_trust = trust.clone();
+    let http_resolver = resolver.clone();
     provider.raw_set(
         "request",
         lua.create_function(move |lua, args| {
-            client::start(lua, &requests, trust.clone(), resolver.clone(), args)
+            client::start(
+                lua,
+                &requests,
+                http_trust.clone(),
+                http_resolver.clone(),
+                args,
+            )
         })?,
     )?;
     let listeners = slots.clone();
@@ -256,7 +193,9 @@ fn module_with_resolver(
     let sockets = slots.clone();
     provider.raw_set(
         "websocket",
-        lua.create_function(move |lua, args| websocket::connect(lua, &sockets, args))?,
+        lua.create_function(move |lua, args| {
+            websocket::connect(lua, &sockets, trust.clone(), resolver.clone(), args)
+        })?,
     )?;
     provider.raw_set(
         "listen_websocket",
@@ -272,8 +211,8 @@ mod tests {
     #[test]
     fn cancelling_a_worker_releases_its_capacity() -> mlua::Result<()> {
         let slots = Arc::new(Semaphore::new(1));
-        let first = WorkerSlot::default();
-        let next = WorkerSlot::default();
+        let first = WorkerSlot::new("fino-http", |error| HttpError::lua("runtime", error));
+        let next = WorkerSlot::new("fino-http", |error| HttpError::lua("runtime", error));
         first.start(worker_permit(&slots)?, std::future::pending())?;
         let error = worker_permit(&slots).unwrap_err();
         assert_eq!(error.downcast_ref::<HttpError>().unwrap().kind, "busy");

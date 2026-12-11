@@ -1,0 +1,20 @@
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local http = require("@fino/http")
+local task = require("@fino/task")
+local ctx, args = host.arguments(...)
+
+task.with_timeout(ctx, 4, function()
+    assert(task.scope(ctx, function(scope)
+        local socket = http.websocket(ctx, scope, assert(args[1]))
+        socket.send("loopback · echo")
+        local text = assert(socket.receive())
+        assert(text.type == "text" and text.data == "loopback · echo")
+        socket.send("echo\0\255", true)
+        local binary = assert(socket.receive())
+        assert(binary.type == "binary" and binary.data == "echo\0\255")
+        socket.close()
+    end) == "completed")
+end)
+print("websocket: text and binary echoes")

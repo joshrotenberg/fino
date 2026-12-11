@@ -23,8 +23,8 @@ use tokio::{
 };
 
 use super::{
-    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bind_loopback, header_table, headers,
-    listen_port, worker_permit,
+    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, bind_loopback, header_table, headers, listen_port,
+    worker, worker_permit,
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
@@ -235,7 +235,7 @@ pub(super) fn listen(
     let port = listen_port(port)?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = worker_permit(slots)?;
-    let worker = WorkerSlot::owned(&owner)?;
+    let worker = worker(&owner)?;
     let (incoming, queue) = mpsc::channel::<Result<Exchange, HttpError>>(CONNECTIONS);
     let queue = Arc::new(Mutex::new(Some(queue)));
     let drop_queue = queue.clone();

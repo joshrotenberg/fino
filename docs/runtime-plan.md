@@ -70,7 +70,7 @@ On macOS arm64, `fino debug --stdio` debugs the original line-count entry with i
 
 ## Agent tooling handoff
 
-The playground entries record local prototype results. Integration and reproducible main-tree fixtures are tracked in the linked epics.
+The [agent tooling specification](agent-tooling-spec.md) describes scope, ownership, and the next acceptance fixtures. [Umbrella epic #20](https://github.com/joshrotenberg/fino/issues/20) tracks this work across Fino and supporting projects. The playground entries below record local prototype results.
 
 - **On main** at the start of this roadmap, Fino has file and process primitives, JSON and CSV, task manifests, source and bytecode standalone builds, Rust embedding, and opt-in MCP stdio client and serving. The typed wrapper generator calls file-summary and Due 0.2.1's `session_list`. [Starting revision](https://github.com/joshrotenberg/fino/commit/201c24103f0832ede991e75ac3f26081f47acf8a) · [Due session example](../README.md#list-due-sessions-over-mcp)
 - **Lunario** in the local `luau-playground/experiments/fino-agent` prototype exercised a real Claude session with live events, interruption, and a follow-up in the same session. The typed Luau fixture exercises those boundaries with an injected mock. The resident Due workflow covers Claude and Codex and includes a verifier that compares it with direct MCP calls. [Agent provider contract and Due workflow](agent-provider.md)
