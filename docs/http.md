@@ -110,7 +110,7 @@ end
 
 ## Run a streaming checksum service
 
-From the repository root, start the service in one terminal. The bundled TOML config selects `Cargo.lock`. To sample another file, set `file` to a path relative to the server's working directory or an absolute path. The SHA-256 input limit is 16 MiB.
+From the repository root, start the service in one terminal. The bundled TOML config selects `Cargo.lock`. To sample another file, set `file` to a path relative to the server's working directory or an absolute path. The service requests a [bounded binary read](filesystem-operations.md#bounded-binary-reads) with the same 16 MiB limit as SHA-256.
 
 ```sh
 fino crates/fino/examples/checksum-stream/server.luau crates/fino/examples/checksum-stream/service.toml
@@ -124,4 +124,4 @@ fino crates/fino/examples/checksum-stream/client.luau http://127.0.0.1:PORT
 
 `GET /watch` samples the file every 100 ms and streams JSON records as `checksum` events. The client validates each record's byte count and lowercase SHA-256 digest. After two samples it cancels the request scope, then calls `GET /snapshot` in a fresh scope and reads one record through EOF. The service handles one request at a time. It accepts the snapshot request after a write on the watch connection reports that the client disconnected. If the first sample cannot be read or hashed, the service returns HTTP 503. If a later sample fails, it closes the watch at EOF. Restoring the source makes the next request usable on the same listener. If a queued caller has already disconnected, the service prints `peer disconnected before response` and accepts the next request. Press Ctrl-C in the service terminal to stop listening.
 
-The Rust fixture runs these same entries in two caller-owned VMs. Both grant HTTP and line output. The service VM supplies the TOML and file contents through its filesystem reader. [Service](../crates/fino/examples/checksum-stream/server.luau) · [Client](../crates/fino/examples/checksum-stream/client.luau) · [Embedding test](../crates/fino/tests/checksum_stream.rs) · [Runtime comparison](runtime-compatibility.md#server-sent-events)
+The Rust fixture runs these same entries in two caller-owned VMs. Both grant HTTP and line output. The service VM supplies the TOML through `ctx.fs.read` and each sample through `ctx.fs.read_bounded`. [Service](../crates/fino/examples/checksum-stream/server.luau) · [Client](../crates/fino/examples/checksum-stream/client.luau) · [Embedding test](../crates/fino/tests/checksum_stream.rs) · [Runtime comparison](runtime-compatibility.md#server-sent-events)

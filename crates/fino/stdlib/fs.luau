@@ -11,6 +11,10 @@ export type CopyDirOptions = types.CopyDirOptions
 export type MoveFileOptions = types.MoveFileOptions
 export type SymlinkKind = types.SymlinkKind
 
+local function readBounded(ctx: types.BoundedReadContext, path: string, maxBytes: number): string
+    return ctx.fs.read_bounded(path, maxBytes)
+end
+
 local function write(ctx: types.WriteContext, path: string, contents: string)
     ctx.fs.write(path, contents)
 end
@@ -94,7 +98,7 @@ local function glob(ctx: types.GlobContext, directory: string, pattern: string):
 end
 
 return {
-    ["read-lines"] = readLines, write = write, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
+    read_bounded = readBounded, ["read-lines"] = readLines, write = write, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
     symlink = symlink, read_link = readLink, hard_link = hardLink,
     mkdir = mkdir, rmdir = rmdir, copy_dir = copyDir, metadata = metadata, list = list, walk = walk,
     temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,

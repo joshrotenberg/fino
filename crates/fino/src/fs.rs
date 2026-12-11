@@ -6,7 +6,10 @@ use std::{
 
 use mlua::{BorrowedStr, Error, Lua, MaybeSend, Table, Value};
 
+pub use read::bounded_file_reader;
+
 mod glob;
+mod read;
 mod rename;
 mod symlink;
 mod temporary;
@@ -262,6 +265,10 @@ pub fn filesystem(
 /// directory operations, globbing, and scope-owned temporary paths and watches.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     let provider = filesystem(lua, |path| fs::read(path))?;
+    provider.raw_set(
+        "read_bounded",
+        bounded_file_reader(lua, |path| fs::File::open(path))?,
+    )?;
     provider.raw_set(
         "write",
         lua.create_function(|_, (path, contents): (Value, Value)| {
