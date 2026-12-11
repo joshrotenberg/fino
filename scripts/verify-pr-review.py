@@ -93,9 +93,10 @@ def synthetic_reviewer():
 
 
 def synthetic_history():
-    assert Path(os.environ["TMPDIR"]).resolve() == Path.cwd().resolve()
     turn = "review-turn"
     mode = os.environ.get("FINO_HISTORY_TEST", "normal")
+    if mode != "delayed-live":
+        assert Path(os.environ["TMPDIR"]).resolve() == Path.cwd().resolve()
     for line in sys.stdin:
         msg = json.loads(line)
         if "id" not in msg:
@@ -113,17 +114,23 @@ def synthetic_history():
             if name := os.environ.get("FINO_REPLACE_JOURNAL"):
                 os.replace(name + ".substitute", name)
             result = {}
+        elif mode == "delayed-live" and method in ("thread/start", "thread/resume"):
+            result = {"thread": {"id": "review-thread"}}
+        elif mode == "delayed-live" and method == "turn/start":
+            result = {"turn": {"id": turn}}
         elif method == "thread/turns/list":
             assert params["threadId"] == "review-thread"
             result = {"data": [{"id": turn, "status": "completed"}], "nextCursor": None}
         else:
             assert method == "thread/items/list" and params["threadId"] == "review-thread" and params["turnId"] == turn
             doc = '{"outcome":"clear","findings":[]}'
+            if mode == "delayed-live":
+                time.sleep(0.1)
             descending = params["sortDirection"] == "desc"
             if mode == "changed" or (mode == "bad-page" and not descending):
                 doc = "changed terminal text"
             items = [{"id": "first", "type": "userMessage"},
-                     {"id": "large", "type": "commandExecution", "output": "x" * (3 * 1024 * 1024)},
+                     {"id": "large", "type": "commandExecution", "output": "delayed" if mode == "delayed-live" else "x" * (3 * 1024 * 1024)},
                      {"id": "final", "type": "agentMessage", "text": doc}]
             if descending:
                 items.reverse()
@@ -135,6 +142,9 @@ def synthetic_history():
             if mode == "dirty" and not descending:
                 Path(os.environ["FINO_DIRTY_FILE"]).touch()
         print(json.dumps({"id": msg["id"], "result": result}), flush=True)
+        if method == "turn/start":
+            print(json.dumps({"method": "turn/completed", "params": {"threadId": "review-thread",
+                              "turn": {"id": turn, "status": "completed"}}}), flush=True)
     if mode == "burst":
         # Finish in bounded time even when an old consumer waits with its pipe full.
         signal.alarm(3)
@@ -158,6 +168,20 @@ def assert_reaped(pid):
     except ProcessLookupError:
         return
     raise AssertionError(f"reviewer {pid} still exists after Fino returned")
+
+
+def verify_delayed_live(fino, entry, scratch, peer):
+    disk = scratch / "delayed-live.db"
+    for mode, expected_ids in (("seed", ["first"]), ("catch-up", ["first", "large", "final"]),
+                               ("catch-up", ["first", "large", "final"])):
+        run = subprocess.run([fino, entry, mode, disk, scratch, peer, "marker"], cwd=scratch,
+                             env={**os.environ, "FINO_HISTORY_TEST": "delayed-live"},
+                             capture_output=True, text=True, timeout=10)
+        assert run.returncode == 0, run.stderr
+        with closing(sqlite3.connect(disk)) as db:
+            assert [row[0] for row in db.execute("SELECT item_id FROM events ORDER BY position")] == expected_ids
+            assert db.execute("SELECT cursor FROM runs").fetchone() == (expected_ids[-1],)
+    assert run.stdout.strip().split()[-2:] == ["0", "final"], run.stdout
 
 
 def verify_failed_rehearsal_cleanup(scratch):
@@ -283,6 +307,8 @@ def verify(fino, scratch, sqlite):
     assert run("clear")["outcome"] == "clear"
     assert git(checkout, "status", "--porcelain") == ""
     if sqlite:
+        live_entry = entry.parent.parent / "crates/fino/examples/sqlite-agent-journal-live.luau"
+        verify_delayed_live(fino, live_entry, scratch, peer)
         verify_failed_rehearsal_cleanup(scratch)
         db = scratch / "review.sqlite3"
         original = run("journal", prefix=("--journal", db))

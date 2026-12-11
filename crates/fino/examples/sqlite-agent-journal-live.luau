@@ -167,7 +167,7 @@ local function seed(ctx: Context, client: Client, path: string, cwd: string, mod
     end)
     local run: Run = {id = runId}
     if mode ~= "arm-before-checkpoint" then
-        sqlite.with_open(ctx, path, function(db) return journal.checkpoint_first(db, request, threadId, run) end)
+        journal.checkpoint_first(ctx, path, request, threadId, run)
     end
     if live then
         ctx.io["write-line"](table.concat({"armed", threadId, run.id, run.cursor or ""}, "\t"))
@@ -202,7 +202,7 @@ local function resume(ctx: Context, client: Client, path: string, cwd: string, m
             end
         end
         local before = run.cursor
-        local added = sqlite.with_open(ctx, path, function(db) return journal.catch_up(db, request, threadId, run) end)
+        local added = journal.catch_up(ctx, path, request, threadId, run)
         print("catch-up", threadId, run.id, before or "", added, run.cursor or "")
     end
     if mode == "follow-up" then
@@ -215,7 +215,7 @@ local function resume(ctx: Context, client: Client, path: string, cwd: string, m
             db:execute("INSERT INTO runs VALUES (?, 2, NULL)", {runId})
         end)
         local run: Run = {id = runId}
-        local added = sqlite.with_open(ctx, path, function(db) return journal.catch_up(db, request, threadId, run) end)
+        local added = journal.catch_up(ctx, path, request, threadId, run)
         assert(added > 0, "follow-up had no replayable items")
         print("follow-up", threadId, runId, added, run.cursor)
     end

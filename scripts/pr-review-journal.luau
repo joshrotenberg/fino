@@ -162,11 +162,15 @@ local function import(ctx: host.Context, db: sqlite.Connection, reviewer: string
                 end
                 return page
             end
+            -- Page requests may yield. Only the actual queries and commits borrow this handle.
+            local function access<R...>(use: (sqlite.Connection) -> (R...)): (R...)
+                return use(db)
+            end
             if first then
-                journal.checkpoint_first(db, checkedPage, review.thread, run)
+                journal.checkpoint_first_with(access, checkedPage, review.thread, run)
                 added = 1
             else
-                added = journal.catch_up(db, checkedPage, review.thread, run)
+                added = journal.catch_up_with(access, checkedPage, review.thread, run)
                 local row = assert(db:query([[SELECT text FROM events WHERE run_id = ? AND item_id = ?]],
                     {run.id, terminal.item.id}).rows[1], "missing terminal review item")
                 local text = row[1]
