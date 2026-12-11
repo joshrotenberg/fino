@@ -70,7 +70,10 @@ def read_db(path):
         events = db.execute("""
             SELECT run_id, item_id, position, kind, payload FROM events ORDER BY position
         """).fetchall()
-        return thread, turn, cursor, events
+        checkpoints = []
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='page_checkpoints'").fetchone():
+            checkpoints = db.execute("SELECT run_id, token, page_size FROM page_checkpoints ORDER BY run_id").fetchall()
+        return thread, turn, cursor, events, checkpoints
 
 
 def verify(fino, codex, before_first_checkpoint=False):
@@ -121,8 +124,9 @@ def verify(fino, codex, before_first_checkpoint=False):
         prefix = before[3]
         assert before[:3] == (thread, turn, anchor or None), before
         if before_first_checkpoint:
-            assert anchor == "" and prefix == [], before
+            assert anchor == "" and prefix == [] and before[4] == [], before
         else:
+            assert len(before[4]) == 1 and before[4][0][0] == turn and before[4][0][2] == 1, before
             assert anchor and len(prefix) == 1 and prefix[0][:4] == (turn, anchor, 1, "userMessage"), before
         assert not gate.exists()
         first.kill()
