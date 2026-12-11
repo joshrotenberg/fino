@@ -66,8 +66,14 @@ def check(executable, entry, terminal):
                     expect(b"3\r\n")
                     expect(b"fino=> ")
                 else:
-                    os.write(master, b'require("@fino/task").with_timeout(ctx, 0.05, function() return nextBytes(ctx, 1) end)\r')
+                    os.write(master, b'require("@fino/task").with_timeout(ctx, 0.5, function() '
+                             b'print("awaiting byte"); workspace.readOK, workspace.readError = pcall(ctx.io.read, 1) end)\r')
+                    expect(b"\r\nawaiting byte\r\n")
                     expect(b"evaluation deadline exceeded")
+                    expect(b"fino=> ")
+                    os.write(master, b'workspace.readOK == false and string.find(tostring(workspace.readError), '
+                             b'"evaluation deadline exceeded", 1, true) ~= nil\r')
+                    expect(b"\r\ntrue\r\n")
                     expect(b"fino=> ")
                     for native_read, expected in [
                         (b"nextLine(ctx)", b'"fresh input"\r\n'),
