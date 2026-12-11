@@ -20,6 +20,18 @@ The checker permits cycles within a group of mutually reachable converted Lua mo
 
 The fixture also checks a marked Lua module with a shebang. The emitted Luau retains its physical line numbers and imports in both `.lua` and `.luau` files with conversion disabled.
 
+## Compare with stock Lua
+
+Use the two Fino binaries built above and stock Lua 5.1.5 and 5.4.8. Lua publishes release archives and SHA-256 checksums. Each interpreter can be built from its checked archive with `make generic`. [Lua release archives](https://www.lua.org/ftp/)
+
+```sh
+python3 -B scripts/lua_conversion_conformance.py \
+  target/lua-enabled/debug/fino target/lua-disabled/debug/fino \
+  --lua51 /path/to/lua-5.1.5/src/lua --lua54 /path/to/lua-5.4.8/src/lua
+```
+
+The runner compares stock Lua to on-load conversion and to ahead-of-time output executed with conversion disabled. It checks legacy Lua 5.1 escapes, Lua 5.4 hex and whitespace escapes, source maps, and unsupported constructs. The Lua 5.4 large-integer example records its existing precision difference explicitly.
+
 ## Measure conversion overhead
 
 ```sh
