@@ -1,12 +1,12 @@
 //! Experimental source conversion from a Lua subset to Luau. This crate
 //! parses and emits source without a Lua or Luau virtual machine.
 
-use std::{fmt, ops::Range, str::FromStr};
+use std::{borrow::Cow, fmt, ops::Range, str::FromStr};
 
 use full_moon::{
     LuaVersion,
     ast::{Expression, Field, Index, LocalAssignment},
-    tokenizer::{Token, TokenReference, TokenType},
+    tokenizer::{StringLiteralQuoteType, Token, TokenReference, TokenType},
     visitors::Visitor,
 };
 use serde::Serialize;
@@ -35,7 +35,7 @@ pub struct ConvertedModule {
     pub source_map: SourceMap,
 }
 
-/// Current lowerings preserve byte offsets and line numbers.
+/// Current lowerings preserve line numbers and byte offsets outside rewritten tokens.
 #[derive(Debug, Serialize)]
 pub struct SourceMap {
     pub path: String,
@@ -113,7 +113,7 @@ pub fn convert_module(
     }
     let mut luau = source.to_owned();
     for (span, replacement) in lowering.edits {
-        luau.replace_range(span, replacement);
+        luau.replace_range(span, &replacement);
     }
     if let Some(end) = shebang_end(source) {
         // Keep source offsets and avoid turning emitted .luau modules into scripts.
@@ -154,7 +154,7 @@ fn parse(
 
 struct Lowering {
     dialect: Dialect,
-    edits: Vec<(Range<usize>, &'static str)>,
+    edits: Vec<(Range<usize>, Cow<'static, str>)>,
     diagnostic: Option<Diagnostic>,
 }
 
@@ -173,7 +173,7 @@ impl Lowering {
     fn replace(&mut self, token: &TokenReference, replacement: &'static str) {
         let span = token_span(token.token());
         debug_assert_eq!(span.len(), replacement.len());
-        self.edits.push((span, replacement));
+        self.edits.push((span, Cow::Borrowed(replacement)));
     }
 
     fn check_literal_pairs_key(&mut self, expression: &Expression) {
@@ -188,6 +188,63 @@ impl Lowering {
 }
 
 impl Visitor for Lowering {
+    fn visit_string_literal(&mut self, token: &Token) {
+        if self.dialect != Dialect::Lua51 {
+            return;
+        }
+        let TokenType::StringLiteral {
+            literal,
+            quote_type,
+            ..
+        } = token.token_type()
+        else {
+            return;
+        };
+        let quote = match quote_type {
+            StringLiteralQuoteType::Single => '\'',
+            StringLiteralQuoteType::Double => '"',
+            _ => return,
+        };
+        let literal = literal.as_str();
+        if !literal.contains('\\') {
+            return;
+        }
+        let mut chars = literal.char_indices();
+        let mut lowered = String::new();
+        let mut copy_from = 0;
+        while let Some((offset, ch)) = chars.next() {
+            if ch != '\\' {
+                continue;
+            }
+            let Some((_, escaped)) = chars.next() else {
+                break;
+            };
+            // Lua 5.1 discards the slash on unrecognized escapes. In Luau,
+            // spellings such as \x and \z have their newer escape meanings.
+            if escaped.is_ascii_digit()
+                || matches!(
+                    escaped,
+                    'a' | 'b' | 'f' | 'n' | 'r' | 't' | 'v' | '\\' | '\'' | '"' | '\n' | '\r'
+                )
+            {
+                continue;
+            }
+            if copy_from == 0 {
+                lowered.push(quote);
+            }
+            lowered.push_str(&literal[copy_from..offset]);
+            copy_from = offset + 1;
+        }
+        if copy_from != 0 {
+            lowered.push_str(&literal[copy_from..]);
+            lowered.push(quote);
+            // Pad after the closing quote to keep following source offsets intact.
+            let span = token_span(token);
+            lowered.extend(std::iter::repeat_n(' ', span.len() - lowered.len()));
+            self.edits.push((span, Cow::Owned(lowered)));
+        }
+    }
+
     fn visit_local_assignment(&mut self, assignment: &LocalAssignment) {
         let Some(attribute) = assignment.attributes().flatten().next() else {
             return;
@@ -264,6 +321,28 @@ fn loses_integer_precision(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lua51_literal_lowering_preserves_source_extent_and_other_literals() {
+        let source = r#"local changed = '\x41\z  x'; local escaped = "\\x41"; return [[\z x]]"#;
+        let output = r#"local changed = 'x41z  x'  ; local escaped = "\\x41"; return [[\z x]]"#;
+        let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
+        assert_eq!(result.luau, output);
+        assert_eq!(result.luau.len(), source.len());
+        assert_eq!(result.luau.find("return"), source.find("return"));
+
+        let lines = "local changed = \"\\x41\\\n\\z  x\"\nreturn changed";
+        let result = convert_module("legacy.lua", lines, Dialect::Lua51).unwrap();
+        assert_eq!(result.source_map.generated_end, 3);
+        assert_eq!(result.luau.find("return"), lines.find("return"));
+    }
+
+    #[test]
+    fn lua54_keeps_its_native_hex_and_whitespace_escapes() {
+        let source = r#"return "\x41\z  x""#;
+        let result = convert_module("modern.lua", source, Dialect::Lua54).unwrap();
+        assert_eq!(result.luau, source);
+    }
 
     #[test]
     fn replaces_syntax_and_keeps_byte_spans() {
