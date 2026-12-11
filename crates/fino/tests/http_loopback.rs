@@ -16,6 +16,8 @@ use fino::{
 
 #[path = "http_loopback/redirects.rs"]
 mod redirects;
+#[path = "http_loopback/tls.rs"]
+mod tls;
 
 const TRANSCRIPT: &str = concat!(
     "loopback streamed typed binary data\n",
@@ -158,7 +160,8 @@ end)
     let string = lua.create_table_from([("max_redirects", "1")])?;
     let opt_in = lua.create_table_from([("max_redirects", 1)])?;
     for (url, options) in [
-        ("https://127.0.0.1", None),
+        ("ftp://127.0.0.1", None),
+        ("https://user@127.0.0.1", None),
         ("http://localhost:0", None),
         ("http://127.0.0.1:1/", Some(options)),
         ("http://127.0.0.1:1/", Some(redirects)),

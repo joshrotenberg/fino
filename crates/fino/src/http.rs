@@ -16,6 +16,7 @@ use crate::task_resources::ResourceOwner;
 
 mod client;
 mod server;
+pub(crate) mod tls;
 
 const CHUNK: usize = 16 * 1024;
 const BODY_QUEUE: usize = 4;
@@ -206,13 +207,13 @@ fn header_table(lua: &Lua, headers: &HeaderMap) -> mlua::Result<Table> {
     Ok(result)
 }
 
-pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
+pub(crate) fn module(lua: &Lua, trust: Option<Arc<rustls::ClientConfig>>) -> mlua::Result<Table> {
     let provider = lua.create_table()?;
     let slots = Arc::new(Semaphore::new(WORKER_LIMIT));
     let requests = slots.clone();
     provider.raw_set(
         "request",
-        lua.create_function(move |lua, args| client::start(lua, &requests, args))?,
+        lua.create_function(move |lua, args| client::start(lua, &requests, trust.clone(), args))?,
     )?;
     provider.raw_set(
         "listen",

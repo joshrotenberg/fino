@@ -133,7 +133,13 @@ pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<T
 
 /// Grant the standard HTTP client and loopback listener in a caller-owned context.
 pub fn install_http(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
-    ctx.raw_set("http", http::module(lua)?)
+    ctx.raw_set("http", http::module(lua, None)?)
+}
+
+/// Grant the standard HTTP provider with the supplied PEM certificates as its HTTPS trust roots.
+pub fn install_http_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Result<()> {
+    let trust = http::tls::custom_ca(ca_pem).map_err(mlua::Error::external)?;
+    ctx.raw_set("http", http::module(lua, Some(trust))?)
 }
 
 /// Check the reachable module graph. Runtime entry points stay dormant.

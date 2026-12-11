@@ -1,7 +1,7 @@
 use fluent_uri::{Uri as ParsedUri, UriRef};
 use hyper::{HeaderMap, Method, StatusCode, Uri, body::Bytes, header};
 
-use super::HttpError;
+use super::{HttpError, default_port};
 
 pub(super) fn target(
     current: &Uri,
@@ -40,8 +40,12 @@ pub(super) fn target(
     let authority = resolved
         .authority()
         .ok_or_else(|| error("redirect URL needs a host"))?;
-    let base_port = base_authority.port_to_u16().map_err(error)?.unwrap_or(80);
-    let port = authority.port_to_u16().map_err(error)?.unwrap_or(80);
+    let default = default_port(current.scheme_str() == Some("https"));
+    let base_port = base_authority
+        .port_to_u16()
+        .map_err(error)?
+        .unwrap_or(default);
+    let port = authority.port_to_u16().map_err(error)?.unwrap_or(default);
     if authority.userinfo().is_some() {
         return Err(error("redirect URL must not contain credentials"));
     }
@@ -147,6 +151,30 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn https_redirects_match_the_effective_tls_port_and_disallow_downgrades() {
+        let uri = "https://localhost/start".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::LOCATION,
+            HeaderValue::from_static("https://localhost:443/final"),
+        );
+        assert!(
+            target(&uri, StatusCode::FOUND, &headers, 1)
+                .unwrap()
+                .is_some()
+        );
+        for destination in ["https://localhost:80/final", "http://localhost:443/final"] {
+            headers.insert(header::LOCATION, HeaderValue::from_static(destination));
+            assert_eq!(
+                target(&uri, StatusCode::FOUND, &headers, 1)
+                    .unwrap_err()
+                    .kind,
+                "redirect"
+            );
+        }
     }
 
     #[test]

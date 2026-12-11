@@ -12,14 +12,17 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use mlua::{AnyUserData, Error, Lua, Table, Value};
+use rustls::{ClientConfig, pki_types::ServerName};
 use tokio::{
+    io::{AsyncRead, AsyncWrite},
     net::TcpStream,
     sync::{Semaphore, mpsc, oneshot},
     task::JoinHandle,
 };
+use tokio_rustls::TlsConnector;
 
 use super::{
-    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bytes, header_table, headers,
+    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, WorkerSlot, bytes, header_table, headers, tls,
     worker_permit,
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
@@ -28,11 +31,14 @@ mod redirect;
 
 type Head = (StatusCode, HeaderMap);
 type Part = Result<Bytes, HttpError>;
+type Driver = JoinHandle<Result<(), hyper::Error>>;
 
 const MAX_REDIRECTS: i64 = 10;
 
 struct Outgoing {
     address: SocketAddr,
+    tls_name: Option<ServerName<'static>>,
+    trust: Option<Arc<ClientConfig>>,
     uri: Uri,
     method: Method,
     fields: HeaderMap,
@@ -41,7 +47,7 @@ struct Outgoing {
 }
 
 impl Outgoing {
-    fn parse(url: Value, options: Value) -> mlua::Result<Self> {
+    fn parse(url: Value, options: Value, trust: Option<Arc<ClientConfig>>) -> mlua::Result<Self> {
         let text = bytes(url, "URL")?;
         let text = text
             .to_str()
@@ -52,17 +58,19 @@ impl Outgoing {
         let authority = uri
             .authority()
             .ok_or_else(|| HttpError::lua("invalid", "URL needs a host"))?;
-        if uri.scheme_str() != Some("http")
+        if !matches!(uri.scheme_str(), Some("http" | "https"))
             || text.contains('#')
             || authority.as_str().contains('@')
         {
             return Err(HttpError::lua(
                 "invalid",
-                "expected an absolute http:// URL without credentials or a fragment",
+                "expected an absolute HTTP or HTTPS URL without credentials or a fragment",
             ));
         }
+        let secure = uri.scheme_str() == Some("https");
         let host = authority.host();
-        let address = if host.eq_ignore_ascii_case("localhost") {
+        let localhost = host.eq_ignore_ascii_case("localhost");
+        let address = if localhost {
             IpAddr::V4(Ipv4Addr::LOCALHOST)
         } else {
             host.trim_start_matches('[')
@@ -75,7 +83,7 @@ impl Outgoing {
                     )
                 })?
         };
-        let port = uri.port_u16().unwrap_or(80);
+        let port = uri.port_u16().unwrap_or(default_port(secure));
         if port == 0
             || (authority.as_str().contains(':')
                 && !authority.as_str().ends_with(']')
@@ -149,8 +157,20 @@ impl Outgoing {
         fields
             .try_insert(header::CONNECTION, HeaderValue::from_static("close"))
             .map_err(|error| HttpError::lua("invalid", error))?;
+        let tls_name = if secure && localhost {
+            Some(
+                ServerName::try_from("localhost")
+                    .map_err(|error| HttpError::lua("invalid", error))?,
+            )
+        } else if secure {
+            Some(ServerName::IpAddress(address.into()))
+        } else {
+            None
+        };
         Ok(Self {
             address: SocketAddr::new(address, port),
+            tls_name,
+            trust,
             uri,
             method,
             fields,
@@ -177,22 +197,21 @@ impl Outgoing {
         Ok(request)
     }
 
-    async fn send(
-        &self,
-    ) -> Result<(Response<Incoming>, JoinHandle<Result<(), hyper::Error>>), HttpError> {
+    async fn send(&self) -> Result<(Response<Incoming>, Driver), HttpError> {
         let request = self.request()?;
         let socket = TcpStream::connect(self.address)
             .await
             .map_err(|error| HttpError::new("connect", error))?;
-        let (mut sender, connection) = http1::handshake(TokioIo::new(socket))
-            .await
-            .map_err(|error| HttpError::new("protocol", error))?;
-        let driver = tokio::spawn(connection);
-        let response = sender
-            .send_request(request)
-            .await
-            .map_err(|error| HttpError::new("protocol", error))?;
-        Ok((response, driver))
+        if let Some(name) = &self.tls_name {
+            let config = tls::trust(self.trust.as_ref())?;
+            let stream = TlsConnector::from(config)
+                .connect(name.clone(), socket)
+                .await
+                .map_err(|error| HttpError::new("tls", error))?;
+            send_http(stream, request).await
+        } else {
+            send_http(socket, request).await
+        }
     }
 
     async fn response(mut self) -> Result<Response<Incoming>, HttpError> {
@@ -212,11 +231,34 @@ impl Outgoing {
             driver.abort();
             let _ = driver.await;
 
+            // Same-origin validation keeps the connected address and verified TLS name.
             self.uri = target;
             redirect::rewrite_request(status, &mut self.method, &mut self.fields, &mut self.body);
             remaining -= 1;
         }
     }
+}
+
+fn default_port(secure: bool) -> u16 {
+    if secure { 443 } else { 80 }
+}
+
+async fn send_http<I>(
+    transport: I,
+    request: Request<Full<Bytes>>,
+) -> Result<(Response<Incoming>, Driver), HttpError>
+where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sender, connection) = http1::handshake(TokioIo::new(transport))
+        .await
+        .map_err(|error| HttpError::new("protocol", error))?;
+    let driver = tokio::spawn(connection);
+    let response = sender
+        .send_request(request)
+        .await
+        .map_err(|error| HttpError::new("protocol", error))?;
+    Ok((response, driver))
 }
 
 async fn stream(
@@ -283,9 +325,10 @@ impl BodyReader {
 pub(super) fn start(
     lua: &Lua,
     slots: &Arc<Semaphore>,
+    trust: Option<Arc<ClientConfig>>,
     (owner, url, options): (AnyUserData, Value, Value),
 ) -> mlua::Result<Table> {
-    let outgoing = Outgoing::parse(url, options)?;
+    let outgoing = Outgoing::parse(url, options, trust)?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = worker_permit(slots)?;
     let worker = WorkerSlot::owned(&owner)?;

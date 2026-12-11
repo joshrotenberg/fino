@@ -478,7 +478,14 @@ fn cli_context(
 ) -> mlua::Result<Table> {
     let ctx = fino::standard_context(lua, interrupt.clone())?;
     fino::install_lune_process(lua, &ctx.raw_get::<Table>("process")?)?;
-    fino::install_http(lua, &ctx)?;
+    if let Some(path) = env::var_os("FINO_HTTP_CA_FILE") {
+        std::fs::read(&path)
+            .map_err(mlua::Error::external)
+            .and_then(|pem| fino::install_http_with_ca(lua, &ctx, &pem))
+            .with_context(|_| format!("load FINO_HTTP_CA_FILE {path:?}"))?;
+    } else {
+        fino::install_http(lua, &ctx)?;
+    }
     let filesystem = fino::disk_filesystem(lua)?;
     fino::install_lune_fs(lua, &filesystem)?;
     ctx.raw_set("fs", filesystem)?;

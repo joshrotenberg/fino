@@ -246,6 +246,12 @@ On macOS arm64, all three runtimes followed the same two-hop absolute redirect c
 
 Fino's default returns the first response. The opt-in limit applies within one task scope and permits only same-origin hops. A separate Fino test checks request method and body handling, connection cleanup, and a deadline on a later hop. [Shared redirect workload](../crates/fino/examples/runtime-compat/http-redirect-workload.luau) · [Fino redirect contract](http.md#redirects)
 
+### HTTPS certificate trust
+
+On macOS arm64, Fino rejected an untrusted private CA and a certificate whose name did not match the URL. With the local CA supplied explicitly, the CLI used a DNS SAN over TLS 1.3 and an embedded Rust host used an IP SAN over TLS 1.2. Both ran the same strict Luau script through a relative HTTPS redirect and streamed the final bytes. A deadline closed a stalled TLS handshake.
+
+Lune 0.11.2 and Lute 1.0.0 both rejected the private CA in a separate loopback probe on this Mac. Neither pinned binary accepted that CA when launched with `SSL_CERT_FILE` and `CURL_CA_BUNDLE` set to the test CA. Fino exposes its own host-supplied PEM option for that case. [HTTPS fixture and trust policy](http.md#https-trust)
+
 ## First compatibility choices
 
 - **`@lune/*`.** The first adapters cover read-only filesystem access and captured `process.exec`. They reuse Fino providers so the caller decides what access is available. Lune's filesystem crate exposes an mlua table and uses an async runtime for I/O. Its source is MPL-2.0. The Fino adapters use the public API shape and call existing Fino code. [Lune filesystem source](https://github.com/lune-org/lune/tree/v0.11.2/crates/lune-std-fs) · [Lune license](https://github.com/lune-org/lune/blob/v0.11.2/LICENSE.txt)

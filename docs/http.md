@@ -1,6 +1,6 @@
 # HTTP with task scopes
 
-`@fino/http` provides a typed HTTP/1.1 client and a loopback server. Both use the task scope for cleanup. The CLI supplies the provider at `ctx.http`. Rust embedders grant that capability explicitly with `fino::install_http(&lua, &ctx)`.
+`@fino/http` provides a typed HTTP/1.1 client for HTTP and HTTPS and a plain HTTP loopback listener. Both use the task scope for cleanup. The CLI supplies the provider at `ctx.http`. Rust embedders grant that capability explicitly with `fino::install_http(&lua, &ctx)`.
 
 ```luau
 local http = require("@fino/http")
@@ -28,10 +28,22 @@ end)
 - `http.request(ctx, scope, url, options?)` waits for response headers and returns `status`, `headers`, `read(size?)`, and `close()`. A read yields until bytes arrive and returns `nil` at EOF. Read sizes range from 1 byte to 16 KiB. EOF and explicit close both release the connection.
 - Request options are `method` (default `GET`), `headers`, `body`, and `max_redirects`. Headers are an array of `{name, value}` pairs, with duplicates represented as separate entries. Request and response bodies are byte strings. Requests have a 1 MiB body limit, and the provider supplies Host, connection, and framing headers.
 - `http.listen(ctx, scope, port?)` binds `127.0.0.1`. Omit the port or pass zero to allocate one. The server exposes its `url`, `accept()`, and `close()`. Each accepted exchange exposes `method`, `target` (path and query for a normal request), `headers`, and the buffered request `body`. Call `respond(status, headers?)` to start the streamed response. The writer's `write(data)` reports whether it queued all the bytes, and `close()` marks the end of the body. Each listener reads up to eight connections concurrently, with ten-second limits on receiving request headers and bodies.
-- The client grant allows outbound plain `http://` requests to IPv4 or bracketed IPv6 literals and to `localhost`, with port 80 as the default. `localhost` resolves to IPv4 loopback. Each request opens its own connection. DNS and TLS are later work.
+- The client accepts `http://` and `https://` URLs to IPv4 or bracketed IPv6 literals and to `localhost`, which resolves to IPv4 loopback. Default ports are 80 and 443 respectively. Each request opens its own connection.
 - Use `task.with_timeout` around a scope for a deadline. Call `scope.cancel()` to cancel its operations. Either path closes owned sockets before returning. Respond to accepted exchanges and close their writers to finish them within a running server scope. The provider allows up to 32 active requests and listeners per context. Provider errors reach Rust as `fino::HttpError` with a `kind`, and HTTP statuses such as `404` appear in the response. [Operation deadlines](task-scheduler.md#operation-deadlines)
 
 The example waits for the client to acknowledge the first response bytes before sending the rest. The tests also use an independent loopback peer to observe disconnection after a deadline and explicit cancellation, then answer a follow-up request on the same peer. [Runnable Luau fixture](../crates/fino/examples/http-loopback.luau) · [CLI and embedding tests](../crates/fino/tests/http_loopback.rs)
+
+## HTTPS trust
+
+HTTPS uses TLS 1.2 or 1.3, offers HTTP/1.1 through ALPN, and verifies the certificate chain against a bundled set of WebPKI roots. It checks a DNS subject alternative name for `localhost` and an IP subject alternative name for a numeric URL. The CLI's `FINO_HTTP_CA_FILE` environment variable replaces the bundled roots with a PEM certificate bundle. Rust hosts can pass the same bundle to `fino::install_http_with_ca(&lua, &ctx, pem_bytes)`. The caller selects these roots when granting the provider. Requests share the existing task scope and deadline through the handshake. TLS handshake and certificate failures reach Rust as `HttpError` with kind `tls`. Invalid CA bundles fail with kind `tls_config`.
+
+A custom bundle must contain at least one certificate. A malformed certificate rejects the bundle during CLI context creation or host installation.
+
+```sh
+FINO_HTTP_CA_FILE=/path/to/ca.pem fino crates/fino/examples/https-client.luau https://localhost:8443/start
+```
+
+The test creates its own CA and uses a DNS certificate in the CLI and an IP certificate in an embedded host. Its loopback server redirects before streaming binary bytes. [Runnable Luau fixture](../crates/fino/examples/https-client.luau) · [HTTPS tests](../crates/fino/tests/http_loopback/tls.rs)
 
 ## Redirects
 
