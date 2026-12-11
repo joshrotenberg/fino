@@ -29,11 +29,25 @@ fn child_exit_is_data_and_spawn_failure_is_a_typed_error() -> mlua::Result<()> {
     assert!(!result.get::<bool>("success")?);
     assert_eq!(result.get::<String>("stderr")?, "failed");
 
-    let missing = lua.create_sequence_from(["./missing"])?;
-    let error = run.call::<Table>((ctx, missing, opts)).unwrap_err();
+    let missing = lua.create_sequence_from(["./missing", "private-argument"])?;
+    let error = run.call::<Table>((&ctx, missing, &opts)).unwrap_err();
     let failure = error.downcast_ref::<ProcessError>().expect("spawn error");
     assert_eq!(failure.kind, "spawn");
+    assert_eq!(
+        failure.os_code,
+        Some(rustix::io::Errno::NOENT.raw_os_error())
+    );
+    let diagnostic = failure.to_string();
+    assert!(
+        diagnostic.starts_with("ctx.process.run: spawn: \"missing\": "),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains("private-argument"));
     assert!(failure.partial_output().is_none());
+
+    let directory = lua.create_sequence_from(["./"])?;
+    let error = run.call::<Table>((ctx, directory, opts)).unwrap_err();
+    assert!(error.to_string().contains("spawn: \"./\": "), "{error}");
     Ok(())
 }
 

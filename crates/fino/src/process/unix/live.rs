@@ -247,7 +247,7 @@ pub(in crate::process) fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let handle = LiveChild::register(&owner, operation)?;
-    let child = start(&mut command, operation, interrupt)?;
+    let child = start(&mut command, &request.argv[0], operation, interrupt)?;
     let result = handle.prepare(lua, &child)?;
     handle.attach(child);
     Ok(result)
@@ -255,14 +255,14 @@ pub(in crate::process) fn spawn(
 
 pub(super) fn start(
     command: &mut Command,
+    program: &str,
     operation: Operation,
     interrupt: &InterruptHandle,
 ) -> mlua::Result<OwnedChild> {
     interrupt.check()?;
-    command
-        .spawn()
-        .map(OwnedChild::new)
-        .map_err(|error| Error::external(ProcessError::io("spawn", error).for_operation(operation)))
+    command.spawn().map(OwnedChild::new).map_err(|error| {
+        Error::external(ProcessError::spawn(program, error).for_operation(operation))
+    })
 }
 
 pub(in crate::process) fn spawn_pipeline(
@@ -285,7 +285,7 @@ pub(in crate::process) fn spawn_pipeline(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let handle = LiveChild::register(&owner, operation)?;
-        let mut child = start(&mut command, operation, interrupt)
+        let mut child = start(&mut command, &request.argv[0], operation, interrupt)
             .map_err(|error| error.context(format!("pipeline stage {}", index + 1)))?;
         if index + 1 < requests.len() {
             // Hand off the blocking pipe before configuring the host-facing ends.
