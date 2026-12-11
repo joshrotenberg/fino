@@ -132,6 +132,8 @@ fn resolve_recording(
 pub(crate) struct ModuleSource {
     pub original: String,
     script: Option<ScriptStyle>,
+    #[cfg(feature = "lua-conversion")]
+    converted: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -181,7 +183,28 @@ impl ModuleSource {
         if !matches!(extension, Some("luau" | "lua")) {
             return Err(format!("{}: expected a .luau or .lua file", path.display()));
         }
-        Ok(Self { original, script })
+        let conversion = if extension == Some("lua") {
+            lua_dialect_marker(&original)
+        } else {
+            None
+        };
+        #[cfg(feature = "lua-conversion")]
+        let converted = conversion
+            .map(|(dialect, marker)| convert_for_loading(path, &original, dialect, marker))
+            .transpose()?;
+        #[cfg(not(feature = "lua-conversion"))]
+        if conversion.is_some() {
+            return Err(format!(
+                "{}: Lua conversion requires a build with --features lua-conversion",
+                path.display()
+            ));
+        }
+        Ok(Self {
+            original,
+            script,
+            #[cfg(feature = "lua-conversion")]
+            converted,
+        })
     }
 
     pub fn diagnostic(&self, path: &Path, span: Range<usize>, message: &str) -> String {
@@ -190,6 +213,10 @@ impl ModuleSource {
     }
 
     pub fn luau(&self) -> &str {
+        #[cfg(feature = "lua-conversion")]
+        if let Some(converted) = &self.converted {
+            return converted;
+        }
         &self.original
     }
 
@@ -223,6 +250,36 @@ impl ModuleSource {
         }
         Ok(function)
     }
+}
+
+fn lua_dialect_marker(source: &str) -> Option<(&str, Range<usize>)> {
+    let leading = source.trim_start();
+    let line = leading.lines().next()?.trim_end();
+    let dialect = line.strip_prefix("-- fino: ")?;
+    if !matches!(dialect, "lua51" | "lua54") {
+        return None;
+    }
+    let start = source.len() - leading.len();
+    Some((dialect, start..start + line.len()))
+}
+
+#[cfg(feature = "lua-conversion")]
+fn convert_for_loading(
+    path: &Path,
+    source: &str,
+    dialect: &str,
+    marker: Range<usize>,
+) -> Result<String, String> {
+    let dialect = dialect.parse()?;
+    let mut converted = fino_convert::convert_module(&path.to_string_lossy(), source, dialect)
+        .map_err(|error| {
+            source_diagnostic(path, source, error.span, &error.message)
+                .unwrap_or_else(|| format!("{}: {}", path.display(), error.message))
+        })?;
+    // Give the converted file an untyped boundary without shifting any spans.
+    let directive = format!("{:width$}", "--!nocheck", width = marker.len());
+    converted.luau.replace_range(marker, &directive);
+    Ok(converted.luau)
 }
 
 pub(crate) fn source_diagnostic(

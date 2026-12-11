@@ -39,6 +39,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino test [PATH] [--filter TEXT] [--json]
        fino check [--json] FILE
        fino check [--json] [--lang luau] -e SOURCE
+       fino convert [--json] --from lua51|lua54 FILE
        fino build [--bytecode] FILE -o APP
        fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
        fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
@@ -48,6 +49,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino --mcp mcp serve-offline --help";
 
 const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
+const CONVERT_USAGE: &str = "Usage: fino convert [--json] --from lua51|lua54 FILE";
 const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]\n       fino tasks watch NAME [ARG ...]";
 
 fn main() -> ExitCode {
@@ -109,7 +111,10 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             };
             return check(rest, namespaces);
         }
-        Some("build") if mcp => return Err("MCP is only available for direct script runs".into()),
+        Some("build" | "convert") if mcp => {
+            return Err("MCP is only available for direct script runs".into());
+        }
+        Some("convert") => convert(rest)?,
         Some("build") => build(rest, namespaces)?,
         Some("tasks") => project_tasks(rest, mcp)?,
         Some("repl") if rest == ["--stdio"] => {
@@ -135,6 +140,51 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         _ => run_source(args, false, mcp)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn convert(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    if let [flag] = args
+        && (flag == "--help" || flag == "-h")
+    {
+        writeln!(io::stdout().lock(), "{CONVERT_USAGE}")?;
+        return Ok(());
+    }
+    #[cfg(not(feature = "lua-conversion"))]
+    return Err("Lua conversion requires a build with --features lua-conversion".into());
+
+    #[cfg(feature = "lua-conversion")]
+    {
+        let (json, args) = match args {
+            [flag, rest @ ..] if flag == "--json" => (true, rest),
+            _ => (false, args),
+        };
+        let [flag, dialect, input] = args else {
+            return Err(CONVERT_USAGE.into());
+        };
+        if flag != "--from" {
+            return Err(CONVERT_USAGE.into());
+        }
+        let dialect = dialect.to_str().ok_or("expected lua51 or lua54")?.parse()?;
+        let path = Path::new(input);
+        let source = std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let converted =
+            fino::lua_conversion::convert_module(&path.to_string_lossy(), &source, dialect)
+                .map_err(|error| {
+                    let before = source.get(..error.span.start).unwrap_or(&source);
+                    let line = before.bytes().filter(|&byte| byte == b'\n').count() + 1;
+                    let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+                    format!("{}:{line}:{column}: {error}", path.display())
+                })?;
+        let mut stdout = io::stdout().lock();
+        if json {
+            serde_json::to_writer(&mut stdout, &converted)?;
+            writeln!(stdout)?;
+        } else {
+            stdout.write_all(converted.luau.as_bytes())?;
+        }
+        Ok(())
+    }
 }
 
 fn check(args: &[OsString], namespaces: fino::Namespaces) -> Result<ExitCode, Box<dyn Error>> {

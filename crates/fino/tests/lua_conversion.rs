@@ -1,0 +1,187 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+const MARKED: &str = "\n  -- fino: lua54\nlocal amount <const> = 42\n\
+    local function fail()\n    error('legacy sentinel')\nend\n\
+    local function dormant() return math.abs('legacy-only') end\n\
+    return {amount = amount, fail = fail, dormant = dormant}\n";
+
+fn run(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn assert_success(output: &Output) {
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn ordinary_compatible_lua_remains_available_without_a_marker() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    fs::write(root.join("ordinary.lua"), "return {amount = 42}").unwrap();
+    let output = run(root, &["-e", "return require('./ordinary').amount"]);
+    assert_success(&output);
+    assert_eq!(output.stdout, b"42\n");
+}
+
+#[cfg(not(feature = "lua-conversion"))]
+#[test]
+fn each_conversion_route_explains_how_to_enable_it() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    fs::write(root.join("legacy.lua"), MARKED).unwrap();
+    for args in [
+        &["convert", "--from", "lua54", "legacy.lua"][..],
+        &["-e", "return require('./legacy').amount"][..],
+        &["check", "legacy.lua"][..],
+    ] {
+        let output = run(root, args);
+        assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("build with --features lua-conversion"),
+            "{error}"
+        );
+    }
+}
+
+#[cfg(feature = "lua-conversion")]
+mod enabled {
+    use super::*;
+    use fino::{lua_conversion, mlua::Lua};
+    use serde_json::{Value, json};
+
+    const ENTRY: &str = "--!strict\n-- fino: script\n\
+        local legacy = require('./legacy.lua')\n\
+        print(legacy.amount)\nreturn legacy.amount\n";
+
+    #[test]
+    fn standalone_conversion_matches_the_vm_free_api_and_emits_runnable_luau() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let source = MARKED.trim_start_matches("\n  -- fino: lua54\n");
+        fs::write(root.join("legacy.lua"), source).unwrap();
+        let expected =
+            lua_conversion::convert_module("legacy.lua", source, lua_conversion::Dialect::Lua54)
+                .unwrap();
+        let plain = run(root, &["convert", "--from", "lua54", "legacy.lua"]);
+        assert_success(&plain);
+        assert_eq!(plain.stdout, expected.luau.as_bytes());
+        let json = run(
+            root,
+            &["convert", "--json", "--from", "lua54", "legacy.lua"],
+        );
+        assert_success(&json);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&json.stdout).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        // Exercise the already emitted source rather than the on-load converter.
+        fs::write(root.join("already-converted.luau"), plain.stdout).unwrap();
+        let output = run(
+            root,
+            &["-e", "return require('./already-converted').amount"],
+        );
+        assert_success(&output);
+        assert_eq!(output.stdout, b"42\n");
+        let unmarked = run(root, &["-e", "return require('./legacy').amount"]);
+        assert!(!unmarked.status.success(), "{unmarked:?}");
+
+        fs::write(root.join("unsupported.lua"), "local resource <close> = nil").unwrap();
+        let diagnostic = run(root, &["convert", "--from", "lua54", "unsupported.lua"]);
+        assert!(!diagnostic.status.success(), "{diagnostic:?}");
+        let error = String::from_utf8_lossy(&diagnostic.stderr);
+        assert!(
+            error.contains("unsupported.lua:1:17: unsupported"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn mixed_graph_keeps_its_typed_caller_and_original_runtime_locations() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        fs::write(root.join("legacy.lua"), MARKED).unwrap();
+        fs::write(root.join("main.luau"), ENTRY).unwrap();
+
+        let checked = run(root, &["check", "--json", "main.luau"]);
+        assert_success(&checked);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&checked.stdout).unwrap()["ok"],
+            true
+        );
+        let output = run(root, &["main.luau"]);
+        assert_success(&output);
+        assert_eq!(output.stdout, b"42\n");
+
+        let lua = Lua::new();
+        let exports = fino::load_module(&lua, &root.join("legacy.lua")).unwrap();
+        assert_eq!(exports.get::<u32>("amount").unwrap(), 42);
+
+        fs::write(
+            root.join("bad-type.luau"),
+            ENTRY.replace(
+                "print(legacy.amount)",
+                "local wrong: string = legacy.amount",
+            ),
+        )
+        .unwrap();
+        let bad_type = run(root, &["check", "--json", "bad-type.luau"]);
+        assert!(!bad_type.status.success(), "{bad_type:?}");
+        let report = serde_json::from_slice::<Value>(&bad_type.stdout).unwrap();
+        let errors: Vec<_> = report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["severity"] == "error")
+            .collect();
+        assert_eq!(errors.len(), 1, "{report}");
+        let error = errors[0];
+        assert_eq!(error["code"], "TypeError");
+        assert_eq!(error["path"], "bad-type.luau");
+        assert_eq!(error["range"]["start"], json!({"line":4,"column":23}));
+
+        let error_source = ENTRY.replace("print(legacy.amount)", "legacy.fail()");
+        fs::write(root.join("fail.luau"), &error_source).unwrap();
+        let failure = run(root, &["fail.luau"]);
+        assert!(!failure.status.success(), "{failure:?}");
+        let error = String::from_utf8_lossy(&failure.stderr);
+        assert!(error.contains("legacy.lua:5: legacy sentinel"), "{error}");
+        assert!(error.contains("fail.luau:4:"), "{error}");
+    }
+
+    #[test]
+    fn source_and_bytecode_bundles_run_without_the_original_lua_module() {
+        use fino::bundle;
+
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        fs::write(root.join("legacy.lua"), MARKED).unwrap();
+        let entry = root.join("main.luau");
+        fs::write(&entry, ENTRY.replace("print(legacy.amount)\n", "")).unwrap();
+        let source = bundle::build(&entry, false).unwrap();
+        let bytecode = bundle::build(&entry, true).unwrap();
+        fs::remove_file(root.join("legacy.lua")).unwrap();
+        for built in [source, bytecode] {
+            let lua = Lua::new();
+            // The payload was built by Fino above, so its bytecode is trusted.
+            let loaded = unsafe { bundle::load_entry(&lua, &built.payload) }.unwrap();
+            let fino::Entry::Script(chunk) = loaded.entry else {
+                panic!("expected a script");
+            };
+            assert_eq!(chunk.call::<u32>(()).unwrap(), 42);
+        }
+    }
+}

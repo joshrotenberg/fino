@@ -187,7 +187,12 @@ impl Analyzer {
         let mut edits = Vec::new();
         let mut copied = 0;
         let diagnostic = |code, span, message| {
-            CheckDiagnostic::error(code, message, None).with_span(path, text, span, Underline::Span)
+            CheckDiagnostic::error(code, message, None).with_span(
+                path,
+                &module.original,
+                span,
+                Underline::Span,
+            )
         };
         let imports = import_sites(text).map_err(|error| {
             let (start, end) = error.range();
