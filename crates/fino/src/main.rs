@@ -298,7 +298,7 @@ fn run(
     interactive: bool,
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
-    with_runtime(interactive, |lua, interrupt| {
+    with_runtime(|lua, interrupt| {
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
         run_in_vm(
@@ -313,23 +313,22 @@ fn run(
 }
 
 fn with_runtime(
-    interactive: bool,
     execute: impl FnOnce(&Lua, &InterruptHandle) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let interrupt = cli_interrupt()?;
-    with_vm(interactive, &interrupt, |lua| execute(lua, &interrupt))
+    with_vm(&interrupt, |lua| execute(lua, &interrupt))
 }
 
 fn with_vm<T>(
-    interactive: bool,
     interrupt: &InterruptHandle,
     execute: impl FnOnce(&Lua) -> Result<T, Box<dyn Error>>,
 ) -> Result<T, Box<dyn Error>> {
     let lua = Lua::new();
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
-    if interactive {
-        cli_repl::install_print(&lua)?;
-    }
+    // Luau's builtin print uses C stdio, which is block-buffered when stdout
+    // is a pipe or file. Route it through the same stream as the io provider
+    // so output keeps its order relative to io writes, stderr and children.
+    cli_repl::install_print(&lua)?;
     interrupt.install_vm_hook(&lua);
     execute(&lua)
 }
@@ -401,7 +400,6 @@ fn run_in_vm(
         };
         cli_repl::run(&mut repl, input, interrupt)?;
     } else if print_result {
-        cli_repl::install_print(lua)?;
         let tostring: Function = lua.globals().raw_get("tostring")?;
         let text = interrupt.run(|| {
             let value: Value = function.call((ctx, argv))?;
@@ -498,7 +496,7 @@ fn run_project_plan(
     argv: &[OsString],
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
-    with_vm(false, interrupt, |lua| {
+    with_vm(interrupt, |lua| {
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
         interrupt.run(|| {

@@ -369,7 +369,7 @@ impl Session<'_> {
 pub(super) fn run(mcp: bool) -> Result<(), Box<dyn Error>> {
     let output = super::cli_output::reserve_stdout()?;
     let interrupt = super::cli_interrupt()?;
-    super::with_vm(false, &interrupt, |lua| {
+    super::with_vm(&interrupt, |lua| {
         lua.enable_jit(false);
         lua.set_compiler(Compiler::new().set_type_info_level(1).set_debug_level(2));
         let wire = Wire::new(output);

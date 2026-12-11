@@ -321,7 +321,7 @@ fn finish_legacy(session: &Session, id: u64, result: mlua::Result<Vec<String>>) 
 pub(super) fn run(mcp: bool, jsonrpc: bool) -> Result<(), Box<dyn std::error::Error>> {
     let output = super::cli_output::reserve_stdout()?;
     let interrupt = InterruptHandle::default();
-    super::with_vm(false, &interrupt, |lua| {
+    super::with_vm(&interrupt, |lua| {
         let session = Arc::new(Session {
             output: Mutex::new(BufWriter::new(output)),
             active: Mutex::new(None),

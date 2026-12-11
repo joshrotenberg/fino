@@ -218,3 +218,33 @@ fn relocated_bundles_resolve_environment_at_launch() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn print_keeps_its_order_with_io_writes_and_children_on_a_pipe() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::write(
+        dir.path().join("order.luau"),
+        r#"-- fino: script
+local io = require("@fino/io")
+local process = require("@fino/process")
+local ctx = ...
+print("1 print")
+io["write-line"](ctx, "2 write-line")
+print("3", "print")
+io.write(ctx, "4 write\n")
+process.run(ctx, {"/bin/sh", "-c", "echo 5 child"}, {stdout = "inherit"})
+print("6 print")
+"#,
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(dir.path())
+        .arg("order.luau")
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "1 print\n2 write-line\n3\tprint\n4 write\n5 child\n6 print\n"
+    );
+    Ok(())
+}
