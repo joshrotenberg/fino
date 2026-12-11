@@ -110,6 +110,16 @@ def check_toml(fino, lune, lute):
             print(f"{name} TOML encoding: configuration round trip")
 
 
+def check_base64(fino, lune, lute):
+    for name, command, expected in [
+        ("fino", [fino], "RFC vectors, binary bytes, invalid alphabet and pad bits"),
+        ("lune", [lune, "run"], "Base64 module and serde format unavailable"),
+        ("lute", [lute, "run"], "Base64 imports unavailable to disk script"),
+    ]:
+        expect(f"{name} Base64", run([*command, HERE / f"{name}-base64.luau"]), [expected])
+        print(f"{name} Base64: {expected}")
+
+
 def check_time(fino, lune, lute):
     common = "offsets, leap day, Unix milliseconds and UTC formatting"
     for name, command, expected in [
@@ -1013,7 +1023,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_toml, check_yaml, check_regex, check_time, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
+    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

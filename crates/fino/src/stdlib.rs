@@ -41,6 +41,7 @@ pub(crate) enum Module {
     Yaml,
     Regex,
     Time,
+    Base64,
 }
 
 impl Module {
@@ -83,6 +84,7 @@ impl Module {
             "@fino/yaml" => Some(Self::Yaml),
             "@fino/regex" => Some(Self::Regex),
             "@fino/time" => Some(Self::Time),
+            "@fino/base64" => Some(Self::Base64),
             _ => None,
         }
     }
@@ -126,6 +128,7 @@ impl Module {
             Self::Yaml => "@fino/yaml.luau",
             Self::Regex => "@fino/regex.luau",
             Self::Time => "@fino/time.luau",
+            Self::Base64 => "@fino/base64.luau",
         }
     }
 
@@ -141,6 +144,7 @@ impl Module {
             Self::Yaml => Some(NativeModule::Yaml),
             Self::Regex => Some(NativeModule::Regex),
             Self::Time => Some(NativeModule::Time),
+            Self::Base64 => Some(NativeModule::Base64),
             _ => None,
         }
     }
@@ -191,6 +195,7 @@ impl Module {
             Self::Yaml => include_str!("../stdlib/yaml.luau"),
             Self::Regex => include_str!("../stdlib/regex.luau"),
             Self::Time => include_str!("../stdlib/time.luau"),
+            Self::Base64 => include_str!("../stdlib/base64.luau"),
         }
     }
 }
@@ -208,6 +213,7 @@ pub(crate) enum NativeModule {
     Yaml,
     Regex,
     Time,
+    Base64,
 }
 
 impl NativeModule {
@@ -231,6 +237,7 @@ impl NativeModule {
             Self::Yaml => crate::yaml::module(lua),
             Self::Regex => crate::regex::module(lua),
             Self::Time => crate::time::module(lua),
+            Self::Base64 => crate::base64::module(lua),
         }
     }
 }

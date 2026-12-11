@@ -59,7 +59,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
 | Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. `@fino/tcp` provides plain and TLS outbound streams and IPv4 loopback listeners. |
-| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,yaml,array,regex,time}`; other codecs and crypto pending |
+| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,yaml,array,regex,time,base64}`; compression and hashing pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
 
 ## TOML decoding
@@ -89,6 +89,10 @@ Fino and Lune 0.11.2 found the same first Unicode match at byte positions 5 thro
 ## Timestamp conversion
 
 On macOS arm64, Fino and Lune 0.11.2 parsed the same offset timestamps, including a leap day and the millisecond before the Unix epoch. Fino formatted UTC with `Z` and Lune used `+00:00`. Both parsed the pre-epoch string as −1 ms. Formatting −1 ms in Fino reproduced the instant. Lune’s `fromUnixTimestamp(-0.001)` produced the epoch. Lune accepted a four-digit fraction and exposed zero through `unixTimestampMillis` for an instant 0.1 ms after the epoch. Fino rejected that precision. The Lute 1.0.0 probe found clocks and durations in `@std/time` and `@lute/time`, and verified the absence of the probed timestamp converters and datetime modules. [Shared workload](../crates/fino/examples/runtime-compat/time-workload.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-time.luau)
+
+## Base64 encoding
+
+On macOS arm64, Fino passed the RFC 4648 vectors and binary round trips and rejected malformed padding, invalid characters and nonzero pad bits. Lune 0.11.2 rejected `base64` as a serde encode/decode format and could not resolve `@lune/base64`. An ordinary disk script on Lute 1.0.0 could not import `@std/base64`, `@lute/base64` or `@batteries/base64`. We also ran Lute's tagged `batteries/base64.luau` source as a relative module in the pinned CLI. With its buffer inputs and outputs adapted to strings, it passed the shared vectors and accepted missing and excess padding for `Zg==`. [Shared workload](../crates/fino/examples/runtime-compat/base64-workload.luau) · [Lute 1.0.0 battery](https://github.com/luau-lang/lute/blob/v1.0.0/batteries/base64.luau)
 
 ## Filesystem
 

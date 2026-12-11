@@ -396,6 +396,19 @@ assert(time.format_rfc3339(millis) == "1969-12-31T23:59:59.999Z")
 
 The accepted RFC 3339 profile uses a four-digit year, a `T` or `t` separator, seconds from 00 to 59, an optional fraction of one to three digits, and a required `Z`, `z` or numeric offset. Maximum input length is 29 bytes. A `-00:00` offset identifies the same instant as UTC. The UTC result must fall in years 0000 through 9999. Formatting accepts finite integral milliseconds in that same range. [Timestamp grammar](https://www.rfc-editor.org/rfc/rfc3339#section-5.6) · [Strict fixture](crates/fino/examples/runtime-compat/fino-time.luau)
 
+## Encode binary strings as Base64
+
+`require("@fino/base64").encode(bytes)` accepts up to 3 MiB of arbitrary Luau string bytes and returns standard RFC 4648 Base64 text. The encoder uses the `+` and `/` alphabet, writes the required `=` padding and omits line breaks. `decode(text)` accepts up to 4 MiB of canonical encoded text and returns the original bytes, including NUL and invalid UTF-8. Empty strings round-trip.
+
+```luau
+local base64 = require("@fino/base64")
+local bytes = string.char(0, 255, 254, 251)
+assert(base64.encode(bytes) == "AP/++w==")
+assert(base64.decode("AP/++w==") == bytes)
+```
+
+Missing or excess padding, whitespace, nonalphabet characters and nonzero unused bits in the final group raise errors. Luau callers with a buffer can convert it with `buffer.tostring` or wrap decoded bytes with `buffer.fromstring`. [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-4) · [Strict fixture](crates/fino/examples/runtime-compat/fino-base64.luau)
+
 ## Compose named tasks
 
 The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](crates/fino/examples/toolkit-tasks.luau)
