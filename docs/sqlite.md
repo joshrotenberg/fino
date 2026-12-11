@@ -69,7 +69,7 @@ fino=target/debug/fino
 "$fino" "$fixture" replay "$db"
 ```
 
-The seed waits for the native turn to finish, commits just its first stored item, and exits. A new process retrieves the remaining items. The follow-up test asks Codex to recall a marker from the first turn without supplying it again. Offline replay prints the stored items in turn and item order.
+The seed waits for the native turn to finish, commits just its first stored item, and exits. A new process retrieves the remaining items. The follow-up test asks Codex to recall a marker from the first turn without supplying it again. Offline replay needs only the database. It prints one JSON array per item, ordered by turn ordinal and item position. Each row contains `[turnOrdinal, position, itemId, kind, text, payload]`. The first five fields retain their original format, including `{"kind":"null"}` for absent text. The sixth field is the complete stored item object, including nested user content and command output.
 
 [Live journal example](../crates/fino/examples/sqlite-agent-journal-live.luau)
 
