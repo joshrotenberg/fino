@@ -130,13 +130,14 @@ local function loadState(ctx: sqlite.Context, path: string): (string, {Run})
     end)
 end
 
+local eventColumns = "SELECT position, item_id, kind, text, payload FROM events WHERE run_id = ?"
+
 local function replayRun(db: sqlite.Connection, runId: sqlite.Value, ordinal: sqlite.Value)
     -- Seek along the unique (run_id, position) index without materializing the whole turn.
-    local selectItems = "SELECT position, item_id, kind, text, payload FROM events WHERE run_id = ?"
     local after = ""
     local params: sqlite.Parameters = {runId}
     while true do
-        local rows = db:query(selectItems .. after .. " ORDER BY position LIMIT 4", params).rows
+        local rows = db:query(eventColumns .. after .. " ORDER BY position LIMIT 4", params).rows
         for _, row in rows do
             -- A complete item can already use the JSON codec's entire depth or byte budget.
             local fields = {json.encode(ordinal)}
@@ -153,6 +154,10 @@ end
 local function replay(ctx: sqlite.Context, path: string)
     sqlite.with_snapshot(ctx, path, function(db)
         local run = db:query("SELECT id, ordinal FROM runs ORDER BY ordinal LIMIT 1").rows[1]
+        if not run then
+            -- Resolve the event projection even when no run will request a page.
+            db:query(eventColumns .. " LIMIT 0", {sqlite.null})
+        end
         while run do
             replayRun(db, run[1], run[2])
             run = db:query("SELECT id, ordinal FROM runs WHERE ordinal > ? ORDER BY ordinal LIMIT 1", {run[2]}).rows[1]

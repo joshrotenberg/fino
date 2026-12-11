@@ -445,6 +445,50 @@ fn offline_replay_uses_one_snapshot_across_batches_and_turns()
 }
 
 #[test]
+fn offline_replay_requires_the_event_schema_even_without_runs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("empty.db");
+    initialize_live_journal(&disk)?;
+    let replay = || {
+        Command::new(FINO)
+            .arg(fixture().with_file_name("sqlite-agent-journal-live.luau"))
+            .arg("replay")
+            .arg(&disk)
+            .output()
+    };
+    let empty = replay()?;
+    assert!(empty.status.success() && empty.stdout.is_empty() && empty.stderr.is_empty());
+    Connection::open(&disk)?.execute("DROP TABLE events", [])?;
+    let partial = replay()?;
+    assert!(!partial.status.success() && partial.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&partial.stderr).contains("no such table: events"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_replay_respects_sqlite_temp_directory_when_tmpdir_is_missing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("empty.db");
+    initialize_live_journal(&disk)?;
+    let output = Command::new(FINO)
+        .arg(fixture().with_file_name("sqlite-agent-journal-live.luau"))
+        .args(["replay", disk.to_str().unwrap()])
+        .env("TMPDIR", root.path().join("missing"))
+        .env("SQLITE_TMPDIR", root.path())
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    Ok(())
+}
+
+#[test]
 fn snapshot_honors_a_deadline_during_exclusive_source_contention()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;

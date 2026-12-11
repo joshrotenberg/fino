@@ -406,11 +406,12 @@ struct BackupProgress {
 impl BackupProgress {
     fn wait(&mut self) -> mlua::Result<()> {
         self.observe(0, Instant::now())?;
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(InterruptHandle::bound_wait(Duration::from_millis(10)));
         Ok(())
     }
 
     fn observe(&mut self, copied: i32, now: Instant) -> mlua::Result<()> {
+        InterruptHandle::check_active()?;
         if copied > self.furthest {
             self.furthest = copied;
             self.advanced = now;
@@ -419,6 +420,29 @@ impl BackupProgress {
         }
         Ok(())
     }
+}
+
+fn snapshot_file() -> std::io::Result<tempfile::NamedTempFile> {
+    #[cfg(unix)]
+    {
+        // Match the default Unix SQLite VFS search order while creating a real,
+        // exclusively named file regardless of the compile-time TEMP_STORE setting.
+        use std::path::PathBuf;
+        let configured = ["SQLITE_TMPDIR", "TMPDIR"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let defaults = ["/var/tmp", "/usr/tmp", "/tmp"].map(PathBuf::from);
+        for base in configured.chain(defaults) {
+            if let Ok(file) = tempfile::NamedTempFile::new_in(base) {
+                return Ok(file);
+            }
+        }
+        tempfile::NamedTempFile::new_in(".")
+    }
+    #[cfg(not(unix))]
+    tempfile::NamedTempFile::new()
 }
 
 /// Copy in page-sized steps. SQLite releases its source lock after each step and
@@ -508,7 +532,7 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
                 ));
             }
             // A named file stays disk-backed even with SQLITE_TEMP_STORE=3.
-            let destination = tempfile::NamedTempFile::new().map_err(Error::external)?;
+            let destination = snapshot_file().map_err(Error::external)?;
             let copy = snapshot(&path, destination.path())?;
             with_connection(lua, copy, |db| {
                 InterruptHandle::check_active()?;
