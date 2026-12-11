@@ -63,7 +63,7 @@ def check_success(process):
         raise ValueError(f"{process.args}: exit {process.returncode}, stderr {process.stderr!r}")
 
 
-def stdout_for_comparison(output):
+def stock_stdout_for_comparison(output):
     # A native Windows Lua interpreter can expand LF when printing to stdout.
     return output.replace(b"\r\n", b"\n") if os.linesep == "\r\n" else output
 
@@ -94,7 +94,7 @@ def check_case(case, root, stock, enabled, disabled):
         raise ValueError(f"{case.name}: unexpected source map {output['source_map']!r}")
     (root / "emitted.luau").write_bytes(output["luau"].encode())
     ahead = invoke(disabled, root, "-e", "local value = require('./emitted.luau')")
-    stock_output = stdout_for_comparison(reference.stdout)
+    stock_output = stock_stdout_for_comparison(reference.stdout)
     expected = stock_output
     if case.differing_stdout is not None:
         stock_expected, expected = case.differing_stdout
@@ -102,7 +102,7 @@ def check_case(case, root, stock, enabled, disabled):
             raise ValueError(f"{case.name}: stock Lua gave {stock_output!r}")
     for mode, process in (("on-load", on_load), ("ahead-of-time", ahead)):
         check_success(process)
-        actual = stdout_for_comparison(process.stdout)
+        actual = process.stdout
         if actual != expected:
             raise ValueError(f"{case.name} {mode}: expected {expected!r}, got {actual!r}")
     return "documented difference" if case.differing_stdout is not None else "matches stock Lua"
