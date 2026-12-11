@@ -58,7 +58,9 @@ fn enforces_the_byte_limit_and_preserves_typed_interruption() -> mlua::Result<()
     let err = interrupt
         .run(|| {
             assert!(interrupt.request());
-            sha256.call::<Value>("abc")
+            let error = sha256.call::<Value>(false).unwrap_err();
+            assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+            Ok(())
         })
         .unwrap_err();
     assert!(err.downcast_ref::<Interrupted>().is_some(), "{err}");

@@ -23,10 +23,45 @@ fn sha256(_: &Lua, value: Value) -> mlua::Result<String> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::runtime("hash.sha256: input exceeds 16 MiB"));
     }
+    digest_chunks(bytes.chunks(CHUNK))
+}
+
+fn digest_chunks<'a>(chunks: impl Iterator<Item = &'a [u8]>) -> mlua::Result<String> {
     let mut hash = Sha256::new();
-    for chunk in bytes.chunks(CHUNK) {
+    for chunk in chunks {
         hash.update(chunk);
         InterruptHandle::check_active()?;
     }
     Ok(format!("{:x}", hash.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Interrupted;
+
+    #[test]
+    fn stops_hashing_before_reading_the_next_chunk_after_interruption() {
+        let handle = InterruptHandle::default();
+        let bytes = vec![0; CHUNK * 3];
+        let mut visited = 0;
+        let operation = handle.run(|| {
+            let chunks = bytes.chunks(CHUNK).inspect(|_| {
+                visited += 1;
+                if visited == 2 {
+                    assert!(handle.request());
+                }
+            });
+            let error = digest_chunks(chunks).unwrap_err();
+            assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+            assert_eq!(visited, 2);
+            Ok(())
+        });
+        assert!(
+            operation
+                .unwrap_err()
+                .downcast_ref::<Interrupted>()
+                .is_some()
+        );
+    }
 }
