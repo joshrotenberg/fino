@@ -110,6 +110,17 @@ def check_toml(fino, lune, lute):
             print(f"{name} TOML encoding: configuration round trip")
 
 
+def check_time(fino, lune, lute):
+    common = "offsets, leap day, Unix milliseconds and UTC formatting"
+    for name, command, expected in [
+        ("fino", [fino], common),
+        ("lune", [lune, "run"], common),
+        ("lute", [lute, "run"], "elapsed time and durations available, timestamp conversion unavailable in probed modules"),
+    ]:
+        expect(f"{name} time", run([*command, HERE / f"{name}-time.luau"]), [expected])
+        print(f"{name} time: {expected}")
+
+
 def check_regex(fino, lune, lute):
     result = "first Unicode match, byte offsets, empty match, miss and invalid pattern"
     for name, command, expected in [
@@ -1002,7 +1013,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_toml, check_yaml, check_regex, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
+    for check in (check_toml, check_yaml, check_regex, check_time, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

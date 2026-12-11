@@ -31,6 +31,7 @@ mod task_clock;
 mod task_resources;
 mod task_worker;
 mod tcp;
+mod time;
 mod toml;
 mod yaml;
 

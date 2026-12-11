@@ -383,6 +383,19 @@ The decoder accepts up to 64 nested collections. It rejects duplicate keys, comp
 
 Each call compiles a Rust regex and searches one UTF-8 string. Unicode classes, alternation and inline flags are supported. Backreferences, look-around and malformed syntax raise errors. Limits are 4 KiB of pattern text, 1 MiB of input text, and a 1 MiB approximate compiled-size limit. Fino checks for interruption around compilation and search. [Pattern syntax](https://docs.rs/regex/1.13.2/regex/#syntax) · [Pinned runtime comparison](docs/runtime-compatibility.md#regular-expression-matching)
 
+## Convert timestamps
+
+`require("@fino/time").parse_rfc3339(text)` returns signed Unix milliseconds. `format_rfc3339(millis)` returns a UTC timestamp with uppercase `T` and `Z`, omitting zero fractional seconds and trimming trailing fractional zeros. Both operations are deterministic in the CLI and a caller-owned VM.
+
+```luau
+local time = require("@fino/time")
+local millis = time.parse_rfc3339("1969-12-31T18:59:59.999-05:00")
+assert(millis == -1)
+assert(time.format_rfc3339(millis) == "1969-12-31T23:59:59.999Z")
+```
+
+The accepted RFC 3339 profile uses a four-digit year, a `T` or `t` separator, seconds from 00 to 59, an optional fraction of one to three digits, and a required `Z`, `z` or numeric offset. Maximum input length is 29 bytes. A `-00:00` offset identifies the same instant as UTC. The UTC result must fall in years 0000 through 9999. Formatting accepts finite integral milliseconds in that same range. [Timestamp grammar](https://www.rfc-editor.org/rfc/rfc3339#section-5.6) · [Strict fixture](crates/fino/examples/runtime-compat/fino-time.luau)
+
 ## Compose named tasks
 
 The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](crates/fino/examples/toolkit-tasks.luau)
