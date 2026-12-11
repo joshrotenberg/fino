@@ -545,6 +545,7 @@ dependencies = [
  "axum",
  "cc",
  "csv",
+ "fino-convert",
  "fluent-uri",
  "full_moon",
  "futures-util",
@@ -578,6 +579,14 @@ dependencies = [
  "unicode-segmentation",
  "webpki-roots",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fino-convert"
+version = "0.1.0"
+dependencies = [
+ "full_moon",
+ "serde",
 ]
 
 [[package]]

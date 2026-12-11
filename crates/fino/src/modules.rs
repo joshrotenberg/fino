@@ -132,6 +132,8 @@ fn resolve_recording(
 pub(crate) struct ModuleSource {
     pub original: String,
     script: Option<ScriptStyle>,
+    #[cfg(feature = "lua-conversion")]
+    converted: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -156,15 +158,12 @@ impl ModuleSource {
                 .text
                 .clone(),
         };
-        let shebang = original.starts_with("#!");
-        if shebang {
-            // Keep the physical line number for checker and runtime diagnostics.
-            let end = original.find('\n').unwrap_or(original.len());
-            original.drain(..end);
-        }
+        let shebang_end = original
+            .starts_with("#!")
+            .then(|| original.find(['\r', '\n']).unwrap_or(original.len()));
         let extension = path.extension().and_then(|s| s.to_str());
         let script = match extension {
-            Some("luau") if shebang || matches!(id, ModuleId::Inline(_)) => {
+            Some("luau") if shebang_end.is_some() || matches!(id, ModuleId::Inline(_)) => {
                 Some(ScriptStyle::PrintResult)
             }
             Some("luau")
@@ -181,7 +180,32 @@ impl ModuleSource {
         if !matches!(extension, Some("luau" | "lua")) {
             return Err(format!("{}: expected a .luau or .lua file", path.display()));
         }
-        Ok(Self { original, script })
+        #[cfg(feature = "lua-conversion")]
+        let converted = (extension == Some("lua"))
+            .then(|| fino_convert::marked_dialect(&original))
+            .flatten()
+            .map(|dialect| convert_for_loading(path, &original, dialect))
+            .transpose()?;
+        #[cfg(not(feature = "lua-conversion"))]
+        if extension == Some("lua") && has_lua_dialect_marker(&original[shebang_end.unwrap_or(0)..])
+        {
+            return Err(format!(
+                "{}: Lua conversion requires a build with --features lua-conversion",
+                path.display()
+            ));
+        }
+        #[cfg(feature = "lua-conversion")]
+        let shebang_end = shebang_end.filter(|_| converted.is_none());
+        if let Some(end) = shebang_end {
+            // Keep the physical line number for checker and runtime diagnostics.
+            original.drain(..end);
+        }
+        Ok(Self {
+            original,
+            script,
+            #[cfg(feature = "lua-conversion")]
+            converted,
+        })
     }
 
     pub fn diagnostic(&self, path: &Path, span: Range<usize>, message: &str) -> String {
@@ -190,6 +214,10 @@ impl ModuleSource {
     }
 
     pub fn luau(&self) -> &str {
+        #[cfg(feature = "lua-conversion")]
+        if let Some(converted) = &self.converted {
+            return converted;
+        }
         &self.original
     }
 
@@ -223,6 +251,29 @@ impl ModuleSource {
         }
         Ok(function)
     }
+}
+
+#[cfg(not(feature = "lua-conversion"))]
+fn has_lua_dialect_marker(source: &str) -> bool {
+    let line = source.trim_start().split(['\r', '\n']).next();
+    matches!(
+        line.map(str::trim_end),
+        Some("-- fino: lua51" | "-- fino: lua54")
+    )
+}
+
+#[cfg(feature = "lua-conversion")]
+fn convert_for_loading(
+    path: &Path,
+    source: &str,
+    dialect: fino_convert::Dialect,
+) -> Result<String, String> {
+    fino_convert::convert_module(&path.to_string_lossy(), source, dialect)
+        .map(|converted| converted.luau)
+        .map_err(|error| {
+            source_diagnostic(path, source, error.span, &error.message)
+                .unwrap_or_else(|| format!("{}: {}", path.display(), error.message))
+        })
 }
 
 pub(crate) fn source_diagnostic(

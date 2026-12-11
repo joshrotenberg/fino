@@ -37,6 +37,8 @@ pub use check::{
     file_report as check_file_report, inline_report as check_inline_report,
 };
 pub use environment::environment;
+#[cfg(feature = "lua-conversion")]
+pub use fino_convert as lua_conversion;
 pub use fs::{disk_filesystem, filesystem};
 pub use http::HttpError;
 pub use interrupt::{DeadlineExceeded, InterruptHandle, Interrupted};
