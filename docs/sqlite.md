@@ -29,6 +29,8 @@ The same strict Luau fixture runs against in-memory and file-backed databases fr
 [Luau fixture](../crates/fino/examples/sqlite.luau) · [Tests](../crates/fino/tests/sqlite.rs) · [Networking and data epic #10](https://github.com/joshrotenberg/fino/issues/10)
 
 
+Use `sqlite.with_read_only(ctx, path, callback)` to query an existing file without granting SQLite a writable database handle. The callback receives a scoped reader with `query`. An embedding host can omit this capability; the wrapper then fails before opening the file.
+
 ## Batch an agent journal page
 
 `tx:execute_many(sql, rows)` prepares one statement and binds each row in order. It uses the same positional parameters and statement restrictions as `execute`. Pass a dense array of parameter arrays. The result is the change in SQLite's connection-wide row count during the batch, including writes from triggers and foreign key actions. An empty batch or a batch that only creates indexes returns zero. Let any batch error leave the transaction callback so Fino rolls back the batch and other writes in that callback together. If the callback catches an error and returns normally while the transaction is still active, earlier successful writes can commit. [SQLite total row count](https://www.sqlite.org/c3ref/total_changes.html)

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -230,11 +231,42 @@ def verify(fino, scratch, sqlite):
         before = moved.read_bytes()
 
         def resume(mode, file=db):
-            return subprocess.run([fino, entry, "--resume", file, peer], cwd=caller,
+            return subprocess.run([fino, entry, "--resume", file, checkout, peer], cwd=caller,
                                   env={**os.environ, "FINO_HISTORY_TEST": mode}, text=True, capture_output=True, timeout=20)
         moved_result = resume("normal", moved)
         assert moved_result.returncode != 0 and moved_result.stdout == "" and "outside" in moved_result.stderr, moved_result
         assert moved.read_bytes() == before
+        alias = scratch / "alias.sqlite3"
+        os.link(moved, alias)
+        linked = resume("normal", alias)
+        assert linked.returncode != 0 and not linked.stdout and "single filesystem link" in linked.stderr
+        assert moved.read_bytes() == before
+        alias.unlink()
+
+        # Leave a real hot rollback journal at the misplaced path. A writable open would
+        # perform SQLite recovery before it could read the receipt and reject the location.
+        subprocess.run([sys.executable, "-c", """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA cache_size=1")
+db.execute("BEGIN IMMEDIATE")
+db.execute("UPDATE review SET document=randomblob(200000)")
+os._exit(0)
+""", moved], check=True)
+        rollback = Path(str(moved) + "-journal")
+        hot = moved.read_bytes(), rollback.read_bytes()
+        rejected = resume("normal", moved)
+        assert rejected.returncode != 0 and not rejected.stdout
+        assert (moved.read_bytes(), rollback.read_bytes()) == hot
+        # Even a read-only open can create sidecars for a checkpointed WAL database.
+        wal = ignored / "wal.sqlite3"
+        shutil.copyfile(db, wal)
+        connection = sqlite3.connect(wal)
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.close()
+        files = set(ignored.iterdir())
+        assert resume("normal", wal).returncode != 0
+        assert set(ignored.iterdir()) == files
         run("journal", prefix=("--journal", ":memory:"), expected_error="durable filesystem path", launches=False)
         for mode, expected in [("bad-page", "terminal review item changed"),
                                ("normal", "journal: imported 1 items"),
@@ -248,6 +280,13 @@ def verify(fino, scratch, sqlite):
                 assert result.returncode != 0 and result.stdout == ""
         run("journal", prefix=("--journal", scratch / "changed.sqlite3"), history="dirty", expected_error="checkout must be clean")
         (checkout / "introduced-by-peer").unlink()
+        old = scratch / "original-checkout"
+        checkout.rename(old)
+        substitute = scratch / "substitute"
+        git(old, "worktree", "add", "--detach", str(substitute), head)
+        checkout.symlink_to(substitute, target_is_directory=True)
+        replaced = resume("normal")
+        assert replaced.returncode != 0 and not replaced.stdout and "root changed" in replaced.stderr, replaced
         print("Journal controls passed: verbose review, large page, corrected terminal import and zero on retry.")
     print("Fino review runner passed: pinned findings, clear, fail-closed cases, timeout and cleanup.")
 

@@ -92,7 +92,14 @@ local function execute(ctx: host.Context, command: {string}, options: process.Sp
     return assert(id, "Codex did not return a review thread ID")
 end
 
+local function existingFile(ctx: host.Context, file: string)
+    local meta = fs.metadata(ctx, file)
+    assert(meta and meta.kind == "file", "saved review journal is missing")
+    assert(meta.links == 1, "review journal must have a single filesystem link")
+end
+
 local function save(ctx: host.Context, file: string, review: Review)
+    existingFile(ctx, file)
     sqlite.with_open(ctx, file, function(db)
         db:transaction(function(tx)
             tx:execute("INSERT INTO session VALUES (1, ?)", {review.thread})
@@ -103,9 +110,8 @@ local function save(ctx: host.Context, file: string, review: Review)
 end
 
 local function load(ctx: host.Context, file: string): Review
-    local meta = fs.metadata(ctx, file)
-    assert(meta and meta.kind == "file", "saved review journal is missing")
-    return sqlite.with_open(ctx, file, function(db)
+    existingFile(ctx, file)
+    return sqlite.with_read_only(ctx, file, function(db)
         local row = assert(db:query([[
             SELECT id, root, pr, base, head, document FROM session JOIN review USING (singleton)
         ]]).rows[1], "journal has no completed review receipt")
@@ -134,6 +140,7 @@ local function savedRun(ctx: host.Context, file: string, request: rpc.Request, t
 end
 
 local function import(ctx: host.Context, file: string, reviewer: string, review: Review, first: boolean): number
+    existingFile(ctx, file)
     local added = 0
     task.with_timeout(ctx, 60, function()
         task.scope(ctx, function(scope)

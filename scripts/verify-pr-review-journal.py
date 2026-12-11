@@ -146,7 +146,7 @@ def verify(args):
             args.pr, args.base, args.head, "codex")
         assert document == {"outcome": report["outcome"], "findings": report["findings"]}
 
-        restored, count = run("--resume", db, peer)
+        restored, count = run("--resume", db, args.checkout, peer)
         after = snapshot(db)
         rows = after[5]
         assert after[:2] == (thread, turn) and rows[:1] == prefix and restored == report
@@ -158,7 +158,7 @@ def verify(args):
         ]
         final = [item for item in native if item["type"] == "agentMessage"][-1]
         assert json.loads(final["text"]) == document
-        assert run("--resume", db, peer) == (report, "journal: imported 0 items")
+        assert run("--resume", db, args.checkout, peer) == (report, "journal: imported 0 items")
         assert snapshot(db) == after
         print(f"PR {args.pr} at {args.head}: {report['outcome']}, {len(report['findings'])} findings")
         print(f"Thread {thread}, turn {turn}: 1 item checkpointed, {len(rows)-1} recovered; "

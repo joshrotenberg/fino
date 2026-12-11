@@ -399,21 +399,31 @@ pub fn with_connection<R>(
 /// Grant SQLite's scoped file and memory opener in a caller-owned context.
 pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     let provider = lua.create_table()?;
-    provider.raw_set(
-        "with_open",
-        lua.create_function(|lua, (path, callback): (Value, Function)| {
-            InterruptHandle::check_active()?;
-            let path = path_string(&path, "sqlite.with_open")?;
-            if path.is_empty() || path.starts_with("file:") {
-                return Err(Error::runtime("SQLite opener expects a path or :memory:"));
-            }
-            let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-            let connection = Connection::open_with_flags(&*path, flags).map_err(Error::external)?;
-            with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
-        })?,
-    )?;
+    let writable = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+    for (method, flags) in [
+        ("with_open", writable),
+        ("with_read_only", OpenFlags::SQLITE_OPEN_READ_ONLY),
+    ] {
+        provider.raw_set(
+            method,
+            lua.create_function(move |lua, (path, callback): (Value, Function)| {
+                InterruptHandle::check_active()?;
+                let operation = if method == "with_open" {
+                    "sqlite.with_open"
+                } else {
+                    "sqlite.with_read_only"
+                };
+                let path = path_string(&path, operation)?;
+                if path.is_empty() || path.starts_with("file:") {
+                    return Err(Error::runtime("SQLite opener expects a path or :memory:"));
+                }
+                let connection =
+                    Connection::open_with_flags(&*path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+                        .map_err(Error::external)?;
+                with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
+            })?,
+        )?;
+    }
     provider.set_readonly(true);
     ctx.raw_set("sqlite", provider)
 }

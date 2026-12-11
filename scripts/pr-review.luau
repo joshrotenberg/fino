@@ -56,16 +56,21 @@ local function git(ctx: process.Context, checkout: string, arguments: process.Ar
     }), "git " .. arguments[1])
 end
 
+local function checkoutRoot(ctx: process.Context, checkout: string): string
+    assert(git(ctx, checkout, {"rev-parse", "--show-prefix"}) == "\n",
+        "CHECKOUT must point to the worktree root")
+    return (git(ctx, checkout, {"rev-parse", "--show-toplevel"}):gsub("\n$", ""))
+end
+
 local function verifyCheckout(ctx: process.Context, checkout: string, head: string): string
     local actual = git(ctx, checkout, {"rev-parse", "--verify", "HEAD"}):gsub("%s+$", "")
     assert(actual == head, ("checkout HEAD is %s, expected %s"):format(actual, head))
-    assert(git(ctx, checkout, {"rev-parse", "--show-prefix"}) == "\n",
-        "CHECKOUT must point to the worktree root")
+    local root = checkoutRoot(ctx, checkout)
     assert(git(ctx, checkout, {"rev-parse", "--abbrev-ref", "HEAD"}) == "HEAD\n",
         "review checkout must be detached")
     assert(git(ctx, checkout, {"status", "--porcelain=v1", "-z", "--untracked-files=all"}) == "",
         "review checkout must be clean")
-    return (git(ctx, checkout, {"rev-parse", "--show-toplevel"}):gsub("\n$", ""))
+    return root
 end
 
 local function object(value: unknown, fields: {[string]: boolean}): {[string]: unknown}
@@ -145,14 +150,17 @@ end
 
 local function main(ctx: host.Context, argv: host.Args)
     if argv[1] == "--resume" then
-        assert(#argv == 2 or #argv == 3, "usage: fino scripts/pr-review.luau --resume DB [CODEX]")
+        assert(#argv == 3 or #argv == 4, "usage: fino scripts/pr-review.luau --resume DB CHECKOUT [CODEX]")
         local file = journal.file_path(ctx, argv[2])
-        local review = journal.load(ctx, file)
-        local root = verifyCheckout(ctx, review.root, review.head)
+        -- Establish the caller's subject boundary before any SQLite open or sidecar handling.
+        local checkout = argv[3]
+        local root = checkoutRoot(ctx, checkout)
         journal.outside(file, root)
+        local review = journal.load(ctx, file)
+        assert(root == review.root and verifyCheckout(ctx, checkout, review.head) == root, "saved review checkout root changed")
         local report = receipt(ctx, root, review.pr, review.base, review.head, review.document)
-        local added = journal.import(ctx, file, executable(ctx, argv[3] or "codex"), review, false)
-        assert(verifyCheckout(ctx, root, review.head) == root, "review checkout root changed")
+        local added = journal.import(ctx, file, executable(ctx, argv[4] or "codex"), review, false)
+        assert(verifyCheckout(ctx, checkout, review.head) == root, "review checkout root changed")
         io["write-error-line"](ctx, ("journal: imported %d items"):format(added))
         io["write-line"](ctx, report)
         return

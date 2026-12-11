@@ -14,8 +14,13 @@ export type Transaction = Statements & {
 export type Connection = Statements & {
     read transaction: <R...>(Connection, (Transaction) -> (R...)) -> (R...),
 }
+export type Reader = {read query: (Reader, string, Parameters?) -> Result}
+type OpenReadOnly = <R...>(string, (Reader) -> (R...)) -> (R...)
 export type Context = {
-    read sqlite: {read with_open: <R...>(string, (Connection) -> (R...)) -> (R...)}?,
+    read sqlite: {
+        read with_open: <R...>(string, (Connection) -> (R...)) -> (R...),
+        read with_read_only: OpenReadOnly?,
+    }?,
 }
 
 local null: Null = {kind = "null"}
@@ -31,4 +36,10 @@ local function withOpen<R...>(ctx: Context, path: string, use: (Connection) -> (
     return provider.with_open(path, use)
 end
 
-return table.freeze({null = null, integer = integer, with_open = withOpen})
+local function withReadOnly<R...>(ctx: Context, path: string, use: (Reader) -> (R...)): (R...)
+    local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
+    local open = assert(provider.with_read_only, "host does not provide a read-only SQLite opener")
+    return open(path, use)
+end
+
+return table.freeze({null = null, integer = integer, with_open = withOpen, with_read_only = withReadOnly})
