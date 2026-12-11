@@ -7,6 +7,7 @@ mod csv;
 mod data_tables;
 mod environment;
 mod fs;
+mod gzip;
 mod http;
 mod interrupt;
 mod introspection;

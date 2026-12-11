@@ -110,6 +110,17 @@ def check_toml(fino, lune, lute):
             print(f"{name} TOML encoding: configuration round trip")
 
 
+def check_gzip(fino, lune, lute):
+    common = "binary round trip, external member, trailers and concatenation"
+    for name, command, expected in [
+        ("fino", [fino], common),
+        ("lune", [lune, "run"], common),
+        ("lute", [lute, "run"], "gzip imports unavailable"),
+    ]:
+        expect(f"{name} gzip", run([*command, HERE / f"{name}-gzip.luau"]), [expected])
+        print(f"{name} gzip: {expected}")
+
+
 def check_base64(fino, lune, lute):
     for name, command, expected in [
         ("fino", [fino], "RFC vectors, binary bytes, invalid alphabet and pad bits"),
@@ -1023,7 +1034,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
+    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_gzip, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

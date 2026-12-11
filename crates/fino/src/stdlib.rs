@@ -42,6 +42,7 @@ pub(crate) enum Module {
     Regex,
     Time,
     Base64,
+    Gzip,
 }
 
 impl Module {
@@ -85,6 +86,7 @@ impl Module {
             "@fino/regex" => Some(Self::Regex),
             "@fino/time" => Some(Self::Time),
             "@fino/base64" => Some(Self::Base64),
+            "@fino/gzip" => Some(Self::Gzip),
             _ => None,
         }
     }
@@ -129,6 +131,7 @@ impl Module {
             Self::Regex => "@fino/regex.luau",
             Self::Time => "@fino/time.luau",
             Self::Base64 => "@fino/base64.luau",
+            Self::Gzip => "@fino/gzip.luau",
         }
     }
 
@@ -145,6 +148,7 @@ impl Module {
             Self::Regex => Some(NativeModule::Regex),
             Self::Time => Some(NativeModule::Time),
             Self::Base64 => Some(NativeModule::Base64),
+            Self::Gzip => Some(NativeModule::Gzip),
             _ => None,
         }
     }
@@ -196,6 +200,7 @@ impl Module {
             Self::Regex => include_str!("../stdlib/regex.luau"),
             Self::Time => include_str!("../stdlib/time.luau"),
             Self::Base64 => include_str!("../stdlib/base64.luau"),
+            Self::Gzip => include_str!("../stdlib/gzip.luau"),
         }
     }
 }
@@ -214,6 +219,7 @@ pub(crate) enum NativeModule {
     Regex,
     Time,
     Base64,
+    Gzip,
 }
 
 impl NativeModule {
@@ -238,6 +244,7 @@ impl NativeModule {
             Self::Regex => crate::regex::module(lua),
             Self::Time => crate::time::module(lua),
             Self::Base64 => crate::base64::module(lua),
+            Self::Gzip => crate::gzip::module(lua),
         }
     }
 }

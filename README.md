@@ -409,6 +409,18 @@ assert(base64.decode("AP/++w==") == bytes)
 
 Missing or excess padding, whitespace, nonalphabet characters and nonzero unused bits in the final group raise errors. Luau callers with a buffer can convert it with `buffer.tostring` or wrap decoded bytes with `buffer.fromstring`. [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-4) · [Strict fixture](crates/fino/examples/runtime-compat/fino-base64.luau)
 
+## Compress gzip data
+
+`require("@fino/gzip").compress(bytes)` returns one gzip member. It accepts up to 4 MiB of Luau string bytes, including empty strings, NUL and invalid UTF-8. `decompress(stream)` accepts up to 5 MiB of compressed data and returns up to 4 MiB of raw bytes across all members. [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952) · [Strict fixture](crates/fino/examples/runtime-compat/fino-gzip.luau)
+
+```luau
+local gzip = require("@fino/gzip")
+local parts = gzip.compress("first") .. gzip.compress(string.char(0, 255))
+assert(gzip.decompress(parts) == "first" .. string.char(0, 255))
+```
+
+The decoder verifies each member’s CRC32 and uncompressed size before returning the complete result. An empty input stream, truncated member, damaged trailer or trailing nonmember bytes raises an error. An encoded empty member decompresses to an empty string. Optional filename and comment header fields may each contain up to 65,535 bytes.
+
 ## Compose named tasks
 
 The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](crates/fino/examples/toolkit-tasks.luau)
