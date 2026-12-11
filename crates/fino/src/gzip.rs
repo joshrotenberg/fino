@@ -1,7 +1,7 @@
 //! Bounded gzip compression and multi-member decompression over Luau byte strings.
-use std::io::{Read, Write};
+use std::io::{self, BufReader, Read, Write};
 
-use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
+use flate2::{Compression, bufread::MultiGzDecoder, write::GzEncoder};
 use mlua::{Error, Lua, LuaString, Table, Value};
 
 use crate::InterruptHandle;
@@ -49,29 +49,79 @@ fn decompress(lua: &Lua, value: Value) -> mlua::Result<LuaString> {
     if bytes.len() > MAX_GZIP_BYTES {
         return Err(Error::runtime("gzip.decompress: input exceeds 5 MiB"));
     }
-    let mut decoder = GzDecoder::new(bytes.as_ref());
+    lua.create_string(decode(bytes.as_ref())?)
+}
+
+// A gzip reader can consume input without yielding any output. Poll on input
+// refills as well as output chunks, including while it reads member headers.
+struct CheckedInput<R>(R);
+
+impl<R: Read> Read for CheckedInput<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        InterruptHandle::check_active().map_err(|_| io::Error::other("gzip input interrupted"))?;
+        let len = buf.len().min(CHUNK);
+        self.0.read(&mut buf[..len])
+    }
+}
+
+fn decode(input: impl Read) -> mlua::Result<Vec<u8>> {
+    let input = BufReader::with_capacity(CHUNK, CheckedInput(input));
+    let mut decoder = MultiGzDecoder::new(input);
     let mut raw = Vec::new();
     let mut chunk = [0; CHUNK];
     loop {
+        let read = decoder.read(&mut chunk);
+        // Cancellation and deadlines are sticky for this operation. Preserve
+        // their typed errors before handling a codec or input I/O error.
         InterruptHandle::check_active()?;
-        let n = decoder
-            .read(&mut chunk)
-            .map_err(|error| Error::runtime(format!("gzip.decompress: {error}")))?;
+        let n = read.map_err(|error| Error::runtime(format!("gzip.decompress: {error}")))?;
         if n == 0 {
-            // A zero-length read marks a verified member trailer. The buffered
-            // decoder leaves the next header, if any, in the input slice.
-            let remaining = *decoder.get_ref();
-            if remaining.is_empty() {
-                break;
-            }
-            decoder.reset(remaining);
-        } else {
-            if n > MAX_RAW_BYTES - raw.len() {
-                return Err(Error::runtime("gzip.decompress: output exceeds 4 MiB"));
-            }
-            raw.extend_from_slice(&chunk[..n]);
+            return Ok(raw);
+        }
+        if n > MAX_RAW_BYTES - raw.len() {
+            return Err(Error::runtime("gzip.decompress: output exceeds 4 MiB"));
+        }
+        raw.extend_from_slice(&chunk[..n]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Interrupted;
+
+    struct InterruptAfterByte<'a> {
+        member: &'a [u8],
+        interrupt: &'a InterruptHandle,
+        reads: usize,
+    }
+
+    impl Read for InterruptAfterByte<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let len = buf.len().min(1);
+            let n = self.member.read(&mut buf[..len])?;
+            self.reads += 1;
+            assert!(self.interrupt.request());
+            Ok(n)
         }
     }
-    InterruptHandle::check_active()?;
-    lua.create_string(raw)
+
+    #[test]
+    fn input_refills_can_interrupt_before_the_first_output_byte() {
+        let member = GzEncoder::new(Vec::new(), Compression::default())
+            .finish()
+            .unwrap();
+        let interrupt = InterruptHandle::default();
+        let mut input = InterruptAfterByte {
+            member: &member,
+            interrupt: &interrupt,
+            reads: 0,
+        };
+        let error = interrupt.run(|| decode(&mut input)).unwrap_err();
+        assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+        assert_eq!(
+            input.reads, 1,
+            "the next header refill must observe cancellation"
+        );
+    }
 }
