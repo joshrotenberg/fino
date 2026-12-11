@@ -163,7 +163,7 @@ pub(in crate::process) fn spawn_pty(
             Ok(())
         });
     }
-    let child = start(&mut launch, OP, interrupt)?;
+    let child = start(&mut launch, &request.argv[0], OP, interrupt)?;
     drop(launch);
     let result = handle.control_table(lua, child.child.id())?;
     master.install(lua, &result)?;

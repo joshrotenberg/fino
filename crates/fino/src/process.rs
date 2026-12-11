@@ -267,6 +267,19 @@ impl ProcessError {
         }
     }
 
+    #[cfg(unix)]
+    fn spawn(program: &str, error: std::io::Error) -> Self {
+        let name = std::path::Path::new(program)
+            .components()
+            .next_back()
+            .expect("validated nonempty executable")
+            .as_os_str();
+        Self {
+            os_code: error.raw_os_error(),
+            ..Self::new("spawn", format!("{name:?}: {error}"))
+        }
+    }
+
     fn for_operation(mut self, operation: Operation) -> Self {
         self.operation = operation;
         self
@@ -603,7 +616,7 @@ mod unix {
                 cwd.clone()
             } else {
                 std::env::current_dir()
-                    .map_err(|error| ProcessError::io("spawn", error))?
+                    .map_err(|error| ProcessError::spawn(&request.argv[0], error))?
                     .join(
                         request
                             .cwd
@@ -651,7 +664,7 @@ mod unix {
         interrupt.check()?;
         let child = match command.spawn() {
             Ok(child) => child,
-            Err(error) => return Ok(Err(ProcessError::io("spawn", error))),
+            Err(error) => return Ok(Err(ProcessError::spawn(&request.argv[0], error))),
         };
         let started = Instant::now();
         let mut owned = OwnedChild::new(child);
