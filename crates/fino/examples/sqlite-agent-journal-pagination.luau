@@ -7,7 +7,7 @@ local THREAD = "thread"
 local RUN = "turn"
 
 local function item(id: string, kind: string): journal.ItemEntry
-    return {turnId = RUN, item = {id = id, type = kind}}
+    return {turnId = RUN, item = {id = id, type = kind, text = "payload for " .. id}}
 end
 
 local user = item("user", "userMessage")
@@ -15,65 +15,86 @@ local command = item("command", "commandExecution")
 local reasoning = item("reasoning", "reasoning")
 local reply = item("reply", "agentMessage")
 
-local request: journal.Request = function(method, params)
-    assert(method == "thread/items/list" and params.threadId == THREAD and params.turnId == RUN)
-    assert(params.sortDirection == "asc")
-    local cursor = params.cursor
-    if cursor == nil then
-        assert(params.limit == 1)
-        return {data = {user}, nextCursor = "audit-command"}
-    elseif type(cursor) == "table" then
-        local anchor = cursor :: {type: string, itemId: string}
-        assert(params.limit == 2 and anchor.type == "item")
-        if anchor.itemId == user.item.id then
-            return {data = {command}, nextCursor = "recover-rest"}
-        elseif anchor.itemId == command.item.id then
-            -- A new item-anchor request bypasses an item scoped to the continuation.
-            return {data = {reply}, nextCursor = json.null}
-        end
-        assert(anchor.itemId == reply.item.id)
-        return {data = {}, nextCursor = json.null}
-    end
-
-    if cursor == "recover-rest" then
-        assert(params.limit == 2)
-        return {data = {reasoning, reply}, nextCursor = json.null}
-    end
-    assert(params.limit == 1)
-    if cursor == "audit-command" then
-        return {data = {command}, nextCursor = "audit-reasoning"}
-    elseif cursor == "audit-reasoning" then
-        return {data = {reasoning}, nextCursor = "audit-reply"}
-    end
-    assert(cursor == "audit-reply")
-    return {data = {reply}, nextCursor = json.null}
-end
-
 local function main(ctx: sqlite.Context, args: {string})
     local path = assert(args[1], "expected a database path")
-    sqlite.with_open(ctx, path, function(db)
-        journal.initialize(db)
-        db:execute("INSERT INTO runs VALUES (?, 1, NULL)", {RUN})
-    end)
+    local mode = args[2] or "all"
+    local liveSeed = args[3] == "active"
+    local seeding = false
+    local request: journal.Request = function(method, params)
+        assert(method == "thread/items/list" and params.threadId == THREAD and params.turnId == RUN)
+        assert(params.sortDirection == "asc")
+        local cursor = params.cursor
+        if cursor == nil then
+            assert(params.limit == 1)
+            return {data = {user}, nextCursor = if seeding and liveSeed then json.null else "after-user"}
+        elseif type(cursor) == "table" then
+            local anchor = cursor :: {type: string, itemId: string}
+            assert(params.limit == 2 and anchor.type == "item")
+            if liveSeed and anchor.itemId == user.item.id then
+                return {data = {command}, nextCursor = "after-command"}
+            elseif anchor.itemId == reply.item.id then
+                return {data = {}, nextCursor = json.null}
+            end
+            -- A replacement anchor does not enumerate this continuation's items.
+            return {data = {reply}, nextCursor = json.null}
+        elseif cursor == "after-user" then
+            assert(params.limit == 1)
+            return {data = {command}, nextCursor = "after-command"}
+        elseif cursor == "after-command" then
+            assert(mode ~= "interrupt", "injected interruption after command checkpoint")
+            return {data = {}, nextCursor = "remaining-items"}
+        elseif cursor == "remaining-items" then
+            if params.limit == 2 then
+                return {data = {reasoning, reply}, nextCursor = json.null}
+            end
+            return {data = {reasoning}, nextCursor = "last-item"}
+        end
+        assert(cursor == "last-item" and params.limit == 1)
+        return {data = {reply}, nextCursor = json.null}
+    end
 
-    local seed: journal.Run = {id = RUN}
-    journal.checkpoint_first(ctx, path, request, THREAD, seed)
-    assert(seed.cursor == user.item.id)
-    local recovered = {id = RUN, cursor = seed.cursor}
-    assert(journal.catch_up(ctx, path, request, THREAD, recovered) == 3)
-    assert(recovered.cursor == reply.item.id)
-    assert(journal.catch_up(ctx, path, request, THREAD, recovered) == 0)
+    if mode == "seed" or mode == "all" or mode == "legacy" then
+        sqlite.with_open(ctx, path, function(db)
+            journal.initialize(db)
+            db:execute("INSERT INTO runs VALUES (?, 1, NULL)", {RUN})
+        end)
+        seeding = true
+        local seed: journal.Run = {id = RUN}
+        journal.checkpoint_first(ctx, path, request, THREAD, seed)
+        seeding = false
+        assert(seed.cursor == user.item.id)
+        if mode == "legacy" then
+            sqlite.with_open(ctx, path, function(db) db:execute("DROP TABLE page_checkpoints") end)
+        end
+        if mode ~= "all" then return end
+    end
 
-    local audited: {string} = {}
-    journal.audit(request, THREAD, RUN, function(entry)
-        table.insert(audited, entry.item.id)
-    end)
-    assert(table.concat(audited, ",") == "user,command,reasoning,reply")
+    local run: journal.Run = {id = RUN}
     sqlite.with_open(ctx, path, function(db)
-        local stored = db:query("SELECT item_id FROM events ORDER BY position").rows
-        assert(#stored == #audited)
-        for position, id in audited do
-            assert(stored[position][1] == id)
+        local cursor = db:query("SELECT cursor FROM runs WHERE id = ?", {RUN}).rows[1][1]
+        assert(type(cursor) == "string")
+        run.cursor = cursor
+    end)
+    local before = run.cursor
+    local added = journal.catch_up(ctx, path, request, THREAD, run)
+    assert(run.cursor == reply.item.id)
+    if mode == "resume" then
+        assert(before == command.item.id and added == 2)
+    elseif mode == "retry" then
+        assert(before == reply.item.id and added == 0)
+    else
+        assert(mode == "all" and added == 3)
+    end
+
+    local audited: {journal.ItemEntry} = {}
+    journal.audit(request, THREAD, RUN, function(entry) table.insert(audited, entry) end)
+    sqlite.with_open(ctx, path, function(db)
+        local stored = db:query("SELECT position, run_id, item_id, kind, payload FROM events ORDER BY position").rows
+        assert(#stored == 4 and #stored == #audited)
+        for position, entry in audited do
+            local row = stored[position]
+            assert(row[1] == position and row[2] == entry.turnId and row[3] == entry.item.id)
+            assert(row[4] == entry.item.type and row[5] == json.encode(entry.item))
         end
     end)
 end

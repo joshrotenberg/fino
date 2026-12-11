@@ -41,8 +41,29 @@ local function itemPage(
     return items, nextCursor
 end
 
-local function appendPage(ctx: sqlite.Context, path: string, run: Run, items: {ItemEntry})
-    local nextCursor = items[#items].item.id
+type Page = {token: string?, size: number}
+
+-- A side table keeps the original journal schema readable. An absent row on an
+-- existing run denotes a journal created before continuations were recorded.
+local function pageState(ctx: sqlite.Context, path: string, run: Run): Page?
+    return sqlite.with_open(ctx, path, function(db): Page?
+        db:execute([[CREATE TABLE IF NOT EXISTS page_checkpoints (
+            run_id TEXT PRIMARY KEY, token TEXT, page_size INTEGER NOT NULL
+        )]])
+        local row = assert(db:query([[
+            SELECT runs.cursor, p.token, p.page_size FROM runs
+            LEFT JOIN page_checkpoints p ON p.run_id = runs.id WHERE runs.id = ?
+        ]], {run.id}).rows[1], "missing journal run")
+        local anchor, token, size = row[1], row[2], row[3]
+        assert((if type(anchor) == "string" then anchor else nil) == run.cursor, "journal moved")
+        if type(size) ~= "number" then return nil end
+        return {token = if type(token) == "string" then token else nil, size = size}
+    end)
+end
+
+local function appendPage(ctx: sqlite.Context, path: string, run: Run, items: {ItemEntry},
+    previousToken: string?, nextToken: string?, size: number)
+    local nextCursor = if #items > 0 then items[#items].item.id else run.cursor
     sqlite.with_open(ctx, path, function(db)
         db:transaction(function(tx)
             local total = assert(tx:query("SELECT count(*) FROM events WHERE run_id = ?", {run.id}).rows[1])[1]
@@ -57,7 +78,12 @@ local function appendPage(ctx: sqlite.Context, path: string, run: Run, items: {I
             end
             assert(tx:execute([[
                 UPDATE runs SET cursor = ? WHERE id = ? AND cursor IS ?
-            ]], {nextCursor, run.id, run.cursor or sqlite.null}) == 1, "journal moved")
+                    AND (SELECT token FROM page_checkpoints WHERE run_id = runs.id) IS ?
+            ]], {nextCursor or sqlite.null, run.id, run.cursor or sqlite.null, previousToken or sqlite.null}) == 1,
+                "journal moved")
+            tx:execute([[INSERT INTO page_checkpoints (run_id, token, page_size) VALUES (?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET token = excluded.token, page_size = excluded.page_size
+            ]], {run.id, nextToken or sqlite.null, size})
             assert(tx:execute_many("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?)", rows) == #rows)
         end)
     end)
@@ -65,21 +91,55 @@ local function appendPage(ctx: sqlite.Context, path: string, run: Run, items: {I
 end
 
 local function checkpointFirst(ctx: sqlite.Context, path: string, request: Request, threadId: string, run: Run)
-    local items = itemPage(request, threadId, run.id, nil, 1)
+    assert(not pageState(ctx, path, run) and not run.cursor, "run is already checkpointed")
+    local items, nextToken = itemPage(request, threadId, run.id, nil, 1)
     assert(#items == 1, "Codex did not return the first persisted item")
-    appendPage(ctx, path, run, items)
+    appendPage(ctx, path, run, items, nil, nextToken, 1)
+end
+
+-- Old checkpoints have only an item ID. Reconstruct the continuation from the
+-- provider's ordered history before importing anything beyond the stored prefix.
+local function recoverLegacyPage(ctx: sqlite.Context, path: string, request: Request,
+    threadId: string, run: Run): Page
+    local stored = sqlite.with_open(ctx, path, function(db)
+        return db:query("SELECT item_id FROM events WHERE run_id = ? ORDER BY position", {run.id}).rows
+    end)
+    assert(#stored > 0 and stored[#stored][1] == run.cursor, "journal checkpoint disagrees with its events")
+    local cursor: string? = nil
+    local position = 1
+    repeat
+        local items, nextToken = itemPage(request, threadId, run.id, cursor, 1)
+        if #items > 0 then
+            assert(items[1].turnId == run.id and items[1].item.id == stored[position][1],
+                "journal prefix disagrees with provider history")
+            position += 1
+        end
+        cursor = nextToken
+        if position > #stored then
+            appendPage(ctx, path, run, {}, nil, cursor, 1)
+            return {token = cursor, size = 1}
+        end
+    until not cursor
+    error("provider history ended before the journal checkpoint")
 end
 
 local function catchUp(ctx: sqlite.Context, path: string, request: Request, threadId: string, run: Run): number
-    local cursor: Cursor? = if run.cursor then {type = "item", itemId = run.cursor} else nil
+    local state = pageState(ctx, path, run)
+    if not state and run.cursor then
+        state = recoverLegacyPage(ctx, path, request, threadId, run)
+    end
+    local token = if state then state.token else nil
+    local size = if state and token then state.size else RECOVERY_PAGE_SIZE
+    local cursor: Cursor? = token or (if run.cursor then {type = "item", itemId = run.cursor} else nil)
     local total = 0
     repeat
-        local items, nextCursor = itemPage(request, threadId, run.id, cursor, RECOVERY_PAGE_SIZE)
-        if #items > 0 then
-            appendPage(ctx, path, run, items)
+        local items, nextToken = itemPage(request, threadId, run.id, cursor, size)
+        if #items > 0 or token ~= nextToken then
+            appendPage(ctx, path, run, items, token, nextToken, size)
             total += #items
         end
-        cursor = nextCursor
+        cursor = nextToken
+        token = nextToken
     until cursor == nil
     return total
 end
