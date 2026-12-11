@@ -9,6 +9,10 @@ lua-conversion = ["dep:fino-convert"]
 mcp = ["dep:async-trait", "dep:axum", "dep:reqwest", "dep:sha2", "dep:tower-mcp", "mlua/serde", "tokio/fs", "tokio/process", "tokio/signal"]
 sqlite = ["dep:rusqlite"]
 
+[[example]]
+name = "bench_lua_conversion"
+required-features = ["lua-conversion"]
+
 [dependencies]
 async-trait = { version = "0.1", optional = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"], optional = true }
