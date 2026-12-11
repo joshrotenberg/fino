@@ -107,3 +107,21 @@ end
 - `close()` releases the HTTP response and discards buffered event data. The owning scope also releases the response on a deadline or cancellation. The decoder limits each raw line and the assembled data buffer to 1 MiB, including the newlines between data fields.
 
 [Event-stream specification](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) · [CLI and embedding fixture](../crates/fino/examples/sse-loopback.luau)
+
+## Run a streaming checksum service
+
+From the repository root, start the service in one terminal. The bundled TOML config selects `Cargo.lock`. To sample another file, set `file` to a path relative to the server's working directory or an absolute path. The SHA-256 input limit is 16 MiB.
+
+```sh
+fino crates/fino/examples/checksum-stream/server.luau crates/fino/examples/checksum-stream/service.toml
+```
+
+The service prints its loopback URL. In a second terminal, pass that URL to the client. Replace `PORT` with the port printed by the service.
+
+```sh
+fino crates/fino/examples/checksum-stream/client.luau http://127.0.0.1:PORT
+```
+
+`GET /watch` samples the file every 100 ms and streams JSON records as `checksum` events. The client validates each record's byte count and lowercase SHA-256 digest. After two samples it cancels the request scope, then calls `GET /snapshot` in a fresh scope and reads one record through EOF. The service handles one request at a time. It accepts the snapshot request after a write on the watch connection reports that the client disconnected. Press Ctrl-C in the service terminal to stop listening.
+
+The Rust fixture runs these same entries in two caller-owned VMs. Both grant HTTP and line output. The service VM supplies the TOML and file contents through its filesystem reader. [Service](../crates/fino/examples/checksum-stream/server.luau) · [Client](../crates/fino/examples/checksum-stream/client.luau) · [Embedding test](../crates/fino/tests/checksum_stream.rs) · [Runtime comparison](runtime-compatibility.md#server-sent-events)
