@@ -181,19 +181,23 @@ fn sqlite_agent_journal_recovers_multiple_provider_pages() -> Result<(), Box<dyn
     let root = tempfile::tempdir()?;
     for (seed, scenario) in [("seed", "paged"), ("seed", "active"), ("legacy", "older")] {
         let disk = root.path().join(format!("{scenario}.sqlite3"));
-        for mode in [seed, "interrupt", "resume", "retry"] {
+        for (mode, interruption) in [
+            (seed, None),
+            ("interrupt", Some("command")),
+            ("interrupt-empty", Some("empty")),
+            ("resume", None),
+            ("retry", None),
+        ] {
             let output = Command::new(FINO)
                 .arg(&entry)
                 .arg(&disk)
                 .args([mode, scenario])
                 .output()?;
             let stderr = String::from_utf8_lossy(&output.stderr);
-            if mode == "interrupt" {
+            if let Some(checkpoint) = interruption {
                 assert!(!output.status.success());
-                assert!(
-                    stderr.contains("injected interruption after command checkpoint"),
-                    "{stderr}"
-                );
+                let expected = format!("injected interruption after {checkpoint} checkpoint");
+                assert!(stderr.contains(&expected), "{stderr}");
             } else {
                 assert!(output.status.success(), "{scenario} {mode}: {stderr}");
             }
