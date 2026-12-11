@@ -5,7 +5,7 @@ use std::{
 
 use http_body_util::{BodyExt, Full};
 use hyper::{
-    HeaderMap, Method, Request, StatusCode, Uri,
+    HeaderMap, Method, Request, Response, StatusCode, Uri,
     body::{Bytes, Incoming},
     client::conn::http1,
     header::{self, HeaderValue},
@@ -15,6 +15,7 @@ use mlua::{AnyUserData, Error, Lua, Table, Value};
 use tokio::{
     net::TcpStream,
     sync::{Semaphore, mpsc, oneshot},
+    task::JoinHandle,
 };
 
 use super::{
@@ -23,12 +24,20 @@ use super::{
 };
 use crate::{InterruptHandle, task_resources::ResourceOwner};
 
+mod redirect;
+
 type Head = (StatusCode, HeaderMap);
 type Part = Result<Bytes, HttpError>;
 
+const MAX_REDIRECTS: i64 = 10;
+
 struct Outgoing {
     address: SocketAddr,
-    request: Request<Full<Bytes>>,
+    uri: Uri,
+    method: Method,
+    fields: HeaderMap,
+    body: Bytes,
+    max_redirects: u8,
 }
 
 impl Outgoing {
@@ -80,6 +89,7 @@ impl Outgoing {
         let mut method = Method::GET;
         let mut fields = HeaderMap::new();
         let mut body = Bytes::new();
+        let mut max_redirects = 0;
         match options {
             Value::Nil => {}
             Value::Table(options) => {
@@ -102,6 +112,17 @@ impl Outgoing {
                             }
                             body = Bytes::copy_from_slice(&data.as_bytes());
                         }
+                        b"max_redirects" => match value {
+                            Value::Integer(limit) if (0..=MAX_REDIRECTS).contains(&limit) => {
+                                max_redirects = limit as u8;
+                            }
+                            _ => {
+                                return Err(HttpError::lua(
+                                    "invalid",
+                                    "max_redirects must be an integer between 0 and 10",
+                                ));
+                            }
+                        },
                         _ => return Err(HttpError::lua("invalid", "unknown request option")),
                     }
                 }
@@ -114,6 +135,10 @@ impl Outgoing {
                 "CONNECT tunnels are outside the HTTP request API",
             ));
         }
+        if max_redirects != 0 {
+            fluent_uri::Uri::parse(text.as_ref())
+                .map_err(|error| HttpError::lua("invalid", error))?;
+        }
         fields
             .try_insert(
                 header::HOST,
@@ -124,38 +149,73 @@ impl Outgoing {
         fields
             .try_insert(header::CONNECTION, HeaderValue::from_static("close"))
             .map_err(|error| HttpError::lua("invalid", error))?;
-        let mut target = uri.path().to_owned();
+        Ok(Self {
+            address: SocketAddr::new(address, port),
+            uri,
+            method,
+            fields,
+            body,
+            max_redirects,
+        })
+    }
+
+    fn request(&self) -> Result<Request<Full<Bytes>>, HttpError> {
+        let mut target = self.uri.path().to_owned();
         if target.is_empty() {
             target.push('/');
         }
-        if let Some(query) = uri.query() {
+        if let Some(query) = self.uri.query() {
             target.push('?');
             target.push_str(query);
         }
         let mut request = Request::builder()
-            .method(method)
+            .method(self.method.clone())
             .uri(target)
-            .body(Full::new(body))
-            .map_err(|error| HttpError::lua("invalid", error))?;
-        *request.headers_mut() = fields;
-        Ok(Self {
-            address: SocketAddr::new(address, port),
-            request,
-        })
+            .body(Full::new(self.body.clone()))
+            .map_err(|error| HttpError::new("invalid", error))?;
+        *request.headers_mut() = self.fields.clone();
+        Ok(request)
     }
 
-    async fn send(self) -> Result<hyper::Response<Incoming>, HttpError> {
+    async fn send(
+        &self,
+    ) -> Result<(Response<Incoming>, JoinHandle<Result<(), hyper::Error>>), HttpError> {
+        let request = self.request()?;
         let socket = TcpStream::connect(self.address)
             .await
             .map_err(|error| HttpError::new("connect", error))?;
         let (mut sender, connection) = http1::handshake(TokioIo::new(socket))
             .await
             .map_err(|error| HttpError::new("protocol", error))?;
-        tokio::spawn(connection);
-        sender
-            .send_request(self.request)
+        let driver = tokio::spawn(connection);
+        let response = sender
+            .send_request(request)
             .await
-            .map_err(|error| HttpError::new("protocol", error))
+            .map_err(|error| HttpError::new("protocol", error))?;
+        Ok((response, driver))
+    }
+
+    async fn response(mut self) -> Result<Response<Incoming>, HttpError> {
+        let mut remaining = self.max_redirects;
+        loop {
+            let (response, driver) = self.send().await?;
+            if self.max_redirects == 0 {
+                return Ok(response);
+            }
+            let status = response.status();
+            let Some(target) = redirect::target(&self.uri, status, response.headers(), remaining)?
+            else {
+                return Ok(response);
+            };
+            // A redirect body can be arbitrarily large or never finish.
+            drop(response);
+            driver.abort();
+            let _ = driver.await;
+
+            self.uri = target;
+            redirect::rewrite_request(status, &mut self.method, &mut self.fields, &mut self.body);
+            remaining -= 1;
+        }
     }
 }
 
@@ -164,7 +224,7 @@ async fn stream(
     ready: oneshot::Sender<Result<Head, HttpError>>,
     chunks: mpsc::Sender<Part>,
 ) {
-    let (parts, mut body) = match outgoing.send().await {
+    let (parts, mut body) = match outgoing.response().await {
         Ok(response) => response.into_parts(),
         Err(error) => {
             let _ = ready.send(Err(error));

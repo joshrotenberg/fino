@@ -14,6 +14,9 @@ use fino::{
     mlua::{self, Lua},
 };
 
+#[path = "http_loopback/redirects.rs"]
+mod redirects;
+
 const TRANSCRIPT: &str = concat!(
     "loopback streamed typed binary data\n",
     "deadline settled\n",
@@ -149,10 +152,20 @@ end)
     )?;
     let header = lua.create_table_from([("name", "transfer-encoding"), ("value", "chunked")])?;
     let options = lua.create_table_from([("headers", lua.create_sequence_from([header])?)])?;
+    let redirects = lua.create_table_from([("max_redirects", 11)])?;
+    let fractional = lua.create_table_from([("max_redirects", 1.5)])?;
+    let negative = lua.create_table_from([("max_redirects", -1)])?;
+    let string = lua.create_table_from([("max_redirects", "1")])?;
+    let opt_in = lua.create_table_from([("max_redirects", 1)])?;
     for (url, options) in [
         ("https://127.0.0.1", None),
         ("http://localhost:0", None),
         ("http://127.0.0.1:1/", Some(options)),
+        ("http://127.0.0.1:1/", Some(redirects)),
+        ("http://127.0.0.1:1/", Some(fractional)),
+        ("http://127.0.0.1:1/", Some(negative)),
+        ("http://127.0.0.1:1/", Some(string)),
+        ("http://127.0.0.1:1/bad%escape", Some(opt_in)),
     ] {
         let error = script.call::<String>((&ctx, url, options)).unwrap_err();
         let failure = error.downcast_ref::<HttpError>().expect("typed HTTP error");

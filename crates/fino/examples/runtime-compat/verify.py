@@ -1,6 +1,8 @@
 """Run the compatibility fixtures against the pinned releases."""
 
 import argparse
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+from threading import Thread
+from urllib.parse import urlsplit
 
 
 HERE = Path(__file__).resolve().parent
@@ -157,6 +161,63 @@ def check_http(fino, lune, lute):
     expect("Lute HTTP", run([lute, "run", HERE / "lute-http.luau"], env=env), [HTTP])
     expect("Fino HTTP", run([fino, HERE.parent / "http-loopback.luau"]), ["loopback streamed typed binary data"])
     print("HTTP: Lune and Lute passed the buffered loopback probe; Fino passed its streaming loopback probe")
+
+
+def check_http_redirects(fino, lune, lute):
+    hits = Counter()
+
+    class Redirects(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            # Lune sends absolute-form request targets even on a direct connection.
+            path = urlsplit(self.path).path
+            hits[path] += 1
+            base = f"http://127.0.0.1:{self.server.server_port}"
+            routes = {
+                "/absolute": (302, f"{base}/middle", b""),
+                "/relative": (302, "./middle", b""),
+                "/bare-relative": (302, "middle", b""),
+                "/middle": (307, f"{base}/final", b""),
+                "/final": (200, None, b"done"),
+                "/loop": (302, f"{base}/loop", b""),
+            }
+            status, location, body = routes.get(path, (404, None, b""))
+            if path == "/loop" and hits[path] > 24:
+                status, location, body = 508, None, b"fixture cap"
+            self.send_response(status)
+            if location is not None:
+                self.send_header("Location", location)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    cases = [
+        ("Fino", [fino, HERE / "fino-http-redirects.luau"], "200:done", "200:done", "error", 3),
+        ("Lune", [lune, "run", HERE / "lune-http-redirects.luau"], "302:", "error", "error", 11),
+        ("Lute", [lute, "run", HERE / "lute-http-redirects.luau"], "200:done", "200:done", "508:fixture cap", 25),
+    ]
+    env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+    with HTTPServer(("127.0.0.1", 0), Redirects) as listener:
+        url = f"http://127.0.0.1:{listener.server_port}"
+        server = Thread(target=listener.serve_forever)
+        server.start()
+        try:
+            for name, command, relative, bare, loop, requests in cases:
+                hits.clear()
+                result = run([*command, url], env=env)
+                expect(f"{name} HTTP redirects", result,
+                       [f"absolute=200:done relative={relative} bare={bare} loop={loop}"])
+                deliveries = 1 if name == "Lune" else 3
+                expected = {"/absolute": 1, "/relative": 1, "/bare-relative": 1, "/middle": deliveries,
+                            "/final": deliveries, "/loop": requests}
+                if hits != expected:
+                    raise SystemExit(f"{name} HTTP redirects: expected {expected!r}, got {dict(hits)!r}")
+        finally:
+            listener.shutdown()
+            server.join()
+    print("HTTP redirects: Fino bounded the chain, Lune stopped at relative Locations, and Lute reached the fixture cap")
 
 
 def check_mkdir(name, command, scratch):
@@ -708,7 +769,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_scheduler, check_http):
+    for check in (check_scheduler, check_http, check_http_redirects):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

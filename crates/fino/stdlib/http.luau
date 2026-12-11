@@ -3,7 +3,7 @@ local task = require("@fino/task-types")
 
 export type Header = {name: string, value: string}
 export type Headers = {Header}
-export type RequestOptions = {method: string?, headers: Headers?, body: string?}
+export type RequestOptions = {method: string?, headers: Headers?, body: string?, max_redirects: number?}
 
 export type Response = {
     read status: number,

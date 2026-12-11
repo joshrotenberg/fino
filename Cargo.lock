@@ -539,6 +539,7 @@ dependencies = [
  "axum",
  "cc",
  "csv",
+ "fluent-uri",
  "full_moon",
  "glob",
  "http-body-util",

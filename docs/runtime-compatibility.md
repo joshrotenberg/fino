@@ -31,8 +31,10 @@ python3 crates/fino/examples/runtime-compat/verify.py \
 ./target/debug/fino check crates/fino/examples/runtime-compat/fino-scheduler.luau
 ./target/debug/fino check crates/fino/examples/task-scope.luau
 ./target/debug/fino check crates/fino/examples/http-loopback.luau
+./target/debug/fino check crates/fino/examples/runtime-compat/fino-http-redirects.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-scheduler.luau crates/fino/examples/runtime-compat/lute-http.luau
+/path/to/lute check crates/fino/examples/runtime-compat/lute-http-redirects.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-paths.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-mkdir.luau
 /path/to/lute check crates/fino/examples/runtime-compat/lute-rmdir.luau
@@ -232,6 +234,17 @@ All three captured the same stdout and stderr, preserved an argument with spaces
 On macOS arm64, all three passed the same strict scheduler assertions. Spawn runs before returning, deferred and delayed work stay queued until the caller yields, wait reports at least the requested time, and the cancelled timer never runs. The full pinned verifier also runs Fino's scope cancellation and same-VM restart fixture. [Shared scheduler workload](../crates/fino/examples/runtime-compat/scheduler-workload.luau)
 
 The verifier runs HTTP in separate processes and reports its result even if the scheduler probe fails. Lune and Lute share the buffered workload, and Fino runs its streaming loopback fixture. Fino's HTTP integration tests also exercise deadline and cancellation against an independent peer. Cross-runtime streaming, deadline, and cancellation comparisons remain open. [Upstream HTTP workload](../crates/fino/examples/runtime-compat/http-workload.luau) · [Fino HTTP tests](../crates/fino/tests/http_loopback.rs)
+
+### HTTP redirects
+
+On macOS arm64, all three runtimes followed the same two-hop absolute redirect chain on a shared loopback server. The shared probe obtained these results.
+
+| Probe | Fino with `max_redirects = 2` | Lune 0.11.2 | Lute 1.0.0 |
+| --- | --- | --- | --- |
+| Relative then absolute `Location` | Reached the final response with `./middle` and `middle`. | Returned 302 for `./middle` and raised for `middle`. | Reached the final response with either spelling. |
+| Self-redirect loop | Raised after three requests, including the initial request. | Raised after eleven requests, including the initial request. | Continued until the fixture returned 508 on request 25. |
+
+Fino's default returns the first response. The opt-in limit applies within one task scope and permits only same-origin hops. A separate Fino test checks request method and body handling, connection cleanup, and a deadline on a later hop. [Shared redirect workload](../crates/fino/examples/runtime-compat/http-redirect-workload.luau) · [Fino redirect contract](http.md#redirects)
 
 ## First compatibility choices
 

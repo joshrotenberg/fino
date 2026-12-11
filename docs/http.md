@@ -26,9 +26,19 @@ end)
 ```
 
 - `http.request(ctx, scope, url, options?)` waits for response headers and returns `status`, `headers`, `read(size?)`, and `close()`. A read yields until bytes arrive and returns `nil` at EOF. Read sizes range from 1 byte to 16 KiB. EOF and explicit close both release the connection.
-- Request options are `method` (default `GET`), `headers`, and `body`. Headers are an array of `{name, value}` pairs, with duplicates represented as separate entries. Request and response bodies are byte strings. Requests have a 1 MiB body limit, and the provider supplies Host, connection, and framing headers.
+- Request options are `method` (default `GET`), `headers`, `body`, and `max_redirects`. Headers are an array of `{name, value}` pairs, with duplicates represented as separate entries. Request and response bodies are byte strings. Requests have a 1 MiB body limit, and the provider supplies Host, connection, and framing headers.
 - `http.listen(ctx, scope, port?)` binds `127.0.0.1`. Omit the port or pass zero to allocate one. The server exposes its `url`, `accept()`, and `close()`. Each accepted exchange exposes `method`, `target` (path and query for a normal request), `headers`, and the buffered request `body`. Call `respond(status, headers?)` to start the streamed response. The writer's `write(data)` reports whether it queued all the bytes, and `close()` marks the end of the body. Each listener reads up to eight connections concurrently, with ten-second limits on receiving request headers and bodies.
-- The client grant allows outbound plain `http://` requests to IPv4 or bracketed IPv6 literals and to `localhost`, with port 80 as the default. `localhost` resolves to IPv4 loopback. Each request opens its own connection. DNS, redirects, and TLS are later work.
+- The client grant allows outbound plain `http://` requests to IPv4 or bracketed IPv6 literals and to `localhost`, with port 80 as the default. `localhost` resolves to IPv4 loopback. Each request opens its own connection. DNS and TLS are later work.
 - Use `task.with_timeout` around a scope for a deadline. Call `scope.cancel()` to cancel its operations. Either path closes owned sockets before returning. Respond to accepted exchanges and close their writers to finish them within a running server scope. The provider allows up to 32 active requests and listeners per context. Provider errors reach Rust as `fino::HttpError` with a `kind`, and HTTP statuses such as `404` appear in the response. [Operation deadlines](task-scheduler.md#operation-deadlines)
 
 The example waits for the client to acknowledge the first response bytes before sending the rest. The tests also use an independent loopback peer to observe disconnection after a deadline and explicit cancellation, then answer a follow-up request on the same peer. [Runnable Luau fixture](../crates/fino/examples/http-loopback.luau) · [CLI and embedding tests](../crates/fino/tests/http_loopback.rs)
+
+## Redirects
+
+```luau
+local response = http.request(ctx, scope, url, {max_redirects = 2})
+```
+
+`max_redirects` is an integer from 0 through 10 and defaults to 0, which returns the first response. Enabling redirects validates the initial URL as an RFC 3986 URI before connecting. On 301, 302, 303, 307, and 308, the standard provider follows a single `Location` at the same scheme, host, and effective port. Host spelling must match apart from ASCII case. Relative references are resolved against the current URL, and fragments are omitted from requests. Missing `Location` leaves the response available to the caller. Invalid targets, credentials in redirect URLs, cross-origin targets, multiple `Location` fields, and exhausted limits raise a typed `HttpError` with kind `redirect`. [HTTP redirect semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4)
+
+301 and 302 convert POST to GET. 303 uses GET or keeps HEAD. Those conversions discard the request body and its content-specific headers. 307 and 308 preserve the method and body. Caller headers such as `Authorization` and `Cookie` are replayed on same-origin hops. Fino discards intermediate responses and closes their connections before starting the next hop. The same task scope and deadline cover the entire chain, and the final response still streams through `read`. [Redirect tests](../crates/fino/tests/http_loopback/redirects.rs)
