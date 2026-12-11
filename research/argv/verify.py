@@ -56,6 +56,11 @@ def verify_cases(name, command):
             assert not p.stdout and expected in p.stderr, p
         if name.endswith("cli_builder"):
             assert output.splitlines()[-1].split() == ["status", "2" if invalid else "0"], p
+    if name.endswith("cli_builder"):
+        missing = run([*command, "journal"])
+        assert missing.returncode == 0, missing
+        assert missing.stdout.splitlines()[0] == "error: expected journal replay", missing
+        assert missing.stdout.splitlines()[-1].split() == ["status", "2"], missing
     print(f"{name}: both commands, alias, defaults, help and invalid inputs passed")
 
 
@@ -71,6 +76,8 @@ def checked(fino, path, expression, expected=None):
 def study(opts, tmp):
     assert hashlib.sha256(opts.cli_builder.read_bytes()).hexdigest() == ARCHIVE_SHA
     assert hashlib.sha256(opts.lute_cli.read_bytes()).hexdigest() == BATTERY_SHA
+    lua = run([opts.lua, "-v"])
+    assert lua.returncode == 0 and (lua.stdout + lua.stderr).split()[:2] == ["Lua", "5.5.1"], lua
     assert run([opts.lune, "--version"]).stdout.strip() == "lune 0.11.2"
     assert run([opts.lute, "--version"]).stdout.strip() == "1.0.0"
     with tarfile.open(opts.cli_builder) as archive:

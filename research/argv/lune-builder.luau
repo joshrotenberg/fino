@@ -22,7 +22,7 @@ local replay = b.command.new():setName("replay")
         print(string.format("%s %d", ctx.commandArguments.database, n))
     end):build()
 local app = b.cli.new():setName("probe"):addCommand(summary)
-    :addCommand(b.command.new():setName("journal"):setCallback(function() print("expected journal replay") end):addSubCommand(replay):build())
+    :addCommand(b.command.new():setName("journal"):setCallback(function() problem = "error: expected journal replay" end):addSubCommand(replay):build())
 app:configure({ansiColorEnabled = false, completions = false, output = print})
 local status = app:run(process.args)
 if problem then print(problem) end
