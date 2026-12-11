@@ -72,6 +72,7 @@ assert(d("0x10") == 16 and d("0o17") == 15 and d("+003") == 3 and d("-1.5e2") ==
 assert(d("9007199254740991") == 9007199254740991 and d("-9007199254740991") == -9007199254740991)
 assert(d("TrUe") == "TrUe" and d("OFF") == "OFF" and d("2026-12-10") == "2026-12-10")
 assert(d("'False'") == "False" and d("|-\n  null") == "null" and d(">-\n  a\n  b") == "a b")
+assert(d([["x\u0001y"]]) == "x" .. string.char(1) .. "y")
 local keys = d("{123: a, true: b, '': c, é: d}")
 assert(keys["123"] == "a" and keys["true"] == "b" and keys[""] == "c" and keys["é"] == "d")
 return {}
@@ -90,6 +91,11 @@ fn rejects_unsupported_data_at_a_source_location_and_bounds_input() -> mlua::Res
     let decode: Function = fino::load_module(&lua, &path)?.raw_get("decode")?;
     for (input, why) in [
         ("", "expected one YAML document"),
+        ("a: x\u{1}y", "line 1, column 5: invalid literal"),
+        ("\"x\u{7f}y\"", "line 1, column 3: invalid literal"),
+        ("a: 1\r\né: x\u{0}", "line 2, column 5: invalid literal"),
+        ("[1", "line 1, column 3:"),
+        ("a: 1\r\nb: [é", "line 2, column 6:"),
         ("a: null\n'a': 2", "line 2, column 1: duplicate mapping key"),
         ("a: 1\n---\nb: 2", "line 2, column 1: multiple"),
         ("[&x hi, *x]", "anchors, aliases and explicit tags"),

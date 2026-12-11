@@ -36,6 +36,7 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
             Decoder {
                 lua,
                 null: &null,
+                eof: validate_source(source)?,
                 parser: Parser::new_from_str(source),
             }
             .document()
@@ -43,6 +44,41 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     )?;
     exports.set_readonly(true);
     Ok(exports)
+}
+
+// This configuration profile accepts YAML's printable source character set.
+// Double-quoted escape sequences can still express control characters in values.
+fn validate_source(source: &str) -> mlua::Result<Marker> {
+    let mut line = 1;
+    let mut col = 0;
+    let mut count = 0;
+    let mut after_cr = false;
+    for ch in source.chars() {
+        match ch {
+            '\r' => {
+                line += 1;
+                col = 0;
+            }
+            '\n' => {
+                if !after_cr {
+                    line += 1;
+                }
+                col = 0;
+            }
+            '\t' | ' '..='~' | '\u{85}' | '\u{a0}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}' => {
+                col += 1
+            }
+            _ => {
+                return Err(located(
+                    Marker::new(count, line, col),
+                    "invalid literal source character",
+                ));
+            }
+        }
+        after_cr = ch == '\r';
+        count += 1;
+    }
+    Ok(Marker::new(count, line, col))
 }
 
 fn located(at: Marker, message: &str) -> Error {
@@ -57,6 +93,7 @@ struct Decoder<'lua, 'input> {
     lua: &'lua Lua,
     null: &'lua Table,
     parser: Parser<'input, StrInput<'input>>,
+    eof: Marker,
 }
 
 impl<'input> Decoder<'_, 'input> {
@@ -65,7 +102,16 @@ impl<'input> Decoder<'_, 'input> {
         self.parser
             .next()
             .ok_or_else(|| Error::runtime("yaml.decode: unexpected end of stream"))?
-            .map_err(|e| located(*e.marker(), e.info()))
+            .map_err(|error| {
+                let at = *error.marker();
+                // The scanner can advance to a synthetic newline at EOF.
+                let at = if (at.line(), at.col()) > (self.eof.line(), self.eof.col()) {
+                    self.eof
+                } else {
+                    at
+                };
+                located(at, error.info())
+            })
     }
 
     fn document(mut self) -> mlua::Result<Value> {
