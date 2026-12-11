@@ -41,7 +41,7 @@ python3 -B scripts/lua_conversion_named_compat.py \
   target/lua-enabled/debug/fino target/lua-disabled/debug/fino
 ```
 
-Pass `--archives DIRECTORY` for a local copy of `lunajson-1.2.3-1.src.rock`. Both paths exercise decoding, encoding, SAX parsing from a string, strict caller checks, alias identity, and an authored decoder failure. The fixture also checks relocated source and bytecode executables after removing the sources and dependency manifests.
+Pass `--archives DIRECTORY` for a local copy of `lunajson-1.2.3-1.src.rock`. Both paths exercise decoding, encoding, SAX parsing from a string, strict caller checks, alias identity, and an authored decoder failure. The fixture moves the source and bytecode executables to a separate recipient directory and tests them after removing the build directory, sources, and dependency manifests.
 
 Lunajson's SAX module captures `io.open` when it loads. The fixture supplies a temporary `io.open` function that rejects file access, then restores the VM's previous `io` after loading the package. The JSON and SAX string APIs need no file access.
 

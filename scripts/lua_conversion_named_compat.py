@@ -31,9 +31,10 @@ def check_output(binary, root, *entry):
         raise ValueError(f"unexpected Lunajson output: {output.stdout!r}")
 
     invalid = run(binary, root, *entry, "invalid", status=1)
+    diagnostic = invalid.stderr.replace("\\", "/")
     # The staged module adds one dialect-marker line to the upstream source.
-    require_text(invalid.stderr, "lunajson/decoder.lua:37: parse error at 5: invalid value")
-    require_text(invalid.stderr, "main.luau:32:")
+    require_text(diagnostic, "lunajson/decoder.lua:37: parse error at 5: invalid value")
+    require_text(diagnostic, "main.luau:32:")
     file = run(binary, root, *entry, "file", status=1)
     require_text(file.stderr, "this fixture only parses strings")
 
@@ -75,17 +76,21 @@ def qualify(enabled, disabled, archives):
         unavailable = run(disabled, source, "main.luau", status=1)
         require_text(unavailable.stderr, "build with --features lua-conversion")
 
-        relocated = root / "relocated"
-        relocated.mkdir()
+        build = root / "build"
+        recipient = root / "recipient"
+        build.mkdir()
+        recipient.mkdir()
         suffix = ".exe" if os.name == "nt" else ""
-        source_app = relocated / f"lunajson-source{suffix}"
-        bytecode_app = relocated / f"lunajson-bytecode{suffix}"
+        source_app = build / f"lunajson-source{suffix}"
+        bytecode_app = build / f"lunajson-bytecode{suffix}"
         run(enabled, source, "build", "main.luau", "-o", str(source_app))
         run(disabled, emitted, "build", "--bytecode", "main.luau", "-o", str(bytecode_app))
-        shutil.rmtree(source)
-        shutil.rmtree(emitted)
-        check_output(source_app, relocated)
-        check_output(bytecode_app, relocated)
+        source_app = source_app.rename(recipient / source_app.name)
+        bytecode_app = bytecode_app.rename(recipient / bytecode_app.name)
+        for tree in (build, source, emitted):
+            shutil.rmtree(tree)
+        check_output(source_app, recipient)
+        check_output(bytecode_app, recipient)
         print("Pinned Lunajson passed named on-load, ahead-of-time, and relocated bundle qualification.")
 
 
