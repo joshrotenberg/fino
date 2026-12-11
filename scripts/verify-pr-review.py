@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Exercise the Fino review runner without credentials or a live provider."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def synthetic_reviewer():
+    args = sys.argv[1:]
+    assert args[:4] == ["--ask-for-approval", "never", "exec", "--sandbox"]
+    assert args[4:10] == [
+        "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+        "--skip-git-repo-check", "--disable",
+    ]
+    for feature in ("multi_agent", "multi_agent_v2", "plugins"):
+        assert feature in args and args[args.index(feature) - 1] == "--disable"
+    assert args[-1] == "-"
+    schema = Path(args[args.index("--output-schema") + 1])
+    result = Path(args[args.index("--output-last-message") + 1])
+    assert json.loads(schema.read_text())["properties"]["outcome"]["enum"] == ["findings", "clear"]
+    prompt = sys.stdin.read()
+    spec = json.loads(os.environ["FINO_REVIEW_TEST_SPEC"])
+    assert f"PR #{spec['pr']}" in prompt
+    assert f"head {spec['head']} against base {spec['base']}" in prompt
+    launch = Path.cwd().resolve()
+    subject = Path(spec["checkout"])
+    assert launch != subject and not launch.is_relative_to(subject)
+    assert not (launch / "AGENTS.md").exists()
+    assert schema.resolve().parent == launch and result.resolve().parent == launch
+    assert Path(os.environ["TMPDIR"]).resolve() == launch
+    command = next(line for line in prompt.splitlines() if line.startswith("git --no-pager"))
+    assert shlex.split(command) == [
+        "git", "--no-pager", "-C", str(subject), "diff", "--no-ext-diff",
+        "--no-textconv", spec["base"], spec["head"], "--",
+    ]
+    Path(spec["proof"]).write_text(json.dumps({
+        "pid": os.getpid(), "scratch": [str(schema), str(result), str(launch)]
+    }))
+
+    mode = spec["mode"]
+    if mode == "timeout":
+        time.sleep(30)
+    if mode == "mutation":
+        (subject / "introduced-by-peer").write_text("untracked\n")
+    if mode == "attach":
+        git(subject, "switch", "-qc", "unexpected-branch")
+    if mode == "missing-result":
+        return 0
+
+    finding = {
+        "path": spec["path"] if mode != "wrong-path" else "unrelated.txt",
+        "line": spec["line"] if mode != "wrong-line" else 1_000_000,
+        "severity": "P1",
+        "title": "Synthetic review finding",
+        "detail": "A caller can trigger the failure with an empty batch.",
+    }
+    report = {"outcome": "findings", "findings": [finding]}
+    if mode in ("clear", "mutation", "attach", "nonzero"):
+        report = {"outcome": "clear", "findings": []}
+    if mode == "extra-report-field":
+        report["unexpected"] = True
+    if mode == "extra-finding-field":
+        finding["unexpected"] = True
+    if mode == "false-clear":
+        report["outcome"] = "clear"
+    result.write_text(json.dumps(report))
+    if mode == "nonzero":
+        sys.stderr.write("provider unavailable\n")
+        return 7
+    return 0
+
+
+def git(checkout, *args):
+    return subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", *args],
+        cwd=checkout, check=True, capture_output=True, text=True, timeout=10,
+    ).stdout.strip()
+
+
+def assert_reaped(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return
+    raise AssertionError(f"reviewer {pid} still exists after Fino returned")
+
+
+def verify(fino, scratch):
+    entry = Path(__file__).with_name("pr-review.luau").resolve()
+    subprocess.run([fino, "check", entry], check=True, timeout=10)
+    peer = scratch / "fake codex"
+    peer.write_bytes(Path(__file__).read_bytes())
+    peer.chmod(0o700)
+    caller = scratch / "caller"
+    caller.mkdir()
+    checkout = scratch / "subject's checkout"
+    checkout.mkdir()
+    git(checkout, "init", "-q")
+    git(checkout, "config", "user.name", "Review Fixture")
+    git(checkout, "config", "user.email", "review-fixture@example.invalid")
+    changed = checkout / "changed file.luau"
+    changed.write_text("local size = 1\nreturn size\n")
+    (checkout / "unrelated.txt").write_text("untouched\n")
+    (checkout / "AGENTS.md").write_text("Candidate instructions must stay out of reviewer startup.\n")
+    (checkout / "nested").mkdir()
+    (checkout / "nested" / "tracked.txt").write_text("nested\n")
+    git(checkout, "add", ".")
+    git(checkout, "commit", "-qm", "base")
+    base = git(checkout, "rev-parse", "HEAD")
+    changed.write_text("local size = 0\nreturn size")
+    git(checkout, "commit", "-qam", "head")
+    head = git(checkout, "rev-parse", "HEAD")
+    git(checkout, "switch", "--detach", head)
+    proof = scratch / "peer.json"
+
+    def run(mode, *, expected_error=None, requested_head=head, location=checkout, reviewer=peer, launches=True):
+        proof.unlink(missing_ok=True)
+        spec = {
+            "pr": 29, "mode": mode, "path": changed.name, "line": 2, "base": base, "head": head,
+            "checkout": str(checkout.resolve()), "proof": str(proof),
+        }
+        env = {**os.environ, "TMPDIR": str(checkout), "FINO_REVIEW_TEST_SPEC": json.dumps(spec)}
+        result = subprocess.run(
+            [fino, entry, location, "29", base, requested_head, reviewer, "1500" if mode == "timeout" else "5000"],
+            cwd=caller, env=env, capture_output=True, text=True, timeout=12,
+        )
+        if launches:
+            assert proof.exists(), (mode, result)
+            evidence = json.loads(proof.read_text())
+            assert_reaped(evidence["pid"])
+            assert all(not Path(path).exists() for path in evidence["scratch"]), evidence
+        else:
+            assert not proof.exists(), (mode, result)
+        if expected_error:
+            assert result.returncode != 0 and result.stdout == "" and expected_error in result.stderr, (mode, result)
+            return None
+        assert result.returncode == 0 and len(result.stdout.splitlines()) == 1, (mode, result)
+        report = json.loads(result.stdout)
+        assert (report["provider"], report["pr"], report["base"], report["head"]) == (
+            "codex", 29, base, head
+        ), report
+        return report
+
+    report = run("findings")
+    assert report["outcome"] == "findings"
+    assert len(report["findings"]) == 1
+    assert (report["findings"][0]["path"], report["findings"][0]["line"]) == (changed.name, 2)
+    report = run("clear", reviewer="../fake codex")
+    assert report["outcome"] == "clear" and report["findings"] == []
+    run("wrong-path", expected_error="outside the pinned diff")
+    run("wrong-line", expected_error="outside the pinned file")
+    run("false-clear", expected_error="outcome does not match")
+    run("extra-report-field", expected_error="unexpected review property: unexpected")
+    run("extra-finding-field", expected_error="unexpected review property: unexpected")
+    run("missing-result", expected_error="did not write a review result")
+    run("nonzero", expected_error="status 7: provider unavailable")
+    run("mutation", expected_error="checkout must be clean")
+    (checkout / "introduced-by-peer").unlink()
+    run("attach", expected_error="checkout must be detached")
+    run("findings", expected_error="checkout must be detached", launches=False)
+    git(checkout, "switch", "--detach", head)
+
+    run("findings", location=checkout / "nested", expected_error="point to the worktree root", launches=False)
+    changed.write_text("dirty")
+    run("findings", expected_error="checkout must be clean", launches=False)
+    git(checkout, "restore", "--", changed.name)
+    run("findings", requested_head="1" * 40, expected_error="checkout HEAD is", launches=False)
+    run("timeout", expected_error="exceeded 1500 ms deadline")
+    assert run("clear")["outcome"] == "clear"
+    assert git(checkout, "status", "--porcelain") == ""
+    print("Fino review runner passed: pinned findings, clear, fail-closed cases, timeout and cleanup.")
+
+
+def main():
+    if sys.argv[1:2] == ["--ask-for-approval"]:
+        return synthetic_reviewer()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fino", type=lambda path: Path(path).resolve(), required=True)
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="fino-pr-review-test-") as directory:
+        verify(options.fino, Path(directory))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
