@@ -58,22 +58,29 @@ impl fmt::Display for Diagnostic {
 
 impl std::error::Error for Diagnostic {}
 
-/// Return the dialect selected by a Fino marker on the first nonblank line.
+/// Return the dialect selected by a Fino marker after an optional shebang.
 pub fn marked_dialect(source: &str) -> Option<Dialect> {
     dialect_marker(source).map(|(dialect, _)| dialect)
 }
 
 fn dialect_marker(source: &str) -> Option<(Dialect, Range<usize>)> {
-    let leading = source.trim_start();
+    let after_shebang = &source[shebang_end(source).unwrap_or(0)..];
+    let leading = after_shebang.trim_start();
     let line = leading.split(['\r', '\n']).next()?.trim_end();
     let dialect = line.strip_prefix("-- fino: ")?.parse().ok()?;
     let start = source.len() - leading.len();
     Some((dialect, start..start + line.len()))
 }
 
+fn shebang_end(source: &str) -> Option<usize> {
+    source
+        .starts_with("#!")
+        .then(|| source.find(['\r', '\n']).unwrap_or(source.len()))
+}
+
 /// Convert one source module using the selected input grammar and Luau
 /// runtime semantics. Import names remain relative to the supplied host. A
-/// Fino dialect marker becomes a per-module nocheck directive in the output.
+/// Fino dialect marker becomes a marker for emitted Luau in the output.
 pub fn convert_module(
     path: &str,
     source: &str,
@@ -108,8 +115,12 @@ pub fn convert_module(
     for (span, replacement) in lowering.edits {
         luau.replace_range(span, replacement);
     }
+    if let Some(end) = shebang_end(source) {
+        // Keep source offsets and avoid turning emitted .luau modules into scripts.
+        luau.replace_range(..end, &" ".repeat(end));
+    }
     if let Some((_, marker)) = dialect_marker(source) {
-        let directive = format!("{:width$}", "--!nocheck", width = marker.len());
+        let directive = format!("{:width$}", "-- fino: aot", width = marker.len());
         luau.replace_range(marker, &directive);
     }
     parse(&luau, LuaVersion::luau(), "unsupported Luau syntax")?;
@@ -270,13 +281,34 @@ mod tests {
         let crlf = "-- fino: lua54\r\nlocal key <const> = 42\r\nreturn key\r\n";
         let result = convert_module("legacy.lua", crlf, Dialect::Lua54).unwrap();
         assert_eq!(result.source_map.generated_end, 3);
-        assert!(result.luau.starts_with("--!nocheck"));
+        assert!(result.luau.starts_with("-- fino: aot"));
         assert_eq!(result.luau.len(), crlf.len());
         assert!(result.luau.contains("\r\nconst key"));
         let cr = crlf.replace("\r\n", "\r");
         let error = convert_module("legacy.lua", &cr, Dialect::Lua54).unwrap_err();
         assert!(error.message.contains("bare CR line endings"));
         assert_eq!(error.span.start, cr.find('\r').unwrap());
+    }
+
+    #[test]
+    fn recognizes_a_marker_after_a_shebang_and_preserves_physical_offsets() {
+        for newline in ["\n", "\r\n"] {
+            let source = [
+                "#!/usr/bin/env lua",
+                "  -- fino: lua54",
+                "local n <const> = 42",
+                "return n",
+            ]
+            .join(newline);
+            assert_eq!(marked_dialect(&source), Some(Dialect::Lua54));
+            let result = convert_module("shebang.lua", &source, Dialect::Lua54).unwrap();
+            assert!(result.luau.lines().next().unwrap().trim().is_empty());
+            assert_eq!(result.luau.lines().nth(1).unwrap().trim(), "-- fino: aot");
+            assert_eq!(marked_dialect(&result.luau), None);
+            assert_eq!(source.find("return"), result.luau.find("return"));
+            assert_eq!(source.len(), result.luau.len());
+            assert_eq!(result.source_map.generated_end, 4);
+        }
     }
 
     #[test]

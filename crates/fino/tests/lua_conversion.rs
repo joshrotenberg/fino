@@ -57,6 +57,29 @@ fn each_conversion_route_explains_how_to_enable_it() {
     }
 }
 
+#[test]
+fn a_shebang_does_not_change_the_explicit_opt_in() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    fs::write(
+        root.join("legacy.lua"),
+        "#!/usr/bin/env lua\r\n-- fino: lua54\r\nlocal value <const> = 42\r\nreturn value",
+    )
+    .unwrap();
+    let output = run(root, &["-e", "return require('./legacy.lua')"]);
+    if cfg!(feature = "lua-conversion") {
+        assert_success(&output);
+        assert_eq!(output.stdout, b"42\n");
+    } else {
+        assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("build with --features lua-conversion"),
+            "{error}"
+        );
+    }
+}
+
 #[cfg(feature = "lua-conversion")]
 mod enabled {
     use super::*;

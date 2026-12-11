@@ -144,6 +144,30 @@ def check_project(binary, root):
         raise ValueError(bad_type.stdout)
 
 
+def check_shebang_conversion(enabled, disabled, root):
+    shebang = "#!/usr/bin/env lua\n-- fino: lua54\nlocal n <const> = 42\nreturn n\n"
+    (root / "shebang.lua").write_text(shebang, encoding="utf-8")
+    emitted = run(enabled, root, "convert", "--json", "--from", "lua54", "shebang.lua")
+    result = json.loads(emitted.stdout)
+    if result["source_map"] != {
+        "path": "shebang.lua",
+        "generated_start": 1,
+        "generated_end": 4,
+        "original_start": 1,
+    }:
+        raise ValueError(f"unexpected shebang source map: {result['source_map']}")
+
+    original = run(enabled, root, "-e", "return require('./shebang.lua')")
+    if original.stdout != "42\n":
+        raise ValueError(f"unexpected shebang module result: {original.stdout!r}")
+    for extension in ("lua", "luau"):
+        name = f"shebang-emitted.{extension}"
+        (root / name).write_text(result["luau"], encoding="utf-8")
+        output = run(disabled, root, "-e", f'return require("./{name}")')
+        if output.stdout != original.stdout:
+            raise ValueError(f"unexpected emitted shebang module result: {output.stdout!r}")
+
+
 def qualify(enabled, disabled, archive_dir):
     modules = rock_modules(archive_dir)
     with tempfile.TemporaryDirectory(prefix="fino lua conversion ") as temporary:
@@ -152,6 +176,7 @@ def qualify(enabled, disabled, archive_dir):
         stage(source, modules)
         eager = root / "ahead-of-time"
         write_aot(enabled, source, eager)
+        check_shebang_conversion(enabled, disabled, root)
         check_project(enabled, source)
         check_project(disabled, eager)
         for args in (

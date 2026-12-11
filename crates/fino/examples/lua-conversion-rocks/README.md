@@ -16,7 +16,9 @@ The fixture maps the rocks' declared Lua modules and aliases to relative imports
 
 The script checks on-load conversion and uses `fino convert --json` to emit the same modules ahead of time. The feature-disabled binary checks, runs, and builds those emitted modules. Both paths preserve the strict caller's type error, the intentional Lua failure at `check-values.lua:7`, and the Luau call at `main.luau:8`. A source bundle and a bytecode bundle repeat the runtime checks after both source trees have been deleted.
 
-The checker can stage cycles entirely within `.lua` modules whose first directive is `--!nocheck`. This lets packages retain imports deferred inside functions. Fino still detects cycles it encounters while executing module initializers.
+The checker permits cycles within a group of mutually reachable converted Lua modules when removing imports deferred inside functions leaves an acyclic graph. It rejects cycles involving handwritten Luau or ordinary unmarked Lua and catches direct eager cycles between converted modules. The runtime also detects initializer cycles reached through indirect calls.
+
+The fixture also checks a marked Lua module with a shebang. The emitted Luau retains its physical line numbers and imports in both `.lua` and `.luau` files with conversion disabled.
 
 ## Measure conversion overhead
 

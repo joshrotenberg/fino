@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites};
 
+mod cycles;
 mod native;
 
 /// A check result before rendering it to text or JSON.
@@ -148,8 +149,8 @@ impl CheckDiagnostic {
 struct Analyzer {
     sources: SourceFiles,
     ids: HashMap<ModuleId, usize>,
-    active: Vec<ModuleId>,
     files: HashMap<usize, SourceMap>,
+    postorder: Vec<usize>,
 }
 
 struct SourceMap {
@@ -157,27 +158,22 @@ struct SourceMap {
     source: Arc<ModuleSource>,
     staged: String,
     edits: Vec<(Range<usize>, Range<usize>)>,
+    imports: Vec<Dependency>,
+    converted_lua: bool,
+}
+
+struct Dependency {
+    target: usize,
+    deferred: bool,
 }
 
 impl Analyzer {
     fn module(&mut self, module_id: &ModuleId, path: &Path) -> Result<usize, Box<CheckDiagnostic>> {
-        if let Some(start) = self
-            .active
-            .iter()
-            .position(|ancestor| ancestor == module_id)
-            && !self.active[start..]
-                .iter()
-                .all(|id| self.legacy_nocheck(id))
-        {
-            let message = modules::cycle(&self.active, module_id).expect("active cycle");
-            return Err(CheckDiagnostic::error("ImportCycle", message, Some(path)).into());
-        }
         if let Some(id) = self.ids.get(module_id) {
             return Ok(*id);
         }
         let id = self.ids.len();
         self.ids.insert(module_id.clone(), id);
-        self.active.push(module_id.clone());
         let module = self
             .sources
             .read(module_id)
@@ -193,6 +189,7 @@ impl Analyzer {
         let text = module.luau();
         let mut staged = String::new();
         let mut edits = Vec::new();
+        let mut dependencies = Vec::new();
         let mut copied = 0;
         let diagnostic = |code, span, message| {
             CheckDiagnostic::error(code, message, None).with_span(
@@ -210,19 +207,25 @@ impl Analyzer {
                 format!("cannot parse module: {}", error.error_message()),
             )
         })?;
-        for (literal, spec) in imports {
+        for site in imports {
             let child = self
                 .sources
-                .resolve(module_id, &spec)
-                .map_err(|message| diagnostic("ImportError", literal.clone(), message))?;
+                .resolve(module_id, &site.spec)
+                .map_err(|message| diagnostic("ImportError", site.literal.clone(), message))?;
             let child_id = self.module(&child, child.as_ref())?;
-            staged.push_str(&text[copied..literal.start]);
+            dependencies.push(Dependency {
+                target: child_id,
+                deferred: site.deferred,
+            });
+            staged.push_str(&text[copied..site.literal.start]);
             let start = staged.len();
             staged.push_str(&format!("\"./{child_id}\""));
-            copied = literal.end;
-            edits.push((start..staged.len(), literal));
+            copied = site.literal.end;
+            edits.push((start..staged.len(), site.literal));
         }
         staged.push_str(&text[copied..]);
+        let converted_lua =
+            matches!(module_id, ModuleId::File(_)) && stage_converted_lua(&mut staged);
         self.files.insert(
             id,
             SourceMap {
@@ -230,20 +233,26 @@ impl Analyzer {
                 source: module,
                 staged,
                 edits,
+                imports: dependencies,
+                converted_lua,
             },
         );
-        self.active.pop();
+        self.postorder.push(id);
         Ok(id)
     }
 
-    // Legacy packages use deferred requires that create cycles in the static
-    // graph. Luau accepts them in nocheck mode. The runtime still detects
-    // cycles encountered while executing module initializers.
-    fn legacy_nocheck(&self, id: &ModuleId) -> bool {
-        id.as_ref().extension().is_some_and(|ext| ext == "lua")
-            && self.sources.read(id).is_ok_and(|source| {
-                source.luau().trim_start().lines().next().map(str::trim_end) == Some("--!nocheck")
-            })
+    fn import_cycle(&self) -> Option<CheckDiagnostic> {
+        let cycle = cycles::find_cycle(&self.files, &self.postorder)?;
+        let chain = cycle
+            .iter()
+            .map(|id| self.files[id].path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(" -> ");
+        Some(CheckDiagnostic::error(
+            "ImportCycle",
+            format!("cyclic import: {chain}"),
+            Some(&self.files[&cycle[0]].path),
+        ))
     }
 
     fn diagnostic(&self, native: native::Diagnostic) -> CheckDiagnostic {
@@ -296,6 +305,19 @@ impl Analyzer {
         }
         diagnostic
     }
+}
+
+fn stage_converted_lua(source: &mut String) -> bool {
+    const AOT_MARKER: &str = "-- fino: aot";
+    let leading = source.trim_start();
+    let Some(AOT_MARKER) = leading.lines().next().map(str::trim_end) else {
+        return false;
+    };
+    let start = source.len() - leading.len();
+    // Keep offsets intact when translating the emitted marker for Luau.Analysis.
+    let directive = format!("{:width$}", "--!nocheck", width = AOT_MARKER.len());
+    source.replace_range(start..start + AOT_MARKER.len(), &directive);
+    true
 }
 
 impl SourceMap {
@@ -381,13 +403,16 @@ fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> CheckReport 
     let mut analyzer = Analyzer {
         sources,
         ids: HashMap::new(),
-        active: Vec::new(),
         files: HashMap::new(),
+        postorder: Vec::new(),
     };
     let root = match analyzer.module(id, path) {
         Ok(root) => root,
         Err(diagnostic) => return CheckReport::failed(*diagnostic),
     };
+    if let Some(diagnostic) = analyzer.import_cycle() {
+        return CheckReport::failed(diagnostic);
+    }
     let sources: Vec<_> = (0..analyzer.files.len())
         .map(|id| analyzer.files[&id].staged.as_str())
         .collect();
@@ -415,7 +440,7 @@ mod tests {
     use crate::check_file;
 
     #[test]
-    fn legacy_nocheck_cycles_do_not_mask_strict_import_cycles() {
+    fn converted_lua_accepts_only_cycles_broken_by_a_deferred_import() {
         let dir = tempfile::tempdir().unwrap();
         let entry = dir.path().join("entry.luau");
         let first = dir.path().join("first.lua");
@@ -427,16 +452,81 @@ mod tests {
         .unwrap();
         fs::write(
             &first,
-            "--!nocheck\nlocal function later() return require('./second.lua') end\nreturn {value = 42, later = later}",
+            "-- fino: aot\nlocal function later() return require('./second.lua') end\nreturn {value = 42, later = later}",
         )
         .unwrap();
-        fs::write(&second, "--!nocheck\nreturn require('./first.lua')").unwrap();
+        fs::write(&second, "-- fino: aot\nreturn require('./first.lua')").unwrap();
         assert!(crate::check_file_report(&entry, Default::default()).ok);
 
-        fs::write(&second, "--!strict\nreturn require('./first.lua')").unwrap();
-        let report = crate::check_file_report(&entry, Default::default());
-        assert!(!report.ok);
-        assert_eq!(report.diagnostics[0].code, "ImportCycle");
+        fs::write(
+            dir.path().join("third.lua"),
+            "-- fino: aot\nreturn function() return require('./first.lua') end",
+        )
+        .unwrap();
+        for import in [
+            "require('./second.lua')",
+            "(function() return require('./second.lua') end)()",
+        ] {
+            fs::write(
+                &first,
+                format!(
+                    "-- fino: aot\nlocal function later() return require('./third.lua') end\nreturn {import}, later"
+                ),
+            )
+            .unwrap();
+            let report = crate::check_file_report(&entry, Default::default());
+            assert!(!report.ok);
+            assert_eq!(report.diagnostics[0].code, "ImportCycle");
+        }
+    }
+
+    #[test]
+    fn ordinary_nocheck_lua_keeps_its_cycle_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.lua");
+        let second = dir.path().join("second.lua");
+        fs::write(&second, "--!nocheck\nreturn require('./first.lua')").unwrap();
+        for export in [
+            "return require('./second.lua')",
+            "return function() return require('./second.lua') end",
+        ] {
+            fs::write(&first, format!("--!nocheck\n{export}")).unwrap();
+            let report = crate::check_file_report(&first, Default::default());
+            assert!(!report.ok);
+            assert_eq!(report.diagnostics[0].code, "ImportCycle");
+        }
+    }
+
+    #[test]
+    fn mixed_cycles_are_rejected_in_either_import_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("a.lua");
+        fs::write(
+            dir.path().join("c.luau"),
+            "--!strict\nreturn function() return require('./b.lua') end",
+        )
+        .unwrap();
+        for marker in ["--!nocheck", "-- fino: aot"] {
+            fs::write(
+                dir.path().join("b.lua"),
+                format!("{marker}\nreturn function() return require('./a.lua') end"),
+            )
+            .unwrap();
+            let diagnostics = [("b.lua", "c.luau"), ("c.luau", "b.lua")].map(|(one, two)| {
+                fs::write(
+                    &first,
+                    format!(
+                        "{marker}\nreturn function() require('./{one}'); require('./{two}') end"
+                    ),
+                )
+                .unwrap();
+                let report = crate::check_file_report(&first, Default::default());
+                assert!(!report.ok);
+                assert_eq!(report.diagnostics[0].code, "ImportCycle");
+                report.diagnostics[0].clone()
+            });
+            assert_eq!(diagnostics[0], diagnostics[1]);
+        }
     }
 
     #[test]
