@@ -302,11 +302,14 @@ fn offline_replay_accepts_items_at_the_json_depth_and_byte_limits()
             )?;
         }
     }
-    let output = Command::new(FINO)
-        .arg(fixture().with_file_name("sqlite-agent-journal-live.luau"))
-        .arg("replay")
-        .arg(&disk)
-        .output()?;
+    let replay = || {
+        Command::new(FINO)
+            .arg(fixture().with_file_name("sqlite-agent-journal-live.luau"))
+            .arg("replay")
+            .arg(&disk)
+            .output()
+    };
+    let output = replay()?;
     assert!(
         output.status.success(),
         "{}",
@@ -327,6 +330,14 @@ fn offline_replay_accepts_items_at_the_json_depth_and_byte_limits()
         );
     }
     assert!(rows.next().is_none());
+
+    // A damaged first row must never emit valid-looking truncated JSON.
+    Connection::open(&disk)?.execute(
+        "UPDATE events SET payload = ? WHERE position = 1",
+        ["{}\0trailing"],
+    )?;
+    let damaged = replay()?;
+    assert!(!damaged.status.success() && damaged.stdout.is_empty());
     Ok(())
 }
 
