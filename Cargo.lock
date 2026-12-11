@@ -566,6 +566,7 @@ dependencies = [
  "notify",
  "object",
  "rcgen",
+ "regex",
  "reqwest",
  "rusqlite",
  "rustix",

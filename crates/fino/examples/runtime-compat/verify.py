@@ -110,6 +110,17 @@ def check_toml(fino, lune, lute):
             print(f"{name} TOML encoding: configuration round trip")
 
 
+def check_regex(fino, lune, lute):
+    result = "first Unicode match, byte offsets, empty match, miss and invalid pattern"
+    for name, command, expected in [
+        ("fino", [fino], result),
+        ("lune", [lune, "run"], result),
+        ("lute", [lute, "run"], "Regex module unavailable"),
+    ]:
+        expect(f"{name} regex", run([*command, HERE / f"{name}-regex.luau"]), [expected])
+        print(f"{name} regex: {expected}")
+
+
 def check_yaml(fino, lune, lute):
     for name, command, expected in [
         ("fino", [fino], "nested configuration and located parse error"),
@@ -991,7 +1002,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_toml, check_yaml, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
+    for check in (check_toml, check_yaml, check_regex, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:

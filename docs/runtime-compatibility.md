@@ -59,7 +59,7 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
 | Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. `@fino/tcp` provides plain and TLS outbound streams and IPv4 loopback listeners. |
-| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,array}`; other codecs, time, regex and crypto pending |
+| Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,yaml,array,regex}`; other codecs, time and crypto pending |
 | Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
 
 ## TOML decoding
@@ -81,6 +81,10 @@ On macOS arm64, Fino and Lune 0.11.2 both encoded and decoded the same configura
 ## YAML decoding
 
 On macOS arm64, Fino and Lune 0.11.2 decoded the same nested job configuration and located its malformed flow sequence on line 2. Fino reported character column 11 at the offending closing brace. Lune reported column 10. Fino preserved an interior null using `yaml.null` and the quoted value `"true"` as a string. Lune left a hole in the sequence and returned boolean true for the quoted value. The Lute 1.0.0 probe verified resolution errors for `@std/yaml`, `@lute/yaml` and `@lune/serde`. [Shared workload](../crates/fino/examples/runtime-compat/yaml-workload.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-yaml.luau)
+
+## Regular-expression matching
+
+Fino and Lune 0.11.2 found the same first Unicode match at byte positions 5 through 8, returned an empty match at the end of a multibyte string, returned nil on a miss and rejected an unclosed character class. The Fino API compiles the pattern on each call. Lune lets callers reuse a compiled expression through `regex.new(pattern):find(text)`. On macOS arm64, the Lute 1.0.0 probe verified resolution errors for `@std/regex`, `@lute/regex` and `@lune/regex`. [Shared workload](../crates/fino/examples/runtime-compat/regex-workload.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-regex.luau)
 
 ## Filesystem
 
