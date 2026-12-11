@@ -78,6 +78,10 @@ Lute 1.0.0 could not run the decoding workload. Imports of `@std/toml`, `@lute/t
 
 On macOS arm64, Fino and Lune 0.11.2 both encoded and decoded the same configuration with a nested array of job tables, UTF-8 text, an embedded quote and a newline. Fino also verified the two empty container shapes, a date literal and a date-looking string in the CLI and Rust host. Lune wrote an empty Luau table as a TOML table and accepted its decoded date wrapper as encoder input. The Lute 1.0.0 import probe above applies to encoding as well. [Shared workload](../crates/fino/examples/runtime-compat/toml-encode-workload.luau) · [Lune adapter](../crates/fino/examples/runtime-compat/lune-toml-encode.luau)
 
+## YAML decoding
+
+On macOS arm64, Fino and Lune 0.11.2 decoded the same nested job configuration and located its malformed flow sequence on line 2. Fino reported character column 11 at the offending closing brace. Lune reported column 10. Fino preserved an interior null using `yaml.null` and the quoted value `"true"` as a string. Lune left a hole in the sequence and returned boolean true for the quoted value. The Lute 1.0.0 probe verified resolution errors for `@std/yaml`, `@lute/yaml` and `@lune/serde`. [Shared workload](../crates/fino/examples/runtime-compat/yaml-workload.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-yaml.luau)
+
 ## Filesystem
 
 | Workload | Fino | Lune 0.11.2 | Lute 1.0.0 |

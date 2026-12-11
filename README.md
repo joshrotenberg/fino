@@ -358,6 +358,14 @@ print(toml.encode(config))
 
 Integral Luau numbers within the safe integer range encode as TOML integers. Other numbers, including negative zero, infinities and NaN, encode as floats. The encoder accepts 64 levels from the root and writes at most 16 MiB. Cycles, mixed keys, sparse arrays, invalid UTF-8 and unsupported value types raise errors. Repeated references to an acyclic table encode its contents at each occurrence. Key order is unspecified. [Strict encoding fixture](crates/fino/examples/runtime-compat/fino-toml-encode.luau)
 
+## Read YAML configuration
+
+`require("@fino/yaml").decode(text)` reads one UTF-8 document up to 16 MiB and returns a `yaml.Value`. The root can be a mapping, sequence or scalar. A mapping uses the decoded text of each scalar key, including numeric-looking keys. Sequences use dense 1-based indices. The frozen singleton `yaml.null` represents explicit nulls and empty nodes, including sequence elements. Compare it by identity. A missing key reads as `nil`. [Typed module](crates/fino/stdlib/yaml.luau) · [Strict fixture](crates/fino/examples/runtime-compat/fino-yaml.luau)
+
+Plain values accept `true`, `false`, `null` and their title-case and uppercase forms, plus `~` for null. Signed decimal integers and unsigned `0x` hexadecimal and `0o` octal integers must be within ±9,007,199,254,740,991. Decimal fractions and exponent notation use finite Luau numbers. Quoted and block scalars produce strings. Other plain text, including dates and `on`, stays text.
+
+The decoder accepts up to 64 nested collections. It rejects duplicate keys, complex keys, anchors, aliases, explicit node tags and additional documents. A syntax or representation error includes a one-based line and character column. Empty or comment-only input requires an explicit document marker or a value. Empty sequences and mappings are both ordinary empty Luau tables. [Runtime comparison](docs/runtime-compatibility.md#yaml-decoding)
+
 ## Compose named tasks
 
 The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](crates/fino/examples/toolkit-tasks.luau)
