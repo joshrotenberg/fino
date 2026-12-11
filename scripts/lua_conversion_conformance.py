@@ -63,9 +63,14 @@ def check_success(process):
         raise ValueError(f"{process.args}: exit {process.returncode}, stderr {process.stderr!r}")
 
 
+def stdout_for_comparison(output):
+    # A native Windows Lua interpreter can expand LF when printing to stdout.
+    return output.replace(b"\r\n", b"\n") if os.linesep == "\r\n" else output
+
+
 def check_case(case, root, stock, enabled, disabled):
     source = f"-- fino: {case.dialect}\n{case.source}\n"
-    (root / "input.lua").write_text(source, encoding="utf-8")
+    (root / "input.lua").write_bytes(source.encode("utf-8"))
     reference = invoke(stock, root, "input.lua")
     check_success(reference)
     on_load = invoke(enabled, root, "-e", "local value = require('./input.lua')")
@@ -89,15 +94,17 @@ def check_case(case, root, stock, enabled, disabled):
         raise ValueError(f"{case.name}: unexpected source map {output['source_map']!r}")
     (root / "emitted.luau").write_bytes(output["luau"].encode())
     ahead = invoke(disabled, root, "-e", "local value = require('./emitted.luau')")
-    expected = reference.stdout
+    stock_output = stdout_for_comparison(reference.stdout)
+    expected = stock_output
     if case.differing_stdout is not None:
         stock_expected, expected = case.differing_stdout
-        if reference.stdout != stock_expected:
-            raise ValueError(f"{case.name}: stock Lua gave {reference.stdout!r}")
+        if stock_output != stock_expected:
+            raise ValueError(f"{case.name}: stock Lua gave {stock_output!r}")
     for mode, process in (("on-load", on_load), ("ahead-of-time", ahead)):
         check_success(process)
-        if process.stdout != expected:
-            raise ValueError(f"{case.name} {mode}: expected {expected!r}, got {process.stdout!r}")
+        actual = stdout_for_comparison(process.stdout)
+        if actual != expected:
+            raise ValueError(f"{case.name} {mode}: expected {expected!r}, got {actual!r}")
     return "documented difference" if case.differing_stdout is not None else "matches stock Lua"
 
 

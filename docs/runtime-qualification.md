@@ -26,6 +26,18 @@ The local run used macOS 27.2.1 and Rust 1.100.1. It also passed the namespace a
 
 The qualification and namespace tests also passed `cargo check` from macOS for `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-gnu` using Zig as the C++ cross-compiler. The host archiver warned about foreign object formats. Native linking, execution and timings remain pending on both platforms.
 
+## Optional Lua conversion
+
+The [release qualification recipe](../crates/fino/examples/lua-conversion-rocks/README.md#release-qualification) builds an optimized runner for each Cargo configuration. It exercises the stock Lua conformance suite, both pinned package graphs, relocated source and bytecode executables, and the Rust graph bundle with a conversion-disabled consumer. [Tracking epic #32](https://github.com/joshrotenberg/fino/issues/32)
+
+| Platform | Qualification | Preconverted launch median | On-load launch median | Paired conversion cost |
+| --- | --- | ---: | ---: | ---: |
+| macOS arm64 | 17 conformance cases, both package fixtures and the graph round trip passed | 20.39 ms | 24.73 ms | +4.40 ms |
+| Linux x86-64 | Pending native run | — | — | — |
+| Windows x86-64 | Pending native run | — | — | — |
+
+The macOS run used an Apple M4 Pro, macOS 27.2.1 (26B131), Rust 1.100.1, and [revision `ba80b6c`](https://github.com/joshrotenberg/fino/commit/ba80b6cbe4d5f8017e0d1577fc868c5b40a1dbf0). The same release binary ran both launch paths in 80 pairs with warm file caches. The paired p10–p90 range was 3.93–5.03 ms. The post-load paired median was +0.041 µs per call. The initial release baseline measured +6.51 ms for the same launch comparison. [Current report](../crates/fino/examples/lua-conversion-rocks/release-macos-arm64-ba80b6c.json) · [Initial report](../crates/fino/examples/lua-conversion-rocks/release-baseline.json)
+
 ## Installed runner and relocated apps
 
 The following rehearsal runs on Apple Silicon. From the checkout root, build one locked release runner in a fresh Cargo target. The staged runner checks and runs the strict line-total example, including its local imports, then builds source and bytecode apps. Each recipient directory gets a single executable.
