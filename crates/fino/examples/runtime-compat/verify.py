@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import hashlib
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
@@ -382,19 +382,34 @@ def check_sse(fino, lune, lute):
     print("Server-Sent Events: Fino acknowledged the first event before EOF; Lune and Lute HTTP request APIs buffered the response")
 
 
-def abandon_queued_snapshot(url):
+def check_checksum_source_recovery(url, source, payload):
     endpoint = urlsplit(url)
-    watch = HTTPConnection(endpoint.hostname, endpoint.port, timeout=4)
+    conn = HTTPConnection(endpoint.hostname, endpoint.port, timeout=4)
     try:
-        watch.request("GET", "/watch")
-        with watch.getresponse() as live:
+        conn.request("GET", "/watch")
+        with conn.getresponse() as live:
             if live.status != 200 or live.readline() != b"event: checksum\n":
-                raise SystemExit("expected a live checksum before queuing a snapshot")
-            with socket.create_connection((endpoint.hostname, endpoint.port), timeout=4) as queued:
-                queued.sendall(b"GET /snapshot HTTP/1.1\r\nHost: localhost\r\n\r\n")
-            # The queued caller has left. Now release the watch so the service can respond.
+                raise SystemExit("expected a live checksum before removing its source")
+            source.unlink()
+            # Drain any samples already queued, then require a clean EOF.
+            deadline = time.monotonic() + 4
+            while live.readline():
+                if time.monotonic() >= deadline:
+                    raise SystemExit("watch stayed open after its source disappeared")
+
+        def expect_unavailable():
+            conn.request("GET", "/snapshot")
+            with conn.getresponse() as response:
+                if response.status != 503 or response.read() != b"":
+                    raise SystemExit(f"expected an empty 503 response, got {response.status}")
+
+        expect_unavailable()
+        with source.open("wb") as oversized:
+            oversized.truncate(16 * 1024 * 1024 + 1)
+        expect_unavailable()
+        source.write_bytes(payload)
     finally:
-        watch.close()
+        conn.close()
 
 
 def check_checksum_stream(fino, lune, lute):
@@ -413,23 +428,13 @@ def check_checksum_stream(fino, lune, lute):
             stdout=subprocess.PIPE, text=True,
         ) as service, ThreadPoolExecutor(max_workers=1) as pool:
             try:
-                url = pool.submit(service.stdout.readline).result(timeout=5).strip()
+                try:
+                    url = pool.submit(service.stdout.readline).result(timeout=5).strip()
+                except FutureTimeoutError as error:
+                    raise SystemExit("checksum service did not publish its URL") from error
                 if not url.startswith("http://127.0.0.1:"):
                     raise SystemExit(f"checksum service returned an invalid loopback URL: {url!r}")
-                # TCP delivery and peer shutdown race. Require the service to actually
-                # observe a pre-response disconnect before checking recovery.
-                observed = pool.submit(service.stdout.readline)
-                for _ in range(5):
-                    abandon_queued_snapshot(url)
-                    try:
-                        line = observed.result(timeout=0.5)
-                    except TimeoutError:
-                        continue
-                    if line.strip() != "peer disconnected before response":
-                        raise SystemExit(f"expected the queued peer to disconnect, got {line!r}")
-                    break
-                else:
-                    raise SystemExit("service never observed the queued peer disconnect")
+                check_checksum_source_recovery(url, root / "artifact.bin", payload)
                 expect("Fino checksum feed", run([fino, example / "client.luau", url], env=env),
                        [f"watch {checksum}", f"watch {checksum}", f"snapshot {checksum}"])
                 for name, executable in [("lune", lune), ("lute", lute)]:

@@ -34,6 +34,32 @@ fn run_server(
     interrupt.install_vm_hook(&lua);
     let ctx = fino::standard_context(&lua, interrupt.clone())?;
     fino::install_http(&lua, &ctx)?;
+    // Deliver an already-abandoned exchange immediately after the real watch.
+    // Subsequent accepts still come from the same loopback listener.
+    lua.load(r#"
+        local ctx = ...
+        local listen = ctx.http.listen
+        ctx.http = {listen = function(...)
+            local listener = listen(...)
+            local afterWatch = false
+            return {
+                url = listener.url,
+                close = listener.close,
+                poll_accept = function()
+                    if afterWatch then
+                        afterWatch = false
+                        return {method = "GET", target = "/snapshot", headers = {}, body = "",
+                            respond = function()
+                                error("@fino/http: closed: HTTP peer disconnected before the response", 0)
+                            end}
+                    end
+                    local exchange = listener.poll_accept()
+                    afterWatch = exchange ~= nil and exchange.target == "/watch"
+                    return exchange
+                end,
+            }
+        end}
+    "#).call::<()>(&ctx)?;
     // The host supplies the config and changes the sampled bytes after the first read.
     let first = Cell::new(true);
     let fs = lua.create_table()?;
@@ -107,6 +133,10 @@ fn embedded_client_cancels_the_watch_before_requesting_a_fresh_checksum() -> mlu
     server.join().unwrap();
     result?;
     assert_eq!(
+        address.try_iter().collect::<Vec<_>>(),
+        ["peer disconnected before response"]
+    );
+    assert_eq!(
         *transcript.borrow(),
         [
             "watch 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -114,5 +144,42 @@ fn embedded_client_cancels_the_watch_before_requesting_a_fresh_checksum() -> mlu
             "snapshot 3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn interrupted_sample_propagates_before_http_headers_are_sent() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let interrupt = InterruptHandle::default();
+    let ctx = fino::standard_context(&lua, interrupt.clone())?;
+    let cancel = interrupt.clone();
+    let interrupted_read = lua.create_function(move |_, ()| {
+        assert!(cancel.request());
+        cancel.check()
+    })?;
+    lua.load(
+        r#"
+        local ctx, interruptedRead = ...
+        ctx.fs = {read = function(path)
+            if path == "service.toml" then return "file = 'sample'" end
+            return interruptedRead()
+        end}
+        ctx.io = {["write-line"] = function() end}
+        ctx.http = {listen = function()
+            return {url = "http://127.0.0.1:1", poll_accept = function()
+                return {method = "GET", target = "/snapshot", headers = {}, body = "",
+                    respond = function() error("interrupted sample sent headers") end}
+            end}
+        end}
+    "#,
+    )
+    .call::<()>((&ctx, interrupted_read))?;
+    // Exercise the native checkpoint without a VM hook delivering cancellation first.
+    let error = interrupt
+        .run_until(Instant::now() + Duration::from_secs(2), || {
+            run_script(&lua, ctx, "server.luau", "service.toml")
+        })
+        .unwrap_err();
+    assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
     Ok(())
 }

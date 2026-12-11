@@ -13,6 +13,22 @@ local config = toml.decode(ctx.fs.read(assert(args[1], "pass the service TOML pa
 local file = config.file
 assert(type(file) == "string" and #file > 0, "config.file must name a file")
 
+local function readSample(path: string): sample.Sample
+    local contents = ctx.fs.read(path)
+    return {bytes = #contents, sha256 = hash.sha256(contents)}
+end
+
+local function trySample(path: string): sample.Sample?
+    local ok, row = pcall(readSample, path)
+    if ok then
+        return row
+    end
+    -- The host clock rethrows an active interruption or deadline before we
+    -- treat a file or digest failure as temporary unavailability.
+    ctx.task.now()
+    return nil
+end
+
 local function serve(scope: task.Scope, listener: http.Server, path: string)
     local exchange = listener.accept()
     local target = exchange.target
@@ -21,8 +37,10 @@ local function serve(scope: task.Scope, listener: http.Server, path: string)
         target = target:sub(#listener.url + 1)
     end
     local found = exchange.method == "GET" and (target == "/watch" or target == "/snapshot")
-    local headers = if found then {{name = "Content-Type", value = "text/event-stream"}} else nil
-    local ok, writer = pcall(exchange.respond, if found then 200 else 404, headers)
+    local row = if found then trySample(path) else nil
+    local status = if not found then 404 elseif row == nil then 503 else 200
+    local headers = if row then {{name = "Content-Type", value = "text/event-stream"}} else nil
+    local ok, writer = pcall(exchange.respond, status, headers)
     if not ok then
         -- A peer can disconnect while its request waits behind a watch.
         if string.find(tostring(writer), "@fino/http: closed: HTTP peer disconnected before the response", 1, true) then
@@ -31,22 +49,13 @@ local function serve(scope: task.Scope, listener: http.Server, path: string)
         end
         error(writer, 0)
     end
-    if not found then
-        writer.close()
-        return
-    end
-
-    repeat
-        local contents = ctx.fs.read(path)
-        local row: sample.Sample = {bytes = #contents, sha256 = hash.sha256(contents)}
-        if not writer.write("event: checksum\ndata: " .. json.encode(row) .. "\n\n") then
-            break
-        end
-        if target == "/snapshot" then
+    while row do
+        if not writer.write("event: checksum\ndata: " .. json.encode(row) .. "\n\n") or target == "/snapshot" then
             break
         end
         scope.wait(0.1)
-    until false
+        row = trySample(path)
+    end
     writer.close()
 end
 
