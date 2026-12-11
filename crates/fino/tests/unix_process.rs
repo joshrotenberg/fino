@@ -50,6 +50,10 @@ fn child_exit_is_data_and_spawn_failure_is_a_typed_error() -> mlua::Result<()> {
         let error = run.call::<Table>((&ctx, args, &opts)).unwrap_err();
         let failure = error.downcast_ref::<ProcessError>().expect("spawn error");
         assert!(
+            !failure.to_string().contains("private-directory"),
+            "{failure}"
+        );
+        assert!(
             failure
                 .to_string()
                 .starts_with(&format!("ctx.process.run: spawn: {name:?}: ")),
@@ -62,15 +66,13 @@ fn child_exit_is_data_and_spawn_failure_is_a_typed_error() -> mlua::Result<()> {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn scoped_processes_report_only_the_failing_executable() -> mlua::Result<()> {
-    let temp = tempfile::tempdir()?;
-    let missing = temp.path().join("missing");
     let lua = Lua::new();
     let ctx = standard_context(&lua, InterruptHandle::default())?;
     fino::load_inline(&lua, fino::InlineLanguage::Luau, r#"
-        local ctx, missing = ...
+        local ctx = ...
         local process = require("@fino/process")
         local task = require("@fino/task")
-        local argv = {missing, "private-argument"}
+        local argv = {"/dev/null/missing", "private-argument"}
         task.scope(ctx, function(scope)
             for _, name in {"spawn", "pipeline", "spawn_pty"} do
                 local args = if name == "pipeline" then {argv} else argv
@@ -78,9 +80,10 @@ fn scoped_processes_report_only_the_failing_executable() -> mlua::Result<()> {
                 local diagnostic = tostring(err)
                 assert(not ok and diagnostic:find('ctx.process.' .. name .. ': spawn: "missing": ', 1, true), diagnostic)
                 assert(not diagnostic:find("private-argument", 1, true), diagnostic)
+                assert(not diagnostic:find("/dev/null", 1, true), diagnostic)
             end
         end)
-    "#)?.call((ctx, missing.to_str().unwrap()))
+    "#)?.call(ctx)
 }
 
 #[test]
