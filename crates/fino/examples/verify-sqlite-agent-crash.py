@@ -98,8 +98,8 @@ def verify(fino, codex, before_first_checkpoint=False):
         # Release an active read-only command before tearing down the server on failure.
         cleanup.callback(gate.touch)
 
-        def command(mode):
-            return [fino, FIXTURE, mode, db, work, endpoint]
+        def command(mode, journal=db):
+            return [fino, FIXTURE, mode, journal, work, endpoint]
 
         def launch(mode):
             log = work / f"{mode}.stderr"
@@ -110,8 +110,8 @@ def verify(fino, codex, before_first_checkpoint=False):
             cleanup.callback(stop, runner)
             return runner, log
 
-        def run(mode):
-            output = subprocess.run(command(mode), cwd=work, text=True, capture_output=True, timeout=30)
+        def run(mode, journal=db):
+            output = subprocess.run(command(mode, journal), cwd=work, text=True, capture_output=True, timeout=30)
             assert output.returncode == 0, (mode, output.stderr)
             return output.stdout.splitlines()
 
@@ -129,6 +129,12 @@ def verify(fino, codex, before_first_checkpoint=False):
         assert first.wait(timeout=5) == -signal.SIGKILL
         assert read_db(db) == before and server.poll() is None
         print(f"SIGKILL: saved turn survived with {len(prefix)} journal items", flush=True)
+
+        # Reuse the killed process's journal to test a turn that settles during downtime.
+        saved = work / "before-checkpoint.sqlite3"
+        if before_first_checkpoint:
+            with closing(sqlite3.connect(db)) as source, closing(sqlite3.connect(saved)) as copy:
+                source.backup(copy)
 
         second, second_log = launch("recover")
         resumed = wait_for_line(second, "reconnected", second_log, 12)
@@ -166,6 +172,16 @@ def verify(fino, codex, before_first_checkpoint=False):
         ], retry
         assert read_db(db) == after
         print(f"Audit: {len(rows)} ordered items match Codex exactly, {count} recovered, zero on retry")
+        if before_first_checkpoint:
+            assert read_db(saved) == before
+            settled = run("recover", saved)
+            assert settled == [
+                "\t".join(("reconnected", thread, turn, "completed", "")),
+                "\t".join(("catch-up", thread, turn, "", count, cursor)),
+            ], settled
+            assert read_db(saved) == after
+            assert run("recover", saved) == retry and read_db(saved) == after
+            print(f"Completed turn: recovered all {count} items from the saved empty journal, zero on retry")
 
 
 if __name__ == "__main__":
