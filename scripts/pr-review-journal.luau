@@ -130,7 +130,7 @@ local function import(ctx: host.Context, file: string, reviewer: string, review:
             local launch = fs.temp_dir(ctx, scope, "/tmp")
             local child = process.spawn(ctx, scope, {reviewer, "app-server", "--disable", "plugins"}, {cwd = launch})
             scope.spawn(function() while child.read_stderr() do end end)
-            local send, receive = rpc.stdio(child)
+            local send, receive = rpc.stdio(child, 16 * 1024 * 1024)
             local request = rpc.connect("fino_review_history", send, receive, function(message)
                 assert(message.id == nil, "unexpected Codex history request")
             end)

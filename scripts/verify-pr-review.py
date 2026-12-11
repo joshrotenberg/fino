@@ -16,7 +16,7 @@ def synthetic_reviewer():
     args = sys.argv[1:]
     assert args[:4] == ["--ask-for-approval", "never", "exec", "--sandbox"]
     assert args[4:10] == [
-        "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+        "read-only", "--json" if "--json" in args else "--ephemeral", "--ignore-user-config", "--ignore-rules",
         "--skip-git-repo-check", "--disable",
     ]
     for feature in ("multi_agent", "multi_agent_v2", "plugins"):
@@ -54,6 +54,13 @@ def synthetic_reviewer():
     if mode == "missing-result":
         return 0
 
+    if "--json" in args:
+        assert mode == "journal"
+        print('{"type":"thread.started","thread_id":"review-thread"}')
+        print(json.dumps({"type": "item.completed", "item": {"output": "x" * (5 * 1024 * 1024)}}))
+        result.write_text('{"outcome":"clear","findings":[]}')
+        return 0
+
     finding = {
         "path": spec["path"] if mode != "wrong-path" else "unrelated.txt",
         "line": spec["line"] if mode != "wrong-line" else 1_000_000,
@@ -77,6 +84,41 @@ def synthetic_reviewer():
     return 0
 
 
+def synthetic_history():
+    turn = "review-turn"
+    mode = os.environ.get("FINO_HISTORY_TEST", "normal")
+    for line in sys.stdin:
+        msg = json.loads(line)
+        if "id" not in msg:
+            continue
+        method, params = msg["method"], msg["params"]
+        if method == "initialize":
+            result = {}
+        elif method == "thread/turns/list":
+            assert params["threadId"] == "review-thread"
+            result = {"data": [{"id": turn, "status": "completed"}], "nextCursor": None}
+        else:
+            assert method == "thread/items/list" and params["threadId"] == "review-thread" and params["turnId"] == turn
+            doc = '{"outcome":"clear","findings":[]}'
+            descending = params["sortDirection"] == "desc"
+            if mode == "changed" or (mode == "bad-page" and not descending):
+                doc = "changed terminal text"
+            items = [{"id": "first", "type": "userMessage"},
+                     {"id": "large", "type": "commandExecution", "output": "x" * (3 * 1024 * 1024)},
+                     {"id": "final", "type": "agentMessage", "text": doc}]
+            if descending:
+                items.reverse()
+            cursor = params.get("cursor")
+            start = 3 if isinstance(cursor, dict) and cursor["itemId"] == "final" else int(cursor or 0)
+            stop = min(len(items), start + params["limit"])
+            result = {"data": [{"turnId": turn, "item": item} for item in items[start:stop]],
+                      "nextCursor": str(stop) if stop < len(items) else None}
+            if mode == "dirty" and not descending:
+                Path(os.environ["FINO_DIRTY_FILE"]).touch()
+        print(json.dumps({"id": msg["id"], "result": result}), flush=True)
+    return 0
+
+
 def git(checkout, *args):
     return subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", *args],
@@ -92,7 +134,7 @@ def assert_reaped(pid):
     raise AssertionError(f"reviewer {pid} still exists after Fino returned")
 
 
-def verify(fino, scratch):
+def verify(fino, scratch, sqlite):
     entry = Path(__file__).with_name("pr-review.luau").resolve()
     subprocess.run([fino, "check", entry], check=True, timeout=10)
     peer = scratch / "fake codex"
@@ -120,15 +162,16 @@ def verify(fino, scratch):
     git(checkout, "switch", "--detach", head)
     proof = scratch / "peer.json"
 
-    def run(mode, *, expected_error=None, requested_head=head, location=checkout, reviewer=peer, launches=True):
+    def run(mode, *, expected_error=None, requested_head=head, location=checkout, reviewer=peer, launches=True, prefix=(), history="normal"):
         proof.unlink(missing_ok=True)
         spec = {
             "pr": 29, "mode": mode, "path": changed.name, "line": 2, "base": base, "head": head,
             "checkout": str(checkout.resolve()), "proof": str(proof),
         }
-        env = {**os.environ, "TMPDIR": str(checkout), "FINO_REVIEW_TEST_SPEC": json.dumps(spec)}
+        env = {**os.environ, "TMPDIR": str(checkout), "FINO_REVIEW_TEST_SPEC": json.dumps(spec),
+               "FINO_HISTORY_TEST": history, "FINO_DIRTY_FILE": str(checkout / "introduced-by-peer")}
         result = subprocess.run(
-            [fino, entry, location, "29", base, requested_head, reviewer, "1500" if mode == "timeout" else "5000"],
+            [fino, entry, *prefix, location, "29", base, requested_head, reviewer, "1500" if mode == "timeout" else "5000"],
             cwd=caller, env=env, capture_output=True, text=True, timeout=12,
         )
         if launches:
@@ -175,17 +218,39 @@ def verify(fino, scratch):
     run("timeout", expected_error="exceeded 1500 ms deadline")
     assert run("clear")["outcome"] == "clear"
     assert git(checkout, "status", "--porcelain") == ""
+    if sqlite:
+        db = scratch / "review.sqlite3"
+        original = run("journal", prefix=("--journal", db))
+        def resume(mode):
+            return subprocess.run([fino, entry, "--resume", db, peer], cwd=caller,
+                                  env={**os.environ, "FINO_HISTORY_TEST": mode}, text=True, capture_output=True, timeout=20)
+        for mode, expected in [("bad-page", "terminal review item changed"),
+                               ("normal", "journal: imported 1 items"),
+                               ("changed", "provider history disagrees"),
+                               ("normal", "journal: imported 0 items")]:
+            result = resume(mode)
+            assert expected in result.stderr, result.stderr
+            if mode == "normal":
+                assert result.returncode == 0 and json.loads(result.stdout) == original
+            else:
+                assert result.returncode != 0 and result.stdout == ""
+        run("journal", prefix=("--journal", scratch / "changed.sqlite3"), history="dirty", expected_error="checkout must be clean")
+        (checkout / "introduced-by-peer").unlink()
+        print("Journal controls passed: verbose review, large page, corrected terminal import and zero on retry.")
     print("Fino review runner passed: pinned findings, clear, fail-closed cases, timeout and cleanup.")
 
 
 def main():
     if sys.argv[1:2] == ["--ask-for-approval"]:
         return synthetic_reviewer()
+    if sys.argv[1:2] == ["app-server"]:
+        return synthetic_history()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fino", type=lambda path: Path(path).resolve(), required=True)
+    parser.add_argument("--sqlite", action="store_true", help="also verify the journaled review path")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="fino-pr-review-test-") as directory:
-        verify(options.fino, Path(directory))
+        verify(options.fino, Path(directory), options.sqlite)
     return 0
 
 

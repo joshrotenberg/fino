@@ -226,6 +226,7 @@ Report up to 20 actionable findings introduced by the diff. Give a severity from
         local review = {thread = assert(thread), root = root, pr = pr, base = base, head = head, document = result}
         journal.save(ctx, file, review)
         journal.import(ctx, file, reviewer, review, true)
+        assert(verifyCheckout(ctx, checkout, head) == root, "review checkout root changed")
     end
     io["write-line"](ctx, report)
 end

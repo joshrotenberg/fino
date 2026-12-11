@@ -10,18 +10,23 @@ local function object(value: unknown): Object
     return value :: Object
 end
 
-local function stdio(child: process.Child): ((string) -> (), () -> string)
+local function stdio(child: process.Child, maxLineBytes: number?): ((string) -> (), () -> string)
     local pending = ""
     local function receive(): string
+        local parts: {string} = {}
+        local length = 0
         while true do
+            if pending == "" then pending = assert(child.read_stdout(), "Codex closed stdio") end
             local newline = string.find(pending, "\n", 1, true)
+            local part = if newline then pending:sub(1, newline - 1) else pending
+            length += #part
+            assert(length <= (maxLineBytes or 2 * 1024 * 1024), "Codex response exceeded the history frame limit")
+            table.insert(parts, part)
             if newline then
-                local line = string.sub(pending, 1, newline - 1)
-                pending = string.sub(pending, newline + 1)
-                return line
+                pending = pending:sub(newline + 1)
+                return table.concat(parts)
             end
-            pending ..= assert(child.read_stdout(), "Codex closed stdio")
-            assert(#pending <= 2 * 1024 * 1024, "Codex response exceeded the fixture limit")
+            pending = ""
         end
     end
     return function(data) child.write(data .. "\n") end, receive
