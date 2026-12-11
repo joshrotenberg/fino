@@ -120,7 +120,10 @@ local function exercise(ctx: host.Context, args: host.Args): string
             end)
             assert(err and err.kind == "timeout" and err.signal == 15, message(err))
             local termAt = assert(stats.termSentAt[timedOut.pid], "timed-out child never received SIGTERM")
-            assert(termAt - started >= (timeoutMs - 25) / 1000, "Claude timer fired prematurely")
+            local elapsedMs = (termAt - started) * 1000
+            assert(elapsedMs >= timeoutMs - 25, "Claude timer fired prematurely")
+            -- Allow a delayed scheduler tick while still catching the three-second fallback.
+            assert(elapsedMs <= timeoutMs + 1000, ("Claude timer fired too late (%.0f ms)"):format(elapsedMs))
             assert(stats.reaped == before + 2)
             print("Claude one-shot lifecycle: live cancellation, deadline and child reaping")
         end)
