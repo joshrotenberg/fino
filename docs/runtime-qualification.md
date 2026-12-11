@@ -25,3 +25,73 @@ Each report describes one run on one machine. [Probe source](../crates/fino/test
 The local run used macOS 27.2.1 and Rust 1.100.1. It also passed the namespace and Unix process suites. GitHub Actions rejected all three hosted jobs before execution. The workflow is ready to dispatch when hosted CI becomes available. [Measured revision](https://github.com/joshrotenberg/fino/commit/7169183325d102cddca9bf53eb4d326679288bc0) · [Hosted run](https://github.com/joshrotenberg/fino/actions/runs/48199227770)
 
 The qualification and namespace tests also passed `cargo check` from macOS for `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-gnu` using Zig as the C++ cross-compiler. The host archiver warned about foreign object formats. Native linking, execution and timings remain pending on both platforms.
+
+## Installed runner and relocated apps
+
+The following rehearsal runs on Apple Silicon. From the checkout root, build one locked release runner in a fresh Cargo target. The staged runner checks and runs the strict line-total example, including its local imports, then builds source and bytecode apps. Each recipient directory gets a single executable.
+
+```sh
+(
+  set -eu
+  checkout=$(pwd -P)
+  primary=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+  demo=$(mktemp -d /private/tmp/fino-install.XXXXXXXX)
+  export CARGO_TARGET_DIR="$demo/target"
+  cargo build --locked --release -p fino --bin fino
+  mkdir -p "$demo/author/bin" "$demo/home" "$demo/empty-path" "$demo/tmp" \
+    "$demo/source-app" "$demo/bytecode-app"
+  cp "$CARGO_TARGET_DIR/release/fino" "$demo/author/bin/fino"
+  cp -R crates/fino/examples/line-total "$demo/author/project"
+
+  restricted() {
+    app=$1
+    shift
+    /usr/bin/env -i HOME="$demo/home" PATH="$demo/empty-path" TMPDIR="$demo/tmp" \
+      /usr/bin/sandbox-exec -D "APP=$app" -D "CHECKOUT=$checkout" \
+      -D "PRIMARY=$primary" -D "TARGET=$CARGO_TARGET_DIR" -p '
+        (version 1)
+        (allow default)
+        (deny file-read* (subpath (param "CHECKOUT")) (subpath (param "PRIMARY"))
+                         (subpath (param "TARGET")))
+        (deny process-exec)
+        (allow process-exec (literal (param "APP")))
+      ' "$app" "$@"
+  }
+
+  cd "$demo/author"
+  runner="$PWD/bin/fino"
+  restricted "$runner" check project/main.luau
+  restricted "$runner" project/main.luau coffee
+  restricted "$runner" build project/main.luau -o source
+  restricted "$runner" build --bytecode project/main.luau -o bytecode
+  mv source "$demo/source-app/line-total"
+  mv bytecode "$demo/bytecode-app/line-total"
+  cd "$demo"
+  rm -r author
+  (cd source-app && restricted "$PWD/line-total" coffee)
+  (cd bytecode-app && restricted "$PWD/line-total" coffee)
+  echo "Local rehearsal files: $demo"
+)
+```
+
+All three invocations of line-total should print `coffee 18.00` and exit 0. The policy denies reads of the build checkout, primary worktree and Cargo target. It limits execution to the named Fino binary for each invocation. The runner and the project files are removed before the recipient launches. The final line gives the temporary directory for inspection and cleanup.
+
+### Measured local run
+
+[Revision `8caf653`](https://github.com/joshrotenberg/fino/commit/8caf653407b876909c387ff815a8f88415e6a8be) ran on macOS 27.2.1 (26B131), arm64, with Rust/Cargo 1.100.1 and the default Cargo features. The staged runner reported `fino 0.1.0` and measured 17,969,232 bytes. The checker, file CLI and both standalone builds worked with an empty directory on PATH. Access probes confirmed that the worktree, primary checkout and Cargo target were unreadable and clang could not execute.
+
+| Relocated line-total | Bytes | First launch | Median of next 15 launches |
+| --- | ---: | ---: | ---: |
+| Source | 18,035,266 | 203.78 ms | 12.57 ms |
+| Bytecode | 18,035,266 | 201.37 ms | 12.41 ms |
+
+A Python driver already running inside the restricted environment timed process creation through exit and captured stdout and stderr. Each sample launched a fresh process with `coffee` from the directory containing only that app. The first launch was the newly built file's first execution. OS caches were left in their normal state.
+
+A second strict script round-tripped the arguments `--help`, an empty string, `two words` and `café`. Its requested error exited 1 and identified the authored Luau line in both apps. Sending SIGINT after the script printed a ready marker in a busy-loop test yielded `evaluation interrupted` and exit 130 from the CLI and both apps. The checked [task-scope example](../crates/fino/examples/task-scope.luau) also ran in all three forms. It cancelled a suspended task and timers and completed a second scope in the same VM with identical output.
+
+### Local packaging inventory
+
+- The binary alone ran these examples. Its Mach-O load commands referenced macOS system libraries and frameworks. Scripts that invoke external tools need those programs on the recipient host.
+- The default runner embeds the [Luau 0.748 analyzer and linked VM](../vendor/luau-analysis/README.md). The checkout contains [Luau](../vendor/luau-analysis/LICENSE.txt) and [Lua](../vendor/luau-analysis/lua_LICENSE.txt) notices. The old Fennel runner has a separate inventory.
+- The workspace has no top-level project license file at the measured revision. The staged handoff contains no notice bundle. A project license decision and a reviewed notice inventory for the selected features and target remain open. Include compiled native components and embedded data, such as AWS-LC and the webpki root certificates, when reconciling the locked dependency graph.
+- This run covers literal relative imports and built-in namespaces. [Package and standalone work](https://github.com/joshrotenberg/fino/issues/12) tracks declared dependencies, non-code assets, locked restore and external executable requirements. [Agent tooling](https://github.com/joshrotenberg/fino/issues/20) owns its dependency-map consumer. Linux x86-64 and Windows x86-64 still need native installation and relocation evidence.

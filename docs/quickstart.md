@@ -1,5 +1,7 @@
 # A first Fino workspace, outside the checkout
 
+> This walkthrough is for the archived Fennel runner. For the current Luau CLI, follow the [local Luau runner rehearsal](runtime-qualification.md#installed-runner-and-relocated-apps).
+
 This walkthrough takes you from a script to a live workspace, reusable project
 tasks, an optional Lua library and compiled tools. It uses a private local copy
 of Fino and explicit example files. Nothing is installed globally or published.
