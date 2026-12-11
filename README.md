@@ -340,17 +340,18 @@ Local dates, local times, local date-times and offset date-times become strings 
 
 ### Write a configuration
 
-`toml.encode(document)` accepts a root table with UTF-8 string keys and returns a TOML string. Nested string-keyed tables become inline tables and dense, 1-based arrays retain their order. An empty table encodes as `{}`. Use `toml.array()` for an empty array or `toml.array(values)` for a shallow array copy. Decoded arrays keep their shape, including when emptied. JSON and TOML recognize the same array markers.
+`toml.encode(document)` accepts a root table with UTF-8 string keys and returns a TOML string. Annotate a configuration as `toml.Input` to check its field values during construction. Nested string-keyed tables become inline tables and dense, 1-based arrays retain their order. An empty table encodes as `{}`. Use `toml.array()` for an empty array or `toml.array(values)` for a shallow array copy. Decoded arrays keep their shape, including when emptied.
 
 ```luau
 --!strict
 local toml = require("@fino/toml")
-local text = toml.encode({
+local tags: {string} = {}
+local config: toml.Input = {
     release = toml.datetime("2026-12-10"),
     label = "2026-12-10",
-    jobs = {{name = "test", tags = toml.array()}},
-})
-print(text)
+    tags = toml.array(tags),
+}
+print(toml.encode(config))
 ```
 
 `toml.datetime(text)` validates a local date, time, date-time or offset date-time and retains its spelling in a read-only `.text` field. The encoder emits this value as a TOML literal. Ordinary strings always encode as strings. To retain a decoded field’s TOML date type when writing it again, pass its string through `toml.datetime`.

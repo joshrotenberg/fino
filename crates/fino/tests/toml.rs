@@ -66,6 +66,8 @@ fn strict_callers_get_a_recursive_value_type_and_a_string_argument() -> std::io:
     for invalid in [
         "toml.decode(42)",
         "toml.encode(42)",
+        "toml.encode({1, 2})",
+        "toml.encode({bad = function() end} :: {[string]: () -> ()})",
         "toml.datetime(42)",
         "toml.decode = toml.decode",
         "local n: number = toml.decode('x = 2').x",
@@ -173,7 +175,14 @@ fn encoded_values_have_the_expected_toml_types() -> mlua::Result<()> {
         &entry,
         r#"
 local toml = require("@fino/toml")
+local json = require("@fino/json")
 local doc = toml.decode("items = []\noptions = {}")
+assert(json.encode(doc.items) == "{}")
+local repurposed = toml.decode("list = [1]").list
+table.clear(repurposed)
+assert(toml.encode({list = repurposed}) == "list = []\n" and json.encode(repurposed) == "{}")
+repurposed.name = "object"
+assert(json.encode(repurposed) == '{"name":"object"}')
 doc["."] = "snow 雪\0\r\n\""
 doc.day = toml.datetime("1979-05-27")
 doc.wall = toml.datetime("07:32:00")
@@ -239,6 +248,14 @@ fn encoder_rejects_invalid_shapes_and_stays_usable_after_errors() -> mlua::Resul
         let table: Table = lua.load(source).eval()?;
         let err = encode.call::<String>(table).unwrap_err().to_string();
         assert!(err.contains(message), "{err}");
+    }
+    // The byte budget wins before UTF-8 validation or TOML formatting.
+    let oversized = lua.create_string(vec![0xff; 16 * 1024 * 1024 + 1])?;
+    let long_key = lua.create_table_from([(oversized.clone(), true)])?;
+    let long_value = lua.create_table_from([("value", oversized)])?;
+    for table in [long_key, long_value] {
+        let error = encode.call::<String>(table).unwrap_err().to_string();
+        assert!(error.contains("16 MiB"), "{error}");
     }
     let date: Function = api.raw_get("datetime")?;
     for bad in ["1979-02-30", "1979-05-27\nx = 1", "3.5"] {

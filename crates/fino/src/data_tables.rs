@@ -2,16 +2,15 @@
 use crate::InterruptHandle;
 use mlua::{Error, Lua, Table, Value};
 
-pub(crate) fn array_marks(lua: &Lua) -> mlua::Result<Table> {
-    const KEY: &str = "fino::json_arrays";
-    if let Some(arrays) = lua.named_registry_value(KEY)? {
+pub(crate) fn array_marks(lua: &Lua, key: &str) -> mlua::Result<Table> {
+    if let Some(arrays) = lua.named_registry_value(key)? {
         return Ok(arrays);
     }
     let arrays = lua.create_table()?;
     let meta = lua.create_table()?;
     meta.raw_set("__mode", "k")?;
     arrays.set_metatable(Some(meta))?;
-    lua.set_named_registry_value(KEY, &arrays)?;
+    lua.set_named_registry_value(key, &arrays)?;
     Ok(arrays)
 }
 

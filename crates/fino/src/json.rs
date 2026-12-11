@@ -18,7 +18,7 @@ const MAX_DEPTH: usize = 127;
 pub(crate) const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
-    let arrays = array_marks(lua)?;
+    let arrays = array_marks(lua, "fino::json_arrays")?;
     let exports = lua.create_table()?;
     exports.raw_set("null", Value::NULL)?;
     let marks = arrays.clone();
@@ -71,12 +71,12 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
 
 /// Encode a Luau value using the same shape rules as `@fino/json`.
 pub fn encode_json(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
-    encode(&array_marks(lua)?, value)
+    encode(&array_marks(lua, "fino::json_arrays")?, value)
 }
 
 /// Convert parsed JSON to Luau, preserving the shape of empty arrays.
 pub fn json_to_luau(lua: &Lua, value: Json) -> mlua::Result<Value> {
-    decode(lua, &array_marks(lua)?, value)
+    decode(lua, &array_marks(lua, "fino::json_arrays")?, value)
 }
 
 fn encode(arrays: &Table, value: Value) -> mlua::Result<Vec<u8>> {

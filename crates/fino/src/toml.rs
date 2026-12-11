@@ -19,7 +19,7 @@ const MAX_VALUE_DEPTH: u32 = 64;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let exports = lua.create_table()?;
-    let arrays = array_marks(lua)?;
+    let arrays = array_marks(lua, "fino::toml_arrays")?;
     let marks = arrays.clone();
     exports.raw_set(
         "decode",

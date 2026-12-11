@@ -52,6 +52,15 @@ pub(super) fn document(lua: &Lua, value: Value, arrays: &Table) -> mlua::Result<
 
 struct Output(String);
 
+impl Output {
+    fn text(&self, text: &LuaString) -> mlua::Result<mlua::BorrowedStr> {
+        if text.as_bytes().len() > MAX_BYTES - self.0.len() {
+            return Err(limit(fmt::Error));
+        }
+        text.to_str()
+    }
+}
+
 impl Write for Output {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         if text.len() > MAX_BYTES - self.0.len() {
@@ -81,7 +90,10 @@ impl Encoder<'_> {
             ));
         }
         match value {
-            Value::String(text) => self.output.value(text.to_str()?.as_ref()),
+            Value::String(text) => {
+                let text = self.output.text(&text)?;
+                self.output.value(text.as_ref())
+            }
             Value::Boolean(value) => self.output.value(value),
             Value::Integer(value) if (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&value) => {
                 self.output.value(value)
@@ -140,7 +152,8 @@ impl Encoder<'_> {
                     if index != 0 && depth != 0 {
                         self.output.val_sep().map_err(limit)?;
                     }
-                    self.output.key(key.to_str()?.as_ref()).map_err(limit)?;
+                    let key = self.output.text(&key)?;
+                    self.output.key(key.as_ref()).map_err(limit)?;
                     self.output.write_str(" = ").map_err(limit)?;
                     self.value(value, depth + 1)?;
                     if depth == 0 {
