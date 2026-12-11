@@ -44,6 +44,7 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["h
 tower-mcp = { version = "=0.30.0", default-features = false, features = ["http", "http-client", "schema-validation"], optional = true }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 toml_parser = { version = "1.1", default-features = false, features = ["alloc"] }
+toml_writer = { version = "1.2", default-features = false }
 unicode-segmentation = "1"
 webpki-roots = "1"
 

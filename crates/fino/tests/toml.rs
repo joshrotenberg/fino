@@ -9,31 +9,45 @@ const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/examples/runtime-compat/fino-toml.luau"
 );
+const ENCODE_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/examples/runtime-compat/fino-toml-encode.luau"
+);
 const RESULT: &str = "nested tables and arrays, located error, string dates, rejected integer";
 
 #[test]
 fn cli_checks_and_runs_the_strict_fixture() -> std::io::Result<()> {
     let cli = env!("CARGO_BIN_EXE_fino");
-    let checked = Command::new(cli).args(["check", FIXTURE]).output()?;
-    assert!(
-        checked.status.success() && checked.stderr.is_empty(),
-        "{checked:?}"
-    );
-    let run = Command::new(cli).arg(FIXTURE).output()?;
-    assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), RESULT);
+    for (fixture, expected) in [
+        (FIXTURE, RESULT),
+        (ENCODE_FIXTURE, "configuration round trip"),
+    ] {
+        let checked = Command::new(cli).args(["check", fixture]).output()?;
+        assert!(
+            checked.status.success() && checked.stderr.is_empty(),
+            "{checked:?}"
+        );
+        let run = Command::new(cli).arg(fixture).output()?;
+        assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), expected);
+    }
     Ok(())
 }
 
 #[test]
 fn caller_owned_vm_checks_and_runs_the_same_fixture() -> mlua::Result<()> {
-    let path = Path::new(FIXTURE);
-    fino::check_file(path).map_err(mlua::Error::runtime)?;
     let lua = Lua::new();
-    let Entry::Script(entry) = fino::load_entry(&lua, path)? else {
-        panic!("expected a script")
-    };
-    assert_eq!(entry.call::<String>(())?, RESULT);
+    for (fixture, expected) in [
+        (FIXTURE, RESULT),
+        (ENCODE_FIXTURE, "configuration round trip"),
+    ] {
+        let path = Path::new(fixture);
+        fino::check_file(path).map_err(mlua::Error::runtime)?;
+        let Entry::Script(entry) = fino::load_entry(&lua, path)? else {
+            panic!("expected a script")
+        };
+        assert_eq!(entry.call::<String>(())?, expected);
+    }
     Ok(())
 }
 
@@ -51,6 +65,8 @@ fn strict_callers_get_a_recursive_value_type_and_a_string_argument() -> std::io:
     fino::check_file(&entry).unwrap();
     for invalid in [
         "toml.decode(42)",
+        "toml.encode(42)",
+        "toml.datetime(42)",
         "toml.decode = toml.decode",
         "local n: number = toml.decode('x = 2').x",
     ] {
@@ -146,5 +162,90 @@ fn conversion_preserves_keys_and_checks_numeric_and_input_limits() -> mlua::Resu
         "{error}"
     );
     assert!(decode.call::<Table>("")?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn encoded_values_have_the_expected_toml_types() -> mlua::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("config.luau");
+    fs::write(
+        &entry,
+        r#"
+local toml = require("@fino/toml")
+local doc = toml.decode("items = []\noptions = {}")
+doc["."] = "snow 雪\0\r\n\""
+doc.day = toml.datetime("1979-05-27")
+doc.wall = toml.datetime("07:32:00")
+doc.localTime = toml.datetime("1979-05-27 07:32:00")
+doc.stamp = toml.datetime("1979-05-27T07:32:00.120-07:00")
+assert(doc.stamp.text == "1979-05-27T07:32:00.120-07:00")
+doc.text = doc.day.text
+doc.numbers = {0, -0.0, 9007199254740991, 9007199254740992, 1e100, math.huge, -math.huge, 0/0}
+local shared = {port = 42}
+doc.nodes = toml.array({shared, shared})
+return {text = toml.encode(doc)}
+"#,
+    )?;
+    let lua = Lua::new();
+    let text: String = fino::load_module(&lua, &entry)?.raw_get("text")?;
+    let doc = text.parse::<toml::Table>().unwrap();
+    assert!(doc["items"].as_array().unwrap().is_empty());
+    assert!(doc["options"].as_table().unwrap().is_empty());
+    assert_eq!(doc["."].as_str(), Some("snow 雪\0\r\n\""));
+    for key in ["day", "wall", "localTime", "stamp"] {
+        assert!(doc[key].is_datetime(), "{key}: {text}");
+    }
+    assert_eq!(doc["text"].as_str(), Some("1979-05-27"));
+    assert_eq!(doc["nodes"].as_array().unwrap().len(), 2);
+    let numbers = doc["numbers"].as_array().unwrap();
+    assert_eq!(numbers[0].as_integer(), Some(0));
+    assert_eq!(
+        numbers[1].as_float().unwrap().to_bits(),
+        (-0.0f64).to_bits()
+    );
+    assert_eq!(numbers[2].as_integer(), Some(9_007_199_254_740_991));
+    assert_eq!(numbers[3].as_float(), Some(9_007_199_254_740_992.0));
+    assert_eq!(numbers[4].as_float(), Some(1e100));
+    assert_eq!(numbers[5].as_float(), Some(f64::INFINITY));
+    assert_eq!(numbers[6].as_float(), Some(f64::NEG_INFINITY));
+    assert!(numbers[7].as_float().unwrap().is_nan());
+    Ok(())
+}
+
+#[test]
+fn encoder_rejects_invalid_shapes_and_stays_usable_after_errors() -> mlua::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("api.luau");
+    fs::write(&entry, "return require('@fino/toml')")?;
+    let lua = Lua::new();
+    let api = fino::load_module(&lua, &entry)?;
+    let encode: Function = api.raw_get("encode")?;
+    for (source, message) in [
+        ("local x = {}; x.self = x; return x", "cyclic"),
+        ("return {v = {[2] = 0}}", "dense array"),
+        ("return {v = {1, mixed = true}}", "dense array"),
+        ("return {1}", "document"),
+        ("return {callback = function() end}", "function"),
+        (
+            "local x = {}; local t = x; for _ = 1,65 do t.v = {}; t = t.v end; return x",
+            "64 levels",
+        ),
+        (
+            "return {bytes = string.rep('a', 16 * 1024 * 1024)}",
+            "16 MiB",
+        ),
+    ] {
+        let table: Table = lua.load(source).eval()?;
+        let err = encode.call::<String>(table).unwrap_err().to_string();
+        assert!(err.contains(message), "{err}");
+    }
+    let date: Function = api.raw_get("datetime")?;
+    for bad in ["1979-02-30", "1979-05-27\nx = 1", "3.5"] {
+        assert!(date.call::<mlua::Value>(bad).is_err());
+    }
+    let empty: Table = api.raw_get::<Function>("array")?.call(())?;
+    assert!(encode.call::<String>(empty).is_err());
+    assert_eq!(encode.call::<String>(lua.create_table()?)?, "");
     Ok(())
 }

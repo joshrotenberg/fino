@@ -3,6 +3,7 @@
 pub mod bundle;
 mod check;
 mod csv;
+mod data_tables;
 mod environment;
 mod fs;
 mod http;

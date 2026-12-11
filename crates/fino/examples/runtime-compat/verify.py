@@ -104,6 +104,10 @@ def check_toml(fino, lune, lute):
         result = run([*command, HERE / f"{name}-toml.luau"])
         expect(f"{name} TOML", result, [expected])
         print(f"{name} TOML: {expected}")
+        if name != "lute":
+            result = run([*command, HERE / f"{name}-toml-encode.luau"])
+            expect(f"{name} TOML encoding", result, ["configuration round trip"])
+            print(f"{name} TOML encoding: configuration round trip")
 
 
 def check_paths(fino, lune, lute, scratch):

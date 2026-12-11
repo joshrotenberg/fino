@@ -2,8 +2,13 @@
 export type Value = boolean | number | string | {Value} | Document
 export type Document = {[string]: Value?}
 
-local function decode(_text: string): Document
-    error("native TOML module")
-end
+export type DateTime = {read text: string}
 
-return {decode = decode} :: {read decode: (string) -> Document}
+type Module = {
+    read decode: (string) -> Document,
+    read encode: ({}) -> string,
+    read array: <T>({T}?) -> {T},
+    read datetime: (string) -> DateTime,
+}
+
+return {} :: Module

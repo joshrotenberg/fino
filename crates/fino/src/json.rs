@@ -8,7 +8,10 @@ use serde::{
 };
 use serde_json::Value as Json;
 
-use crate::InterruptHandle;
+use crate::{
+    InterruptHandle,
+    data_tables::{Shape, array_copy, array_marks, shape},
+};
 
 pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 127;
@@ -59,29 +62,7 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     exports.raw_set(
         "array",
         lua.create_function(move |lua, value: Value| {
-            InterruptHandle::check_active()?;
-            let values = match value {
-                Value::Nil => None,
-                Value::Table(values) => Some(values),
-                _ => return Err(Error::runtime("json.array expects a table or nil")),
-            };
-            let size = if let Some(values) = &values {
-                let Shape::Array(size) = shape(values, true)? else {
-                    unreachable!()
-                };
-                size
-            } else {
-                0
-            };
-            let array = lua.create_table_with_capacity(size, 0)?;
-            if let Some(values) = values {
-                for index in 1..=size {
-                    InterruptHandle::check_active()?;
-                    array.raw_set(index, values.raw_get::<Value>(index)?)?;
-                }
-            }
-            arrays.raw_set(&array, true)?;
-            Ok(array)
+            array_copy(lua, value, &arrays, "json.array")
         })?,
     )?;
     exports.set_readonly(true);
@@ -109,63 +90,6 @@ fn encode(arrays: &Table, value: Value) -> mlua::Result<Vec<u8>> {
     InterruptHandle::check_active()?;
     result.map_err(|error| Error::runtime(format!("json.encode: {error}")))?;
     Ok(bytes.0)
-}
-
-fn array_marks(lua: &Lua) -> mlua::Result<Table> {
-    const KEY: &str = "fino::json_arrays";
-    if let Some(arrays) = lua.named_registry_value(KEY)? {
-        return Ok(arrays);
-    }
-    let arrays = lua.create_table()?;
-    let meta = lua.create_table()?;
-    meta.raw_set("__mode", "k")?;
-    arrays.set_metatable(Some(meta))?;
-    lua.set_named_registry_value(KEY, &arrays)?;
-    Ok(arrays)
-}
-
-enum Shape {
-    Object,
-    Array(usize),
-}
-
-fn shape(table: &Table, marked: bool) -> mlua::Result<Shape> {
-    let mut strings = false;
-    let mut max_index = 0;
-    let mut indices = 0;
-    table.for_each::<Value, Value>(|key, _| {
-        InterruptHandle::check_active()?;
-        let index = match key {
-            Value::String(_) => {
-                strings = true;
-                return Ok(());
-            }
-            Value::Integer(i) if i > 0 => {
-                usize::try_from(i).map_err(|_| Error::runtime("array index is too large"))?
-            }
-            Value::Number(n) if n >= 1.0 && n.fract() == 0.0 && n <= usize::MAX as f64 => {
-                n as usize
-            }
-            _ => {
-                return Err(Error::runtime(
-                    "expected a string key or positive array index",
-                ));
-            }
-        };
-        max_index = max_index.max(index);
-        indices += 1;
-        Ok(())
-    })?;
-    if marked || indices != 0 {
-        if strings || max_index != indices {
-            return Err(Error::runtime(
-                "expected a dense array without extra fields",
-            ));
-        }
-        Ok(Shape::Array(indices))
-    } else {
-        Ok(Shape::Object)
-    }
 }
 
 fn number(n: f64) -> Result<f64, &'static str> {

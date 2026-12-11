@@ -576,6 +576,7 @@ dependencies = [
  "tokio-tungstenite",
  "toml",
  "toml_parser",
+ "toml_writer",
  "tower-mcp",
  "unicode-segmentation",
  "webpki-roots",

@@ -323,7 +323,7 @@ cmp "$data/task.csv" "$data/script.csv"
 
 Both entries write `file, bytes, lines, words` columns, the sorted file rows, and a final `TOTAL` row. They use `io.write` to send the complete CSV document to stdout. A Rust host can supply a `ctx.io.write` callback to capture the same bytes. [Named task](crates/fino/examples/file-summary/main.luau) · [Luau script](crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](crates/fino/tests/file_summary.rs)
 
-## Decode TOML
+## Encode and decode TOML
 
 `require("@fino/toml").decode(text)` takes a UTF-8 TOML document up to 16 MiB and returns a `toml.Document` in the CLI or a caller-owned VM. TOML tables use string keys, arrays use dense 1-based indices, and arrays of tables follow the same rules. The exported `toml.Value` type covers tables, arrays, booleans, numbers and strings. A missing key reads as `nil`. Within each assignment, the decoder accepts up to 64 levels of keys and array elements, counting from the current table header. A header can contain up to 64 key components. [Typed module](crates/fino/stdlib/toml.luau)
 
@@ -337,6 +337,25 @@ print(port + 1)
 ```
 
 Local dates, local times, local date-times and offset date-times become strings with the exact spelling in the source, including fractional seconds and offsets. Integers must be within ±9,007,199,254,740,991. Floats use binary64 precision and accept TOML's explicit infinities and NaNs. A finite literal that overflows binary64 raises an error. Use `pcall` to catch decode errors. Syntax diagnostics include a 1-based line and column when the parser supplies a location. [CLI and embedding tests](crates/fino/tests/toml.rs) · [Pinned runtime comparison](docs/runtime-compatibility.md#toml-decoding)
+
+### Write a configuration
+
+`toml.encode(document)` accepts a root table with UTF-8 string keys and returns a TOML string. Nested string-keyed tables become inline tables and dense, 1-based arrays retain their order. An empty table encodes as `{}`. Use `toml.array()` for an empty array or `toml.array(values)` for a shallow array copy. Decoded arrays keep their shape, including when emptied. JSON and TOML recognize the same array markers.
+
+```luau
+--!strict
+local toml = require("@fino/toml")
+local text = toml.encode({
+    release = toml.datetime("2026-12-10"),
+    label = "2026-12-10",
+    jobs = {{name = "test", tags = toml.array()}},
+})
+print(text)
+```
+
+`toml.datetime(text)` validates a local date, time, date-time or offset date-time and retains its spelling in a read-only `.text` field. The encoder emits this value as a TOML literal. Ordinary strings always encode as strings. To retain a decoded field’s TOML date type when writing it again, pass its string through `toml.datetime`.
+
+Integral Luau numbers within the safe integer range encode as TOML integers. Other numbers, including negative zero, infinities and NaN, encode as floats. The encoder accepts 64 levels from the root and writes at most 16 MiB. Cycles, mixed keys, sparse arrays, invalid UTF-8 and unsupported value types raise errors. Repeated references to an acyclic table encode its contents at each occurrence. Key order is unspecified. [Strict encoding fixture](crates/fino/examples/runtime-compat/fino-toml-encode.luau)
 
 ## Compose named tasks
 

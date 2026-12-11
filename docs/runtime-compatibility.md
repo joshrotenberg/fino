@@ -74,6 +74,10 @@ On macOS arm64 the shared fixture decoded nested tables, ordered arrays, an arra
 
 Lute 1.0.0 could not run the decoding workload. Imports of `@std/toml`, `@lute/toml` and `@lune/serde` all failed in the pinned binary. [Lute probe](../crates/fino/examples/runtime-compat/lute-toml.luau)
 
+### TOML encoding
+
+On macOS arm64, Fino and Lune 0.11.2 both encoded and decoded the same configuration with a nested array of job tables, UTF-8 text, an embedded quote and a newline. Fino also verified the two empty container shapes, a date literal and a date-looking string in the CLI and Rust host. Lune wrote an empty Luau table as a TOML table and accepted its decoded date wrapper as encoder input. The Lute 1.0.0 import probe above applies to encoding as well. [Shared workload](../crates/fino/examples/runtime-compat/toml-encode-workload.luau) · [Lune adapter](../crates/fino/examples/runtime-compat/lune-toml-encode.luau)
+
 ## Filesystem
 
 | Workload | Fino | Lune 0.11.2 | Lute 1.0.0 |
