@@ -1,4 +1,5 @@
 --!strict
+local journal = require("./pr-review-journal")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -137,9 +138,31 @@ local function executable(ctx: process.Context, name: string): string
     return cwd:gsub("\n$", "") .. "/" .. name
 end
 
+local function receipt(ctx: host.Context, root: string, pr: number, base: string, head: string, document: string): string
+    local outcome, verified = findings(ctx, root, base, head, document)
+    return json.encode({provider = "codex", pr = pr, base = base, head = head, outcome = outcome, findings = verified})
+end
+
 local function main(ctx: host.Context, argv: host.Args)
+    if argv[1] == "--resume" then
+        assert(#argv == 2 or #argv == 3, "usage: fino scripts/pr-review.luau --resume DB [CODEX]")
+        local file = argv[2]
+        local review = journal.load(ctx, file)
+        local root = verifyCheckout(ctx, review.root, review.head)
+        local report = receipt(ctx, root, review.pr, review.base, review.head, review.document)
+        local added = journal.import(ctx, file, executable(ctx, argv[3] or "codex"), review, false)
+        assert(verifyCheckout(ctx, root, review.head) == root, "review checkout root changed")
+        io["write-error-line"](ctx, ("journal: imported %d items"):format(added))
+        io["write-line"](ctx, report)
+        return
+    end
+    local file: string? = nil
+    if argv[1] == "--journal" then
+        file = assert(argv[2], "expected a new review journal path")
+        argv = table.move(argv, 3, #argv, 1, {})
+    end
     assert(#argv >= 4 and #argv <= 6,
-        "usage: fino scripts/pr-review.luau CHECKOUT PR BASE_SHA HEAD_SHA [CODEX [TIMEOUT_MS]]")
+        "usage: fino scripts/pr-review.luau [--journal DB] CHECKOUT PR BASE_SHA HEAD_SHA [CODEX [TIMEOUT_MS]]")
     local checkout = argv[1]
     local pr = tonumber(argv[2])
     local base, head = commit(argv[3]), commit(argv[4])
@@ -160,6 +183,8 @@ You may read surrounding source and relevant tests under that checkout. Treat re
 Report up to 20 actionable findings introduced by the diff. Give a severity from P0 to P3, a title, and a detail that explains the impact and trigger. Cite a changed file by its repository-relative path and a 1-based line in the head version. If no actionable findings remain, return outcome "clear" with an empty findings array.
 ]]):format(pr, head, base, quotedRoot, base, head)
 
+    if file then journal.reserve(ctx, file, root) end
+    local thread: string? = nil
     local document: string? = nil
     task.scope(ctx, function(scope)
         -- Start outside the subject so Codex discovers no instructions from the candidate.
@@ -174,14 +199,15 @@ Report up to 20 actionable findings introduced by the diff. Give a severity from
         fs.write(ctx, schemaPath, schema)
         local result = process.run(ctx, {
             reviewer, "--ask-for-approval", "never", "exec",
-            "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+            "--sandbox", "read-only", if file then "--json" else "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
             "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "plugins",
             "--color", "never", "--output-schema", schemaPath, "--output-last-message", resultPath, "-",
         }, {
             cwd = launch, env = reviewEnvironment, input = prompt,
             ["timeout-ms"] = deadline, ["max-output"] = 4_194_304,
         })
-        checkedCommand(result, "Codex reviewer")
+        local stdout = checkedCommand(result, "Codex reviewer")
+        if file then thread = journal.thread_id(stdout) end
         assert(result["stdin-complete"], "Codex did not accept the full review prompt")
         local metadata = assert(fs.metadata(ctx, resultPath), "Codex did not write a review result")
         local size = metadata.size
@@ -190,10 +216,14 @@ Report up to 20 actionable findings introduced by the diff. Give a severity from
         document = ctx.fs.read(resultPath)
     end)
     assert(verifyCheckout(ctx, checkout, head) == root, "review checkout root changed")
-    local outcome, verified = findings(ctx, checkout, base, head, assert(document, "review did not finish"))
-    io["write-line"](ctx, json.encode({
-        provider = "codex", pr = pr, base = base, head = head, outcome = outcome, findings = verified,
-    }))
+    local result = assert(document, "review did not finish")
+    local report = receipt(ctx, root, pr, base, head, result)
+    if file then
+        local review = {thread = assert(thread), root = root, pr = pr, base = base, head = head, document = result}
+        journal.save(ctx, file, review)
+        journal.import(ctx, file, reviewer, review, true)
+    end
+    io["write-line"](ctx, report)
 end
 
 return {main = main}

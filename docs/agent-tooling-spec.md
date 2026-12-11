@@ -82,4 +82,24 @@ cargo build --locked -p fino --bin fino
 python3 -B scripts/verify-pr-review.py --fino target/debug/fino
 ```
 
+#### Resume a review from SQLite
+
+With a SQLite-enabled Fino binary and Codex CLI 0.176.0, pass `--journal` and a new database path outside the subject. The reviewer uses the same pinned diff, read-only settings and report validation. This mode retains the Codex thread in the caller's provider profile and stores full review history, including tool output, in the journal.
+
+```sh
+journal="$scratch/review.sqlite3"
+fino scripts/pr-review.luau --journal "$journal" "$review_checkout" 29 "$review_base" "$review_head"
+fino scripts/pr-review.luau --resume "$journal"
+fino scripts/pr-review.luau --resume "$journal"
+```
+
+Use an existing private directory for `scratch`. The first command validates the receipt from one Codex exec, records its thread ID, resolves its unique completed turn, and commits the first item and continuation. It then prints the usual JSON report and exits. A fresh consumer reopens the original clean detached checkout, reads the saved turn through a new local Codex app-server, and imports the remaining items. It checks the saved result against the provider's final message, prints the review on stdout, and reports the import count on stderr. A subsequent resume imports zero items. A restart requires the same provider history and pinned checkout. It can recover after losing the first Fino process and its app-server. An absent receipt, ambiguous turn, rejected continuation, or mismatched result fails the command. Resume never starts a model turn. A failure before the initial review receipt is saved leaves a reserved journal and requires explicit investigation.
+
+Run the live acceptance check on a pinned review. It launches one real reviewer, then restricts restarted consumers to history reads. It compares every ordered item against a separate `thread/read` request and checks the result and unchanged journal on retry.
+
+```sh
+python3 -B scripts/verify-pr-review-journal.py --fino target/debug/fino \
+  --checkout "$review_checkout" --pr 29 --base "$review_base" --head "$review_head"
+```
+
 Qualify the end-to-end workflow from a clean checkout with Due absent. Fino may invoke native model-provider CLIs through its own adapters. At cutover, switch the repository's development instructions and automations to Fino and verify that they make zero Due calls. [Accept the milestone in #23](https://github.com/joshrotenberg/fino/issues/23)
