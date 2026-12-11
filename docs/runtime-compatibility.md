@@ -92,7 +92,7 @@ On macOS arm64, Fino and Lune 0.11.2 parsed the same offset timestamps, includin
 
 ## Base64 encoding
 
-On macOS arm64, Fino passed the RFC 4648 vectors and binary round trips and rejected malformed padding, invalid characters and nonzero pad bits. Lune 0.11.2 rejected `base64` as a serde encode/decode format and could not resolve `@lune/base64`. An ordinary disk script on Lute 1.0.0 could not import `@std/base64`, `@lute/base64` or `@batteries/base64`. We also ran Lute's tagged `batteries/base64.luau` source as a relative module in the pinned CLI. With its buffer inputs and outputs adapted to strings, it passed the shared vectors and accepted missing and excess padding for `Zg==`. [Shared workload](../crates/fino/examples/runtime-compat/base64-workload.luau) · [Lute 1.0.0 battery](https://github.com/luau-lang/lute/blob/1.0.0/batteries/base64.luau)
+On macOS arm64, Fino passed the RFC 4648 vectors and binary round trips and rejected malformed padding, invalid characters and nonzero pad bits. Lune 0.11.2 rejected `base64` as a serde encode/decode format and could not resolve `@lune/base64`. An ordinary disk script on Lute 1.0.0 could not import `@std/base64`, `@lute/base64` or `@batteries/base64`. We also ran Lute's tagged `batteries/base64.luau` source as a relative module in the pinned CLI. With its buffer inputs and outputs adapted to strings, it passed the shared vectors and accepted missing and excess padding for `Zg==`. [Shared workload](../crates/fino/examples/runtime-compat/base64-workload.luau) · [Lute 1.0.0 battery](https://github.com/luau-lang/lute/blob/v1.0.0/batteries/base64.luau)
 
 ## Filesystem
 
