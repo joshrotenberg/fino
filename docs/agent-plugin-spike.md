@@ -1,5 +1,7 @@
 # Lua agent wrapper compatibility check
 
+The [Codex wrapper fixture](../crates/fino/examples/codex-wrapper-fixture/README.md) verifies the pinned wrapper in Fino’s Luau CLI and a caller-owned Rust VM. The notes below record the earlier Lua 5.4 probe.
+
 The requested backend is `claude-wrapper-lua` / `codex-wrapper-lua`, maintained
 in separate checkouts. No wrapper sources were changed, and no model calls ran.
 The initial Rust-core adapter was discarded before implementation; there is no
