@@ -246,7 +246,7 @@ fn live_journal_replays_full_payloads_offline_in_turn_and_item_order()
         ] {
             db.execute(
                 "INSERT INTO events (run_id, item_id, position, kind, text, payload) VALUES (?, ?, ?, ?, ?, ?)",
-                rusqlite::params![turn, item["id"].as_str(), position, item["type"].as_str(), item["text"].as_str(), item.to_string()],
+                rusqlite::params![turn, item["id"].as_str(), position, item["type"].as_str(), item["text"].as_str(), serde_json::to_string_pretty(item)?],
             )?;
         }
     }
