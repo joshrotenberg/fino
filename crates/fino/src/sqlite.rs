@@ -404,6 +404,12 @@ struct BackupProgress {
 }
 
 impl BackupProgress {
+    fn wait(&mut self) -> mlua::Result<()> {
+        self.observe(0, Instant::now())?;
+        std::thread::sleep(Duration::from_millis(10));
+        Ok(())
+    }
+
     fn observe(&mut self, copied: i32, now: Instant) -> mlua::Result<()> {
         if copied > self.furthest {
             self.furthest = copied;
@@ -416,8 +422,8 @@ impl BackupProgress {
 }
 
 /// Copy in page-sized steps. SQLite releases its source lock after each step and
-/// reconciles intervening commits. The private temporary database is delete-on-close.
-fn snapshot(path: &str) -> mlua::Result<Connection> {
+/// reconciles intervening commits. The caller owns the temporary destination until its connection closes.
+fn snapshot(path: &str, destination: &std::path::Path) -> mlua::Result<Connection> {
     use rusqlite::backup::{Backup, StepResult};
 
     InterruptHandle::check_active()?;
@@ -433,28 +439,41 @@ fn snapshot(path: &str) -> mlua::Result<Connection> {
     source
         .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
         .map_err(Error::external)?;
-    let mut copy = Connection::open("").map_err(Error::external)?;
+    let mut copy = Connection::open(destination).map_err(Error::external)?;
     copy.busy_timeout(Duration::ZERO).map_err(Error::external)?;
-    {
+    let mut progress = BackupProgress {
+        furthest: 0,
+        advanced: Instant::now(),
+    };
+    'retry: loop {
         let backup = Backup::new(&source, &mut copy).map_err(Error::external)?;
-        let mut progress = BackupProgress {
-            furthest: 0,
-            advanced: Instant::now(),
-        };
         loop {
             InterruptHandle::check_active()?;
-            match sql_result(backup.step(64))? {
-                StepResult::Done => break,
-                StepResult::More => {
+            match backup.step(64) {
+                Ok(StepResult::Done) => break 'retry,
+                Ok(StepResult::More) => {
                     let step = backup.progress();
                     progress.observe(step.pagecount - step.remaining, Instant::now())?;
                     std::thread::yield_now();
                 }
-                StepResult::Busy | StepResult::Locked => {
-                    progress.observe(0, Instant::now())?;
-                    std::thread::sleep(Duration::from_millis(10));
+                Ok(StepResult::Busy | StepResult::Locked) => {
+                    progress.wait()?;
                 }
-                _ => return Err(Error::runtime("unexpected SQLite backup step result")),
+                Err(error)
+                    if matches!(
+                        error.sqlite_error_code(),
+                        Some(
+                            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                        )
+                    ) =>
+                {
+                    // SQLite retains extended failures such as BUSY_RECOVERY on this handle.
+                    drop(backup);
+                    progress.wait()?;
+                    continue 'retry;
+                }
+                Err(error) => return sql_result(Err(error)),
+                Ok(_) => return Err(Error::runtime("unexpected SQLite backup step result")),
             }
         }
     }
@@ -488,7 +507,13 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
                     "SQLite snapshot expects an existing database file",
                 ));
             }
-            with_connection(lua, snapshot(&path)?, |db| callback.call::<MultiValue>(db))
+            // A named file stays disk-backed even with SQLITE_TEMP_STORE=3.
+            let destination = tempfile::NamedTempFile::new().map_err(Error::external)?;
+            let copy = snapshot(&path, destination.path())?;
+            with_connection(lua, copy, |db| {
+                InterruptHandle::check_active()?;
+                callback.call::<MultiValue>(db)
+            })
         })?,
     )?;
     provider.set_readonly(true);
