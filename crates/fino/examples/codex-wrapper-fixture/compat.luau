@@ -4,7 +4,7 @@ local json = require("@fino/json")
 
 local POLL_SECONDS = 0.002
 
-local function bind(ctx, scope, python, work, stats)
+local function bind(ctx, scope, python, work, wrapperModule, stats)
     local peers = {
         [work .. "/fake-cli.py"] = true,
         [work .. "/fake-resident.py"] = true,
@@ -199,7 +199,7 @@ local function bind(ctx, scope, python, work, stats)
                 return value, #text + 1
             end,
         },
-        ["codex_wrapper.posix_stdin"] = native,
+        [wrapperModule .. ".posix_stdin"] = native,
     }
 end
 
