@@ -77,6 +77,8 @@ Use `hold` to request a fix, `clear` to hand the reviewed head to the merger, or
 
 Use a clean detached checkout at the full head SHA from the queue or PR metadata. Run the reviewer from a separate checkout containing the runner. Pass the worktree root, PR number, and full diff base and head SHAs. The runner checks the root, detached HEAD, and cleanliness both before and after review. It starts an ephemeral Codex CLI session in a fresh directory under `/tmp`, with a read-only policy and approval prompts disabled. The reviewer receives the subject path as input and starts outside the subject's project instructions. On Codex CLI 0.176.0 the runner passes `-c 'approval_policy="never"'` to `codex exec` for both ordinary and journaled reviews. The CLI must also support `--output-schema`, `--output-last-message`, and `--ignore-user-config`.
 
+Use a complete Codex CLI installation for fresh reviews. If you stage the tools on a restricted PATH, keep Codex’s installed directory layout so it can find its bundled helpers. Codex CLI 0.176.0 can invoke `codex-code-mode-host` beside the actual executable. The [staged recovery rehearsal](https://github.com/joshrotenberg/fino/issues/130#issuecomment-7682611204) used a copied executable to read existing history. The full installation is required when starting a new review.
+
 This example uses the original head of [PR #29](https://github.com/joshrotenberg/fino/pull/29), including after the PR has merged.
 
 ```sh
