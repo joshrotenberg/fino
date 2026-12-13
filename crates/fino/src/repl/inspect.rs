@@ -4,59 +4,11 @@ use std::collections::HashSet;
 use mlua::{Table, Value};
 
 use super::Repl;
+use crate::repl_text::{identifier, identifier_chars, scalar};
 use full_moon::{
     LuaVersion,
     tokenizer::{Lexer, LexerResult, Symbol, TokenType},
 };
-
-fn identifier_chars(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
-        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
-}
-
-fn identifier(name: &str) -> bool {
-    identifier_chars(name)
-        && !matches!(
-            name,
-            "and"
-                | "break"
-                | "do"
-                | "else"
-                | "elseif"
-                | "end"
-                | "false"
-                | "for"
-                | "function"
-                | "if"
-                | "in"
-                | "local"
-                | "nil"
-                | "not"
-                | "or"
-                | "repeat"
-                | "return"
-                | "then"
-                | "true"
-                | "until"
-                | "while"
-        )
-}
-
-/// Format one value without following references or calling user metamethods.
-fn scalar(value: &Value) -> mlua::Result<String> {
-    match value {
-        Value::Nil
-        | Value::Boolean(_)
-        | Value::Integer(_)
-        | Value::Number(_)
-        | Value::Vector(_) => value.to_string(),
-        Value::String(s) => Ok(format!("{s:?}")),
-        other => Ok(format!("#<{}>", other.type_name())),
-    }
-}
 
 pub(super) fn inspect(value: &Value) -> mlua::Result<String> {
     let Value::Table(table) = value else {
