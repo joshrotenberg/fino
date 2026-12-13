@@ -96,11 +96,12 @@ return {
     end,
     ["isolates a malformed handoff and accepts a later correction"] = function()
         local invalid = comment(2, 2, "hold", "bad", "worker", "OWNER")
-        local held = comment(2, 3, "hold", head, "worker", "OWNER")
+        local held = comment(2, 4, "hold", head, "worker", "OWNER")
         local replies: {[string]: Reply} = {
             [pulls] = {stdout = page(1, false, head, "First") .. "\n" .. page(2, false, head, "Held")},
             [comments(1)] = {stdout = "[]"},
-            [comments(2)] = {stdout = comment(2, 1, "clear", head, "coordinator", "OWNER") .. "\n" .. invalid},
+            [comments(2)] = {stdout = comment(2, 1, "clear", head, "coordinator", "OWNER") .. "\n" .. invalid
+                .. "\n" .. comment(2, 3, "clear", previous, "coordinator", "OWNER")},
         }
         local ctx, lines = context(replies)
         queue.main(ctx, {})
@@ -109,7 +110,7 @@ return {
         replies[comments(2)].stdout ..= "\n" .. held
         local fixed, after = context(replies)
         queue.main(fixed, {})
-        test.equal(after[2], ('#2\topen\t%s\t"Held"\theld for fix\tworker\t%s\t%s'):format(head, head, url(2, 3)))
+        test.equal(after[2], ('#2\topen\t%s\t"Held"\theld for fix\tworker\t%s\t%s'):format(head, head, url(2, 4)))
     end,
     ["fails a gh error even when gh has already printed a page"] = function()
         local ctx, lines = context({[pulls] = {stdout = "[]\n", failure = "gh: Bad credentials\n"}})

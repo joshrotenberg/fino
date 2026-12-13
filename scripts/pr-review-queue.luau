@@ -63,9 +63,8 @@ local function decisionFor(ctx: process.Context, pull: PullRequest): Decision?
                 if decision.head == pull.headRefOid:lower() then current = decision end
             else
                 -- Never advertise an earlier clearance past an unreadable decision.
-                current = nil
                 local invalid: Decision = {kind = "invalid", head = nil, owner = "coordinator", url = row.url}
-                latest = invalid
+                current = invalid
             end
         end
     end
