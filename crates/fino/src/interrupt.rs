@@ -190,8 +190,13 @@ impl InterruptHandle {
     // Let Luau unwind without raising the same error twice. If the script
     // catches that error, a later request will set PENDING again.
     fn take_pending(&self, state: u64) -> bool {
-        state & PENDING != 0
-            && self.0.owner.lock().unwrap().thread == Some(thread::current().id())
+        state & PENDING != 0 && self.clear_pending_on_owner(state)
+    }
+
+    // Most VM safepoints see no request. Only a pending request needs the owner lock.
+    #[cold]
+    fn clear_pending_on_owner(&self, state: u64) -> bool {
+        self.0.owner.lock().unwrap().thread == Some(thread::current().id())
             && self
                 .0
                 .active

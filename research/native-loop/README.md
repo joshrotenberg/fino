@@ -50,3 +50,32 @@ The driver generates both Luau sources per call shape. Each fresh process takes 
 The measured Fino runtime was `120b00db668402c65e2bd9b707a18ff60be6e613`, version 0.1.0, default features. The host ran macOS 27.2.1 (26B131) arm64, Rust 1.100.1 (20ddd0171), Cargo 1.100.1, Apple clang 21.0.0 and Python 3.13.0. Cargo.lock SHA-256 was `76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1`. It pinned mlua 0.12.3, mlua-sys 0.14.0 and luau0-src 0.24.1+luau748.
 
 The existing release qualification observed interpreter and native frames, delivered a host request as typed `Interrupted` in both and evaluated `return 7` on each same VM afterward. The request-to-result samples were 0.146 and 0.044 ms, respectively. The Unix process, input, shared deadline and six interrupt unit tests passed. An additional interactive PTY run sent Ctrl-C after a ready marker in each billion-iteration call shape and read `workspace.quantity == 17` on the next evaluation in the same CLI. [Qualification harness](../../crates/fino/tests/runtime_qualification.rs)
+
+## Pending-request check
+
+On release baseline `b70ca2eb56d6b8db7d00fc08a37e23ebd98187bd`, the compiler emitted a call to `take_pending` on every VM interrupt poll. Keeping the pending-bit check in that small function and moving the owner lookup and compare-exchange into a cold helper lets the compiler inline the common check. Both builds install Fino's hook. They use the same atomic ordering, ownership check and deadline polling frequency.
+
+| Million-iteration workload | Before (ms) | After (ms) | Median of paired differences (ms) |
+| --- | ---: | ---: | ---: |
+| CLI, direct | 12.939 | 11.944 | −0.996 |
+| CLI, table | 9.203 | 8.026 | −1.215 |
+| Embedded table, interpreter | 13.886 | 11.944 | −1.988 |
+| Embedded table, native | 10.281 | 8.303 | −2.006 |
+| Embedded table, interpreter with active deadline | 20.630 | 20.206 | −0.457 |
+| Embedded table, native with active deadline | 18.633 | 18.042 | −0.516 |
+
+Each row comprises eight pairs of fresh processes, alternating build order. The two deadline rows wrap the workload in a 30-second deadline. All 1,152 calls produced `1000001000000`. Both VM frame probes matched the requested execution mode on every embedded call. The release host and toolchain versions match the baseline above. The figures describe this host and compiler. [Paired samples and executable hashes](paired-macos-arm64-b70ca2e.json)
+
+To reproduce from the candidate checkout, give both revisions the same deadline-capable measurement probe and keep the two release outputs separate.
+
+```sh
+run="$(mktemp -d)"
+mkdir "$run/baseline"
+git archive b70ca2eb56d6b8db7d00fc08a37e23ebd98187bd | tar -x -C "$run/baseline"
+cp crates/fino/examples/native_loop_probe.rs "$run/baseline/crates/fino/examples/"
+CARGO_TARGET_DIR="$run/before" cargo build --manifest-path "$run/baseline/Cargo.toml" \
+  --locked --release -p fino --bin fino --example native_loop_probe
+CARGO_TARGET_DIR="$run/after" cargo build --locked --release -p fino --bin fino --example native_loop_probe
+python3 -B research/native-loop/compare.py --before "$run/before/release" \
+  --after "$run/after/release" --out "$run/results"
+```

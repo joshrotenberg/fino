@@ -1,5 +1,9 @@
 //! Release timing harness for #17. Use research/native-loop/bench.py.
-use std::{env, path::Path};
+use std::{
+    env,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use fino::{
     Entry, InterruptHandle,
@@ -11,8 +15,12 @@ mod native_execution;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let [file, jit, hook] = args.as_slice() else {
-        return Err("usage: native_loop_probe FILE on|off none|noop|fino".into());
+    let (args, deadline) = match args.as_slice() {
+        [args @ .., mode] if mode == "deadline" => (args, true),
+        args => (args, false),
+    };
+    let [file, jit, hook] = args else {
+        return Err("usage: native_loop_probe FILE on|off none|noop|fino [deadline]".into());
     };
     let lua = Lua::new();
     lua.enable_jit(match jit.as_str() {
@@ -34,6 +42,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Entry::Script(entry) = fino::load_entry(&lua, Path::new(file))? else {
         return Err("expected a Luau script".into());
     };
-    interrupt.run(|| entry.call::<()>(()))?;
+    let run = || entry.call::<()>(());
+    if deadline {
+        interrupt.run_until(Instant::now() + Duration::from_secs(30), run)?;
+    } else {
+        interrupt.run(run)?;
+    }
     Ok(())
 }
