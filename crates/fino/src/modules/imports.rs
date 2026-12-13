@@ -25,7 +25,6 @@ struct Finder<'a> {
     immediate_functions: BTreeSet<usize>,
     deferred_scope: Vec<bool>,
     bundle: bool,
-    error: Option<(Range<usize>, String)>,
 }
 
 pub(crate) struct ImportSite {
@@ -162,12 +161,12 @@ impl Finder<'_> {
     }
 
     fn reject(&mut self, name: &TokenReference, message: &str) {
-        if self.bundle && self.error.is_none() {
+        if self.bundle {
             let token = name.token();
-            self.error = Some((
-                token.start_position().bytes()..token.end_position().bytes(),
-                message.to_owned(),
-            ));
+            let span = token.start_position().bytes()..token.end_position().bytes();
+            self.sites
+                .entry(span.start)
+                .or_insert_with(|| Err((span, message.to_owned())));
         }
     }
 
@@ -404,10 +403,7 @@ pub(crate) fn bundle_imports(
             error.error_message().into_owned(),
         )
     })?;
-    match finder.error {
-        Some(error) => Err(error),
-        None => Ok(finder.sites.into_values().collect()),
-    }
+    Ok(finder.sites.into_values().collect())
 }
 
 #[cfg(test)]

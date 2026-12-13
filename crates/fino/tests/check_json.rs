@@ -285,17 +285,40 @@ fn invalid_path_bytes_preserve_import_error_order() {
         let diagnostic = &payload["diagnostics"][0];
         assert_eq!(diagnostic["message"], message);
         assert_eq!(diagnostic["range"]["start"]["line"], 1);
-        for args in [
-            &["build", "main.luau", "-o", "app"][..],
-            &["build", "--bytecode", "main.luau", "-o", "app"],
-        ] {
-            let output = check(dir.path(), args);
-            assert_eq!(output.status.code(), Some(1));
-            let error = String::from_utf8(output.stderr).unwrap();
-            assert!(
-                error.contains(&format!("main.luau:1:9: {message}")),
-                "{error}"
-            );
-        }
+        assert_bundle_error(dir.path(), &format!("main.luau:1:9: {message}"));
+    }
+}
+
+#[test]
+fn bundles_report_unsupported_calls_and_invalid_paths_in_source_order() {
+    let invalid = r#"require("./\xFF")"#;
+    let dynamic = "require(name)";
+    let dir = tempfile::tempdir().unwrap();
+    for (first, second, expected) in [
+        (
+            invalid,
+            dynamic,
+            "main.luau:1:9: module path must be valid UTF-8",
+        ),
+        (
+            dynamic,
+            invalid,
+            "main.luau:1:1: bundled require expects one literal",
+        ),
+    ] {
+        fs::write(dir.path().join("main.luau"), format!("{first}\n{second}")).unwrap();
+        assert_bundle_error(dir.path(), expected);
+    }
+}
+
+fn assert_bundle_error(root: &Path, expected: &str) {
+    for args in [
+        &["build", "main.luau", "-o", "app"][..],
+        &["build", "--bytecode", "main.luau", "-o", "app"],
+    ] {
+        let output = check(root, args);
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(expected), "{error}");
     }
 }
