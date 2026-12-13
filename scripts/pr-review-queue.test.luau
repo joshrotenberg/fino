@@ -94,6 +94,23 @@ return {
         test.equal(lines[2], ('#2\tdraft\t%s\t"Cleared draft"\tmark ready\tPR owner\t%s\t%s'):format(head, head, url(2, 1)))
         test.equal(lines[3], ('#3\topen\t%s\t"Changed"\tneeds fresh review\tcoordinator\t%s\t%s'):format(head, previous, url(3, 1)))
     end,
+    ["isolates a malformed handoff and accepts a later correction"] = function()
+        local invalid = comment(2, 2, "hold", "bad", "worker", "OWNER")
+        local held = comment(2, 3, "hold", head, "worker", "OWNER")
+        local replies: {[string]: Reply} = {
+            [pulls] = {stdout = page(1, false, head, "First") .. "\n" .. page(2, false, head, "Held")},
+            [comments(1)] = {stdout = "[]"},
+            [comments(2)] = {stdout = comment(2, 1, "clear", head, "coordinator", "OWNER") .. "\n" .. invalid},
+        }
+        local ctx, lines = context(replies)
+        queue.main(ctx, {})
+        test.equal(#lines, 2)
+        test.equal(lines[2], ('#2\topen\t%s\t"Held"\tcorrect handoff\tcoordinator\t-\t%s'):format(head, url(2, 2)))
+        replies[comments(2)].stdout ..= "\n" .. held
+        local fixed, after = context(replies)
+        queue.main(fixed, {})
+        test.equal(after[2], ('#2\topen\t%s\t"Held"\theld for fix\tworker\t%s\t%s'):format(head, head, url(2, 3)))
+    end,
     ["fails a gh error even when gh has already printed a page"] = function()
         local ctx, lines = context({[pulls] = {stdout = "[]\n", failure = "gh: Bad credentials\n"}})
         test.throws(function() queue.main(ctx, {}) end, "gh exited with status 1: gh: Bad credentials")
@@ -103,16 +120,11 @@ return {
         local ctx, lines = context({[pulls] = {stdout = "[]\n{}\n"}})
         test.throws(function() queue.main(ctx, {}) end, "expected a GitHub page")
         test.equal(#lines, 0)
-        for _, reply in {
-            {stdout = comment(2, 1, "hold", "bad", "worker", "OWNER")},
-            {stdout = "[]", failure = "rate limited"},
-        } :: {Reply} do
-            local mixed, partial = context({
-                [pulls] = {stdout = page(1, false, head, "First") .. "\n" .. page(2, false, head, "Last")},
-                [comments(1)] = {stdout = "[]"}, [comments(2)] = reply,
-            })
-            test.throws(function() queue.main(mixed, {}) end, if reply.failure then "rate limited" else "invalid queue handoff")
-            test.equal(#partial, 0)
-        end
+        local mixed, partial = context({
+            [pulls] = {stdout = page(1, false, head, "First") .. "\n" .. page(2, false, head, "Last")},
+            [comments(1)] = {stdout = "[]"}, [comments(2)] = {stdout = "[]", failure = "rate limited"},
+        })
+        test.throws(function() queue.main(mixed, {}) end, "rate limited")
+        test.equal(#partial, 0)
     end,
 }

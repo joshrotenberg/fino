@@ -42,7 +42,7 @@ local function fetchRows(ctx: process.Context, endpoint: string, filter: string)
     return rows
 end
 
-type Decision = {kind: string, head: string, owner: string, url: string}
+type Decision = {kind: string, head: string?, owner: string, url: string}
 
 local function decisionFor(ctx: process.Context, pull: PullRequest): Decision?
     local comments = fetchRows(ctx, ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(pull.number),
@@ -56,11 +56,17 @@ local function decisionFor(ctx: process.Context, pull: PullRequest): Decision?
         if row.role == "OWNER" or row.role == "MEMBER" or row.role == "COLLABORATOR" then
             assert(type(row.header) == "string" and type(row.url) == "string", "invalid queue comment")
             local kind, head, owner = row.header:match("^Fino queue: (%a+) (%x+) | (.-)%s*$")
-            assert((kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
-                and owner and owner:find("%S") and not owner:find("%c"), "invalid queue handoff in " .. row.url)
-            local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url}
-            latest = decision
-            if decision.head == pull.headRefOid:lower() then current = decision end
+            if (kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
+                and owner and owner:find("%S") and not owner:find("%c") then
+                local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url}
+                latest = decision
+                if decision.head == pull.headRefOid:lower() then current = decision end
+            else
+                -- Never advertise an earlier clearance past an unreadable decision.
+                current = nil
+                local invalid: Decision = {kind = "invalid", head = nil, owner = "coordinator", url = row.url}
+                latest = invalid
+            end
         end
     end
     return current or latest
@@ -71,7 +77,9 @@ local function queueLine(pull: PullRequest, decision: Decision?): string
     local action = if pull.isDraft then "await handoff" else "needs review"
     local owner = if pull.isDraft then "PR owner" else "coordinator"
     if decision then
-        if decision.head ~= pull.headRefOid:lower() then
+        if decision.kind == "invalid" then
+            action, owner = "correct handoff", decision.owner
+        elseif decision.head ~= pull.headRefOid:lower() then
             action = "needs fresh review"
         elseif decision.kind == "clear" and pull.isDraft then
             action = "mark ready"
@@ -84,7 +92,7 @@ local function queueLine(pull: PullRequest, decision: Decision?): string
     end
     return table.concat({
         ("#%d"):format(pull.number), state, pull.headRefOid, json.encode(pull.title), action, owner,
-        if decision then decision.head else "-", if decision then decision.url else "-",
+        if decision and decision.head then decision.head else "-", if decision then decision.url else "-",
     }, "\t")
 end
 
