@@ -333,7 +333,12 @@ fn run_source(args: &[OsString], interactive: bool, mcp: bool) -> Result<(), Box
         };
         (Path::new(file), Some(task.as_os_str()), argv)
     } else {
-        (Path::new(entry), None, rest)
+        let path = Path::new(entry);
+        if entry.as_encoded_bytes().starts_with(b"-") && !is_source_entry(path) {
+            let option = project::escape_line(&entry.to_string_lossy());
+            return Err(format!("unknown option: {option}").into());
+        }
+        (path, None, rest)
     };
     run(Program::File(path, task), args, interactive, mcp)
 }
