@@ -34,6 +34,12 @@ pub(crate) struct ImportSite {
     pub deferred: bool,
 }
 
+#[derive(Debug)]
+pub(crate) enum ImportError {
+    Syntax(Box<full_moon::Error>),
+    Path(Range<usize>, String),
+}
+
 fn is_require(name: &TokenReference) -> bool {
     matches!(name.token_type(), TokenType::Identifier { identifier } if identifier.as_str() == "require")
 }
@@ -41,7 +47,7 @@ fn is_require(name: &TokenReference) -> bool {
 // Full Moon retains the source spelling of strings. Use the VM's escape
 // semantics for quoted literals that need decoding. Only a checked string
 // token (without its surrounding trivia) is ever used to construct this chunk.
-fn path_text(token: &TokenReference) -> Result<String, String> {
+fn path_bytes(token: &TokenReference) -> Result<Vec<u8>, String> {
     let TokenType::StringLiteral {
         literal,
         quote_type,
@@ -56,10 +62,10 @@ fn path_text(token: &TokenReference) -> Result<String, String> {
             .strip_prefix("\r\n")
             .or_else(|| raw.strip_prefix('\n'))
             .unwrap_or(raw);
-        return Ok(raw.replace("\r\n", "\n"));
+        return Ok(raw.replace("\r\n", "\n").into_bytes());
     }
     if !raw.contains('\\') {
-        return Ok(raw.to_owned());
+        return Ok(raw.as_bytes().to_vec());
     }
     let delimiter = match quote_type {
         StringLiteralQuoteType::Double => b'"',
@@ -72,9 +78,10 @@ fn path_text(token: &TokenReference) -> Result<String, String> {
             return Err("invalid quoted module path".to_owned());
         }
     }
-    mlua::Lua::new()
-        .load(format!("return {}", token.token()))
-        .eval::<String>()
+    let lua = mlua::Lua::new();
+    lua.load(format!("return {}", token.token()))
+        .eval::<mlua::LuaString>()
+        .map(|path| path.as_bytes().to_vec())
         .map_err(|e| format!("invalid literal module path: {e}"))
 }
 
@@ -132,7 +139,14 @@ impl Finder<'_> {
         }
     }
 
-    fn check_unknown_import(&self, path: &str, offset: usize) -> bool {
+    fn includes_path(&self, path: &str, offset: usize) -> bool {
+        if path.starts_with("./")
+            || path.starts_with("../")
+            || crate::stdlib::Module::named(path).is_some()
+            || self.files.is_some_and(|files| files.declares(path))
+        {
+            return true;
+        }
         let standard = crate::stdlib::is_standard_path(path);
         if !self.untyped_package {
             return standard;
@@ -152,7 +166,13 @@ impl Finder<'_> {
     }
 
     fn reject(&mut self, name: &TokenReference, message: &str) {
-        if self.bundle && self.error.is_none() {
+        if self.bundle {
+            self.record_error(name, message);
+        }
+    }
+
+    fn record_error(&mut self, name: &TokenReference, message: &str) {
+        if self.error.is_none() {
             let token = name.token();
             self.error = Some((
                 token.start_position().bytes()..token.end_position().bytes(),
@@ -193,30 +213,39 @@ impl Finder<'_> {
             );
             return;
         };
-        match path_text(arg) {
-            Ok(path)
-                if path.starts_with("./")
-                    || path.starts_with("../")
-                    || crate::stdlib::Module::named(&path).is_some()
-                    || self.files.is_some_and(|files| files.declares(&path))
-                    || self.check_unknown_import(&path, arg.token().start_position().bytes()) =>
-            {
-                let token = arg.token();
-                let span = token.start_position().bytes()..token.end_position().bytes();
-                self.sites.insert(
-                    span.start,
-                    ImportSite {
-                        literal: span,
-                        spec: path,
-                        deferred: self.deferred_scope.last().copied().unwrap_or(false),
-                    },
-                );
+        let token = arg.token();
+        let span = token.start_position().bytes()..token.end_position().bytes();
+        let bytes = match path_bytes(arg) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.reject(arg, &error);
+                return;
             }
-            Ok(_) => self.reject(
+        };
+        let path = match String::from_utf8(bytes) {
+            Ok(path) => path,
+            Err(error) => {
+                let display = String::from_utf8_lossy(error.as_bytes());
+                if self.bundle || self.includes_path(&display, span.start) {
+                    self.record_error(arg, "module path must be valid UTF-8");
+                }
+                return;
+            }
+        };
+        if self.includes_path(&path, span.start) {
+            self.sites.insert(
+                span.start,
+                ImportSite {
+                    literal: span,
+                    spec: path,
+                    deferred: self.deferred_scope.last().copied().unwrap_or(false),
+                },
+            );
+        } else {
+            self.reject(
                 arg,
                 "bundled require expects a relative ./ or ../ path, a built-in or a declared module name",
-            ),
-            Err(error) => self.reject(arg, &error),
+            );
         }
     }
 }
@@ -364,11 +393,12 @@ pub(crate) fn import_sites(
     source: &str,
     files: &SourceFiles,
     untyped_package: bool,
-) -> Result<Sites, Box<full_moon::Error>> {
-    Ok(scan(source, false, files, untyped_package)?
-        .sites
-        .into_values()
-        .collect())
+) -> Result<Sites, ImportError> {
+    let finder = scan(source, false, files, untyped_package).map_err(ImportError::Syntax)?;
+    match finder.error {
+        Some((span, message)) => Err(ImportError::Path(span, message)),
+        None => Ok(finder.sites.into_values().collect()),
+    }
 }
 
 pub(crate) fn bundle_imports(

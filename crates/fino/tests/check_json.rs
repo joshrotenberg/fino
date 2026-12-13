@@ -224,3 +224,39 @@ fn grouped_literals_resolve_with_the_same_lexical_require_rules_as_relative_impo
         assert!(local.ok, "{local}");
     }
 }
+
+#[test]
+fn non_utf8_module_paths_are_reported_at_the_literal() {
+    for prefix in ["@fino/", "@lune/", "./"] {
+        let literal = format!(r#""{prefix}\xFF""#);
+        for mode in ["", "--!strict\n", "--!nonstrict\n", "--!nocheck\n"] {
+            let report = fino::check_inline_report(
+                fino::InlineLanguage::Luau,
+                &format!("{mode}return require({literal})"),
+                Default::default(),
+            );
+            assert!(!report.ok);
+            let error = &report.diagnostics[0];
+            assert_eq!(error.code, "ImportError");
+            assert_eq!(error.message, "module path must be valid UTF-8");
+            let span = error.range.as_ref().unwrap();
+            assert_eq!(span.start.line, if mode.is_empty() { 1 } else { 2 });
+            assert_eq!(
+                (span.start.column, span.end.column),
+                (16, 16 + literal.len())
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_luau_escapes_keep_their_native_syntax_diagnostic() {
+    let report = fino::check_inline_report(
+        fino::InlineLanguage::Luau,
+        r#"return require("./\xZ4")"#,
+        Default::default(),
+    );
+    assert!(!report.ok);
+    assert_eq!(report.diagnostics[0].code, "SyntaxError");
+    assert!(report.diagnostics[0].message.contains("malformed escape"));
+}

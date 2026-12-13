@@ -663,13 +663,15 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
     let files = files.clone();
     let require = lua.create_function(move |lua, spec: String| {
         if spec.starts_with('@') && stdlib::Module::named(&spec).is_none() {
-            let host_require: Function = lua.globals().get("require")?;
-            let result = host_require.call::<Value>(spec.as_str());
+            let result = lua
+                .globals()
+                .get::<Function>("require")
+                .and_then(|host_require| host_require.call::<Value>(spec.as_str()));
             if stdlib::is_standard_path(&spec) {
                 // The host may supply its own module or fail inside its initializer.
                 return result.map_err(|cause| Error::WithContext {
                     context: format!("{} in Fino's registry", stdlib::unknown_module(&spec)),
-                    cause: Arc::new(cause),
+                    cause: cause.into(),
                 });
             }
             return result;
@@ -770,6 +772,20 @@ mod tests {
         assert!(
             error.contains(&format!("runtime error: {message}")),
             "{error}"
+        );
+        vm.globals().set("require", Value::Nil)?;
+        let missing =
+            crate::load_inline(&vm, InlineLanguage::Luau, "return require('@fino/custom')")?
+                .call::<Value>(())
+                .unwrap_err()
+                .to_string();
+        assert!(
+            missing.starts_with("unknown standard module \"@fino/custom\" in Fino's registry"),
+            "{missing}"
+        );
+        assert!(
+            missing.contains("error converting Lua nil to function"),
+            "{missing}"
         );
         Ok(())
     }
