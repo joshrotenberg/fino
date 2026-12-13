@@ -49,6 +49,9 @@ Usage: fino [-i] FILE [ARG ...]
        fino --mcp mcp inspect ARTIFACT
        fino --mcp mcp serve-offline --help";
 
+const CHECK_USAGE: &str = "Usage: fino check [--json] FILE
+       fino check [--json] [--lang luau] -e SOURCE";
+const REPL_USAGE: &str = "Usage: fino repl --stdio [--jsonrpc]";
 const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
 const CONVERT_USAGE: &str = "Usage: fino convert [--json] --from lua51|lua54 FILE";
 const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]\n       fino tasks watch NAME [ARG ...]";
@@ -124,6 +127,9 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             #[cfg(not(unix))]
             return Err("the stdio REPL service currently requires Unix".into());
         }
+        Some("repl") if requests_help(rest) => writeln!(io::stdout().lock(), "{REPL_USAGE}")?,
+        // Other forms historically run a local source entry named `repl`.
+        Some("repl") if !is_source_entry(Path::new(first)) => return Err(REPL_USAGE.into()),
         Some("debug") if rest == ["--stdio"] => {
             #[cfg(unix)]
             cli_debug::run(mcp)?;
@@ -141,6 +147,33 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         _ => run_source(args, false, mcp)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn requests_help(args: &[OsString]) -> bool {
+    matches!(args, [flag] if flag == "--help" || flag == "-h")
+}
+
+fn is_source_entry(path: &Path) -> bool {
+    let Ok(target) = path.canonicalize() else {
+        return false;
+    };
+    if !matches!(
+        target.extension().and_then(OsStr::to_str),
+        Some("luau" | "lua")
+    ) {
+        return false;
+    }
+    target.metadata().is_ok_and(|metadata| {
+        let kind = metadata.file_type();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileTypeExt;
+            // The source loader can also read named pipes and devices.
+            kind.is_file() || kind.is_fifo() || kind.is_char_device() || kind.is_block_device()
+        }
+        #[cfg(not(unix))]
+        kind.is_file()
+    })
 }
 
 fn convert(args: &[OsString]) -> Result<(), Box<dyn Error>> {
@@ -193,10 +226,14 @@ fn check(args: &[OsString], namespaces: fino::Namespaces) -> Result<ExitCode, Bo
         [flag, rest @ ..] if flag == "--json" => (true, rest),
         _ => (false, args),
     };
+    if requests_help(args) {
+        writeln!(io::stdout().lock(), "{CHECK_USAGE}")?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let report = if args.first().is_some_and(|arg| is_inline_flag(arg)) {
-        let (language, source, argv) = inline_args(args)?;
+        let (language, source, argv) = inline_args(args, CHECK_USAGE)?;
         if !argv.is_empty() {
-            return Err(USAGE.into());
+            return Err(CHECK_USAGE.into());
         }
         if !json {
             fino::check_inline_with_namespaces(language, source, namespaces)?;
@@ -205,7 +242,7 @@ fn check(args: &[OsString], namespaces: fino::Namespaces) -> Result<ExitCode, Bo
         fino::check_inline_report(language, source, namespaces)
     } else {
         let [file] = args else {
-            return Err(USAGE.into());
+            return Err(CHECK_USAGE.into());
         };
         let path = Path::new(file);
         if !json {
@@ -255,7 +292,10 @@ fn is_inline_flag(arg: &OsStr) -> bool {
     arg == "-e" || arg == "--lang"
 }
 
-fn inline_args(args: &[OsString]) -> Result<(InlineLanguage, &str, &[OsString]), Box<dyn Error>> {
+fn inline_args<'a>(
+    args: &'a [OsString],
+    usage: &'static str,
+) -> Result<(InlineLanguage, &'a str, &'a [OsString]), Box<dyn Error>> {
     let (language, args) = match args {
         [flag, value, rest @ ..] if flag == "--lang" => {
             let language = match value.to_str() {
@@ -272,14 +312,14 @@ fn inline_args(args: &[OsString]) -> Result<(InlineLanguage, &str, &[OsString]),
             source.to_str().ok_or("inline source must be UTF-8")?,
             rest,
         )),
-        _ => Err(USAGE.into()),
+        _ => Err(usage.into()),
     }
 }
 
 fn run_source(args: &[OsString], interactive: bool, mcp: bool) -> Result<(), Box<dyn Error>> {
     let (entry, rest) = args.split_first().ok_or(USAGE)?;
     if is_inline_flag(entry) {
-        let (language, text, argv) = inline_args(args)?;
+        let (language, text, argv) = inline_args(args, USAGE)?;
         return run(Program::Inline(language, text), argv, interactive, mcp);
     }
     let (path, task, args) = if entry == "task" {

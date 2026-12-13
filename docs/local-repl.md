@@ -2,6 +2,8 @@
 
 `fino repl --stdio` starts one persistent Luau workspace on a Unix host. Start it as a child process with stdin and stdout connected to the client. The service uses the same evaluator, import resolver, and cooperative interrupt mechanism as Fino's interactive REPL. Relative imports start in the child process's working directory. The `workspace` table starts empty. Its values and REPL globals survive later evaluations.
 
+Run `fino repl --help` for the service invocation. Use `fino -i FILE` or `fino -i -e SOURCE` for an interactive terminal session. If your working directory has a runnable entry named `repl`, `fino repl` runs that entry. Use `fino ./repl --help` to pass the help flag to it.
+
 The client writes one UTF-8 JSON object per line, with a newline delimiter and a maximum frame size of 1 MiB. Request IDs are positive, strictly increasing integers in the JSON safe range. The service consumes a fresh ID even when its request fails schema validation or gets a `busy` response. It accepts one evaluation at a time and responds with `busy` while another evaluation is running. Control requests remain available during evaluation. Wait for `done` before submitting the next evaluation.
 
 ```jsonl
