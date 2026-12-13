@@ -1,0 +1,135 @@
+name: Native release candidate qualification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            machine: arm64
+            host: aarch64-apple-darwin
+            target: macos-aarch64
+          - runner: ubuntu-24.04
+            machine: x86_64
+            host: x86_64-unknown-linux-gnu
+            target: linux-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Verify revision and native Rust host
+        env:
+          EVENT_SHA: ${{ github.sha }}
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+          EXPECTED_HOST: ${{ matrix.host }}
+        run: |
+          revision=$(git rev-parse HEAD)
+          mkdir "$RUNNER_TEMP/reports"
+          echo "revision=$revision machine=$(uname -m)" | tee "$RUNNER_TEMP/reports/revision.txt"
+          test "$revision" = "$EVENT_SHA"
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+          rustc +1.100.1 -vV | tee "$RUNNER_TEMP/reports/rust-version"
+          grep -Fx "host: $EXPECTED_HOST" "$RUNNER_TEMP/reports/rust-version"
+      - name: Check source
+        run: |
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 clippy --release --locked -p fino --all-targets -- -D warnings
+          cargo +1.100.1 test --locked --release -p fino
+      - name: Qualify release features
+        env:
+          FINO_QUALIFICATION_REPORT: ${{ runner.temp }}/reports/qualification.json
+          FINO_QUALIFICATION_TARGET: ${{ matrix.target }}
+        run: |
+          cargo +1.100.1 test --locked --release -p fino --features mcp,sqlite \
+            --test runtime_qualification --test namespaces --test unix_process \
+            --test build --test mcp --test mcp_publish --test sqlite \
+            --test cli_usage --test script --test project_tasks -- --nocapture
+          cargo +1.100.1 run --locked --release -p fino --features mcp,sqlite --example embed
+          cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite
+      - name: Compare pinned macOS runtimes
+        if: runner.os == 'macOS'
+        run: |
+          peers="$RUNNER_TEMP/peers"
+          mkdir "$peers"
+          curl --fail --location --retry 3 -o "$peers/lune.zip" \
+            https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-macos-aarch64.zip
+          curl --fail --location --retry 3 -o "$peers/lute.zip" \
+            https://github.com/luau-lang/lute/releases/download/v1.0.0/lute-macos-aarch64.zip
+          (
+            cd "$peers"
+            shasum -a 256 -c <<'SUMS'
+          36f4fddf552d1f18d33dfde431085a57a849f4f76b400dcaeca4d81a95557593  lune.zip
+          6d120b5d2804e62ab2453565e755d022bd6902307cabcd0fedb4cdcbd4251e84  lute.zip
+          SUMS
+            unzip -q lune.zip lune
+            unzip -q lute.zip lute
+          )
+          python3 crates/fino/examples/runtime-compat/verify.py --fino target/release/fino \
+            --lune "$peers/lune" --lute "$peers/lute" | tee "$RUNNER_TEMP/reports/comparison.log"
+      - name: Smoke the staged runner and relocated apps
+        run: python3 release/candidate.py --runner target/release/fino | tee "$RUNNER_TEMP/reports/staged.log"
+      - name: Package and smoke the extracted archive
+        run: |
+          python3 release/candidate.py --runner target/release/fino --output "$RUNNER_TEMP/candidate" \
+            | tee "$RUNNER_TEMP/reports/extracted.log"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-${{ matrix.target }}-${{ github.sha }}
+          path: ${{ runner.temp }}/reports/
+          overwrite: true
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lane-${{ matrix.target }}
+          path: ${{ runner.temp }}/candidate/
+          overwrite: true
+          if-no-files-found: error
+
+  pair:
+    needs: candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lane-*
+          path: lanes
+      - name: Verify both archives and write SHA256SUMS
+        shell: bash
+        env:
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          echo "revision=$EVENT_SHA"
+          mkdir pair
+          for entry in \
+            'macos-aarch64 fino-0.1.0-macos-arm64.tar.gz' \
+            'linux-x86_64 fino-0.1.0-linux-x86_64.tar.gz'; do
+            read -r target archive <<< "$entry"
+            cp "lanes/lane-$target/$archive" pair/
+            (cd pair && sha256sum "$archive") | tee -a pair/SHA256SUMS | cmp - "lanes/lane-$target/$archive.sha256"
+          done
+          cat pair/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-pair-${{ github.sha }}
+          path: pair/
+          overwrite: true
+          if-no-files-found: error

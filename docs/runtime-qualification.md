@@ -2,6 +2,8 @@
 
 The manually dispatched [Luau runtime qualification workflow](../.github/workflows/runtime-qualification.yml) runs the same optimized release build and probe on macOS arm64, Linux x86-64 and Windows x86-64. It stores a JSON report per runner. The workflow pins the Rust toolchain and requires native codegen support. The probe makes no timing assertions.
 
+The manual release candidate workflow runs the two native release lanes, including the installed runner and archive checks. [Candidate inputs and local rehearsal](../release/README.md)
+
 ```sh
 FINO_QUALIFICATION_REPORT="$PWD/qualification.json" \
   cargo test --locked --release -p fino --test runtime_qualification --test namespaces -- --nocapture
