@@ -21,7 +21,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value as Json, json};
 
 use self::{
-    vm::{Outcome, Stop},
+    vm::{Outcome, SkippedBreakpoints, Stop},
     wire::{Request, Wire},
 };
 
@@ -318,6 +318,7 @@ impl Session<'_> {
     fn finish_step(&mut self, target: Target, outcome: mlua::Result<Outcome>) -> mlua::Result<()> {
         match outcome.unwrap_or_else(|error| Outcome::Failed(error.to_string())) {
             Outcome::Stopped(stop) => {
+                self.report_skipped_breakpoints()?;
                 self.paused = Some((target, stop));
                 self.wire.event(
                     "stopped",
@@ -360,7 +361,18 @@ impl Session<'_> {
         self.exit(1)
     }
 
+    fn report_skipped_breakpoints(&self) -> io::Result<()> {
+        for hit in SkippedBreakpoints::take_pending(self.lua) {
+            self.wire.event("output", json!({
+                "category": "console", "source": {"path": hit.path}, "line": hit.line,
+                "output": format!("Skipped breakpoint at {}:{}: {}.\n", hit.path, hit.line, hit.reason),
+            }))?;
+        }
+        Ok(())
+    }
+
     fn exit(&self, status: u32) -> io::Result<()> {
+        self.report_skipped_breakpoints()?;
         self.wire.event("exited", json!({"exitCode": status}))?;
         self.wire.event("terminated", Json::Null)
     }
@@ -373,7 +385,7 @@ pub(super) fn run(mcp: bool) -> Result<(), Box<dyn Error>> {
         lua.enable_jit(false);
         lua.set_compiler(Compiler::new().set_type_info_level(1).set_debug_level(2));
         let wire = Wire::new(output);
-        vm::report_skipped_breakpoints(lua, wire.clone());
+        lua.set_app_data(SkippedBreakpoints::default());
         let inbox = wire::input(interrupt.clone(), wire.clone())?;
         let input = super::cli_input::Input::new(interrupt.clone());
         let ctx = super::cli_context(lua, &interrupt, Some(&input), mcp)?;

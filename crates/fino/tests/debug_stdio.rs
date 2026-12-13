@@ -269,6 +269,9 @@ print("done")
         }),
     );
     client.request("configurationDone", json!({}));
+    // The VM records both notices without touching the DAP output pipe. The
+    // target can print before the adapter flushes them at its next real stop.
+    assert_eq!(client.event("output")["output"], "spawn\n");
     assert_skip(&mut client, &source, 5, "cannot yield");
     assert_skip(
         &mut client,
@@ -276,7 +279,6 @@ print("done")
         10,
         "outside the debugged entry coroutine",
     );
-    assert_eq!(client.event("output")["output"], "spawn\n");
     for _ in 0..2 {
         let stopped = client.event("stopped");
         let thread = &stopped["threadId"];

@@ -7,37 +7,37 @@ use std::{
 
 use fino::mlua::{self, Function, IntoLuaMulti, Lua, Thread, Value, ffi};
 use serde::Serialize;
-use serde_json::json;
 
-use super::wire::Wire;
-
-struct SkippedBreakpoints {
-    wire: Wire,
-    // A loop or sort can hit the same installed line many times.
-    sources_by_line: BTreeMap<i32, BTreeSet<String>>,
+pub(super) struct SkippedHit {
+    pub path: String,
+    pub line: i32,
+    pub reason: &'static str,
 }
 
-pub(super) fn report_skipped_breakpoints(lua: &Lua, wire: Wire) {
-    lua.set_app_data(SkippedBreakpoints {
-        wire,
-        sources_by_line: BTreeMap::new(),
-    });
+#[derive(Default)]
+pub(super) struct SkippedBreakpoints {
+    // A loop or sort can hit the same installed line many times.
+    sources_by_line: BTreeMap<i32, BTreeSet<String>>,
+    pending: Vec<SkippedHit>,
 }
 
 impl SkippedBreakpoints {
-    fn report(&mut self, path: &str, line: i32, reason: &str) {
+    fn record(&mut self, path: &str, line: i32, reason: &'static str) {
         let sources = self.sources_by_line.entry(line).or_default();
         if !sources.contains(path) {
             sources.insert(path.to_owned());
-            // This advisory cannot change the result of the debuggee's call.
-            let _ = self.wire.event(
-                "output",
-                json!({
-                    "category": "console", "source": {"path": path}, "line": line,
-                    "output": format!("Skipped breakpoint at {path}:{line}: {reason}.\n"),
-                }),
-            );
+            self.pending.push(SkippedHit {
+                path: path.to_owned(),
+                line,
+                reason,
+            });
         }
+    }
+
+    pub(super) fn take_pending(lua: &Lua) -> Vec<SkippedHit> {
+        lua.app_data_mut::<Self>()
+            .map(|mut hits| std::mem::take(&mut hits.pending))
+            .unwrap_or_default()
     }
 }
 
@@ -117,7 +117,7 @@ unsafe extern "C-unwind" fn on_break(state: *mut ffi::lua_State, frame: *mut ffi
             {
                 let source = CStr::from_ptr(info.source).to_string_lossy();
                 let path = source.strip_prefix('@').unwrap_or(&source);
-                notices.report(path, (*frame).currentline, reason);
+                notices.record(path, (*frame).currentline, reason);
             }
             return;
         }
