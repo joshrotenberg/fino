@@ -20,6 +20,7 @@ struct Finder<'a> {
     files: Option<&'a SourceFiles>,
     sites: BTreeMap<usize, ImportSite>,
     shadowed: Vec<Range<usize>>,
+    first_require_write: Option<usize>,
     conditional: Vec<Range<usize>>,
     untyped_package: bool,
     immediate_functions: BTreeSet<usize>,
@@ -107,20 +108,24 @@ fn function_body_start(body: &ast::FunctionBody) -> Position {
         .unwrap_or_else(|| body.end_token().token().start_position())
 }
 
-fn anonymous_function(mut expression: &Expression) -> Option<&ast::AnonymousFunction> {
+fn unparenthesized(mut expression: &Expression) -> &Expression {
     while let Expression::Parentheses {
         expression: inner, ..
     } = expression
     {
         expression = inner;
     }
-    match expression {
-        Expression::Function(function) => Some(function),
-        _ => None,
-    }
+    expression
 }
 
 impl Finder<'_> {
+    fn record_require_write(&mut self, offset: usize) {
+        self.first_require_write = Some(
+            self.first_require_write
+                .map_or(offset, |first| first.min(offset)),
+        );
+    }
+
     fn hide(&mut self, region: Option<(Position, Position)>) {
         if let Some((start, end)) = region {
             self.shadowed.push(start.bytes()..end.bytes());
@@ -167,7 +172,7 @@ impl Finder<'_> {
     fn call(&mut self, prefix: &Prefix, suffix: Option<&Suffix>) {
         if let Prefix::Expression(expression) = prefix
             && matches!(suffix, Some(Suffix::Call(Call::AnonymousCall(_))))
-            && let Some(function) = anonymous_function(expression)
+            && let Expression::Function(function) = unparenthesized(expression)
         {
             self.immediate_functions
                 .insert(function_body_start(function.body()).bytes());
@@ -180,7 +185,7 @@ impl Finder<'_> {
             Some(Suffix::Call(Call::AnonymousCall(args))) => match args.as_ref() {
                 FunctionArgs::String(arg) => Some(arg),
                 FunctionArgs::Parentheses { arguments, .. } if arguments.len() == 1 => {
-                    match arguments.iter().next() {
+                    match arguments.iter().next().map(unparenthesized) {
                         Some(Expression::String(arg)) => Some(arg),
                         _ => None,
                     }
@@ -225,6 +230,17 @@ impl Finder<'_> {
 }
 
 impl Visitor for Finder<'_> {
+    fn visit_assignment(&mut self, node: &ast::Assignment) {
+        if node
+            .variables()
+            .iter()
+            .any(|v| matches!(v, Var::Name(n) if self.visible_require(n)))
+            && let Some(end) = node.end_position()
+        {
+            self.record_require_write(end.bytes());
+        }
+    }
+
     fn visit_block(&mut self, block: &ast::Block) {
         self.hide(first_local_require(block).zip(block.end_position()));
     }
@@ -315,6 +331,9 @@ impl Visitor for Finder<'_> {
             && self.visible_require(first)
         {
             self.reject(first, "cannot redefine the bundled require function");
+            if function.names().len() == 1 && function.method_name().is_none() {
+                self.record_require_write(first.token().end_position().bytes());
+            }
         }
     }
 
@@ -368,10 +387,17 @@ pub(crate) fn import_sites(
     files: &SourceFiles,
     untyped_package: bool,
 ) -> Result<Sites, Box<full_moon::Error>> {
-    Ok(scan(source, false, files, untyped_package)?
-        .sites
-        .into_values()
-        .collect())
+    let mut finder = scan(source, false, files, untyped_package)?;
+    if let Some(write) = finder.first_require_write {
+        // A deferred call can run after a global write even if it appears first.
+        // Let Luau check such calls: their string argument might be ordinary data.
+        finder.sites.retain(|_, site| {
+            !(site.deferred || site.literal.start >= write)
+                || crate::stdlib::standard_namespace(&site.spec).is_none()
+                || crate::stdlib::Module::named(&site.spec).is_some()
+        });
+    }
+    Ok(finder.sites.into_values().collect())
 }
 
 pub(crate) fn bundle_imports(

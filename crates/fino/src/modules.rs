@@ -666,7 +666,7 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
             let host_require: Function = lua.globals().get("require")?;
             return host_require
                 .call::<Value>(spec.as_str())
-                .map_err(|error| host_require_error(&spec, error));
+                .map_err(|error| host_require_error(&host_require, &spec, error));
         }
         let id = files
             .resolve(&importer, &spec)
@@ -676,7 +676,7 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
     environment_with_require(lua, require)
 }
 
-fn host_require_error(spec: &str, error: Error) -> Error {
+fn host_require_error(host: &Function, spec: &str, error: Error) -> Error {
     let (Some(namespace), Error::RuntimeError(message)) =
         (stdlib::standard_namespace(spec), &error)
     else {
@@ -687,8 +687,9 @@ fn host_require_error(spec: &str, error: Error) -> Error {
     let path = spec.split('\0').next().unwrap(); // Luau prints the path as a C string.
     let prefix = format!("error requiring module \"{path}\": ");
     let reason = message.strip_prefix(&prefix).and_then(|s| s.lines().next());
-    if reason == Some(&format!("{namespace} is not a valid alias"))
-        || reason == Some("could not reset to requiring context")
+    if (reason == Some(&format!("{namespace} is not a valid alias"))
+        || reason == Some("could not reset to requiring context"))
+        && host.info().source.as_deref() == Some("=__mlua_require")
     {
         Error::runtime(stdlib::unknown_module(spec))
     } else {
@@ -770,9 +771,11 @@ mod tests {
         let service = vm.create_table()?;
         vm.register_module("@fino/sample", service.clone())?;
         assert_eq!(eval_file(&vm, &entry)?, Value::Table(service));
+        let message =
+            "error requiring module \"@lune/custom\": could not reset to requiring context";
         let host = vm
-            .load("return function() error('host provider unavailable', 0) end")
-            .eval::<Function>()?;
+            .load("local message = ...; return function() error(message, 0) end")
+            .call::<Function>(message)?;
         vm.globals().set("require", host)?;
         let error =
             crate::load_inline(&vm, InlineLanguage::Luau, "return require('@lune/custom')")?
@@ -780,7 +783,7 @@ mod tests {
                 .unwrap_err()
                 .to_string();
         assert!(
-            error.starts_with("runtime error: host provider unavailable"),
+            error.starts_with(&format!("runtime error: {message}")),
             "{error}"
         );
         Ok(())

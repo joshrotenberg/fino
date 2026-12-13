@@ -191,3 +191,35 @@ fn unknown_standard_imports_point_to_the_authored_literal_in_every_mode() {
         }
     }
 }
+
+#[test]
+fn grouped_literals_and_reassigned_require_are_distinguished() {
+    let check = |source: &str| {
+        fino::check_inline_report(
+            fino::InlineLanguage::Luau,
+            &format!("--!nocheck\n{source}"),
+            Default::default(),
+        )
+    };
+    let report = check("return require((('@lune/net')))");
+    assert!(!report.ok);
+    let error = &report.diagnostics[0];
+    assert_eq!(error.message, "unknown standard module \"@lune/net\"");
+    let range = error.range.as_ref().unwrap();
+    assert_eq!(
+        (range.start.line, range.start.column, range.end.column),
+        (2, 18, 29)
+    );
+
+    for source in [
+        "require = function(s) return s end\nreturn require('@fino/custom')",
+        "function require(s) return s end\nreturn require('@fino/custom')",
+        "local function later() return require('@fino/custom') end\nrequire = tostring\nreturn later()",
+    ] {
+        let report = check(source);
+        assert!(report.ok, "{report}");
+    }
+    let report = check("require = require('@fino/nope')");
+    assert!(!report.ok);
+    assert_eq!(report.diagnostics[0].code, "ImportError");
+}
