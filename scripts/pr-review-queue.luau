@@ -95,7 +95,7 @@ local function readDecisions(ctx: process.Context, number: number): (History, bo
             end
         end
         if not data.more then
-            return {decisions = decisions, cursor = if type(data.cursor) == "string" then data.cursor else nil}, hasClearance
+            return {decisions = decisions, cursor = if type(data.cursor) == "string" then data.cursor else cursor}, hasClearance
         end
         local nextCursor = data.cursor
         assert(type(nextCursor) == "string" and #nextCursor > 0 and not seen[nextCursor], "invalid comment continuation")
@@ -115,12 +115,29 @@ local function decisionFor(pull: PullRequest, decisions: {Decision}): Decision?
     return current or latest
 end
 
+-- GitHub timestamps have one-second precision. Treat edits in the reference
+-- second as concurrent, including when they precede the history request.
+local months: {[string]: string} = {Jan="01", Feb="02", Mar="03", Apr="04", May="05", Jun="06",
+    Jul="07", Aug="08", Sep="09", Oct="10", Nov="11", Dec="12"}
+local function githubTime(ctx: process.Context): string
+    local headers = fetch(ctx, {"gh", "api", "--hostname", "github.com", "--method", "HEAD", "--include",
+        "repos/joshrotenberg/fino"})
+    for line in headers:gmatch("[^\r\n]+") do
+        local day, month, year, hms = line:match("^[Dd]ate: %a+, (%d%d) (%a+) (%d%d%d%d) (%d%d:%d%d:%d%d) GMT$")
+        if day and month and year and hms and months[month] then
+            return ("%s-%s-%sT%sZ"):format(year, months[month], day, hms)
+        end
+    end
+    error("missing GitHub response date")
+end
+
 -- Check the decision, PR state and newest comment in the same GitHub response.
 local confirmationQuery = [[
 query QueueConfirmation($number: Int!, $id: ID!) {
   repository(owner: "joshrotenberg", name: "fino") {
     pullRequest(number: $number) {
       state isDraft headRefOid comments(last: 1) { pageInfo { endCursor } }
+      edited: comments(first: 1, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { updatedAt } }
     }
   }
   node(id: $id) { ... on IssueComment { body authorAssociation } }
@@ -128,12 +145,12 @@ query QueueConfirmation($number: Int!, $id: ID!) {
 ]]
 local confirmationFilter = [[
 .data | .repository.pullRequest as $pr | {state: $pr.state, head: $pr.headRefOid, draft: $pr.isDraft,
-    cursor: $pr.comments.pageInfo.endCursor, role: .node.authorAssociation,
+    cursor: $pr.comments.pageInfo.endCursor, updated: $pr.edited.nodes[0].updatedAt, role: .node.authorAssociation,
     header: ((.node.body // "") | split("\n")[0] | if length <= 512 then . else "" end)}
 ]]
 
-local function confirmClearance(ctx: process.Context, pull: PullRequest, decision: Decision, cursor: string?): boolean
-    assert(cursor, "missing clearance history cursor")
+local function confirmClearance(ctx: process.Context, pull: PullRequest, decision: Decision, cursor: string?, since: string?): boolean
+    if not cursor or not since then return false end
     local command = {"gh", "api", "--hostname", "github.com", "graphql", "--method", "POST",
         "-f", "query=" .. confirmationQuery, "-F", "number=" .. tostring(pull.number),
         "-f", "id=" .. decision.id, "--jq", confirmationFilter}
@@ -142,11 +159,12 @@ local function confirmClearance(ctx: process.Context, pull: PullRequest, decisio
     assert(type(result) == "table", "invalid clearance confirmation")
     local row = result :: {[string]: unknown}
     return row.state == "OPEN" and row.head == pull.headRefOid and row.draft == pull.isDraft
+        and type(row.updated) == "string" and row.updated < since
         and row.cursor == cursor and row.header == decision.header
         and (row.role == "OWNER" or row.role == "MEMBER" or row.role == "COLLABORATOR")
 end
 
-local function queueLine(ctx: process.Context, pull: PullRequest, history: History?): string
+local function queueLine(ctx: process.Context, pull: PullRequest, history: History?, since: string?): string
     local decision = if history then decisionFor(pull, history.decisions) else nil
     local state = if pull.isDraft then "draft" else "open"
     local action = if pull.isDraft then "await handoff" else "needs review"
@@ -158,7 +176,7 @@ local function queueLine(ctx: process.Context, pull: PullRequest, history: Histo
             action, owner = "correct handoff", decision.owner
         elseif decision.head ~= pull.headRefOid:lower() then
             action = "needs fresh review"
-        elseif decision.kind == "clear" and not confirmClearance(ctx, pull, decision, history.cursor) then
+        elseif decision.kind == "clear" and not confirmClearance(ctx, pull, decision, history.cursor, since) then
             action, owner = "refresh queue", "coordinator"
         elseif decision.kind == "clear" and pull.isDraft then
             action = "mark ready"
@@ -204,6 +222,7 @@ local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.
     end
     -- Refresh potential clearances after the initial scan, including approvals
     -- for a different SHA that could become current in the final head lookup.
+    local since = if #recheck > 0 then githubTime(ctx) else nil
     for _, number in recheck do histories[number] = readDecisions(ctx, number) end
     -- Select the decision against the head and draft status after all comment
     -- reads. A PR opened during the scan still needs its first comment read.
@@ -213,7 +232,7 @@ local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.
         return
     end
     local lines: {string} = {}
-    for _, pull in pulls do table.insert(lines, queueLine(ctx, pull, histories[pull.number])) end
+    for _, pull in pulls do table.insert(lines, queueLine(ctx, pull, histories[pull.number], since)) end
     for _, line in lines do io["write-line"](ctx, line) end
 end
 

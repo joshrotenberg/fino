@@ -25,6 +25,10 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
         process = {
             run = function(argv: process.Args): process.RunResult
                 test.equal(table.concat(argv, " ", 1, 4), "gh api --hostname github.com")
+                if argv[6] == "HEAD" then
+                    return {success = true, status = 0, stdout = "HTTP/2.0 200 OK\r\nDate: Sun, 13 Dec 2026 21:54:50 GMT\r\n",
+                        ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+                end
                 if argv[9] and argv[9]:find("query QueueConfirmation", 1, true) then
                     local confirmation = replies[argv[13]]
                     if not confirmation then
@@ -34,7 +38,7 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
                             for _, pull in json.decode(line) :: {any} do
                                 if comments(pull.number) == argv[11] then
                                     confirmation = {failure = nil, stdout = json.encode({state = "OPEN", head = pull.headRefOid, draft = pull.isDraft,
-                                        cursor = cursors[argv[11]], role = saved.role, header = saved.header})}
+                                        updated = "2026-12-13T21:54:49Z", cursor = cursors[argv[11]], role = saved.role, header = saved.header})}
                                 end
                             end
                         end
@@ -183,11 +187,14 @@ return {
         local header = "Fino queue: clear " .. head .. " | merger"
         for _, draft in {false, true} do
             for _, confirmation in {
-                {stdout = json.encode({state = "OPEN", head = head, draft = draft, cursor = "after-item-1",
+                {stdout = json.encode({state = "OPEN", head = head, draft = draft, updated = "2026-12-13T21:54:49Z", cursor = "after-item-1",
                     header = "Fino queue: hold " .. head .. " | worker", role = "OWNER"})},
                 -- The clear is intact but a same-head hold was just appended.
-                {stdout = json.encode({state = "OPEN", head = head, draft = draft, cursor = "after-item-2",
+                {stdout = json.encode({state = "OPEN", head = head, draft = draft, updated = "2026-12-13T21:54:49Z", cursor = "after-item-2",
                     header = header, role = "OWNER"})},
+                -- Editing an old comment into a hold leaves both cursors intact.
+                {stdout = json.encode({state = "OPEN", head = head, draft = draft, cursor = "after-item-1",
+                    updated = "2026-12-13T21:54:50Z", header = header, role = "OWNER"})},
                 {stdout = "", failure = "gh: Could not resolve to a node with the global id of '12'"},
             } :: {Reply} do
                 local ctx, lines = context({
@@ -198,6 +205,20 @@ return {
                 test.equal(lines[1]:split("\t")[5], "refresh queue")
             end
         end
+    end,
+    ["keeps the previous cursor when the final comment page is deleted"] = function()
+        local clear = comment(1, 1, "clear", head, "coordinator")
+        local base, lines = context({[pulls] = {stdout = page(1, false, head, "One")},
+            [comments(1)] = {stdout = clear .. "\n[]"}})
+        local ctx = {io = base.io, process = {run = function(argv: process.Args, options: process.RunOptions?): process.RunResult
+            if argv[15] == "after=after-item-1" then
+                return {success = true, status = 0, stdout = '{"more":false,"cursor":null,"rows":[]}',
+                    ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+            end
+            return base.process.run(argv, options)
+        end}}
+        queue.main(ctx, {})
+        test.equal(lines[1]:split("\t")[5], "cleared for merge")
     end,
     ["a comment deletion during recheck cannot skip the next hold"] = function()
         local base, lines = context({[pulls] = {stdout = page(1, false, head, "One")}})
