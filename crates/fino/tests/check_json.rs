@@ -262,6 +262,25 @@ fn malformed_luau_escapes_keep_their_native_syntax_diagnostic() {
 }
 
 #[test]
+fn mixed_syntax_and_import_errors_follow_the_same_priority_for_both_path_families() {
+    let first_diagnostic = |path: &str| {
+        let source = format!(
+            r#"require("./\xZ4")
+require("{path}")"#
+        );
+        let report =
+            fino::check_inline_report(fino::InlineLanguage::Luau, &source, Default::default());
+        assert!(!report.ok);
+        let diagnostic = report.diagnostics.into_iter().next().unwrap();
+        (diagnostic.code, diagnostic.range.unwrap().start.line)
+    };
+    let relative = first_diagnostic("./missing");
+    for standard in ["@fino/nope", "@lune/net"] {
+        assert_eq!(first_diagnostic(standard), relative);
+    }
+}
+
+#[test]
 fn invalid_path_bytes_preserve_import_error_order() {
     for (first, second, message) in [
         (
