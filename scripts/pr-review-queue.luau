@@ -54,11 +54,11 @@ local handoffFilter = [=[
  | {header: $header, url: .html_url}]
 ]=]
 
-local function decisionFor(pull: PullRequest, comments: {unknown}): Decision?
-    local current: Decision? = nil
-    local latest: Decision? = nil
-    -- GitHub returns issue comments in ascending ID order, including across pages.
-    for _, value in comments do
+local function readDecisions(ctx: process.Context, number: number): ({Decision}, boolean)
+    local endpoint = ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(number)
+    local decisions: {Decision} = {}
+    local hasClearance = false
+    for _, value in fetchRows(ctx, endpoint, handoffFilter) do
         assert(type(value) == "table", "expected a PR comment")
         local row = value :: {[string]: unknown}
         assert(type(row.header) == "string" and type(row.url) == "string", "invalid queue comment")
@@ -66,23 +66,33 @@ local function decisionFor(pull: PullRequest, comments: {unknown}): Decision?
         if (kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
             and owner and owner:find("%S") and not owner:find("%c") then
             local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url}
-            latest = decision
-            if decision.head == pull.headRefOid:lower() then current = decision end
+            table.insert(decisions, decision)
+            if kind == "clear" then hasClearance = true end
         else
-            -- Never advertise an earlier clearance past an unreadable decision.
             local invalid: Decision = {kind = "invalid", head = nil, owner = "coordinator", url = row.url}
-            current = invalid
+            table.insert(decisions, invalid)
         end
     end
+    return decisions, hasClearance
+end
+
+local function decisionFor(pull: PullRequest, decisions: {Decision}): Decision?
+    local current: Decision? = nil
+    -- GitHub returns comments in ascending ID order. A malformed handoff
+    -- supersedes earlier clearance until a valid decision for this head arrives.
+    for _, decision in decisions do
+        if decision.kind == "invalid" or decision.head == pull.headRefOid:lower() then current = decision end
+    end
+    local latest = decisions[#decisions]
     return current or latest
 end
 
-local function queueLine(pull: PullRequest, comments: {unknown}?): string
-    local decision = if comments then decisionFor(pull, comments) else nil
+local function queueLine(pull: PullRequest, decisions: {Decision}?): string
+    local decision = if decisions then decisionFor(pull, decisions) else nil
     local state = if pull.isDraft then "draft" else "open"
     local action = if pull.isDraft then "await handoff" else "needs review"
     local owner = if pull.isDraft then "PR owner" else "coordinator"
-    if not comments then
+    if not decisions then
         action, owner = "refresh queue", "coordinator"
     elseif decision then
         if decision.kind == "invalid" then
@@ -120,11 +130,16 @@ end
 local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.Args)
     assert(#argv == 0, "usage: fino scripts/pr-review-queue.luau")
     local pulls = openPulls(ctx)
-    local comments: {[number]: {unknown}} = {}
+    local histories: {[number]: {Decision}} = {}
+    local recheck: {number} = {}
     for _, pull in pulls do
-        local endpoint = ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(pull.number)
-        comments[pull.number] = fetchRows(ctx, endpoint, handoffFilter)
+        local history, hasClearance = readDecisions(ctx, pull.number)
+        histories[pull.number] = history
+        if hasClearance then table.insert(recheck, pull.number) end
     end
+    -- Refresh potential clearances after the initial scan, including approvals
+    -- for a different SHA that could become current in the final head lookup.
+    for _, number in recheck do histories[number] = readDecisions(ctx, number) end
     -- Select the decision against the head and draft status after all comment
     -- reads. A PR opened during the scan still needs its first comment read.
     if #pulls > 0 then pulls = openPulls(ctx) end
@@ -133,7 +148,7 @@ local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.
         return
     end
     local lines: {string} = {}
-    for _, pull in pulls do table.insert(lines, queueLine(pull, comments[pull.number])) end
+    for _, pull in pulls do table.insert(lines, queueLine(pull, histories[pull.number])) end
     for _, line in lines do io["write-line"](ctx, line) end
 end
 

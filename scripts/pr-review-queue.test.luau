@@ -10,10 +10,10 @@ local function comments(number: number): string
     return ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(number)
 end
 
-type Reply = {stdout: string, failure: string?}
+type Reply = {stdout: string, failure: string?, later: string?}
 local function context(replies: {[string]: Reply}, refreshed: string?, projection: process.Context?): (io.OutputContext & process.Context, {string})
     local lines: {string} = {}
-    local readPulls = false
+    local seen: {[string]: boolean} = {}
     return {
         io = {
             ["write-line"] = function(line: string)
@@ -24,10 +24,11 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
             run = function(argv: process.Args): process.RunResult
                 test.equal(table.concat(argv, " ", 1, 7), "gh api --hostname github.com --method GET --paginate")
                 local reply = assert(replies[argv[8]], "unexpected endpoint: " .. argv[8])
-                local stdout = reply.stdout
+                local repeated = seen[argv[8]]
+                seen[argv[8]] = true
+                local stdout = if repeated and reply.later then reply.later else reply.stdout
                 if argv[8] == pulls then
-                    if readPulls and refreshed then stdout = refreshed end
-                    readPulls = true
+                    if repeated and refreshed then stdout = refreshed end
                 elseif projection then
                     return process.run(projection, {"jq", "-c", argv[10]}, {input = stdout})
                 end
@@ -114,6 +115,21 @@ return {
         test.equal(#lines, 2)
         test.equal(lines[1], ('#1\tdraft\t%s\t"Replaced"\theld for fix\tworker\t%s\t%s'):format(head, head, url(1, 2)))
         test.equal(lines[2], ('#3\topen\t%s\t"New"\trefresh queue\tcoordinator\t-\t-'):format(head))
+    end,
+    ["rechecks a candidate clearance for a same-head edit or withdrawal"] = function()
+        local clear = comment(1, 1, "clear", head, "coordinator")
+        for replacement, expected in {
+            [comment(1, 1, "hold", head, "worker")] = "held for fix",
+            [clear .. "\n" .. comment(1, 2, "hold", head, "worker")] = "held for fix",
+            ["[]"] = "needs review",
+        } do
+            local ctx, lines = context({
+                [pulls] = {stdout = page(1, false, head, "One")},
+                [comments(1)] = {stdout = clear, later = replacement},
+            })
+            queue.main(ctx, {})
+            test.equal(lines[1]:split("\t")[5], expected)
+        end
     end,
     ["isolates a malformed handoff and accepts a later correction"] = function()
         local invalid = comment(2, 2, "hold", "bad", "worker")
