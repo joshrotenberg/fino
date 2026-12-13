@@ -57,10 +57,11 @@ pub(super) fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
         .load(
             r#"
 local emit = ...
-local select, tostring = select, tostring
+local pack, tostring = table.pack, tostring
 return function(...)
-    for index = 1, select('#', ...) do
-        emit(tostring((select(index, ...))), index > 1)
+    local args = pack(...)
+    for index = 1, args.n do
+        emit(tostring(args[index]), index > 1)
     end
     emit(nil, false)
 end

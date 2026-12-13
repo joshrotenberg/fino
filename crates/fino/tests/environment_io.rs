@@ -229,7 +229,7 @@ fn print_keeps_its_order_with_io_writes_and_children_on_a_pipe() -> std::io::Res
         time::{Duration, Instant},
     };
 
-    const PREFIX: &[u8] = b"1 print\n2 write-line\n3\tprint\n4 write\n5 child\n6 print\n";
+    const PREFIX: &[u8] = b"1 print\n2 write-line\n3\tnil\tprint\n4 write\n5 child\n6 print\n";
     let dir = tempfile::tempdir()?;
     fs::write(
         dir.path().join("order.luau"),
@@ -239,7 +239,7 @@ local process = require("@fino/process")
 local ctx = ...
 print("1 print")
 io["write-line"](ctx, "2 write-line")
-print("3", "print")
+print("3", nil, "print")
 io.write(ctx, "4 write\n")
 process.run(ctx, {"/bin/sh", "-c", "echo 5 child"}, {stdout = "inherit"})
 print("6 print")
@@ -355,6 +355,10 @@ ctx.fs.write("tail", "reached")
     let fino = env!("CARGO_BIN_EXE_fino");
     fs::write(root.join("closed.luau"), CLOSED)?;
     fs::write(
+        root.join("shebang.luau"),
+        CLOSED.replacen("-- fino: script", "#!/usr/bin/env fino", 1),
+    )?;
+    fs::write(
         root.join("fino.toml"),
         "version=1\n[tasks.closed]\nfile='closed.luau'\n",
     )?;
@@ -363,6 +367,7 @@ ctx.fs.write("tail", "reached")
     check(root, fino, &["closed.luau", "caught-error"], None)?;
     check(root, fino, &["-i", "closed.luau"], Some("Broken pipe"))?;
     check(root, fino, &["-e", CLOSED], Some("Broken pipe"))?;
+    check(root, fino, &["shebang.luau"], Some("Broken pipe"))?;
     check(root, fino, &["closed.luau", "write"], Some("Broken pipe"))?;
     check(
         root,
@@ -375,15 +380,19 @@ ctx.fs.write("tail", "reached")
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "linux", target_pointer_width = "64"),
     ))]
-    for (name, flags) in [("source", [].as_slice()), ("bytecode", &["--bytecode"])] {
+    for (name, flags, entry, failure) in [
+        ("source", [].as_slice(), "closed.luau", None),
+        ("bytecode", &["--bytecode"], "closed.luau", None),
+        ("shebang", &[], "shebang.luau", Some("Broken pipe")),
+    ] {
         let output = Command::new(fino)
             .current_dir(root)
             .arg("build")
             .args(flags)
-            .args(["closed.luau", "-o", name])
+            .args([entry, "-o", name])
             .output()?;
         assert!(output.status.success(), "{output:?}");
-        check(root, root.join(name), &[], None)?;
+        check(root, root.join(name), &[], failure)?;
         check(root, root.join(name), &["write"], Some("Broken pipe"))?;
     }
     Ok(())
