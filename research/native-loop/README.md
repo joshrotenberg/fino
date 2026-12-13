@@ -57,16 +57,16 @@ On release baseline `b70ca2eb56d6b8db7d00fc08a37e23ebd98187bd`, the compiler emi
 
 | Million-iteration workload | Before (ms) | After (ms) | Median of paired differences (ms) |
 | --- | ---: | ---: | ---: |
-| CLI, direct | 12.939 | 11.944 | −0.996 |
-| CLI, table | 9.203 | 8.026 | −1.215 |
-| Embedded table, interpreter | 13.886 | 11.944 | −1.988 |
-| Embedded table, native | 10.281 | 8.303 | −2.006 |
-| Embedded table, interpreter with active deadline | 20.630 | 20.206 | −0.457 |
-| Embedded table, native with active deadline | 18.633 | 18.042 | −0.516 |
+| CLI, direct | 13.047 | 12.091 | −1.054 |
+| CLI, table | 9.202 | 8.204 | −0.979 |
+| Embedded table, interpreter | 13.837 | 11.921 | −1.891 |
+| Embedded table, native | 10.244 | 8.206 | −2.049 |
+| Embedded table, interpreter with active deadline | 20.112 | 19.901 | −0.171 |
+| Embedded table, native with active deadline | 18.674 | 18.268 | −0.433 |
 
-Each row comprises eight pairs of fresh processes, alternating build order. The two deadline rows wrap the workload in a 30-second deadline. All 1,152 calls produced `1000001000000`. Both VM frame probes matched the requested execution mode on every embedded call. The release host and toolchain versions match the baseline above. The figures describe this host and compiler. [Paired samples and executable hashes](paired-macos-arm64-b70ca2e.json)
+Each row comprises eight pairs of fresh processes, alternating build order. The two deadline rows wrap the workload in a 30-second deadline. This probe mode requires the Fino hook to deliver expiration while Luau is running. All 1,152 calls produced `1000001000000`. Both VM frame probes matched the requested execution mode on every embedded call. The release host and toolchain versions match the baseline above. The figures describe this host and compiler. [Paired samples and executable hashes](paired-macos-arm64-b70ca2e.json)
 
-To reproduce from the candidate checkout, give both revisions the same deadline-capable measurement probe and keep the two release outputs separate.
+To reproduce from the candidate checkout, give both revisions the same deadline-capable probe. The driver checks that the before and after CLI binaries differ and that the two probes differ. Use separate Cargo targets to keep the release outputs distinct.
 
 ```sh
 run="$(mktemp -d)"

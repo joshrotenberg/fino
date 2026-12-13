@@ -22,6 +22,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [file, jit, hook] = args else {
         return Err("usage: native_loop_probe FILE on|off none|noop|fino [deadline]".into());
     };
+    if deadline && hook != "fino" {
+        return Err("deadline requires the fino interrupt hook".into());
+    }
     let lua = Lua::new();
     lua.enable_jit(match jit.as_str() {
         "on" => true,

@@ -9,13 +9,26 @@ from statistics import median
 from bench import CHECKSUM, run_case, source
 
 
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def compare(before, after, out):
-    out.mkdir(parents=True, exist_ok=False)
     suffix = ".exe" if os.name == "nt" else ""
     binaries = {}
     for build, root in (("before", before), ("after", after)):
-        binaries[build] = {"fino": root / ("fino" + suffix),
-                           "examples/native_loop_probe": root / "examples" / ("native_loop_probe" + suffix)}
+        binaries[build] = {
+            "fino": root / ("fino" + suffix),
+            "examples/native_loop_probe": root / "examples" / ("native_loop_probe" + suffix),
+        }
+    digests = {
+        build: {name: sha256(path) for name, path in programs.items()}
+        for build, programs in binaries.items()
+    }
+    for name, digest in digests["before"].items():
+        if digest == digests["after"][name]:
+            raise ValueError(f"before and after {name} are identical; check the release build directories")
+    out.mkdir(parents=True, exist_ok=False)
     fixtures = {}
     for name, shape, probed in [
         ("direct", "direct", False),
@@ -50,19 +63,13 @@ def compare(before, after, out):
                 measurements[build] = ms
             pairs[name].append(measurements)
 
-    def digest(path):
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-
     report = {
         "checksum": CHECKSUM,
         "iterations_per_call": 1_000_000,
         "warmups": 3,
         "timed_calls_per_process": 9,
-        "source_sha256": {path.name: digest(path) for path in fixtures.values()},
-        "binary_sha256": {
-            build: {name: digest(path) for name, path in programs.items()}
-            for build, programs in binaries.items()
-        },
+        "source_sha256": {path.name: sha256(path) for path in fixtures.values()},
+        "binary_sha256": digests,
         "process_median_pairs_ms": pairs,
     }
     (out / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
