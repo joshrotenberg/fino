@@ -20,9 +20,9 @@ local function readPullRequest(value: unknown): PullRequest
     return {number = number, isDraft = isDraft, title = title, headRefOid = head}
 end
 
-local function fetchRows(ctx: process.Context, endpoint: string, filter: string): {unknown}
+local function fetch(ctx: process.Context, endpoint: string, filter: string, paginate: boolean): string
     local result = process.run(ctx, {
-        "gh", "api", "--hostname", "github.com", "--method", "GET", "--paginate",
+        "gh", "api", "--hostname", "github.com", "--method", "GET", if paginate then "--paginate" else "--paginate=false",
         endpoint, "--jq", filter,
     }, {["timeout-ms"] = 30_000, env = {GH_PROMPT_DISABLED = "1"}})
     if not result.success then
@@ -31,15 +31,7 @@ local function fetchRows(ctx: process.Context, endpoint: string, filter: string)
     end
     local output = assert(result.stdout, "gh output was not captured")
     assert(output:find("%S"), "gh returned no pages for " .. endpoint)
-    local rows: {unknown} = {}
-    for line in output:gmatch("[^\r\n]+") do
-        local page = json.decode(line)
-        assert(type(page) == "table" and json.is_array(page), "expected a GitHub page")
-        for _, row in ipairs(page :: {unknown}) do
-            table.insert(rows, row)
-        end
-    end
-    return rows
+    return output
 end
 
 type Decision = {kind: string, head: string?, owner: string, url: string}
@@ -48,30 +40,41 @@ type Decision = {kind: string, head: string?, owner: string, url: string}
 -- command-output budget. Include recognizable misspellings of the separator so
 -- that a malformed hold cannot silently leave an earlier clearance in effect.
 local handoffFilter = [=[
-[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
+{more: (length == 100), rows: [.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
  | (.body | split("\n")[0]) as $header
  | select($header | test("(?i)^\\s*fino\\s+queue(?:\\s*:|.*\\|)"))
- | {header: $header, url: .html_url}]
+ | {header: ($header | if length <= 512 then . else "" end), url: .html_url}]}
 ]=]
 
 local function readDecisions(ctx: process.Context, number: number): ({Decision}, boolean)
-    local endpoint = ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(number)
     local decisions: {Decision} = {}
     local hasClearance = false
-    for _, value in fetchRows(ctx, endpoint, handoffFilter) do
-        assert(type(value) == "table", "expected a PR comment")
-        local row = value :: {[string]: unknown}
-        assert(type(row.header) == "string" and type(row.url) == "string", "invalid queue comment")
-        local kind, head, owner = row.header:match("^Fino queue: (%a+) (%x+) | (.-)%s*$")
-        if (kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
-            and owner and owner:find("%S") and not owner:find("%c") then
-            local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url}
-            table.insert(decisions, decision)
-            if kind == "clear" then hasClearance = true end
-        else
-            local invalid: Decision = {kind = "invalid", head = nil, owner = "coordinator", url = row.url}
-            table.insert(decisions, invalid)
+    local page = 1
+    while true do
+        -- Limit each capture to one GitHub page. A long or malformed marker
+        -- keeps its evidence URL, even when its text is too large for a row.
+        local endpoint = ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100&page=%d"):format(number, page)
+        local result = json.decode(fetch(ctx, endpoint, handoffFilter, false))
+        assert(type(result) == "table", "expected a comment page")
+        local data = result :: {[string]: unknown}
+        assert(type(data.more) == "boolean" and type(data.rows) == "table" and json.is_array(data.rows), "invalid comment page")
+        for _, value in data.rows :: {unknown} do
+            assert(type(value) == "table", "expected a PR comment")
+            local row = value :: {[string]: unknown}
+            assert(type(row.header) == "string" and type(row.url) == "string", "invalid queue comment")
+            local kind, head, owner = row.header:match("^Fino queue: (%a+) (%x+) | (.-)%s*$")
+            if (kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
+                and owner and owner:find("%S") and not owner:find("%c") then
+                local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url}
+                table.insert(decisions, decision)
+                if kind == "clear" then hasClearance = true end
+            else
+                local invalid: Decision = {kind = "invalid", head = nil, owner = "coordinator", url = row.url}
+                table.insert(decisions, invalid)
+            end
         end
+        if not data.more then break end
+        page += 1
     end
     return decisions, hasClearance
 end
@@ -116,9 +119,12 @@ end
 
 local function openPulls(ctx: process.Context): {PullRequest}
     local pulls: {PullRequest} = {}
-    for _, value in fetchRows(ctx, "repos/joshrotenberg/fino/pulls?state=open&sort=created&direction=asc&per_page=100",
-        "[.[] | {number, isDraft: .draft, title, headRefOid: .head.sha}]") do
-        table.insert(pulls, readPullRequest(value))
+    local output = fetch(ctx, "repos/joshrotenberg/fino/pulls?state=open&sort=created&direction=asc&per_page=100",
+        "[.[] | {number, isDraft: .draft, title, headRefOid: .head.sha}]", true)
+    for line in output:gmatch("[^\r\n]+") do
+        local page = json.decode(line)
+        assert(type(page) == "table" and json.is_array(page), "expected a GitHub page")
+        for _, value in page :: {unknown} do table.insert(pulls, readPullRequest(value)) end
     end
     table.sort(pulls, function(left: PullRequest, right: PullRequest)
         return left.number < right.number
@@ -142,7 +148,7 @@ local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.
     for _, number in recheck do histories[number] = readDecisions(ctx, number) end
     -- Select the decision against the head and draft status after all comment
     -- reads. A PR opened during the scan still needs its first comment read.
-    if #pulls > 0 then pulls = openPulls(ctx) end
+    pulls = openPulls(ctx)
     if #pulls == 0 then
         io["write-line"](ctx, "No open pull requests.")
         return

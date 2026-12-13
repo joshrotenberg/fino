@@ -13,7 +13,7 @@ end
 type Reply = {stdout: string, failure: string?, later: string?}
 local function context(replies: {[string]: Reply}, refreshed: string?, projection: process.Context?): (io.OutputContext & process.Context, {string})
     local lines: {string} = {}
-    local seen: {[string]: boolean} = {}
+    local reads: {[string]: number} = {}
     return {
         io = {
             ["write-line"] = function(line: string)
@@ -22,15 +22,21 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
         },
         process = {
             run = function(argv: process.Args): process.RunResult
-                test.equal(table.concat(argv, " ", 1, 7), "gh api --hostname github.com --method GET --paginate")
-                local reply = assert(replies[argv[8]], "unexpected endpoint: " .. argv[8])
-                local repeated = seen[argv[8]]
-                seen[argv[8]] = true
+                test.equal(table.concat(argv, " ", 1, 6), "gh api --hostname github.com --method GET")
+                test.equal(argv[7], if argv[8] == pulls then "--paginate" else "--paginate=false")
+                local key = argv[8]:gsub("&page=%d+$", "")
+                local reply = assert(replies[key], "unexpected endpoint: " .. argv[8])
+                if key == pulls or argv[8]:match("&page=1$") then reads[key] = (reads[key] or 0) + 1 end
+                local repeated = reads[key] > 1
                 local stdout = if repeated and reply.later then reply.later else reply.stdout
                 if argv[8] == pulls then
                     if repeated and refreshed then stdout = refreshed end
-                elseif projection then
-                    return process.run(projection, {"jq", "-c", argv[10]}, {input = stdout})
+                else
+                    local page = assert(tonumber(argv[8]:match("&page=(%d+)$")))
+                    local parts = stdout:gsub("%s+$", ""):split("\n")
+                    local data = parts[page] or "[]"
+                    if projection then return process.run(projection, {"jq", "-c", argv[10]}, {input = data}) end
+                    stdout = ('{"more":%s,"rows":%s}'):format(tostring(page < #parts), data)
                 end
                 return {
                     success = not reply.failure,
@@ -66,6 +72,11 @@ return {
         local ctx, lines = context({[pulls] = {stdout = "[]\n"}})
         queue.main(ctx, {})
         test.equal(table.concat(lines, "\n"), "No open pull requests.")
+    end,
+    ["notices a PR opened during an initially empty scan"] = function()
+        local ctx, lines = context({[pulls] = {stdout = "[]"}}, page(1, false, head, "New"))
+        queue.main(ctx, {})
+        test.equal(lines[1], ('#1\topen\t%s\t"New"\trefresh queue\tcoordinator\t-\t-'):format(head))
     end,
     ["reports unreviewed, held, replaced, cleared and discussion-only heads"] = function()
         local ctx, lines = context({
@@ -174,6 +185,24 @@ return {
             }, nil, host)
             queue.main(ctx, {})
             test.equal(lines[1]:split("\t")[5], expected)
+        end
+    end,
+    ["bounds marked comment pages and keeps oversized evidence until corrected"] = function(host: process.Context)
+        local rows = {}
+        for i = 1, 100 do
+            table.insert(rows, {body = "Fino queue: clear " .. head .. " | " .. string.rep("x", 16000),
+                author_association = "OWNER", html_url = url(1, i)})
+        end
+        local first = json.encode(rows)
+        local last = json.encode({{body = "Fino queue: hold " .. head .. " | worker",
+            author_association = "OWNER", html_url = url(1, 101)}})
+        for _, corrected in {false, true} do
+            local pages = if corrected then first .. "\n" .. last else first
+            local ctx, lines = context({[pulls] = {stdout = page(1, false, head, "One")}, [comments(1)] = {stdout = pages}}, nil, host)
+            queue.main(ctx, {})
+            local fields = lines[1]:split("\t")
+            test.equal(fields[5], if corrected then "held for fix" else "correct handoff")
+            test.equal(fields[8], url(1, if corrected then 101 else 100))
         end
     end,
     ["fails a gh error even when gh has already printed a page"] = function()
