@@ -9,12 +9,16 @@ use full_moon::{
     tokenizer::{Lexer, LexerResult, Symbol, TokenType},
 };
 
-fn identifier(name: &str) -> bool {
+fn identifier_chars(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()
         .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
         && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+}
+
+fn identifier(name: &str) -> bool {
+    identifier_chars(name)
         && !matches!(
             name,
             "and"
@@ -89,7 +93,14 @@ fn completion_token(line: &str, cursor: usize) -> Option<(usize, Option<&str>, &
     if last.end_position().bytes() != cursor {
         return None;
     }
-    if matches!(last.token_type(), TokenType::Identifier { .. }) {
+    let start = last.start_position().bytes();
+    let word = &text[start..];
+    // A partial name such as "for" in "formatPrice" can lex as a keyword.
+    if matches!(
+        last.token_type(),
+        TokenType::Identifier { .. } | TokenType::Symbol { .. }
+    ) && identifier_chars(word)
+    {
         match significant.next().map(|token| token.token_type()) {
             Some(TokenType::Symbol {
                 symbol: Symbol::Colon | Symbol::TwoColons,
@@ -98,8 +109,12 @@ fn completion_token(line: &str, cursor: usize) -> Option<(usize, Option<&str>, &
                 symbol: Symbol::Dot,
             }) => {}
             _ => {
-                let start = last.start_position().bytes();
-                return Some((start, None, &text[start..]));
+                // The editor replaces only up to the cursor. Leave a partially
+                // traversed identifier intact rather than duplicating its suffix.
+                if line[cursor..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                    return None;
+                }
+                return Some((start, None, word));
             }
         }
     }

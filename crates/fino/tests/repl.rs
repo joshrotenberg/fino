@@ -141,11 +141,14 @@ fn completion_reads_live_bindings_and_table_fallbacks_in_lookup_order() -> fino:
         ["probeShared.exported"]
     );
 
-    let text = "'é' .. probeExport";
-    let cursor = text.find("Export").unwrap();
+    let text = "print('é', probe)";
+    let cursor = text.find(')').unwrap();
     let (start, names) = repl.complete(text, cursor)?;
     assert_eq!(&text[start..cursor], "probe");
     assert_eq!(names, ["probeExport", "probeInherited", "probeShared"]);
+    assert!(repl.complete("probeExport", 5)?.1.is_empty());
+    repl.eval("formatPrice = 19")?;
+    assert_eq!(repl.complete("for", 3)?.1, ["formatPrice"]);
     for fragment in [
         "-- probe",
         "'probe",

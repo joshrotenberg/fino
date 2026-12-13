@@ -72,6 +72,15 @@ def check(executable):
                     os.write(master, line + b"\r")
                     expect(b"\r\n" + value + b"\r\n")
                     expect(b"fino=> ")
+                # Tab inside a name keeps the suffix already in the edit buffer.
+                os.write(master, b"promptAmount" + b"\x1b[D" * 4 + b"\t\r")
+                expect(b"\r\n37\r\n")
+                expect(b"fino=> ")
+                os.write(master, b"formatPrice = 19\r")
+                expect(b"fino=> ")
+                os.write(master, b"for\t + 1\r")
+                expect(b"\r\n20\r\n")
+                expect(b"fino=> ")
                 os.write(master, b"function workspace:deduct(n) return self.quantity - n end\r")
                 expect(b"fino=> ")
                 fields = (b"workspace.deduct", b"workspace.label", b"workspace.price",
