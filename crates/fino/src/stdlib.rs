@@ -2,9 +2,8 @@
 
 use crate::namespaces::Namespace;
 
-pub(crate) fn standard_namespace(spec: &str) -> Option<&str> {
-    let (namespace, _) = spec.split_once('/')?;
-    matches!(namespace, "@fino" | "@lune").then_some(namespace)
+pub(crate) fn is_standard_path(spec: &str) -> bool {
+    spec.starts_with("@fino/") || spec.starts_with("@lune/")
 }
 
 pub(crate) fn unknown_module(spec: &str) -> String {

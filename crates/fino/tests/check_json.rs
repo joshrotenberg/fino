@@ -186,7 +186,7 @@ fn unknown_standard_imports_point_to_the_authored_literal_in_every_mode() {
             let error = String::from_utf8(out.stderr).unwrap();
             assert_eq!(
                 error.lines().next(),
-                Some(format!("runtime error: unknown standard module {spec:?}").as_str())
+                Some(format!("unknown standard module {spec:?} in Fino's registry").as_str())
             );
         }
     }

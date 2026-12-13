@@ -133,7 +133,7 @@ impl Finder<'_> {
     }
 
     fn check_unknown_import(&self, path: &str, offset: usize) -> bool {
-        let standard = crate::stdlib::standard_namespace(path).is_some();
+        let standard = crate::stdlib::is_standard_path(path);
         if !self.untyped_package {
             return standard;
         }
