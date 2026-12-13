@@ -50,12 +50,11 @@ type Decision = {kind: string, head: string?, owner: string, url: string}
 local handoffFilter = [=[
 [.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
  | (.body | split("\n")[0]) as $header
- | select($header | test("(?i)^\\s*fino\\s+queue(?:\\s*:|[[:punct:]\\s]+(?:hold|clear|discuss)\\b)"))
+ | select($header | test("(?i)^\\s*fino\\s+queue(?:\\s*:|[^\\p{L}\\p{N}]+(?:hold|clear|discuss)\\b)"))
  | {header: $header, url: .html_url}]
 ]=]
 
-local function decisionFor(ctx: process.Context, pull: PullRequest): Decision?
-    local comments = fetchRows(ctx, ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(pull.number), handoffFilter)
+local function decisionFor(pull: PullRequest, comments: {unknown}): Decision?
     local current: Decision? = nil
     local latest: Decision? = nil
     -- GitHub returns issue comments in ascending ID order, including across pages.
@@ -78,11 +77,14 @@ local function decisionFor(ctx: process.Context, pull: PullRequest): Decision?
     return current or latest
 end
 
-local function queueLine(pull: PullRequest, decision: Decision?): string
+local function queueLine(pull: PullRequest, comments: {unknown}?): string
+    local decision = if comments then decisionFor(pull, comments) else nil
     local state = if pull.isDraft then "draft" else "open"
     local action = if pull.isDraft then "await handoff" else "needs review"
     local owner = if pull.isDraft then "PR owner" else "coordinator"
-    if decision then
+    if not comments then
+        action, owner = "refresh queue", "coordinator"
+    elseif decision then
         if decision.kind == "invalid" then
             action, owner = "correct handoff", decision.owner
         elseif decision.head ~= pull.headRefOid:lower() then
@@ -102,8 +104,7 @@ local function queueLine(pull: PullRequest, decision: Decision?): string
     }, "\t")
 end
 
-local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.Args)
-    assert(#argv == 0, "usage: fino scripts/pr-review-queue.luau")
+local function openPulls(ctx: process.Context): {PullRequest}
     local pulls: {PullRequest} = {}
     for _, value in fetchRows(ctx, "repos/joshrotenberg/fino/pulls?state=open&sort=created&direction=asc&per_page=100",
         "[.[] | {number, isDraft: .draft, title, headRefOid: .head.sha}]") do
@@ -113,15 +114,26 @@ local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.
         return left.number < right.number
     end)
 
+    return pulls
+end
+
+local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.Args)
+    assert(#argv == 0, "usage: fino scripts/pr-review-queue.luau")
+    local pulls = openPulls(ctx)
+    local comments: {[number]: {unknown}} = {}
+    for _, pull in pulls do
+        local endpoint = ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(pull.number)
+        comments[pull.number] = fetchRows(ctx, endpoint, handoffFilter)
+    end
+    -- Select the decision against the head and draft status after all comment
+    -- reads. A PR opened during the scan still needs its first comment read.
+    if #pulls > 0 then pulls = openPulls(ctx) end
     if #pulls == 0 then
         io["write-line"](ctx, "No open pull requests.")
         return
     end
-    -- Finish all API reads before printing any rows. A partial queue can hide a hold.
     local lines: {string} = {}
-    for _, pull in ipairs(pulls) do
-        table.insert(lines, queueLine(pull, decisionFor(ctx, pull)))
-    end
+    for _, pull in pulls do table.insert(lines, queueLine(pull, comments[pull.number])) end
     for _, line in lines do io["write-line"](ctx, line) end
 end
 

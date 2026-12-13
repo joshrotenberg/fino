@@ -11,8 +11,9 @@ local function comments(number: number): string
 end
 
 type Reply = {stdout: string, failure: string?}
-local function context(replies: {[string]: Reply}): (io.OutputContext & process.Context, {string})
+local function context(replies: {[string]: Reply}, refreshed: string?): (io.OutputContext & process.Context, {string})
     local lines: {string} = {}
+    local readPulls = false
     return {
         io = {
             ["write-line"] = function(line: string)
@@ -23,10 +24,15 @@ local function context(replies: {[string]: Reply}): (io.OutputContext & process.
             run = function(argv: process.Args): process.RunResult
                 test.equal(table.concat(argv, " ", 1, 7), "gh api --hostname github.com --method GET --paginate")
                 local reply = assert(replies[argv[8]], "unexpected endpoint: " .. argv[8])
+                local stdout = reply.stdout
+                if argv[8] == pulls then
+                    if readPulls and refreshed then stdout = refreshed end
+                    readPulls = true
+                end
                 return {
                     success = not reply.failure,
                     status = if reply.failure then 1 else 0,
-                    stdout = reply.stdout,
+                    stdout = stdout,
                     stderr = reply.failure,
                     ["stdin-bytes"] = 0,
                     ["stdin-complete"] = true,
@@ -94,6 +100,19 @@ return {
         test.equal(lines[2], ('#2\tdraft\t%s\t"Cleared draft"\tmark ready\tPR owner\t%s\t%s'):format(head, head, url(2, 1)))
         test.equal(lines[3], ('#3\topen\t%s\t"Changed"\tneeds fresh review\tcoordinator\t%s\t%s'):format(head, previous, url(3, 1)))
     end,
+    ["selects decisions against heads after the scan"] = function()
+        local function records(number: number): string
+            return comment(number, 1, "clear", previous, "merger") .. "\n" .. comment(number, 2, "hold", head, "worker")
+        end
+        local ctx, lines = context({
+            [pulls] = {stdout = page(1, false, previous, "Replaced") .. "\n" .. page(2, false, previous, "Closed")},
+            [comments(1)] = {stdout = records(1)}, [comments(2)] = {stdout = records(2)},
+        }, page(1, true, head, "Replaced") .. "\n" .. page(3, false, head, "New"))
+        queue.main(ctx, {})
+        test.equal(#lines, 2)
+        test.equal(lines[1], ('#1\tdraft\t%s\t"Replaced"\theld for fix\tworker\t%s\t%s'):format(head, head, url(1, 2)))
+        test.equal(lines[2], ('#3\topen\t%s\t"New"\trefresh queue\tcoordinator\t-\t-'):format(head))
+    end,
     ["isolates a malformed handoff and accepts a later correction"] = function()
         local invalid = comment(2, 2, "hold", "bad", "worker")
         local held = comment(2, 4, "hold", head, "worker")
@@ -118,6 +137,7 @@ return {
             " Fino queue: hold " .. head .. " | worker",
             "Fino queue hold " .. head .. " | worker",
             "Fino queue; hold " .. head .. " | worker",
+            "Fino queue： hold " .. head .. " | worker",
         } do
             local last = json.encode({{header = header, url = url(1, 2)}})
             local ctx, lines = context({
