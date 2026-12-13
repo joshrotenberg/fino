@@ -1,20 +1,24 @@
-//! Shallow inspection and dotted member lookup in the running VM.
+//! Shallow inspection and name completion in the running VM.
 use std::collections::HashSet;
 
-use mlua::Value;
+use mlua::{Table, Value};
 
 use super::Repl;
 use full_moon::{
     LuaVersion,
-    tokenizer::{Lexer, LexerResult, TokenType},
+    tokenizer::{Lexer, LexerResult, Symbol, TokenType},
 };
 
-fn identifier(name: &str) -> bool {
+fn identifier_chars(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()
         .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
         && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+}
+
+fn identifier(name: &str) -> bool {
+    identifier_chars(name)
         && !matches!(
             name,
             "and"
@@ -77,8 +81,43 @@ pub(super) fn inspect(value: &Value) -> mlua::Result<String> {
 }
 
 /// Complete only identifiers and dots at the end of a Luau token sequence.
-fn dotted_token(line: &str, cursor: usize) -> Option<(usize, &str, &str)> {
+fn completion_token(line: &str, cursor: usize) -> Option<(usize, Option<&str>, &str)> {
     let text = &line[..cursor];
+    let LexerResult::Ok(tokens) = Lexer::new(text, LuaVersion::luau()).collect() else {
+        return None;
+    };
+    let mut significant = tokens.iter().rev().filter(|token| {
+        !token.token_type().is_trivia() && !matches!(token.token_type(), TokenType::Eof)
+    });
+    let last = significant.next()?;
+    if last.end_position().bytes() != cursor {
+        return None;
+    }
+    let start = last.start_position().bytes();
+    let word = &text[start..];
+    // A partial name such as "for" in "formatPrice" can lex as a keyword.
+    if matches!(
+        last.token_type(),
+        TokenType::Identifier { .. } | TokenType::Symbol { .. }
+    ) && identifier_chars(word)
+    {
+        match significant.next().map(|token| token.token_type()) {
+            Some(TokenType::Symbol {
+                symbol: Symbol::Colon | Symbol::TwoColons,
+            }) => return None,
+            Some(TokenType::Symbol {
+                symbol: Symbol::Dot,
+            }) => {}
+            _ => {
+                // The editor replaces only up to the cursor. Leave a partially
+                // traversed identifier intact rather than duplicating its suffix.
+                if line[cursor..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                    return None;
+                }
+                return Some((start, None, word));
+            }
+        }
+    }
     let start = text
         .bytes()
         .rposition(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.'))
@@ -87,9 +126,6 @@ fn dotted_token(line: &str, cursor: usize) -> Option<(usize, &str, &str)> {
     if !path.split('.').all(identifier) || !(prefix.is_empty() || identifier(prefix)) {
         return None;
     }
-    let LexerResult::Ok(tokens) = Lexer::new(text, LuaVersion::luau()).collect() else {
-        return None;
-    };
     let mut suffix = tokens.iter().filter(|token| {
         !matches!(token.token_type(), TokenType::Eof) && token.end_position().bytes() > start
     });
@@ -101,15 +137,28 @@ fn dotted_token(line: &str, cursor: usize) -> Option<(usize, &str, &str)> {
                 token.token_type(),
                 TokenType::Identifier { .. }
                     | TokenType::Symbol {
-                        symbol: full_moon::tokenizer::Symbol::Dot
+                        symbol: Symbol::Dot
                     }
             )
         }))
-    .then_some((start, path, prefix))
+    .then_some((start, Some(path), prefix))
+}
+
+fn matching_names(table: &Table, prefix: &str, mut add: impl FnMut(&str)) -> mlua::Result<()> {
+    table.for_each::<Value, Value>(|key, _| {
+        if let Value::String(key) = key
+            && let Ok(key) = key.to_str()
+            && key.starts_with(prefix)
+            && identifier(&key)
+        {
+            add(&key);
+        }
+        Ok(())
+    })
 }
 
 impl Repl {
-    /// Complete the dotted name ending at the byte offset `cursor`. The first
+    /// Complete the bare or dotted name ending at the byte offset `cursor`. The first
     /// result is the byte offset to replace, the second is the list of complete
     /// names, sorted for display. Strings and comments have no completions.
     ///
@@ -120,11 +169,27 @@ impl Repl {
         if !line.is_char_boundary(cursor) {
             return Ok((0, Vec::new()));
         }
-        let Some((start, path, prefix)) = dotted_token(line, cursor) else {
+        let Some((start, path, prefix)) = completion_token(line, cursor) else {
             return Ok((cursor, Vec::new()));
         };
+        let mut candidates = Vec::new();
+        let Some(path) = path else {
+            self.visit_root_tables(|table| {
+                matching_names(table, prefix, |key| candidates.push(key.to_owned()))?;
+                Ok(true)
+            })?;
+            candidates.sort_unstable();
+            candidates.dedup();
+            return Ok((start, candidates));
+        };
+
         let mut parts = path.split('.');
-        let mut value = self.root_value(parts.next().unwrap())?;
+        let root = parts.next().unwrap();
+        let mut value = Value::Nil;
+        self.visit_root_tables(|table| {
+            value = table.raw_get(root)?;
+            Ok(value.is_nil())
+        })?;
         for field in parts {
             let Value::Table(table) = value else {
                 return Ok((cursor, Vec::new()));
@@ -134,44 +199,31 @@ impl Repl {
         let Value::Table(table) = value else {
             return Ok((cursor, Vec::new()));
         };
-        let mut candidates = Vec::new();
-        table.for_each::<Value, Value>(|key, _| {
-            if let Value::String(key) = key
-                && let Ok(key) = key.to_str()
-                && key.starts_with(prefix)
-                && identifier(&key)
-            {
-                candidates.push(format!("{path}.{key}"));
-            }
-            Ok(())
+        matching_names(&table, prefix, |key| {
+            candidates.push(format!("{path}.{key}"))
         })?;
         candidates.sort_unstable();
         Ok((start, candidates))
     }
 
-    fn root_value(&self, name: &str) -> mlua::Result<Value> {
-        let binding: Value = self.environment.raw_get(name)?;
-        if !binding.is_nil() {
-            return Ok(binding);
+    // Follow evaluation order, stopping when the visitor returns false. Only
+    // table-valued fallbacks can be inspected without executing a host getter.
+    fn visit_root_tables(
+        &self,
+        mut visit: impl FnMut(&Table) -> mlua::Result<bool>,
+    ) -> mlua::Result<()> {
+        if !visit(&self.environment)? || !visit(&self.exports)? {
+            return Ok(());
         }
-        let export: Value = self.exports.raw_get(name)?;
-        if !export.is_nil() {
-            return Ok(export);
-        }
-        // Follow table fallbacks without invoking a host's getter.
         let mut env = self.parent.clone();
         let mut seen = HashSet::new();
-        while seen.insert(env.to_pointer()) {
-            let value = env.raw_get::<Value>(name)?;
-            if !value.is_nil() {
-                return Ok(value);
-            }
+        while seen.insert(env.to_pointer()) && visit(&env)? {
             let Some(meta) = env.metatable() else { break };
             let Value::Table(parent) = meta.raw_get("__index")? else {
                 break;
             };
             env = parent;
         }
-        Ok(Value::Nil)
+        Ok(())
     }
 }

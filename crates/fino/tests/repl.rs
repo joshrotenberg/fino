@@ -94,3 +94,79 @@ fn separately_loaded_inline_chunks_keep_their_source_in_one_vm() -> fino::mlua::
     }
     Ok(())
 }
+
+#[test]
+fn completion_reads_live_bindings_and_table_fallbacks_in_lookup_order() -> fino::mlua::Result<()> {
+    use fino::{
+        Repl,
+        mlua::{Lua, Value},
+    };
+
+    let lua = Lua::new();
+    let exports = lua.create_table()?;
+    let parent = lua.create_table()?;
+    let fallback = lua.create_table()?;
+    exports.raw_set("probeExport", true)?;
+    exports.raw_set("probeShared", lua.create_table_from([("exported", true)])?)?;
+    parent.raw_set("probeShared", false)?;
+    fallback.raw_set("probeInherited", true)?;
+    fallback.raw_set("probe-invalid", true)?;
+    parent.set_metatable(Some(lua.create_table_from([("__index", &fallback)])?))?;
+    fallback.set_metatable(Some(lua.create_table_from([("__index", &parent)])?))?;
+    let mut repl = Repl::in_environment(
+        &lua,
+        parent,
+        exports,
+        Value::Nil,
+        lua.create_table()?,
+        lua.create_table()?,
+    )?;
+    repl.eval("probeGlobal = 37; probeShared = {own = true}")?;
+    let (start, names) = repl.complete("probe", 5)?;
+    assert_eq!(start, 0);
+    assert_eq!(
+        names,
+        [
+            "probeExport",
+            "probeGlobal",
+            "probeInherited",
+            "probeShared"
+        ]
+    );
+    assert_eq!(repl.complete("probeShared.", 12)?.1, ["probeShared.own"]);
+    repl.eval("probeGlobal = nil; probeShared = nil")?;
+    assert!(repl.complete("probeG", 6)?.1.is_empty());
+    assert_eq!(
+        repl.complete("probeShared.", 12)?.1,
+        ["probeShared.exported"]
+    );
+
+    let text = "print('é', probe)";
+    let cursor = text.find(')').unwrap();
+    let (start, names) = repl.complete(text, cursor)?;
+    assert_eq!(&text[start..cursor], "probe");
+    assert_eq!(names, ["probeExport", "probeInherited", "probeShared"]);
+    assert!(repl.complete("probeExport", 5)?.1.is_empty());
+    repl.eval("formatPrice = 19")?;
+    assert_eq!(repl.complete("for", 3)?.1, ["formatPrice"]);
+    for fragment in [
+        "-- probe",
+        "'probe",
+        "[[probe",
+        "obj:probe",
+        "obj. probe",
+        "",
+    ] {
+        assert!(
+            repl.complete(fragment, fragment.len())?.1.is_empty(),
+            "{fragment}"
+        );
+    }
+
+    let getter = lua.create_function(|_, ()| -> fino::mlua::Result<()> {
+        panic!("completion invoked the host's __index")
+    })?;
+    fallback.set_metatable(Some(lua.create_table_from([("__index", getter)])?))?;
+    assert_eq!(repl.complete("probeI", 6)?.1, ["probeInherited"]);
+    Ok(())
+}
