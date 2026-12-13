@@ -41,7 +41,7 @@ Use a lowercase type, an optional scope and a short description for each commit 
 
 ## Hand off an assigned implementation issue
 
-The coordinator assigns one owner to an issue before dispatch. The owner records the scope on the issue and uses the operator’s prompt for one implementation turn. Run the shipped Fino launcher from trusted `main` against a fresh, reserved Git worktree. [Launcher command and prerequisites](crates/fino/examples/codex-implementation/README.md)
+The coordinator assigns one owner to an issue before dispatch. The owner records the agreed scope on the issue. The dispatching parent runs the shipped Fino launcher from trusted `main`, passing the operator’s scoped prompt and a fresh, reserved Git worktree. The worker implements that prompt in one turn and returns its result to the parent. [Launcher command and prerequisites](crates/fino/examples/codex-implementation/README.md)
 
 Before launch, verify the provider-owned named profile for that exact worktree. It must limit writes to the checkout, protect its `.git` file and shared Git metadata, exclude extra temporary write grants, restrict network access and use approval policy `never`. Before accepting the changes, verify the native thread ID, its single completed turn ID and both retained policy records. [Receipt verification](crates/fino/examples/codex-implementation/README.md#verify-the-retained-turn-and-policy)
 
