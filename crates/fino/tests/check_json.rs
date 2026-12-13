@@ -193,7 +193,7 @@ fn unknown_standard_imports_point_to_the_authored_literal_in_every_mode() {
 }
 
 #[test]
-fn grouped_literals_and_reassigned_require_are_distinguished() {
+fn grouped_literals_resolve_with_the_same_lexical_require_rules_as_relative_imports() {
     let check = |source: &str| {
         fino::check_inline_report(
             fino::InlineLanguage::Luau,
@@ -211,15 +211,16 @@ fn grouped_literals_and_reassigned_require_are_distinguished() {
         (2, 18, 29)
     );
 
-    for source in [
-        "require = function(s) return s end\nreturn require('@fino/custom')",
-        "function require(s) return s end\nreturn require('@fino/custom')",
-        "local function later() return require('@fino/custom') end\nrequire = tostring\nreturn later()",
-    ] {
-        let report = check(source);
-        assert!(report.ok, "{report}");
+    for path in ["@fino/nope", "./missing"] {
+        let report = check(&format!(
+            "local function install() require = tostring end\nreturn require({path:?})"
+        ));
+        assert!(!report.ok);
+        assert_eq!(report.diagnostics[0].code, "ImportError");
+        assert_eq!(report.diagnostics[0].range.as_ref().unwrap().start.line, 3);
+        let local = check(&format!(
+            "local require = tostring\nreturn require({path:?})"
+        ));
+        assert!(local.ok, "{local}");
     }
-    let report = check("require = require('@fino/nope')");
-    assert!(!report.ok);
-    assert_eq!(report.diagnostics[0].code, "ImportError");
 }
