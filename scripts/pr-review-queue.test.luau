@@ -14,6 +14,8 @@ type Reply = {stdout: string, failure: string?, later: string?}
 local function context(replies: {[string]: Reply}, refreshed: string?, projection: process.Context?): (io.OutputContext & process.Context, {string})
     local lines: {string} = {}
     local reads: {[string]: number} = {}
+    local observed: {[string]: {header: string, role: string}} = {}
+    local cursors: {[string]: string} = {}
     return {
         io = {
             ["write-line"] = function(line: string)
@@ -23,8 +25,21 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
         process = {
             run = function(argv: process.Args): process.RunResult
                 test.equal(table.concat(argv, " ", 1, 4), "gh api --hostname github.com")
-                if argv[5] == "--method" and argv[8]:match("/issues/comments/%d+$") then
-                    local confirmation = replies[argv[8]] or {stdout = "true"} :: Reply
+                if argv[9] and argv[9]:find("query QueueConfirmation", 1, true) then
+                    local confirmation = replies[argv[13]]
+                    if not confirmation then
+                        local saved = assert(observed[argv[11] .. "/" .. argv[13]])
+                        local inventory = refreshed or replies[pulls].stdout
+                        for line in inventory:gmatch("[^\r\n]+") do
+                            for _, pull in json.decode(line) :: {any} do
+                                if comments(pull.number) == argv[11] then
+                                    confirmation = {failure = nil, stdout = json.encode({state = "OPEN", head = pull.headRefOid, draft = pull.isDraft,
+                                        cursor = cursors[argv[11]], role = saved.role, header = saved.header})}
+                                end
+                            end
+                        end
+                    end
+                    assert(confirmation, "missing confirmation fixture")
                     return {success = not confirmation.failure, status = if confirmation.failure then 1 else 0,
                         stdout = confirmation.stdout, stderr = confirmation.failure, ["stdin-bytes"] = 0, ["stdin-complete"] = true}
                 end
@@ -49,6 +64,10 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
                     local entries = parts[page] or "[]"
                     local more = page < #parts
                     local cursor = "after-item-" .. tostring(page)
+                    cursors[key] = cursor
+                    for _, row in json.decode(entries) :: {any} do
+                        observed[key .. "/id=" .. row.id] = {header = row.header or row.body, role = row.author_association or "OWNER"}
+                    end
                     if projection then
                         local info = json.encode({hasNextPage = more, endCursor = cursor})
                         local raw = ('{"data":{"repository":{"pullRequest":{"comments":{"pageInfo":%s,"nodes":%s}}}}}'):format(info, entries)
@@ -82,7 +101,7 @@ end
 
 local function comment(number: number, id: number, kind: string, sha: string, owner: string): string
     local header = ("Fino queue: %s %s | %s"):format(kind, sha, owner)
-    return json.encode({{header = header, url = url(number, id)}})
+    return json.encode({{header = header, url = url(number, id), id = tostring(id)}})
 end
 
 return {
@@ -160,15 +179,24 @@ return {
             test.equal(lines[1]:split("\t")[5], expected)
         end
     end,
-    ["suppresses a clearance edited or removed after its page was read"] = function()
-        for _, confirmation in {{stdout = "false"}, {stdout = "", failure = "gh: Not Found (HTTP 404)"}} :: {Reply} do
-            local ctx, lines = context({
-                [pulls] = {stdout = page(1, false, head, "One")},
-                [comments(1)] = {stdout = comment(1, 12, "clear", head, "merger")},
-                ["repos/joshrotenberg/fino/issues/comments/12"] = confirmation,
-            })
-            queue.main(ctx, {})
-            test.equal(lines[1]:split("\t")[5], "refresh queue")
+    ["confirms clearance and the end of history together for open and draft PRs"] = function()
+        local header = "Fino queue: clear " .. head .. " | merger"
+        for _, draft in {false, true} do
+            for _, confirmation in {
+                {stdout = json.encode({state = "OPEN", head = head, draft = draft, cursor = "after-item-1",
+                    header = "Fino queue: hold " .. head .. " | worker", role = "OWNER"})},
+                -- The clear is intact but a same-head hold was just appended.
+                {stdout = json.encode({state = "OPEN", head = head, draft = draft, cursor = "after-item-2",
+                    header = header, role = "OWNER"})},
+                {stdout = "", failure = "gh: Could not resolve to a node with the global id of '12'"},
+            } :: {Reply} do
+                local ctx, lines = context({
+                    [pulls] = {stdout = page(1, draft, head, "One")}, [comments(1)] = {stdout = comment(1, 12, "clear", head, "merger")},
+                    ["id=12"] = confirmation,
+                })
+                queue.main(ctx, {})
+                test.equal(lines[1]:split("\t")[5], "refresh queue")
+            end
         end
     end,
     ["a comment deletion during recheck cannot skip the next hold"] = function()
@@ -196,7 +224,7 @@ return {
                     if count > 100 then break end
                     if id == 2 or id == 101 then
                         local action = if id == 2 then "clear" else "hold"
-                        table.insert(rows, {header = ("Fino queue: %s %s | owner"):format(action, head), url = url(1, id)})
+                        table.insert(rows, {header = ("Fino queue: %s %s | owner"):format(action, head), url = url(1, id), id = tostring(id)})
                     end
                 end
                 return {success = true, status = 0, stdout = json.encode({more = count > 100,
@@ -229,11 +257,12 @@ return {
     end,
     ["filters raw GitHub comments before capture and preserves malformed markers"] = function(host: process.Context)
         local function raw(header: string, role: string, id: number): {[string]: string}
-            return {body = header, author_association = role, html_url = url(1, id)}
+            return {body = header, author_association = role, html_url = url(1, id), id = tostring(id)}
         end
         -- Run the actual --jq expression from the gh invocation on raw API input.
         for header, expected in {
             ["\u{a0}Fino queue: hold " .. head .. " | worker"] = "correct handoff",
+            ["Fino queue: clear " .. head .. " | \u{a0}\u{2003}"] = "correct handoff",
             [" Fino queue: hold " .. head .. " | worker"] = "correct handoff",
             ["Fino queue hold " .. head .. " | worker"] = "correct handoff",
             ["Fino queue; hold " .. head .. " | worker"] = "correct handoff",
@@ -259,11 +288,11 @@ return {
         local rows = {}
         for i = 1, 100 do
             table.insert(rows, {body = "Fino queue: clear " .. head .. " | " .. string.rep("x", 16000),
-                author_association = "OWNER", html_url = url(1, i)})
+                author_association = "OWNER", html_url = url(1, i), id = tostring(i)})
         end
         local first = json.encode(rows)
         local last = json.encode({{body = "Fino queue: hold " .. head .. " | worker",
-            author_association = "OWNER", html_url = url(1, 101)}})
+            author_association = "OWNER", html_url = url(1, 101), id = "101"}})
         for _, corrected in {false, true} do
             local pages = if corrected then first .. "\n" .. last else first
             local ctx, lines = context({[pulls] = {stdout = page(1, false, head, "One")}, [comments(1)] = {stdout = pages}}, nil, host)

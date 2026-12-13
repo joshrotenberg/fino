@@ -20,11 +20,13 @@ local function readPullRequest(value: unknown): PullRequest
     return {number = number, isDraft = isDraft, title = title, headRefOid = head}
 end
 
-local function fetch(ctx: process.Context, command: process.Args, missingComment: boolean?): string
+local function fetch(ctx: process.Context, command: process.Args, missingNode: string?): string
     local result = process.run(ctx, command, {["timeout-ms"] = 30_000, env = {GH_PROMPT_DISABLED = "1"}})
     if not result.success then
         local diagnostic = (result.stderr or ""):gsub("%s+$", "")
-        if missingComment and diagnostic:find("(HTTP 404)", 1, true) then return "false" end
+        if missingNode and diagnostic == "gh: Could not resolve to a node with the global id of '" .. missingNode .. "'" then
+            return "null"
+        end
         error(("gh exited with status %d: %s"):format(result.status, diagnostic))
     end
     local output = assert(result.stdout, "gh output was not captured")
@@ -32,7 +34,8 @@ local function fetch(ctx: process.Context, command: process.Args, missingComment
     return output
 end
 
-type Decision = {kind: string, head: string?, owner: string, url: string, header: string}
+type Decision = {kind: string, head: string?, owner: string, url: string, header: string, id: string}
+type History = {decisions: {Decision}, cursor: string?}
 
 local commentsQuery = [[
 query QueueComments($number: Int!, $after: String) {
@@ -40,7 +43,7 @@ query QueueComments($number: Int!, $after: String) {
     pullRequest(number: $number) {
       comments(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { body author_association: authorAssociation html_url: url }
+        nodes { id body author_association: authorAssociation html_url: url }
       }
     }
   }
@@ -55,10 +58,10 @@ local handoffFilter = [=[
 | {more: .pageInfo.hasNextPage, cursor: .pageInfo.endCursor, rows: [.nodes[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
  | (.body | split("\n")[0]) as $header
  | select($header | test("(?i)^[[:space:]\\p{Z}\\x{85}]*fino[[:space:]\\p{Z}\\x{85}]+queue(?:[[:space:]\\p{Z}\\x{85}]*:|.*\\|)"))
- | {header: ($header | if length <= 512 then . else "" end), url: .html_url}]}
+ | {header: ($header | if length <= 512 and (test("\\|[[:space:]\\p{Z}\\x{85}]*$") | not) then . else "" end), url: .html_url, id}]}
 ]=]
 
-local function readDecisions(ctx: process.Context, number: number): ({Decision}, boolean)
+local function readDecisions(ctx: process.Context, number: number): (History, boolean)
     local decisions: {Decision} = {}
     local hasClearance = false
     local cursor: string? = nil
@@ -79,25 +82,26 @@ local function readDecisions(ctx: process.Context, number: number): ({Decision},
         for _, value in data.rows :: {unknown} do
             assert(type(value) == "table", "expected a PR comment")
             local row = value :: {[string]: unknown}
-            assert(type(row.header) == "string" and type(row.url) == "string", "invalid queue comment")
+            assert(type(row.header) == "string" and type(row.url) == "string" and type(row.id) == "string", "invalid queue comment")
             local kind, head, owner = row.header:match("^Fino queue: (%a+) (%x+) | (.-)%s*$")
             if (kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
                 and owner and owner:find("%S") and not owner:find("%c") then
-                local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url, header = row.header}
+                local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url, header = row.header, id = row.id}
                 table.insert(decisions, decision)
                 if kind == "clear" then hasClearance = true end
             else
-                local invalid: Decision = {kind = "invalid", head = nil, owner = "coordinator", url = row.url, header = row.header}
+                local invalid: Decision = {kind = "invalid", head = nil, owner = "coordinator", url = row.url, header = row.header, id = row.id}
                 table.insert(decisions, invalid)
             end
         end
-        if not data.more then break end
+        if not data.more then
+            return {decisions = decisions, cursor = if type(data.cursor) == "string" then data.cursor else nil}, hasClearance
+        end
         local nextCursor = data.cursor
         assert(type(nextCursor) == "string" and #nextCursor > 0 and not seen[nextCursor], "invalid comment continuation")
         seen[nextCursor] = true
         cursor = nextCursor
     end
-    return decisions, hasClearance
 end
 
 local function decisionFor(pull: PullRequest, decisions: {Decision}): Decision?
@@ -111,35 +115,53 @@ local function decisionFor(pull: PullRequest, decisions: {Decision}): Decision?
     return current or latest
 end
 
-local function confirmClearance(ctx: process.Context, decision: Decision): boolean
-    local commentId = assert(decision.url:match("#issuecomment%-(%d+)$"), "invalid decision permalink")
-    -- A clearance may have changed while later history pages were in flight.
-    -- Compare its current, trusted header directly and keep the response small.
-    local filter = [[(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
-        and ((.body | split("\n")[0]) == ]] .. json.encode(decision.header) .. ")"
-    local output = fetch(ctx, {"gh", "api", "--hostname", "github.com", "--method", "GET", "--paginate=false",
-        "repos/joshrotenberg/fino/issues/comments/" .. commentId, "--jq", filter}, true)
-    local confirmed = json.decode(output)
-    assert(type(confirmed) == "boolean", "invalid clearance confirmation")
-    return confirmed
+-- Check the decision, PR state and newest comment in the same GitHub response.
+local confirmationQuery = [[
+query QueueConfirmation($number: Int!, $id: ID!) {
+  repository(owner: "joshrotenberg", name: "fino") {
+    pullRequest(number: $number) {
+      state isDraft headRefOid comments(last: 1) { pageInfo { endCursor } }
+    }
+  }
+  node(id: $id) { ... on IssueComment { body authorAssociation } }
+}
+]]
+local confirmationFilter = [[
+.data | .repository.pullRequest as $pr | {state: $pr.state, head: $pr.headRefOid, draft: $pr.isDraft,
+    cursor: $pr.comments.pageInfo.endCursor, role: .node.authorAssociation,
+    header: ((.node.body // "") | split("\n")[0] | if length <= 512 then . else "" end)}
+]]
+
+local function confirmClearance(ctx: process.Context, pull: PullRequest, decision: Decision, cursor: string?): boolean
+    assert(cursor, "missing clearance history cursor")
+    local command = {"gh", "api", "--hostname", "github.com", "graphql", "--method", "POST",
+        "-f", "query=" .. confirmationQuery, "-F", "number=" .. tostring(pull.number),
+        "-f", "id=" .. decision.id, "--jq", confirmationFilter}
+    local result = json.decode(fetch(ctx, command, decision.id))
+    if result == json.null then return false end
+    assert(type(result) == "table", "invalid clearance confirmation")
+    local row = result :: {[string]: unknown}
+    return row.state == "OPEN" and row.head == pull.headRefOid and row.draft == pull.isDraft
+        and row.cursor == cursor and row.header == decision.header
+        and (row.role == "OWNER" or row.role == "MEMBER" or row.role == "COLLABORATOR")
 end
 
-local function queueLine(ctx: process.Context, pull: PullRequest, decisions: {Decision}?): string
-    local decision = if decisions then decisionFor(pull, decisions) else nil
+local function queueLine(ctx: process.Context, pull: PullRequest, history: History?): string
+    local decision = if history then decisionFor(pull, history.decisions) else nil
     local state = if pull.isDraft then "draft" else "open"
     local action = if pull.isDraft then "await handoff" else "needs review"
     local owner = if pull.isDraft then "PR owner" else "coordinator"
-    if not decisions then
+    if not history then
         action, owner = "refresh queue", "coordinator"
     elseif decision then
         if decision.kind == "invalid" then
             action, owner = "correct handoff", decision.owner
         elseif decision.head ~= pull.headRefOid:lower() then
             action = "needs fresh review"
+        elseif decision.kind == "clear" and not confirmClearance(ctx, pull, decision, history.cursor) then
+            action, owner = "refresh queue", "coordinator"
         elseif decision.kind == "clear" and pull.isDraft then
             action = "mark ready"
-        elseif decision.kind == "clear" and not confirmClearance(ctx, decision) then
-            action, owner = "refresh queue", "coordinator"
         else
             action = if decision.kind == "hold" then "held for fix"
                 elseif decision.kind == "discuss" then "await decision"
@@ -173,7 +195,7 @@ end
 local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.Args)
     assert(#argv == 0, "usage: fino scripts/pr-review-queue.luau")
     local pulls = openPulls(ctx)
-    local histories: {[number]: {Decision}} = {}
+    local histories: {[number]: History} = {}
     local recheck: {number} = {}
     for _, pull in pulls do
         local history, hasClearance = readDecisions(ctx, pull.number)
