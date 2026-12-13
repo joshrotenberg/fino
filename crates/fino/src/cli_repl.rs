@@ -33,26 +33,42 @@ pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
 }
 
 pub(super) fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
-    // Preserve the native batch printer's behavior when a downstream reader closes.
-    install_print_to(lua, || BatchStdout(io::stdout().lock()))
-}
-
-struct BatchStdout(io::StdoutLock<'static>);
-
-impl Write for BatchStdout {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        match self.0.write(bytes) {
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(bytes.len()),
-            result => result,
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        match self.0.flush() {
+    let emit = lua.create_function(|_, (text, tab): (Option<mlua::LuaString>, bool)| {
+        let mut stdout = io::stdout().lock();
+        let result = (|| {
+            if let Some(text) = text {
+                if tab {
+                    stdout.write_all(b"\t")?;
+                }
+                stdout.write_all(&text.as_bytes())
+            } else {
+                writeln!(stdout)?;
+                stdout.flush()
+            }
+        })();
+        // Native batch print lets work continue when a downstream reader closes.
+        match result {
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-            result => result,
+            result => result.map_err(Into::into),
         }
-    }
+    })?;
+    // Convert in Luau so a caller's pcall receives the original __tostring error value.
+    let print: Function = lua
+        .load(
+            r#"
+local emit = ...
+local select, tostring = select, tostring
+return function(...)
+    for index = 1, select('#', ...) do
+        emit(tostring((select(index, ...))), index > 1)
+    end
+    emit(nil, false)
+end
+"#,
+        )
+        .set_name("=Fino batch print")
+        .call(emit)?;
+    lua.globals().set("print", print)
 }
 
 pub(super) fn install_print_to<W: Write + 'static>(

@@ -302,6 +302,11 @@ local ctx, argv = ...
 local io = require("@fino/io")
 if argv[1] == "write" then
     io["write-line"](ctx, "explicit output")
+elseif argv[1] == "caught-error" then
+    local sentinel = {}
+    local value = setmetatable({}, {__tostring = function() error(sentinel) end})
+    local ok, caught = pcall(print, "first", value)
+    assert(not ok and rawequal(caught, sentinel))
 else
     local converted = false
     print("first", setmetatable({}, {__tostring = function()
@@ -355,6 +360,7 @@ ctx.fs.write("tail", "reached")
     )?;
     check(root, fino, &["closed.luau"], None)?;
     check(root, fino, &["tasks", "run", "closed"], None)?;
+    check(root, fino, &["closed.luau", "caught-error"], None)?;
     check(root, fino, &["-i", "closed.luau"], Some("Broken pipe"))?;
     check(root, fino, &["-e", CLOSED], Some("Broken pipe"))?;
     check(root, fino, &["closed.luau", "write"], Some("Broken pipe"))?;
