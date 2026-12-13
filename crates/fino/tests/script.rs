@@ -72,6 +72,16 @@ print(value)
 const PLAIN_REPL: &[u8] = b"workspace == nil\nrequire(\"./helper\").value\nargv[1]\n";
 const PLAIN_SESSION: &[u8] = b"42\ntrue\n42\n\"literal\"\n";
 
+fn run_plain(program: &Path, dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
+    let mut output = run(program, dir, args, stdin);
+    // Luau's native print uses C stdout, which can translate newlines on Windows.
+    output.stdout = String::from_utf8(output.stdout)
+        .unwrap()
+        .replace("\r\n", "\n")
+        .into_bytes();
+    output
+}
+
 #[test]
 fn plain_luau_finishes_once_and_can_open_an_interactive_workspace() {
     let temp = tempfile::tempdir().unwrap();
@@ -79,13 +89,13 @@ fn plain_luau_finishes_once_and_can_open_an_interactive_workspace() {
     fs::write(dir.join("plain.luau"), PLAIN).unwrap();
     fs::write(dir.join("helper.luau"), "return {value = 42}").unwrap();
     assert_output(&run(fino(), dir, &["check", "plain.luau"], b""), b"");
-    assert_output(&run(fino(), dir, &["plain.luau"], b""), b"42\n");
+    assert_output(&run_plain(fino(), dir, &["plain.luau"], b""), b"42\n");
     assert_output(
-        &run(fino(), dir, &["-i", "plain.luau", "literal"], PLAIN_REPL),
+        &run_plain(fino(), dir, &["-i", "plain.luau", "literal"], PLAIN_REPL),
         PLAIN_SESSION,
     );
 
-    let named = run(fino(), dir, &["task", "plain.luau", "report"], b"");
+    let named = run_plain(fino(), dir, &["task", "plain.luau", "report"], b"");
     assert_eq!(named.status.code(), Some(1), "{named:?}");
     assert_eq!(named.stdout, b"42\n");
     assert!(
@@ -459,9 +469,9 @@ fn relocated_plain_luau_bundles_finish_once_with_nil_workspace() {
         let app = install
             .path()
             .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        assert_output(&run(&app, install.path(), &[], b""), b"42\n");
+        assert_output(&run_plain(&app, install.path(), &[], b""), b"42\n");
         assert_output(
-            &run(&app, install.path(), &["-i", "literal"], PLAIN_REPL),
+            &run_plain(&app, install.path(), &["-i", "literal"], PLAIN_REPL),
             PLAIN_SESSION,
         );
     }
