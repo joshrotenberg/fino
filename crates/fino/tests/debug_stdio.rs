@@ -95,6 +95,17 @@ impl Client {
         }
     }
 
+    fn next_event(&mut self, name: &str) -> Value {
+        let message = if self.events.is_empty() {
+            self.next()
+        } else {
+            self.events.remove(0)
+        };
+        assert_eq!(message["type"], "event", "{message}");
+        assert_eq!(message["event"], name, "{message}");
+        message["body"].clone()
+    }
+
     fn event(&mut self, name: &str) -> Value {
         if let Some(index) = self.events.iter().position(|event| event["event"] == name) {
             return self.events.remove(index)["body"].clone();
@@ -132,8 +143,7 @@ impl Drop for Client {
     }
 }
 
-fn assert_skip(client: &mut Client, path: &Path, line: u32, reason: &str) {
-    let notice = client.event("output");
+fn assert_skip(notice: Value, path: &Path, line: u32, reason: &str) {
     assert_eq!(notice["category"], "console", "{notice}");
     assert_eq!(notice["source"]["path"], path.to_str().unwrap());
     assert_eq!(notice["line"], line);
@@ -187,7 +197,7 @@ fn relocated_runner_debugs_the_original_reference_project() {
         assert_eq!(installed["breakpoint"]["id"], pending["id"]);
     }
     for line in [3, 11] {
-        assert_skip(&mut client, &source, line, "cannot yield");
+        assert_skip(client.event("output"), &source, line, "cannot yield");
     }
     let stopped = client.event("stopped");
     assert_eq!(stopped["reason"], "breakpoint");
@@ -269,26 +279,31 @@ print("done")
         }),
     );
     client.request("configurationDone", json!({}));
+    for line in [5, 10] {
+        let installed = client.next_event("breakpoint");
+        assert_eq!(installed["breakpoint"]["line"], line);
+    }
     // The VM records both notices without touching the DAP output pipe. The
     // target can print before the adapter flushes them at its next real stop.
-    assert_eq!(client.event("output")["output"], "spawn\n");
-    assert_skip(&mut client, &source, 5, "cannot yield");
+    assert_eq!(client.next_event("output")["output"], "spawn\n");
+    assert_skip(client.next_event("output"), &source, 5, "cannot yield");
     assert_skip(
-        &mut client,
+        client.next_event("output"),
         &source,
         10,
         "outside the debugged entry coroutine",
     );
     for _ in 0..2 {
-        let stopped = client.event("stopped");
+        let stopped = client.next_event("stopped");
         let thread = &stopped["threadId"];
         let stack = client.request("stackTrace", json!({"threadId": thread}));
         assert_eq!(stack["stackFrames"][0]["line"], 5);
         client.request("continue", json!({"threadId": thread}));
+        client.next_event("continued");
     }
-    assert_eq!(client.event("output")["output"], "done\n");
-    assert_eq!(client.event("exited")["exitCode"], 0);
-    client.event("terminated");
+    assert_eq!(client.next_event("output")["output"], "done\n");
+    assert_eq!(client.next_event("exited")["exitCode"], 0);
+    client.next_event("terminated");
     assert!(
         !client
             .events
@@ -337,7 +352,7 @@ print("done")
     let stack = client.request("stackTrace", json!({"threadId": stopped["threadId"]}));
     assert_eq!(stack["stackFrames"][0]["line"], 8);
     for _ in 0..128 {
-        assert_skip(&mut client, &module, 1, "cannot yield");
+        assert_skip(client.event("output"), &module, 1, "cannot yield");
     }
     let limit = client.event("output");
     assert_eq!(limit["category"], "console");
