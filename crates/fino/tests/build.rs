@@ -155,6 +155,31 @@ workspace.total
 }
 
 #[test]
+fn build_error_names_output_when_parent_is_missing() {
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let project = tempfile::tempdir_in(crate_dir).unwrap();
+    let entry = crate_dir.join("examples").join(ENTRY);
+    let output_path = "MISSING_PARENT/app";
+    let cause = project
+        .path()
+        .join("MISSING_PARENT")
+        .canonicalize()
+        .unwrap_err();
+    assert_eq!(cause.kind(), std::io::ErrorKind::NotFound);
+
+    let output = run(
+        Path::new(env!("CARGO_BIN_EXE_fino")),
+        project.path(),
+        &["build", entry.to_str().unwrap(), "-o", output_path],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains(output_path), "{error}");
+    assert!(error.contains(&cause.to_string()), "{error}");
+}
+
+#[test]
 fn relocated_source_app_matches_cli() {
     verify_relocation(&[]);
 }
