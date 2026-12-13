@@ -21,7 +21,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value as Json, json};
 
 use self::{
-    vm::{Outcome, Stop},
+    vm::{MAX_SKIPPED_SITES, Outcome, SkippedBreakpoints, SkippedNotice, Stop},
     wire::{Request, Wire},
 };
 
@@ -318,6 +318,7 @@ impl Session<'_> {
     fn finish_step(&mut self, target: Target, outcome: mlua::Result<Outcome>) -> mlua::Result<()> {
         match outcome.unwrap_or_else(|error| Outcome::Failed(error.to_string())) {
             Outcome::Stopped(stop) => {
+                self.report_skipped_breakpoints()?;
                 self.paused = Some((target, stop));
                 self.wire.event(
                     "stopped",
@@ -360,7 +361,25 @@ impl Session<'_> {
         self.exit(1)
     }
 
+    fn report_skipped_breakpoints(&self) -> io::Result<()> {
+        for notice in SkippedBreakpoints::take_pending(self.lua) {
+            let body = match notice {
+                SkippedNotice::Hit { path, line, reason } => json!({
+                    "category": "console", "source": {"path": path}, "line": line,
+                    "output": format!("Skipped breakpoint at {path}:{line}: {reason}.\n"),
+                }),
+                SkippedNotice::LimitReached => json!({
+                    "category": "console",
+                    "output": format!("Further skipped breakpoint notices are suppressed for this launch after {MAX_SKIPPED_SITES} distinct sites.\n"),
+                }),
+            };
+            self.wire.event("output", body)?;
+        }
+        Ok(())
+    }
+
     fn exit(&self, status: u32) -> io::Result<()> {
+        self.report_skipped_breakpoints()?;
         self.wire.event("exited", json!({"exitCode": status}))?;
         self.wire.event("terminated", Json::Null)
     }
@@ -373,6 +392,7 @@ pub(super) fn run(mcp: bool) -> Result<(), Box<dyn Error>> {
         lua.enable_jit(false);
         lua.set_compiler(Compiler::new().set_type_info_level(1).set_debug_level(2));
         let wire = Wire::new(output);
+        lua.set_app_data(SkippedBreakpoints::default());
         let inbox = wire::input(interrupt.clone(), wire.clone())?;
         let input = super::cli_input::Input::new(interrupt.clone());
         let ctx = super::cli_context(lua, &interrupt, Some(&input), mcp)?;

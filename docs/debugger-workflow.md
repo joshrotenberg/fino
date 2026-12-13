@@ -20,6 +20,8 @@ Set these fields on the client's `launch` request, using the absolute path to yo
 
 The breakpoint starts pending and is verified during `require("./src/lines")`. At the stop, the top frame is `src/lines.luau:5` and the Locals scope shows `breaks = 2`. Continue to get `sample.txt: 2 lines` and exit status `0`. The automated test uses the original project source and a copy of the Fino binary outside the checkout. It also verifies repeated hits and interruption on input pipe closure.
 
+A verified line breakpoint has been installed at the line Luau returned. The adapter can pause when the entry coroutine reaches that line in a yieldable call. If execution hits it in another coroutine or in a call that cannot yield, the VM records the first skipped hit at that line in each compiled function. The adapter sends its actual location and reason to the debug console at the next stop or exit. After 128 distinct skipped sites in one launch, a single console message explains that further notices are suppressed. Breakpoints stay installed. For example, one function can run as a `table.sort` comparator and later stop at the same line when called directly or through `pcall`.
+
 The adapter supports one source launch, line breakpoints configured before execution, a top frame with read-only scalar locals for the entry coroutine, continue, and disconnect. Compound values show their type. During execution, the client can list the entry thread or disconnect to request interruption. The adapter runs the debug VM in interpreter mode. The debuggee gets EOF on stdin. Fino's Luau print and I/O functions emit DAP output events, and native or inherited process output goes to the adapter's stderr.
 
 ```sh
