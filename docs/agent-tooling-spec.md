@@ -52,12 +52,22 @@ Use day-to-day session management and independent reviews to prioritize gaps in 
 
 Use the Fino agent toolkit for day-to-day development of this repository. Exercise worker orchestration, live events, exact-run cancellation, and recovery from persisted state. Use Fino to take real changes through isolated workspaces, checks, independent read-only review, and merge.
 
-At each review interval, run the queue tool from the checkout on Unix with Fino and an authenticated `gh` on PATH. It lists the open PRs for `joshrotenberg/fino` in PR number order. Each tab-separated line gives the PR number, draft or ready status, full head SHA, and JSON-quoted title. The tool reads GitHub through paginated GET requests. A failed request exits nonzero and leaves stdout empty. [Queue tool issue #27](https://github.com/joshrotenberg/fino/issues/27)
+Run the queue on Unix with Fino and an authenticated `gh` on PATH. It lists open PRs for `joshrotenberg/fino` in number order. Each tab-separated row gives the PR number, GitHub state (`draft` or `open`), current head SHA, JSON-quoted title, current action, next owner, decision SHA and decision comment URL. A dash means no recorded decision. The queue uses paginated GET requests and writes its rows only after all reads succeed. [Queue tool](https://github.com/joshrotenberg/fino/issues/27) · [Review handoffs](https://github.com/joshrotenberg/fino/issues/113)
 
 ```sh
 fino scripts/pr-review-queue.luau
 fino test scripts/pr-review-queue.test.luau
 ```
+
+The coordinator puts the handoff in the same PR conversation comment as the finding, clearance or discussion request. Start the comment with a plain-text line in this format, substituting the full reviewed head SHA and the person or role who should act next. Put the reason or evidence below it.
+
+```text
+Fino queue: hold 0941386a003b624fa08727c5176511d00542359e | PR owner
+
+Preserve batch continuation when the downstream reader closes. Return the updated head for review.
+```
+
+Use `hold` to request a fix, `clear` to hand the reviewed head to the merger, or `discuss` to request a decision. The queue reads marked comments from repository owners, members and collaborators. The most recently created matching comment for the current head sets the action. If only an older head has a decision, the row links that decision and calls for fresh review. An unmarked open PR needs review. An unmarked draft awaits its owner’s handoff, and a draft with clearance still needs its owner to mark it ready. [Example hold on #109](https://github.com/joshrotenberg/fino/pull/109#issuecomment-7680371594)
 
 ### Run an independent review
 

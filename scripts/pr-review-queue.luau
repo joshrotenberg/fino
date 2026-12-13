@@ -20,28 +20,80 @@ local function readPullRequest(value: unknown): PullRequest
     return {number = number, isDraft = isDraft, title = title, headRefOid = head}
 end
 
-local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.Args)
-    assert(#argv == 0, "usage: fino scripts/pr-review-queue.luau")
+local function fetchRows(ctx: process.Context, endpoint: string, filter: string): {unknown}
     local result = process.run(ctx, {
         "gh", "api", "--hostname", "github.com", "--method", "GET", "--paginate",
-        "repos/joshrotenberg/fino/pulls?state=open&sort=created&direction=asc&per_page=100",
-        "--jq", "[.[] | {number, isDraft: .draft, title, headRefOid: .head.sha}]",
+        endpoint, "--jq", filter,
     }, {["timeout-ms"] = 30_000, env = {GH_PROMPT_DISABLED = "1"}})
     if not result.success then
         local diagnostic = (result.stderr or ""):gsub("%s+$", "")
         error(("gh exited with status %d: %s"):format(result.status, diagnostic))
     end
-
     local output = assert(result.stdout, "gh output was not captured")
-    assert(output:find("%S"), "gh returned no pull request pages")
-    local pulls: {PullRequest} = {}
-    -- gh prints each filtered page as a single JSON array on its own line.
+    assert(output:find("%S"), "gh returned no pages for " .. endpoint)
+    local rows: {unknown} = {}
     for line in output:gmatch("[^\r\n]+") do
         local page = json.decode(line)
-        assert(type(page) == "table" and json.is_array(page), "expected a pull request page")
-        for _, value in ipairs(page :: {unknown}) do
-            table.insert(pulls, readPullRequest(value))
+        assert(type(page) == "table" and json.is_array(page), "expected a GitHub page")
+        for _, row in ipairs(page :: {unknown}) do
+            table.insert(rows, row)
         end
+    end
+    return rows
+end
+
+type Decision = {kind: string, head: string, owner: string, url: string}
+
+local function decisionFor(ctx: process.Context, pull: PullRequest): Decision?
+    local comments = fetchRows(ctx, ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(pull.number),
+        [=[[.[] | select(.body | startswith("Fino queue:")) | {header: (.body | split("\n") | first), role: .author_association, url: .html_url}]]=])
+    local current: Decision? = nil
+    local latest: Decision? = nil
+    -- GitHub returns issue comments in ascending ID order, including across pages.
+    for _, value in comments do
+        assert(type(value) == "table", "expected a PR comment")
+        local row = value :: {[string]: unknown}
+        if row.role == "OWNER" or row.role == "MEMBER" or row.role == "COLLABORATOR" then
+            assert(type(row.header) == "string" and type(row.url) == "string", "invalid queue comment")
+            local kind, head, owner = row.header:match("^Fino queue: (%a+) (%x+) | (.-)%s*$")
+            assert((kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
+                and owner and owner:find("%S") and not owner:find("%c"), "invalid queue handoff in " .. row.url)
+            local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url}
+            latest = decision
+            if decision.head == pull.headRefOid:lower() then current = decision end
+        end
+    end
+    return current or latest
+end
+
+local function queueLine(pull: PullRequest, decision: Decision?): string
+    local state = if pull.isDraft then "draft" else "open"
+    local action = if pull.isDraft then "await handoff" else "needs review"
+    local owner = if pull.isDraft then "PR owner" else "coordinator"
+    if decision then
+        if decision.head ~= pull.headRefOid:lower() then
+            action = "needs fresh review"
+        elseif decision.kind == "clear" and pull.isDraft then
+            action = "mark ready"
+        else
+            action = if decision.kind == "hold" then "held for fix"
+                elseif decision.kind == "discuss" then "await decision"
+                else "cleared for merge"
+            owner = decision.owner
+        end
+    end
+    return table.concat({
+        ("#%d"):format(pull.number), state, pull.headRefOid, json.encode(pull.title), action, owner,
+        if decision then decision.head else "-", if decision then decision.url else "-",
+    }, "\t")
+end
+
+local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.Args)
+    assert(#argv == 0, "usage: fino scripts/pr-review-queue.luau")
+    local pulls: {PullRequest} = {}
+    for _, value in fetchRows(ctx, "repos/joshrotenberg/fino/pulls?state=open&sort=created&direction=asc&per_page=100",
+        "[.[] | {number, isDraft: .draft, title, headRefOid: .head.sha}]") do
+        table.insert(pulls, readPullRequest(value))
     end
     table.sort(pulls, function(left: PullRequest, right: PullRequest)
         return left.number < right.number
@@ -51,10 +103,12 @@ local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.
         io["write-line"](ctx, "No open pull requests.")
         return
     end
+    -- Finish all API reads before printing any rows. A partial queue can hide a hold.
+    local lines: {string} = {}
     for _, pull in ipairs(pulls) do
-        local state = if pull.isDraft then "draft" else "ready"
-        io["write-line"](ctx, ("#%d\t%s\t%s\t%s"):format(pull.number, state, pull.headRefOid, json.encode(pull.title)))
+        table.insert(lines, queueLine(pull, decisionFor(ctx, pull)))
     end
+    for _, line in lines do io["write-line"](ctx, line) end
 end
 
 return {main = main}
