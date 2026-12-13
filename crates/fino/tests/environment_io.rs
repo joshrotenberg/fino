@@ -317,6 +317,7 @@ else
     assert(converted)
 end
 ctx.fs.write("tail", "reached")
+io["write-error-line"](ctx, "tail reached")
 "#;
     fn check(
         root: &Path,
@@ -340,10 +341,8 @@ ctx.fs.write("tail", "reached")
             );
             assert!(!tail.exists(), "{args:?}");
         } else {
-            assert!(
-                output.status.success() && output.stderr.is_empty(),
-                "{output:?}"
-            );
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stderr, b"tail reached\n");
             assert_eq!(fs::read(&tail)?, b"reached");
             fs::remove_file(tail)?;
         }
@@ -395,5 +394,71 @@ ctx.fs.write("tail", "reached")
         check(root, root.join(name), &[], failure)?;
         check(root, root.join(name), &["write"], Some("Broken pipe"))?;
     }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn batch_print_continues_after_non_pipe_stdout_errors() -> io::Result<()> {
+    const LIMITED: &str = r#"-- fino: script
+local ctx, args = ...
+local io = require("@fino/io")
+if args[1] == "write" then
+    io["write-line"](ctx, "explicit output")
+else
+    print("first", "second")
+end
+io["write-error-line"](ctx, "tail reached")
+"#;
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let fino = env!("CARGO_BIN_EXE_fino");
+    fs::write(root.join("limited.luau"), LIMITED)?;
+    fs::write(
+        root.join("shebang.luau"),
+        LIMITED.replacen("-- fino: script", "#!/usr/bin/env fino", 1),
+    )?;
+
+    for (args, strict) in [
+        (&["limited.luau"][..], false),
+        (&["limited.luau", "write"], true),
+        (&["-e", LIMITED], true),
+        (&["-i", "limited.luau"], true),
+        (&["shebang.luau"], true),
+    ] {
+        let log = root.join("limited.log");
+        let output = Command::new("/bin/sh")
+            .current_dir(root)
+            .args([
+                "-c",
+                "trap '' XFSZ && ulimit -f 0 && exec \"$@\"",
+                "sh",
+                fino,
+            ])
+            .args(args)
+            .stdout(fs::File::create(&log)?)
+            .output()?;
+        assert_eq!(fs::metadata(log)?.len(), 0);
+        if strict {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("File too large"),
+                "{output:?}"
+            );
+            assert!(!output.stderr.ends_with(b"tail reached\n"), "{output:?}");
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stderr, b"tail reached\n");
+        }
+    }
+
+    let output = Command::new(fino)
+        .current_dir(root)
+        .arg("limited.luau")
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"first\tsecond\n");
+    assert_eq!(output.stderr, b"tail reached\n");
     Ok(())
 }

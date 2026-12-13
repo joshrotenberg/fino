@@ -35,22 +35,17 @@ pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
 pub(super) fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
     let emit = lua.create_function(|_, (text, tab): (Option<mlua::LuaString>, bool)| {
         let mut stdout = io::stdout().lock();
-        let result = (|| {
-            if let Some(text) = text {
-                if tab {
-                    stdout.write_all(b"\t")?;
-                }
-                stdout.write_all(&text.as_bytes())
-            } else {
-                writeln!(stdout)?;
-                stdout.flush()
+        // Like native batch print, stdout writes are best-effort.
+        if let Some(text) = text {
+            if tab {
+                let _ = stdout.write_all(b"\t");
             }
-        })();
-        // Native batch print lets work continue when a downstream reader closes.
-        match result {
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-            result => result.map_err(Into::into),
+            let _ = stdout.write_all(&text.as_bytes());
+        } else {
+            let _ = writeln!(stdout);
+            let _ = stdout.flush();
         }
+        Ok(())
     })?;
     // Convert in Luau so a caller's pcall receives the original __tostring error value.
     let print: Function = lua
