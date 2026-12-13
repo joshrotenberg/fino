@@ -157,7 +157,7 @@ workspace.total
 #[test]
 fn build_error_names_output_when_parent_is_missing() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let project = tempfile::tempdir_in(crate_dir).unwrap();
+    let project = tempfile::tempdir().unwrap();
     let entry = crate_dir.join("examples").join(ENTRY);
     let output_path = "MISSING_PARENT/app";
     let cause = project
