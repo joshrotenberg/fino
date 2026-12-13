@@ -21,7 +21,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value as Json, json};
 
 use self::{
-    vm::{Outcome, SkippedBreakpoints, Stop},
+    vm::{MAX_SKIPPED_SITES, Outcome, SkippedBreakpoints, SkippedNotice, Stop},
     wire::{Request, Wire},
 };
 
@@ -362,11 +362,18 @@ impl Session<'_> {
     }
 
     fn report_skipped_breakpoints(&self) -> io::Result<()> {
-        for hit in SkippedBreakpoints::take_pending(self.lua) {
-            self.wire.event("output", json!({
-                "category": "console", "source": {"path": hit.path}, "line": hit.line,
-                "output": format!("Skipped breakpoint at {}:{}: {}.\n", hit.path, hit.line, hit.reason),
-            }))?;
+        for notice in SkippedBreakpoints::take_pending(self.lua) {
+            let body = match notice {
+                SkippedNotice::Hit { path, line, reason } => json!({
+                    "category": "console", "source": {"path": path}, "line": line,
+                    "output": format!("Skipped breakpoint at {path}:{line}: {reason}.\n"),
+                }),
+                SkippedNotice::LimitReached => json!({
+                    "category": "console",
+                    "output": format!("Further skipped breakpoint notices are suppressed for this launch after {MAX_SKIPPED_SITES} distinct sites.\n"),
+                }),
+            };
+            self.wire.event("output", body)?;
         }
         Ok(())
     }

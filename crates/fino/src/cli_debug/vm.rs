@@ -3,10 +3,15 @@ use std::{cell::Cell, collections::BTreeSet, ffi::CStr, ptr};
 use fino::mlua::{self, Function, IntoLuaMulti, Lua, Thread, Value, ffi};
 use serde::Serialize;
 
-pub(super) struct SkippedHit {
-    pub path: String,
-    pub line: i32,
-    pub reason: &'static str,
+pub(super) const MAX_SKIPPED_SITES: usize = 128;
+
+pub(super) enum SkippedNotice {
+    Hit {
+        path: String,
+        line: i32,
+        reason: &'static str,
+    },
+    LimitReached,
 }
 
 #[derive(Default)]
@@ -14,21 +19,30 @@ pub(super) struct SkippedBreakpoints {
     // Luau patches the first instruction for a line in each compiled function.
     // The VM's prototype ID distinguishes sites even when display paths coincide.
     sites: BTreeSet<(i32, i32)>,
-    pending: Vec<SkippedHit>,
+    pending: Vec<SkippedNotice>,
+    limit_reached: bool,
 }
 
 impl SkippedBreakpoints {
     fn record(&mut self, prototype: i32, path: &str, line: i32, reason: &'static str) {
-        if self.sites.insert((prototype, line)) {
-            self.pending.push(SkippedHit {
-                path: path.to_owned(),
-                line,
-                reason,
-            });
+        let site = (prototype, line);
+        if self.limit_reached || self.sites.contains(&site) {
+            return;
         }
+        if self.sites.len() == MAX_SKIPPED_SITES {
+            self.limit_reached = true;
+            self.pending.push(SkippedNotice::LimitReached);
+            return;
+        }
+        self.sites.insert(site);
+        self.pending.push(SkippedNotice::Hit {
+            path: path.to_owned(),
+            line,
+            reason,
+        });
     }
 
-    pub(super) fn take_pending(lua: &Lua) -> Vec<SkippedHit> {
+    pub(super) fn take_pending(lua: &Lua) -> Vec<SkippedNotice> {
         lua.app_data_mut::<Self>()
             .map(|mut hits| std::mem::take(&mut hits.pending))
             .unwrap_or_default()
@@ -246,10 +260,9 @@ mod tests {
         }
         let hits = SkippedBreakpoints::take_pending(&lua);
         assert_eq!(hits.len(), 2);
-        assert!(
-            hits.iter()
-                .all(|hit| hit.path == "same.luau" && hit.line == 1)
-        );
+        assert!(hits.iter().all(
+            |hit| matches!(hit, SkippedNotice::Hit {path, line: 1, ..} if path == "same.luau")
+        ));
         Ok(())
     }
 }

@@ -300,6 +300,58 @@ print("done")
 }
 
 #[test]
+fn repeatedly_compiled_imports_bound_notices_and_keep_valid_stops() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let module = root.join("failing.luau");
+    let source = root.join("main.luau");
+    fs::write(&module, "error('retry')\n").unwrap();
+    fs::write(
+        &source,
+        r#"-- fino: script
+local function retry(n)
+    for _ = 1, n do
+        assert(not pcall(require, "./failing"))
+    end
+end
+retry(150)
+retry(3)
+print("done")
+"#,
+    )
+    .unwrap();
+
+    let mut client = Client::start(fino(), &root);
+    client.initialize();
+    client.request("launch", json!({"program": source}));
+    for (path, line) in [(&module, 1), (&source, 8)] {
+        client.request(
+            "setBreakpoints",
+            json!({
+                "source": {"path": path}, "breakpoints": [{"line": line}],
+            }),
+        );
+    }
+    client.request("configurationDone", json!({}));
+    let stopped = client.event("stopped");
+    let stack = client.request("stackTrace", json!({"threadId": stopped["threadId"]}));
+    assert_eq!(stack["stackFrames"][0]["line"], 8);
+    for _ in 0..128 {
+        assert_skip(&mut client, &module, 1, "cannot yield");
+    }
+    let limit = client.event("output");
+    assert_eq!(limit["category"], "console");
+    assert!(limit["output"].as_str().unwrap().contains("suppressed"));
+    client.request("continue", json!({"threadId": stopped["threadId"]}));
+    assert_eq!(client.event("output")["output"], "done\n");
+    assert_eq!(client.event("exited")["exitCode"], 0);
+    client.event("terminated");
+    assert!(!client.events.iter().any(|event| event["event"] == "output"));
+    client.request("disconnect", json!({}));
+    client.close();
+}
+
+#[test]
 fn the_same_breakpoint_can_stop_again_after_continue() {
     let project = tempfile::tempdir().unwrap();
     let source = project.path().join("loop.luau");
