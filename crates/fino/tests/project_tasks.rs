@@ -24,6 +24,78 @@ fn assert_error(output: &Output, message: &str) {
 }
 
 #[test]
+fn run_and_watch_show_scoped_help_before_discovering_a_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    for command in ["run", "watch"] {
+        let usage = format!(
+            "Usage: fino tasks {command} NAME [ARG ...]\n       fino tasks {command} -- {{--help|-h}} [ARG ...]\n"
+        );
+        for flag in ["--help", "-h"] {
+            let output = run(dir.path(), &["tasks", command, flag]);
+            assert_success(&output);
+            assert_eq!(output.stdout, usage.as_bytes());
+        }
+        for args in [&["tasks", command][..], &["tasks", command, ""]] {
+            let output = run(dir.path(), args);
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            assert_eq!(output.stderr, usage.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn help_name_escape_and_literal_dash_task_forward_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("fino.toml"),
+        r#"
+version = 1
+[tasks."--"]
+file = "echo.luau"
+task = "dash"
+[tasks."--help"]
+file = "echo.luau"
+task = "long"
+[tasks."-h"]
+file = "echo.luau"
+task = "short"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("echo.luau"),
+        r#"
+local function echo(name)
+    return function(_, args) print(name .. ":" .. table.concat(args, "|")) end
+end
+return {tasks = {dash = echo("dash"), long = echo("long"), short = echo("short")}}
+"#,
+    )
+    .unwrap();
+    for (operands, expected) in [
+        (&["--"][..], "dash:\n"),
+        (
+            &["--", "report", "--help", "--", ""],
+            "dash:report|--help|--|\n",
+        ),
+        (&["--", "--"], "dash:--\n"),
+        (&["--", "--help"], "long:\n"),
+        (&["--", "-h", "--help", ""], "short:--help|\n"),
+        (
+            &["--help", "-h", "--", "two words", ""],
+            "long:-h|--|two words|\n",
+        ),
+        (&["-h", "--help"], "short:--help\n"),
+    ] {
+        let output = run(root, &[&["tasks", "run"][..], operands].concat());
+        assert_success(&output);
+        assert_eq!(output.stdout, expected.as_bytes());
+    }
+}
+
+#[test]
 fn listing_reads_the_nearest_manifest_without_loading_task_files() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

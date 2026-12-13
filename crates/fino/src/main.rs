@@ -57,6 +57,10 @@ const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
 const CONVERT_USAGE: &str = "Usage: fino convert [--json] --from lua51|lua54 FILE";
 const TASK_USAGE: &str = "Usage: fino [-i] task FILE NAME [ARG ...]";
 const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]\n       fino tasks watch NAME [ARG ...]";
+const TASKS_RUN_USAGE: &str = "Usage: fino tasks run NAME [ARG ...]
+       fino tasks run -- {--help|-h} [ARG ...]";
+const TASKS_WATCH_USAGE: &str = "Usage: fino tasks watch NAME [ARG ...]
+       fino tasks watch -- {--help|-h} [ARG ...]";
 
 fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
@@ -480,15 +484,37 @@ fn run_in_vm(
 fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
     let command = match args {
         [] => None,
-        [flag] if flag == "--help" || flag == "-h" => {
+        args if requests_help(args) => {
             writeln!(io::stdout().lock(), "{TASKS_USAGE}")?;
             return Ok(());
         }
-        [command, name, argv @ ..] if command == "run" || command == "watch" => Some((
-            command == "watch",
-            name.to_str().ok_or("project task names must be UTF-8")?,
-            argv,
-        )),
+        [command, rest @ ..] if command == "run" || command == "watch" => {
+            let watch = command == "watch";
+            let usage = if watch {
+                TASKS_WATCH_USAGE
+            } else {
+                TASKS_RUN_USAGE
+            };
+            if requests_help(rest) {
+                writeln!(io::stdout().lock(), "{usage}")?;
+                return Ok(());
+            }
+            let (name, argv) = match rest {
+                // A manifest can also name a task `--`, so only escape help names.
+                [separator, name, argv @ ..]
+                    if separator == "--" && (name == "--help" || name == "-h") =>
+                {
+                    (name, argv)
+                }
+                [name, argv @ ..] if !name.is_empty() => (name, argv),
+                _ => return Err(usage.into()),
+            };
+            Some((
+                watch,
+                name.to_str().ok_or("project task names must be UTF-8")?,
+                argv,
+            ))
+        }
         _ => return Err(TASKS_USAGE.into()),
     };
     let project = project::Project::discover(&env::current_dir()?)?;
