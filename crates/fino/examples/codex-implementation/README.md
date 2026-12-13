@@ -9,7 +9,8 @@ reviews the resulting working tree and owns any commit or publication.
 
 - Use a Unix shell, Git with linked worktree and `rev-parse --path-format`
   support, Fino 0.1.0 and Codex CLI 0.176.0 on `PATH`.
-  Use the provider's normal Codex authentication and retained session storage.
+  Use only absolute, trusted directories outside the implementation worktree
+  on `PATH`. Use the provider's normal authentication and retained session storage.
 - Before launching, have the provider owner confirm the **existing named
   managed permissions profile** for the exact canonical worktree path.
   It must confine tool writes to that worktree, protect its `.git` file
@@ -21,7 +22,7 @@ reviews the resulting working tree and owns any commit or publication.
 - Run the example from a separate, trusted Fino checkout. Create a fresh
   linked implementation worktree with trusted project configuration and a
   normal, fully populated index, including in any initialized submodules.
-  The launcher requires clean Git status, including untracked files and
+  Reserve the worktree for the worker while running the example. After reading the prompt, the launcher requires clean Git status, including untracked files and
   dirty submodules. Git status can hide changes under a sparse checkout
   or entries marked assume-unchanged or skip-worktree. Use a checkout
   without these index flags (in `git ls-files -v`, a lowercase tag or

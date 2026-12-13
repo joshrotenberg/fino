@@ -1,4 +1,6 @@
 --!strict
+local env = require("@fino/env")
+local envTypes = require("@fino/env-types")
 local fs = require("@fino/fs")
 local fsTypes = require("@fino/fs-types")
 local io = require("@fino/io")
@@ -6,7 +8,7 @@ local ioTypes = require("@fino/io-types")
 local json = require("@fino/json")
 local process = require("@fino/process")
 
-type Context = process.Context & fsTypes.BoundedReadContext & ioTypes.ByteInputContext & ioTypes.OutputContext
+type Context = process.Context & envTypes.Context & fsTypes.BoundedReadContext & ioTypes.ByteInputContext & ioTypes.OutputContext
 
 local maxPrompt = 1024 * 1024
 local gitEnv: {[string]: string | false} = {
@@ -77,6 +79,11 @@ local function main(ctx: Context, args: {string})
     local timeout = if args[4] then tonumber(args[4]) else 480_000
     assert(timeout and timeout >= 1 and timeout <= 480_000 and timeout % 1 == 0,
         "timeout must be an integer from 1 to 480000 milliseconds")
+    for _, directory in string.split(env.get(ctx, "PATH") or "", ":") do
+        assert(directory:sub(1, 1) == "/", "PATH must contain only absolute directories")
+    end
+    local prompt = readPrompt(ctx, args[3])
+    assert(prompt:find("%S"), "prompt must contain text")
     assert(git(ctx, checkout, "rev-parse", "--show-prefix") == "\n", "expected the worktree root")
     local root = git(ctx, checkout, "rev-parse", "--show-toplevel"):gsub("\n$", "")
     assert(git(ctx, root, "rev-parse", "--path-format=absolute", "--git-dir")
@@ -85,8 +92,6 @@ local function main(ctx: Context, args: {string})
     assert(git(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none") == "",
         "implementation checkout must be clean")
 
-    local prompt = readPrompt(ctx, args[3])
-    assert(prompt:find("%S"), "prompt must contain text")
     local result = process.run(ctx, {
         "codex", "--ask-for-approval", "never", "exec", "-c", 'approval_policy="never"',
         "--ignore-rules", "--strict-config", "-c", "default_permissions=" .. json.encode(profile),

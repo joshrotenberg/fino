@@ -64,10 +64,10 @@ def verify(fino):
         prompt_file.write_bytes(PROMPT)
         subprocess.run([fino, "check", ENTRY], env=env, check=True)
 
-        def run(mode, source="-", prompt=PROMPT, timeout="5000"):
+        def run(mode, source="-", prompt=PROMPT, timeout="5000", path=env["PATH"]):
             return subprocess.run(
                 [fino, ENTRY, checkout, "fixture-profile", source, timeout],
-                cwd=scratch, env={**env, "FIXTURE_MODE": mode},
+                cwd=scratch, env={**env, "FIXTURE_MODE": mode, "PATH": path},
                 input=prompt, capture_output=True, timeout=10,
             )
 
@@ -87,7 +87,14 @@ def verify(fino):
             result = run(mode, prompt=prompt, timeout=timeout)
             assert result.returncode != 0 and not result.stdout and diagnostic in result.stderr, result
 
+        for relative in ("", "."):
+            result = run("success", path=relative + os.pathsep + env["PATH"])
+            assert result.returncode != 0 and not result.stdout, result
+            assert b"PATH must contain only absolute directories" in result.stderr, result
+
         (checkout / "untracked.txt").touch()
+        result = run("success", prompt=b"")
+        assert result.returncode != 0 and b"prompt must contain text" in result.stderr, result
         result = run("success")
         assert result.returncode != 0 and not result.stdout, result
         assert b"implementation checkout must be clean" in result.stderr, result
