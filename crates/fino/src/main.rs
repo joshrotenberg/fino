@@ -54,6 +54,7 @@ const CHECK_USAGE: &str = "Usage: fino check [--json] FILE
 const REPL_USAGE: &str = "Usage: fino repl --stdio [--jsonrpc]";
 const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
 const CONVERT_USAGE: &str = "Usage: fino convert [--json] --from lua51|lua54 FILE";
+const TASK_USAGE: &str = "Usage: fino [-i] task FILE NAME [ARG ...]";
 const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]\n       fino tasks watch NAME [ARG ...]";
 
 fn main() -> ExitCode {
@@ -323,8 +324,12 @@ fn run_source(args: &[OsString], interactive: bool, mcp: bool) -> Result<(), Box
         return run(Program::Inline(language, text), argv, interactive, mcp);
     }
     let (path, task, args) = if entry == "task" {
+        if requests_help(rest) {
+            writeln!(io::stdout().lock(), "{TASK_USAGE}")?;
+            return Ok(());
+        }
         let [file, task, argv @ ..] = rest else {
-            return Err(USAGE.into());
+            return Err(TASK_USAGE.into());
         };
         (Path::new(file), Some(task.as_os_str()), argv)
     } else {
