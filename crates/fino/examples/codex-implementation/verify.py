@@ -91,6 +91,15 @@ def verify(fino):
         result = run("success")
         assert result.returncode != 0 and not result.stdout, result
         assert b"implementation checkout must be clean" in result.stderr, result
+        (checkout / "untracked.txt").unlink()
+        git("-C", str(checkout), "-c", "protocol.file.allow=always", "submodule", "add", str(repo), "nested")
+        git("-C", str(checkout), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-m", "test: add fixture submodule")
+        git("-C", str(checkout), "config", "submodule.nested.ignore", "all")
+        (checkout / "nested" / "untracked.txt").touch()
+        result = run("success")
+        assert result.returncode != 0 and not result.stdout, result
+        assert b"implementation checkout must be clean" in result.stderr, result
     print("Codex implementation fixture passed")
 
 

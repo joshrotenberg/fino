@@ -82,7 +82,7 @@ local function main(ctx: Context, args: {string})
     assert(git(ctx, root, "rev-parse", "--path-format=absolute", "--git-dir")
         ~= git(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir"),
         "expected a separate linked Git worktree")
-    assert(git(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all") == "",
+    assert(git(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none") == "",
         "implementation checkout must be clean")
 
     local prompt = readPrompt(ctx, args[3])

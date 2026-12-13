@@ -18,10 +18,15 @@ reviews the resulting working tree and owns any commit or publication.
   MCP servers or other extra tools, including in trusted project config.
   The launcher reads no credentials and leaves provider configuration in place
   so Codex can resolve the named profile.
-- Use a separate, trusted Fino checkout to run the example. Use trusted provider and project configuration for the implementation worktree. Create a fresh
-  linked worktree for the implementation, with a clean index and no tracked
-  changes or untracked files. Use a worktree free of pre-existing ignored
-  artifacts that could affect the run. Store the prompt and receipt outside it.
+- Run the example from a separate, trusted Fino checkout. Create a fresh
+  linked implementation worktree with trusted project configuration and a
+  normal, fully populated index, including in any initialized submodules.
+  The launcher requires clean Git status, including untracked files and
+  dirty submodules. Git status can hide changes under a sparse checkout
+  or entries marked assume-unchanged or skip-worktree. Use a checkout
+  without these index flags (in `git ls-files -v`, a lowercase tag or
+  `S` marks such an entry). Keep pre-existing ignored artifacts out of
+  the worktree. Store the prompt and receipt outside it.
 
 From the Fino checkout root, use absolute paths for the subject repository,
 new worktree, prompt file and receipt file. For a source build, follow the
