@@ -52,6 +52,7 @@ Usage: fino [-i] FILE [ARG ...]
 const CHECK_USAGE: &str = "Usage: fino check [--json] FILE
        fino check [--json] [--lang luau] -e SOURCE";
 const REPL_USAGE: &str = "Usage: fino repl --stdio [--jsonrpc]";
+const DEBUG_USAGE: &str = "Usage: fino debug --stdio";
 const BUILD_USAGE: &str = "Usage: fino build [--bytecode] FILE -o APP";
 const CONVERT_USAGE: &str = "Usage: fino convert [--json] --from lua51|lua54 FILE";
 const TASK_USAGE: &str = "Usage: fino [-i] task FILE NAME [ARG ...]";
@@ -137,6 +138,8 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             #[cfg(not(unix))]
             return Err("the stdio debugger currently requires Unix".into());
         }
+        Some("debug") if requests_help(rest) => writeln!(io::stdout().lock(), "{DEBUG_USAGE}")?,
+        Some("debug") if !is_source_entry(Path::new(first)) => return Err(DEBUG_USAGE.into()),
         Some("test") => return test_runner::run(rest, mcp),
         Some("mcp") if mcp => {
             #[cfg(all(feature = "mcp", unix))]
