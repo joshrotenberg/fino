@@ -636,6 +636,8 @@ The generator supports closed object inputs with required or optional scalar fie
 "$runner" --mcp mcp serve --root "$fixture" --artifact batch.finomcp
 ```
 
+Run `fino --mcp mcp serve --help`, `fino --mcp mcp publish --help`, or `fino --mcp mcp inspect --help` for command-specific usage. Each also accepts `-h`. To inspect an artifact named `--help` or `-h`, pass its path as `./--help` or `./-h`.
+
 Copy the artifact to another workspace and use it with an MCP-enabled Fino runner over stdio or loopback HTTP. The filesystem root is granted at serve time, so each workspace can supply its own input directory. A package declaring `read_file` through `--fs-read` requires `--root`. The grant allows reads of regular files by basename, with the same limits as source tools. The SHA-256 identifies the packaged source bytes. [Relocation and grant tests](crates/fino/tests/mcp_publish.rs)
 
 For offline execution, configure `fino --mcp mcp serve-offline` as the stdio server for the published artifact. The launcher verifies a digest-pinned Smol pack and stages the files listed with `--input`. Clients discover and call the tool over the same MCP interface. [Offline artifact workflow](docs/execution-providers.md#serve-a-published-artifact-offline)
