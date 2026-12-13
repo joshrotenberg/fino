@@ -55,7 +55,7 @@ local function completedThread(stdout: string): string
         assert(type(value) == "table" and not json.is_array(value), "expected a Codex event object")
         local event = value :: {[string]: unknown}
         assert(type(event.type) == "string", "Codex event lacks a type")
-        assert(last ~= "turn.completed" and event.type ~= "turn.failed" and event.type ~= "error",
+        assert(last ~= "turn.completed" and event.type ~= "turn.failed",
             "Codex did not report exactly one successful turn")
         if event.type == "thread.started" then
             local id = event.thread_id

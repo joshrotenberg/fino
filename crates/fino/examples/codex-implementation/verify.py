@@ -32,8 +32,15 @@ def peer():
         {"type": "turn.started"},
         {"type": "turn.completed"},
     ):
-        if mode != "unfinished" or event["type"] != "turn.completed":
-            print(json.dumps(event))
+        if event["type"] == "turn.completed":
+            if mode == "unfinished":
+                break
+            if mode == "failed":
+                print(json.dumps({"type": "turn.failed", "error": {"message": "failed"}}))
+                break
+            if mode == "retry":
+                print(json.dumps({"type": "error", "message": "reconnecting"}))
+        print(json.dumps(event))
     if mode == "nonzero":
         sys.exit(19)
 
@@ -78,9 +85,12 @@ def verify(fino):
             assert result.returncode == 0, result.stderr
             assert json.loads(result.stdout) == expected, result.stdout
 
+        retried = run("retry")
+        assert retried.returncode == 0 and json.loads(retried.stdout) == expected, retried
         for mode, prompt, timeout, diagnostic in (
             ("nonzero", PROMPT, "5000", b"status 19"),
             ("short-read", b"x" * (1024 * 1024), "5000", b"incomplete Codex prompt transfer"),
+            ("failed", PROMPT, "5000", b"Codex did not report exactly one successful turn"),
             ("unfinished", PROMPT, "5000", b"Codex turn did not complete"),
             ("deadline", PROMPT, "500", b"exceeded 500 ms deadline"),
         ):
