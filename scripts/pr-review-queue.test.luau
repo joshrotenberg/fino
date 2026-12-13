@@ -23,6 +23,11 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
         process = {
             run = function(argv: process.Args): process.RunResult
                 test.equal(table.concat(argv, " ", 1, 4), "gh api --hostname github.com")
+                if argv[5] == "--method" and argv[8]:match("/issues/comments/%d+$") then
+                    local confirmation = replies[argv[8]] or {stdout = "true"} :: Reply
+                    return {success = not confirmation.failure, status = if confirmation.failure then 1 else 0,
+                        stdout = confirmation.stdout, stderr = confirmation.failure, ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+                end
                 local listing = argv[5] == "--method"
                 local key = if listing then argv[8] else argv[11]
                 local page = 1
@@ -155,6 +160,17 @@ return {
             test.equal(lines[1]:split("\t")[5], expected)
         end
     end,
+    ["suppresses a clearance edited or removed after its page was read"] = function()
+        for _, confirmation in {{stdout = "false"}, {stdout = "", failure = "gh: Not Found (HTTP 404)"}} :: {Reply} do
+            local ctx, lines = context({
+                [pulls] = {stdout = page(1, false, head, "One")},
+                [comments(1)] = {stdout = comment(1, 12, "clear", head, "merger")},
+                ["repos/joshrotenberg/fino/issues/comments/12"] = confirmation,
+            })
+            queue.main(ctx, {})
+            test.equal(lines[1]:split("\t")[5], "refresh queue")
+        end
+    end,
     ["a comment deletion during recheck cannot skip the next hold"] = function()
         local base, lines = context({[pulls] = {stdout = page(1, false, head, "One")}})
         local ids: {number} = {}
@@ -217,6 +233,7 @@ return {
         end
         -- Run the actual --jq expression from the gh invocation on raw API input.
         for header, expected in {
+            ["\u{a0}Fino queue: hold " .. head .. " | worker"] = "correct handoff",
             [" Fino queue: hold " .. head .. " | worker"] = "correct handoff",
             ["Fino queue hold " .. head .. " | worker"] = "correct handoff",
             ["Fino queue; hold " .. head .. " | worker"] = "correct handoff",
