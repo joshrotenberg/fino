@@ -475,6 +475,8 @@ cd crates/fino/examples/project-tasks
 
 The example's `report` task runs a check script, a line-count task, and then its own Luau function. The count also depends on the check, so the run exercises a shared dependency. The final line is `--help|--|two words`. [Luau script](crates/fino/examples/project-tasks/verify.luau) · [Module tasks](crates/fino/examples/project-tasks/report.luau)
 
+A sole `--help` or `-h` after `tasks run` or `tasks watch` prints command usage. To select a task with either name, put `--` before the action, as in `fino tasks -- run --help` or `fino tasks -- watch -h`. With `fino tasks run -- --help`, the selected task is `--` and its first argument is `--help`. Fino passes every argument after the selected name to the task literally.
+
 ```toml
 version = 1
 
