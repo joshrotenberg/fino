@@ -84,38 +84,68 @@ fn local_repl_alias_preserves_script_arguments_and_explicit_help() {
 
 #[cfg(unix)]
 #[test]
-fn local_repl_alias_can_stream_its_source_from_a_named_pipe() {
-    use std::os::unix::fs::symlink;
+fn local_repl_alias_can_stream_its_source_from_a_named_pipe() -> std::io::Result<()> {
+    use rustix::{
+        fs::{Mode, OFlags, open},
+        io::Errno,
+    };
+    use std::{
+        io::{self, Write},
+        os::unix::fs::symlink,
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
 
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path();
-    assert!(
-        Command::new("mkfifo")
-            .arg(root.join("entry.luau"))
-            .status()
-            .unwrap()
-            .success()
-    );
-    symlink("entry.luau", root.join("repl")).unwrap();
-    fs::write(
-        root.join("source"),
-        "-- fino: script\nlocal _, argv = ...\nprint(table.concat(argv, '|'))",
-    )
-    .unwrap();
-    let mut writer = Command::new("sh")
-        .args(["-c", "exec cat source > entry.luau"])
-        .current_dir(root)
-        .spawn()
-        .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+    let root = tempfile::tempdir()?;
+    let fifo = root.path().join("entry.luau");
+    assert!(Command::new("mkfifo").arg(&fifo).status()?.success());
+    symlink("entry.luau", root.path().join("repl"))?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))
         .args(["repl", "stream", "--help"])
-        .current_dir(root)
-        .output();
-    // A failed dispatch can leave the writer waiting for a reader.
-    let _ = writer.kill();
-    writer.wait().unwrap();
-    let output = output.unwrap();
+        .current_dir(root.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+
+    let run = (|| -> io::Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut sent = false;
+        while child.try_wait()?.is_none() {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "streamed repl entry did not exit",
+                ));
+            }
+            if !sent {
+                match open(
+                    &fifo,
+                    OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                    Mode::empty(),
+                ) {
+                    Ok(fd) => {
+                        fs::File::from(fd).write_all(
+                            b"-- fino: script\nlocal _, argv = ...\nprint(table.concat(argv, '|'))",
+                        )?;
+                        sent = true;
+                    }
+                    Err(Errno::NXIO) => {} // The reader has not opened the pipe yet.
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    })();
+    if run.is_err() {
+        let _ = child.kill();
+    }
+    let output = child.wait_with_output()?;
+    run?;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"stream|--help\n");
     assert!(output.stderr.is_empty());
+    Ok(())
 }
