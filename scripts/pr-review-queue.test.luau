@@ -7,7 +7,7 @@ local queue = require("./pr-review-queue")
 
 local pulls = "repos/joshrotenberg/fino/pulls?state=open&sort=created&direction=asc&per_page=100"
 local function comments(number: number): string
-    return ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(number)
+    return "number=" .. tostring(number)
 end
 
 type Reply = {stdout: string, failure: string?, later: string?}
@@ -22,21 +22,34 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
         },
         process = {
             run = function(argv: process.Args): process.RunResult
-                test.equal(table.concat(argv, " ", 1, 6), "gh api --hostname github.com --method GET")
-                test.equal(argv[7], if argv[8] == pulls then "--paginate" else "--paginate=false")
-                local key = argv[8]:gsub("&page=%d+$", "")
-                local reply = assert(replies[key], "unexpected endpoint: " .. argv[8])
-                if key == pulls or argv[8]:match("&page=1$") then reads[key] = (reads[key] or 0) + 1 end
+                test.equal(table.concat(argv, " ", 1, 4), "gh api --hostname github.com")
+                local listing = argv[5] == "--method"
+                local key = if listing then argv[8] else argv[11]
+                local page = 1
+                if listing then
+                    test.equal(table.concat(argv, " ", 5, 7), "--method GET --paginate")
+                else
+                    test.equal(table.concat(argv, " ", 5, 8), "graphql --method POST -f")
+                    assert(argv[9]:find("query QueueComments", 1, true) and argv[9]:find("after: $after", 1, true))
+                    if argv[15] then page = assert(tonumber(argv[15]:match("^after=after%-item%-(%d+)$"))) + 1 end
+                end
+                local reply = assert(replies[key], "unexpected resource: " .. key)
+                if page == 1 then reads[key] = (reads[key] or 0) + 1 end
                 local repeated = reads[key] > 1
                 local stdout = if repeated and reply.later then reply.later else reply.stdout
-                if argv[8] == pulls then
+                if listing then
                     if repeated and refreshed then stdout = refreshed end
                 else
-                    local page = assert(tonumber(argv[8]:match("&page=(%d+)$")))
                     local parts = stdout:gsub("%s+$", ""):split("\n")
-                    local data = parts[page] or "[]"
-                    if projection then return process.run(projection, {"jq", "-c", argv[10]}, {input = data}) end
-                    stdout = ('{"more":%s,"rows":%s}'):format(tostring(page < #parts), data)
+                    local entries = parts[page] or "[]"
+                    local more = page < #parts
+                    local cursor = "after-item-" .. tostring(page)
+                    if projection then
+                        local info = json.encode({hasNextPage = more, endCursor = cursor})
+                        local raw = ('{"data":{"repository":{"pullRequest":{"comments":{"pageInfo":%s,"nodes":%s}}}}}'):format(info, entries)
+                        return process.run(projection, {"jq", "-c", argv[13]}, {input = raw})
+                    end
+                    stdout = ('{"more":%s,"cursor":"%s","rows":%s}'):format(tostring(more), cursor, entries)
                 end
                 return {
                     success = not reply.failure,
@@ -141,6 +154,44 @@ return {
             queue.main(ctx, {})
             test.equal(lines[1]:split("\t")[5], expected)
         end
+    end,
+    ["a comment deletion during recheck cannot skip the next hold"] = function()
+        local base, lines = context({[pulls] = {stdout = page(1, false, head, "One")}})
+        local ids: {number} = {}
+        for id = 1, 101 do table.insert(ids, id) end
+        local scans = 0
+        local ctx = {
+            io = base.io,
+            process = {run = function(argv: process.Args, options: process.RunOptions?): process.RunResult
+                if argv[5] ~= "graphql" then return base.process.run(argv, options) end
+                local after = 0
+                if argv[15] then
+                    test.equal(argv[15], "after=cursor-for-id-100")
+                    after = 100
+                    if scans == 2 then table.remove(ids, 1) end
+                else
+                    scans += 1
+                end
+                local rows = {}
+                local count = 0
+                for _, id in ids do
+                    if id <= after then continue end
+                    count += 1
+                    if count > 100 then break end
+                    if id == 2 or id == 101 then
+                        local action = if id == 2 then "clear" else "hold"
+                        table.insert(rows, {header = ("Fino queue: %s %s | owner"):format(action, head), url = url(1, id)})
+                    end
+                end
+                return {success = true, status = 0, stdout = json.encode({more = count > 100,
+                    cursor = "cursor-for-id-100", rows = rows}), ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+            end},
+        }
+        queue.main(ctx, {})
+        test.equal(scans, 2)
+        test.equal(#ids, 100)
+        test.equal(lines[1]:split("\t")[5], "held for fix")
+        test.equal(lines[1]:split("\t")[8], url(1, 101))
     end,
     ["isolates a malformed handoff and accepts a later correction"] = function()
         local invalid = comment(2, 2, "hold", "bad", "worker")

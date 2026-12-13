@@ -20,27 +20,38 @@ local function readPullRequest(value: unknown): PullRequest
     return {number = number, isDraft = isDraft, title = title, headRefOid = head}
 end
 
-local function fetch(ctx: process.Context, endpoint: string, filter: string, paginate: boolean): string
-    local result = process.run(ctx, {
-        "gh", "api", "--hostname", "github.com", "--method", "GET", if paginate then "--paginate" else "--paginate=false",
-        endpoint, "--jq", filter,
-    }, {["timeout-ms"] = 30_000, env = {GH_PROMPT_DISABLED = "1"}})
+local function fetch(ctx: process.Context, command: process.Args): string
+    local result = process.run(ctx, command, {["timeout-ms"] = 30_000, env = {GH_PROMPT_DISABLED = "1"}})
     if not result.success then
         local diagnostic = (result.stderr or ""):gsub("%s+$", "")
         error(("gh exited with status %d: %s"):format(result.status, diagnostic))
     end
     local output = assert(result.stdout, "gh output was not captured")
-    assert(output:find("%S"), "gh returned no pages for " .. endpoint)
+    assert(output:find("%S"), "gh returned no pages")
     return output
 end
 
 type Decision = {kind: string, head: string?, owner: string, url: string}
 
+local commentsQuery = [[
+query QueueComments($number: Int!, $after: String) {
+  repository(owner: "joshrotenberg", name: "fino") {
+    pullRequest(number: $number) {
+      comments(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { body author_association: authorAssociation html_url: url }
+      }
+    }
+  }
+}
+]]
+
 -- Filter before capture. A large ordinary conversation must not spend Fino's
 -- command-output budget. Include recognizable misspellings of the separator so
 -- that a malformed hold cannot silently leave an earlier clearance in effect.
 local handoffFilter = [=[
-{more: (length == 100), rows: [.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
+.data.repository.pullRequest.comments
+| {more: .pageInfo.hasNextPage, cursor: .pageInfo.endCursor, rows: [.nodes[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
  | (.body | split("\n")[0]) as $header
  | select($header | test("(?i)^\\s*fino\\s+queue(?:\\s*:|.*\\|)"))
  | {header: ($header | if length <= 512 then . else "" end), url: .html_url}]}
@@ -49,12 +60,18 @@ local handoffFilter = [=[
 local function readDecisions(ctx: process.Context, number: number): ({Decision}, boolean)
     local decisions: {Decision} = {}
     local hasClearance = false
-    local page = 1
+    local cursor: string? = nil
+    local seen: {[string]: boolean} = {}
     while true do
-        -- Limit each capture to one GitHub page. A long or malformed marker
-        -- keeps its evidence URL, even when its text is too large for a row.
-        local endpoint = ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100&page=%d"):format(number, page)
-        local result = json.decode(fetch(ctx, endpoint, handoffFilter, false))
+        -- Continue after the last comment GitHub returned. Earlier deletions
+        -- must not shift a later hold into a numbered page we already read.
+        local command = {"gh", "api", "--hostname", "github.com", "graphql", "--method", "POST",
+            "-f", "query=" .. commentsQuery, "-F", "number=" .. tostring(number), "--jq", handoffFilter}
+        if cursor then
+            table.insert(command, "-f")
+            table.insert(command, "after=" .. cursor)
+        end
+        local result = json.decode(fetch(ctx, command))
         assert(type(result) == "table", "expected a comment page")
         local data = result :: {[string]: unknown}
         assert(type(data.more) == "boolean" and type(data.rows) == "table" and json.is_array(data.rows), "invalid comment page")
@@ -74,7 +91,10 @@ local function readDecisions(ctx: process.Context, number: number): ({Decision},
             end
         end
         if not data.more then break end
-        page += 1
+        local nextCursor = data.cursor
+        assert(type(nextCursor) == "string" and #nextCursor > 0 and not seen[nextCursor], "invalid comment continuation")
+        seen[nextCursor] = true
+        cursor = nextCursor
     end
     return decisions, hasClearance
 end
@@ -119,8 +139,9 @@ end
 
 local function openPulls(ctx: process.Context): {PullRequest}
     local pulls: {PullRequest} = {}
-    local output = fetch(ctx, "repos/joshrotenberg/fino/pulls?state=open&sort=created&direction=asc&per_page=100",
-        "[.[] | {number, isDraft: .draft, title, headRefOid: .head.sha}]", true)
+    local output = fetch(ctx, {"gh", "api", "--hostname", "github.com", "--method", "GET", "--paginate",
+        "repos/joshrotenberg/fino/pulls?state=open&sort=created&direction=asc&per_page=100",
+        "--jq", "[.[] | {number, isDraft: .draft, title, headRefOid: .head.sha}]"})
     for line in output:gmatch("[^\r\n]+") do
         local page = json.decode(line)
         assert(type(page) == "table" and json.is_array(page), "expected a GitHub page")
