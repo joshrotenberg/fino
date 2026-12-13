@@ -81,3 +81,41 @@ fn local_repl_alias_preserves_script_arguments_and_explicit_help() {
     assert_cli(root, &["repl", "--stdio"], 0, "", "");
     assert_cli(root, &["repl", "--stdio", "--jsonrpc"], 0, "", "");
 }
+
+#[cfg(unix)]
+#[test]
+fn local_repl_alias_can_stream_its_source_from_a_named_pipe() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    assert!(
+        Command::new("mkfifo")
+            .arg(root.join("entry.luau"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    symlink("entry.luau", root.join("repl")).unwrap();
+    fs::write(
+        root.join("source"),
+        "-- fino: script\nlocal _, argv = ...\nprint(table.concat(argv, '|'))",
+    )
+    .unwrap();
+    let mut writer = Command::new("sh")
+        .args(["-c", "exec cat source > entry.luau"])
+        .current_dir(root)
+        .spawn()
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .args(["repl", "stream", "--help"])
+        .current_dir(root)
+        .output();
+    // A failed dispatch can leave the writer waiting for a reader.
+    let _ = writer.kill();
+    writer.wait().unwrap();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"stream|--help\n");
+    assert!(output.stderr.is_empty());
+}

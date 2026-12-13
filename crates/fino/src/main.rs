@@ -154,11 +154,25 @@ fn requests_help(args: &[OsString]) -> bool {
 }
 
 fn is_source_entry(path: &Path) -> bool {
-    path.canonicalize().is_ok_and(|path| {
-        matches!(
-            path.extension().and_then(OsStr::to_str),
-            Some("luau" | "lua")
-        ) && path.is_file()
+    let Ok(target) = path.canonicalize() else {
+        return false;
+    };
+    if !matches!(
+        target.extension().and_then(OsStr::to_str),
+        Some("luau" | "lua")
+    ) {
+        return false;
+    }
+    target.metadata().is_ok_and(|metadata| {
+        let kind = metadata.file_type();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileTypeExt;
+            // The source loader can also read named pipes and devices.
+            kind.is_file() || kind.is_fifo() || kind.is_char_device() || kind.is_block_device()
+        }
+        #[cfg(not(unix))]
+        kind.is_file()
     })
 }
 
