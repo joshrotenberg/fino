@@ -44,36 +44,35 @@ end
 
 type Decision = {kind: string, head: string?, owner: string, url: string}
 
-local function isHandoff(header: string): boolean
-    local tail = header:lower():match("^%s*fino%s+queue(.*)$")
-    if not tail then return false end
-    local word = tail:match("^%s+(%a+)")
-    return tail:match("^%s*:") ~= nil or word == "hold" or word == "clear" or word == "discuss"
-end
+-- Filter before capture. A large ordinary conversation must not spend Fino's
+-- command-output budget. Include recognizable misspellings of the separator so
+-- that a malformed hold cannot silently leave an earlier clearance in effect.
+local handoffFilter = [=[
+[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
+ | (.body | split("\n")[0]) as $header
+ | select($header | test("(?i)^\\s*fino\\s+queue(?:\\s*:|[[:punct:]\\s]+(?:hold|clear|discuss)\\b)"))
+ | {header: $header, url: .html_url}]
+]=]
 
 local function decisionFor(ctx: process.Context, pull: PullRequest): Decision?
-    local comments = fetchRows(ctx, ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(pull.number),
-        [=[[.[] | {header: (.body | split("\n") | first), role: .author_association, url: .html_url}]]=])
+    local comments = fetchRows(ctx, ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(pull.number), handoffFilter)
     local current: Decision? = nil
     local latest: Decision? = nil
     -- GitHub returns issue comments in ascending ID order, including across pages.
     for _, value in comments do
         assert(type(value) == "table", "expected a PR comment")
         local row = value :: {[string]: unknown}
-        if row.role == "OWNER" or row.role == "MEMBER" or row.role == "COLLABORATOR" then
-            assert(type(row.header) == "string" and type(row.url) == "string", "invalid queue comment")
-            if not isHandoff(row.header) then continue end
-            local kind, head, owner = row.header:match("^Fino queue: (%a+) (%x+) | (.-)%s*$")
-            if (kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
-                and owner and owner:find("%S") and not owner:find("%c") then
-                local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url}
-                latest = decision
-                if decision.head == pull.headRefOid:lower() then current = decision end
-            else
-                -- Never advertise an earlier clearance past an unreadable decision.
-                local invalid: Decision = {kind = "invalid", head = nil, owner = "coordinator", url = row.url}
-                current = invalid
-            end
+        assert(type(row.header) == "string" and type(row.url) == "string", "invalid queue comment")
+        local kind, head, owner = row.header:match("^Fino queue: (%a+) (%x+) | (.-)%s*$")
+        if (kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
+            and owner and owner:find("%S") and not owner:find("%c") then
+            local decision: Decision = {kind = kind, head = head:lower(), owner = owner, url = row.url}
+            latest = decision
+            if decision.head == pull.headRefOid:lower() then current = decision end
+        else
+            -- Never advertise an earlier clearance past an unreadable decision.
+            local invalid: Decision = {kind = "invalid", head = nil, owner = "coordinator", url = row.url}
+            current = invalid
         end
     end
     return current or latest

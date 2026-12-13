@@ -47,9 +47,9 @@ local function url(number: number, id: number): string
     return ("https://github.com/joshrotenberg/fino/pull/%d#issuecomment-%d"):format(number, id)
 end
 
-local function comment(number: number, id: number, kind: string, sha: string, owner: string, role: string): string
+local function comment(number: number, id: number, kind: string, sha: string, owner: string): string
     local header = ("Fino queue: %s %s | %s"):format(kind, sha, owner)
-    return json.encode({{header = header, role = role, url = url(number, id)}})
+    return json.encode({{header = header, url = url(number, id)}})
 end
 
 return {
@@ -64,15 +64,15 @@ return {
                 page(5, true, head, "Discuss\tthis"), page(2, false, head, "Held"),
                 page(3, false, head, "Updated"), page(1, false, head, "New 🔧"), page(4, false, head, "Fixed"),
             }, "\n")},
-            [comments(1)] = {stdout = comment(1, 1, "clear", head, "outsider", "CONTRIBUTOR")},
-            [comments(2)] = {stdout = comment(2, 1, "hold", head, "CLI worker", "OWNER")},
-            [comments(3)] = {stdout = comment(3, 1, "hold", previous, "CLI worker", "OWNER")},
+            [comments(1)] = {stdout = "[]"},
+            [comments(2)] = {stdout = comment(2, 1, "hold", head, "CLI worker")},
+            [comments(3)] = {stdout = comment(3, 1, "hold", previous, "CLI worker")},
             [comments(4)] = {stdout = table.concat({
-                comment(4, 1, "hold", head, "CLI worker", "OWNER"),
-                comment(4, 2, "clear", head, "merge coordinator", "COLLABORATOR"),
-                comment(4, 3, "hold", previous, "other worker", "OWNER"),
+                comment(4, 1, "hold", head, "CLI worker"),
+                comment(4, 2, "clear", head, "merge coordinator"),
+                comment(4, 3, "hold", previous, "other worker"),
             }, "\n")},
-            [comments(5)] = {stdout = comment(5, 1, "discuss", head, "maintainer", "OWNER")},
+            [comments(5)] = {stdout = comment(5, 1, "discuss", head, "maintainer")},
         })
         queue.main(ctx, {})
         test.equal(#lines, 5)
@@ -86,8 +86,8 @@ return {
         local ctx, lines = context({
             [pulls] = {stdout = page(1, true, head, "Draft") .. "\n" .. page(2, true, head, "Cleared draft") .. "\n" .. page(3, false, head, "Changed")},
             [comments(1)] = {stdout = "[]"},
-            [comments(2)] = {stdout = comment(2, 1, "clear", head, "coordinator", "OWNER")},
-            [comments(3)] = {stdout = comment(3, 1, "clear", previous, "coordinator", "OWNER")},
+            [comments(2)] = {stdout = comment(2, 1, "clear", head, "coordinator")},
+            [comments(3)] = {stdout = comment(3, 1, "clear", previous, "coordinator")},
         })
         queue.main(ctx, {})
         test.equal(lines[1], ('#1\tdraft\t%s\t"Draft"\tawait handoff\tPR owner\t-\t-'):format(head))
@@ -95,13 +95,13 @@ return {
         test.equal(lines[3], ('#3\topen\t%s\t"Changed"\tneeds fresh review\tcoordinator\t%s\t%s'):format(head, previous, url(3, 1)))
     end,
     ["isolates a malformed handoff and accepts a later correction"] = function()
-        local invalid = comment(2, 2, "hold", "bad", "worker", "OWNER")
-        local held = comment(2, 4, "hold", head, "worker", "OWNER")
+        local invalid = comment(2, 2, "hold", "bad", "worker")
+        local held = comment(2, 4, "hold", head, "worker")
         local replies: {[string]: Reply} = {
             [pulls] = {stdout = page(1, false, head, "First") .. "\n" .. page(2, false, head, "Held")},
             [comments(1)] = {stdout = "[]"},
-            [comments(2)] = {stdout = comment(2, 1, "clear", head, "coordinator", "OWNER") .. "\n" .. invalid
-                .. "\n" .. comment(2, 3, "clear", previous, "coordinator", "OWNER")},
+            [comments(2)] = {stdout = comment(2, 1, "clear", head, "coordinator") .. "\n" .. invalid
+                .. "\n" .. comment(2, 3, "clear", previous, "coordinator")},
         }
         local ctx, lines = context(replies)
         queue.main(ctx, {})
@@ -112,21 +112,20 @@ return {
         queue.main(fixed, {})
         test.equal(after[2], ('#2\topen\t%s\t"Held"\theld for fix\tworker\t%s\t%s'):format(head, head, url(2, 4)))
     end,
-    ["flags malformed marker prefixes and ignores ordinary conversation"] = function()
-        local prefix = comment(1, 1, "clear", head, "merger", "OWNER")
-        for header, action in {
-            [" Fino queue: hold " .. head .. " | worker"] = "correct handoff",
-            ["Fino queue hold " .. head .. " | worker"] = "correct handoff",
-            ["Fino queue fixtures passed"] = "cleared for merge",
-            ["Discuss a Fino queue: hold marker"] = "cleared for merge",
+    ["recognizable malformed decision headers suppress earlier clearance"] = function()
+        local prefix = comment(1, 1, "clear", head, "merger")
+        for _, header in {
+            " Fino queue: hold " .. head .. " | worker",
+            "Fino queue hold " .. head .. " | worker",
+            "Fino queue; hold " .. head .. " | worker",
         } do
-            local last = json.encode({{header = header, role = "OWNER", url = url(1, 2)}})
+            local last = json.encode({{header = header, url = url(1, 2)}})
             local ctx, lines = context({
                 [pulls] = {stdout = page(1, false, head, "One")},
                 [comments(1)] = {stdout = prefix .. "\n" .. last},
             })
             queue.main(ctx, {})
-            test.equal(lines[1]:split("\t")[5], action)
+            test.equal(lines[1]:split("\t")[5], "correct handoff")
         end
     end,
     ["fails a gh error even when gh has already printed a page"] = function()
