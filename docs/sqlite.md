@@ -31,7 +31,9 @@ The same strict Luau fixture runs against in-memory and file-backed databases fr
 [Luau fixture](../crates/fino/examples/sqlite.luau) · [Tests](../crates/fino/tests/sqlite.rs) · [Networking and data epic #10](https://github.com/joshrotenberg/fino/issues/10)
 
 
-Use `sqlite.with_read_only(ctx, path, callback)` to query an existing file without granting SQLite a writable database handle. The callback receives a scoped reader with `query`. An embedding host can omit this capability; the wrapper then fails before opening the file.
+Use `sqlite.with_read_only(ctx, path, callback)` to open the main database file read-only. The callback receives a scoped reader with `query`. An embedding host can omit this capability, in which case the wrapper fails before opening the file.
+
+In write-ahead logging (WAL) mode, SQLite may create `-wal` and `-shm` sidecar files next to the database even for a `SELECT`. If the required sidecars are missing and SQLite cannot write to the directory, the read can fail. [SQLite’s read-only WAL requirements](https://www.sqlite.org/wal.html#read_only_databases)
 
 On POSIX, `sqlite.with_owned_file(ctx, path, validate, use)` runs a callback on a single, exclusively owned database connection. Passing `nil` for `validate` creates a new, private file. To reopen an existing file, supply a validation callback that receives a query-only reader on a private recovery copy. Validation runs before crash recovery can change the original. Use a stable path in a caller-controlled directory and access the owned file only through the supplied connection during the callback. The owner holds the ordinary POSIX SQLite lock across validation and every page commit. The lock ends when the scoped operation returns, including when an embedding host keeps an idle connection open.
 
