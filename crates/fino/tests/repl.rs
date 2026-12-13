@@ -34,6 +34,7 @@ line one
 line two]]
 s
 :inspect workspace
+  :help
 :help refresh
 :source refresh
 "#,
@@ -51,6 +52,9 @@ s
         "{transcript}"
     );
     assert!(transcript.contains("quantity = 6"), "{transcript}");
+    for usage in [":help EXPR", ":source EXPR", ":inspect EXPR", "Ctrl-D"] {
+        assert!(transcript.contains(usage), "{transcript}");
+    }
     assert!(transcript.contains("refresh (1 parameter)"), "{transcript}");
     assert!(
         transcript.contains("local function refresh(row: rows.Row): rows.Row"),

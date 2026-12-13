@@ -56,6 +56,16 @@ def check(executable):
             try:
                 expect(b"coffee 18.00")
                 expect(b"fino=> ")
+                os.write(master, b":help\r")
+                expect(b"List REPL commands.", b":help EXPR", b":source EXPR",
+                       b":inspect EXPR", b"Ctrl-D")
+                expect(b"fino=> ")
+                os.write(master, b":help refresh\r")
+                expect(b"refresh (1 parameter)\r\nmain.luau:5\r\n")
+                expect(b"fino=> ")
+                os.write(master, b":quit\r")
+                expect(b"unknown REPL command :quit")
+                expect(b"fino=> ")
                 for form, displayed in [(b"{1, 2, {3}}", "{1, 2, {…}}"), (b"{a = 1}", "{a = 1}")]:
                     os.write(master, form + b"\r")
                     expect(b"\r\n" + displayed.encode() + b"\r\n")
