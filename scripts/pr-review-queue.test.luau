@@ -112,6 +112,23 @@ return {
         queue.main(fixed, {})
         test.equal(after[2], ('#2\topen\t%s\t"Held"\theld for fix\tworker\t%s\t%s'):format(head, head, url(2, 4)))
     end,
+    ["flags malformed marker prefixes and ignores ordinary conversation"] = function()
+        local prefix = comment(1, 1, "clear", head, "merger", "OWNER")
+        for header, action in {
+            [" Fino queue: hold " .. head .. " | worker"] = "correct handoff",
+            ["Fino queue hold " .. head .. " | worker"] = "correct handoff",
+            ["Fino queue fixtures passed"] = "cleared for merge",
+            ["Discuss a Fino queue: hold marker"] = "cleared for merge",
+        } do
+            local last = json.encode({{header = header, role = "OWNER", url = url(1, 2)}})
+            local ctx, lines = context({
+                [pulls] = {stdout = page(1, false, head, "One")},
+                [comments(1)] = {stdout = prefix .. "\n" .. last},
+            })
+            queue.main(ctx, {})
+            test.equal(lines[1]:split("\t")[5], action)
+        end
+    end,
     ["fails a gh error even when gh has already printed a page"] = function()
         local ctx, lines = context({[pulls] = {stdout = "[]\n", failure = "gh: Bad credentials\n"}})
         test.throws(function() queue.main(ctx, {}) end, "gh exited with status 1: gh: Bad credentials")

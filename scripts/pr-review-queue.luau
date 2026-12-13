@@ -44,9 +44,16 @@ end
 
 type Decision = {kind: string, head: string?, owner: string, url: string}
 
+local function isHandoff(header: string): boolean
+    local tail = header:lower():match("^%s*fino%s+queue(.*)$")
+    if not tail then return false end
+    local word = tail:match("^%s+(%a+)")
+    return tail:match("^%s*:") ~= nil or word == "hold" or word == "clear" or word == "discuss"
+end
+
 local function decisionFor(ctx: process.Context, pull: PullRequest): Decision?
     local comments = fetchRows(ctx, ("repos/joshrotenberg/fino/issues/%d/comments?per_page=100"):format(pull.number),
-        [=[[.[] | select(.body | startswith("Fino queue:")) | {header: (.body | split("\n") | first), role: .author_association, url: .html_url}]]=])
+        [=[[.[] | {header: (.body | split("\n") | first), role: .author_association, url: .html_url}]]=])
     local current: Decision? = nil
     local latest: Decision? = nil
     -- GitHub returns issue comments in ascending ID order, including across pages.
@@ -55,6 +62,7 @@ local function decisionFor(ctx: process.Context, pull: PullRequest): Decision?
         local row = value :: {[string]: unknown}
         if row.role == "OWNER" or row.role == "MEMBER" or row.role == "COLLABORATOR" then
             assert(type(row.header) == "string" and type(row.url) == "string", "invalid queue comment")
+            if not isHandoff(row.header) then continue end
             local kind, head, owner = row.header:match("^Fino queue: (%a+) (%x+) | (.-)%s*$")
             if (kind == "hold" or kind == "clear" or kind == "discuss") and head and #head == 40
                 and owner and owner:find("%S") and not owner:find("%c") then
