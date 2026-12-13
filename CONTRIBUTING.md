@@ -39,6 +39,14 @@ For changes shared across the runtime, run the wider `cargo test --locked -p fin
 
 Use a lowercase type, an optional scope and a short description for each commit subject and PR title. For example, `docs: add contributor and agent guides`. Mark a breaking change with `!` before the colon or a `BREAKING CHANGE:` footer describing the change. When merging, use the PR title as the merge commit subject. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
 
+## Hand off an assigned implementation issue
+
+The coordinator assigns one owner to an issue before dispatch. The owner records the scope on the issue and uses the operator’s prompt for one implementation turn. Run the shipped Fino launcher from trusted `main` against a fresh, reserved Git worktree. [Launcher command and prerequisites](crates/fino/examples/codex-implementation/README.md)
+
+Before launch, verify the provider-owned named profile for that exact worktree. It must limit writes to the checkout, protect its `.git` file and shared Git metadata, exclude extra temporary write grants, restrict network access and use approval policy `never`. Before accepting the changes, verify the native thread ID, its single completed turn ID and both retained policy records. [Receipt verification](crates/fino/examples/codex-implementation/README.md#verify-the-retained-turn-and-policy)
+
+The parent runs the checks, publishes the focused PR and records the verified IDs and PR link on the issue. An independent read-only Fino reviewer checks the pinned PR head. The coordinator decides how to resolve findings and when to merge. [Recovery commands](docs/agent-tooling-spec.md#resume-a-review-from-sqlite) · [Staged queue and recovery rehearsal in #130](https://github.com/joshrotenberg/fino/issues/130#issuecomment-7682187275)
+
 ## Request review
 
 Open a focused PR with the issue link, the behavior changed and the local checks you ran. From a separate trusted Fino checkout on Unix, run the independent reviewer with Git, Fino and an authenticated Codex CLI available. Supply a clean, detached worktree at the exact PR head and the full SHA of the merge base with the target branch.
