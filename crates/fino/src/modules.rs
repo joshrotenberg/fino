@@ -395,6 +395,9 @@ impl SourceFiles {
             }
             return Ok(ModuleId::Standard(module));
         }
+        if stdlib::standard_namespace(spec).is_some() {
+            return Err(stdlib::unknown_module(spec));
+        }
         if matches!(importer, ModuleId::Standard(_)) {
             return Err(format!("unknown standard-library dependency {spec:?}"));
         }
@@ -661,7 +664,9 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
     let require = lua.create_function(move |lua, spec: String| {
         if spec.starts_with('@') && stdlib::Module::named(&spec).is_none() {
             let host_require: Function = lua.globals().get("require")?;
-            return host_require.call::<Value>(spec);
+            return host_require
+                .call::<Value>(spec.as_str())
+                .map_err(|error| host_require_error(&spec, error));
         }
         let id = files
             .resolve(&importer, &spec)
@@ -669,6 +674,26 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
         eval_with_sources(lua, &id, &files)
     })?;
     environment_with_require(lua, require)
+}
+
+fn host_require_error(spec: &str, error: Error) -> Error {
+    let (Some(namespace), Error::RuntimeError(message)) =
+        (stdlib::standard_namespace(spec), &error)
+    else {
+        return error;
+    };
+    // Luau's built-in require exposes an unbound alias as text. Inline
+    // chunks have no file to resolve the alias from. Keep other host errors.
+    let path = spec.split('\0').next().unwrap(); // Luau prints the path as a C string.
+    let prefix = format!("error requiring module \"{path}\": ");
+    let reason = message.strip_prefix(&prefix).and_then(|s| s.lines().next());
+    if reason == Some(&format!("{namespace} is not a valid alias"))
+        || reason == Some("could not reset to requiring context")
+    {
+        Error::runtime(stdlib::unknown_module(spec))
+    } else {
+        error
+    }
 }
 
 pub(crate) fn environment_with_require(lua: &Lua, require: Function) -> mlua::Result<Table> {
@@ -745,6 +770,19 @@ mod tests {
         let service = vm.create_table()?;
         vm.register_module("@fino/sample", service.clone())?;
         assert_eq!(eval_file(&vm, &entry)?, Value::Table(service));
+        let host = vm
+            .load("return function() error('host provider unavailable', 0) end")
+            .eval::<Function>()?;
+        vm.globals().set("require", host)?;
+        let error =
+            crate::load_inline(&vm, InlineLanguage::Luau, "return require('@lune/custom')")?
+                .call::<Value>(())
+                .unwrap_err()
+                .to_string();
+        assert!(
+            error.starts_with("runtime error: host provider unavailable"),
+            "{error}"
+        );
         Ok(())
     }
 

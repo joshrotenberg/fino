@@ -21,7 +21,7 @@ struct Finder<'a> {
     sites: BTreeMap<usize, ImportSite>,
     shadowed: Vec<Range<usize>>,
     conditional: Vec<Range<usize>>,
-    check_unknown: bool,
+    untyped_package: bool,
     immediate_functions: BTreeSet<usize>,
     deferred_scope: Vec<bool>,
     bundle: bool,
@@ -128,15 +128,20 @@ impl Finder<'_> {
     }
 
     fn conditional(&mut self, boundary: Option<(Position, Position)>) {
-        if self.check_unknown
+        if self.untyped_package
             && let Some((start, end)) = boundary
         {
             self.conditional.push(start.bytes()..end.bytes());
         }
     }
 
-    fn check_required_import(&self, offset: usize) -> bool {
-        self.check_unknown
+    fn check_unknown_import(&self, path: &str, offset: usize) -> bool {
+        let standard = crate::stdlib::standard_namespace(path).is_some();
+        if !self.untyped_package {
+            return standard;
+        }
+        // Legacy packages may probe undeclared dependencies in guarded or deferred code.
+        (standard || !path.starts_with('@'))
             && !self.deferred_scope.last().copied().unwrap_or(false)
             && !self.conditional.iter().any(|range| range.contains(&offset))
     }
@@ -197,8 +202,7 @@ impl Finder<'_> {
                     || path.starts_with("../")
                     || crate::stdlib::Module::named(&path).is_some()
                     || self.files.is_some_and(|files| files.declares(&path))
-                    || (!path.starts_with('@')
-                        && self.check_required_import(arg.token().start_position().bytes())) =>
+                    || self.check_unknown_import(&path, arg.token().start_position().bytes()) =>
             {
                 let token = arg.token();
                 let span = token.start_position().bytes()..token.end_position().bytes();
@@ -333,12 +337,12 @@ fn scan<'a>(
     source: &str,
     bundle: bool,
     files: &'a SourceFiles,
-    check_unknown: bool,
+    untyped_package: bool,
 ) -> Result<Finder<'a>, Box<full_moon::Error>> {
     let mut finder = Finder {
         bundle,
         files: Some(files),
-        check_unknown,
+        untyped_package,
         ..Finder::default()
     };
     if source.contains("require") {
@@ -362,9 +366,9 @@ type Sites = Vec<ImportSite>;
 pub(crate) fn import_sites(
     source: &str,
     files: &SourceFiles,
-    check_unknown: bool,
+    untyped_package: bool,
 ) -> Result<Sites, Box<full_moon::Error>> {
-    Ok(scan(source, false, files, check_unknown)?
+    Ok(scan(source, false, files, untyped_package)?
         .sites
         .into_values()
         .collect())

@@ -146,3 +146,48 @@ fn graph_failures_use_the_same_report_envelope() {
     assert_eq!(missing_entry["path"], "absent.luau");
     assert!(missing_entry.get("range").is_none());
 }
+
+#[test]
+fn unknown_standard_imports_point_to_the_authored_literal_in_every_mode() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    // The decoded path identifies the module. The range includes the quotes
+    // and escape sequence as written, and counts é as one column.
+    let prefix = "local _label = \"é\"; return require(";
+    let column = prefix.chars().count() + 1;
+    for (literal, spec) in [
+        (r#""@fino/\x6eope""#, "@fino/nope"),
+        (r#""@fino/nope\0tail""#, "@fino/nope\0tail"),
+        ("'@lune/net'", "@lune/net"),
+    ] {
+        for mode in ["", "--!strict\n", "--!nonstrict\n", "--!nocheck\n"] {
+            fs::write(root.join("probe.luau"), format!("{mode}{prefix}{literal})")).unwrap();
+            let payload = report(check(root, &["check", "--json", "probe.luau"]), 1);
+            let line = if mode.is_empty() { 1 } else { 2 };
+            assert_eq!(
+                payload,
+                json!({
+                    "ok": false,
+                    "diagnostics": [{
+                        "code": "ImportError", "severity": "error", "path": "probe.luau",
+                        "message": format!("unknown standard module {spec:?}"),
+                        "range": {
+                            "start": {"line": line, "column": column},
+                            "end": {"line": line, "column": column + literal.len()}
+                        }
+                    }]
+                })
+            );
+        }
+        let inline = format!("return require({literal})");
+        for args in [&["probe.luau"][..], &["-e", &inline]] {
+            let out = check(root, args);
+            assert_eq!(out.status.code(), Some(1));
+            let error = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(
+                error.lines().next(),
+                Some(format!("runtime error: unknown standard module {spec:?}").as_str())
+            );
+        }
+    }
+}

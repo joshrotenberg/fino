@@ -403,6 +403,7 @@ fn an_untyped_package_reports_a_required_missing_import_but_allows_optional_look
         r#"
         if false then
             require("optional.branch")
+            require("@lune/optional")
         end
         local short = false and require("optional.short")
         local available = pcall(require, "optional.protected")

@@ -2,6 +2,15 @@
 
 use crate::namespaces::Namespace;
 
+pub(crate) fn standard_namespace(spec: &str) -> Option<&str> {
+    let (namespace, _) = spec.split_once('/')?;
+    matches!(namespace, "@fino" | "@lune").then_some(namespace)
+}
+
+pub(crate) fn unknown_module(spec: &str) -> String {
+    format!("unknown standard module {spec:?}")
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Module {
     Agent,
