@@ -28,7 +28,7 @@ fn run_and_watch_show_scoped_help_before_discovering_a_manifest() {
     let dir = tempfile::tempdir().unwrap();
     for command in ["run", "watch"] {
         let usage = format!(
-            "Usage: fino tasks {command} NAME [ARG ...]\n       fino tasks {command} -- {{--help|-h}} [ARG ...]\n"
+            "Usage: fino tasks {command} NAME [ARG ...]\n       fino tasks -- {command} {{--help|-h}} [ARG ...]\n"
         );
         for flag in ["--help", "-h"] {
             let output = run(dir.path(), &["tasks", command, flag]);
@@ -74,22 +74,24 @@ return {tasks = {dash = echo("dash"), long = echo("long"), short = echo("short")
 "#,
     )
     .unwrap();
-    for (operands, expected) in [
-        (&["--"][..], "dash:\n"),
+    for (args, expected) in [
+        (&["run", "--"][..], "dash:\n"),
         (
-            &["--", "report", "--help", "--", ""],
+            &["run", "--", "report", "--help", "--", ""],
             "dash:report|--help|--|\n",
         ),
-        (&["--", "--"], "dash:--\n"),
-        (&["--", "--help"], "long:\n"),
-        (&["--", "-h", "--help", ""], "short:--help|\n"),
+        (&["run", "--", "--"], "dash:--\n"),
+        (&["run", "--", "--help"], "dash:--help\n"),
+        (&["run", "--", "-h", "--help", ""], "dash:-h|--help|\n"),
+        (&["--", "run", "--help"], "long:\n"),
+        (&["--", "run", "-h", "--help", ""], "short:--help|\n"),
         (
-            &["--help", "-h", "--", "two words", ""],
+            &["run", "--help", "-h", "--", "two words", ""],
             "long:-h|--|two words|\n",
         ),
-        (&["-h", "--help"], "short:--help\n"),
+        (&["run", "-h", "--help"], "short:--help\n"),
     ] {
-        let output = run(root, &[&["tasks", "run"][..], operands].concat());
+        let output = run(root, &[&["tasks"][..], args].concat());
         assert_success(&output);
         assert_eq!(output.stdout, expected.as_bytes());
     }

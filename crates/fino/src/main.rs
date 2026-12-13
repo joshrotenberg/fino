@@ -58,9 +58,9 @@ const CONVERT_USAGE: &str = "Usage: fino convert [--json] --from lua51|lua54 FIL
 const TASK_USAGE: &str = "Usage: fino [-i] task FILE NAME [ARG ...]";
 const TASKS_USAGE: &str = "Usage: fino tasks\n       fino tasks run NAME [ARG ...]\n       fino tasks watch NAME [ARG ...]";
 const TASKS_RUN_USAGE: &str = "Usage: fino tasks run NAME [ARG ...]
-       fino tasks run -- {--help|-h} [ARG ...]";
+       fino tasks -- run {--help|-h} [ARG ...]";
 const TASKS_WATCH_USAGE: &str = "Usage: fino tasks watch NAME [ARG ...]
-       fino tasks watch -- {--help|-h} [ARG ...]";
+       fino tasks -- watch {--help|-h} [ARG ...]";
 
 fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
@@ -482,6 +482,13 @@ fn run_in_vm(
 }
 
 fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
+    // The parent form leaves a task named `--` and all its arguments unambiguous.
+    let (literal_help, args) = match args {
+        [separator, _, name, ..] if separator == "--" && (name == "--help" || name == "-h") => {
+            (true, &args[1..])
+        }
+        _ => (false, args),
+    };
     let command = match args {
         [] => None,
         args if requests_help(args) => {
@@ -495,17 +502,11 @@ fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
             } else {
                 TASKS_RUN_USAGE
             };
-            if requests_help(rest) {
+            if !literal_help && requests_help(rest) {
                 writeln!(io::stdout().lock(), "{usage}")?;
                 return Ok(());
             }
             let (name, argv) = match rest {
-                // A manifest can also name a task `--`, so only escape help names.
-                [separator, name, argv @ ..]
-                    if separator == "--" && (name == "--help" || name == "-h") =>
-                {
-                    (name, argv)
-                }
                 [name, argv @ ..] if !name.is_empty() => (name, argv),
                 _ => return Err(usage.into()),
             };
