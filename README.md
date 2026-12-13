@@ -93,7 +93,7 @@ fino=> workspace.total
 27
 ```
 
-The Luau prompt sees `workspace` from the entry, exported names such as `refresh`, the full `module` export table, and the entry's `ctx` and `argv`. Assign a global in the prompt to reuse it on later inputs. Tab completes live names, including exports and builtins, and directly stored table members after a dot. The prompt supports expressions, statements, multiline blocks, and inspection. Finish with Ctrl-D.
+The Luau prompt sees `workspace` from the entry, exported names such as `refresh`, the full `module` export table, and the entry's `ctx` and `argv`. Assign a global in the prompt to reuse it on later inputs. Tab completes live names, including exports and builtins, and directly stored table members after a dot. The prompt supports expressions, statements, multiline blocks, and inspection. Type `:help` to list the commands. Press Ctrl-D at an empty prompt to exit.
 
 The prompt displays tables on one line using Luau notation. For example, `{"tea", price = 5}` keeps its positional value and named field. Sparse indices are explicit, as in `{1, [3] = 7}`. Nested tables and tables with more than 16 entries display as `{…}`.
 
