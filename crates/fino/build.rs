@@ -55,7 +55,8 @@ fn build_analyzer() {
         .file(upstream.join("Ast/src/Parser.cpp"));
     let flags =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("native/analysis_flags.h");
-    if build.get_compiler().is_like_msvc() {
+    let compiler = build.get_compiler();
+    if compiler.is_like_msvc() {
         build.flag("/EHsc").flag(format!("/FI{}", flags.display()));
     } else {
         build.flag("-include").flag(flags.as_os_str());
@@ -86,4 +87,13 @@ fn build_analyzer() {
         .collect::<Vec<_>>();
     sources.sort();
     build.files(sources).compile("fino_luau_analysis");
+    let target = env::var("TARGET");
+    if target.as_deref() == Ok("aarch64-unknown-linux-musl")
+        && env::var("HOST") == target
+        && compiler.is_like_gnu()
+    {
+        // Luau's CodeAllocator needs libgcc's __clear_cache. Add libgcc at the
+        // final link so it follows the dependency archive that references it.
+        println!("cargo::rustc-link-arg=-lgcc");
+    }
 }
