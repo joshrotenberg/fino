@@ -1,9 +1,4 @@
-use std::{
-    cell::Cell,
-    collections::{BTreeMap, BTreeSet},
-    ffi::CStr,
-    ptr,
-};
+use std::{cell::Cell, collections::BTreeSet, ffi::CStr, ptr};
 
 use fino::mlua::{self, Function, IntoLuaMulti, Lua, Thread, Value, ffi};
 use serde::Serialize;
@@ -16,16 +11,15 @@ pub(super) struct SkippedHit {
 
 #[derive(Default)]
 pub(super) struct SkippedBreakpoints {
-    // A loop or sort can hit the same installed line many times.
-    sources_by_line: BTreeMap<i32, BTreeSet<String>>,
+    // Luau patches the first instruction for a line in each compiled function.
+    // The VM's prototype ID distinguishes sites even when display paths coincide.
+    sites: BTreeSet<(i32, i32)>,
     pending: Vec<SkippedHit>,
 }
 
 impl SkippedBreakpoints {
-    fn record(&mut self, path: &str, line: i32, reason: &'static str) {
-        let sources = self.sources_by_line.entry(line).or_default();
-        if !sources.contains(path) {
-            sources.insert(path.to_owned());
+    fn record(&mut self, prototype: i32, path: &str, line: i32, reason: &'static str) {
+        if self.sites.insert((prototype, line)) {
             self.pending.push(SkippedHit {
                 path: path.to_owned(),
                 line,
@@ -98,7 +92,7 @@ unsafe extern "C-unwind" fn on_break(state: *mut ffi::lua_State, frame: *mut ffi
     // metamethods. Each local uses one stack slot, which we immediately pop.
     unsafe {
         let mut info: ffi::lua_Debug = std::mem::zeroed();
-        if ffi::lua_getinfo(state, 0, c"sn".as_ptr(), &mut info) == 0 {
+        if ffi::lua_getinfo(state, 0, c"snp".as_ptr(), &mut info) == 0 {
             return;
         }
         let skipped = if !entry {
@@ -117,7 +111,7 @@ unsafe extern "C-unwind" fn on_break(state: *mut ffi::lua_State, frame: *mut ffi
             {
                 let source = CStr::from_ptr(info.source).to_string_lossy();
                 let path = source.strip_prefix('@').unwrap_or(&source);
-                notices.record(path, (*frame).currentline, reason);
+                notices.record(info.protoid, path, (*frame).currentline, reason);
             }
             return;
         }
@@ -230,4 +224,32 @@ pub(super) fn resume(
             _ => format!("Luau exited with status {status}"),
         }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compiled_sites_with_the_same_display_name_report_separately() -> mlua::Result<()> {
+        let lua = Lua::new();
+        lua.set_app_data(SkippedBreakpoints::default());
+        for _ in 0..2 {
+            let chunk = lua
+                .load("return 42")
+                .set_name("@same.luau")
+                .into_function()?;
+            assert_eq!(breakpoint(&lua, &chunk, 1)?, 1);
+            for _ in 0..2 {
+                assert_eq!(chunk.call::<i32>(())?, 42);
+            }
+        }
+        let hits = SkippedBreakpoints::take_pending(&lua);
+        assert_eq!(hits.len(), 2);
+        assert!(
+            hits.iter()
+                .all(|hit| hit.path == "same.luau" && hit.line == 1)
+        );
+        Ok(())
+    }
 }
