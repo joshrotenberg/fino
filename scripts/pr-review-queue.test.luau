@@ -11,7 +11,7 @@ local function comments(number: number): string
 end
 
 type Reply = {stdout: string, failure: string?}
-local function context(replies: {[string]: Reply}, refreshed: string?): (io.OutputContext & process.Context, {string})
+local function context(replies: {[string]: Reply}, refreshed: string?, projection: process.Context?): (io.OutputContext & process.Context, {string})
     local lines: {string} = {}
     local readPulls = false
     return {
@@ -28,6 +28,8 @@ local function context(replies: {[string]: Reply}, refreshed: string?): (io.Outp
                 if argv[8] == pulls then
                     if readPulls and refreshed then stdout = refreshed end
                     readPulls = true
+                elseif projection then
+                    return process.run(projection, {"jq", "-c", argv[10]}, {input = stdout})
                 end
                 return {
                     success = not reply.failure,
@@ -131,21 +133,31 @@ return {
         queue.main(fixed, {})
         test.equal(after[2], ('#2\topen\t%s\t"Held"\theld for fix\tworker\t%s\t%s'):format(head, head, url(2, 4)))
     end,
-    ["recognizable malformed decision headers suppress earlier clearance"] = function()
-        local prefix = comment(1, 1, "clear", head, "merger")
-        for _, header in {
-            " Fino queue: hold " .. head .. " | worker",
-            "Fino queue hold " .. head .. " | worker",
-            "Fino queue; hold " .. head .. " | worker",
-            "Fino queue： hold " .. head .. " | worker",
+    ["filters raw GitHub comments before capture and preserves malformed markers"] = function(host: process.Context)
+        local function raw(header: string, role: string, id: number): {[string]: string}
+            return {body = header, author_association = role, html_url = url(1, id)}
+        end
+        -- Run the actual --jq expression from the gh invocation on raw API input.
+        for header, expected in {
+            [" Fino queue: hold " .. head .. " | worker"] = "correct handoff",
+            ["Fino queue hold " .. head .. " | worker"] = "correct handoff",
+            ["Fino queue; hold " .. head .. " | worker"] = "correct handoff",
+            ["Fino queue： hold " .. head .. " | worker"] = "correct handoff",
+            ["Fino queuehold " .. head .. " | worker"] = "correct handoff",
+            ["Fino queue fixtures passed"] = "cleared for merge",
         } do
-            local last = json.encode({{header = header, url = url(1, 2)}})
+            local rows = {
+                raw("Fino queue: clear " .. head .. " | coordinator", "OWNER", 1),
+                raw(header, "COLLABORATOR", 2),
+                raw("Fino queue: hold " .. head .. " | stranger", "CONTRIBUTOR", 3),
+            }
+            -- Ordinary comments can exceed the complete subprocess capture budget.
+            for i = 1, 20 do table.insert(rows, raw(string.rep("x", 60000), "MEMBER", i + 3)) end
             local ctx, lines = context({
-                [pulls] = {stdout = page(1, false, head, "One")},
-                [comments(1)] = {stdout = prefix .. "\n" .. last},
-            })
+                [pulls] = {stdout = page(1, false, head, "One")}, [comments(1)] = {stdout = json.encode(rows)},
+            }, nil, host)
             queue.main(ctx, {})
-            test.equal(lines[1]:split("\t")[5], "correct handoff")
+            test.equal(lines[1]:split("\t")[5], expected)
         end
     end,
     ["fails a gh error even when gh has already printed a page"] = function()

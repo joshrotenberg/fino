@@ -50,7 +50,7 @@ type Decision = {kind: string, head: string?, owner: string, url: string}
 local handoffFilter = [=[
 [.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
  | (.body | split("\n")[0]) as $header
- | select($header | test("(?i)^\\s*fino\\s+queue(?:\\s*:|[^\\p{L}\\p{N}]+(?:hold|clear|discuss)\\b)"))
+ | select($header | test("(?i)^\\s*fino\\s+queue(?:\\s*:|.*\\|)"))
  | {header: $header, url: .html_url}]
 ]=]
 

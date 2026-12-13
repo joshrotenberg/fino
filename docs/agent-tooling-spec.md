@@ -59,6 +59,8 @@ fino scripts/pr-review-queue.luau
 fino test scripts/pr-review-queue.test.luau
 ```
 
+The raw API fixture runs the queue’s GitHub filter with the `jq` CLI. The live queue uses the evaluator built into `gh`.
+
 The coordinator puts the handoff in the same PR conversation comment as the finding, clearance or discussion request. Start the comment with a plain-text line in this format, substituting the full reviewed head SHA and the person or role who should act next. Put the reason or evidence below it.
 
 ```text
@@ -67,7 +69,7 @@ Fino queue: hold 0941386a003b624fa08727c5176511d00542359e | PR owner
 Preserve batch continuation when the downstream reader closes. Return the updated head for review.
 ```
 
-Use `hold` to request a fix, `clear` to hand the reviewed head to the merger, or `discuss` to request a decision. The queue reads marked comments from repository owners, members and collaborators. The most recently created matching comment for the current head sets the action. A recognizable first-line marker with a typo, such as a leading space or a missing colon before `hold`, shows `correct handoff` with a link to fix it and cancels any earlier clearance for that PR. Correct the marker or record a valid decision for the current head. If only an older head has a decision, the row links that decision and calls for fresh review. An unmarked open PR needs review. An unmarked draft awaits its owner’s handoff, and a draft with clearance still needs its owner to mark it ready. [Example hold on #109](https://github.com/joshrotenberg/fino/pull/109#issuecomment-7680371594)
+Use `hold` to request a fix, `clear` to hand the reviewed head to the merger, or `discuss` to request a decision. The queue reads marked comments from repository owners, members and collaborators. The most recently created matching comment for the current head sets the action. A first line that starts with `Fino queue` (ignoring case and leading whitespace) is reserved for a decision if it contains the owner separator `|` or has a colon directly after the prefix. A malformed decision shows `correct handoff` with a link to fix it and cancels any earlier clearance for that PR. Correct the marker or record a valid decision for the current head. If only an older head has a decision, the row links that decision and calls for fresh review. An unmarked open PR needs review. An unmarked draft awaits its owner’s handoff, and a draft with clearance still needs its owner to mark it ready. [Example hold on #109](https://github.com/joshrotenberg/fino/pull/109#issuecomment-7680371594)
 
 ### Run an independent review
 
