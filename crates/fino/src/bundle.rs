@@ -211,9 +211,10 @@ impl Collector {
         if native.is_some() {
             return Ok(id);
         }
-        let sites = bundle_imports(luau, &self.files)
-            .map_err(|(span, message)| source.diagnostic(path, span, &message))?;
+        let diagnostic = |(span, message): (_, String)| source.diagnostic(path, span, &message);
+        let sites = bundle_imports(luau, &self.files).map_err(diagnostic)?;
         for site in sites {
+            let site = site.map_err(diagnostic)?;
             let child = self
                 .files
                 .resolve(module_id, &site.spec)

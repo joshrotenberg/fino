@@ -2,6 +2,14 @@
 
 use crate::namespaces::Namespace;
 
+pub(crate) fn is_standard_path(spec: &str) -> bool {
+    spec.starts_with("@fino/") || spec.starts_with("@lune/")
+}
+
+pub(crate) fn unknown_module(spec: &str) -> String {
+    format!("unknown standard module {spec:?}")
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Module {
     Agent,

@@ -18,14 +18,13 @@ use full_moon::{
 #[derive(Default)]
 struct Finder<'a> {
     files: Option<&'a SourceFiles>,
-    sites: BTreeMap<usize, ImportSite>,
+    sites: BTreeMap<usize, SiteResult>,
     shadowed: Vec<Range<usize>>,
     conditional: Vec<Range<usize>>,
-    check_unknown: bool,
+    untyped_package: bool,
     immediate_functions: BTreeSet<usize>,
     deferred_scope: Vec<bool>,
     bundle: bool,
-    error: Option<(Range<usize>, String)>,
 }
 
 pub(crate) struct ImportSite {
@@ -34,6 +33,8 @@ pub(crate) struct ImportSite {
     pub deferred: bool,
 }
 
+type SiteResult = Result<ImportSite, (Range<usize>, String)>;
+
 fn is_require(name: &TokenReference) -> bool {
     matches!(name.token_type(), TokenType::Identifier { identifier } if identifier.as_str() == "require")
 }
@@ -41,7 +42,7 @@ fn is_require(name: &TokenReference) -> bool {
 // Full Moon retains the source spelling of strings. Use the VM's escape
 // semantics for quoted literals that need decoding. Only a checked string
 // token (without its surrounding trivia) is ever used to construct this chunk.
-fn path_text(token: &TokenReference) -> Result<String, String> {
+fn path_bytes(token: &TokenReference) -> Result<Vec<u8>, String> {
     let TokenType::StringLiteral {
         literal,
         quote_type,
@@ -56,10 +57,10 @@ fn path_text(token: &TokenReference) -> Result<String, String> {
             .strip_prefix("\r\n")
             .or_else(|| raw.strip_prefix('\n'))
             .unwrap_or(raw);
-        return Ok(raw.replace("\r\n", "\n"));
+        return Ok(raw.replace("\r\n", "\n").into_bytes());
     }
     if !raw.contains('\\') {
-        return Ok(raw.to_owned());
+        return Ok(raw.as_bytes().to_vec());
     }
     let delimiter = match quote_type {
         StringLiteralQuoteType::Double => b'"',
@@ -72,9 +73,10 @@ fn path_text(token: &TokenReference) -> Result<String, String> {
             return Err("invalid quoted module path".to_owned());
         }
     }
-    mlua::Lua::new()
-        .load(format!("return {}", token.token()))
-        .eval::<String>()
+    let lua = mlua::Lua::new();
+    lua.load(format!("return {}", token.token()))
+        .eval::<mlua::LuaString>()
+        .map(|path| path.as_bytes().to_vec())
         .map_err(|e| format!("invalid literal module path: {e}"))
 }
 
@@ -107,17 +109,14 @@ fn function_body_start(body: &ast::FunctionBody) -> Position {
         .unwrap_or_else(|| body.end_token().token().start_position())
 }
 
-fn anonymous_function(mut expression: &Expression) -> Option<&ast::AnonymousFunction> {
+fn unparenthesized(mut expression: &Expression) -> &Expression {
     while let Expression::Parentheses {
         expression: inner, ..
     } = expression
     {
         expression = inner;
     }
-    match expression {
-        Expression::Function(function) => Some(function),
-        _ => None,
-    }
+    expression
 }
 
 impl Finder<'_> {
@@ -128,15 +127,27 @@ impl Finder<'_> {
     }
 
     fn conditional(&mut self, boundary: Option<(Position, Position)>) {
-        if self.check_unknown
+        if self.untyped_package
             && let Some((start, end)) = boundary
         {
             self.conditional.push(start.bytes()..end.bytes());
         }
     }
 
-    fn check_required_import(&self, offset: usize) -> bool {
-        self.check_unknown
+    fn includes_path(&self, path: &str, offset: usize) -> bool {
+        if path.starts_with("./")
+            || path.starts_with("../")
+            || crate::stdlib::Module::named(path).is_some()
+            || self.files.is_some_and(|files| files.declares(path))
+        {
+            return true;
+        }
+        let standard = crate::stdlib::is_standard_path(path);
+        if !self.untyped_package {
+            return standard;
+        }
+        // Legacy packages may probe undeclared dependencies in guarded or deferred code.
+        (standard || !path.starts_with('@'))
             && !self.deferred_scope.last().copied().unwrap_or(false)
             && !self.conditional.iter().any(|range| range.contains(&offset))
     }
@@ -150,19 +161,19 @@ impl Finder<'_> {
     }
 
     fn reject(&mut self, name: &TokenReference, message: &str) {
-        if self.bundle && self.error.is_none() {
+        if self.bundle {
             let token = name.token();
-            self.error = Some((
-                token.start_position().bytes()..token.end_position().bytes(),
-                message.to_owned(),
-            ));
+            let span = token.start_position().bytes()..token.end_position().bytes();
+            self.sites
+                .entry(span.start)
+                .or_insert_with(|| Err((span, message.to_owned())));
         }
     }
 
     fn call(&mut self, prefix: &Prefix, suffix: Option<&Suffix>) {
         if let Prefix::Expression(expression) = prefix
             && matches!(suffix, Some(Suffix::Call(Call::AnonymousCall(_))))
-            && let Some(function) = anonymous_function(expression)
+            && let Expression::Function(function) = unparenthesized(expression)
         {
             self.immediate_functions
                 .insert(function_body_start(function.body()).bytes());
@@ -175,7 +186,7 @@ impl Finder<'_> {
             Some(Suffix::Call(Call::AnonymousCall(args))) => match args.as_ref() {
                 FunctionArgs::String(arg) => Some(arg),
                 FunctionArgs::Parentheses { arguments, .. } if arguments.len() == 1 => {
-                    match arguments.iter().next() {
+                    match arguments.iter().next().map(unparenthesized) {
                         Some(Expression::String(arg)) => Some(arg),
                         _ => None,
                     }
@@ -191,31 +202,42 @@ impl Finder<'_> {
             );
             return;
         };
-        match path_text(arg) {
-            Ok(path)
-                if path.starts_with("./")
-                    || path.starts_with("../")
-                    || crate::stdlib::Module::named(&path).is_some()
-                    || self.files.is_some_and(|files| files.declares(&path))
-                    || (!path.starts_with('@')
-                        && self.check_required_import(arg.token().start_position().bytes())) =>
-            {
-                let token = arg.token();
-                let span = token.start_position().bytes()..token.end_position().bytes();
-                self.sites.insert(
-                    span.start,
-                    ImportSite {
-                        literal: span,
-                        spec: path,
-                        deferred: self.deferred_scope.last().copied().unwrap_or(false),
-                    },
-                );
+        let token = arg.token();
+        let span = token.start_position().bytes()..token.end_position().bytes();
+        let bytes = match path_bytes(arg) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.reject(arg, &error);
+                return;
             }
-            Ok(_) => self.reject(
+        };
+        let path = match String::from_utf8(bytes) {
+            Ok(path) => path,
+            Err(error) => {
+                let display = String::from_utf8_lossy(error.as_bytes());
+                if self.bundle || self.includes_path(&display, span.start) {
+                    self.sites.insert(
+                        span.start,
+                        Err((span, "module path must be valid UTF-8".to_owned())),
+                    );
+                }
+                return;
+            }
+        };
+        if self.includes_path(&path, span.start) {
+            self.sites.insert(
+                span.start,
+                Ok(ImportSite {
+                    literal: span,
+                    spec: path,
+                    deferred: self.deferred_scope.last().copied().unwrap_or(false),
+                }),
+            );
+        } else {
+            self.reject(
                 arg,
                 "bundled require expects a relative ./ or ../ path, a built-in or a declared module name",
-            ),
-            Err(error) => self.reject(arg, &error),
+            );
         }
     }
 }
@@ -333,12 +355,12 @@ fn scan<'a>(
     source: &str,
     bundle: bool,
     files: &'a SourceFiles,
-    check_unknown: bool,
+    untyped_package: bool,
 ) -> Result<Finder<'a>, Box<full_moon::Error>> {
     let mut finder = Finder {
         bundle,
         files: Some(files),
-        check_unknown,
+        untyped_package,
         ..Finder::default()
     };
     if source.contains("require") {
@@ -357,14 +379,14 @@ fn scan<'a>(
     Ok(finder)
 }
 
-type Sites = Vec<ImportSite>;
+type Sites = Vec<SiteResult>;
 
 pub(crate) fn import_sites(
     source: &str,
     files: &SourceFiles,
-    check_unknown: bool,
+    untyped_package: bool,
 ) -> Result<Sites, Box<full_moon::Error>> {
-    Ok(scan(source, false, files, check_unknown)?
+    Ok(scan(source, false, files, untyped_package)?
         .sites
         .into_values()
         .collect())
@@ -381,10 +403,7 @@ pub(crate) fn bundle_imports(
             error.error_message().into_owned(),
         )
     })?;
-    match finder.error {
-        Some(error) => Err(error),
-        None => Ok(finder.sites.into_values().collect()),
-    }
+    Ok(finder.sites.into_values().collect())
 }
 
 #[cfg(test)]
@@ -421,7 +440,11 @@ mod tests {
                 return (function() return require("./nested") end)()
             end
         "#;
-        let sites = import_sites(source, &SourceFiles::default(), false).unwrap();
+        let sites = import_sites(source, &SourceFiles::default(), false)
+            .unwrap()
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         let actual: Vec<_> = sites
             .iter()
             .map(|site| (site.spec.as_str(), site.deferred))
@@ -467,7 +490,11 @@ mod tests {
             end
             return require("./real-after").value
         "#;
-        let sites = import_sites(source, &SourceFiles::default(), false).unwrap();
+        let sites = import_sites(source, &SourceFiles::default(), false)
+            .unwrap()
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(
             sites
                 .iter()

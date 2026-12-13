@@ -146,3 +146,198 @@ fn graph_failures_use_the_same_report_envelope() {
     assert_eq!(missing_entry["path"], "absent.luau");
     assert!(missing_entry.get("range").is_none());
 }
+
+#[test]
+fn unknown_standard_imports_point_to_the_authored_literal_in_every_mode() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    // The decoded path identifies the module. The range includes the quotes
+    // and escape sequence as written, and counts é as one column.
+    let prefix = "local _label = \"é\"; return require(";
+    let column = prefix.chars().count() + 1;
+    for (literal, spec) in [
+        (r#""@fino/\x6eope""#, "@fino/nope"),
+        (r#""@fino/nope\0tail""#, "@fino/nope\0tail"),
+        ("'@lune/net'", "@lune/net"),
+    ] {
+        for mode in ["", "--!strict\n", "--!nonstrict\n", "--!nocheck\n"] {
+            fs::write(root.join("probe.luau"), format!("{mode}{prefix}{literal})")).unwrap();
+            let payload = report(check(root, &["check", "--json", "probe.luau"]), 1);
+            let line = if mode.is_empty() { 1 } else { 2 };
+            assert_eq!(
+                payload,
+                json!({
+                    "ok": false,
+                    "diagnostics": [{
+                        "code": "ImportError", "severity": "error", "path": "probe.luau",
+                        "message": format!("unknown standard module {spec:?}"),
+                        "range": {
+                            "start": {"line": line, "column": column},
+                            "end": {"line": line, "column": column + literal.len()}
+                        }
+                    }]
+                })
+            );
+        }
+        let inline = format!("return require({literal})");
+        for args in [&["probe.luau"][..], &["-e", &inline]] {
+            let out = check(root, args);
+            assert_eq!(out.status.code(), Some(1));
+            let error = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(
+                error.lines().next(),
+                Some(format!("unknown standard module {spec:?} in Fino's registry").as_str())
+            );
+        }
+    }
+}
+
+#[test]
+fn grouped_literals_resolve_with_the_same_lexical_require_rules_as_relative_imports() {
+    let check = |source: &str| {
+        fino::check_inline_report(
+            fino::InlineLanguage::Luau,
+            &format!("--!nocheck\n{source}"),
+            Default::default(),
+        )
+    };
+    let report = check("return require((('@lune/net')))");
+    assert!(!report.ok);
+    let error = &report.diagnostics[0];
+    assert_eq!(error.message, "unknown standard module \"@lune/net\"");
+    let range = error.range.as_ref().unwrap();
+    assert_eq!(
+        (range.start.line, range.start.column, range.end.column),
+        (2, 18, 29)
+    );
+
+    for path in ["@fino/nope", "./missing"] {
+        let report = check(&format!(
+            "local function install() require = tostring end\nreturn require({path:?})"
+        ));
+        assert!(!report.ok);
+        assert_eq!(report.diagnostics[0].code, "ImportError");
+        assert_eq!(report.diagnostics[0].range.as_ref().unwrap().start.line, 3);
+        let local = check(&format!(
+            "local require = tostring\nreturn require({path:?})"
+        ));
+        assert!(local.ok, "{local}");
+    }
+}
+
+#[test]
+fn non_utf8_module_paths_are_reported_at_the_literal() {
+    for prefix in ["@fino/", "@lune/", "./"] {
+        let literal = format!(r#""{prefix}\xFF""#);
+        for mode in ["", "--!strict\n", "--!nonstrict\n", "--!nocheck\n"] {
+            let report = fino::check_inline_report(
+                fino::InlineLanguage::Luau,
+                &format!("{mode}return require({literal})"),
+                Default::default(),
+            );
+            assert!(!report.ok);
+            let error = &report.diagnostics[0];
+            assert_eq!(error.code, "ImportError");
+            assert_eq!(error.message, "module path must be valid UTF-8");
+            let span = error.range.as_ref().unwrap();
+            assert_eq!(span.start.line, if mode.is_empty() { 1 } else { 2 });
+            assert_eq!(
+                (span.start.column, span.end.column),
+                (16, 16 + literal.len())
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_luau_escapes_keep_their_native_syntax_diagnostic() {
+    let report = fino::check_inline_report(
+        fino::InlineLanguage::Luau,
+        r#"return require("./\xZ4")"#,
+        Default::default(),
+    );
+    assert!(!report.ok);
+    assert_eq!(report.diagnostics[0].code, "SyntaxError");
+    assert!(report.diagnostics[0].message.contains("malformed escape"));
+}
+
+#[test]
+fn mixed_syntax_and_import_errors_follow_the_same_priority_for_both_path_families() {
+    let first_diagnostic = |path: &str| {
+        let source = format!(
+            r#"require("./\xZ4")
+require("{path}")"#
+        );
+        let report =
+            fino::check_inline_report(fino::InlineLanguage::Luau, &source, Default::default());
+        assert!(!report.ok);
+        let diagnostic = report.diagnostics.into_iter().next().unwrap();
+        (diagnostic.code, diagnostic.range.unwrap().start.line)
+    };
+    let relative = first_diagnostic("./missing");
+    for standard in ["@fino/nope", "@lune/net"] {
+        assert_eq!(first_diagnostic(standard), relative);
+    }
+}
+
+#[test]
+fn invalid_path_bytes_preserve_import_error_order() {
+    for (first, second, message) in [
+        (
+            "./missing",
+            r"@fino/\xFF",
+            r#"module "./missing" not found"#,
+        ),
+        (
+            r"@fino/\xFF",
+            "./missing",
+            "module path must be valid UTF-8",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("main.luau"),
+            format!("require(\"{first}\")\nrequire(\"{second}\")"),
+        )
+        .unwrap();
+        let payload = report(check(dir.path(), &["check", "--json", "main.luau"]), 1);
+        let diagnostic = &payload["diagnostics"][0];
+        assert_eq!(diagnostic["message"], message);
+        assert_eq!(diagnostic["range"]["start"]["line"], 1);
+        assert_bundle_error(dir.path(), &format!("main.luau:1:9: {message}"));
+    }
+}
+
+#[test]
+fn bundles_report_unsupported_calls_and_invalid_paths_in_source_order() {
+    let invalid = r#"require("./\xFF")"#;
+    let dynamic = "require(name)";
+    let dir = tempfile::tempdir().unwrap();
+    for (first, second, expected) in [
+        (
+            invalid,
+            dynamic,
+            "main.luau:1:9: module path must be valid UTF-8",
+        ),
+        (
+            dynamic,
+            invalid,
+            "main.luau:1:1: bundled require expects one literal",
+        ),
+    ] {
+        fs::write(dir.path().join("main.luau"), format!("{first}\n{second}")).unwrap();
+        assert_bundle_error(dir.path(), expected);
+    }
+}
+
+fn assert_bundle_error(root: &Path, expected: &str) {
+    for args in [
+        &["build", "main.luau", "-o", "app"][..],
+        &["build", "--bytecode", "main.luau", "-o", "app"],
+    ] {
+        let output = check(root, args);
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(expected), "{error}");
+    }
+}

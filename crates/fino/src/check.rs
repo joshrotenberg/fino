@@ -250,6 +250,7 @@ impl Analyzer {
                 )
             })?;
         for site in imports {
+            let site = site.map_err(|(span, message)| diagnostic("ImportError", span, message))?;
             let child = self
                 .sources
                 .resolve(module_id, &site.spec)
