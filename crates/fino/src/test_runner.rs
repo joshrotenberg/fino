@@ -260,7 +260,7 @@ fn run_suite(
     mcp: bool,
     report: &mut Report,
 ) -> Result<(), Box<dyn Error>> {
-    super::with_vm(interrupt, |lua| {
+    super::with_vm(false, interrupt, |lua| {
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = super::cli_context(lua, interrupt, Some(&input), mcp)?;
         #[cfg(not(unix))]

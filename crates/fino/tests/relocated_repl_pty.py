@@ -56,13 +56,56 @@ def check(executable):
             try:
                 expect(b"coffee 18.00")
                 expect(b"fino=> ")
+                os.write(master, b":help\r")
+                expect(b"List REPL commands.", b":help EXPR", b":source EXPR",
+                       b":inspect EXPR", b"Ctrl-D")
+                expect(b"fino=> ")
+                os.write(master, b":help refresh\r")
+                expect(b"refresh (1 parameter)\r\nmain.luau:5\r\n")
+                expect(b"fino=> ")
+                os.write(master, b":quit\r")
+                expect(b"unknown REPL command :quit")
+                expect(b"fino=> ")
+                for form, displayed in [(b"{1, 2, {3}}", "{1, 2, {…}}"), (b"{a = 1}", "{a = 1}")]:
+                    os.write(master, form + b"\r")
+                    expect(b"\r\n" + displayed.encode() + b"\r\n")
+                    expect(b"fino=> ")
                 os.write(master, b":inspect workspace\r")
                 expect(b"label = \"coffee\"", b"price = 5", b"quantity = 4", b"total = 18")
                 expect(b"fino=> ")
-                fields = (b"workspace.label", b"workspace.price",
+                # Complete names from the live prompt, the entry and Lua globals.
+                os.write(master, b"promptAmount = 37\r")
+                expect(b"fino=> ")
+                for line, value in [
+                    (b"promptAm\t + 5", b"42"),
+                    (b"wor\t.quantity", b"4"),
+                    (b"ref\t(workspace).quantity", b"4"),
+                    (b"arg\t[1]", b'"coffee"'),
+                    (b"type(pri\t)", b'"function"'),
+                ]:
+                    os.write(master, line + b"\r")
+                    expect(b"\r\n" + value + b"\r\n")
+                    expect(b"fino=> ")
+                # Tab inside a name keeps the suffix already in the edit buffer.
+                os.write(master, b"promptAmount" + b"\x1b[D" * 4 + b"\t\r")
+                expect(b"\r\n37\r\n")
+                expect(b"fino=> ")
+                os.write(master, b"formatPrice = 19\r")
+                expect(b"fino=> ")
+                os.write(master, b"for\t + 1\r")
+                expect(b"\r\n20\r\n")
+                expect(b"fino=> ")
+                os.write(master, b"function workspace:deduct(n) return self.quantity - n end\r")
+                expect(b"fino=> ")
+                fields = (b"workspace.deduct", b"workspace.label", b"workspace.price",
                           b"workspace.quantity", b"workspace.total")
                 os.write(master, b"workspace.\t")
                 assert b"workspace.note" not in expect(*fields)
+                os.write(master, b"ded\t(workspace, 1)\r")
+                expect(b"\r\n3\r\n")
+                expect(b"fino=> ")
+                os.write(master, b"workspace.\t")
+                expect(*fields)
                 # Ctrl-U clears the completed line before entering the edit.
                 os.write(master, b'\x15workspace.note = "fresh"\r')
                 expect(b"fino=> ")
@@ -76,11 +119,25 @@ def check(executable):
                 os.write(master, b'for n = 0, 65535 do workspace["field" .. n] = true end\r')
                 expect(b"fino=> ")
                 os.write(master, b"workspace.\t")
-                expect(b"65541 matches", b"type a longer prefix")
+                expect(b"65542 matches", b"type a longer prefix")
                 os.write(master, b"\x03")
                 expect(b"fino=> ")
                 os.write(master, b"workspace.note\r")
                 expect(b'"fresh"\r\n')
+                expect(b"fino=> ")
+                # Up recalls the last complete form, and a multiline form as one entry.
+                os.write(master, b"\x1b[A\r")
+                expect(b'"fresh"\r\n')
+                expect(b"fino=> ")
+                os.write(master, b"if workspace.note then\r")
+                expect(b"...=> ")
+                os.write(master, b'print("recalled")\r')
+                expect(b"...=> ")
+                os.write(master, b"end\r")
+                expect(b"recalled\r\n")
+                expect(b"fino=> ")
+                os.write(master, b"\x1b[A\r")
+                expect(b"recalled\r\n")
                 expect(b"fino=> ")
 
                 os.write(master, b"do\r")

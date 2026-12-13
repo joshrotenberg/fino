@@ -12,6 +12,13 @@ use crate::{
     modules::{self, SourceFiles},
 };
 
+const COMMAND_HELP: &str = "\
+:help          List REPL commands.
+:help EXPR     Show a Luau function's parameter count and source location.
+:source EXPR   Show a Luau function's source.
+:inspect EXPR  Show a value or list a table's fields.
+Ctrl-D         Exit from an empty prompt.";
+
 /// A Luau prompt attached to a running module in its host's VM.
 pub struct Repl {
     lua: Lua,
@@ -87,6 +94,9 @@ impl Repl {
             return Ok(ReplInput::Values(MultiValue::new()));
         }
         self.revision += 1;
+        if trimmed == ":help" {
+            return Ok(ReplInput::Display(COMMAND_HELP.to_owned()));
+        }
         let name = format!("=Fino REPL #{}", self.revision);
         if let Some(command) = trimmed.strip_prefix(':') {
             let (command, expression) = command

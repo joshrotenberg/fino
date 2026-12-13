@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    fmt::Write as _,
     io::{self, IsTerminal, Write},
 };
 
@@ -15,7 +16,10 @@ use rustyline::{
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::cli_input::Input;
+use crate::{
+    cli_input::Input,
+    repl_text::{identifier, scalar},
+};
 
 use fino::{
     InterruptHandle, Repl, ReplInput,
@@ -214,6 +218,7 @@ fn run_terminal(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<()
     loop {
         let line = editor.readline(prompt);
         let terminal = editor.helper_mut().expect("editor has a REPL");
+        let mut completed = None;
         match line {
             Ok(_) if terminal.discarding => {}
             Ok(line) => {
@@ -228,6 +233,7 @@ fn run_terminal(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<()
                     prompt = "...=> ";
                     continue;
                 }
+                completed = Some(terminal.prefix.trim_end().to_owned());
             }
             Err(ReadlineError::Eof) if terminal.prefix.is_empty() => return Ok(()),
             Err(ReadlineError::Eof) => {}
@@ -254,6 +260,12 @@ fn run_terminal(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<()
         } else {
             "fino=> "
         };
+        // Record a complete form, including a multiline one, as one entry.
+        if let Some(entry) = completed.filter(|entry| !entry.trim().is_empty()) {
+            editor
+                .add_history_entry(entry)
+                .map_err(mlua::Error::external)?;
+        }
     }
 }
 
@@ -284,32 +296,97 @@ fn evaluate(
     Ok(true)
 }
 
-fn scalar(value: &Value) -> mlua::Result<String> {
-    match value {
-        Value::Nil
-        | Value::Boolean(_)
-        | Value::Number(_)
-        | Value::Integer(_)
-        | Value::Vector(_) => value.to_string(),
-        Value::String(text) => Ok(format!("{text:?}")),
-        other => Ok(format!("#<{}>", other.type_name())),
+// Keep table strings on one line. Luau's fixed-width hex escapes also
+// preserve arbitrary bytes, including a NUL immediately followed by a digit.
+fn quoted(text: &mlua::LuaString) -> String {
+    let mut out = String::from("\"");
+    for chunk in text.as_bytes().utf8_chunks() {
+        for c in chunk.valid().chars() {
+            match c {
+                '\0' => out.push_str("\\x00"),
+                '\'' => out.push(c),
+                _ => out.extend(c.escape_debug()),
+            }
+        }
+        for byte in chunk.invalid() {
+            write!(out, "\\x{byte:02x}").expect("writing to a String");
+        }
     }
+    out.push('"');
+    out
+}
+
+fn field_number(value: impl Copy + Into<f64> + std::fmt::Display) -> String {
+    match value.into() {
+        f64::INFINITY => "1/0".into(),
+        f64::NEG_INFINITY => "-1/0".into(),
+        n if n.is_nan() => "0/0".into(),
+        _ => value.to_string(),
+    }
+}
+
+fn field_value(value: &Value) -> mlua::Result<String> {
+    match value {
+        Value::String(s) => Ok(quoted(s)),
+        Value::Number(n) => Ok(field_number(*n)),
+        Value::Vector(v) => Ok(format!(
+            "_G.vector.create({}, {}, {})",
+            field_number(v.x()),
+            field_number(v.y()),
+            field_number(v.z()),
+        )),
+        Value::Table(_) => Ok("{…}".to_owned()),
+        other => scalar(other),
+    }
+}
+
+fn field_key(key: &Value) -> mlua::Result<String> {
+    if let Value::String(s) = key
+        && let Ok(name) = s.to_str()
+        && identifier(&name)
+    {
+        return Ok(name.to_owned());
+    }
+    Ok(format!("[{}]", field_value(key)?))
 }
 
 pub(super) fn render(value: &Value) -> mlua::Result<String> {
     let Value::Table(table) = value else {
         return scalar(value);
     };
-    // A row fits on one line. Bound the work for arbitrary script results and
-    // avoid invoking __tostring or descending into cyclic tables.
-    let mut fields = Vec::new();
-    for pair in table.pairs::<Value, Value>().take(17) {
-        if fields.len() == 16 {
-            return Ok("{…}".into());
-        }
-        let (key, value) = pair?;
-        fields.push(format!("{} {}", scalar(&key)?, scalar(&value)?));
+    const MAX_FIELDS: usize = 16;
+    let entries = table
+        .pairs::<Value, Value>()
+        .take(MAX_FIELDS + 1)
+        .collect::<mlua::Result<Vec<_>>>()?;
+    if entries.len() > MAX_FIELDS {
+        return Ok("{…}".into());
     }
-    fields.sort();
+
+    let mut indexed = Vec::new();
+    let mut keyed = Vec::new();
+    for (key, value) in entries {
+        let value = field_value(&value)?;
+        if let Value::Integer(i) = key
+            && i > 0
+        {
+            indexed.push((i, value));
+        } else {
+            keyed.push(format!("{} = {value}", field_key(&key)?));
+        }
+    }
+
+    // Only the contiguous prefix from 1 can use implicit Luau indices.
+    indexed.sort_unstable_by_key(|(index, _)| *index);
+    let mut fields = Vec::new();
+    for (offset, (index, value)) in indexed.into_iter().enumerate() {
+        if index == (offset + 1) as mlua::Integer {
+            fields.push(value);
+        } else {
+            fields.push(format!("[{index}] = {value}"));
+        }
+    }
+    keyed.sort_unstable();
+    fields.extend(keyed);
     Ok(format!("{{{}}}", fields.join(", ")))
 }

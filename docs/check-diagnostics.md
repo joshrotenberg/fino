@@ -2,6 +2,8 @@
 
 `fino check --json` writes one diagnostic report to stdout. A check with warnings alone exits `0`. A check that fails exits `1`. Successful checks with no diagnostics emit `{"ok":true,"diagnostics":[]}`. Incorrect command syntax still reports usage on stderr.
 
+`fino check -h` and `fino check --help` print usage, including after `--json`. To check a local source entry named `-h` or `--help`, pass its path as `./-h` or `./--help`. For example, `fino check --json ./--help` produces a diagnostic report for the entry.
+
 ```sh
 fino check --json script.luau
 fino check --json -e 'local unused = 1; return 2'

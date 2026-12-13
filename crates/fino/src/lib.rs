@@ -27,6 +27,7 @@ mod paths;
 mod process;
 mod regex;
 mod repl;
+mod repl_text;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 mod stdlib;
@@ -117,7 +118,56 @@ pub struct LoadedFile {
 
 /// Load an entry file and tell a runner whether to print its first result.
 pub fn load_file(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
-    modules::load_entry(lua, path)
+    modules::prepare_entry(lua, path)?.into_file(path)
+}
+
+/// Load a direct CLI entry. An unmarked Luau chunk that finishes with nil
+/// has already run, so there is no function left to call.
+#[doc(hidden)]
+pub fn load_file_for_run(lua: &Lua, path: &Path) -> mlua::Result<Option<LoadedFile>> {
+    modules::prepare_entry(lua, path)?.for_run(path)
+}
+
+pub(crate) enum PreparedEntry {
+    Script {
+        function: Function,
+        print_result: bool,
+    },
+    Export {
+        value: Value,
+        luau: bool,
+    },
+}
+
+impl PreparedEntry {
+    fn into_file(self, path: &Path) -> mlua::Result<LoadedFile> {
+        match self {
+            Self::Script {
+                function,
+                print_result,
+            } => Ok(LoadedFile {
+                entry: Entry::Script(function),
+                print_result,
+            }),
+            Self::Export { value, .. } => Ok(LoadedFile {
+                entry: Entry::Module(module_exports(path, value)?),
+                print_result: false,
+            }),
+        }
+    }
+
+    fn for_run(self, path: &Path) -> mlua::Result<Option<LoadedFile>> {
+        if matches!(
+            self,
+            Self::Export {
+                value: Value::Nil,
+                luau: true
+            }
+        ) {
+            return Ok(None);
+        }
+        self.into_file(path).map(Some)
+    }
 }
 
 /// Evaluate a file and return its exports in the supplied VM. Imports in that

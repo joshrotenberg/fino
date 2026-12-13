@@ -167,7 +167,8 @@ pub(super) fn write(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
-        .canonicalize()?;
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", output.display()))?;
     let destination = parent.join(name);
     let staging = tempfile::TempDir::new_in(&parent)?;
     let staged = staging.path().join(name);

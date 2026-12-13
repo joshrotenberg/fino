@@ -15,6 +15,53 @@ fn success(output: Output) -> Vec<u8> {
 }
 
 #[test]
+fn help_and_usage_errors_show_only_the_selected_mcp_command() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    for (command, usage, malformed) in [
+        (
+            "serve",
+            "Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL\n       fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT\n",
+            &["--artifact"][..],
+        ),
+        (
+            "publish",
+            "Usage: fino --mcp mcp publish [--fs-read] TOOL -o ARTIFACT\n",
+            &["tool.luau", "--bad", "tool.finomcp"],
+        ),
+        (
+            "inspect",
+            "Usage: fino --mcp mcp inspect ARTIFACT\n",
+            &["one", "two"],
+        ),
+    ] {
+        let run = |args: &[&str]| {
+            Command::new(FINO)
+                .current_dir(root.path())
+                .args(["--mcp", "mcp", command])
+                .args(args)
+                .output()
+        };
+        for flag in ["--help", "-h"] {
+            let output = run(&[flag])?;
+            assert!(output.status.success(), "{command} {flag}: {output:?}");
+            assert_eq!(output.stdout, usage.as_bytes());
+            assert!(output.stderr.is_empty());
+        }
+        for args in [&[][..], malformed] {
+            let output = run(args)?;
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{command} {args:?}: {output:?}"
+            );
+            assert!(output.stdout.is_empty());
+            assert_eq!(output.stderr, usage.as_bytes());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn relocated_artifact_discovers_and_calls_the_tool_without_the_source_tree()
 -> Result<(), Box<dyn std::error::Error>> {
     let sources = tempfile::tempdir()?;
@@ -63,14 +110,13 @@ return {
 
     let runtime = tempfile::tempdir()?;
     let root = runtime.path();
-    let artifact = root.join("word-count.finomcp");
+    let artifact = root.join("--help");
     fs::write(&artifact, original)?;
     sources.close()?;
     fs::write(root.join("data.txt"), "one two three\n")?;
     let manifest: Value = serde_json::from_slice(&success(
         Command::new(FINO)
-            .args(["--mcp", "mcp", "inspect"])
-            .arg(&artifact)
+            .args(["--mcp", "mcp", "inspect", "./--help"])
             .current_dir(root)
             .output()?,
     ))?;

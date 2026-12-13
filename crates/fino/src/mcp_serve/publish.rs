@@ -15,7 +15,10 @@ use rustix::fs::{self, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Definition, TOOL_DEADLINE, USAGE};
+use super::{Definition, TOOL_DEADLINE, requests_help};
+
+const PUBLISH_USAGE: &str = "Usage: fino --mcp mcp publish [--fs-read] TOOL -o ARTIFACT";
+const INSPECT_USAGE: &str = "Usage: fino --mcp mcp inspect ARTIFACT";
 
 const MAGIC: &[u8; 8] = b"FINOMCP\x01";
 const HEADER: usize = MAGIC.len() + 4;
@@ -120,8 +123,12 @@ impl Artifact {
 }
 
 pub(super) fn inspect(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    if requests_help(args) {
+        writeln!(io::stdout().lock(), "{INSPECT_USAGE}")?;
+        return Ok(());
+    }
     let [artifact] = args else {
-        return Err(USAGE.into());
+        return Err(INSPECT_USAGE.into());
     };
     let artifact = Artifact::read(Path::new(artifact))?;
     let mut output = io::stdout().lock();
@@ -131,15 +138,19 @@ pub(super) fn inspect(args: &[OsString]) -> Result<(), Box<dyn Error>> {
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    if requests_help(args) {
+        writeln!(io::stdout().lock(), "{PUBLISH_USAGE}")?;
+        return Ok(());
+    }
     let (capabilities, args) = match args {
         [flag, rest @ ..] if flag == "--fs-read" => (vec![Capability::ReadFile], rest),
         args => (Vec::new(), args),
     };
     let [entry, flag, output] = args else {
-        return Err(USAGE.into());
+        return Err(PUBLISH_USAGE.into());
     };
     if flag != "-o" {
-        return Err(USAGE.into());
+        return Err(PUBLISH_USAGE.into());
     }
     let entry = Path::new(entry);
     let output = Path::new(output);

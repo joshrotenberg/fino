@@ -10,7 +10,7 @@ use std::{
 
 use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
 
-use crate::{Entry, InlineLanguage, LoadedFile, introspection, stdlib};
+use crate::{InlineLanguage, PreparedEntry, introspection, stdlib};
 
 mod dependencies;
 pub(crate) mod imports;
@@ -395,6 +395,9 @@ impl SourceFiles {
             }
             return Ok(ModuleId::Standard(module));
         }
+        if stdlib::is_standard_path(spec) {
+            return Err(stdlib::unknown_module(spec));
+        }
         if matches!(importer, ModuleId::Standard(_)) {
             return Err(format!("unknown standard-library dependency {spec:?}"));
         }
@@ -553,19 +556,20 @@ pub(crate) fn load_inline(
     source.map_err(Error::runtime)?.function(lua, &id, &files)
 }
 
-pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
+pub(crate) fn prepare_entry(lua: &Lua, path: &Path) -> mlua::Result<PreparedEntry> {
     let id = ModuleId::file(path).map_err(Error::runtime)?;
     let files = SourceFiles::for_vm(lua, id.as_ref())?;
     let key = files.cache_key(&id);
     let mut entry_source = None;
-    if id.as_ref().extension().is_some_and(|ext| ext == "luau") {
+    let luau = id.as_ref().extension().is_some_and(|ext| ext == "luau");
+    if luau {
         let cache = ModuleCache::for_vm(lua)?;
         {
             let state = cache.borrow::<ModuleCache>()?;
             if let Some(module) = state.values.get(&key) {
-                return Ok(LoadedFile {
-                    entry: Entry::Module(crate::module_exports(path, module.clone())?),
-                    print_result: false,
+                return Ok(PreparedEntry::Export {
+                    value: module.clone(),
+                    luau,
                 });
             }
             if let Some(error) = cycle(&state.active, &key) {
@@ -576,18 +580,15 @@ pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
         crate::InterruptHandle::check_active()?;
         let source = source.map_err(Error::runtime)?;
         if source.is_script() {
-            return Ok(LoadedFile {
-                entry: Entry::Script(source.function(lua, &id, &files)?),
+            return Ok(PreparedEntry::Script {
+                function: source.function(lua, &id, &files)?,
                 print_result: source.prints_result(),
             });
         }
         entry_source = Some(source);
     }
-    let exports = eval_module(lua, &id, &files, entry_source)?;
-    Ok(LoadedFile {
-        entry: Entry::Module(crate::module_exports(path, exports)?),
-        print_result: false,
-    })
+    let value = eval_module(lua, &id, &files, entry_source)?;
+    Ok(PreparedEntry::Export { value, luau })
 }
 
 pub(crate) fn script_import_error(path: &Path) -> String {
@@ -660,8 +661,18 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
     let files = files.clone();
     let require = lua.create_function(move |lua, spec: String| {
         if spec.starts_with('@') && stdlib::Module::named(&spec).is_none() {
-            let host_require: Function = lua.globals().get("require")?;
-            return host_require.call::<Value>(spec);
+            let result = lua
+                .globals()
+                .get::<Function>("require")
+                .and_then(|host_require| host_require.call::<Value>(spec.as_str()));
+            if stdlib::is_standard_path(&spec) {
+                // The host may supply its own module or fail inside its initializer.
+                return result.map_err(|cause| Error::WithContext {
+                    context: format!("{} in Fino's registry", stdlib::unknown_module(&spec)),
+                    cause: cause.into(),
+                });
+            }
+            return result;
         }
         let id = files
             .resolve(&importer, &spec)
@@ -745,6 +756,64 @@ mod tests {
         let service = vm.create_table()?;
         vm.register_module("@fino/sample", service.clone())?;
         assert_eq!(eval_file(&vm, &entry)?, Value::Table(service));
+        let message =
+            "error requiring module \"@lune/custom\": could not reset to requiring context";
+        let host = vm
+            .load("local message = ...; return function() error(message, 0) end")
+            .call::<Function>(message)?;
+        vm.globals().set("require", host)?;
+        let error =
+            crate::load_inline(&vm, InlineLanguage::Luau, "return require('@lune/custom')")?
+                .call::<Value>(())
+                .unwrap_err()
+                .to_string();
+        assert!(
+            error.contains(&format!("runtime error: {message}")),
+            "{error}"
+        );
+        vm.globals().set("require", Value::Nil)?;
+        let missing =
+            crate::load_inline(&vm, InlineLanguage::Luau, "return require('@fino/custom')")?
+                .call::<Value>(())
+                .unwrap_err()
+                .to_string();
+        assert!(
+            missing.starts_with("unknown standard module \"@fino/custom\" in Fino's registry"),
+            "{missing}"
+        );
+        assert!(
+            missing.contains("error converting Lua nil to function"),
+            "{missing}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_registry_name_keeps_the_host_modules_nested_error() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let project = dir.path().join("project");
+        let vendor = dir.path().join("vendor");
+        fs::create_dir(&project)?;
+        fs::create_dir(&vendor)?;
+        fs::write(
+            project.join(".luaurc"),
+            r#"{"aliases":{"lune":"../vendor"}}"#,
+        )?;
+        let entry = project.join("main.luau");
+        fs::write(&entry, "return require('@lune/custom')")?;
+        // The outer require resolves via .luaurc. The vendor module is outside
+        // the project's alias scope, so its own require of the same name fails.
+        fs::write(vendor.join("custom.luau"), "return require('@lune/custom')")?;
+        let error = eval_file(&Lua::new(), &entry).unwrap_err().to_string();
+        assert!(
+            error.contains("unknown standard module \"@lune/custom\" in Fino's registry"),
+            "{error}"
+        );
+        assert!(error.contains("@lune is not a valid alias"), "{error}");
+        assert!(
+            error.replace('\\', "/").contains("/vendor/custom:1:"),
+            "{error}"
+        );
         Ok(())
     }
 

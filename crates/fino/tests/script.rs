@@ -64,6 +64,130 @@ argv[2]
 "#;
 const SESSION: &[u8] = b"--help|--\n\"--help|--\"\ntrue\n9\n\"--\"\n";
 
+const PLAIN: &str = r#"--!strict
+local helper = require("./helper")
+local value: number = helper.value
+print(value)
+"#;
+const PLAIN_REPL: &[u8] = b"workspace == nil\nrequire(\"./helper\").value\nargv[1]\n";
+const PLAIN_SESSION: &[u8] = b"42\ntrue\n42\n\"literal\"\n";
+
+fn run_plain(program: &Path, dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
+    let mut output = run(program, dir, args, stdin);
+    // Luau's native print uses C stdout, which can translate newlines on Windows.
+    output.stdout = String::from_utf8(output.stdout)
+        .unwrap()
+        .replace("\r\n", "\n")
+        .into_bytes();
+    output
+}
+
+#[test]
+fn plain_luau_finishes_once_and_can_open_an_interactive_workspace() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("plain.luau"), PLAIN).unwrap();
+    fs::write(dir.join("helper.luau"), "return {value = 42}").unwrap();
+    assert_output(&run(fino(), dir, &["check", "plain.luau"], b""), b"");
+    assert_output(&run_plain(fino(), dir, &["plain.luau"], b""), b"42\n");
+    assert_output(
+        &run_plain(fino(), dir, &["-i", "plain.luau", "literal"], PLAIN_REPL),
+        PLAIN_SESSION,
+    );
+
+    let named = run_plain(fino(), dir, &["task", "plain.luau", "report"], b"");
+    assert_eq!(named.status.code(), Some(1), "{named:?}");
+    assert_eq!(named.stdout, b"42\n");
+    assert!(
+        String::from_utf8_lossy(&named.stderr).contains("expected a module export table, got nil")
+    );
+
+    for (name, source, diagnostic) in [
+        (
+            "invalid.luau",
+            "return false",
+            "expected a module export table, got boolean",
+        ),
+        (
+            "multi.luau",
+            "return nil, nil",
+            "module must return a single export",
+        ),
+        (
+            "plain.lua",
+            "return nil",
+            "expected a module export table, got nil",
+        ),
+    ] {
+        fs::write(dir.join(name), source).unwrap();
+        let output = run(fino(), dir, &[name], b"");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic));
+    }
+}
+
+#[test]
+fn embedding_and_require_share_the_existing_nil_module_cache() -> mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("plain.luau");
+    fs::write(&path, "record_run(); return nil")?;
+    fs::write(
+        temp.path().join("importer.luau"),
+        r#"return {value = require("./plain") == nil}"#,
+    )?;
+    let lua = Lua::new();
+    let calls = Rc::new(std::cell::Cell::new(0));
+    let counter = calls.clone();
+    lua.globals().raw_set(
+        "record_run",
+        lua.create_function(move |_, ()| {
+            counter.set(counter.get() + 1);
+            Ok(())
+        })?,
+    )?;
+    let Err(error) = fino::load_entry(&lua, &path) else {
+        panic!("a nil result is not a module table");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("expected a module export table, got nil")
+    );
+    assert!(fino::load_module(&lua, &path).is_err());
+    assert!(fino::load_module(&lua, &temp.path().join("importer.luau"))?.raw_get::<bool>("value")?);
+    assert_eq!(calls.get(), 1);
+    Ok(())
+}
+
+#[test]
+fn embedded_bundle_module_loaders_still_require_a_table_export() -> mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("plain.luau");
+    fs::write(&path, "return nil")?;
+    let lua = Lua::new();
+    let source = fino::bundle::build(&path, false).map_err(mlua::Error::runtime)?;
+    let Err(error) = fino::bundle::SourceBundle::parse(&source.payload)?.load_module(&lua) else {
+        panic!("a nil result is not a module table");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("expected a module export table, got nil")
+    );
+
+    let bytecode = fino::bundle::build(&path, true).map_err(mlua::Error::runtime)?;
+    // SAFETY: The payload came from the same Fino build in this test.
+    let Err(error) = (unsafe { fino::bundle::load_entry(&lua, &bytecode.payload) }) else {
+        panic!("a nil result is not a module table");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("expected a module export table, got nil")
+    );
+    Ok(())
+}
+
 #[test]
 fn cli_checks_then_runs_a_top_level_script_and_reuses_its_workspace() {
     let temp = tempfile::tempdir().unwrap();
@@ -317,6 +441,38 @@ fn relocated_script_bundles_run_and_keep_the_repl_workspace_live() {
         assert_output(
             &run(&app, install.path(), &["-i", "--help", "--"], REPL),
             SESSION,
+        );
+    }
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[test]
+fn relocated_plain_luau_bundles_finish_once_with_nil_workspace() {
+    let project = tempfile::tempdir().unwrap();
+    fs::write(project.path().join("plain.luau"), PLAIN).unwrap();
+    fs::write(project.path().join("helper.luau"), "return {value = 42}").unwrap();
+    let install = tempfile::tempdir().unwrap();
+    for (name, flags) in [("source", [].as_slice()), ("bytecode", &["--bytecode"])] {
+        let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        let output = install.path().join(filename);
+        let mut args = vec!["build"];
+        args.extend_from_slice(flags);
+        args.extend(["plain.luau", "-o", output.to_str().unwrap()]);
+        assert_output(&run(fino(), project.path(), &args, b""), b"");
+    }
+    project.close().unwrap();
+    for name in ["source", "bytecode"] {
+        let app = install
+            .path()
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        assert_output(&run_plain(&app, install.path(), &[], b""), b"42\n");
+        assert_output(
+            &run_plain(&app, install.path(), &["-i", "literal"], PLAIN_REPL),
+            PLAIN_SESSION,
         );
     }
 }

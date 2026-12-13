@@ -16,6 +16,8 @@ cargo build --locked
 
 ### Run top-level Luau
 
+An unmarked `.luau` file that finishes with no return value or a single `nil` runs directly with `fino FILE`. For example, save `print("hello")` as `hello.luau` and run `fino hello.luau`. Use the script marker when the chunk needs `ctx` and `argv` or returns a value for the interactive workspace.
+
 Put `-- fino: script` at the top of a `.luau` file, after any leading Luau directives such as `--!strict` and `--!native`. The runner calls the chunk with the host context and a 1-based array of script arguments. Pass the chunk's `...` to `host.arguments` from `@fino/host` to bind both values with their CLI types.
 
 ```luau
@@ -40,6 +42,8 @@ target/debug/fino build --bytecode "$script" -o hello-luau
 ```
 
 The second command prints `--help|--`. With `-i`, the first returned value becomes `workspace` in the Fino prompt. Try `workspace.message`. The prompt also has the same `ctx` and `argv` tables. A script can omit its return value. Use a module with `main` and `tasks` exports for named task dispatch, and put reusable code in modules that a script can import. [Runnable script](crates/fino/examples/script.luau)
+
+Use `fino ./-name.luau` to run a dash-named script explicitly. On a direct run, Fino handles built-in options first. A remaining dash-prefixed name runs as a local source entry if it resolves to one, or produces an unknown-option error. Arguments after the script path or task name are passed through literally.
 
 In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the chunk without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](crates/fino/tests/script.rs)
 
@@ -93,7 +97,11 @@ fino=> workspace.total
 27
 ```
 
-The Luau prompt sees `workspace` from the entry, exported names such as `refresh`, the full `module` export table, and the entry's `ctx` and `argv`. Assign a global in the prompt to reuse it on later inputs. The prompt supports expressions, statements, multiline blocks, inspection, and completion. Finish with Ctrl-D.
+The Luau prompt sees `workspace` from the entry, exported names such as `refresh`, the full `module` export table, and the entry's `ctx` and `argv`. Assign a global in the prompt to reuse it on later inputs. Tab completes live names, including exports and builtins, and directly stored table members after a dot. The prompt supports expressions, statements, multiline blocks, and inspection. Type `:help` to list the commands. Press Ctrl-D at an empty prompt to exit.
+
+The prompt displays tables on one line using Luau notation. For example, `{"tea", price = 5}` keeps its positional value and named field. Sparse indices are explicit, as in `{1, [3] = 7}`. Nested tables and tables with more than 16 entries display as `{…}`.
+
+A vector field displays as `_G.vector.create(x, y, z)`. The qualified name still works when a prompt variable or module export is named `vector`. Re-evaluating it assumes `_G` refers to the standard global table.
 
 ## Build a standalone executable
 
@@ -469,6 +477,8 @@ cd crates/fino/examples/project-tasks
 
 The example's `report` task runs a check script, a line-count task, and then its own Luau function. The count also depends on the check, so the run exercises a shared dependency. The final line is `--help|--|two words`. [Luau script](crates/fino/examples/project-tasks/verify.luau) · [Module tasks](crates/fino/examples/project-tasks/report.luau)
 
+A sole `--help` or `-h` after `tasks run` or `tasks watch` prints command usage. To select a task with either name, put `--` before the action, as in `fino tasks -- run --help` or `fino tasks -- watch -h`. With `fino tasks run -- --help`, the selected task is `--` and its first argument is `--help`. Fino passes every argument after the selected name to the task literally.
+
 ```toml
 version = 1
 
@@ -629,6 +639,8 @@ The generator supports closed object inputs with required or optional scalar fie
 "$runner" --mcp mcp inspect batch.finomcp
 "$runner" --mcp mcp serve --root "$fixture" --artifact batch.finomcp
 ```
+
+Run `fino --mcp mcp serve --help`, `fino --mcp mcp publish --help`, or `fino --mcp mcp inspect --help` for command-specific usage. Each also accepts `-h`. To inspect an artifact named `--help` or `-h`, pass its path as `./--help` or `./-h`.
 
 Copy the artifact to another workspace and use it with an MCP-enabled Fino runner over stdio or loopback HTTP. The filesystem root is granted at serve time, so each workspace can supply its own input directory. A package declaring `read_file` through `--fs-read` requires `--root`. The grant allows reads of regular files by basename, with the same limits as source tools. The SHA-256 identifies the packaged source bytes. [Relocation and grant tests](crates/fino/tests/mcp_publish.rs)
 

@@ -11,7 +11,7 @@ use mlua::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Entry, introspection,
+    Entry, LoadedFile, PreparedEntry, introspection,
     modules::{self, ModuleId, SourceFiles, imports::bundle_imports},
     stdlib::NativeModule,
 };
@@ -94,6 +94,24 @@ pub struct LoadedEntry {
     pub print_result: bool,
 }
 
+struct ParsedEntry {
+    name: String,
+    entry: PreparedEntry,
+    require: Function,
+}
+
+impl ParsedEntry {
+    fn into_loaded(self, lua: &Lua) -> mlua::Result<LoadedEntry> {
+        let file = self.entry.into_file(Path::new(&self.name))?;
+        Ok(LoadedEntry {
+            entry_name: self.name,
+            entry: file.entry,
+            environment: modules::environment_with_require(lua, self.require)?,
+            print_result: file.print_result,
+        })
+    }
+}
+
 /// A portable source payload. Loading executes its Luau initializers in the
 /// supplied VM, under the same trust and capability model as a source file.
 pub struct SourceBundle<'a> {
@@ -130,7 +148,7 @@ impl<'a> SourceBundle<'a> {
                 "expected a module entry in the Fino source bundle",
             ));
         }
-        loaded_module(load_parsed(lua, self.manifest, self.chunks)?)
+        loaded_module(load_parsed(lua, self.manifest, self.chunks)?.into_loaded(lua)?)
     }
 }
 
@@ -211,9 +229,10 @@ impl Collector {
         if native.is_some() {
             return Ok(id);
         }
-        let sites = bundle_imports(luau, &self.files)
-            .map_err(|(span, message)| source.diagnostic(path, span, &message))?;
+        let diagnostic = |(span, message): (_, String)| source.diagnostic(path, span, &message);
+        let sites = bundle_imports(luau, &self.files).map_err(diagnostic)?;
         for site in sites {
+            let site = site.map_err(diagnostic)?;
             let child = self
                 .files
                 .resolve(module_id, &site.spec)
@@ -371,7 +390,25 @@ fn loaded_module(loaded: LoadedEntry) -> mlua::Result<LoadedBundle> {
 /// `build`, obtained from a trusted executable image.
 pub unsafe fn load_entry(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedEntry> {
     let (manifest, bytes) = split_payload(payload)?;
-    load_parsed(lua, manifest, bytes)
+    load_parsed(lua, manifest, bytes)?.into_loaded(lua)
+}
+
+/// Load a direct CLI entry from a standalone bundle. A missing entry means
+/// that an unmarked Luau chunk has already run and returned nil.
+///
+/// # Safety
+/// The bytes must be the unmodified payload created by this runner's
+/// `build`, obtained from a trusted executable image.
+#[doc(hidden)]
+pub unsafe fn load_entry_for_run(
+    lua: &Lua,
+    payload: &[u8],
+) -> mlua::Result<(String, Option<LoadedFile>, Table)> {
+    let (manifest, bytes) = split_payload(payload)?;
+    let parsed = load_parsed(lua, manifest, bytes)?;
+    let entry = parsed.entry.for_run(Path::new(&parsed.name))?;
+    let environment = modules::environment_with_require(lua, parsed.require)?;
+    Ok((parsed.name, entry, environment))
 }
 
 fn split_payload(payload: &[u8]) -> mlua::Result<(Manifest, &[u8])> {
@@ -385,7 +422,7 @@ fn split_payload(payload: &[u8]) -> mlua::Result<(Manifest, &[u8])> {
     Ok((manifest, bytes))
 }
 
-fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<LoadedEntry> {
+fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<ParsedEntry> {
     let namespaces = crate::Namespaces::for_vm(lua);
     for module in &manifest.modules {
         if let Some(namespace) = module.native.and_then(NativeModule::namespace) {
@@ -449,16 +486,23 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
     }
     let (entry_name, require) = entry.ok_or_else(|| Error::runtime("empty Fino bundle"))?;
     let entry = if manifest.entry_script {
-        Entry::Script(records[0].raw_get("chunk")?)
+        PreparedEntry::Script {
+            function: records[0].raw_get("chunk")?,
+            print_result: manifest.print_result,
+        }
     } else {
         let export: Value = load_module.call(&records[0])?;
-        Entry::Module(crate::module_exports(Path::new(&entry_name), export)?)
+        PreparedEntry::Export {
+            value: export,
+            luau: Path::new(&entry_name)
+                .extension()
+                .is_some_and(|ext| ext == "luau"),
+        }
     };
-    Ok(LoadedEntry {
-        entry_name,
+    Ok(ParsedEntry {
+        name: entry_name,
         entry,
-        environment: modules::environment_with_require(lua, require)?,
-        print_result: manifest.print_result,
+        require,
     })
 }
 

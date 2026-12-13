@@ -19,11 +19,11 @@ import time
 
 def synthetic_reviewer():
     args = sys.argv[1:]
-    assert args[:4] == ["--ask-for-approval", "never", "exec", "--sandbox"]
-    assert args[4:10] == [
-        "read-only", "--json" if "--json" in args else "--ephemeral", "--ignore-user-config", "--ignore-rules",
-        "--skip-git-repo-check", "--disable",
+    assert args[:9] == [
+        "--ask-for-approval", "never", "exec", "-c", 'approval_policy="never"', "--sandbox", "read-only",
+        "--json" if "--json" in args else "--ephemeral", "--ignore-user-config",
     ]
+    assert "--ignore-rules" in args and "--skip-git-repo-check" in args
     for feature in ("multi_agent", "multi_agent_v2", "plugins"):
         assert feature in args and args[args.index(feature) - 1] == "--disable"
     assert args[-1] == "-"

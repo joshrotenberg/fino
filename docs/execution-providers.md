@@ -60,7 +60,16 @@ The verifier reaps the local Smol client process and confirms deletion of the gu
 
 Build both Fino binaries with `mcp` enabled. Use the host binary on the machine running the MCP client and the Linux binary matching the pack's architecture in the guest. The launcher is qualified on macOS arm64 with an arm64 Linux musl guest, SmolVM 1.37.5, and the prepared local pack identified above.
 
+On arm64 Alpine Linux, use the native Rust toolchain and GCC/G++ to build the release guest runner from the checkout root.
+
 ```sh
+cargo build --locked --release -p fino --bin fino --target aarch64-unknown-linux-musl --features mcp
+```
+
+Copy `target/aarch64-unknown-linux-musl/release/fino` from Linux to the checkout root on the MCP host as `fino-linux-arm64`. From that directory, pass the copy to `--guest-runner`.
+
+```sh
+linux_fino="$PWD/fino-linux-arm64"
 fino --mcp mcp publish --fs-read crates/fino/examples/mcp-file-summary/tool.luau -o summary.finomcp
 fino --mcp mcp serve-offline --engine "$smolvm" \
   --pack "$pack" --pack-sha256 "$pack_sha256" --guest-runner "$linux_fino" \

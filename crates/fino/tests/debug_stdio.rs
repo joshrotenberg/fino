@@ -95,6 +95,17 @@ impl Client {
         }
     }
 
+    fn next_event(&mut self, name: &str) -> Value {
+        let message = if self.events.is_empty() {
+            self.next()
+        } else {
+            self.events.remove(0)
+        };
+        assert_eq!(message["type"], "event", "{message}");
+        assert_eq!(message["event"], name, "{message}");
+        message["body"].clone()
+    }
+
     fn event(&mut self, name: &str) -> Value {
         if let Some(index) = self.events.iter().position(|event| event["event"] == name) {
             return self.events.remove(index)["body"].clone();
@@ -132,6 +143,16 @@ impl Drop for Client {
     }
 }
 
+fn assert_skip(notice: Value, path: &Path, line: u32, reason: &str) {
+    assert_eq!(notice["category"], "console", "{notice}");
+    assert_eq!(notice["source"]["path"], path.to_str().unwrap());
+    assert_eq!(notice["line"], line);
+    assert!(
+        notice["output"].as_str().unwrap().contains(reason),
+        "{notice}"
+    );
+}
+
 #[test]
 fn relocated_runner_debugs_the_original_reference_project() {
     let install = tempfile::tempdir().unwrap();
@@ -163,17 +184,21 @@ fn relocated_runner_debugs_the_original_reference_project() {
     let pending = client.request(
         "setBreakpoints",
         json!({
-            "source": {"path": source}, "breakpoints": [{"line": 5}],
+            "source": {"path": source}, "breakpoints": [{"line": 1}, {"line": 11}, {"line": 5}],
         }),
     );
-    assert_eq!(pending["breakpoints"][0]["verified"], false);
     client.request("configurationDone", json!({}));
-    let installed = client.event("breakpoint");
-    assert_eq!(installed["breakpoint"]["verified"], true);
-    assert_eq!(
-        installed["breakpoint"]["id"],
-        pending["breakpoints"][0]["id"]
-    );
+    for (index, actual) in [3, 11, 5].into_iter().enumerate() {
+        let pending = &pending["breakpoints"][index];
+        assert_eq!(pending["verified"], false);
+        let installed = client.event("breakpoint");
+        assert_eq!(installed["breakpoint"]["verified"], true);
+        assert_eq!(installed["breakpoint"]["line"], actual);
+        assert_eq!(installed["breakpoint"]["id"], pending["id"]);
+    }
+    for line in [3, 11] {
+        assert_skip(client.event("output"), &source, line, "cannot yield");
+    }
     let stopped = client.event("stopped");
     assert_eq!(stopped["reason"], "breakpoint");
     assert!(!client.events.iter().any(|event| event["event"] == "output"));
@@ -209,6 +234,134 @@ fn relocated_runner_debugs_the_original_reference_project() {
     );
     assert_eq!(client.event("exited")["exitCode"], 0);
     client.event("terminated");
+    client.request("disconnect", json!({}));
+    client.close();
+}
+
+#[test]
+fn skipped_callbacks_keep_the_breakpoint_for_later_yieldable_calls() {
+    let project = tempfile::tempdir().unwrap();
+    let source = project
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("callbacks.luau");
+    fs::write(
+        &source,
+        r#"-- fino: script
+local ctx = ...
+local task = require("@fino/task")
+local function less(a, b)
+    return a < b
+end
+table.sort({4, 3, 2, 1}, less)
+task.scope(ctx, function(scope)
+    scope.spawn(function()
+        print("spawn")
+    end)
+end)
+assert(pcall(function()
+    return less(1, 2)
+end))
+assert(less(1, 2))
+print("done")
+"#,
+    )
+    .unwrap();
+
+    let mut client = Client::start(fino(), project.path());
+    client.initialize();
+    client.request("launch", json!({"program": source}));
+    client.request(
+        "setBreakpoints",
+        json!({
+            "source": {"path": source}, "breakpoints": [{"line": 5}, {"line": 10}],
+        }),
+    );
+    client.request("configurationDone", json!({}));
+    for line in [5, 10] {
+        let installed = client.next_event("breakpoint");
+        assert_eq!(installed["breakpoint"]["line"], line);
+    }
+    // The VM records both notices without touching the DAP output pipe. The
+    // target can print before the adapter flushes them at its next real stop.
+    assert_eq!(client.next_event("output")["output"], "spawn\n");
+    assert_skip(client.next_event("output"), &source, 5, "cannot yield");
+    assert_skip(
+        client.next_event("output"),
+        &source,
+        10,
+        "outside the debugged entry coroutine",
+    );
+    for _ in 0..2 {
+        let stopped = client.next_event("stopped");
+        let thread = &stopped["threadId"];
+        let stack = client.request("stackTrace", json!({"threadId": thread}));
+        assert_eq!(stack["stackFrames"][0]["line"], 5);
+        client.request("continue", json!({"threadId": thread}));
+        client.next_event("continued");
+    }
+    assert_eq!(client.next_event("output")["output"], "done\n");
+    assert_eq!(client.next_event("exited")["exitCode"], 0);
+    client.next_event("terminated");
+    assert!(
+        !client
+            .events
+            .iter()
+            .any(|event| matches!(event["event"].as_str(), Some("output" | "stopped")))
+    );
+    client.request("disconnect", json!({}));
+    client.close();
+}
+
+#[test]
+fn repeatedly_compiled_imports_bound_notices_and_keep_valid_stops() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let module = root.join("failing.luau");
+    let source = root.join("main.luau");
+    fs::write(&module, "error('retry')\n").unwrap();
+    fs::write(
+        &source,
+        r#"-- fino: script
+local function retry(n)
+    for _ = 1, n do
+        assert(not pcall(require, "./failing"))
+    end
+end
+retry(150)
+retry(3)
+print("done")
+"#,
+    )
+    .unwrap();
+
+    let mut client = Client::start(fino(), &root);
+    client.initialize();
+    client.request("launch", json!({"program": source}));
+    for (path, line) in [(&module, 1), (&source, 8)] {
+        client.request(
+            "setBreakpoints",
+            json!({
+                "source": {"path": path}, "breakpoints": [{"line": line}],
+            }),
+        );
+    }
+    client.request("configurationDone", json!({}));
+    let stopped = client.event("stopped");
+    let stack = client.request("stackTrace", json!({"threadId": stopped["threadId"]}));
+    assert_eq!(stack["stackFrames"][0]["line"], 8);
+    for _ in 0..128 {
+        assert_skip(client.event("output"), &module, 1, "cannot yield");
+    }
+    let limit = client.event("output");
+    assert_eq!(limit["category"], "console");
+    assert!(limit["output"].as_str().unwrap().contains("suppressed"));
+    client.request("continue", json!({"threadId": stopped["threadId"]}));
+    assert_eq!(client.event("output")["output"], "done\n");
+    assert_eq!(client.event("exited")["exitCode"], 0);
+    client.event("terminated");
+    assert!(!client.events.iter().any(|event| event["event"] == "output"));
     client.request("disconnect", json!({}));
     client.close();
 }
