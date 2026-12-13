@@ -316,9 +316,25 @@ fn quoted(text: &mlua::LuaString) -> String {
     out
 }
 
+fn field_number(value: impl Copy + Into<f64> + std::fmt::Display) -> String {
+    match value.into() {
+        f64::INFINITY => "1/0".into(),
+        f64::NEG_INFINITY => "-1/0".into(),
+        n if n.is_nan() => "0/0".into(),
+        _ => value.to_string(),
+    }
+}
+
 fn field_value(value: &Value) -> mlua::Result<String> {
     match value {
         Value::String(s) => Ok(quoted(s)),
+        Value::Number(n) => Ok(field_number(*n)),
+        Value::Vector(v) => Ok(format!(
+            "vector.create({}, {}, {})",
+            field_number(v.x()),
+            field_number(v.y()),
+            field_number(v.z()),
+        )),
         Value::Table(_) => Ok("{…}".to_owned()),
         other => scalar(other),
     }
