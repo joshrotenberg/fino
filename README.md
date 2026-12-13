@@ -41,6 +41,8 @@ target/debug/fino build --bytecode "$script" -o hello-luau
 
 The second command prints `--help|--`. With `-i`, the first returned value becomes `workspace` in the Fino prompt. Try `workspace.message`. The prompt also has the same `ctx` and `argv` tables. A script can omit its return value. Use a module with `main` and `tasks` exports for named task dispatch, and put reusable code in modules that a script can import. [Runnable script](crates/fino/examples/script.luau)
 
+Use `fino ./-name.luau` to run a dash-named script explicitly. On a direct run, Fino handles built-in options first. A remaining dash-prefixed name runs as a local source entry if it resolves to one, or produces an unknown-option error. Arguments after the script path or task name are passed through literally.
+
 In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the chunk without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](crates/fino/tests/script.rs)
 
 ### Evaluate inline and save a script

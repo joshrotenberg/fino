@@ -66,6 +66,55 @@ fn help_and_usage_errors_select_the_command_and_stream() {
 }
 
 #[test]
+fn unclaimed_leading_options_report_the_option_in_the_source_slot() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    for (argv, diagnostic) in [
+        (&["-V", "extra"][..], "unknown option: -V\n"),
+        (&["--missing"], "unknown option: --missing\n"),
+        (&["-i", "--missing"], "unknown option: --missing\n"),
+        (&["-i", "--mcp"], "unknown option: --mcp\n"),
+        (&["--bad\nname"], "unknown option: --bad\\nname\n"),
+    ] {
+        assert_cli(root, argv, 1, "", diagnostic);
+    }
+    #[cfg(feature = "mcp")]
+    for args in [&["--mcp", "--missing"][..], &["--mcp", "-i", "--missing"]] {
+        assert_cli(root, args, 1, "", "unknown option: --missing\n");
+    }
+}
+
+#[test]
+fn dash_named_sources_receive_their_literal_arguments() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    fs::write(
+        root.join("-entry.luau"),
+        "-- fino: script\nlocal _, argv = ...\nprint(table.concat(argv, '|'))",
+    )
+    .unwrap();
+    for args in [
+        &["-entry.luau", "--missing", "-V"][..],
+        &["./-entry.luau", "--missing", "-V"],
+        &["-i", "-entry.luau", "--missing", "-V"],
+    ] {
+        assert_cli(root, args, 0, "--missing|-V\n", "");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("-entry.luau", root.join("-V")).unwrap();
+        assert_cli(root, &["-V", "extra"], 0, "extra\n", "");
+        assert_cli(
+            root,
+            &["-V"],
+            0,
+            concat!("fino ", env!("CARGO_PKG_VERSION"), "\n"),
+            "",
+        );
+    }
+}
+
+#[test]
 fn task_help_and_missing_operands_preserve_literal_task_names_and_arguments() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
