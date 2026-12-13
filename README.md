@@ -97,6 +97,8 @@ The Luau prompt sees `workspace` from the entry, exported names such as `refresh
 
 The prompt displays tables on one line using Luau notation. For example, `{"tea", price = 5}` keeps its positional value and named field. Sparse indices are explicit, as in `{1, [3] = 7}`. Nested tables and tables with more than 16 entries display as `{…}`.
 
+A vector field displays as `_G.vector.create(x, y, z)`. The qualified name still works when a prompt variable or module export is named `vector`. Re-evaluating it assumes `_G` refers to the standard global table.
+
 ## Build a standalone executable
 
 A prebuilt Fino runner can package a script for its own platform. Give the builder the entry file and its local modules. It follows literal relative imports and stores the Luau and compatible Lua files in a copy of the runner. The optional `--bytecode` flag compiles those modules to Luau bytecode before packaging. Both formats use the embedded VM.

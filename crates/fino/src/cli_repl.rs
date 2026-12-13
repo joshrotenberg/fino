@@ -330,7 +330,7 @@ fn field_value(value: &Value) -> mlua::Result<String> {
         Value::String(s) => Ok(quoted(s)),
         Value::Number(n) => Ok(field_number(*n)),
         Value::Vector(v) => Ok(format!(
-            "vector.create({}, {}, {})",
+            "_G.vector.create({}, {}, {})",
             field_number(v.x()),
             field_number(v.y()),
             field_number(v.z()),

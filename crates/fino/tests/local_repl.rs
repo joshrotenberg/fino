@@ -375,7 +375,9 @@ fn rendered_scalar_keys_and_values_round_trip_through_the_local_repl() {
 key = "not a field" .. string.char(255)
 bytes = string.char(0, 49, 10, 13, 9, 34, 92, 127, 128)
 v = vector.create(0.25, -1, 4)
-return {math.huge, -math.huge, 0/0, [math.huge] = 17, [v] = vector.create(1, -math.huge, 3), [key] = bytes, label = "thé"}
+local components = vector.create(1, -math.huge, 0/0)
+vector = false
+return {math.huge, -math.huge, 0/0, [math.huge] = 17, [v] = components, [key] = bytes, label = "thé"}
 "#}));
     let frame = client.receive();
     assert_eq!(frame["type"], "value");
@@ -385,7 +387,8 @@ return {math.huge, -math.huge, 0/0, [math.huge] = 17, [v] = vector.create(1, -ma
     let source = format!(
         "local row = {literal}; return row[key] == bytes and row.label == 'thé' \
         and row[1] == math.huge and row[2] == -math.huge and row[3] ~= row[3] \
-        and row[math.huge] == 17 and row[v] == vector.create(1, -math.huge, 3)"
+        and row[math.huge] == 17 and row[v].x == 1 and row[v].y == -math.huge \
+        and row[v].z ~= row[v].z"
     );
     client.send(json!({"id":2,"op":"eval","code":source}));
     assert_eq!(
