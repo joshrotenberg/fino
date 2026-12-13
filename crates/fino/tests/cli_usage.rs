@@ -65,6 +65,34 @@ fn help_and_usage_errors_select_the_command_and_stream() {
     assert_cli(root, &["repl"], 1, "", REPL_USAGE);
 }
 
+#[test]
+fn task_help_and_missing_operands_preserve_literal_task_names_and_arguments() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let usage = "Usage: fino [-i] task FILE NAME [ARG ...]\n";
+    fs::write(
+        root.join("entry.luau"),
+        r#"return { tasks = { ["--help"] = function(_, argv) print(table.concat(argv, "|")) end } }"#,
+    )
+    .unwrap();
+
+    for command in [&["task"][..], &["-i", "task"]] {
+        for flag in ["--help", "-h"] {
+            assert_cli(root, &[command, &[flag]].concat(), 0, usage, "");
+        }
+        assert_cli(root, command, 1, "", usage);
+        assert_cli(root, &[command, &["entry.luau"]].concat(), 1, "", usage);
+        let operands = ["entry.luau", "--help", "-h", "--", "two words", ""];
+        assert_cli(
+            root,
+            &[command, &operands].concat(),
+            0,
+            "-h|--|two words|\n",
+            "",
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn local_repl_alias_preserves_script_arguments_and_explicit_help() {
