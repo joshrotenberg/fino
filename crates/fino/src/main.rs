@@ -11,6 +11,7 @@ mod local_repl;
 mod mcp_serve;
 mod project;
 mod project_watch;
+mod repl_text;
 mod test_runner;
 
 use std::{

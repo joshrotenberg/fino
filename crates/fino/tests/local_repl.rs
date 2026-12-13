@@ -366,3 +366,27 @@ fn jsonrpc_reports_invalid_requests_and_reaps_on_disconnect() {
         json!({"jsonrpc":"2.0","id":"forever","result":{"status":"interrupted","values":[]}})
     );
 }
+
+#[test]
+fn rendered_string_keys_and_values_round_trip_through_the_local_repl() {
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start(root.path());
+    client.send(json!({"id":1,"op":"eval","code":r#"
+key = "not a field" .. string.char(255)
+bytes = string.char(0, 49, 10, 13, 9, 34, 92, 127, 128)
+return {[key] = bytes, label = "thé"}
+"#}));
+    let frame = client.receive();
+    assert_eq!(frame["type"], "value");
+    let literal = frame["value"].as_str().unwrap();
+    client.done(1, "ok");
+
+    let source = format!("local row = {literal}; return row[key] == bytes and row.label == 'thé'");
+    client.send(json!({"id":2,"op":"eval","code":source}));
+    assert_eq!(
+        client.receive(),
+        json!({"id":2,"type":"value","value":"true"})
+    );
+    client.done(2, "ok");
+    client.close();
+}

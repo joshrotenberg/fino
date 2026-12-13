@@ -56,6 +56,10 @@ def check(executable):
             try:
                 expect(b"coffee 18.00")
                 expect(b"fino=> ")
+                for form, displayed in [(b"{1, 2, {3}}", "{1, 2, {…}}"), (b"{a = 1}", "{a = 1}")]:
+                    os.write(master, form + b"\r")
+                    expect(b"\r\n" + displayed.encode() + b"\r\n")
+                    expect(b"fino=> ")
                 os.write(master, b":inspect workspace\r")
                 expect(b"label = \"coffee\"", b"price = 5", b"quantity = 4", b"total = 18")
                 expect(b"fino=> ")

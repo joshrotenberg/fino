@@ -27,6 +27,7 @@ mod paths;
 mod process;
 mod regex;
 mod repl;
+mod repl_text;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 mod stdlib;

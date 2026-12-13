@@ -170,3 +170,50 @@ fn completion_reads_live_bindings_and_table_fallbacks_in_lookup_order() -> fino:
     assert_eq!(repl.complete("probeI", 6)?.1, ["probeInherited"]);
     Ok(())
 }
+
+#[test]
+fn prompt_renders_table_fields_and_preserves_sparse_indices() -> io::Result<()> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .args(["-i", "-e", "return nil"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let forms = r#"
+return {}, {}, 3
+{[4] = "gap", false, [0] = 0, [1.5] = false, ["bad-key"] = 5, ["end"] = true, a = 3}
+{"naïve", ["café"] = "it's tea"}
+{[string.char(255)] = string.char(0, 49, 10, 34, 92, 128)}
+numbers = {}; for i = 16, 1, -1 do numbers[i] = i end
+numbers
+numbers[17] = 17
+numbers
+trap = function() error("unexpected metamethod") end
+cycle = setmetatable({}, {__iter = trap, __tostring = trap, __len = trap, __index = trap}); cycle.self = cycle
+{cycle, [cycle] = trap}
+cycle
+6 * 7
+"#;
+    child.stdin.take().unwrap().write_all(forms.as_bytes())?;
+    let output = child.wait_with_output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let expected = [
+        "{}\t{}\t3",
+        r#"{false, [4] = "gap", ["bad-key"] = 5, ["end"] = true, [0] = 0, [1.5] = false, a = 3}"#,
+        r#"{"naïve", ["café"] = "it's tea"}"#,
+        r#"{["\xff"] = "\x001\n\"\\\x80"}"#,
+        "{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}",
+        "{…}",
+        "{{…}, [{…}] = #<function>}",
+        "{self = {…}}",
+        "42",
+    ];
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        expected
+    );
+    Ok(())
+}
