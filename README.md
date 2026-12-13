@@ -16,6 +16,8 @@ cargo build --locked
 
 ### Run top-level Luau
 
+An unmarked `.luau` file that finishes with no return value or a single `nil` runs directly with `fino FILE`. For example, save `print("hello")` as `hello.luau` and run `fino hello.luau`. Use the script marker when the chunk needs `ctx` and `argv` or returns a value for the interactive workspace.
+
 Put `-- fino: script` at the top of a `.luau` file, after any leading Luau directives such as `--!strict` and `--!native`. The runner calls the chunk with the host context and a 1-based array of script arguments. Pass the chunk's `...` to `host.arguments` from `@fino/host` to bind both values with their CLI types.
 
 ```luau

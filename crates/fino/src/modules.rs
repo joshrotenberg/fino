@@ -10,7 +10,7 @@ use std::{
 
 use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
 
-use crate::{Entry, InlineLanguage, LoadedFile, introspection, stdlib};
+use crate::{InlineLanguage, PreparedEntry, introspection, stdlib};
 
 mod dependencies;
 pub(crate) mod imports;
@@ -556,19 +556,20 @@ pub(crate) fn load_inline(
     source.map_err(Error::runtime)?.function(lua, &id, &files)
 }
 
-pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
+pub(crate) fn prepare_entry(lua: &Lua, path: &Path) -> mlua::Result<PreparedEntry> {
     let id = ModuleId::file(path).map_err(Error::runtime)?;
     let files = SourceFiles::for_vm(lua, id.as_ref())?;
     let key = files.cache_key(&id);
     let mut entry_source = None;
-    if id.as_ref().extension().is_some_and(|ext| ext == "luau") {
+    let luau = id.as_ref().extension().is_some_and(|ext| ext == "luau");
+    if luau {
         let cache = ModuleCache::for_vm(lua)?;
         {
             let state = cache.borrow::<ModuleCache>()?;
             if let Some(module) = state.values.get(&key) {
-                return Ok(LoadedFile {
-                    entry: Entry::Module(crate::module_exports(path, module.clone())?),
-                    print_result: false,
+                return Ok(PreparedEntry::Export {
+                    value: module.clone(),
+                    luau,
                 });
             }
             if let Some(error) = cycle(&state.active, &key) {
@@ -579,18 +580,15 @@ pub(crate) fn load_entry(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
         crate::InterruptHandle::check_active()?;
         let source = source.map_err(Error::runtime)?;
         if source.is_script() {
-            return Ok(LoadedFile {
-                entry: Entry::Script(source.function(lua, &id, &files)?),
+            return Ok(PreparedEntry::Script {
+                function: source.function(lua, &id, &files)?,
                 print_result: source.prints_result(),
             });
         }
         entry_source = Some(source);
     }
-    let exports = eval_module(lua, &id, &files, entry_source)?;
-    Ok(LoadedFile {
-        entry: Entry::Module(crate::module_exports(path, exports)?),
-        print_result: false,
-    })
+    let value = eval_module(lua, &id, &files, entry_source)?;
+    Ok(PreparedEntry::Export { value, luau })
 }
 
 pub(crate) fn script_import_error(path: &Path) -> String {

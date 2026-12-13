@@ -24,7 +24,7 @@ use std::{
 };
 
 use fino::{
-    Entry, InlineLanguage, InterruptHandle, Interrupted,
+    Entry, InlineLanguage, InterruptHandle, Interrupted, LoadedFile,
     mlua::{self, ErrorContext, Function, Lua, Table, Value},
 };
 
@@ -417,10 +417,16 @@ fn run_in_vm(
     input: Option<&cli_input::Input>,
     ctx: Table,
 ) -> Result<(), Box<dyn Error>> {
-    let (path, task, entry, environment, print_result) = match program {
+    let (path, task, file, environment) = match program {
         Program::File(path, task) => {
-            let file = interrupt.run(|| fino::load_file(lua, path))?;
-            (path.to_owned(), task, file.entry, None, file.print_result)
+            let file = interrupt.run(|| {
+                if task.is_some() {
+                    fino::load_file(lua, path).map(Some)
+                } else {
+                    fino::load_file_for_run(lua, path)
+                }
+            })?;
+            (path.to_owned(), task, file, None)
         }
         Program::Inline(language, text) => {
             let chunk = interrupt.run(|| fino::load_inline(lua, language, text))?;
@@ -430,35 +436,46 @@ fn run_in_vm(
             (
                 PathBuf::from("<eval>"),
                 None,
-                Entry::Script(chunk),
+                Some(LoadedFile {
+                    entry: Entry::Script(chunk),
+                    print_result: true,
+                }),
                 Some(environment),
-                true,
             )
         }
         Program::Standalone(payload) => {
             // SAFETY: this resource comes from the running native image. The
             // builder pairs bytecode with the very runner that compiled it.
-            let app = interrupt.run(|| unsafe { fino::bundle::load_entry(lua, payload) })?;
-            (
-                PathBuf::from(app.entry_name),
-                None,
-                app.entry,
-                Some(app.environment),
-                app.print_result,
-            )
+            let (name, file, environment) =
+                interrupt.run(|| unsafe { fino::bundle::load_entry_for_run(lua, payload) })?;
+            (PathBuf::from(name), None, file, Some(environment))
         }
     };
-    let (function, exports) = entry_function(lua, &path, entry, task)?;
+    let (function, exports, print_result) = match file {
+        Some(file) => {
+            let (function, exports) = entry_function(lua, &path, file.entry, task)?;
+            (Some(function), exports, file.print_result)
+        }
+        None => (None, None, false),
+    };
     let argv = arguments(lua, args)?;
     if let Some(input) = input {
-        let workspace = interrupt.run(|| function.call::<Value>((&ctx, &argv)))?;
+        let workspace = match function {
+            Some(function) => interrupt.run(|| function.call::<Value>((&ctx, &argv)))?,
+            None => Value::Nil,
+        };
         let exports = exports.map_or_else(|| lua.create_table(), Ok)?;
         let mut repl = match environment {
             Some(env) => fino::Repl::in_environment(lua, env, exports, workspace, ctx, argv)?,
             None => fino::Repl::new(lua, &path, exports, workspace, ctx, argv)?,
         };
         cli_repl::run(&mut repl, input, interrupt)?;
-    } else if print_result {
+        return Ok(());
+    }
+    let Some(function) = function else {
+        return Ok(());
+    };
+    if print_result {
         cli_repl::install_print(lua)?;
         let tostring: Function = lua.globals().raw_get("tostring")?;
         let text = interrupt.run(|| {
