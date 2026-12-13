@@ -33,6 +33,9 @@ fn help_and_usage_errors_select_the_command_and_stream() {
         }
         assert_cli(root, &[command], 1, "", usage);
     }
+    for flag in ["--help", "-h"] {
+        assert_cli(root, &["check", "--json", flag], 0, CHECK_USAGE, "");
+    }
     for args in [
         &["check", "--json"][..],
         &["check", "a.luau", "b.luau"],
@@ -43,6 +46,13 @@ fn help_and_usage_errors_select_the_command_and_stream() {
         assert_cli(root, args, 1, "", CHECK_USAGE);
     }
     assert_cli(root, &["check", "-e", "--help"], 0, "", "");
+    assert_cli(
+        root,
+        &["check", "--json", "-e", "--help"],
+        0,
+        "{\"ok\":true,\"diagnostics\":[]}\n",
+        "",
+    );
     for args in [
         &["repl", "--jsonrpc"][..],
         &["repl", "--stdio", "extra"],

@@ -222,14 +222,14 @@ fn convert(args: &[OsString]) -> Result<(), Box<dyn Error>> {
 }
 
 fn check(args: &[OsString], namespaces: fino::Namespaces) -> Result<ExitCode, Box<dyn Error>> {
-    if requests_help(args) {
-        writeln!(io::stdout().lock(), "{CHECK_USAGE}")?;
-        return Ok(ExitCode::SUCCESS);
-    }
     let (json, args) = match args {
         [flag, rest @ ..] if flag == "--json" => (true, rest),
         _ => (false, args),
     };
+    if requests_help(args) {
+        writeln!(io::stdout().lock(), "{CHECK_USAGE}")?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let report = if args.first().is_some_and(|arg| is_inline_flag(arg)) {
         let (language, source, argv) = inline_args(args, CHECK_USAGE)?;
         if !argv.is_empty() {
