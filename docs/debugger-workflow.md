@@ -8,6 +8,8 @@ Use the installed `fino` on Unix to run, check, test, watch, and debug the line-
 fino debug --stdio
 ```
 
+Run `fino debug --help` or `fino debug -h` to print the adapter invocation. If your project has a runnable local entry named `debug`, use `fino ./debug --help` to pass the flag to that entry.
+
 Set these fields on the client's `launch` request, using the absolute path to your reference project for `cwd`. Set a line breakpoint at `src/lines.luau:5` before the client sends `configurationDone`.
 
 ```json

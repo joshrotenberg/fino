@@ -3,6 +3,7 @@ use std::{fs, path::Path, process::Command};
 const CHECK_USAGE: &str =
     "Usage: fino check [--json] FILE\n       fino check [--json] [--lang luau] -e SOURCE\n";
 const REPL_USAGE: &str = "Usage: fino repl --stdio [--jsonrpc]\n";
+const DEBUG_USAGE: &str = "Usage: fino debug --stdio\n";
 
 fn assert_cli(root: &Path, argv: &[&str], status: i32, stdout: &str, stderr: &str) {
     let output = Command::new(env!("CARGO_BIN_EXE_fino"))
@@ -27,7 +28,11 @@ fn assert_cli(root: &Path, argv: &[&str], status: i32, stdout: &str, stderr: &st
 fn help_and_usage_errors_select_the_command_and_stream() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
-    for (command, usage) in [("check", CHECK_USAGE), ("repl", REPL_USAGE)] {
+    for (command, usage) in [
+        ("check", CHECK_USAGE),
+        ("repl", REPL_USAGE),
+        ("debug", DEBUG_USAGE),
+    ] {
         for flag in ["--help", "-h"] {
             assert_cli(root, &[command, flag], 0, usage, "");
         }
@@ -60,6 +65,7 @@ fn help_and_usage_errors_select_the_command_and_stream() {
     ] {
         assert_cli(root, args, 1, "", REPL_USAGE);
     }
+    assert_cli(root, &["debug", "--stdio", "extra"], 1, "", DEBUG_USAGE);
     // A regular extensionless file cannot be loaded as a Fino source entry.
     fs::write(root.join("repl"), "return {}").unwrap();
     assert_cli(root, &["repl"], 1, "", REPL_USAGE);
@@ -144,7 +150,7 @@ fn task_help_and_missing_operands_preserve_literal_task_names_and_arguments() {
 
 #[cfg(unix)]
 #[test]
-fn local_repl_alias_preserves_script_arguments_and_explicit_help() {
+fn local_repl_and_debug_aliases_preserve_script_arguments_and_explicit_help() {
     use std::os::unix::fs::symlink;
 
     let root = tempfile::tempdir().unwrap();
@@ -154,18 +160,26 @@ fn local_repl_alias_preserves_script_arguments_and_explicit_help() {
         "-- fino: script\nlocal _, argv = ...\nprint('file:' .. table.concat(argv, '|'))",
     )
     .unwrap();
-    symlink("entry.luau", root.join("repl")).unwrap();
-    assert_cli(root, &["repl"], 0, "file:\n", "");
-    assert_cli(
-        root,
-        &["repl", "hello", "--help", "--"],
-        0,
-        "file:hello|--help|--\n",
-        "",
-    );
-    assert_cli(root, &["./repl", "--help"], 0, "file:--help\n", "");
-    assert_cli(root, &["repl", "--help"], 0, REPL_USAGE, "");
-    assert_cli(root, &["repl", "--stdio"], 0, "", "");
+    for (command, usage) in [("repl", REPL_USAGE), ("debug", DEBUG_USAGE)] {
+        symlink("entry.luau", root.join(command)).unwrap();
+        assert_cli(root, &[command], 0, "file:\n", "");
+        assert_cli(
+            root,
+            &[command, "hello", "--help", "--"],
+            0,
+            "file:hello|--help|--\n",
+            "",
+        );
+        assert_cli(
+            root,
+            &[&format!("./{command}"), "--help"],
+            0,
+            "file:--help\n",
+            "",
+        );
+        assert_cli(root, &[command, "--help"], 0, usage, "");
+        assert_cli(root, &[command, "--stdio"], 0, "", "");
+    }
     assert_cli(root, &["repl", "--stdio", "--jsonrpc"], 0, "", "");
 }
 
