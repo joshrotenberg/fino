@@ -116,7 +116,7 @@ async def read_native(codex, cwd, thread, turn):
             assert result["thread"]["id"] == thread
             native, = result["thread"]["turns"]
             assert native["id"] == turn and native["status"] == "completed"
-            return native["items"]
+            return native["items"], result["thread"].get("path")
     finally:
         proc.stdin.close()
         draining = asyncio.create_task(drain_output())
@@ -127,6 +127,25 @@ async def read_native(codex, cwd, thread, turn):
         finally:
             kill_session(proc.pid)
             await asyncio.wait_for(asyncio.gather(draining, proc.wait()), 5)
+
+
+def verify_recorded_policy(rollout, thread, turn):
+    assert rollout, "Codex did not return a retained thread path for the review"
+    saw_turn = saw_settings = False
+    with Path(rollout).open(encoding="utf-8") as source:
+        for line in source:
+            record = json.loads(line)
+            data = record["payload"]
+            if record["type"] == "turn_context" and data["turn_id"] == turn:
+                assert data["approval_policy"] == "never", f"turn approval policy: {data['approval_policy']}"
+                assert data["sandbox_policy"]["type"] == "read-only", "review turn was not read-only"
+                saw_turn = True
+            if (record["type"] == "event_msg" and data.get("type") == "thread_settings_applied"
+                    and data["thread_id"] == thread):
+                approval = data["thread_settings"]["approval_policy"]
+                assert approval == "never", f"applied thread approval policy: {approval}"
+                saw_settings = True
+    assert saw_turn and saw_settings, "missing retained turn context or applied thread settings"
 
 
 def verify(args):
@@ -191,7 +210,8 @@ def verify(args):
         rows = after[5]
         assert after[:2] == (thread, turn) and rows[:1] == prefix and restored == report
         assert count == f"journal: imported {len(rows) - 1} items" and after[2] == rows[-1][2] and after[3] is None
-        native = asyncio.run(read_native(args.codex, work, thread, turn))
+        native, rollout = asyncio.run(read_native(args.codex, work, thread, turn))
+        verify_recorded_policy(rollout, thread, turn)
         assert any(item["type"] == "commandExecution" for item in native), "review did not inspect the subject"
         assert [(run_id, pos, ident, kind, json.loads(payload)) for run_id, pos, ident, kind, payload in rows] == [
             (turn, pos, item["id"], item["type"], item) for pos, item in enumerate(native, 1)

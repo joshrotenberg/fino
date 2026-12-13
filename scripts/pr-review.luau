@@ -226,7 +226,7 @@ Report up to 20 actionable findings introduced by the diff. Give a severity from
             reviewEnvironment.TMPDIR = launch
             fs.write(ctx, schemaPath, schema)
             local command = {
-                reviewer, "--ask-for-approval", "never", "exec",
+                reviewer, "--ask-for-approval", "never", "exec", "-c", 'approval_policy="never"',
                 "--sandbox", "read-only", if db then "--json" else "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
                 "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "plugins",
                 "--color", "never", "--output-schema", schemaPath, "--output-last-message", resultPath, "-",
