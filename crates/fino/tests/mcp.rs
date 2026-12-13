@@ -78,6 +78,22 @@ mod stdio {
     }
 
     #[test]
+    fn serve_reports_the_missing_root_path_and_os_cause() -> std::io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let root = parent.path().join("missing-root");
+        let output = Command::new(FINO)
+            .args(["--mcp", "mcp", "serve", "--root"])
+            .arg(&root)
+            .arg(example("tool.luau"))
+            .output()?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(root.to_string_lossy().as_ref()), "{error}");
+        assert!(error.contains(&Errno::NOENT.to_string()), "{error}");
+        Ok(())
+    }
+
+    #[test]
     fn stdio_streams_progress_and_classifies_failures_in_cli_and_host()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;

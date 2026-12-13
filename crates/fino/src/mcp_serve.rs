@@ -2,10 +2,11 @@ use std::{
     cell::Cell,
     error::Error,
     ffi::{OsStr, OsString},
+    fmt,
     fs::File,
     io::{self, Read, Write},
     net::SocketAddr,
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -69,6 +70,29 @@ enum Entrypoint<'a> {
     Artifact(Box<publish::Artifact>),
 }
 
+#[derive(Debug)]
+struct MissingRoot {
+    path: PathBuf,
+    cause: rustix::io::Errno,
+}
+
+impl fmt::Display for MissingRoot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "cannot open --root {}: {}",
+            self.path.display(),
+            self.cause
+        )
+    }
+}
+
+impl Error for MissingRoot {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         writeln!(io::stdout().lock(), "{USAGE}")?;
@@ -123,6 +147,15 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
                 Mode::empty(),
             )
             .map(File::from)
+            .map_err(|cause| -> Box<dyn Error> {
+                match (&entry, cause) {
+                    (Entrypoint::Source(_), rustix::io::Errno::NOENT) => Box::new(MissingRoot {
+                        path: path.to_path_buf(),
+                        cause,
+                    }),
+                    _ => Box::new(cause),
+                }
+            })
         })
         .transpose()?;
     // Keep stdout for protocol frames or HTTP endpoint discovery.
