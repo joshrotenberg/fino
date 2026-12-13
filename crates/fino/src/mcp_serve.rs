@@ -25,6 +25,8 @@ use tower_mcp::{
     CallToolResult, HttpTransport, McpRouter, StdioTransport, ToolBuilder, extract::RawArgs,
 };
 
+use super::requests_help;
+
 mod offline;
 mod publish;
 
@@ -34,6 +36,8 @@ Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
        fino --mcp mcp publish [--fs-read] TOOL -o ARTIFACT
        fino --mcp mcp inspect ARTIFACT
        fino --mcp mcp serve-offline --help";
+const SERVE_USAGE: &str = "Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
+       fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT";
 const TOOL_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 1024 * 1024;
 
@@ -94,24 +98,28 @@ impl Error for MissingRoot {
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
-    if matches!(args, [flag] if flag == "--help" || flag == "-h") {
+    if requests_help(args) {
         writeln!(io::stdout().lock(), "{USAGE}")?;
         return Ok(());
     }
-    let Some((serve, args)) = args.split_first() else {
+    let Some((command, args)) = args.split_first() else {
         return Err(USAGE.into());
     };
-    if serve == "publish" {
+    if command == "publish" {
         return publish::run(args);
     }
-    if serve == "serve-offline" {
+    if command == "serve-offline" {
         return offline::run(args);
     }
-    if serve == "inspect" {
+    if command == "inspect" {
         return publish::inspect(args);
     }
-    if serve != "serve" {
+    if command != "serve" {
         return Err(USAGE.into());
+    }
+    if requests_help(args) {
+        writeln!(io::stdout().lock(), "{SERVE_USAGE}")?;
+        return Ok(());
     }
     let (http, args) = match args {
         [flag, address, rest @ ..] if flag == "--http" => {
@@ -135,7 +143,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             (Entrypoint::Artifact(Box::new(artifact)), root)
         }
         [tool] if root.is_some() => (Entrypoint::Source(Path::new(tool)), root),
-        _ => return Err(USAGE.into()),
+        _ => return Err(SERVE_USAGE.into()),
     };
 
     let directory = root
