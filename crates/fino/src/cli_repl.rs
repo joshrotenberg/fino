@@ -33,6 +33,12 @@ pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
 }
 
 pub(super) fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
+    #[cfg(windows)]
+    if stdout_is_windows_console() {
+        // Keep the native printer's console code-page behavior.
+        return Ok(());
+    }
+
     let emit = lua.create_function(|_, (text, tab): (Option<mlua::LuaString>, bool)| {
         let mut stdout = io::stdout().lock();
         // Like native batch print, stdout writes are best-effort.
@@ -65,6 +71,15 @@ end
         .set_name("=Fino batch print")
         .call(emit)?;
     lua.globals().set("print", print)
+}
+
+#[cfg(windows)]
+fn stdout_is_windows_console() -> bool {
+    use windows_sys::Win32::System::Console::{GetConsoleMode, GetStdHandle, STD_OUTPUT_HANDLE};
+
+    let mut mode = 0;
+    // SAFETY: mode is a valid out pointer. GetConsoleMode rejects invalid and non-console handles.
+    unsafe { GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mut mode) != 0 }
 }
 
 fn write_batch_text(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
