@@ -218,3 +218,269 @@ fn relocated_bundles_resolve_environment_at_launch() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn batch_print_preserves_native_text_mode_bytes() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::write(
+        dir.path().join("lines.luau"),
+        r#"print("embedded\nCRLF\r\n", string.char(255, 0))"#,
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(dir.path())
+        .arg("lines.luau")
+        .output()?;
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    #[cfg(windows)]
+    assert_eq!(output.stdout, b"embedded\r\nCRLF\r\r\n\t\xff\0\r\n");
+    #[cfg(not(windows))]
+    assert_eq!(output.stdout, b"embedded\nCRLF\r\n\t\xff\0\n");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn print_keeps_its_order_with_io_writes_and_children_on_a_pipe() -> std::io::Result<()> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::{
+        io::{Read, Write},
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+
+    const PREFIX: &[u8] = b"1 print\n2 write-line\n3\tnil\tprint\n4 write\n5 child\n6 print\n";
+    let dir = tempfile::tempdir()?;
+    fs::write(
+        dir.path().join("order.luau"),
+        r#"-- fino: script
+local io = require("@fino/io")
+local process = require("@fino/process")
+local ctx = ...
+print("1 print")
+io["write-line"](ctx, "2 write-line")
+print("3", nil, "print")
+io.write(ctx, "4 write\n")
+process.run(ctx, {"/bin/sh", "-c", "echo 5 child"}, {stdout = "inherit"})
+print("6 print")
+assert(io["read-line"](ctx) == "continue")
+print("7 print")
+"#,
+    )?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(dir.path())
+        .arg("order.luau")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let before_release = (|| -> io::Result<_> {
+        let stdout = child.stdout.as_mut().unwrap();
+        let mut before = vec![0; PREFIX.len()];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut remaining = before.as_mut_slice();
+        while !remaining.is_empty() {
+            let wait = deadline.saturating_duration_since(Instant::now());
+            let wait = Timespec::try_from(wait).unwrap();
+            let mut fds = [PollFd::new(&*stdout, PollFlags::IN)];
+            if poll(&mut fds, Some(&wait))? == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "waiting for live stdout",
+                ));
+            }
+            let read = stdout.read(remaining)?;
+            if read == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "waiting for live stdout",
+                ));
+            }
+            remaining = &mut remaining[read..];
+        }
+        child.stdin.take().unwrap().write_all(b"continue\n")?;
+        Ok(before)
+    })();
+    if before_release.is_err() {
+        let _ = child.kill();
+    }
+    let output = child.wait_with_output()?;
+    assert_eq!(before_release?, PREFIX);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"7 print\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_stdout_only_consumes_batch_print_writes_and_flushes() -> io::Result<()> {
+    use std::{path::Path, process::Stdio};
+
+    const CLOSED: &str = r#"-- fino: script
+local ctx, argv = ...
+local io = require("@fino/io")
+if argv[1] == "write" then
+    io["write-line"](ctx, "explicit output")
+elseif argv[1] == "caught-error" then
+    local sentinel = {}
+    local value = setmetatable({}, {__tostring = function() error(sentinel) end})
+    local ok, caught = pcall(print, "first", value)
+    assert(not ok and rawequal(caught, sentinel))
+else
+    local converted = false
+    print("first", setmetatable({}, {__tostring = function()
+        if argv[1] == "conversion-error" then error("conversion failed") end
+        converted = true
+        return "later"
+    end}))
+    assert(converted)
+end
+ctx.fs.write("tail", "reached")
+io["write-error-line"](ctx, "tail reached")
+"#;
+    fn check(
+        root: &Path,
+        program: impl AsRef<Path>,
+        args: &[&str],
+        failure: Option<&str>,
+    ) -> io::Result<()> {
+        let tail = root.join("tail");
+        let (reader, writer) = io::pipe()?;
+        drop(reader);
+        let output = Command::new(program.as_ref())
+            .current_dir(root)
+            .args(args)
+            .stdout(Stdio::from(writer))
+            .output()?;
+        if let Some(message) = failure {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(message),
+                "{output:?}"
+            );
+            assert!(!tail.exists(), "{args:?}");
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stderr, b"tail reached\n");
+            assert_eq!(fs::read(&tail)?, b"reached");
+            fs::remove_file(tail)?;
+        }
+        Ok(())
+    }
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let fino = env!("CARGO_BIN_EXE_fino");
+    fs::write(root.join("closed.luau"), CLOSED)?;
+    fs::write(
+        root.join("shebang.luau"),
+        CLOSED.replacen("-- fino: script", "#!/usr/bin/env fino", 1),
+    )?;
+    fs::write(
+        root.join("fino.toml"),
+        "version=1\n[tasks.closed]\nfile='closed.luau'\n",
+    )?;
+    check(root, fino, &["closed.luau"], None)?;
+    check(root, fino, &["tasks", "run", "closed"], None)?;
+    check(root, fino, &["closed.luau", "caught-error"], None)?;
+    check(root, fino, &["-i", "closed.luau"], Some("Broken pipe"))?;
+    check(root, fino, &["-e", CLOSED], Some("Broken pipe"))?;
+    check(root, fino, &["shebang.luau"], Some("Broken pipe"))?;
+    check(root, fino, &["closed.luau", "write"], Some("Broken pipe"))?;
+    check(
+        root,
+        fino,
+        &["closed.luau", "conversion-error"],
+        Some("conversion failed"),
+    )?;
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_pointer_width = "64"),
+    ))]
+    for (name, flags, entry, failure) in [
+        ("source", [].as_slice(), "closed.luau", None),
+        ("bytecode", &["--bytecode"], "closed.luau", None),
+        ("shebang", &[], "shebang.luau", Some("Broken pipe")),
+    ] {
+        let output = Command::new(fino)
+            .current_dir(root)
+            .arg("build")
+            .args(flags)
+            .args([entry, "-o", name])
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        check(root, root.join(name), &[], failure)?;
+        check(root, root.join(name), &["write"], Some("Broken pipe"))?;
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn batch_print_continues_after_non_pipe_stdout_errors() -> io::Result<()> {
+    const LIMITED: &str = r#"-- fino: script
+local ctx, args = ...
+local io = require("@fino/io")
+if args[1] == "write" then
+    io["write-line"](ctx, "explicit output")
+else
+    print("first", "second")
+end
+io["write-error-line"](ctx, "tail reached")
+"#;
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let fino = env!("CARGO_BIN_EXE_fino");
+    fs::write(root.join("limited.luau"), LIMITED)?;
+    fs::write(
+        root.join("shebang.luau"),
+        LIMITED.replacen("-- fino: script", "#!/usr/bin/env fino", 1),
+    )?;
+
+    for (args, strict) in [
+        (&["limited.luau"][..], false),
+        (&["limited.luau", "write"], true),
+        (&["-e", LIMITED], true),
+        (&["-i", "limited.luau"], true),
+        (&["shebang.luau"], true),
+    ] {
+        let log = root.join("limited.log");
+        let output = Command::new("/bin/sh")
+            .current_dir(root)
+            .args([
+                "-c",
+                "trap '' XFSZ && ulimit -f 0 && exec \"$@\"",
+                "sh",
+                fino,
+            ])
+            .args(args)
+            .stdout(fs::File::create(&log)?)
+            .output()?;
+        assert_eq!(fs::metadata(log)?.len(), 0);
+        if strict {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("File too large"),
+                "{output:?}"
+            );
+            assert!(!output.stderr.ends_with(b"tail reached\n"), "{output:?}");
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stderr, b"tail reached\n");
+        }
+    }
+
+    let output = Command::new(fino)
+        .current_dir(root)
+        .arg("limited.luau")
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"first\tsecond\n");
+    assert_eq!(output.stderr, b"tail reached\n");
+    Ok(())
+}

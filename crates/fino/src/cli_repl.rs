@@ -32,6 +32,85 @@ pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
     install_print_to(lua, || io::stdout().lock())
 }
 
+pub(super) fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
+    #[cfg(windows)]
+    if stdout_is_windows_console() {
+        // Keep the native printer's console code-page behavior.
+        return Ok(());
+    }
+
+    let emit = lua.create_function(|_, (text, tab): (Option<mlua::LuaString>, bool)| {
+        let mut stdout = io::stdout().lock();
+        // Like native batch print, stdout writes are best-effort.
+        if let Some(text) = text {
+            if tab {
+                let _ = stdout.write_all(b"\t");
+            }
+            let _ = write_batch_text(&mut stdout, &text.as_bytes());
+        } else {
+            let _ = write_batch_text(&mut stdout, b"\n");
+            let _ = stdout.flush();
+        }
+        Ok(())
+    })?;
+    // Convert in Luau so a caller's pcall receives the original __tostring error value.
+    let print: Function = lua
+        .load(
+            r#"
+local emit = ...
+local pack, tostring = table.pack, tostring
+return function(...)
+    local args = pack(...)
+    for index = 1, args.n do
+        emit(tostring(args[index]), index > 1)
+    end
+    emit(nil, false)
+end
+"#,
+        )
+        .set_name("=Fino batch print")
+        .call(emit)?;
+    lua.globals().set("print", print)
+}
+
+#[cfg(windows)]
+fn stdout_is_windows_console() -> bool {
+    use windows_sys::Win32::System::Console::{GetConsoleMode, GetStdHandle, STD_OUTPUT_HANDLE};
+
+    let mut mode = 0;
+    // SAFETY: mode is a valid out pointer. GetConsoleMode rejects invalid and non-console handles.
+    unsafe { GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mut mode) != 0 }
+}
+
+fn write_batch_text(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(windows)]
+    return write_windows_text(output, bytes);
+    #[cfg(not(windows))]
+    output.write_all(bytes)
+}
+
+#[cfg(any(windows, test))]
+fn write_windows_text(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    // Match the Windows C runtime's text mode used by Luau's native print.
+    for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+        if let Some(text) = line.strip_suffix(b"\n") {
+            output.write_all(text)?;
+            output.write_all(b"\r\n")?;
+        } else {
+            output.write_all(line)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn windows_text_mode_translates_each_lf_and_preserves_other_bytes() -> io::Result<()> {
+    let mut output = Vec::new();
+    write_windows_text(&mut output, b"first\n\r\n\xff\0last")?;
+    assert_eq!(output, b"first\r\n\r\r\n\xff\0last");
+    Ok(())
+}
+
 pub(super) fn install_print_to<W: Write + 'static>(
     lua: &Lua,
     output: impl Fn() -> W + 'static,
