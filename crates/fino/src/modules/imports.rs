@@ -18,7 +18,7 @@ use full_moon::{
 #[derive(Default)]
 struct Finder<'a> {
     files: Option<&'a SourceFiles>,
-    sites: BTreeMap<usize, ImportSite>,
+    sites: BTreeMap<usize, SiteResult>,
     shadowed: Vec<Range<usize>>,
     conditional: Vec<Range<usize>>,
     untyped_package: bool,
@@ -34,11 +34,7 @@ pub(crate) struct ImportSite {
     pub deferred: bool,
 }
 
-#[derive(Debug)]
-pub(crate) enum ImportError {
-    Syntax(Box<full_moon::Error>),
-    Path(Range<usize>, String),
-}
+type SiteResult = Result<ImportSite, (Range<usize>, String)>;
 
 fn is_require(name: &TokenReference) -> bool {
     matches!(name.token_type(), TokenType::Identifier { identifier } if identifier.as_str() == "require")
@@ -166,13 +162,7 @@ impl Finder<'_> {
     }
 
     fn reject(&mut self, name: &TokenReference, message: &str) {
-        if self.bundle {
-            self.record_error(name, message);
-        }
-    }
-
-    fn record_error(&mut self, name: &TokenReference, message: &str) {
-        if self.error.is_none() {
+        if self.bundle && self.error.is_none() {
             let token = name.token();
             self.error = Some((
                 token.start_position().bytes()..token.end_position().bytes(),
@@ -227,7 +217,10 @@ impl Finder<'_> {
             Err(error) => {
                 let display = String::from_utf8_lossy(error.as_bytes());
                 if self.bundle || self.includes_path(&display, span.start) {
-                    self.record_error(arg, "module path must be valid UTF-8");
+                    self.sites.insert(
+                        span.start,
+                        Err((span, "module path must be valid UTF-8".to_owned())),
+                    );
                 }
                 return;
             }
@@ -235,11 +228,11 @@ impl Finder<'_> {
         if self.includes_path(&path, span.start) {
             self.sites.insert(
                 span.start,
-                ImportSite {
+                Ok(ImportSite {
                     literal: span,
                     spec: path,
                     deferred: self.deferred_scope.last().copied().unwrap_or(false),
-                },
+                }),
             );
         } else {
             self.reject(
@@ -387,18 +380,17 @@ fn scan<'a>(
     Ok(finder)
 }
 
-type Sites = Vec<ImportSite>;
+type Sites = Vec<SiteResult>;
 
 pub(crate) fn import_sites(
     source: &str,
     files: &SourceFiles,
     untyped_package: bool,
-) -> Result<Sites, ImportError> {
-    let finder = scan(source, false, files, untyped_package).map_err(ImportError::Syntax)?;
-    match finder.error {
-        Some((span, message)) => Err(ImportError::Path(span, message)),
-        None => Ok(finder.sites.into_values().collect()),
-    }
+) -> Result<Sites, Box<full_moon::Error>> {
+    Ok(scan(source, false, files, untyped_package)?
+        .sites
+        .into_values()
+        .collect())
 }
 
 pub(crate) fn bundle_imports(
@@ -452,7 +444,11 @@ mod tests {
                 return (function() return require("./nested") end)()
             end
         "#;
-        let sites = import_sites(source, &SourceFiles::default(), false).unwrap();
+        let sites = import_sites(source, &SourceFiles::default(), false)
+            .unwrap()
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         let actual: Vec<_> = sites
             .iter()
             .map(|site| (site.spec.as_str(), site.deferred))
@@ -498,7 +494,11 @@ mod tests {
             end
             return require("./real-after").value
         "#;
-        let sites = import_sites(source, &SourceFiles::default(), false).unwrap();
+        let sites = import_sites(source, &SourceFiles::default(), false)
+            .unwrap()
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(
             sites
                 .iter()

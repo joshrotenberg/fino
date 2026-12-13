@@ -260,3 +260,42 @@ fn malformed_luau_escapes_keep_their_native_syntax_diagnostic() {
     assert_eq!(report.diagnostics[0].code, "SyntaxError");
     assert!(report.diagnostics[0].message.contains("malformed escape"));
 }
+
+#[test]
+fn invalid_path_bytes_preserve_import_error_order() {
+    for (first, second, message) in [
+        (
+            "./missing",
+            r"@fino/\xFF",
+            r#"module "./missing" not found"#,
+        ),
+        (
+            r"@fino/\xFF",
+            "./missing",
+            "module path must be valid UTF-8",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("main.luau"),
+            format!("require(\"{first}\")\nrequire(\"{second}\")"),
+        )
+        .unwrap();
+        let payload = report(check(dir.path(), &["check", "--json", "main.luau"]), 1);
+        let diagnostic = &payload["diagnostics"][0];
+        assert_eq!(diagnostic["message"], message);
+        assert_eq!(diagnostic["range"]["start"]["line"], 1);
+        for args in [
+            &["build", "main.luau", "-o", "app"][..],
+            &["build", "--bytecode", "main.luau", "-o", "app"],
+        ] {
+            let output = check(dir.path(), args);
+            assert_eq!(output.status.code(), Some(1));
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                error.contains(&format!("main.luau:1:9: {message}")),
+                "{error}"
+            );
+        }
+    }
+}

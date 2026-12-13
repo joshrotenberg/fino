@@ -13,10 +13,7 @@ use full_moon::{
 };
 use serde::Serialize;
 
-use crate::modules::{
-    self, ModuleId, ModuleSource, SourceFiles,
-    imports::{ImportError, import_sites},
-};
+use crate::modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites};
 
 mod cycles;
 mod native;
@@ -244,18 +241,16 @@ impl Analyzer {
             )
         };
         let imports = import_sites(text, &self.sources, self.sources.is_untyped_lua(module_id))
-            .map_err(|error| match error {
-                ImportError::Syntax(error) => {
-                    let (start, end) = error.range();
-                    diagnostic(
-                        "SyntaxError",
-                        start.bytes()..end.bytes(),
-                        format!("cannot parse module: {}", error.error_message()),
-                    )
-                }
-                ImportError::Path(span, message) => diagnostic("ImportError", span, message),
+            .map_err(|error| {
+                let (start, end) = error.range();
+                diagnostic(
+                    "SyntaxError",
+                    start.bytes()..end.bytes(),
+                    format!("cannot parse module: {}", error.error_message()),
+                )
             })?;
         for site in imports {
+            let site = site.map_err(|(span, message)| diagnostic("ImportError", span, message))?;
             let child = self
                 .sources
                 .resolve(module_id, &site.spec)
