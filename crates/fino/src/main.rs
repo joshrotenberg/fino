@@ -357,6 +357,9 @@ fn run(
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
     with_runtime(interactive, |lua, interrupt| {
+        if !interactive && !matches!(program, Program::Inline(..)) {
+            cli_repl::install_batch_print(lua)?;
+        }
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
         run_in_vm(
@@ -597,6 +600,7 @@ fn run_project_plan(
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
     with_vm(false, interrupt, |lua| {
+        cli_repl::install_batch_print(lua)?;
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
         interrupt.run(|| {

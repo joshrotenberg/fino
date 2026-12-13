@@ -32,6 +32,29 @@ pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
     install_print_to(lua, || io::stdout().lock())
 }
 
+pub(super) fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
+    // Preserve the native batch printer's behavior when a downstream reader closes.
+    install_print_to(lua, || BatchStdout(io::stdout().lock()))
+}
+
+struct BatchStdout(io::StdoutLock<'static>);
+
+impl Write for BatchStdout {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self.0.write(bytes) {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(bytes.len()),
+            result => result,
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self.0.flush() {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            result => result,
+        }
+    }
+}
+
 pub(super) fn install_print_to<W: Write + 'static>(
     lua: &Lua,
     output: impl Fn() -> W + 'static,
