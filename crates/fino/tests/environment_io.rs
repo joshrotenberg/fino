@@ -219,6 +219,28 @@ fn relocated_bundles_resolve_environment_at_launch() -> std::io::Result<()> {
     Ok(())
 }
 
+#[test]
+fn batch_print_preserves_native_text_mode_bytes() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::write(
+        dir.path().join("lines.luau"),
+        r#"print("embedded\nCRLF\r\n", string.char(255, 0))"#,
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(dir.path())
+        .arg("lines.luau")
+        .output()?;
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    #[cfg(windows)]
+    assert_eq!(output.stdout, b"embedded\r\nCRLF\r\r\n\t\xff\0\r\n");
+    #[cfg(not(windows))]
+    assert_eq!(output.stdout, b"embedded\nCRLF\r\n\t\xff\0\n");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn print_keeps_its_order_with_io_writes_and_children_on_a_pipe() -> std::io::Result<()> {

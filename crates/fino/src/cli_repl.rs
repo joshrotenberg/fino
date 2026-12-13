@@ -40,9 +40,9 @@ pub(super) fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
             if tab {
                 let _ = stdout.write_all(b"\t");
             }
-            let _ = stdout.write_all(&text.as_bytes());
+            let _ = write_batch_text(&mut stdout, &text.as_bytes());
         } else {
-            let _ = writeln!(stdout);
+            let _ = write_batch_text(&mut stdout, b"\n");
             let _ = stdout.flush();
         }
         Ok(())
@@ -65,6 +65,35 @@ end
         .set_name("=Fino batch print")
         .call(emit)?;
     lua.globals().set("print", print)
+}
+
+fn write_batch_text(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(windows)]
+    return write_windows_text(output, bytes);
+    #[cfg(not(windows))]
+    output.write_all(bytes)
+}
+
+#[cfg(any(windows, test))]
+fn write_windows_text(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    // Match the Windows C runtime's text mode used by Luau's native print.
+    for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+        if let Some(text) = line.strip_suffix(b"\n") {
+            output.write_all(text)?;
+            output.write_all(b"\r\n")?;
+        } else {
+            output.write_all(line)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn windows_text_mode_translates_each_lf_and_preserves_other_bytes() -> io::Result<()> {
+    let mut output = Vec::new();
+    write_windows_text(&mut output, b"first\n\r\n\xff\0last")?;
+    assert_eq!(output, b"first\r\n\r\r\n\xff\0last");
+    Ok(())
 }
 
 pub(super) fn install_print_to<W: Write + 'static>(
