@@ -1,7 +1,45 @@
-use std::{cell::Cell, ffi::CStr, ptr};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    ffi::CStr,
+    ptr,
+};
 
 use fino::mlua::{self, Function, IntoLuaMulti, Lua, Thread, Value, ffi};
 use serde::Serialize;
+use serde_json::json;
+
+use super::wire::Wire;
+
+struct SkippedBreakpoints {
+    wire: Wire,
+    // A loop or sort can hit the same installed line many times.
+    sources_by_line: BTreeMap<i32, BTreeSet<String>>,
+}
+
+pub(super) fn report_skipped_breakpoints(lua: &Lua, wire: Wire) {
+    lua.set_app_data(SkippedBreakpoints {
+        wire,
+        sources_by_line: BTreeMap::new(),
+    });
+}
+
+impl SkippedBreakpoints {
+    fn report(&mut self, path: &str, line: i32, reason: &str) {
+        let sources = self.sources_by_line.entry(line).or_default();
+        if !sources.contains(path) {
+            sources.insert(path.to_owned());
+            // This advisory cannot change the result of the debuggee's call.
+            let _ = self.wire.event(
+                "output",
+                json!({
+                    "category": "console", "source": {"path": path}, "line": line,
+                    "output": format!("Skipped breakpoint at {path}:{line}: {reason}.\n"),
+                }),
+            );
+        }
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,20 +89,36 @@ unsafe fn label(pointer: *const std::ffi::c_char, fallback: &str) -> String {
 }
 
 unsafe extern "C-unwind" fn on_break(state: *mut ffi::lua_State, frame: *mut ffi::lua_Debug) {
-    if !matches!(TARGET.try_with(|target| target.get() == state), Ok(true))
-        || !matches!(SKIP.try_with(|skip| skip.replace(false)), Ok(false))
-    {
+    let entry = matches!(TARGET.try_with(|target| target.get() == state), Ok(true));
+    if entry && !matches!(SKIP.try_with(|skip| skip.replace(false)), Ok(false)) {
         return;
     }
     // SAFETY: Luau supplies the active frame and reserves LUA_MINSTACK slots
     // for the callback. The debug reads below do not run Luau or invoke
     // metamethods. Each local uses one stack slot, which we immediately pop.
     unsafe {
-        if ffi::lua_isyieldable(state) == 0 {
-            return;
-        }
         let mut info: ffi::lua_Debug = std::mem::zeroed();
         if ffi::lua_getinfo(state, 0, c"sn".as_ptr(), &mut info) == 0 {
+            return;
+        }
+        let skipped = if !entry {
+            Some("execution is outside the debugged entry coroutine")
+        } else if ffi::lua_isyieldable(state) == 0 {
+            Some("the entry coroutine cannot yield here")
+        } else {
+            None
+        };
+        if let Some(reason) = skipped {
+            // The hook only runs on this live mlua VM. Its chunk source is a
+            // NUL-terminated VM string and is borrowed for this callback only.
+            if !info.source.is_null()
+                && let Some(mut notices) =
+                    Lua::get_or_init_from_ptr(state).app_data_mut::<SkippedBreakpoints>()
+            {
+                let source = CStr::from_ptr(info.source).to_string_lossy();
+                let path = source.strip_prefix('@').unwrap_or(&source);
+                notices.report(path, (*frame).currentline, reason);
+            }
             return;
         }
         let mut locals = Vec::new();

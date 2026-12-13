@@ -373,6 +373,7 @@ pub(super) fn run(mcp: bool) -> Result<(), Box<dyn Error>> {
         lua.enable_jit(false);
         lua.set_compiler(Compiler::new().set_type_info_level(1).set_debug_level(2));
         let wire = Wire::new(output);
+        vm::report_skipped_breakpoints(lua, wire.clone());
         let inbox = wire::input(interrupt.clone(), wire.clone())?;
         let input = super::cli_input::Input::new(interrupt.clone());
         let ctx = super::cli_context(lua, &interrupt, Some(&input), mcp)?;

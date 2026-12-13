@@ -132,6 +132,17 @@ impl Drop for Client {
     }
 }
 
+fn assert_skip(client: &mut Client, path: &Path, line: u32, reason: &str) {
+    let notice = client.event("output");
+    assert_eq!(notice["category"], "console", "{notice}");
+    assert_eq!(notice["source"]["path"], path.to_str().unwrap());
+    assert_eq!(notice["line"], line);
+    assert!(
+        notice["output"].as_str().unwrap().contains(reason),
+        "{notice}"
+    );
+}
+
 #[test]
 fn relocated_runner_debugs_the_original_reference_project() {
     let install = tempfile::tempdir().unwrap();
@@ -163,17 +174,21 @@ fn relocated_runner_debugs_the_original_reference_project() {
     let pending = client.request(
         "setBreakpoints",
         json!({
-            "source": {"path": source}, "breakpoints": [{"line": 5}],
+            "source": {"path": source}, "breakpoints": [{"line": 1}, {"line": 11}, {"line": 5}],
         }),
     );
-    assert_eq!(pending["breakpoints"][0]["verified"], false);
     client.request("configurationDone", json!({}));
-    let installed = client.event("breakpoint");
-    assert_eq!(installed["breakpoint"]["verified"], true);
-    assert_eq!(
-        installed["breakpoint"]["id"],
-        pending["breakpoints"][0]["id"]
-    );
+    for (index, actual) in [3, 11, 5].into_iter().enumerate() {
+        let pending = &pending["breakpoints"][index];
+        assert_eq!(pending["verified"], false);
+        let installed = client.event("breakpoint");
+        assert_eq!(installed["breakpoint"]["verified"], true);
+        assert_eq!(installed["breakpoint"]["line"], actual);
+        assert_eq!(installed["breakpoint"]["id"], pending["id"]);
+    }
+    for line in [3, 11] {
+        assert_skip(&mut client, &source, line, "cannot yield");
+    }
     let stopped = client.event("stopped");
     assert_eq!(stopped["reason"], "breakpoint");
     assert!(!client.events.iter().any(|event| event["event"] == "output"));
@@ -209,6 +224,75 @@ fn relocated_runner_debugs_the_original_reference_project() {
     );
     assert_eq!(client.event("exited")["exitCode"], 0);
     client.event("terminated");
+    client.request("disconnect", json!({}));
+    client.close();
+}
+
+#[test]
+fn skipped_callbacks_keep_the_breakpoint_for_later_yieldable_calls() {
+    let project = tempfile::tempdir().unwrap();
+    let source = project
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("callbacks.luau");
+    fs::write(
+        &source,
+        r#"-- fino: script
+local ctx = ...
+local task = require("@fino/task")
+local function less(a, b)
+    return a < b
+end
+table.sort({4, 3, 2, 1}, less)
+task.scope(ctx, function(scope)
+    scope.spawn(function()
+        print("spawn")
+    end)
+end)
+assert(pcall(function()
+    return less(1, 2)
+end))
+assert(less(1, 2))
+print("done")
+"#,
+    )
+    .unwrap();
+
+    let mut client = Client::start(fino(), project.path());
+    client.initialize();
+    client.request("launch", json!({"program": source}));
+    client.request(
+        "setBreakpoints",
+        json!({
+            "source": {"path": source}, "breakpoints": [{"line": 5}, {"line": 10}],
+        }),
+    );
+    client.request("configurationDone", json!({}));
+    assert_skip(&mut client, &source, 5, "cannot yield");
+    assert_skip(
+        &mut client,
+        &source,
+        10,
+        "outside the debugged entry coroutine",
+    );
+    assert_eq!(client.event("output")["output"], "spawn\n");
+    for _ in 0..2 {
+        let stopped = client.event("stopped");
+        let thread = &stopped["threadId"];
+        let stack = client.request("stackTrace", json!({"threadId": thread}));
+        assert_eq!(stack["stackFrames"][0]["line"], 5);
+        client.request("continue", json!({"threadId": thread}));
+    }
+    assert_eq!(client.event("output")["output"], "done\n");
+    assert_eq!(client.event("exited")["exitCode"], 0);
+    client.event("terminated");
+    assert!(
+        !client
+            .events
+            .iter()
+            .any(|event| matches!(event["event"].as_str(), Some("output" | "stopped")))
+    );
     client.request("disconnect", json!({}));
     client.close();
 }
