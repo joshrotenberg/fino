@@ -1,0 +1,3 @@
+# Preserve the pinned upstream bytes, including original whitespace.
+*.txt -text -whitespace
+*.md -text -whitespace
