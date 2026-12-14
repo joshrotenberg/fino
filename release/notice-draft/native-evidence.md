@@ -7,6 +7,7 @@ The following observations apply to Fino `b7c9c16ac45ec571b599e523f5481dac325c78
 On macOS 27.2.1 arm64, Rust 1.100.1 (`20ddd01716a87c0fcf06ae4752d85a4abc15bcdf`) produced a Mach-O executable with SHA-256 `8ade69155bc670db6c53d60c2a21166175916ae614a98ba2bbc751d926ab33c7`. Repeating the link with Apple's link-map option produced a byte-identical executable. From a native checkout, the following commands retain the inputs for a fresh comparison. Supply an absolute path to an empty evidence directory.
 
 ```sh
+set -eu
 export CARGO_TARGET_DIR="$evidence/target"
 cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite \
   --message-format=json-render-diagnostics > "$evidence/build.jsonl"

@@ -70,6 +70,11 @@ def cargo_graph(cargo, target, env, locked):
         "release": "normal,build",
         "with-dev": "normal,build,dev",
     }
+    metadata = json.loads(run([cargo, "metadata", "--format-version", "1", "--locked", "--offline",
+                               "--features", "mcp,sqlite", "--filter-platform", target], env))
+    resolved = defaultdict(list)
+    for item in metadata["packages"]:
+        resolved[item["name"], item["version"]].append(item)
     trees = {}
     for name, edges in queries.items():
         tree = run([cargo, "tree", "--locked", "--offline", "-p", "fino", "--features",
@@ -77,16 +82,30 @@ def cargo_graph(cargo, target, env, locked):
                     "--format", "{p}"], env)
         keys = set()
         for line in tree.splitlines():
-            match = re.fullmatch(r"([\w-]+) v([^ ]+)(?: \([^)]*\))?(?: \(\*\))?", line)
-            if not match or match.groups() not in locked:
+            name_and_version = line.split(" ", 2)[:2]
+            if len(name_and_version) != 2 or not name_and_version[1].startswith("v"):
                 raise ValueError(f"unexpected Cargo tree entry for {target}: {line}")
-            keys.add(match.groups())
+            key = (name_and_version[0], name_and_version[1][1:])
+            if key not in locked:
+                raise ValueError(f"package absent from Cargo.lock for {target}: {line}")
+            keys.add(key)
         trees[name] = keys
-    return trees, queries
+
+    roots = {}
+    for key in trees["with-dev"]:
+        candidates = resolved[key]
+        if len(candidates) != 1 or candidates[0]["source"] != locked[key].get("source"):
+            raise ValueError(f"resolved source differs from Cargo.lock for {key[0]} {key[1]}")
+        manifest = Path(candidates[0]["manifest_path"])
+        if candidates[0]["source"] is None and manifest != ROOT / "crates/fino/Cargo.toml":
+            raise ValueError(f"unexpected workspace source for {key[0]} {key[1]}")
+        roots[key] = manifest.parent
+    return trees, queries, roots
 
 
 class Package:
-    def __init__(self, row, cache):
+    def __init__(self, row, cache, resolved_root):
+        self.resolved_root = resolved_root
         self.name = row["name"]
         self.version = row["version"]
         self.key = f"{self.name}-{self.version}"
@@ -108,7 +127,10 @@ class Package:
                     relative = path.relative_to(self.key).as_posix()
                     if relative in self.files:
                         raise ValueError(f"duplicate archive member in {self.key}: {relative}")
-                    self.files[relative] = archive.extractfile(entry).read()
+                    data = archive.extractfile(entry).read()
+                    if (resolved_root / relative).read_bytes() != data:
+                        raise ValueError(f"resolved package bytes differ: {self.key}/{relative}")
+                    self.files[relative] = data
         self.manifest = tomllib.loads(self.files["Cargo.toml"].decode())
         self.vcs = json.loads(self.files.get(".cargo_vcs_info.json", b"{}"))
 
@@ -435,7 +457,7 @@ def main():
         packages = {}
         results = {}
         for stem, target in TARGETS.items():
-            trees, queries = cargo_graph(cargo, target, env, locked)
+            trees, queries, roots = cargo_graph(cargo, target, env, locked)
             draft = Draft()
             for key in sorted(trees["with-dev"]):
                 row = locked[key]
@@ -445,7 +467,9 @@ def main():
                     continue
                 package_key = f"{key[0]}-{key[1]}"
                 if package_key not in packages:
-                    packages[package_key] = Package(row, args.registry_cache)
+                    packages[package_key] = Package(row, args.registry_cache, roots[key])
+                elif packages[package_key].resolved_root != roots[key]:
+                    raise ValueError(f"resolved source directory varies by target for {package_key}")
             for key in sorted(trees["with-dev"]):
                 if "source" not in locked[key]:
                     continue
