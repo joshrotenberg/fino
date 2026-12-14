@@ -33,7 +33,7 @@ def require_file(path):
 
 def check_architecture(runner, target):
     if target == "macos-arm64":
-        result = subprocess.run(["/usr/bin/lipo", "-verify_arch", "arm64", runner],
+        result = subprocess.run(["/usr/bin/lipo", runner, "-verify_arch", "arm64"],
                                 capture_output=True)
         if result.returncode:
             raise ValueError(f"expected a Mach-O runner with an arm64 slice: {runner}")
