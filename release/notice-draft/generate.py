@@ -396,11 +396,13 @@ def collect_rust(draft, toolchain, target, host_triple, inputs, texts):
 def native_observations(stem):
     if stem == "linux-x86_64":
         return {"status": "awaiting Ubuntu 24.04 x86_64 native link and archive verification"}
-    with (HERE / "macos-objects.tsv").open() as stream:
-        rows = list(csv.DictReader(stream, delimiter="\t"))
+    table_sha256 = "2b8bdb31d18f26757bcc8d61b092c234219b8e305b28aad347966d4c736651a8"
+    table = pinned_checkout_bytes(HERE / "macos-objects.tsv", table_sha256)
+    rows = list(csv.DictReader(io.StringIO(table.decode()), delimiter="\t"))
     return {
         "status": "local macOS 27.2.1 arm64 link verified; macOS 15 candidate lane pending",
         "runner_sha256": "8ade69155bc670db6c53d60c2a21166175916ae614a98ba2bbc751d926ab33c7",
+        "link_map_object_table_sha256": table_sha256,
         "link_map_objects": rows,
         "embedded_data": {
             "webpki-roots-1.0.12": "All 112 published DER public key sequences matched.",
