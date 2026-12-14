@@ -162,7 +162,8 @@ def source_headers(data):
             except UnicodeEncodeError:
                 continue
             first = text.count("\n", 0, start) + 1
-            yield raw, [first, first + block.rstrip("\n").count("\n")]
+            byte_start = len(text[:start].encode("utf-8", errors="surrogateescape"))
+            yield raw, [first, first + block.rstrip("\n").count("\n")], [byte_start, byte_start + len(raw)]
 
 
 def load_curated_texts():
@@ -235,8 +236,9 @@ def collect_package(draft, package, role, scopes, curated, packages, texts, targ
         if (not source_area(path) or path.startswith(excluded) or
                 PurePosixPath(path).suffix.lower() not in SOURCE_SUFFIXES):
             continue
-        for block, lines in source_headers(data):
-            draft.add_text(component, "source attribution", package.source(path), block,
+        for block, lines, span in source_headers(data):
+            source = dict(package.source(path), source_byte_range=span)
+            draft.add_text(component, "source attribution", source, block,
                            include=include, lines=lines)
     for entry in curated.get("evidence", []):
         path = entry["path"]
@@ -284,25 +286,24 @@ class CopyrightText(HTMLParser):
         return (re.sub(r"\n{3,}", "\n\n", "".join(self.parts)).strip() + "\n").encode()
 
 
-def collect_rust(draft, toolchain, target, inputs, texts):
+def collect_rust(draft, toolchain, target, host_triple, inputs, texts):
     report_dir = toolchain / "share/doc/rust"
     manifest = (toolchain / "lib/rustlib/multirust-channel-manifest.toml").read_bytes()
     if digest(manifest) != RUST_MANIFEST_SHA256:
         raise ValueError("pinned Rust distribution manifest changed")
     channel = tomllib.loads(manifest.decode())
     std = channel["pkg"]["rust-std"]["target"][target]
-    # The checksummed report inputs were obtained from the macOS arm64 docs distribution.
-    docs = channel["pkg"]["rust-docs"]["target"]["aarch64-apple-darwin"]
-    rustc = channel["pkg"]["rustc"]["target"][target]
-    for artifact in (std, rustc):
-        if f"-{RUST_VERSION}-{target}.tar.xz" not in artifact["xz_url"]:
+    docs = channel["pkg"]["rust-docs"]["target"][host_triple]
+    rustc = channel["pkg"]["rustc"]["target"][host_triple]
+    for artifact, triple in ((std, target), (rustc, host_triple), (docs, host_triple)):
+        if f"-{RUST_VERSION}-{triple}.tar.xz" not in artifact["xz_url"]:
             raise ValueError("Rust distribution manifest is for a different version")
     repo = f"https://github.com/rust-lang/rust/tree/{RUST_COMMIT}"
     library = draft.component("rust-standard-library", RUST_VERSION, "runtime-inventory",
-                              std["xz_url"], std["xz_hash"], repository=f"{repo}/library",
+                              std["xz_url"], std["xz_hash"], repository=f"{repo}/library", target=target,
                               checksum_evidence="Rust distribution manifest")
     host = draft.component("rust-toolchain", RUST_VERSION, "host-tool-inventory",
-                           rustc["xz_url"], rustc["xz_hash"], repository=repo,
+                           rustc["xz_url"], rustc["xz_hash"], repository=repo, host=host_triple,
                            checksum_evidence="Rust distribution manifest")
     for path, checksum in sorted(inputs.items()):
         data = (report_dir / path).read_bytes()
@@ -341,12 +342,13 @@ def native_observations(stem):
     }
 
 
-def write_draft(out, stem, target, draft, queries):
+def write_draft(out, stem, target, draft, queries, checkout):
     observed = native_observations(stem)
     header = [
         "FINO THIRD-PARTY NOTICES — DRAFT FOR NATIVE RECONCILIATION",
         f"Target: {target} | Features: mcp,sqlite | Rust: {RUST_VERSION}",
         f"Cargo.lock SHA-256: {LOCK_SHA256}",
+        f"Inventory checkout: {checkout['revision']} ({'dirty' if checkout['dirty'] else 'clean'})",
         f"Audited runtime baseline: {AUDITED_REVISION}",
         f"Native evidence: {observed['status']}.",
         "This draft requires comparison against the release candidate.",
@@ -377,7 +379,8 @@ def write_draft(out, stem, target, draft, queries):
     result = dict(schema_version=1, target=target, features=["mcp", "sqlite"],
                   lock_sha256=LOCK_SHA256, rust_version=RUST_VERSION, rust_commit=RUST_COMMIT,
                   rust_distribution_manifest_sha256=RUST_MANIFEST_SHA256,
-                  cargo_tree_edges=queries, audited_runtime_baseline=AUDITED_REVISION, native_link_evidence=observed,
+                  cargo_tree_edges=queries, inventory_checkout=checkout,
+                  audited_runtime_baseline=AUDITED_REVISION, native_link_evidence=observed,
                   text_owners={key: sorted(owners) for key, owners in draft.owners.items()},
                   components=[draft.components[k] for k in sorted(draft.components)])
     (out / f"{stem}.source-map.json").write_bytes(json_bytes(result))
@@ -402,6 +405,11 @@ def main():
         version = run([env["RUSTC"], "-vV"], env).splitlines()
         if not {f"release: {RUST_VERSION}", f"commit-hash: {RUST_COMMIT}"} <= set(version):
             raise ValueError("expected the pinned Rust 1.100.1 compiler")
+        host_triple = next(line.removeprefix("host: ") for line in version if line.startswith("host: "))
+        checkout = {
+            "revision": run(["git", "rev-parse", "HEAD"], env),
+            "dirty": bool(run(["git", "status", "--porcelain=v1", "--untracked-files=normal"], env)),
+        }
         lock = (ROOT / "Cargo.lock").read_bytes()
         if digest(lock) != LOCK_SHA256:
             raise ValueError("Cargo.lock changed; review notice inputs and update the lock pin")
@@ -457,7 +465,7 @@ def main():
                     if lines:
                         data = source_excerpt(data, lines)
                     draft.add_text(component, "vendored notice", source, data, include=True, lines=lines)
-            collect_rust(draft, toolchain, target, inputs["rust_report_sha256"],
+            collect_rust(draft, toolchain, target, host_triple, inputs["rust_report_sha256"],
                          curated_texts["rust-standard-library"])
             results[stem] = (target, draft, queries)
         unmapped = curated_texts.keys() - {
@@ -469,7 +477,7 @@ def main():
             staged = Path(scratch) / "draft"
             staged.mkdir()
             for stem, (target, draft, queries) in results.items():
-                write_draft(staged, stem, target, draft, queries)
+                write_draft(staged, stem, target, draft, queries, checkout)
             # Reserve the destination so a concurrent caller cannot replace an existing directory.
             out.mkdir()
             try:
