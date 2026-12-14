@@ -28,6 +28,7 @@ LOCK_SHA256 = "76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1"
 TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu"}
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NOTICE = re.compile(r"^(?:licen[cs]es?|notices?|copyrights?|copying|unlicense|authors)(?:$|[._-])", re.I)
+PACKAGE_LICENSE = re.compile(r"^(?:licen[cs]es?|copying|unlicense)(?:$|[._-])", re.I)
 NON_RUNTIME = {"test", "tests", "testing", "testdata", "test_data", "fixtures", "benches",
                "bench", "examples", "fuzz", "fuzzing", "test_vectors", "wycheproof_testvectors",
                ".github"}
@@ -40,6 +41,17 @@ LEADING_COMMENT = re.compile(r"\s*(/\*.*?\*/|(?:(?:[ \t]*(?://|# |; )[^\n]*)(?:\
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def pinned_checkout_bytes(path, expected):
+    data = path.read_bytes()
+    if digest(data) == expected:
+        return data
+    # Git can check these LF text files out with CRLF. Emit only the exact pinned bytes.
+    canonical = data.replace(b"\r\n", b"\n")
+    if digest(canonical) != expected:
+        raise ValueError(f"pinned checkout input changed: {path}")
+    return canonical
 
 
 def json_bytes(value):
@@ -216,9 +228,12 @@ def collect_package(draft, package, role, scopes, curated, packages, texts, targ
         else:
             kind = "published notice"
             selected = include
-            root_text |= "/" not in path or path == declared_file
         try:
             draft.add_text(component, kind, package.source(path), data, include=selected)
+            if kind == "published notice" and data.strip() and (
+                path == declared_file or ("/" not in path and PACKAGE_LICENSE.match(path))
+            ):
+                root_text = True
         except UnicodeDecodeError:
             component["gaps"].append(f"Review non-UTF-8 notice {path} ({digest(data)}).")
     for donor_key, path in curated.get("shared_text", []):
@@ -410,9 +425,7 @@ def main():
             "revision": run(["git", "rev-parse", "HEAD"], env),
             "dirty": bool(run(["git", "status", "--porcelain=v1", "--untracked-files=normal"], env)),
         }
-        lock = (ROOT / "Cargo.lock").read_bytes()
-        if digest(lock) != LOCK_SHA256:
-            raise ValueError("Cargo.lock changed; review notice inputs and update the lock pin")
+        lock = pinned_checkout_bytes(ROOT / "Cargo.lock", LOCK_SHA256)
         locked = {(p["name"], p["version"]): p for p in tomllib.loads(lock.decode())["package"]}
         inputs = json.loads((HERE / "inputs.json").read_bytes())
         curated_texts = load_curated_texts()
@@ -455,10 +468,8 @@ def main():
                                             entry["source_url"], entry["source_sha256"],
                                             context=entry["context"])
                 for path, notice in entry["notices"].items():
-                    data = (ROOT / path).read_bytes()
                     checksum = notice["sha256"]
-                    if digest(data) != checksum:
-                        raise ValueError(f"workspace notice changed: {path}")
+                    data = pinned_checkout_bytes(ROOT / path, checksum)
                     source = dict(path=path, sha256=checksum,
                                   source_url=f"https://github.com/joshrotenberg/fino/blob/{AUDITED_REVISION}/{path}")
                     lines = notice.get("lines")
