@@ -34,7 +34,9 @@ show the first launch and the next three separately with normal OS caches.
 Packaging requires the approved project `LICENSE` at the checkout root and the
 reviewed notices for the selected feature set at `release/notices/macos-arm64.txt`
 or `release/notices/linux-x86_64.txt`. Both files must be nonempty regular files
-matching the checked-in revision. License and notice review belongs to the
+matching the checked-in revision. Until both inputs land for a target, a candidate
+dispatch will fail at its packaging step. Use the local staged-runner command
+above to exercise the release features while those inputs are pending. License and notice review belongs to the
 [release checklist](https://github.com/joshrotenberg/fino/issues/137).
 
 ```sh

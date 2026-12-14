@@ -82,13 +82,13 @@ jobs:
             unzip -q lute.zip lute
           )
           python3 crates/fino/examples/runtime-compat/verify.py --fino target/release/fino \
-            --lune "$peers/lune" --lute "$peers/lute" | tee "$RUNNER_TEMP/reports/comparison.log"
+            --lune "$peers/lune" --lute "$peers/lute" 2>&1 | tee "$RUNNER_TEMP/reports/comparison.log"
       - name: Smoke the staged runner and relocated apps
-        run: python3 release/candidate.py --runner target/release/fino | tee "$RUNNER_TEMP/reports/staged.log"
+        run: python3 release/candidate.py --runner target/release/fino 2>&1 | tee "$RUNNER_TEMP/reports/staged.log"
       - name: Package and smoke the extracted archive
         run: |
           python3 release/candidate.py --runner target/release/fino --output "$RUNNER_TEMP/candidate" \
-            | tee "$RUNNER_TEMP/reports/extracted.log"
+            2>&1 | tee "$RUNNER_TEMP/reports/extracted.log"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -31,6 +31,20 @@ def require_file(path):
     return path
 
 
+def check_architecture(runner, target):
+    if target == "macos-arm64":
+        result = subprocess.run(["/usr/bin/lipo", "-verify_arch", "arm64", runner],
+                                capture_output=True)
+        if result.returncode:
+            raise ValueError(f"expected a Mach-O runner with an arm64 slice: {runner}")
+    else:
+        # The native Linux lane produces a 64-bit little-endian ELF with e_machine = EM_X86_64.
+        with runner.open("rb") as stream:
+            header = stream.read(20)
+        if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
+            raise ValueError(f"expected a Linux x86_64 ELF runner: {runner}")
+
+
 def run(argv, cwd, env, timeout=25):
     with subprocess.Popen(
         argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
@@ -195,6 +209,7 @@ def main():
     target = TARGETS.get((platform.system(), platform.machine()))
     if target is None:
         raise ValueError("candidate smoke requires native macOS arm64 or Linux x86_64")
+    check_architecture(runner, target)
     stem = f"fino-{VERSION}-{target}"
     legal = {}
     if args.output is not None:
