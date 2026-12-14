@@ -47,6 +47,30 @@
       "path": "LICENSE.md",
       "kind": "workspace licensing statement and SDK caveat",
       "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b"
+    },
+    {
+      "file": "objc2-LICENSE-MIT.txt",
+      "sha256": "f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070",
+      "source_url": "https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt",
+      "path": "LICENSE-MIT.txt",
+      "kind": "later upstream full license text, supplemental draft evidence",
+      "revision": "ee9a7ada2131f5944b8750428e265c15632f2a19"
+    },
+    {
+      "file": "objc2-LICENSE-APACHE.txt",
+      "sha256": "0c9a5f6fe28e27015e12506ffe58c9e007cead169af9670ec15c1df0d14e4f2a",
+      "source_url": "https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-APACHE.txt",
+      "path": "LICENSE-APACHE.txt",
+      "kind": "later upstream full license text, supplemental draft evidence",
+      "revision": "ee9a7ada2131f5944b8750428e265c15632f2a19"
+    },
+    {
+      "file": "objc2-LICENSE-ZLIB.txt",
+      "sha256": "fced3e7fedc235fa83ed0108b0df74d86b435d06436356f46917a903cbadd80a",
+      "source_url": "https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-ZLIB.txt",
+      "path": "LICENSE-ZLIB.txt",
+      "kind": "later upstream full license text, supplemental draft evidence",
+      "revision": "ee9a7ada2131f5944b8750428e265c15632f2a19"
     }
   ],
   "objc2-core-services-0.3.2": [
@@ -57,6 +81,30 @@
       "path": "LICENSE.md",
       "kind": "workspace licensing statement and SDK caveat",
       "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b"
+    },
+    {
+      "file": "objc2-LICENSE-MIT.txt",
+      "sha256": "f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070",
+      "source_url": "https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt",
+      "path": "LICENSE-MIT.txt",
+      "kind": "later upstream full license text, supplemental draft evidence",
+      "revision": "ee9a7ada2131f5944b8750428e265c15632f2a19"
+    },
+    {
+      "file": "objc2-LICENSE-APACHE.txt",
+      "sha256": "0c9a5f6fe28e27015e12506ffe58c9e007cead169af9670ec15c1df0d14e4f2a",
+      "source_url": "https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-APACHE.txt",
+      "path": "LICENSE-APACHE.txt",
+      "kind": "later upstream full license text, supplemental draft evidence",
+      "revision": "ee9a7ada2131f5944b8750428e265c15632f2a19"
+    },
+    {
+      "file": "objc2-LICENSE-ZLIB.txt",
+      "sha256": "fced3e7fedc235fa83ed0108b0df74d86b435d06436356f46917a903cbadd80a",
+      "source_url": "https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-ZLIB.txt",
+      "path": "LICENSE-ZLIB.txt",
+      "kind": "later upstream full license text, supplemental draft evidence",
+      "revision": "ee9a7ada2131f5944b8750428e265c15632f2a19"
     }
   ],
   "yasna-0.5.2": [

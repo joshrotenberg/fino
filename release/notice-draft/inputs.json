@@ -321,14 +321,88 @@
         "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
         "repository": "https://github.com/madsmtm/objc2"
       },
-      "gaps": ["Verify applicable license texts and attribution for the generated Apple SDK bindings and linked frameworks. The pinned objc2 workspace statement documents scope and the SDK caveat."]
+      "context": [
+        "The release-pin objc2 repository points to the generated submodule revision in the tree reference below. The CoreFoundation tree (Git object 689fc0dcd1c198ece2f5403ec517110c40d0adfa) matches 46 published generated Rust files. Upstream used Xcode 26.0.1 for generation. The retained local link used SDK 27.2.",
+        "The macOS graph reaches this crate through notify 9.0.0, including via CoreServices. The archive's src/retained/forwarding_impls.rs matches Git blob d4c61a21974f4952d77cb63c9600c7d8a18cc0fe from the MIT-declared objc2 crate. That standalone package is absent from the graph.",
+        "The supplemental full texts come from a later upstream commit. The published archive carries no standalone license or notice file."
+      ],
+      "sources": [
+        {
+          "source_url": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "kind": "release-pin workspace and generated submodule pin"
+        },
+        {
+          "source_url": "https://github.com/madsmtm/objc2-generated/tree/4c2d6fb86d17ed4b4b7e68e80994788b60521987/CoreFoundation",
+          "kind": "generated framework source tree",
+          "revision": "4c2d6fb86d17ed4b4b7e68e80994788b60521987",
+          "git_tree": "689fc0dcd1c198ece2f5403ec517110c40d0adfa",
+          "verified_generated_files": 46
+        },
+        {
+          "source_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/crates/objc2/src/rc/retained_forwarding_impls.rs",
+          "kind": "shared forwarding source via upstream symlink",
+          "git_blob": "d4c61a21974f4952d77cb63c9600c7d8a18cc0fe",
+          "archive_path": "src/retained/forwarding_impls.rs"
+        },
+        {
+          "source_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/crates/objc2/Cargo.toml#L14",
+          "kind": "shared source crate manifest",
+          "declared_license": "MIT"
+        },
+        {
+          "source_url": "https://github.com/joshrotenberg/fino/issues/144#issuecomment-7706279097",
+          "kind": "retained macOS binary evidence",
+          "dynamic_framework_import_count": 33,
+          "link_map_object": 830,
+          "live_symbol": "array::failed_creating_array",
+          "live_symbol_bytes": 28,
+          "observation": "One positive-sized symbol from object 830, a handwritten allocation-failure helper. The map records dead-stripped forwarding symbols and has no separately named live forwarding symbol."
+        }
+      ],
+      "evidence": [
+        {"path": "src/retained/forwarding_impls.rs", "kind": "published copy of shared forwarding source"}
+      ],
+      "gaps": [
+        "Verify contributor attribution completeness and any Apple SDK permission or notice required for compiled bindings. The pinned workspace statement documents scope and the SDK caveat."
+      ]
     },
     "objc2-core-services-0.3.2": {
       "published_source": {
         "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
         "repository": "https://github.com/madsmtm/objc2"
       },
-      "gaps": ["Verify applicable license texts and attribution for the generated Apple SDK bindings and linked frameworks. The pinned objc2 workspace statement documents scope and the SDK caveat."]
+      "context": [
+        "The release-pin objc2 repository points to the generated submodule revision in the tree reference below. The CoreServices tree (Git object a9084ec7a190d015b643310daedaf190510e944c) matches 44 published generated Rust files. Upstream used Xcode 26.0.1 for generation. The retained local link used SDK 27.2.",
+        "The supplemental full texts come from a later upstream commit. The published archive carries no standalone license or notice file."
+      ],
+      "sources": [
+        {
+          "source_url": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+          "kind": "release-pin workspace and generated submodule pin"
+        },
+        {
+          "source_url": "https://github.com/madsmtm/objc2-generated/tree/4c2d6fb86d17ed4b4b7e68e80994788b60521987/CoreServices",
+          "kind": "generated framework source tree",
+          "revision": "4c2d6fb86d17ed4b4b7e68e80994788b60521987",
+          "git_tree": "a9084ec7a190d015b643310daedaf190510e944c",
+          "verified_generated_files": 44
+        },
+        {
+          "source_url": "https://github.com/notify-rs/notify/blob/7edda71990a9c7f05c3e5e64cf873e1f0652d858/notify/src/fsevent.rs#L817",
+          "kind": "notify 9.0.0 use of generated bindings",
+          "observation": "The notify call uses generated declarations for FSEventStreamCreate, constructs the generated context and uses generated flags."
+        },
+        {
+          "source_url": "https://github.com/joshrotenberg/fino/issues/144#issuecomment-7706279097",
+          "kind": "retained macOS binary evidence",
+          "dynamic_framework_import_count": 8,
+          "observed_import": "FSEventStreamCreate",
+          "observation": "Cargo compiled CoreServices. The link map has no separately attributed CoreServices Rust object."
+        }
+      ],
+      "gaps": [
+        "Verify contributor attribution completeness and any Apple SDK permission or notice required for compiled bindings. The pinned workspace statement documents scope and the SDK caveat."
+      ]
     },
     "uuid-simd-0.8.0": {
       "curated_package_license": true,
