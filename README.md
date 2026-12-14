@@ -2,17 +2,38 @@
 
 Fino is a standalone Luau runtime for scripting, project automation, and agent tools. It includes a CLI and REPL, typed standard libraries, Rust embedding, project tasks, standalone builds, and opt-in MCP over stdio and Streamable HTTP. The [runtime roadmap](docs/runtime-plan.md) tracks Lune and Lute compatibility, Bun-style workflows, and agent namespaces.
 
-Taro provides a separate Lisp-to-Luau compiler. Its generated Luau can use the same Fino runner and libraries as handwritten Luau. [Runtime direction and Lisp archives](docs/runtime-plan.md#language-boundary)
+## Quickstart
 
-To build Fino, test a change, and request review, see the [contributor guide](CONTRIBUTING.md).
+Build from the checkout root with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
+
+```sh
+cargo +1.100.1 build --locked -p fino --bin fino --features mcp,sqlite
+target/debug/fino check crates/fino/examples/script.luau
+target/debug/fino crates/fino/examples/script.luau
+```
+
+The check succeeds silently and the script prints `hello, Luau`. From the same checkout root, run the example project's report task with literal arguments.
+
+```sh
+(
+  runner="$PWD/target/debug/fino"
+  cd crates/fino/examples/project-tasks &&
+    "$runner" tasks run report --help -- "two words"
+)
+```
+
+The final line is `--help|--|two words`. [Project tasks](#run-project-tasks) · [Luau runtime contracts](docs/runtime-plan.md#runtime-contracts) · [Contributor guide](CONTRIBUTING.md)
+
+The planned 0.1.0 archives target macOS 15 arm64 and Ubuntu 24.04 Linux x86-64 with the `mcp,sqlite` features. Pass `--mcp` to opt in at runtime. Public hosted qualification and reviewed archives are pending. [Archive install instructions](release/QUICKSTART.md) · [Local release rehearsal](release/README.md#local-rehearsal)
+
+## Preview limitations
+
+- Disk filesystem operations can ignore unknown option keys and still perform the default operation. The strict checker can also accept unknown keys in inline option tables. Use the documented option names. [Filesystem options](docs/filesystem-operations.md)
+- The CSV decoder accepts unterminated quoted fields and can treat later records as part of the same field. Validate input separately when your workflow must reject malformed CSV. [CSV codec](#encode-and-decode-csv)
 
 ## Run a script
 
-Build from the root of this checkout with Rust and Cargo. The runner embeds Luau 0.748 and its analyzer, so `fino check` works with the installed Fino binary. [Analyzer contract](docs/runtime-plan.md#runtime-contracts)
-
-```sh
-cargo build --locked
-```
+The runner embeds Luau 0.748 and its analyzer, so `fino check` works with the installed Fino binary. [Analyzer contract](docs/runtime-plan.md#runtime-contracts)
 
 ### Run top-level Luau
 
@@ -61,7 +82,7 @@ A shebang script can also be made executable on Unix. `fino check FILE` checks t
 
 ### Convert Lua modules experimentally
 
-Build with `cargo build --locked -p fino --features lua-conversion` to enable the converter.
+Lua conversion is experimental. Build it from source with `cargo build --locked -p fino --features lua-conversion`.
 
 ```sh
 fino convert --from lua54 legacy.lua > legacy.luau
@@ -489,7 +510,7 @@ task = "finish"
 depends = ["check", "count"]
 ```
 
-`file` is relative to the manifest and can point to a top-level Luau script or a module. A module runs its `main` by default. Set `task` to select an export from its `tasks` table. A task with dependencies can omit `file` to act as a group.
+Fino resolves `file` relative to the manifest directory. Use trusted project files. Paths may include parent components, and Fino rejects absolute paths. A file can be a top-level Luau script or a module. A module runs its `main` by default. Set `task` to select an export from its `tasks` table. A task with dependencies can omit `file` to act as a group.
 
 Fino resolves the selected dependency graph before running any code. It reports missing dependencies and cycles, runs dependencies in the order they are declared, and runs each task once per invocation. Tasks share one VM and host context, start from the manifest directory, and stop at the first raised error. Only the selected task gets the literal command-line arguments. Dependencies get an empty array, and groups take no arguments. [Integration tests](crates/fino/tests/project_tasks.rs)
 
@@ -497,7 +518,7 @@ Fino resolves the selected dependency graph before running any code. It reports 
 "$runner" tasks watch report --help -- "two words"
 ```
 
-`fino tasks watch` validates the manifest and task graph, then runs the task immediately. It watches the selected manifest and source files with extensions `.luau` and `.lua` under the project directory. Save a source file such as `verify.luau` to run the graph again. Edits during a run are coalesced, and each run rereads the manifest and starts a fresh VM so imports reflect the current files. Once watching starts, an invalid manifest or a task failure prints a diagnostic and waits for the next edit. On Unix, press Ctrl-C to stop watching and cancel an active run.
+`fino tasks watch` validates the manifest and task graph, then runs the task immediately. It watches the selected manifest and source files with extensions `.luau` and `.lua` under the manifest directory. Save a watched source such as `verify.luau` or the manifest to rerun the graph after editing an external task file. Edits during a run are coalesced, and each run rereads the manifest and starts a fresh VM so imports reflect the current files. Once watching starts, an invalid manifest or a task failure prints a diagnostic and waits for the next edit. On Unix, press Ctrl-C to stop watching and cancel an active run.
 
 Keep generated source files outside the project directory to prevent builds from triggering themselves. After moving a directory, save a source file or the manifest to trigger a rebuild if the watcher reports only the directory change.
 
@@ -656,3 +677,5 @@ cargo clippy --locked --all-targets -- -D warnings
 On Unix, the relocated-terminal tests use Python 3 to drive a pseudoterminal.
 
 The active workspace member is `crates/fino`. The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37).
+
+Taro is a separate Lisp-to-Luau compiler whose output can use the Fino runner and libraries. [Historical Lisp material](docs/runtime-plan.md#language-boundary)
