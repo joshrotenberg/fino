@@ -1,0 +1,175 @@
+{
+  "packages": {
+    "aws-lc-sys-0.47.0": {
+      "context": [
+        "The sys wrapper ships AWS-LC, including BoringSSL/OpenSSL-derived code, Fiat, s2n-bignum, mlkem-native, mldsa-native and reference code.",
+        "The pinned AWS-LC sources supply the parent NOTICE, the s2n-bignum LICENSE and NOTICE, and the jitterentropy LICENSE omitted from the archive.",
+        "The two cc builder source lists are build configuration evidence. Source headers also cover conservative CMake and generated-assembly inputs. They require native reconciliation."
+      ],
+      "evidence": [
+        {"path": "builder/cc_builder/apple_aarch64.rs", "kind": "macOS cc build source list"},
+        {"path": "builder/cc_builder/linux_x86_64.rs", "kind": "GNU/Linux cc build source list"},
+        {"path": "aws-lc/sources.cmake", "kind": "CMake source list"}
+      ],
+      "exclude_by_target": {
+        "aarch64-apple-darwin": [
+          "aws-lc/generated-src/linux-", "aws-lc/generated-src/win-",
+          "aws-lc/generated-src/mac-x86", "aws-lc/generated-src/ios-arm/",
+          "aws-lc/third_party/s2n-bignum/s2n-bignum-imported/x86_att/"
+        ],
+        "x86_64-unknown-linux-gnu": [
+          "aws-lc/generated-src/ios-", "aws-lc/generated-src/win-", "aws-lc/generated-src/mac-",
+          "aws-lc/generated-src/linux-aarch64/", "aws-lc/generated-src/linux-arm/",
+          "aws-lc/generated-src/linux-ppc64le/", "aws-lc/generated-src/linux-x86/",
+          "aws-lc/third_party/s2n-bignum/s2n-bignum-imported/arm/"
+        ]
+      },
+      "gaps": [
+        "Reconcile the actual linked objects and any remaining CC0/reference-code attribution."
+      ]
+    },
+    "full_moon-3.1.0": {
+      "curated_package_license": true,
+      "context": [
+        "MPL-2.0 source form is the checksum-verified full_moon 3.1.0 published archive. Its .cargo_vcs_info.json pins 1315b2988b5127f619ca81539d4c29b449fbc3db, path full-moon.",
+        "The Luau license in the package's parser test fixture is recorded as fixture evidence."
+      ],
+      "published_source": {
+        "revision": "1315b2988b5127f619ca81539d4c29b449fbc3db",
+        "repository": "https://github.com/Kampfkarren/full-moon"
+      }
+    },
+    "full_moon_derive-0.11.0": {
+      "curated_package_license": true,
+      "role": "generated-output",
+      "context": [
+        "This MPL-2.0 proc macro runs on the host and emits implementations into full_moon. Conservatively provide the exact published generator source, including its quoted Rust templates. The registry archive records VCS commit 341753844236ad412e9b5b6d8e6865d58ed797e5, which is unreachable on GitHub. Its included MPL text comes from the pinned full_moon parser revision."
+      ],
+      "published_source": {
+        "revision": "341753844236ad412e9b5b6d8e6865d58ed797e5",
+        "repository": "https://github.com/Kampfkarren/full-moon"
+      },
+      "evidence": [
+        {"path": "src/node.rs", "kind": "derive output template source"},
+        {"path": "src/visit.rs", "kind": "visitor output template source"}
+      ],
+      "gaps": [
+        "Recheck for modifications when building the release candidate. The local source audit matched both published archives and found generated Node and Visit implementations in the expanded Luau AST."
+      ]
+    },
+    "jsonschema-regex-0.63.2": {
+      "shared_text": [["jsonschema-0.63.2", "LICENSE"]]
+    },
+    "jsonschema-value-0.63.2": {
+      "shared_text": [["jsonschema-0.63.2", "LICENSE"]]
+    },
+    "libsui-0.16.4": {
+      "context": [
+        "The package carries a separate editpe license. Retain it in the conservative draft pending platform and feature reconciliation."
+      ]
+    },
+    "libsqlite3-sys-0.40.0": {
+      "role": "native-input",
+      "context": [
+        "The MIT license covers the Rust binding package. The native SQLite 3.54.1 amalgamation has its own public-domain dedication.",
+        "SQLite source ID: 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76."
+      ],
+      "sources": [
+        {"source_url": "https://www.sqlite.org/copyright.html", "kind": "upstream dedication reference"},
+        {"source_url": "https://sqlite.org/src/info/555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76", "kind": "SQLite Fossil source revision"}
+      ],
+      "evidence": [
+        {"path": "build.rs", "kind": "bundled SQLite and binding generation selection"},
+        {"path": "sqlite3/sqlite3.c", "kind": "amalgamation dedication excerpt", "lines": [32, 41], "include": true},
+        {"path": "sqlite3/sqlite3.h", "kind": "SQLite source ID", "lines": [149, 151], "include": true}
+      ],
+      "exclude_paths": ["sqlcipher/"],
+      "gaps": [
+        "Inspect the selected amalgamation build flags and any enabled SQLite extensions or embedded data."
+      ]
+    },
+    "luau0-src-0.24.1+luau748": {
+      "role": "native-input",
+      "context": [
+        "Host build crate selected through mlua-sys; its bundled Luau compiler/VM supply target objects. Include the published LICENSE with the wrapper, Roblox and Lua.org/PUC-Rio attributions."
+      ],
+      "evidence": [
+        {"path": "src/lib.rs", "kind": "native source and build selection"},
+        {"path": "luau/VM/include/lua.h", "kind": "Lua and Luau source notice", "lines": [655, 677], "include": true}
+      ]
+    },
+    "mlua-sys-0.14.0": {
+      "shared_text": [["mlua-0.12.3", "LICENSE"]],
+      "context": ["The package omits its own license file. The locked mlua package publishes the root MIT text from the same repository and revision."]
+    },
+    "objc2-core-foundation-0.3.2": {
+      "published_source": {
+        "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+        "repository": "https://github.com/madsmtm/objc2"
+      },
+      "gaps": ["Verify applicable license texts and attribution for the generated Apple SDK bindings and linked frameworks. The pinned objc2 workspace statement documents scope and the SDK caveat."]
+    },
+    "objc2-core-services-0.3.2": {
+      "published_source": {
+        "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+        "repository": "https://github.com/madsmtm/objc2"
+      },
+      "gaps": ["Verify applicable license texts and attribution for the generated Apple SDK bindings and linked frameworks. The pinned objc2 workspace statement documents scope and the SDK caveat."]
+    },
+    "uuid-simd-0.8.0": {
+      "curated_package_license": true,
+      "published_source": {
+        "revision": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+        "repository": "https://github.com/Nugine/simd"
+      }
+    },
+    "vsimd-0.8.0": {
+      "curated_package_license": true,
+      "published_source": {
+        "revision": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+        "repository": "https://github.com/Nugine/simd"
+      }
+    },
+    "webpki-roots-1.0.12": {
+      "context": [
+        "Compiled Mozilla CA trust-anchor data under CDLA-Permissive-2.0. Certificate metadata and original certificate comments remain in the verified published src/lib.rs."
+      ],
+      "evidence": [{"path": "src/lib.rs", "kind": "Mozilla/CCADB provenance", "lines": [19, 23], "include": true}]
+    },
+    "yasna-0.5.2": {
+      "curated_package_license": true,
+      "evidence": [{"path": "README.md", "kind": "published license declaration", "lines": [91, 93]}],
+      "published_source": {
+        "revision": "b7e65f9a4c317494cce2d18ea02b3d6eaaea7985",
+        "repository": "https://github.com/qnighy/yasna.rs"
+      }
+    }
+  },
+  "rust_report_sha256": {
+    "COPYRIGHT-library.html": "626556344c12679d7cab2c1aa2ce80de01937b62c2c88c62f0650a469be18799",
+    "COPYRIGHT.html": "d5a611d33c23248dec086ca86ce6123ecfc26b2b9666e34beaa4dda012d53e4b",
+    "licenses/Apache-2.0.txt": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+    "licenses/BSD-2-Clause.txt": "f32fb3b417a194167cfad068223fc975ba96c5960513a10f66a3c28720aec1df",
+    "licenses/LLVM-exception.txt": "e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e",
+    "licenses/MIT.txt": "b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0",
+    "licenses/Unicode-3.0.txt": "f5062c9a188d81dfe66b56db4182dcf9e4b17c0d9b0d311a8e20b3a1b075c443"
+  },
+  "workspace": {
+    "luau-analysis-and-parser": {
+      "version": "0.748",
+      "source_url": "https://codeload.github.com/luau-lang/luau/tar.gz/refs/tags/0.748",
+      "source_sha256": "810b13d1480a7a2efa66fe356d7e551d2ba3548823a69a4df5a6597f2beb35e5",
+      "context": [
+        "Fino compiles the modified vendored analyzer and parser. See vendor/luau-analysis/README.md for the modifications. The archive digest identifies the upstream provenance recorded there. The two copied notice files are individually verified."
+      ],
+      "notices": {
+        "vendor/luau-analysis/LICENSE.txt": {"sha256": "c7c6f287cc2594eec205aac1a5561d2a9d12c375483aff6b32f379da99544f84"},
+        "vendor/luau-analysis/lua_LICENSE.txt": {"sha256": "b4ae497f87a9714a0e59b01b7162ecc0a6288f9418842be0712f90a2db6f7180"},
+        "vendor/luau-analysis/VM/include/lua.h": {
+          "sha256": "880dbf31609e161da293d9b7d7219213bebc243a1e3ccce2a86328914f8d8d79",
+          "lines": [655, 677]
+        }
+      }
+    }
+  }
+}

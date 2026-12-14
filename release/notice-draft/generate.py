@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""Generate offline third-party notice drafts for Fino #144."""
+
+import argparse
+from collections import defaultdict
+import csv
+import hashlib
+from html.parser import HTMLParser
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tempfile
+import tarfile
+import tomllib
+from urllib.parse import quote
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+RUST_VERSION = "1.100.1"
+RUST_COMMIT = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"
+RUST_MANIFEST_SHA256 = "b204f61c687c86eaf5940ceb0d338c8438c40e84e028d01ff0cc83c1767acb58"
+AUDITED_REVISION = "b7c9c16ac45ec571b599e523f5481dac325c78f8"
+LOCK_SHA256 = "76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1"
+TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu"}
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+NOTICE = re.compile(r"^(?:licen[cs]es?|notices?|copyrights?|copying|unlicense|authors)(?:$|[._-])", re.I)
+NON_RUNTIME = {"test", "tests", "testing", "testdata", "test_data", "fixtures", "benches",
+               "bench", "examples", "fuzz", "fuzzing", "test_vectors", "wycheproof_testvectors",
+               ".github"}
+SOURCE_SUFFIXES = {".rs", ".c", ".cpp", ".cc", ".h", ".hpp", ".s", ".inc"}
+COPYRIGHT = re.compile(r"\bcopyright\s*(?:\(c\)|©|\d{4}|(?-i:[A-Z][a-z]))|©\s*\d{4}", re.I)
+LEGAL = re.compile(r"permission is hereby|redistribution and use|public domain|"
+                   r"spdx-license-identifier|creativecommons.org/public-?domain", re.I)
+LEADING_COMMENT = re.compile(r"\s*(/\*.*?\*/|(?:(?:[ \t]*(?://|# |; )[^\n]*)(?:\n|$))+)", re.S)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+
+
+def run(command, env):
+    return subprocess.check_output(command, cwd=ROOT, env=env, text=True).strip()
+
+
+def cargo_graph(cargo, target, env, locked):
+    queries = {
+        "target-normal": "normal,no-proc-macro",
+        "normal-with-macros": "normal",
+        "normal-build-without-macros": "normal,build,no-proc-macro",
+        "release": "normal,build",
+        "with-dev": "normal,build,dev",
+    }
+    trees = {}
+    for name, edges in queries.items():
+        tree = run([cargo, "tree", "--locked", "--offline", "-p", "fino", "--features",
+                    "mcp,sqlite", "--target", target, "-e", edges, "--prefix", "none",
+                    "--format", "{p}"], env)
+        keys = set()
+        for line in tree.splitlines():
+            match = re.fullmatch(r"([\w-]+) v([^ ]+)(?: \([^)]*\))?(?: \(\*\))?", line)
+            if not match or match.groups() not in locked:
+                raise ValueError(f"unexpected Cargo tree entry for {target}: {line}")
+            keys.add(match.groups())
+        trees[name] = keys
+    return trees, queries
+
+
+class Package:
+    def __init__(self, row, cache):
+        self.name = row["name"]
+        self.version = row["version"]
+        self.key = f"{self.name}-{self.version}"
+        if row["source"] != REGISTRY:
+            raise ValueError(f"unexpected source for {self.key}")
+        self.url = f"https://static.crates.io/crates/{self.name}/{quote(self.key)}.crate"
+        self.checksum = row["checksum"]
+        raw = (cache / f"{self.key}.crate").read_bytes()
+        if digest(raw) != self.checksum:
+            raise ValueError(f"Cargo.lock checksum mismatch for {self.key}")
+        self.files = {}
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+            for entry in archive:
+                path = PurePosixPath(entry.name)
+                if (path.parts[:1] != (self.key,) or ".." in path.parts or
+                        (not entry.isfile() and not entry.isdir())):
+                    raise ValueError(f"unexpected archive member in {self.key}: {entry.name}")
+                if entry.isfile():
+                    relative = path.relative_to(self.key).as_posix()
+                    if relative in self.files:
+                        raise ValueError(f"duplicate archive member in {self.key}: {relative}")
+                    self.files[relative] = archive.extractfile(entry).read()
+        self.manifest = tomllib.loads(self.files["Cargo.toml"].decode())
+        self.vcs = json.loads(self.files.get(".cargo_vcs_info.json", b"{}"))
+
+    def source(self, path):
+        return {"path": f"{self.key}/{path}", "source_url": self.url,
+                "sha256": digest(self.files[path]), "package_sha256": self.checksum}
+
+
+class Draft:
+    def __init__(self):
+        self.texts = {}
+        self.owners = defaultdict(set)
+        self.components = {}
+
+    def add_text(self, component, kind, source, data, *, include, lines=None):
+        # Hash the exact notice bytes. A source-file hash remains available for excerpts.
+        text = data.decode("utf-8")
+        sha256 = digest(data)
+        location = dict(source, kind=kind, notice_sha256=sha256, in_notice=include)
+        if lines:
+            location["source_lines"] = lines
+        copyright_lines = sorted({line.strip() for line in text.splitlines() if COPYRIGHT.search(line)})
+        if copyright_lines:
+            location["copyright_lines"] = copyright_lines
+        component["notices"].append(location)
+        if include:
+            self.texts[sha256] = data
+            self.owners[sha256].add(component["id"])
+
+    def component(self, identity, version, role, url, checksum, **fields):
+        row = dict(id=identity, version=version, role=role, source_url=url,
+                   sha256=checksum, notices=[], gaps=[], **fields)
+        self.components[identity] = row
+        return row
+
+
+def source_area(path):
+    parsed = PurePosixPath(path.lower())
+    return (not any(part in NON_RUNTIME for part in parsed.parts[:-1]) and
+            not re.search(r"(?:^test[_-]|[_-](?:test|tests|bench)$)", parsed.stem))
+
+
+def source_excerpt(data, lines):
+    """Use LF delimited source lines, keeping original byte endings."""
+    first, last = lines
+    parts = data.splitlines(keepends=True)
+    if not 1 <= first <= last <= len(parts):
+        raise ValueError(f"invalid source excerpt range: {lines}")
+    return b"".join(parts[first - 1:last])
+
+
+def source_headers(data):
+    """Yield exact leading legal comment blocks and their line ranges."""
+    text = data.decode("utf-8", errors="surrogateescape")
+    offset = 0
+    while match := LEADING_COMMENT.match(text, offset):
+        start, end = match.span(1)
+        offset = match.end()
+        block = match[1]
+        if COPYRIGHT.search(block) or LEGAL.search(block):
+            try:
+                raw = block.encode("utf-8")
+            except UnicodeEncodeError:
+                continue
+            first = text.count("\n", 0, start) + 1
+            yield raw, [first, first + block.rstrip("\n").count("\n")]
+
+
+def load_curated_texts():
+    inputs = json.loads((HERE / "curated-inputs.json").read_bytes())
+    texts = {}
+    for identity, entries in inputs.items():
+        texts[identity] = []
+        for entry in entries:
+            filename = entry["file"]
+            if Path(filename).name != filename or filename in {"", ".."}:
+                raise ValueError(f"expected a curated text filename: {filename}")
+            data = (HERE / "texts" / filename).read_bytes()
+            if digest(data) != entry["sha256"]:
+                raise ValueError(f"curated notice checksum mismatch for {identity}: {filename}")
+            texts[identity].append((entry, data))
+    return texts
+
+
+def collect_package(draft, package, role, scopes, curated, packages, texts, target):
+    manifest = package.manifest["package"]
+    component = draft.component(
+        package.key, package.version, role, package.url, package.checksum,
+        cargo_trees=scopes, declared_license=manifest.get("license"),
+        proc_macro=package.manifest.get("lib", {}).get("proc-macro", False),
+        repository=manifest.get("repository"), published_vcs=package.vcs,
+        context=curated.get("context", []), source_references=curated.get("sources", []))
+    include = role in {"target-normal", "native-input", "generated-output", "host-proc-macro"}
+    component["gaps"].extend(curated.get("gaps", []))
+    declared_file = manifest.get("license-file")
+    published_source = curated.get("published_source")
+    if published_source and (
+        package.vcs.get("git", {}).get("sha1") != published_source["revision"]
+        or manifest.get("repository") != published_source["repository"]
+    ):
+        raise ValueError(f"published provenance changed for {package.key}")
+    root_text = bool(texts) and curated.get("curated_package_license", False)
+    for entry, data in texts:
+        draft.add_text(component, entry["kind"], entry, data, include=include)
+    excluded = (*curated.get("exclude_paths", []),
+                *curated.get("exclude_by_target", {}).get(target, []))
+    for path, data in sorted(package.files.items()):
+        if not (NOTICE.match(PurePosixPath(path).name) or path == declared_file):
+            continue
+        if not source_area(path):
+            kind = "test, example or development source notice"
+            selected = False
+        elif path.startswith(excluded):
+            kind = "unselected feature source notice"
+            selected = False
+        else:
+            kind = "published notice"
+            selected = include
+            root_text |= "/" not in path or path == declared_file
+        try:
+            draft.add_text(component, kind, package.source(path), data, include=selected)
+        except UnicodeDecodeError:
+            component["gaps"].append(f"Review non-UTF-8 notice {path} ({digest(data)}).")
+    for donor_key, path in curated.get("shared_text", []):
+        donor = packages[donor_key]
+        if (donor.vcs.get("git", {}).get("sha1") is None or
+                donor.vcs["git"] != package.vcs.get("git") or
+                donor.manifest["package"].get("repository") != manifest.get("repository")):
+            raise ValueError(f"shared notice source changed for {package.key}")
+        draft.add_text(component, "shared repository notice", donor.source(path),
+                       donor.files[path], include=include)
+        root_text = True
+    if not root_text:
+        component["gaps"].append("No applicable package-level license text verified.")
+    for path, data in sorted(package.files.items()):
+        if (not source_area(path) or path.startswith(excluded) or
+                PurePosixPath(path).suffix.lower() not in SOURCE_SUFFIXES):
+            continue
+        for block, lines in source_headers(data):
+            draft.add_text(component, "source attribution", package.source(path), block,
+                           include=include, lines=lines)
+    for entry in curated.get("evidence", []):
+        path = entry["path"]
+        data = package.files[path]
+        if "lines" in entry:
+            data = source_excerpt(data, entry["lines"])
+        draft.add_text(component, entry["kind"], package.source(path), data,
+                       include=include and entry.get("include", False), lines=entry.get("lines"))
+    if package.name.startswith("icu_") and package.name.endswith("_data"):
+        component["context"].append("Published ICU4X data and Unicode license; see data/mod.rs "
+                                    "and the generation versions in the package README.")
+        for path in sorted(package.files):
+            if path == "README.md" or path.startswith("data/"):
+                component["source_references"].append(package.source(path))
+
+
+class CopyrightText(HTMLParser):
+    """Render Rust's generated report as text with its external source links."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.href = None
+
+    def handle_starttag(self, tag, attributes):
+        if tag == "a":
+            self.href = dict(attributes).get("href")
+        if tag in {"li", "br", "p", "pre", "h1", "h2", "h3", "h4", "tr", "details", "summary"}:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.href:
+            if self.href.startswith(("https://", "http://")):
+                self.parts.append(f" <{self.href}>")
+            self.href = None
+        if tag in {"li", "p", "pre", "h1", "h2", "h3", "h4", "td", "summary"}:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+    def render(self, data):
+        self.feed(data.decode())
+        self.close()
+        return (re.sub(r"\n{3,}", "\n\n", "".join(self.parts)).strip() + "\n").encode()
+
+
+def collect_rust(draft, toolchain, target, inputs, texts):
+    report_dir = toolchain / "share/doc/rust"
+    manifest = (toolchain / "lib/rustlib/multirust-channel-manifest.toml").read_bytes()
+    if digest(manifest) != RUST_MANIFEST_SHA256:
+        raise ValueError("pinned Rust distribution manifest changed")
+    channel = tomllib.loads(manifest.decode())
+    std = channel["pkg"]["rust-std"]["target"][target]
+    # The checksummed report inputs were obtained from the macOS arm64 docs distribution.
+    docs = channel["pkg"]["rust-docs"]["target"]["aarch64-apple-darwin"]
+    rustc = channel["pkg"]["rustc"]["target"][target]
+    for artifact in (std, rustc):
+        if f"-{RUST_VERSION}-{target}.tar.xz" not in artifact["xz_url"]:
+            raise ValueError("Rust distribution manifest is for a different version")
+    repo = f"https://github.com/rust-lang/rust/tree/{RUST_COMMIT}"
+    library = draft.component("rust-standard-library", RUST_VERSION, "runtime-inventory",
+                              std["xz_url"], std["xz_hash"], repository=f"{repo}/library",
+                              checksum_evidence="Rust distribution manifest")
+    host = draft.component("rust-toolchain", RUST_VERSION, "host-tool-inventory",
+                           rustc["xz_url"], rustc["xz_hash"], repository=repo,
+                           checksum_evidence="Rust distribution manifest")
+    for path, checksum in sorted(inputs.items()):
+        data = (report_dir / path).read_bytes()
+        if digest(data) != checksum:
+            raise ValueError(f"pinned Rust copyright input changed: {path}")
+        source = dict(path=f"share/doc/rust/{path}", sha256=checksum,
+                      source_url=docs["xz_url"], distribution_sha256=docs["xz_hash"])
+        if path == "COPYRIGHT.html":
+            host["notices"].append(dict(source, kind="complete toolchain report", in_notice=False))
+        else:
+            html = path.endswith(".html")
+            draft.add_text(library, "rendered standard-library report" if html else "Rust license",
+                           source, CopyrightText().render(data) if html else data, include=True)
+    for entry, data in texts:
+        draft.add_text(library, entry["kind"], entry, data, include=True)
+    library["gaps"].append("Reconcile the whole-library report with linked Rust runtime objects, "
+                           "compiler builtins, unwind and platform runtime inputs.")
+    host["gaps"].append("Toolchain-wide report is available for native audit. Archive checksums "
+                        "are manifest references and this run verifies the pinned report bytes.")
+
+
+def native_observations(stem):
+    if stem == "linux-x86_64":
+        return {"status": "awaiting Ubuntu 24.04 x86_64 native link and archive verification"}
+    with (HERE / "macos-objects.tsv").open() as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    return {
+        "status": "local macOS 27.2.1 arm64 link verified; macOS 15 candidate lane pending",
+        "runner_sha256": "8ade69155bc670db6c53d60c2a21166175916ae614a98ba2bbc751d926ab33c7",
+        "link_map_objects": rows,
+        "embedded_data": {
+            "webpki-roots-1.0.12": "All 112 published DER public key sequences matched.",
+            "icu_normalizer_data-2.4.0": "Whole byte literals matched four generated data files.",
+            "icu_properties_data-2.4.0": "Whole byte literals matched three generated data files.",
+        },
+    }
+
+
+def write_draft(out, stem, target, draft, queries):
+    observed = native_observations(stem)
+    header = [
+        "FINO THIRD-PARTY NOTICES — DRAFT FOR NATIVE RECONCILIATION",
+        f"Target: {target} | Features: mcp,sqlite | Rust: {RUST_VERSION}",
+        f"Cargo.lock SHA-256: {LOCK_SHA256}",
+        f"Audited runtime baseline: {AUDITED_REVISION}",
+        f"Native evidence: {observed['status']}.",
+        "This draft requires comparison against the release candidate.",
+        "First-party project license and Alpine guest are outside scope.",
+        "",
+    ]
+    for key, row in sorted(draft.components.items()):
+        included = sorted({n["notice_sha256"] for n in row["notices"] if n["in_notice"]})
+        if not included and not row["gaps"]:
+            continue
+        header.extend([f"{key} [{row['role']}]", f"  Source: {row['source_url']}",
+                       f"  SHA-256: {row['sha256']}"])
+        if row.get("declared_license"):
+            header.append(f"  Declared license: {row['declared_license']}")
+        header.extend(f"  {item}" for item in row.get("context", []))
+        header.extend(f"  Reference: {item['source_url']}" for item in row.get("source_references", [])
+                      if item["source_url"] != row["source_url"])
+        header.extend(f"  Review: {gap}" for gap in row["gaps"])
+        header.extend(f"  Text: {sha256}" for sha256 in included)
+        header.append("")
+    with (out / f"{stem}.draft.txt").open("wb") as stream:
+        stream.write("\n".join(header).encode())
+        for sha256, data in sorted(draft.texts.items()):
+            owners = ", ".join(sorted(draft.owners[sha256]))
+            stream.write(f"\n=== SHA-256 {sha256} | {owners} ===\n".encode())
+            stream.write(data)
+            stream.write(b"\n")
+    result = dict(schema_version=1, target=target, features=["mcp", "sqlite"],
+                  lock_sha256=LOCK_SHA256, rust_version=RUST_VERSION, rust_commit=RUST_COMMIT,
+                  rust_distribution_manifest_sha256=RUST_MANIFEST_SHA256,
+                  cargo_tree_edges=queries, audited_runtime_baseline=AUDITED_REVISION, native_link_evidence=observed,
+                  text_owners={key: sorted(owners) for key, owners in draft.owners.items()},
+                  components=[draft.components[k] for k in sorted(draft.components)])
+    (out / f"{stem}.source-map.json").write_bytes(json_bytes(result))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--toolchain", required=True, type=Path, help="installed Rust 1.100.1 root")
+    parser.add_argument("--registry-cache", required=True, type=Path, help="directory of .crate archives")
+    parser.add_argument("--out", required=True, type=Path, help="new draft-only output directory")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    if (ROOT / "release/notices").resolve() in (out, *out.parents):
+        parser.error("use a draft directory outside release/notices")
+    if args.out.exists() or args.out.is_symlink():
+        parser.error("output directory already exists")
+    toolchain = args.toolchain.resolve()
+    cargo = toolchain / "bin/cargo"
+    env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_TERM_COLOR="never",
+               RUSTC=str(toolchain / "bin/rustc"))
+    try:
+        version = run([env["RUSTC"], "-vV"], env).splitlines()
+        if not {f"release: {RUST_VERSION}", f"commit-hash: {RUST_COMMIT}"} <= set(version):
+            raise ValueError("expected the pinned Rust 1.100.1 compiler")
+        lock = (ROOT / "Cargo.lock").read_bytes()
+        if digest(lock) != LOCK_SHA256:
+            raise ValueError("Cargo.lock changed; review notice inputs and update the lock pin")
+        locked = {(p["name"], p["version"]): p for p in tomllib.loads(lock.decode())["package"]}
+        inputs = json.loads((HERE / "inputs.json").read_bytes())
+        curated_texts = load_curated_texts()
+        packages = {}
+        results = {}
+        for stem, target in TARGETS.items():
+            trees, queries = cargo_graph(cargo, target, env, locked)
+            draft = Draft()
+            for key in sorted(trees["with-dev"]):
+                row = locked[key]
+                if "source" not in row:
+                    if key[0] != "fino":
+                        raise ValueError(f"unexpected workspace member in notice scope: {key}")
+                    continue
+                package_key = f"{key[0]}-{key[1]}"
+                if package_key not in packages:
+                    packages[package_key] = Package(row, args.registry_cache)
+            for key in sorted(trees["with-dev"]):
+                if "source" not in locked[key]:
+                    continue
+                package = packages[f"{key[0]}-{key[1]}"]
+                curated = inputs["packages"].get(package.key, {})
+                scopes = [name for name, nodes in trees.items() if key in nodes]
+                if key not in trees["release"]:
+                    role = "dev-only"
+                elif "role" in curated:
+                    role = curated["role"]
+                elif package.manifest.get("lib", {}).get("proc-macro", False):
+                    role = "host-proc-macro"
+                elif key in trees["target-normal"]:
+                    role = "target-normal"
+                elif key not in trees["normal-build-without-macros"]:
+                    role = "proc-macro-path-only"
+                else:
+                    role = "build-path-only"
+                collect_package(draft, package, role, scopes, curated, packages,
+                                curated_texts.get(package.key, []), target)
+            for key, entry in sorted(inputs["workspace"].items()):
+                component = draft.component(key, entry["version"], "native-input",
+                                            entry["source_url"], entry["source_sha256"],
+                                            context=entry["context"])
+                for path, notice in entry["notices"].items():
+                    data = (ROOT / path).read_bytes()
+                    checksum = notice["sha256"]
+                    if digest(data) != checksum:
+                        raise ValueError(f"workspace notice changed: {path}")
+                    source = dict(path=path, sha256=checksum,
+                                  source_url=f"https://github.com/joshrotenberg/fino/blob/{AUDITED_REVISION}/{path}")
+                    lines = notice.get("lines")
+                    if lines:
+                        data = source_excerpt(data, lines)
+                    draft.add_text(component, "vendored notice", source, data, include=True, lines=lines)
+            collect_rust(draft, toolchain, target, inputs["rust_report_sha256"],
+                         curated_texts["rust-standard-library"])
+            results[stem] = (target, draft, queries)
+        unmapped = curated_texts.keys() - {
+            key for _, draft, _ in results.values() for key in draft.components
+        }
+        if unmapped:
+            raise ValueError(f"curated notice components absent from both targets: {sorted(unmapped)}")
+        with tempfile.TemporaryDirectory(prefix="fino-notices-", dir=out.parent) as scratch:
+            staged = Path(scratch) / "draft"
+            staged.mkdir()
+            for stem, (target, draft, queries) in results.items():
+                write_draft(staged, stem, target, draft, queries)
+            # Reserve the destination so a concurrent caller cannot replace an existing directory.
+            out.mkdir()
+            try:
+                staged.replace(out)
+            except OSError:
+                out.rmdir()
+                raise
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        parser.exit(1, f"notice draft failed: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

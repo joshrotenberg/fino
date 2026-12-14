@@ -1,0 +1,164 @@
+{
+  "full_moon-3.1.0": [
+    {
+      "file": "full-moon-MPL-2.0.txt",
+      "sha256": "70649508b8f902be00ba1fe9c7ab1b89b378e51826bed1bed6aa94f43ccbe51a",
+      "source_url": "https://github.com/Kampfkarren/full-moon/blob/1315b2988b5127f619ca81539d4c29b449fbc3db/LICENSE.md",
+      "path": "LICENSE.md",
+      "kind": "MPL 2.0 text from the pinned parser repository",
+      "revision": "1315b2988b5127f619ca81539d4c29b449fbc3db"
+    }
+  ],
+  "full_moon_derive-0.11.0": [
+    {
+      "file": "full-moon-MPL-2.0.txt",
+      "sha256": "70649508b8f902be00ba1fe9c7ab1b89b378e51826bed1bed6aa94f43ccbe51a",
+      "source_url": "https://github.com/Kampfkarren/full-moon/blob/1315b2988b5127f619ca81539d4c29b449fbc3db/LICENSE.md",
+      "path": "LICENSE.md",
+      "kind": "MPL 2.0 text from the pinned parser repository",
+      "revision": "1315b2988b5127f619ca81539d4c29b449fbc3db"
+    }
+  ],
+  "uuid-simd-0.8.0": [
+    {
+      "file": "simd-MIT.txt",
+      "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+      "source_url": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
+      "path": "LICENSE",
+      "kind": "upstream workspace license",
+      "revision": "d74c030d9dc4f3cae02146d1f497ff62726ef09a"
+    }
+  ],
+  "vsimd-0.8.0": [
+    {
+      "file": "simd-MIT.txt",
+      "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+      "source_url": "https://github.com/Nugine/simd/blob/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
+      "path": "LICENSE",
+      "kind": "upstream workspace license",
+      "revision": "d74c030d9dc4f3cae02146d1f497ff62726ef09a"
+    }
+  ],
+  "objc2-core-foundation-0.3.2": [
+    {
+      "file": "objc2-LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "source_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+      "path": "LICENSE.md",
+      "kind": "workspace licensing statement and SDK caveat",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b"
+    }
+  ],
+  "objc2-core-services-0.3.2": [
+    {
+      "file": "objc2-LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+      "source_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+      "path": "LICENSE.md",
+      "kind": "workspace licensing statement and SDK caveat",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b"
+    }
+  ],
+  "yasna-0.5.2": [
+    {
+      "file": "yasna-MIT.txt",
+      "sha256": "2a7df90e60fd5512b8bca35d3ce90e068f21c52d962855053fd1d9e2e7ca0f16",
+      "source_url": "https://github.com/qnighy/yasna.rs/blob/b7e65f9a4c317494cce2d18ea02b3d6eaaea7985/LICENSE-MIT",
+      "path": "LICENSE-MIT",
+      "kind": "development package license",
+      "revision": "b7e65f9a4c317494cce2d18ea02b3d6eaaea7985"
+    }
+  ],
+  "aws-lc-sys-0.47.0": [
+    {
+      "file": "aws-lc-NOTICE.txt",
+      "sha256": "f97c469fa666b51b3dae2e1530504a5ee73bbf47b980aa76746d26c271dd591d",
+      "source_url": "https://github.com/aws/aws-lc/blob/cd481c207e38f06aeb5766f4a1cdfce10a4c0af8/NOTICE",
+      "path": "NOTICE",
+      "kind": "native upstream notice",
+      "revision": "cd481c207e38f06aeb5766f4a1cdfce10a4c0af8"
+    },
+    {
+      "file": "s2n-bignum-NOTICE.txt",
+      "sha256": "d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287",
+      "source_url": "https://github.com/aws/aws-lc/blob/cd481c207e38f06aeb5766f4a1cdfce10a4c0af8/third_party/s2n-bignum/s2n-bignum-imported/NOTICE",
+      "path": "third_party/s2n-bignum/s2n-bignum-imported/NOTICE",
+      "kind": "native upstream notice",
+      "revision": "cd481c207e38f06aeb5766f4a1cdfce10a4c0af8"
+    },
+    {
+      "file": "s2n-bignum-LICENSE.txt",
+      "sha256": "41c6380384dc6065456d01405ef0b43e5fe39ba1bccc4ec67801cc66142728e5",
+      "source_url": "https://github.com/aws/aws-lc/blob/cd481c207e38f06aeb5766f4a1cdfce10a4c0af8/third_party/s2n-bignum/s2n-bignum-imported/LICENSE",
+      "path": "third_party/s2n-bignum/s2n-bignum-imported/LICENSE",
+      "kind": "native upstream notice",
+      "revision": "cd481c207e38f06aeb5766f4a1cdfce10a4c0af8"
+    },
+    {
+      "file": "jitterentropy-LICENSE.txt",
+      "sha256": "088d208b9d22530691f1e9406a85dd7f6f5a42e3cf23d3d6df6582408e3840f7",
+      "source_url": "https://github.com/aws/aws-lc/blob/cd481c207e38f06aeb5766f4a1cdfce10a4c0af8/third_party/jitterentropy/jitterentropy-library/LICENSE",
+      "path": "third_party/jitterentropy/jitterentropy-library/LICENSE",
+      "kind": "native upstream notice",
+      "revision": "cd481c207e38f06aeb5766f4a1cdfce10a4c0af8"
+    }
+  ],
+  "rust-standard-library": [
+    {
+      "file": "rust-compiler-builtins-LICENSE.txt",
+      "sha256": "ab6eec6caf0fa5775e411c7a8bc6a45c4ef2956b0980b157ab74fc5cd62a928b",
+      "source_url": "https://github.com/rust-lang/rust/blob/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/compiler-builtins/LICENSE.txt",
+      "path": "library/compiler-builtins/LICENSE.txt",
+      "kind": "compiler builtins and LLVM exception",
+      "revision": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"
+    },
+    {
+      "file": "rust-backtrace-MIT.txt",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+      "source_url": "https://github.com/rust-lang/backtrace-rs/blob/d902726a1dcdc1e1c66f73d1162181b5423c645b/LICENSE-MIT",
+      "path": "LICENSE-MIT",
+      "kind": "std backtrace submodule notice",
+      "revision": "d902726a1dcdc1e1c66f73d1162181b5423c645b"
+    },
+    {
+      "file": "addr2line-0.27.1-MIT.txt",
+      "sha256": "e99d88d232bf57d70f0fb87f6b496d44b6653f99f8a63d250a54c61ea4bcde40",
+      "source_url": "https://static.crates.io/crates/addr2line/addr2line-0.27.1.crate",
+      "path": "addr2line-0.27.1/LICENSE-MIT",
+      "kind": "standard-library dependency notice from the Rust library lockfile",
+      "package_sha256": "e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4"
+    },
+    {
+      "file": "gimli-0.34.0-MIT.txt",
+      "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0",
+      "source_url": "https://static.crates.io/crates/gimli/gimli-0.34.0.crate",
+      "path": "gimli-0.34.0/LICENSE-MIT",
+      "kind": "standard-library dependency notice from the Rust library lockfile",
+      "package_sha256": "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
+    },
+    {
+      "file": "hashbrown-0.17.1-MIT.txt",
+      "sha256": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2",
+      "source_url": "https://static.crates.io/crates/hashbrown/hashbrown-0.17.1.crate",
+      "path": "hashbrown-0.17.1/LICENSE-MIT",
+      "kind": "standard-library dependency notice from the Rust library lockfile",
+      "package_sha256": "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+    },
+    {
+      "file": "object-0.39.1-MIT.txt",
+      "sha256": "0b74dfa0bcee5c420c6b7f67b4b2658f9ab8388c97b8e733975f2cecbdd668a6",
+      "source_url": "https://static.crates.io/crates/object/object-0.39.1.crate",
+      "path": "object-0.39.1/LICENSE-MIT",
+      "kind": "standard-library dependency notice from the Rust library lockfile",
+      "package_sha256": "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+    },
+    {
+      "file": "rustc-demangle-0.1.28-MIT.txt",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+      "source_url": "https://static.crates.io/crates/rustc-demangle/rustc-demangle-0.1.28.crate",
+      "path": "rustc-demangle-0.1.28/LICENSE-MIT",
+      "kind": "standard-library dependency notice from the Rust library lockfile",
+      "package_sha256": "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
+    }
+  ]
+}
