@@ -12,6 +12,8 @@ python3 release/notice-draft/generate.py \
 
 The output directory must be new and its parent must exist. One run produces `macos-arm64.draft.txt`, `linux-x86_64.draft.txt` and a corresponding `.source-map.json` for each. Keep these drafts outside the packaging input directory. The approved notice paths are `release/notices/macos-arm64.txt` and `release/notices/linux-x86_64.txt`. [Packaging inputs](../README.md)
 
+Use a clean Cargo registry source directory. Extra files, including profiling output from prior builds, cause verification to stop. An isolated `CARGO_HOME` populated by the fetch command above supplies a fresh source directory.
+
 ### Reading the evidence
 
 - Cargo's offline, locked, target-filtered `mcp,sqlite` trees establish reachability. The map records the generating Git revision and dirty state, the separate audited runtime baseline, and each package's query memberships. Use a clean checkout and an external output directory to reproduce the same bytes. `target-normal` means a normal path with proc macros excluded. `proc-macro-path-only` and `build-path-only` describe paths visible after subtracting the smaller trees. Host proc-macro packages carry their notice texts conservatively because they can emit code into a target crate. Shared dependencies may also run on the host. `dev-only` means the package was added by the all-edge query.
@@ -20,6 +22,8 @@ The output directory must be new and its parent must exist. One run produces `ma
 - The Rust runtime draft renders the pinned standard-library report and carries the license files for its in-tree terms. The map separately pins the complete toolchain report for audit and records distribution URLs and checksums from the pinned manifest. The installed rustc component manifest identifies the report and license files. Those entries point to the generating host’s compiler archive. Standard-library distribution references use the intended release target. The installed report bytes are checked. Reconcile runtime objects, compiler builtins, unwind and platform libraries against native evidence.
 
 ### Native evidence and remaining gates
+
+The Luau checkout fingerprint covers every file under `vendor/luau-analysis` and `crates/fino/native`, plus `crates/fino/build.rs`. For each repository-relative path in lexical order, the fingerprint hashes the UTF-8 path, a NUL byte and the 32-byte SHA-256 digest of its contents with CRLF normalized to LF. Changes to these inputs require a fresh comparison with the upstream archive and the native build before updating the fingerprint.
 
 The local macOS arm64 binary was byte-identical after repeating its native link with a linker map. This verified bundled SQLite, Luau, native crypto and Rust runtime inputs. Separate byte comparisons identified the CA trust anchors and compiled-in ICU data. The source map includes the local object table. Both release lanes still need the actual candidate binary, matching notices and an archive extraction check. The Ubuntu 24.04 link is pending. [Native evidence and commands](native-evidence.md)
 

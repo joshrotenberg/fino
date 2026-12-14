@@ -43,6 +43,29 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def source_files(path):
+    if path.is_symlink():
+        raise ValueError(f"unexpected symlink in source inputs: {path}")
+    if path.is_file():
+        yield path
+    elif path.is_dir():
+        for child in path.iterdir():
+            yield from source_files(child)
+    else:
+        raise ValueError(f"expected source file or directory: {path}")
+
+
+def verify_native_sources(inputs):
+    files = (path for root in inputs["paths"] for path in source_files(ROOT / root))
+    fingerprint = hashlib.sha256()
+    for path in sorted(files, key=lambda p: p.relative_to(ROOT).as_posix()):
+        name = path.relative_to(ROOT).as_posix().encode()
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+        fingerprint.update(name + b"\0" + hashlib.sha256(data).digest())
+    if fingerprint.hexdigest() != inputs["sha256"]:
+        raise ValueError("native Luau source inputs differ from the audited tree")
+
+
 def pinned_checkout_bytes(path, expected):
     data = path.read_bytes()
     if digest(data) == expected:
@@ -127,10 +150,15 @@ class Package:
                     relative = path.relative_to(self.key).as_posix()
                     if relative in self.files:
                         raise ValueError(f"duplicate archive member in {self.key}: {relative}")
-                    data = archive.extractfile(entry).read()
-                    if (resolved_root / relative).read_bytes() != data:
-                        raise ValueError(f"resolved package bytes differ: {self.key}/{relative}")
-                    self.files[relative] = data
+                    self.files[relative] = archive.extractfile(entry).read()
+        resolved_files = {path.relative_to(resolved_root).as_posix()
+                          for path in source_files(resolved_root)}
+        extra = resolved_files - self.files.keys() - {".cargo-ok", ".cargo-checksum.json"}
+        if extra:
+            raise ValueError(f"unexpected resolved package file: {self.key}/{min(extra)}")
+        for relative, expected in self.files.items():
+            if (resolved_root / relative).read_bytes() != expected:
+                raise ValueError(f"resolved package bytes differ: {self.key}/{relative}")
         self.manifest = tomllib.loads(self.files["Cargo.toml"].decode())
         self.vcs = json.loads(self.files.get(".cargo_vcs_info.json", b"{}"))
 
@@ -453,6 +481,8 @@ def main():
         lock = pinned_checkout_bytes(ROOT / "Cargo.lock", LOCK_SHA256)
         locked = {(p["name"], p["version"]): p for p in tomllib.loads(lock.decode())["package"]}
         inputs = json.loads((HERE / "inputs.json").read_bytes())
+        for entry in inputs["workspace"].values():
+            verify_native_sources(entry["checkout_inputs"])
         curated_texts = load_curated_texts()
         packages = {}
         results = {}
@@ -494,6 +524,7 @@ def main():
                 component = draft.component(key, entry["version"], "native-input",
                                             entry["source_url"], entry["source_sha256"],
                                             context=entry["context"])
+                component["checkout_inputs"] = entry["checkout_inputs"]
                 for path, notice in entry["notices"].items():
                     checksum = notice["sha256"]
                     data = pinned_checkout_bytes(ROOT / path, checksum)
