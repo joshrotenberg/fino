@@ -102,19 +102,26 @@ def cargo_graph(cargo, target, env, locked):
     for item in metadata["packages"]:
         resolved[item["name"], item["version"]].append(item)
     trees = {}
+    release_features = defaultdict(set)
     for name, edges in queries.items():
         tree = run([cargo, "tree", "--locked", "--offline", "-p", "fino", "--features",
                     "mcp,sqlite", "--target", target, "-e", edges, "--prefix", "none",
-                    "--format", "{p}"], env)
+                    "--format", "{p} [{f}]"], env)
         keys = set()
         for line in tree.splitlines():
-            name_and_version = line.split(" ", 2)[:2]
+            identity, marker, features = line.removesuffix(" (*)").rpartition(" [")
+            if not marker or not features.endswith("]"):
+                raise ValueError(f"unexpected Cargo feature listing for {target}: {line}")
+            name_and_version = identity.split(" ", 2)[:2]
             if len(name_and_version) != 2 or not name_and_version[1].startswith("v"):
                 raise ValueError(f"unexpected Cargo tree entry for {target}: {line}")
             key = (name_and_version[0], name_and_version[1][1:])
             if key not in locked:
                 raise ValueError(f"package absent from Cargo.lock for {target}: {line}")
             keys.add(key)
+            if name == "release":
+                package_key = f"{key[0]}-{key[1]}"
+                release_features[package_key].add(tuple(sorted(filter(None, features[:-1].split(",")))))
         trees[name] = keys
 
     roots = {}
@@ -126,7 +133,7 @@ def cargo_graph(cargo, target, env, locked):
         if candidates[0]["source"] is None and manifest != ROOT / "crates/fino/Cargo.toml":
             raise ValueError(f"unexpected workspace source for {key[0]} {key[1]}")
         roots[key] = manifest.parent
-    return trees, queries, roots
+    return trees, queries, roots, release_features
 
 
 class Package:
@@ -253,11 +260,11 @@ def load_curated_texts():
     return texts
 
 
-def collect_package(draft, package, role, scopes, curated, packages, texts, target):
+def collect_package(draft, package, role, scopes, curated, packages, texts, target, release_features):
     manifest = package.manifest["package"]
     component = draft.component(
         package.key, package.version, role, package.url, package.checksum,
-        cargo_trees=scopes, declared_license=manifest.get("license"),
+        cargo_trees=scopes, release_feature_sets=sorted(release_features), declared_license=manifest.get("license"),
         proc_macro=package.manifest.get("lib", {}).get("proc-macro", False),
         repository=manifest.get("repository"), published_vcs=package.vcs,
         context=curated.get("context", []), source_references=curated.get("sources", []))
@@ -501,7 +508,13 @@ def main():
         packages = {}
         results = {}
         for stem, target in TARGETS.items():
-            trees, queries, roots = cargo_graph(cargo, target, env, locked)
+            trees, queries, roots, release_features = cargo_graph(cargo, target, env, locked)
+            for key, selection in inputs["packages"].items():
+                if "required_release_features" in selection:
+                    actual = release_features.get(key, set())
+                    if actual != {tuple(sorted(selection["required_release_features"]))}:
+                        raise ValueError(f"release features differ from the audited set for "
+                                         f"{key} on {target}: {sorted(actual)}")
             draft = Draft()
             for key in sorted(trees["with-dev"]):
                 row = locked[key]
@@ -533,7 +546,7 @@ def main():
                 else:
                     role = "build-path-only"
                 collect_package(draft, package, role, scopes, curated, packages,
-                                curated_texts.get(package.key, []), target)
+                                curated_texts.get(package.key, []), target, release_features[package.key])
             for key, entry in sorted(inputs["workspace"].items()):
                 component = draft.component(key, entry["version"], "native-input",
                                             entry["source_url"], entry["source_sha256"],
