@@ -350,6 +350,21 @@
           "declared_license": "MIT"
         },
         {
+          "source_url": "https://github.com/madsmtm/objc2/issues/826#issuecomment-6103078978",
+          "kind": "old-version license declarations",
+          "scope": "The maintainer confirms the declared license field for earlier crate versions."
+        },
+        {
+          "source_url": "https://github.com/madsmtm/objc2/issues/826#issuecomment-6107377999",
+          "kind": "contributor attribution",
+          "scope": "The maintainer identifies other contributors and does not confirm the completeness of the later copyright notice."
+        },
+        {
+          "source_url": "https://github.com/madsmtm/objc2/issues/895#issuecomment-6876834113",
+          "kind": "project position on compiled bindings",
+          "scope": "The maintainer describes the project's grant as limited to rights it can grant. Permission under Apple's SDK terms remains unresolved."
+        },
+        {
           "source_url": "https://github.com/joshrotenberg/fino/issues/144#issuecomment-7706279097",
           "kind": "retained macOS binary evidence",
           "dynamic_framework_import_count": 33,
@@ -391,6 +406,21 @@
           "source_url": "https://github.com/notify-rs/notify/blob/7edda71990a9c7f05c3e5e64cf873e1f0652d858/notify/src/fsevent.rs#L817",
           "kind": "notify 9.0.0 use of generated bindings",
           "observation": "The notify call uses generated declarations for FSEventStreamCreate, constructs the generated context and uses generated flags."
+        },
+        {
+          "source_url": "https://github.com/madsmtm/objc2/issues/826#issuecomment-6103078978",
+          "kind": "old-version license declarations",
+          "scope": "The maintainer confirms the declared license field for earlier crate versions."
+        },
+        {
+          "source_url": "https://github.com/madsmtm/objc2/issues/826#issuecomment-6107377999",
+          "kind": "contributor attribution",
+          "scope": "The maintainer identifies other contributors and does not confirm the completeness of the later copyright notice."
+        },
+        {
+          "source_url": "https://github.com/madsmtm/objc2/issues/895#issuecomment-6876834113",
+          "kind": "project position on compiled bindings",
+          "scope": "The maintainer describes the project's grant as limited to rights it can grant. Permission under Apple's SDK terms remains unresolved."
         },
         {
           "source_url": "https://github.com/joshrotenberg/fino/issues/144#issuecomment-7706279097",
