@@ -13,7 +13,8 @@ cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite
   --message-format=json-render-diagnostics > "$evidence/build.jsonl"
 cp "$CARGO_TARGET_DIR/release/fino" "$evidence/fino"
 cargo +1.100.1 rustc --locked --release -p fino --bin fino --features mcp,sqlite \
-  --message-format=json-render-diagnostics -- -C "link-arg=-Wl,-map,$evidence/link.map" \
+  --message-format=json-render-diagnostics -- -C link-arg=-Xlinker -C link-arg=-map \
+  -C link-arg=-Xlinker -C "link-arg=$evidence/link.map" \
   > "$evidence/link.jsonl"
 cmp "$evidence/fino" "$CARGO_TARGET_DIR/release/fino"
 shasum -a 256 "$evidence/fino"
