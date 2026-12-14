@@ -327,6 +327,12 @@ FINO_COMPAT_LUNE=/path/to/lune FINO_COMPAT_LUTE=/path/to/lute \
 
 The pinned Lune 0.11.2 TCP client accepted IPv4 TTL values 1, 64, and 255 on macOS arm64. Its IPv4 probe also accepted zero, the numeric string `"42"`, and `4294967295`. It rejected 256 and every explicit TTL on the IPv6 loopback peer. Fino accepts numeric integers from 1 through 255 on both address families. Its tests read the OS setting back for IPv4 and IPv6, compare omission against the OS default, and verify the setting after a TLS handshake. [TTL API](tcp.md#socket-ttl) · [Lune implementation](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-net/src/client/mod.rs#L38-L48) · [Pinned probe](../crates/fino/examples/runtime-compat/lune-tcp-ttl.luau)
 
+## NetRay compiler migration
+
+The opt-in NetRay fixture compares the pinned upstream Lune CLI with a thin
+Fino caller in direct, source standalone, and bytecode standalone modes.
+[Local verifier, input pins, and migration boundaries](../crates/fino/examples/runtime-compat/netray/README.md)
+
 ## First compatibility choices
 
 - **`@lune/*`.** The first adapters cover read-only filesystem access and captured `process.exec`. They reuse Fino providers so the caller decides what access is available. Lune's filesystem crate exposes an mlua table and uses an async runtime for I/O. Its source is MPL-2.0. The Fino adapters use the public API shape and call existing Fino code. [Lune filesystem source](https://github.com/lune-org/lune/tree/v0.11.2/crates/lune-std-fs) · [Lune license](https://github.com/lune-org/lune/blob/v0.11.2/LICENSE.txt)
