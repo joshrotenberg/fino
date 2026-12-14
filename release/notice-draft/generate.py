@@ -308,9 +308,8 @@ def collect_rust(draft, toolchain, target, host_triple, inputs, texts):
         raise ValueError("pinned Rust distribution manifest changed")
     channel = tomllib.loads(manifest.decode())
     std = channel["pkg"]["rust-std"]["target"][target]
-    docs = channel["pkg"]["rust-docs"]["target"][host_triple]
     rustc = channel["pkg"]["rustc"]["target"][host_triple]
-    for artifact, triple in ((std, target), (rustc, host_triple), (docs, host_triple)):
+    for artifact, triple in ((std, target), (rustc, host_triple)):
         if f"-{RUST_VERSION}-{triple}.tar.xz" not in artifact["xz_url"]:
             raise ValueError("Rust distribution manifest is for a different version")
     repo = f"https://github.com/rust-lang/rust/tree/{RUST_COMMIT}"
@@ -320,12 +319,16 @@ def collect_rust(draft, toolchain, target, host_triple, inputs, texts):
     host = draft.component("rust-toolchain", RUST_VERSION, "host-tool-inventory",
                            rustc["xz_url"], rustc["xz_hash"], repository=repo, host=host_triple,
                            checksum_evidence="Rust distribution manifest")
+    component_manifest = toolchain / "lib/rustlib" / f"manifest-rustc-{host_triple}"
+    compiler_files = set(component_manifest.read_text().splitlines())
     for path, checksum in sorted(inputs.items()):
+        if f"file:share/doc/rust/{path}" not in compiler_files:
+            raise ValueError(f"copyright input missing from rustc component manifest: {path}")
         data = (report_dir / path).read_bytes()
         if digest(data) != checksum:
             raise ValueError(f"pinned Rust copyright input changed: {path}")
         source = dict(path=f"share/doc/rust/{path}", sha256=checksum,
-                      source_url=docs["xz_url"], distribution_sha256=docs["xz_hash"])
+                      source_url=rustc["xz_url"], distribution_sha256=rustc["xz_hash"])
         if path == "COPYRIGHT.html":
             host["notices"].append(dict(source, kind="complete toolchain report", in_notice=False))
         else:
