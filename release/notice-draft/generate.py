@@ -37,6 +37,9 @@ COPYRIGHT = re.compile(r"\bcopyright\s*(?:\(c\)|©|\d{4}|(?-i:[A-Z][a-z]))|©\s*
 LEGAL = re.compile(r"permission is hereby|redistribution and use|public domain|"
                    r"spdx-license-identifier|creativecommons.org/public-?domain", re.I)
 LEADING_COMMENT = re.compile(r"\s*(/\*.*?\*/|(?:(?:[ \t]*(?://|# |; )[^\n]*)(?:\n|$))+)", re.S)
+ASM_DIRECTIVE = re.compile(r"\s*#[ \t]*(?:include|if|ifdef|ifndef|elif|else|endif|"
+                           r"define|undef|pragma|error)\b[^\n]*(?:\n|$)")
+AUTHOR = re.compile(r"\b(?:written by|authors?\s*:)", re.I)
 
 
 def digest(data):
@@ -210,15 +213,21 @@ def source_excerpt(data, lines):
     return b"".join(parts[first - 1:last])
 
 
-def source_headers(data):
-    """Yield exact leading legal comment blocks and their line ranges."""
+def source_headers(data, *, assembly=False):
+    """Yield legal comments in the source preamble, including preprocessed assembly."""
     text = data.decode("utf-8", errors="surrogateescape")
     offset = 0
-    while match := LEADING_COMMENT.match(text, offset):
+    while True:
+        if assembly and (directive := ASM_DIRECTIVE.match(text, offset)):
+            offset = directive.end()
+            continue
+        match = LEADING_COMMENT.match(text, offset)
+        if not match:
+            break
         start, end = match.span(1)
         offset = match.end()
         block = match[1]
-        if COPYRIGHT.search(block) or LEGAL.search(block):
+        if COPYRIGHT.search(block) or LEGAL.search(block) or (assembly and AUTHOR.search(block)):
             try:
                 raw = block.encode("utf-8")
             except UnicodeEncodeError:
@@ -301,7 +310,7 @@ def collect_package(draft, package, role, scopes, curated, packages, texts, targ
         if (not source_area(path) or path.startswith(excluded) or
                 PurePosixPath(path).suffix.lower() not in SOURCE_SUFFIXES):
             continue
-        for block, lines, span in source_headers(data):
+        for block, lines, span in source_headers(data, assembly=path.lower().endswith(".s")):
             source = dict(package.source(path), source_byte_range=span)
             draft.add_text(component, "source attribution", source, block,
                            include=include, lines=lines)
