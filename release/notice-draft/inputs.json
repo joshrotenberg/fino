@@ -4,13 +4,226 @@
       "context": [
         "The sys wrapper ships AWS-LC, including BoringSSL/OpenSSL-derived code, Fiat, s2n-bignum, mlkem-native, mldsa-native and reference code.",
         "The pinned AWS-LC sources supply the parent NOTICE, the s2n-bignum LICENSE and NOTICE, and the jitterentropy LICENSE omitted from the archive.",
-        "The two cc builder source lists are build configuration evidence. Source headers also cover conservative CMake and generated-assembly inputs. They require native reconciliation."
+        "The two cc builder source lists are build configuration evidence. The mapped assembly generator excerpts retain upstream credits for non-test generated assembly in each list. The packaged CMake perlasm rules identify the corresponding Perl sources. Source headers also cover conservative CMake and generated-assembly inputs. They require native reconciliation."
       ],
       "evidence": [
         {"path": "builder/cc_builder/apple_aarch64.rs", "kind": "macOS cc build source list"},
         {"path": "builder/cc_builder/linux_x86_64.rs", "kind": "GNU/Linux cc build source list"},
-        {"path": "aws-lc/sources.cmake", "kind": "CMake source list"}
+        {"path": "aws-lc/sources.cmake", "kind": "CMake source list"},
+        {"path": "aws-lc/crypto/CMakeLists.txt", "kind": "assembly generation rules"},
+        {"path": "aws-lc/crypto/fipsmodule/CMakeLists.txt", "kind": "assembly generation rules"}
       ],
+      "evidence_by_target": {
+        "aarch64-apple-darwin": [
+          {
+            "path": "aws-lc/crypto/chacha/asm/chacha-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/chacha/chacha-armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/cipher_extra/asm/chacha20_poly1305_armv8.pl",
+            "kind": "assembly generator attribution", "lines": [3, 10], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/cipher_extra/chacha20_poly1305_armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/aes/asm/aesv8-armx.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/aesv8-armx.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/aes/asm/vpaes-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [2, 17], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/vpaes-armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/bn/asm/armv8-mont.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/armv8-mont.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/bn/asm/bn-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [2, 3], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/bn-armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/ec/asm/p256-armv8-asm.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/p256-armv8-asm.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/ec/asm/p256_beeu-armv8-asm.pl",
+            "kind": "assembly generator attribution", "lines": [1, 2], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/p256_beeu-armv8-asm.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/md5/asm/md5-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [2, 4], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/md5-armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/modes/asm/aesv8-gcm-armv8-unroll8.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/aesv8-gcm-armv8-unroll8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/modes/asm/aesv8-gcm-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [3, 9], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/aesv8-gcm-armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/modes/asm/ghash-neon-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [2, 7], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/ghash-neon-armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/modes/asm/ghashv8-armx.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/ghashv8-armx.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/rand/asm/rndr-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [3, 4], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/rndr-armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/sha/asm/keccak1600-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [2, 7], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/keccak1600-armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/sha/asm/sha1-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/sha1-armv8.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/sha/asm/sha512-armv8.pl",
+            "kind": "assembly generator attribution", "lines": [2, 7], "include": true,
+            "generates": ["aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/sha256-armv8.S", "aws-lc/generated-src/ios-aarch64/crypto/fipsmodule/sha512-armv8.S"]
+          }
+        ],
+        "x86_64-unknown-linux-gnu": [
+          {
+            "path": "aws-lc/crypto/chacha/asm/chacha-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/chacha/chacha-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/cipher_extra/asm/aes128gcmsiv-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [3, 5], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/cipher_extra/aes128gcmsiv-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/cipher_extra/asm/aesni-sha1-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/cipher_extra/aesni-sha1-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/cipher_extra/asm/aesni-sha256-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/cipher_extra/aesni-sha256-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/cipher_extra/asm/chacha20_poly1305_x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [3, 10], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/cipher_extra/chacha20_poly1305_x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/aes/asm/aesni-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/aesni-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/aes/asm/aesni-xts-avx512.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/aesni-xts-avx512.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/aes/asm/vpaes-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 16], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/vpaes-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/bn/asm/rsaz-2k-avx512.pl",
+            "kind": "assembly generator attribution", "lines": [1, 6], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/rsaz-2k-avx512.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/bn/asm/rsaz-3k-avx512.pl",
+            "kind": "assembly generator attribution", "lines": [1, 6], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/rsaz-3k-avx512.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/bn/asm/rsaz-4k-avx512.pl",
+            "kind": "assembly generator attribution", "lines": [1, 6], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/rsaz-4k-avx512.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/bn/asm/rsaz-avx2.pl",
+            "kind": "assembly generator attribution", "lines": [2, 25], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/rsaz-avx2.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/bn/asm/x86_64-mont.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/x86_64-mont.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/bn/asm/x86_64-mont5.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/x86_64-mont5.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/ec/asm/p256-x86_64-asm.pl",
+            "kind": "assembly generator attribution", "lines": [2, 11], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/p256-x86_64-asm.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/ec/asm/p256_beeu-x86_64-asm.pl",
+            "kind": "assembly generator attribution", "lines": [1, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/p256_beeu-x86_64-asm.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/md5/asm/md5-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 7], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/md5-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/modes/asm/aesni-gcm-avx512.pl",
+            "kind": "assembly generator attribution", "lines": [1, 16], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/aesni-gcm-avx512.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/modes/asm/aesni-gcm-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 31], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/aesni-gcm-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/modes/asm/ghash-ssse3-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 4], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/ghash-ssse3-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/modes/asm/ghash-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/ghash-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/rand/asm/rdrand-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [3, 4], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/rdrand-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/sha/asm/sha1-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/sha1-x86_64.S"]
+          },
+          {
+            "path": "aws-lc/crypto/fipsmodule/sha/asm/sha512-x86_64.pl",
+            "kind": "assembly generator attribution", "lines": [2, 8], "include": true,
+            "generates": ["aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/sha256-x86_64.S", "aws-lc/generated-src/linux-x86_64/crypto/fipsmodule/sha512-x86_64.S"]
+          }
+        ]
+      },
       "exclude_by_target": {
         "aarch64-apple-darwin": [
           "aws-lc/generated-src/linux-", "aws-lc/generated-src/win-",

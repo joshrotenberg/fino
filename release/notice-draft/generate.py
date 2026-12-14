@@ -314,12 +314,15 @@ def collect_package(draft, package, role, scopes, curated, packages, texts, targ
             source = dict(package.source(path), source_byte_range=span)
             draft.add_text(component, "source attribution", source, block,
                            include=include, lines=lines)
-    for entry in curated.get("evidence", []):
+    for entry in [*curated.get("evidence", []), *curated.get("evidence_by_target", {}).get(target, [])]:
         path = entry["path"]
         data = package.files[path]
+        source = package.source(path)
+        if "generates" in entry:
+            source["generated_sources"] = [package.source(name) for name in entry["generates"]]
         if "lines" in entry:
             data = source_excerpt(data, entry["lines"])
-        draft.add_text(component, entry["kind"], package.source(path), data,
+        draft.add_text(component, entry["kind"], source, data,
                        include=include and entry.get("include", False), lines=entry.get("lines"))
     if package.name.startswith("icu_") and package.name.endswith("_data"):
         component["context"].append("Published ICU4X data and Unicode license; see data/mod.rs "
