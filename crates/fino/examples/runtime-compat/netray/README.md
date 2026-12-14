@@ -45,12 +45,13 @@ the reference SHA-256 digests and compares the four files byte-for-byte.
 | `Types.luau` | `81bbb11e62021312bbdd5e02513eaabb2ffabad633078fc6214bf22748d27095` |
 | `Schema.idl` | `c60e008b61a145cd983e17133bf8d10e6ba4f46da4e2278ce16ea342ba41ed25` |
 
-The verifier runs the caller directly and builds source and bytecode
-standalones. Each standalone starts from a fresh directory containing the
-relocated executable and schema, with no project modules and no Lune on
-`PATH`. Each Fino mode also checks that a missing schema fails before the
-requested output directory is created. Generated Roblox modules are compared
-as files. The verifier removes its scratch directory and needs no network.
+The verifier runs the caller directly, builds both standalone formats, and
+moves each executable and a copy of the schema into a separate recipient
+tree. It removes the staged project and its build paths before running either
+standalone. Both run with no Lune on `PATH`. Each Fino mode checks that a
+missing schema fails before the requested output directory is created.
+The verifier compares generated Roblox modules as files, removes its scratch
+directory, and needs no network.
 
 The original CLI stops at `require("@lune/stdio")` under Fino because the
 registry has no implementation for that module. The fixture uses a thin caller

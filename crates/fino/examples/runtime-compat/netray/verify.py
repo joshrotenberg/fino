@@ -107,16 +107,23 @@ def main():
         shutil.copyfile(Path(__file__).with_name("compile.luau"), entry)
         verify_fino("direct", [fino, entry], project, SCHEMA, reference)
 
-        standalone_env = dict(os.environ, PATH=str(scratch / "empty-path"))
+        recipient = scratch / "recipient"
+        recipient.mkdir()
+        standalones = {}
         for mode, flags in (("source", []), ("bytecode", ["--bytecode"])):
-            artifact = scratch / f"netray-{mode}"
+            artifact = project / f"netray-{mode}"
             run([fino, "build", *flags, entry, "-o", artifact], project)
-            relocated = scratch / mode
+            relocated = recipient / mode
             relocated.mkdir()
-            executable = relocated / "netray"
-            artifact.rename(executable)
+            artifact.rename(relocated / "netray")
             shutil.copyfile(project / SCHEMA, relocated / SCHEMA.name)
-            verify_fino(mode, [executable], relocated, SCHEMA.name, reference, standalone_env)
+            standalones[mode] = relocated
+
+        shutil.rmtree(project)
+        standalone_env = dict(os.environ, PATH=str(recipient / "empty-path"))
+        for mode, relocated in standalones.items():
+            verify_fino(mode, [relocated / "netray"], relocated, SCHEMA.name, reference,
+                        standalone_env)
 
 
 if __name__ == "__main__":
