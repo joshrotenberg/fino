@@ -1,6 +1,6 @@
 # Fino notice drafts
 
-Use Python 3.11+ and a native Rust 1.100.1 rustup toolchain. Cargo also needs an existing offline index and cache for the locked graph. Pass the cache directory containing the published `.crate` files, usually a directory beneath Cargo's `registry/cache`. Populate the cache with `cargo +1.100.1 fetch --locked --target aarch64-apple-darwin --target x86_64-unknown-linux-gnu`. Set `crate_cache` to the registry archive directory and `new_draft_dir` to the desired output path.
+Run the generator on macOS or Linux with Python 3.11+ and a native Rust 1.100.1 rustup toolchain. The verified generation host is macOS arm64. Cargo also needs an existing offline index and cache for the locked graph. Pass the cache directory containing the published `.crate` files, usually a directory beneath Cargo's `registry/cache`. Populate the cache with `cargo +1.100.1 fetch --locked --target aarch64-apple-darwin --target x86_64-unknown-linux-gnu`. Set `crate_cache` to the registry archive directory and `new_draft_dir` to the desired output path.
 
 ```sh
 rust_toolchain=$(rustc +1.100.1 --print sysroot)
