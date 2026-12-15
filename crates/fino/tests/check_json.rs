@@ -148,6 +148,49 @@ fn graph_failures_use_the_same_report_envelope() {
 }
 
 #[test]
+fn import_cycle_chains_use_canonical_paths_for_relative_and_absolute_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let sub = root.join("sub");
+    fs::create_dir(&sub).unwrap();
+    let entry = root.join("same.luau");
+    let child = sub.join("same.luau");
+    fs::write(&entry, "--!strict\nreturn require('./sub/same')\n").unwrap();
+    fs::write(&child, "--!strict\nreturn require('../same')\n").unwrap();
+
+    let entry_id = entry.canonicalize().unwrap();
+    let child_id = child.canonicalize().unwrap();
+    let alias = sub.join("../same.luau");
+    for input in [Path::new("same.luau"), &entry, &alias] {
+        // Cycle order and the diagnostic path still use the supplied entry spelling.
+        let (path, first, second) = if input < child_id.as_path() {
+            (input, entry_id.display(), child_id.display())
+        } else {
+            (child_id.as_path(), child_id.display(), entry_id.display())
+        };
+        let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+            .current_dir(root)
+            .args(["check", "--json"])
+            .arg(input)
+            .output()
+            .unwrap();
+        let payload = report(output, 1);
+        assert_eq!(
+            payload,
+            json!({
+                "ok": false,
+                "diagnostics": [{
+                    "severity": "error",
+                    "code": "ImportCycle",
+                    "path": path.display().to_string(),
+                    "message": format!("cyclic import: {first} -> {second} -> {first}")
+                }]
+            })
+        );
+    }
+}
+
+#[test]
 fn unknown_standard_imports_point_to_the_authored_literal_in_every_mode() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
