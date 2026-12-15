@@ -24,7 +24,7 @@ The fixture suite runs without invoking Git.
 
 ## Check which worktrees are clean
 
-The readiness report combines the inventory with the [Git status parser](../git-status/status.luau).
+On Unix with Git 2.36 or newer, the readiness report combines the inventory with the [Git status parser](../git-status/status.luau).
 
 ```sh
 target/debug/fino check "$dir/readiness.luau"
@@ -36,11 +36,12 @@ Each JSON row wraps the original inventory record in `worktree` and adds
 `health`. A clean or dirty checkout also reports `dirtyCount`, the number of
 Git status records. Bare and prunable entries skip status. A missing or
 replaced checkout is marked unavailable if Git cannot confirm both its root
-and common Git directory. The report sets the Git directory from disk and
-ignores inherited `GIT_COMMON_DIR`, `GIT_INDEX_FILE` and `GIT_WORK_TREE`.
+and common Git directory, or the private Git directory does not point back to
+the linked checkout. The report sets the Git directory from disk and ignores
+inherited `GIT_COMMON_DIR`, `GIT_INDEX_FILE` and `GIT_WORK_TREE`.
 
 Use this report with repositories you trust. The scan disables Git's status
 filesystem monitor. Other Git configuration can still affect subprocesses.
-The commands read separately,
-so the result describes observations made during the scan. A provider error
-or a status failure after the checkout check stops the report.
+The commands read separately, so the result describes observations made during
+the scan. A provider error or a status failure after the checkout check stops
+the report.
