@@ -1,20 +1,20 @@
 # Offline restore fixture for Fino #12
 
-This opt-in experiment uses Python 3.9+ on Unix and a prefilled, read-only
+Both probes run on Unix and use the same prefilled, read-only
 cache. Supply the raw gzip tar for `synpixel/base64` 3.0.1 (Luau) as a file
 named `68964b29d06481f69008c2f67a9b7a7df9a27e8567cc4284f08edf16cd18d889`
 directly under `CACHE`. The source identity and both SHA-256 pins are in
 [verify.py](verify.py). Nothing is fetched on a miss.
 
-From the repository root, with an existing Fino binary, run
+Set `CACHE` to that directory. From the repository root with an existing
+Fino binary, run the Python 3.9+ reference.
 
 ```sh
-CACHE=/absolute/path/to/recipe/cache
 python3 -IB crates/fino/examples/locked-archive/verify.py "$CACHE" target/debug/fino
 ```
 
 Omit the binary for the restore checks alone. The script copies
-[reference-project](../reference-project) under `/tmp` and creates the recipe's
+[reference-project](../reference-project) to a scratch directory and creates the
 private request, lock and [alias map](../../../../docs/local-lua-dependencies.md)
 there. With Fino, it checks all three entries, runs the two tests and runs
 `report`. Its prerequisite decodes the sample through `require("codec")`
@@ -24,10 +24,36 @@ Both modes verify the fresh install and retry with a wrong member hash.
 The original file must retain its identity and bytes. The temporary project
 is removed on exit.
 
+## Opt-in Rust probe
+
+The [Rust probe](native-probe/src/main.rs) has its own Cargo workspace.
+Cargo must already have the [locked dependencies](native-probe/Cargo.lock)
+cached separately from `CACHE`. Run from the repository root.
+
+```sh
+cargo run --quiet --offline --locked --target-dir target/locked-archive \
+  --manifest-path crates/fino/examples/locked-archive/native-probe/Cargo.toml -- \
+  "$CACHE" crates/fino/examples/reference-project target/debug/fino
+```
+
+Pass only `"$CACHE"` after `--` for restore alone. With Fino, the probe
+uses the same `codec = "./vendor/codec.luau"` alias, checks all three
+entries, runs both tests and prints `sample.txt: 2 lines` via `report`.
+
+Rust checks both SHA-256 pins. It accepts exactly four regular GNU tar
+entries, one each of `LICENSE`, `README.md`, `lib.luau` and `pesde.toml`,
+followed by two zero blocks. It installs only `lib.luau`.
+
+After a fresh restore, Rust rejects a wrong member pin, then removes the
+staged name to force a rename failure in `persist`. Both failures must
+preserve the installed bytes, device and inode. The retry installs identical
+bytes on a new inode and leaves no staging file. Success ends with
+`fresh restore, digest rejection, rename failure and retry passed`.
+
 ## Limits
 
 Only this flat archive is in scope. The caps are 16 KiB compressed, 64 KiB
 expanded and 16 KiB for `lib.luau`. The fixture trusts the pins, local
-directories and single writer. Atomic replacement covers one file without
-crash durability. Resolution, cache population, provenance checks and a
-public lock format remain outside this experiment.
+directories and a single writer. Atomic replacement covers one file without
+crash durability. Resolution, cache population and provenance checks are out
+of scope. The private lock format and future package commands are provisional.
