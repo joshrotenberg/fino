@@ -271,3 +271,74 @@ exit 7
         );
     }
 }
+
+#[test]
+fn relocated_bundles_preserve_bytes_from_a_static_module() {
+    let project = tempfile::tempdir().unwrap();
+    let runner = project.path().join(format!("prebuilt-fino{EXE_SUFFIX}"));
+    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner).unwrap();
+    let entry = project.path().join("entry.luau");
+    fs::write(
+        &entry,
+        r#"--!strict
+-- fino: script
+local ctx = require("@fino/host").arguments(...)
+local io = require("@fino/io")
+io.write(ctx, require("./asset"))
+"#,
+    )
+    .unwrap();
+    let asset = project.path().join("asset.luau");
+    fs::write(
+        &asset,
+        "--!strict\nreturn require(\"@fino/base64\").decode(\"AEZpbm//gA0KAA==\")\n",
+    )
+    .unwrap();
+    let check = run(&runner, project.path(), &["check", "entry.luau"], b"");
+    assert_success(&check);
+    assert!(
+        check.stdout.is_empty() && check.stderr.is_empty(),
+        "{check:?}"
+    );
+    let direct = run(&runner, project.path(), &["entry.luau"], b"");
+    assert_success(&direct);
+    assert!(direct.stderr.is_empty(), "{direct:?}");
+    assert_eq!(direct.stdout, b"\x00Fino\xff\x80\r\n\x00");
+
+    let recipient = tempfile::tempdir().unwrap();
+    let mut apps = Vec::new();
+    for (name, flags) in [("source", &[][..]), ("bytecode", &["--bytecode"][..])] {
+        let name = format!("{name}-app{EXE_SUFFIX}");
+        let mut args = vec!["build"];
+        args.extend_from_slice(flags);
+        args.extend(["entry.luau", "-o", &name]);
+        let build = run(&runner, project.path(), &args, b"");
+        assert_success(&build);
+        assert!(
+            build.stdout.is_empty() && build.stderr.is_empty(),
+            "{build:?}"
+        );
+        let relocated = recipient.path().join(&name);
+        fs::rename(project.path().join(name), &relocated).unwrap();
+        apps.push(relocated);
+    }
+
+    fs::remove_file(asset).unwrap();
+    let missing = format!("missing{EXE_SUFFIX}");
+    let failure = run(
+        &runner,
+        project.path(),
+        &["build", "entry.luau", "-o", &missing],
+        b"",
+    );
+    assert_eq!(failure.status.code(), Some(1), "{failure:?}");
+    let error = String::from_utf8_lossy(&failure.stderr);
+    assert!(error.contains("./asset"), "{error}");
+    assert!(!project.path().join(missing).exists());
+    project.close().unwrap();
+
+    for app in apps {
+        let result = run(&app, recipient.path(), &[], b"");
+        assert_same(&result, &direct);
+    }
+}
