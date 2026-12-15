@@ -28,9 +28,9 @@ end, function(file, bytes, directory, missing)
     assert(fs.metadata(ctx, missing) == nil)
 end)
 
-local result = process.run(ctx, {python, child, "capture", "two words", "--flag", ""}, {
+local result = process.run(ctx, {python, child, "capture-unset", "two words", "--flag", ""}, {
     cwd = scratch,
-    env = {FINO_COMPAT_OVERLAY = "overlay"},
+    env = {FINO_COMPAT_OVERLAY = "overlay", FINO_COMPAT_EMPTY = "", FINO_COMPAT_DROP = false},
 })
 workload.captured({
     ok = result.success,
@@ -38,6 +38,9 @@ workload.captured({
     stdout = assert(result.stdout),
     stderr = assert(result.stderr),
 })
+
+local inherited = process.run(ctx, {python, child, "parent-env"})
+assert(inherited.success and inherited.stdout == "" and inherited.stderr == "")
 
 local input = "static input\n"
 local echo = process.run(ctx, {python, child, "echo"}, {input = input})

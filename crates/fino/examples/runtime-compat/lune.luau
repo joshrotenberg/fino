@@ -46,10 +46,13 @@ workload.mutation(join(scratch, "mutation"), fs.writeDir, join, fs.writeFile, fs
     return fs.metadata(file).size
 end, fs.removeFile, fs.removeDir)
 
-workload.captured(process.exec(python, {child, "capture", "two words", "--flag", ""}, {
+workload.captured(process.exec(python, {child, "capture-keep", "two words", "--flag", ""}, {
     cwd = scratch,
-    env = {FINO_COMPAT_OVERLAY = "overlay"},
+    env = {FINO_COMPAT_OVERLAY = "overlay", FINO_COMPAT_EMPTY = ""},
 }))
+
+local inherited = process.exec(python, {child, "parent-env"})
+assert(inherited.ok and inherited.stdout == "" and inherited.stderr == "")
 
 local input = "static input\n"
 local echo = process.exec(python, {child, "echo"}, {stdio = {stdin = input}})

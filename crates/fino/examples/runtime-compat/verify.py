@@ -1116,7 +1116,7 @@ def check_lune_process_exec(fino, lune, scratch, env):
     output = ["process.exec: captured status and bytes, argv, cwd, environment, stdin, signal, launch failure"]
     expect("Lune process.exec", run([lune, "run", HERE / "lune-process-exec.luau", *fixture], env=env), output)
     expect("Fino process.exec", run([fino, HERE / "fino-lune-process-exec.luau", *fixture], env=env), output)
-    print("process.exec: Fino and Lune matched all six cases")
+    print("process.exec: Fino and Lune matched all seven cases")
 
 
 def main():
@@ -1141,7 +1141,13 @@ def main():
             path_scratch = scratch / "paths"
             path_scratch.mkdir()
             check_paths(args.fino, args.lune, args.lute, path_scratch)
-        env = {**os.environ, "FINO_COMPAT_OVERLAY": "parent value", "FINO_COMPAT_PARENT": "inherited"}
+        env = {
+            **os.environ,
+            "FINO_COMPAT_OVERLAY": "parent value",
+            "FINO_COMPAT_PARENT": "inherited",
+            "FINO_COMPAT_EMPTY": "original empty",
+            "FINO_COMPAT_DROP": "original drop",
+        }
         if os.name == "posix":
             check_lune_process_exec(args.fino, args.lune, scratch, env)
         for name, expected in EXPECTED.items():

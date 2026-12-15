@@ -7,9 +7,9 @@ local function expect(result: process.ExecResult, ok: boolean, code: number, std
 end
 
 return function(python: string, child: string, cwd: string)
-    local captured = process.exec(python, {child, "capture", "two words", "--flag", ""}, {
+    local captured = process.exec(python, {child, "capture-keep", "two words", "--flag", ""}, {
         cwd = cwd,
-        env = {FINO_COMPAT_OVERLAY = "overlay"},
+        env = {FINO_COMPAT_OVERLAY = "overlay", FINO_COMPAT_EMPTY = ""},
     })
     expect(captured, false, 7,
         "two words|--flag||cwd fixture|overlay|inherited\n", "stderr fixture\n")
@@ -21,6 +21,7 @@ return function(python: string, child: string, cwd: string)
         stdio = {stdin = buffer.fromstring(payload)},
     }), true, 0, payload, "")
     expect(process.exec(python, {child, "echo"}, {stdio = "default"}), true, 0, "", "")
+    expect(process.exec(python, {child, "parent-env"}), true, 0, "", "")
     expect(process.exec(python, {child, "signal"}), true, 0, "", "")
     assert(not pcall(function()
         process.exec(cwd .. "/absent-executable")
