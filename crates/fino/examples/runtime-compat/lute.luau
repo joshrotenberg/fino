@@ -33,6 +33,12 @@ end, function(directory)
         end
     end
     return paths
+end, function(file, bytes, directory, missing)
+    local info = fs.metadata(file)
+    assert(info.type == "file" and info.size == bytes)
+    local dir = fs.metadata(directory)
+    assert(dir.type == "dir" and type(dir.size) == "number")
+    assert(not pcall(fs.metadata, missing))
 end)
 
 workload.mutation(join(scratch, "mutation"), function(directory)

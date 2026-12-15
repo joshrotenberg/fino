@@ -19,7 +19,8 @@ local targets: {[string]: string} = {
 for name, target in targets do
     local path = root .. "/links/" .. name
     assert(fs.read_link(ctx, path) == target, path)
-    assert(assert(fs.metadata(ctx, path)).kind == "symlink", path)
+    local info = assert(fs.metadata(ctx, path), path)
+    assert(info.kind == "symlink" and info.size == nil, path)
 end
 assert(not pcall(fs.read_link, ctx, root .. "/file"))
 assert(not pcall(fs.read_link, ctx, root .. "/missing"))
