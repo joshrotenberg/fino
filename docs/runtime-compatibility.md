@@ -255,18 +255,25 @@ On macOS arm64, Fino, Lune 0.11.2 and Lute 1.0.0 copied the same 258-byte pipe i
 
 ## Subprocesses
 
-One strict Luau `@lune/process.exec` workload now runs on Fino and pinned Lune 0.11.2 on macOS arm64. They returned matching status and byte fields in five cases covering nonzero exit, argv and cwd, environment overlay, binary captured streams, string and buffer input, default capture and a signal exit. Both raised on the sixth case, a missing executable. The Fino adapter uses the existing captured process provider. [Shared fixture](../crates/fino/examples/runtime-compat/lune-process-exec-workload.luau) · [Provider grant and supported modes](runtime-namespaces.md#captured-lune-processes)
+Fino's native capture API is `@fino/process.run`. Lune callers can keep `@lune/process.exec` for default capture. To port Lute's `@std/process.run`, import `@fino/process`, pass `ctx` before `argv` and read the Fino status fields.
 
-The tables describe what the fixtures exercise and note capabilities and omissions found in the pinned APIs. The runnable subprocess cases are captured execution on all three runtimes, one-shot stdin and a live child handshake on Fino and Lune, and a Fino deadline.
+| Runtime and captured call | One-shot stdin | Exit 7 | SIGTERM | Missing executable |
+| --- | --- | --- | --- | --- |
+| Fino native [`@fino/process.run(ctx, argv, options?)`](../crates/fino/stdlib/process.luau) | `input` (byte string) echoed with `["stdin-complete"] = true` | `success = false`, `status = 7` | Unverified for native `run`. `RunResult` declares `signal` as optional. | [Raised a `spawn` error](../crates/fino/tests/unix_process.rs#L17) |
+| Fino adapter [`@lune/process.exec(program, args?, options?)`](../crates/fino/stdlib/lune-process.luau) | `stdio.stdin` (string or buffer) | `ok = false`, `code = 7` | `ok = true`, `code = 0` | Raised |
+| Lune 0.11.2 [`@lune/process.exec(program, args?, options?)`](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-process/types.d.luau) | `stdio.stdin` (string or buffer) | `ok = false`, `code = 7` | `ok = true`, `code = 0` | Raised |
+| Lute 1.0.0 [`@std/process.run(argv, options)`](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/process.luau) | Stdio mode only, no payload field | `ok = false`, `exitcode = 7` | Unverified | Unverified |
 
-| Workload | Fino | Lune 0.11.2 | Lute 1.0.0 |
-| --- | --- | --- | --- |
-| Capture with argv, cwd, env overlay and nonzero exit | `@fino/process.run(ctx, argv, opts)` reports `success` and `status`. | `@lune/process.exec(program, args, opts)` reports `ok` and `code`. | `@std/process.run(argv, opts)` reports `ok` and `exitcode`. Its script `args` starts with the script filename. |
-| Supply one-shot stdin | `input` echoed the supplied bytes and reported completion. | `stdio.stdin` echoed the supplied bytes. | The pinned `run` options offer a stdio mode, with no payload field. |
-| Read a running child's output, then reply on its stdin | Scoped `@fino/process.spawn` passed the read/reply handshake, closed stdin, read stdout to EOF and collected exit status. | `process.create` passed the same handshake. | The pinned `run` returns a completed result. |
-| Set a deadline on a captured run | `timeout-ms` raised the expected deadline error. [The existing Unix integration test](../crates/fino/tests/unix_process.rs#L208) checks child reaping. | No deadline option in `exec`. The `create` handle exposes `kill`. | No deadline option in `run`. |
+Both `run` calls take the executable at `argv[1]`. For `exec`, pass `program` separately from the remaining `args`. The [Lute entry](../crates/fino/examples/runtime-compat/lute.luau) skips the script filename in `process.args[1]`.
 
-All three captured the same stdout and stderr, preserved an argument with spaces and an empty argument, selected the requested cwd, overrode one env variable and inherited another, and reported exit status 7. The signal case exercised Fino and Lune. Lute signal results and non-capture stream-mode comparisons remain open. [Fino process API](process.md) · [Fino cleanup tests](../crates/fino/tests/unix_process.rs) · [Lune process definitions](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-process/types.d.luau) · [Lute process definitions](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/process.luau)
+On macOS arm64, the [pinned harness](../crates/fino/examples/runtime-compat/verify.py) checked the same [exit 7 case](../crates/fino/examples/runtime-compat/workload.luau#L57) across all four calls. Separate `stdout` and `stderr` byte strings matched exactly. The [Python child](../crates/fino/examples/runtime-compat/child.py) received `"two words"`, `"--flag"` and `""`, used the requested `cwd` and saw both an `env` override and an inherited variable.
+
+Both `exec` implementations ran the same [strict six-case fixture](../crates/fino/examples/runtime-compat/lune-process-exec-workload.luau). It also checked binary input echoed on `stdout`, reversed bytes on `stderr`, explicit `stdio = "default"` and empty streams on SIGTERM. The pinned comparison covers default capture. Fino's native process namespace adds live handles and deadlines.
+
+The adapter delegates to `ctx.process.run`. Fino's CLI grants access through the standard Unix provider. Embedded hosts can [grant their own provider](runtime-namespaces.md#captured-lune-processes) on other platforms. [Adapter tests](../crates/fino/tests/lune_process.rs) cover strict CLI checks and execution, a host-supplied `run` and rejection of source and bytecode bundles without the target VM grant.
+
+- **Live children.** Fino's scoped [`@fino/process.spawn`](../crates/fino/examples/runtime-compat/fino.luau) and Lune's [`@lune/process.create`](../crates/fino/examples/runtime-compat/lune.luau) read `ready`, replied, closed stdin, read the echo through EOF and collected a successful exit. Lute's `run` returns a completed result.
+- **Deadlines.** Fino's native `run` raised a timeout with `["timeout-ms"] = 100`. A [separate Unix test](../crates/fino/tests/unix_process.rs#L581) verifies child reaping. Neither pinned upstream capture call has a deadline option. Lune exposes `kill` on its live `create` handle.
 
 ## Scheduler and loopback HTTP
 
