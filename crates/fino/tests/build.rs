@@ -188,3 +188,86 @@ fn relocated_source_app_matches_cli() {
 fn relocated_bytecode_app_matches_cli() {
     verify_relocation(&["--bytecode"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn relocated_bundles_resolve_external_tools_at_launch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = tempfile::tempdir().unwrap();
+    let runner = project.path().join("prebuilt-fino");
+    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner).unwrap();
+    fs::write(
+        project.path().join("main.luau"),
+        r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local io = require("@fino/io")
+local process = require("@fino/process")
+
+local ctx, argv = host.arguments(...)
+local child = process.run(ctx, {"fino-standalone-peer", argv[1]}, {["timeout-ms"] = 2000})
+assert(not child.success and child.status == 7 and child.signal == nil)
+io.write(ctx, assert(child.stdout))
+io["write-error"](ctx, assert(child.stderr))
+"#,
+    )
+    .unwrap();
+
+    let check = run(&runner, project.path(), &["check", "main.luau"], b"");
+    assert_success(&check);
+    let install = tempfile::tempdir().unwrap();
+    for (name, options) in [
+        ("source-app", &[][..]),
+        ("bytecode-app", &["--bytecode"][..]),
+    ] {
+        let mut args = vec!["build"];
+        args.extend_from_slice(options);
+        args.extend(["main.luau", "-o", name]);
+        let build = run(&runner, project.path(), &args, b"");
+        assert_success(&build);
+        assert!(
+            build.stdout.is_empty() && build.stderr.is_empty(),
+            "{build:?}"
+        );
+        fs::rename(project.path().join(name), install.path().join(name)).unwrap();
+    }
+    project.close().unwrap();
+
+    let bin = tempfile::tempdir().unwrap();
+    let peer = bin.path().join("fino-standalone-peer");
+    fs::write(
+        &peer,
+        r#"#!/bin/sh
+printf 'peer-v1|%s|%s\n' "$#" "$1"
+printf 'peer-stderr\n' >&2
+exit 7
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&peer, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let arg = "two words $HOME *";
+    for name in ["source-app", "bytecode-app"] {
+        let app = install.path().join(name);
+        let available = Command::new(&app)
+            .current_dir(install.path())
+            .env_clear()
+            .env("PATH", bin.path())
+            .arg(arg)
+            .output()
+            .unwrap();
+        assert_success(&available);
+        assert_eq!(available.stdout, b"peer-v1|1|two words $HOME *\n", "{name}");
+        assert_eq!(available.stderr, b"peer-stderr\n", "{name}");
+
+        let missing = run(&app, install.path(), &[arg], b"");
+        assert_eq!(missing.status.code(), Some(1), "{name}: {missing:?}");
+        assert!(missing.stdout.is_empty(), "{name}: {missing:?}");
+        let error = String::from_utf8_lossy(&missing.stderr);
+        assert!(
+            error.contains("ctx.process.run: spawn: \"fino-standalone-peer\":"),
+            "{name}: {error}"
+        );
+    }
+}
