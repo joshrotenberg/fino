@@ -32,16 +32,24 @@ python3 -IB crates/fino/examples/locked-archive/verify.py "$CACHE"
 With Fino, the script then builds `verify.luau` twice, once with `fino build`
 and once with `fino build --bytecode`. Run this on Apple Silicon macOS or
 64-bit Linux with execution allowed under `/tmp`. The script moves both
-[standalones](../../../../docs/standalone.md) to a fresh recipient and copies
-only `sample.txt` alongside them. It removes the build directory and the
-entire scratch project, including `fino.modules.toml` and `vendor/`.
+[standalones](../../../../docs/standalone.md) to a fresh recipient directory
+and removes the build directory and the entire scratch project, including
+`fino.modules.toml` and `vendor/`.
 
-Each app runs from the recipient with an empty `PATH` and compares the
-bytes from `codec.decode` with `sample.txt`. Both must exit 0, print exactly
-`codec.decode matched sample.txt` followed by a newline and leave stderr
-empty. Without `sample.txt`, both must exit 1 with empty stdout and a read
-error naming the file on stderr. Success ends with
-`relocated source and bytecode codec checks passed`.
+Each app runs with an empty `PATH`. The script first checks both apps from
+the recipient directory with and without its sample.
+
+It then runs each app from a separate caller directory. The script puts the
+correct `sample.txt` there and writes different bytes to a same-named file
+beside the executables. Both apps must exit 0, print exactly
+`codec.decode matched sample.txt` followed by a newline, and leave stderr
+empty. The apps compare the bytes from `codec.decode` with the caller's file.
+
+Finally, the script puts a valid `sample.txt` beside the executables and
+removes the caller's copy. Both apps must exit 1 with empty stdout and a read
+error naming `sample.txt` on stderr. This verifies that the relative asset
+path is resolved from the caller's working directory after relocation.
+Success ends with `relocated source and bytecode codec checks passed`.
 
 ## Opt-in Rust probe
 

@@ -95,8 +95,10 @@ def restore(project, cache):
 def verify_bundles(project, fino):
     build = project.parent / "build"
     recipient = project.parent / "recipient"
+    caller = project.parent / "caller"
     build.mkdir()
     recipient.mkdir()
+    caller.mkdir()
     apps = []
     for mode, flags in (("source", []), ("bytecode", ["--bytecode"])):
         output = build / f"verify-{mode}"
@@ -104,30 +106,48 @@ def verify_bundles(project, fino):
                        cwd=project, check=True, stdin=subprocess.DEVNULL, timeout=30)
         apps.append(output.rename(recipient / output.name))
 
-    sample = recipient / "sample.txt"
+    sample = caller / "sample.txt"
+    adjacent = recipient / sample.name
     shutil.copyfile(project / "sample.txt", sample)
+    shutil.copyfile(sample, adjacent)
     shutil.rmtree(project)
     shutil.rmtree(build)
-    if project.exists() or build.exists() or set(recipient.iterdir()) != {*apps, sample}:
-        raise AssertionError("expected only the relocated executables and sample.txt")
+    if project.exists() or build.exists():
+        raise AssertionError("expected the standalone build inputs to be removed")
+    if set(recipient.iterdir()) != {*apps, adjacent} or set(caller.iterdir()) != {sample}:
+        raise AssertionError("expected relocated executables and separate caller and adjacent files")
 
-    def run(app):
-        return subprocess.run([app], cwd=recipient, env={"PATH": ""}, capture_output=True,
-                              stdin=subprocess.DEVNULL, timeout=30)
+    check_bundle_runs(apps, recipient, has_sample=True)
+    adjacent.unlink()
+    check_bundle_runs(apps, recipient, has_sample=False)
 
-    expected = (0, b"codec.decode matched sample.txt\n", b"")
-    for app in apps:
-        result = run(app)
-        if (result.returncode, result.stdout, result.stderr) != expected:
-            raise AssertionError(f"unexpected result with sample.txt: {result!r}")
+    incorrect = b"sample beside the executable is not the caller file\n"
+    adjacent.write_bytes(incorrect)
+    check_bundle_runs(apps, caller, has_sample=True)
+    if adjacent.read_bytes() != incorrect:
+        raise AssertionError("the adjacent file changed during the caller-file runs")
 
+    # Put valid data beside the executable to expose an unintended fallback.
+    shutil.copyfile(sample, adjacent)
     sample.unlink()
-    for app in apps:
-        result = run(app)
-        if (result.returncode != 1 or result.stdout
-                or b'fs.read "sample.txt"' not in result.stderr):
-            raise AssertionError(f"unexpected result without sample.txt: {result!r}")
+    check_bundle_runs(apps, caller, has_sample=False)
     print("relocated source and bytecode codec checks passed")
+
+
+def check_bundle_runs(apps, cwd, *, has_sample):
+    for app in apps:
+        result = subprocess.run([app], cwd=cwd, env={"PATH": ""}, capture_output=True,
+                                stdin=subprocess.DEVNULL, timeout=30)
+        if has_sample:
+            expected = (0, b"codec.decode matched sample.txt\n", b"")
+            passed = (result.returncode, result.stdout, result.stderr) == expected
+        else:
+            passed = (result.returncode == 1 and not result.stdout
+                      and b'fs.read "sample.txt"' in result.stderr)
+        if not passed:
+            raise AssertionError(
+                f"{app.name}: unexpected result in {cwd.name} with sample present={has_sample}: {result!r}"
+            )
 
 
 def exercise(project, cache, fino):
