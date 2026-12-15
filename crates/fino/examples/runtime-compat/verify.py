@@ -21,13 +21,17 @@ from urllib.parse import urlsplit
 HERE = Path(__file__).resolve().parent
 VERSIONS = {"lune": "lune 0.11.2", "lute": "1.0.0"}
 FILESYSTEM = "filesystem: read, binary, list, recursive selection, missing file, metadata"
+BOUNDED_READ = "filesystem bounded read: exact limit, overflow, recovery"
 MUTATION = "filesystem mutation: mkdir, write, replace, metadata, remove"
 CAPTURE = "process capture: argv, cwd, env overlay, stdout, stderr, exit status"
 LAUNCH = "process launch: missing executable raised"
 INPUT = "process stdin: one-shot input"
 LIVE = "process handle: read, write, close, wait"
 EXPECTED = {
-    "fino": [FILESYSTEM, CAPTURE, INPUT, "process deadline: Fino timeout reported", LIVE, LAUNCH],
+    "fino": [
+        FILESYSTEM, BOUNDED_READ, CAPTURE, INPUT,
+        "process deadline: Fino timeout reported", LIVE, LAUNCH,
+    ],
     "lune": [FILESYSTEM, MUTATION, CAPTURE, INPUT, LIVE],
     "lute": [FILESYSTEM, MUTATION, CAPTURE, LAUNCH],
 }
