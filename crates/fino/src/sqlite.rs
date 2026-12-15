@@ -333,12 +333,14 @@ fn parameters(table: Option<Table>, count: usize) -> mlua::Result<Vec<SqlValue>>
             if value.is_nil() {
                 return Err(bad());
             }
-            encode(value)
+            encode(index, value)
         })
         .collect()
 }
 
-fn encode(value: Value) -> mlua::Result<SqlValue> {
+fn encode(index: usize, value: Value) -> mlua::Result<SqlValue> {
+    let invalid =
+        |reason: &str| Error::runtime(format!("invalid SQLite parameter {index}: {reason}"));
     let value = match value {
         Value::Integer(value) => SqlValue::Integer(value),
         Value::Number(value) if value.is_finite() => {
@@ -348,18 +350,31 @@ fn encode(value: Value) -> mlua::Result<SqlValue> {
                 SqlValue::Real(value)
             }
         }
-        Value::String(value) => SqlValue::Text(value.to_str()?.to_string()),
+        Value::Number(value) => return Err(invalid(&format!("non-finite number {value}"))),
+        Value::String(value) => SqlValue::Text(
+            value
+                .to_str()
+                .map_err(|_| invalid("text must be valid UTF-8"))?
+                .to_string(),
+        ),
         Value::Buffer(value) => SqlValue::Blob(value.to_vec()),
-        Value::Table(value) => match value.raw_get::<String>("kind")?.as_str() {
-            "null" => SqlValue::Null,
-            "integer" => {
-                SqlValue::Integer(value.raw_get::<String>("decimal")?.parse::<i64>().map_err(
-                    |_| Error::runtime("SQLite integer must be a signed 64-bit decimal"),
-                )?)
+        Value::Table(value) => {
+            let field = |name: &str| {
+                value
+                    .raw_get::<String>(name)
+                    .map_err(|err| invalid(&format!("{name}: {err}")))
+            };
+            match field("kind")?.as_str() {
+                "null" => SqlValue::Null,
+                "integer" => SqlValue::Integer(
+                    field("decimal")?
+                        .parse()
+                        .map_err(|_| invalid("integer must be a signed 64-bit decimal"))?,
+                ),
+                _ => return Err(invalid("expected kind 'null' or 'integer'")),
             }
-            _ => return Err(Error::runtime("invalid SQLite parameter tag")),
-        },
-        _ => return Err(Error::runtime("invalid SQLite parameter")),
+        }
+        other => return Err(invalid(&format!("unsupported type {}", other.type_name()))),
     };
     Ok(value)
 }

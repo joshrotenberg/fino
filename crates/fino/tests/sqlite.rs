@@ -573,6 +573,43 @@ fn last_snapshot_reader_leaves_committed_wal_frames_in_place()
 }
 
 #[test]
+fn sqlite_parameter_errors_identify_the_position_and_reason() -> fino::mlua::Result<()> {
+    let lua = Lua::new();
+    let script = lua
+        .load(
+            r#"
+        local db = ...
+        local function reject(method, sql, args, message)
+            local ok, err = pcall(method, db, sql, args)
+            assert(not ok and string.find(tostring(err), message, 1, true), tostring(err))
+        end
+
+        db:execute("CREATE TABLE entries (a, b)")
+        reject(db.execute, "INSERT INTO entries VALUES (?, ?)", {1, 0/0},
+            "SQLite parameter 2: non-finite number NaN")
+        reject(db.query, "SELECT ?", {false}, "SQLite parameter 1: unsupported type boolean")
+        reject(db.query, "SELECT ?", {"\xff"}, "SQLite parameter 1: text must be valid UTF-8")
+        reject(db.query, "SELECT ?", {{}}, "SQLite parameter 1: kind:")
+        reject(db.query, "SELECT ?", {{kind = "other"}}, "SQLite parameter 1: expected kind")
+        reject(db.query, "SELECT ?", {{kind = "integer"}}, "SQLite parameter 1: decimal:")
+        reject(db.query, "SELECT ?, ?", {1, {kind = "integer", decimal = "9223372036854775808"}},
+            "SQLite parameter 2: integer must be a signed 64-bit decimal")
+        reject(db.query, "SELECT ?, ?, ?", {1, nil, 3}, "expected 3 positional SQLite parameters")
+
+        -- mlua can represent 2^53 as an i64, while 1e100 stays a double.
+        local wide = {kind = "integer", decimal = "9223372036854775807"}
+        local row = db:query("SELECT typeof(?1), ?1, typeof(?2), typeof(?3), ?3",
+            {1e100, 2^53, wide}).rows[1]
+        assert(row[1] == "real" and row[2] == 1e100)
+        assert(row[3] == "integer" and row[4] == "integer" and row[5].decimal == wide.decimal)
+    "#,
+        )
+        .into_function()?;
+    let db = Connection::open_in_memory().map_err(fino::mlua::Error::external)?;
+    sqlite::with_connection(&lua, db, |db| script.call::<()>(db))
+}
+
+#[test]
 fn sqlite_batches_use_the_same_binding_and_statement_rules_as_execute() -> fino::mlua::Result<()> {
     let lua = Lua::new();
     let script = lua
@@ -591,6 +628,7 @@ fn sqlite_batches_use_the_same_binding_and_statement_rules_as_execute() -> fino:
         reject(insert, {[1] = {1}, [3] = {3}}, "dense array")
         reject(insert, {{1}, false}, "dense array")
         reject(insert, {{1}, {}}, "expected 1 positional SQLite parameters")
+        reject(insert, {{1}, {math.huge}}, "SQLite parameter 1: non-finite number")
         reject("SELECT 1", {{}}, "statement without results")
         reject("COMMIT", {{}}, "not authorized")
         local escaped
