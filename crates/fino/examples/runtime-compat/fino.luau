@@ -28,6 +28,14 @@ end, function(file, bytes, directory, missing)
     assert(fs.metadata(ctx, missing) == nil)
 end)
 
+local binary = path.join(ctx, root, "binary.bin")
+local expected = string.char(0, 255, 10)
+assert(fs.read_bounded(ctx, binary, #expected) == expected)
+local readOk, err = pcall(fs.read_bounded, ctx, binary, #expected - 1)
+assert(not readOk and string.find(tostring(err), "input exceeds 2 bytes", 1, true))
+assert(fs.read_bounded(ctx, binary, #expected) == expected)
+print("filesystem bounded read: exact limit, overflow, recovery")
+
 local result = process.run(ctx, {python, child, "capture-unset", "two words", "--flag", ""}, {
     cwd = scratch,
     env = {FINO_COMPAT_OVERLAY = "overlay", FINO_COMPAT_EMPTY = "", FINO_COMPAT_DROP = false},

@@ -104,6 +104,10 @@ On macOS arm64, Fino, Lune 0.11.2 and Lute 1.0.0 produced the same digests for e
 
 ## Filesystem
 
+The [shared workload](../crates/fino/examples/runtime-compat/workload.luau) reads all three bytes of `binary.bin` using Fino’s `ctx.fs.read`, Lune 0.11.2’s `@lune/fs.readFile` and Lute 1.0.0’s `@std/fs.readFileToString`. These whole-file calls pass only the path.
+
+The [Fino fixture](../crates/fino/examples/runtime-compat/fino.luau) also calls `@fino/fs.read_bounded(ctx, path, maxBytes)` on the same file. It checks that a 3-byte limit returns all three bytes, a 2-byte limit raises `input exceeds 2 bytes`, and a retry at 3 bytes returns the original contents.
+
 | Workload | Fino | Lune 0.11.2 | Lute 1.0.0 |
 | --- | --- | --- | --- |
 | Read a file as bytes | `ctx.fs.read` preserves CRLF, NUL and non-UTF-8 bytes. A missing read raises. | `@lune/fs.readFile` passed the same cases. | `@std/fs.readFileToString` passed the same cases. |
