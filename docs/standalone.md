@@ -70,4 +70,4 @@ Send either executable for this example. Each contains the runner and its Luau V
 
 Build with a runner for the recipient’s operating system and architecture. `fino build` does not cross-compile. Keep bytecode with the runner that compiled it and rebuild from source when changing runners.
 
-If your program reads data files or invokes external programs, supply those files and programs separately on the recipient’s machine.
+If your program reads data files or invokes external programs, supply those files and programs separately on the recipient’s machine. On Unix, when `@fino/process.run` invokes a program by name, put the directory containing that program on the recipient’s `PATH`. If the command cannot be found at launch, the spawn diagnostic names it. [Relocation test](../crates/fino/tests/build.rs)
