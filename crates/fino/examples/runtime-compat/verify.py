@@ -193,7 +193,8 @@ def check_paths(fino, lune, lute, scratch):
             raise SystemExit(f"{name} path diagnostics: {output.stderr}")
         results[name] = json.loads(output.stdout)
 
-    fino_rows, lute_rows = results["Fino"], results["Lute"]
+    fino_rows, fino_joins = results["Fino"][:13], results["Fino"][13:]
+    lute_rows, lute_joins = results["Lute"][:13], results["Lute"][13:]
     if [row[:2] for row in fino_rows] != [row[:2] for row in lute_rows]:
         raise SystemExit(f"Fino and Lute normalization differ: {results!r}")
     differences = {
@@ -210,6 +211,27 @@ def check_paths(fino, lune, lute, scratch):
     }:
         raise SystemExit(f"unexpected Fino/Lute basename or dirname results: {differences!r}")
     print(f"paths: Fino and Lute agree on {len(fino_rows)} normalizations, with five basename or dirname differences")
+    expected_fino_joins = [
+        ["join", "root/dir", "child.txt", "root/dir/child.txt", "root/dir/child.txt"],
+        ["join", "/root/dir", "../child.txt", "/root/dir/../child.txt", "/root/child.txt"],
+        ["join", "root/dir", "/foreign.txt", "/foreign.txt", "/foreign.txt"],
+        ["join", "/root/dir", "/foreign.txt", "/foreign.txt", "/foreign.txt"],
+        ["join", "root/dir", "", "root/dir/", "root/dir"],
+        ["join", "", "café/🧪.txt", "café/🧪.txt", "café/🧪.txt"],
+        ["join", "a//b", "./child", "a//b/./child", "a/b/child"],
+    ]
+    lute_join_differences = {
+        ("root/dir", "/foreign.txt"): [False, False],
+        ("/root/dir", "/foreign.txt"): [False, False],
+        ("root/dir", ""): ["root/dir", "root/dir"],
+    }
+    expected_lute_joins = [
+        [kind, base, child, *lute_join_differences.get((base, child), [raw, normalized])]
+        for kind, base, child, raw, normalized in expected_fino_joins
+    ]
+    if fino_joins != expected_fino_joins or lute_joins != expected_lute_joins:
+        raise SystemExit(f"unexpected POSIX path joins: Fino={fino_joins!r}, Lute={lute_joins!r}")
+    print("paths: seven Fino and Lute POSIX joins, including absolute and empty children")
     print("paths: Lune reads through an existing parent and reports a missing parent")
 
 

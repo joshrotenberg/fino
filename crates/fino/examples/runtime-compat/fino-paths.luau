@@ -10,6 +10,10 @@ local ctx = host.arguments(...)
 local rows = workload(
     function(input) return path.normalize(ctx, input) end,
     function(input) return path.basename(ctx, input) end,
-    function(input) return path.dirname(ctx, input) end
+    function(input) return path.dirname(ctx, input) end,
+    function(base, child)
+        local joined = path.join(ctx, base, child)
+        return joined, path.normalize(ctx, joined)
+    end
 )
 io["write-line"](ctx, json.encode(rows))
