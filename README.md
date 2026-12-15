@@ -187,6 +187,17 @@ In the same terminal, type `workspace.` and press **Tab** once. The choices incl
 
 ## Embed in Rust
 
+If your Rust project and the `fino` checkout share a parent directory, add this to your project’s `Cargo.toml`.
+
+```toml
+[dependencies]
+fino = { path = "../fino/crates/fino" }
+```
+
+Keep the checkout intact. Fino’s build script reads `Cargo.lock` and compiles sources from `vendor/luau-analysis/` at the checkout root. Import VM types such as `Lua`, `Function` and `Table` from `fino::mlua`.
+
+Run the embedding example from the Fino checkout root.
+
 ```sh
 cargo run --locked --example embed
 ```
