@@ -24,6 +24,11 @@ LUNE_IMPORTS = b"""local fs = require("@lune/fs")
 local process = require("@lune/process")
 local stdio = require("@lune/stdio")
 """
+EXIT_WRAPPER = b"""-- fino: script
+local ctx, argv, outcome = ...
+local fs, _, stdio = require("./cli-host")(ctx, argv)
+require("./exit-host")(ctx, argv, outcome, function(process)
+"""
 
 
 def stage(archive, project):
@@ -48,13 +53,19 @@ def stage(archive, project):
                 target.write_bytes(source.read())
 
 
-def stage_cli(project):
+def stage_cli(project, *, embedded=False):
     cli = project / "cli"
     original = (cli / "netray.luau").read_bytes()
     header, _, body = original.partition(b"\n")
     if header != b"--!strict" or body.count(LUNE_IMPORTS) != 1:
         raise SystemExit("unexpected NetRay CLI header or host imports")
     shutil.copyfile(Path(__file__).with_name("cli-host.luau"), cli / "cli-host.luau")
+    if embedded:
+        shutil.copyfile(Path(__file__).with_name("exit-host.luau"), cli / "exit-host.luau")
+        entry = cli / "fino-exit.luau"
+        entry.write_bytes(header + b"\n" + EXIT_WRAPPER
+                          + body.replace(LUNE_IMPORTS, b"") + b"\nend)\n")
+        return entry
     binding = b'local fs, process, stdio = require("./cli-host")(...)\n'
     entry = cli / "fino-netray.luau"
     entry.write_bytes(header + b"\n-- fino: script\n" + body.replace(LUNE_IMPORTS, binding))
@@ -98,11 +109,54 @@ def verify_fino(mode, command, directory, schema, reference, env=None):
     print(f"{mode}: four files match Lune, missing input rejected")
 
 
+def verify_exits(host, fino, lune, project):
+    def capture(command):
+        return subprocess.run(command, cwd=project, capture_output=True, timeout=10)
+
+    def expect(command, code, stdout, stderr):
+        result = capture(command)
+        if (result.returncode, result.stdout, result.stderr) != (code, stdout, stderr):
+            raise SystemExit(f"unexpected status or stream bytes: {result!r}")
+
+    bad = ["compile", SCHEMA, "--wut"]
+    help_args = ["compile", "--help"]
+    original = [lune, "run", "cli/netray.luau"]
+    rejected = capture([*original, *bad])
+    helped = capture([*original, *help_args])
+    if (rejected.returncode, rejected.stdout, len(rejected.stderr)) != (1, b"", 433):
+        raise SystemExit(f"unexpected Lune rejection: {rejected!r}")
+    if (helped.returncode, len(helped.stdout), helped.stderr) != (0, 398, b""):
+        raise SystemExit(f"unexpected Lune help: {helped!r}")
+
+    entry = stage_cli(project, embedded=True)
+
+    def check(name, argv, code, stdout, stderr, *, reuse=False):
+        proof = project / f"{name}.log"
+        flags = ["--reuse"] if reuse else []
+        expect([host, *flags, entry, proof, *argv], code, stdout, stderr)
+        lines = [f"entry returned {code}, same VM evaluated 17"]
+        if reuse:
+            lines.append("reused entry returned 0")
+        lines.append("embedder guard dropped")
+        if not proof.is_file() or proof.read_text().splitlines() != lines:
+            raise SystemExit(f"{name}: missing or out-of-order embedding proof")
+
+    check("rejection", bad, 1, b"", rejected.stderr)
+    check("help", help_args, 0, helped.stdout, b"")
+    check("reuse", bad, 1, helped.stdout, rejected.stderr, reuse=True)
+
+    direct = project / "return-seven.luau"
+    direct.write_bytes(b"--!strict\n-- fino: script\nreturn 7\n")
+    expect([fino, direct], 0, b"", b"")
+    print("embedding: rejection 1, nested help 0, VM reuse, cleanup and direct return 7 passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("archive", "lune", "fino"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--scratch-parent", type=Path, required=True)
+    parser.add_argument("--exit-host", type=Path, help="path to the embed_netray_exit example")
     args = parser.parse_args()
     archive, lune, fino = (path.resolve(strict=True)
                            for path in (args.archive, args.lune, args.fino))
@@ -152,6 +206,9 @@ def main():
             artifact.rename(relocated / "netray")
             shutil.copyfile(project / SCHEMA, relocated / SCHEMA.name)
             standalones[mode] = relocated
+
+        if args.exit_host is not None:
+            verify_exits(args.exit_host.resolve(strict=True), fino, lune, project)
 
         shutil.rmtree(project)
         standalone_env = dict(os.environ, PATH=str(recipient / "empty-path"))
