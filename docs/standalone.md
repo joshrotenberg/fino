@@ -1,0 +1,73 @@
+# Build a standalone Luau executable
+
+Paste this block into a POSIX shell with `fino` on `PATH` and `mktemp` available. You can start outside a Fino checkout. The temporary filesystem (`$TMPDIR` or `/tmp`) must allow execution.
+
+The entry exports `main(ctx, argv)`. Its literal `require("./join")` lets both the checker and the builder find `join.luau` beside `main.luau`. The helper inserts `|` between arguments so you can see which words belong together.
+
+```sh
+(
+  set -eu
+  tmp=${TMPDIR:-/tmp}
+  case $tmp in
+    /*) ;;
+    *) tmp=$PWD/$tmp ;;
+  esac
+  demo=$(mktemp -d "$tmp/fino-standalone.XXXXXXXX") || exit 1
+  trap 'rm -rf "${demo:?}"' 0
+  trap 'exit 1' HUP INT TERM
+
+  src=$demo/input
+  build=$demo/build
+  mkdir "$src" "$build" "$demo/recipient"
+
+  cat >"$src/join.luau" <<'LUA'
+--!strict
+return function(args: {string}): string
+    return table.concat(args, "|")
+end
+LUA
+
+  cat >"$src/main.luau" <<'LUA'
+--!strict
+local join = require("./join")
+
+return {
+    main = function(_ctx: unknown, argv: {string})
+        print(join(argv))
+    end,
+}
+LUA
+
+  fino check "$src/main.luau"
+  fino build "$src/main.luau" -o "$build/args-source"
+  fino build --bytecode "$src/main.luau" -o "$build/args-bytecode"
+
+  mv "$build/args-source" "$build/args-bytecode" "$demo/recipient/"
+  rm -r "$src" "$build"
+  (
+    cd "$demo/recipient" || exit 1
+    export PATH=
+    ./args-source --help "two words"
+    ./args-bytecode --help "two words"
+  )
+)
+```
+
+The check and both builds are silent on success. Only the two apps write to stdout.
+
+```text
+--help|two words
+--help|two words
+```
+
+Both apps receive `--help` literally and `two words` as one argument. A leading `-i` has special meaning and opens the REPL after the program runs.
+
+All calls to `fino` happen before the directory change, so a relative entry in `PATH` works. The recipient runs both files with an empty `PATH` after the inputs and build directory are gone. The outer subshell cleans up the temporary directory on exit.
+
+## What to send
+
+Send either executable for this example. Each contains the runner and its Luau VM, so the recipient can run it without installing Fino. The default build bundles the module sources. `--bytecode` precompiles them and retains the sources for inspection.
+
+Build with a runner for the recipient’s operating system and architecture. `fino build` does not cross-compile. Keep bytecode with the runner that compiled it and rebuild from source when changing runners.
+
+If your program reads data files or invokes external programs, supply those files and programs separately on the recipient’s machine.

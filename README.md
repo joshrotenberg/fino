@@ -128,6 +128,8 @@ A vector field displays as `_G.vector.create(x, y, z)`. The qualified name still
 
 A prebuilt Fino runner can package a script for its own platform. Give the builder the entry file and its local modules. It follows literal relative imports and stores the Luau and compatible Lua files in a copy of the runner. The optional `--bytecode` flag compiles those modules to Luau bytecode before packaging. Both formats use the embedded VM.
 
+With `fino` on `PATH`, [build and relocate a two-file Luau program](docs/standalone.md) without a checkout.
+
 From a release build, try line-total with the runner and inputs copied outside the checkout.
 
 ```sh
