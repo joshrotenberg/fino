@@ -62,6 +62,39 @@ fn help_and_usage_errors_show_only_the_selected_mcp_command() -> std::io::Result
 }
 
 #[test]
+fn publish_reports_existing_output_without_overwriting_it() -> std::io::Result<()> {
+    use rustix::io::Errno;
+
+    let dir = tempfile::tempdir()?;
+    let tool = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/mcp-file-summary/tool.luau");
+    let publish = |path: &std::path::Path| {
+        Command::new(FINO)
+            .args(["--mcp", "mcp", "publish"])
+            .arg(&tool)
+            .arg("-o")
+            .arg(path)
+            .output()
+    };
+
+    let path = dir.path().join("existing tool.finomcp");
+    let original = b"keep this\0\xff";
+    fs::write(&path, original)?;
+    let output = publish(&path)?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(fs::read(&path)?, original);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains(path.to_string_lossy().as_ref()), "{error}");
+    assert!(error.contains(&Errno::EXIST.to_string()), "{error}");
+
+    let fresh = dir.path().join("new tool.finomcp");
+    assert!(success(publish(&fresh)?).is_empty());
+    assert!(fs::metadata(fresh)?.len() > 0);
+    Ok(())
+}
+
+#[test]
 fn relocated_artifact_discovers_and_calls_the_tool_without_the_source_tree()
 -> Result<(), Box<dyn std::error::Error>> {
     let sources = tempfile::tempdir()?;

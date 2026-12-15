@@ -1,9 +1,10 @@
 use std::{
     error::Error,
     ffi::OsString,
+    fmt,
     fs::File,
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::Instant,
 };
 
@@ -137,6 +138,29 @@ pub(super) fn inspect(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[derive(Debug)]
+struct OutputCollision {
+    path: PathBuf,
+    cause: io::Error,
+}
+
+impl fmt::Display for OutputCollision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "cannot publish to {}: {}",
+            self.path.display(),
+            self.cause
+        )
+    }
+}
+
+impl Error for OutputCollision {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if requests_help(args) {
         writeln!(io::stdout().lock(), "{PUBLISH_USAGE}")?;
@@ -186,8 +210,16 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     stage.write_all(&metadata)?;
     stage.write_all(&compiled.payload)?;
     stage.flush()?;
-    stage.persist_noclobber(output)?;
-    Ok(())
+    match stage.persist_noclobber(output) {
+        Ok(_) => Ok(()),
+        Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => {
+            Err(Box::new(OutputCollision {
+                path: output.to_path_buf(),
+                cause: err.error,
+            }))
+        }
+        Err(err) => Err(err.into()),
+    }
 }
 
 fn checksum(bytes: &[u8]) -> String {
