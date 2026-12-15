@@ -206,6 +206,57 @@ fn runs_script_and_module_dependencies_in_order_and_once_from_a_subdirectory() {
 }
 
 #[test]
+fn task_files_resolve_parents_against_the_manifest_and_reject_absolute_paths() {
+    use toml_writer::TomlWrite;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let caller = project.join("nested");
+    fs::create_dir_all(&caller).unwrap();
+
+    let entry = temp.path().join("outside.luau");
+    fs::write(&entry, "-- fino: script\nprint('manifest parent')").unwrap();
+    fs::write(
+        project.join("outside.luau"),
+        "-- fino: script\nprint('caller parent')",
+    )
+    .unwrap();
+    fs::write(
+        project.join("ready.luau"),
+        "-- fino: script\nlocal ctx = ...\nctx.fs.write('ran', 'ready')",
+    )
+    .unwrap();
+
+    let manifest = project.join("fino.toml");
+    let marker = project.join("ran");
+    let base = "version = 1\n[tasks.ready]\nfile = 'ready.luau'\n\
+                [tasks.check]\ndepends = ['ready']\nfile = ";
+    fs::write(&manifest, format!("{base}'../outside.luau'\n")).unwrap();
+
+    let output = run(&caller, &["tasks", "run", "check"]);
+    assert_success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim_end_matches(['\r', '\n']),
+        "manifest parent"
+    );
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "ready");
+    fs::remove_file(&marker).unwrap();
+
+    let mut invalid = base.to_owned();
+    let absolute_entry = entry.canonicalize().unwrap();
+    invalid.value(absolute_entry.to_str().unwrap()).unwrap();
+    fs::write(&manifest, invalid).unwrap();
+
+    let output = run(&caller, &["tasks", "run", "check"]);
+    assert_error(
+        &output,
+        "task \"check\": file must be a nonempty relative path",
+    );
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(!marker.try_exists().unwrap());
+}
+
+#[test]
 fn rejects_missing_and_cyclic_dependencies_before_running_any_entry() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
