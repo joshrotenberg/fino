@@ -71,3 +71,21 @@ Send either executable for this example. Each contains the runner and its Luau V
 Build with a runner for the recipient’s operating system and architecture. `fino build` does not cross-compile. Keep bytecode with the runner that compiled it and rebuild from source when changing runners.
 
 If your program reads data files or invokes external programs, supply those files and programs separately on the recipient’s machine. On Unix, when `@fino/process.run` invokes a program by name, put the directory containing that program on the recipient’s `PATH`. If the command cannot be found at launch, the spawn diagnostic names it. [Relocation test](../crates/fino/tests/build.rs)
+
+
+## Include small static byte strings
+
+Store small, fixed binary data in a Luau module as Base64. This example
+`asset.luau` returns a byte string containing NUL, invalid UTF-8 and CRLF.
+
+```luau
+--!strict
+return require("@fino/base64").decode("AEZpbm//gA0KAA==")
+```
+
+Load it with `require("./asset")` from the entry script. Both build formats
+include the module and can decode it after the original source is removed.
+Rebuild the executable when the data changes. The Base64 decoder accepts up to
+4 MiB of encoded input, yielding at most 3 MiB of data. To send the bytes to
+stdout, use `@fino/io.write` with the host context.
+[Relocation test](../crates/fino/tests/build.rs)
