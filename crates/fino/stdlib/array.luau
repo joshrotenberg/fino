@@ -2,6 +2,9 @@
 local sort = require("@fino/array-sort")
 
 local function map<T, U>(f: (T) -> U, values: {T}): {U}
+    if type(values) ~= "table" then
+        error("array.map second argument must be a table, got " .. type(values), 2)
+    end
     local result: {U} = table.create(rawlen(values))
     for index = 1, rawlen(values) do
         local value = f(values[index])

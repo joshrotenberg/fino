@@ -1,4 +1,4 @@
-use std::{fs, io, process::Command};
+use std::{cell::Cell, fs, io, process::Command, rc::Rc};
 
 use fino::mlua::{Error, Function, Lua, Table, Value};
 
@@ -145,8 +145,22 @@ fn embedded_arrays_preserve_order_and_row_identity() -> fino::mlua::Result<()> {
     let false_values: Table = map.call((map_false, &rows))?;
     assert_eq!(false_values.raw_len(), 4);
     assert_eq!(false_values.raw_get::<Value>(1)?, Value::Boolean(false));
-    let nil = lua.create_function(|_, _: Value| Ok(Value::Nil))?;
+
+    let called = Rc::new(Cell::new(false));
+    let record = called.clone();
+    let nil = lua.create_function(move |_, _: Value| {
+        record.set(true);
+        Ok(Value::Nil)
+    })?;
+    let error = map.call::<Table>((&nil, "text")).unwrap_err().to_string();
+    assert!(!called.get());
+    assert!(
+        error.contains("array.map second argument must be a table, got string"),
+        "{error}"
+    );
+
     let error = map.call::<Table>((nil, &rows)).unwrap_err().to_string();
+    assert!(called.get());
     assert!(error.contains("array.map callback returned nil"), "{error}");
 
     let fail =
