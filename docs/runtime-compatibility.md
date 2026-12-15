@@ -252,6 +252,8 @@ Fino's basename and dirname use the host's filename and parent components. The f
 | `a/../..` | `nil` / `a/..` | `..` / `a/..` |
 | `a/.` | `a` / `.` | `.` / `a` |
 
+A separate POSIX join probe compares both the raw join and its lexical normalization. Fino uses the absolute child as the result of joining either a relative or absolute base. Lute 1.0.0 raises on both joins. An empty child joined to `root/dir` produces `root/dir/` in Fino and `root/dir` in Lute. Both normalize to `root/dir`. Both preserve parent components and redundant separators in the raw join and simplify them during normalization. The fixture also covers relative and Unicode children. [Shared path workload](../crates/fino/examples/runtime-compat/path-workload.luau)
+
 Lune 0.11.2 rejected the `@lune/path` import. Its `fs.readFile` read through `existing/../path-compat.txt` and failed on `missing/../path-compat.txt`. The lexical normalizers returned `path-compat.txt` for the latter string. [Shared path workload](../crates/fino/examples/runtime-compat/path-workload.luau) · [Lune filesystem source](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-fs/src/lib.rs)
 
 ## Terminal input

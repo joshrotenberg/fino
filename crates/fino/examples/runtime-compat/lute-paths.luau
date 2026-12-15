@@ -6,7 +6,14 @@ local workload = require("./path-workload")
 local rows = workload(
     function(input) return path.format(path.normalize(input)) end,
     path.basename,
-    path.dirname
+    path.dirname,
+    function(base, child)
+        local ok, joined = pcall(path.join, base, child)
+        if not ok then
+            return false, false
+        end
+        return path.format(joined), path.format(path.normalize(joined))
+    end
 )
 local output: json.Array = {}
 for _, row in rows do
