@@ -51,9 +51,9 @@ end, fs.remove, function(directory)
     fs.removeDirectory(directory)
 end)
 
-local result = process.run({python, child, "capture", "two words", "--flag", ""}, {
+local result = process.run({python, child, "capture-keep", "two words", "--flag", ""}, {
     cwd = scratch,
-    env = {FINO_COMPAT_OVERLAY = "overlay"},
+    env = {FINO_COMPAT_OVERLAY = "overlay", FINO_COMPAT_EMPTY = ""},
 })
 workload.captured({
     ok = result.ok,
@@ -61,6 +61,9 @@ workload.captured({
     stdout = result.stdout,
     stderr = result.stderr,
 })
+
+local inherited = process.run({python, child, "parent-env"})
+assert(inherited.ok and inherited.stdout == "" and inherited.stderr == "")
 
 local missing = join(scratch, "absent-executable")
 assert(not pcall(function()
