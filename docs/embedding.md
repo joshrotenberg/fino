@@ -1,5 +1,8 @@
 # Embedding the interpreter
 
+> **Historical Lua/Fennel guide.** For the current Luau runtime, see
+> [Embed in Rust](../README.md#embed-in-rust).
+
 The public boundary is a Lua VM (`Runtime`), an optional Fennel session (`Session`),
 and host-owned presentation/output services. It has no agent-provider dependencies.
 The project is a local, unpublished Rust library and executable; a path dependency
@@ -7,7 +10,7 @@ can refer to this directory:
 
 ```toml
 [dependencies]
-fino = { path = "/Users/joshrotenberg/Code/scratch/fennel-repl-spike" }
+fino = { path = "../historical-fino-checkout" }
 ```
 
 Use the same compatible `mlua` version/features if your host also depends on mlua
