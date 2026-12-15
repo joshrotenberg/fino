@@ -2,6 +2,15 @@
 
 The resolver maps a built-in import to one module identity. The CLI, REPL, Rust host and bundle use the same built-in module registration. The checker reads that module's strict Luau source or declaration. Native modules provide exports from the target VM and use Luau declarations for their types. Relative imports resolve from the importing file. A bundle follows literal imports at build time and includes their resolved identities.
 
+## Trace a built-in module
+
+Shipped Luau modules such as [`@fino/array`](../crates/fino/stdlib/array.luau) and Rust-backed modules such as `@fino/toml` share the same registry. A host supplies provider functions for modules that need capabilities such as disk or process access. TOML needs no optional grant.
+
+1. Start with [`stdlib/toml.luau`](../crates/fino/stdlib/toml.luau) for the types and function signatures that callers see.
+2. In [`src/stdlib.rs`](../crates/fino/src/stdlib.rs), `Module::named` maps `@fino/toml` to `Module::Toml`. `Module::source` supplies the declaration and `Module::native` selects `NativeModule::Toml`.
+3. `NativeModule::initialize` calls `crate::toml::module(lua)` in [`src/toml.rs`](../crates/fino/src/toml.rs) to build the VM's read-only export table. The encoder lives in [`src/toml/encode.rs`](../crates/fino/src/toml/encode.rs).
+4. Run `cargo test --locked -p fino --test toml` from the repository root. [`tests/toml.rs`](../crates/fino/tests/toml.rs) checks and runs the strict [decode](../crates/fino/examples/runtime-compat/fino-toml.luau) and [encode](../crates/fino/examples/runtime-compat/fino-toml-encode.luau) compatibility fixtures through the CLI and in a caller-owned VM. The [pinned comparisons](runtime-compatibility.md#toml-decoding) compare those operations with Lune and Lute.
+
 ## Proposing a namespace
 
 Ship a new namespace when a real Luau workflow or a pinned compatibility requirement benefits from an API that Fino can support over time. Start with the caller. A short script and its expected result are enough to open the discussion. [Open a namespace proposal](https://github.com/joshrotenberg/fino/issues/new?template=namespace-proposal.yml)
