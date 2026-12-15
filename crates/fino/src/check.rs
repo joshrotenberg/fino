@@ -289,9 +289,15 @@ impl Analyzer {
 
     fn import_cycle(&self) -> Option<CheckDiagnostic> {
         let cycle = cycles::find_cycle(&self.files, &self.postorder)?;
+        // The entry's diagnostic path can differ from its resolved module identity.
+        let paths: HashMap<_, _> = self
+            .ids
+            .iter()
+            .map(|(module, &id)| (id, module.as_ref()))
+            .collect();
         let chain = cycle
             .iter()
-            .map(|id| self.files[id].path.display().to_string())
+            .map(|id| paths[id].display().to_string())
             .collect::<Vec<_>>()
             .join(" -> ");
         Some(CheckDiagnostic::error(
