@@ -22,7 +22,10 @@ local function onDisk(ctx: process.Context, pinGitDir: boolean): process.Context
             GIT_WORK_TREE = false,
             GIT_NO_LAZY_FETCH = "1",
         }
-        return process.run(ctx, argv, options)
+        local command: process.Args = if argv[3] == "status"
+            then {"git", "--no-optional-locks", "-c", "core.fsmonitor=false", table.unpack(argv, 3)}
+            else argv
+        return process.run(ctx, command, options)
     end
     return {process = {run = run}}
 end

@@ -36,9 +36,11 @@ Each JSON row wraps the original inventory record in `worktree` and adds
 `health`. A clean or dirty checkout also reports `dirtyCount`, the number of
 Git status records. Bare and prunable entries skip status. A missing or
 replaced checkout is marked unavailable if Git cannot confirm both its root
-and common Git directory. The report uses the on-disk Git metadata and
-ignores inherited repository and index overrides.
+and common Git directory. The report sets the Git directory from disk and
+ignores inherited `GIT_COMMON_DIR`, `GIT_INDEX_FILE` and `GIT_WORK_TREE`.
 
-Use this report with repositories you trust. The commands read separately,
+Use this report with repositories you trust. The scan disables Git's status
+filesystem monitor. Other Git configuration can still affect subprocesses.
+The commands read separately,
 so the result describes observations made during the scan. A provider error
 or a status failure after the checkout check stops the report.

@@ -37,7 +37,9 @@ return {
                 local top = if path == "/alias/sub" then "/alias" else path
                 local common = if path == "/replaced" then "/replaced/.git" else "/main.git"
                 stdout = top .. "\n" .. common .. "\n"
-            elseif argv[3] == "status" then
+            elseif argv[5] == "status" then
+                test.equal(argv[3], "-c")
+                test.equal(argv[4], "core.fsmonitor=false")
                 test.equal(env.GIT_DIR, ".git")
                 local path = assert(options.cwd)
                 table.insert(reads, path)
