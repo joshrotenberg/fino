@@ -20,6 +20,12 @@ end, ctx.fs.read, function(directory)
     return entries
 end, function(directory)
     return fs.glob(ctx, directory, "**/*.txt")
+end, function(file, bytes, directory, missing)
+    local info = assert(fs.metadata(ctx, file))
+    assert(info.kind == "file" and info.size == bytes)
+    local dir = assert(fs.metadata(ctx, directory))
+    assert(dir.kind == "directory" and dir.size == nil)
+    assert(fs.metadata(ctx, missing) == nil)
 end)
 
 local result = process.run(ctx, {python, child, "capture", "two words", "--flag", ""}, {

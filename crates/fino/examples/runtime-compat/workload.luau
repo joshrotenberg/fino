@@ -9,11 +9,13 @@ function workload.filesystem(
     join: (string, string) -> string,
     read: (string) -> string,
     list: (string) -> {Entry},
-    matching: (string) -> {string}
+    matching: (string) -> {string},
+    checkMetadata: (file: string, bytes: number, directory: string, missing: string) -> ()
 )
     local text = read(join(root, "with space.txt"))
     assert(text == "first\r\nsecond\n", "file contents changed")
-    local data = read(join(root, "binary.bin"))
+    local binary = join(root, "binary.bin")
+    local data = read(binary)
     assert(data == string.char(0, 255, 10), "binary contents changed")
     local names = {}
     for _, entry in list(root) do
@@ -26,9 +28,11 @@ function workload.filesystem(
     assert(#paths == 2)
     assert(paths[1] == join(join(root, "nested"), "inner.txt"))
     assert(paths[2] == join(root, "with space.txt"))
-    local ok = pcall(read, join(root, "missing"))
+    local missing = join(root, "missing")
+    local ok = pcall(read, missing)
     assert(not ok, "a missing file should raise")
-    print("filesystem: read, binary, list, recursive selection, missing file")
+    checkMetadata(binary, #data, root, missing)
+    print("filesystem: read, binary, list, recursive selection, missing file, metadata")
 end
 
 function workload.mutation(

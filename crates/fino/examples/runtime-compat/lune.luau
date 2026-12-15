@@ -34,7 +34,14 @@ local function matching(directory: string): {string}
     return paths
 end
 
-workload.filesystem(root, join, fs.readFile, list, matching)
+workload.filesystem(root, join, fs.readFile, list, matching, function(file, bytes, directory, missing)
+    local info = fs.metadata(file)
+    local dir = fs.metadata(directory)
+    local absent = fs.metadata(missing)
+    assert(info.exists == true and info.kind == "file" and info.size == bytes)
+    assert(dir.exists == true and dir.kind == "dir" and dir.size == nil)
+    assert(absent.exists == false and absent.kind == nil and absent.size == nil)
+end)
 workload.mutation(join(scratch, "mutation"), fs.writeDir, join, fs.writeFile, fs.readFile, function(file)
     return fs.metadata(file).size
 end, fs.removeFile, fs.removeDir)
