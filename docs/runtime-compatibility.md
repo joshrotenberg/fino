@@ -327,11 +327,40 @@ FINO_COMPAT_LUNE=/path/to/lune FINO_COMPAT_LUTE=/path/to/lute \
 
 The pinned Lune 0.11.2 TCP client accepted IPv4 TTL values 1, 64, and 255 on macOS arm64. Its IPv4 probe also accepted zero, the numeric string `"42"`, and `4294967295`. It rejected 256 and every explicit TTL on the IPv6 loopback peer. Fino accepts numeric integers from 1 through 255 on both address families. Its tests read the OS setting back for IPv4 and IPv6, compare omission against the OS default, and verify the setting after a TLS handshake. [TTL API](tcp.md#socket-ttl) · [Lune implementation](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-net/src/client/mod.rs#L38-L48) · [Pinned probe](../crates/fino/examples/runtime-compat/lune-tcp-ttl.luau)
 
-## NetRay compiler migration
+## Project migration fixtures
 
-The opt-in NetRay fixture compares the pinned upstream Lune CLI with a thin
-Fino caller in direct, source standalone, and bytecode standalone modes.
-[Local verifier, input pins, and migration boundaries](../crates/fino/examples/runtime-compat/netray/README.md)
+These opt-in project fixtures were verified on macOS arm64. See the
+[release pins](#release-pins) and [platform matrix](runtime-qualification.md)
+for the broader runtime qualification.
+
+### NetRay compiler migration
+
+The [NetRay verifier](../crates/fino/examples/runtime-compat/netray/README.md)
+compares generated files byte for byte against the original CLI on Lune 0.11.2
+running `compile Benchmark/RemoteScope.idl --out-dir <dir> --scope Research`.
+The schema overrides `Research` with `Foo`. Both Fino callers cap schema reads
+at 4,096 bytes.
+
+| Fixture | Fino path | Verified result |
+| --- | --- | --- |
+| NetRay direct CLI (#154) | The verifier adds a script marker to a copy of `cli/netray.luau` and replaces three Lune imports with [cli-host.luau](../crates/fino/examples/runtime-compat/netray/cli-host.luau). | All five files match, including `CompileInfo.txt` with `RemoteScope = "Foo"`. |
+| NetRay thin caller | [compile.luau](../crates/fino/examples/runtime-compat/netray/compile.luau) runs directly. Its relocated source and bytecode bundles run without the staged project or Lune on `PATH`. | Each mode matches four files (`Server.luau`, `Client.luau`, `Types.luau`, `Schema.idl`) and omits `CompileInfo.txt`. Missing input fails before output directory creation. |
+| [NetRay Rust host (#156)](../crates/fino/examples/runtime-compat/netray/README.md#optional-rust-exit-qualification) | Optional `--exit-host` checks `compile Benchmark/RemoteScope.idl --wut` (status 1) and `compile --help` (status 0). | Status and exact stdout/stderr bytes match Lune. The fixture checks task scope cleanup, same-VM reuse and the Rust guard’s `Drop`. |
+
+Running the original NetRay CLI on Fino stops at `@lune/stdio`. The
+adapted fixture qualifies the specified compile, help and error paths.
+The Rust host handles exit status through a private adapter.
+
+### Moontrace tile call
+
+[The Moontrace fixture](../crates/fino/examples/runtime-compat/moontrace/README.md)
+uses a synthetic pixel. The `embed_moontrace` example copies named fields
+between two Rust-owned VMs. The caller verifies one reply, 12 RGB bytes,
+nested counters and isolation of the worker’s mutation.
+
+The [optional Lute reference](../crates/fino/examples/runtime-compat/moontrace/README.md#optional-lute-reference)
+runs the same caller and worker on Lute `1.0.1-nightly.20260424`. The Lute
+entry uses `@lute/vm`. In Fino, the Rust example supplies the callable boundary.
 
 ## First compatibility choices
 
