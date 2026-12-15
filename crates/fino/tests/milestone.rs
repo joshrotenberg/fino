@@ -303,7 +303,7 @@ fn runtime_errors_report_authored_luau_lines() -> mlua::Result<()> {
         let frames = [
             format!("{rows}:9: quantity must be non-negative"),
             format!("{rows}:9: in function <{rows}:7>"),
-            "@fino/array.luau:7: in function 'map'".to_owned(),
+            "@fino/array.luau:10: in function 'map'".to_owned(),
             format!("{rows}:7: in function 'totals'"),
             format!("{caller}:5: in function 'mapRow'"),
             format!("{caller}:11: in function 'main'"),
