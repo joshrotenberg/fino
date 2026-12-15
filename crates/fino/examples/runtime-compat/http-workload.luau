@@ -26,4 +26,20 @@ function workload.http(
     assert(not missing.ok and missing.status == 404 and missing.body == "missing")
 end
 
+function workload.responseUrl(port: string): string
+    return "http://127.0.0.1:" .. tostring(assert(tonumber(port))) .. "/response"
+end
+
+function workload.response(status: number, body: string, parts: string | {string})
+    assert(status == 202, "expected HTTP 202")
+    assert(body == "http\0\255\n", "unexpected HTTP response bytes")
+    if type(parts) == "string" then
+        print("x-part=" .. parts)
+    else
+        for index, value in ipairs(parts) do
+            print(string.format("x-part[%d]=%s", index, value))
+        end
+    end
+end
+
 return workload

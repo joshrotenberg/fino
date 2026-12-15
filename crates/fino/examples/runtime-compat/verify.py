@@ -257,6 +257,46 @@ def check_http(fino, lune, lute):
     print("HTTP: Lune and Lute passed the buffered loopback probe; Fino passed its streaming loopback probe")
 
 
+def check_http_response(fino, lune, lute):
+    payload = b"http\x00\xff\n"
+    paths = []
+
+    class Response(BaseHTTPRequestHandler):
+        timeout = 5
+
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            # Lune can send an absolute-form request target.
+            paths.append(urlsplit(self.path).path)
+            self.send_response(202)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("x-part", "one")
+            self.send_header("x-part", "two")
+            self.end_headers()
+            self.wfile.write(payload)
+
+    env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+    cases = [
+        ("fino", [fino], ["x-part[1]=one", "x-part[2]=two"]),
+        ("lune", [lune, "run"], ["x-part=one"]),
+        ("lute", [lute, "run"], ["x-part=one, two"]),
+    ]
+    with HTTPServer(("127.0.0.1", 0), Response) as listener, ThreadPoolExecutor(max_workers=1) as pool:
+        listener.timeout = 5
+        for name, command, expected in cases:
+            paths.clear()
+            served = pool.submit(listener.handle_request)
+            result = run([*command, HERE / f"{name}-http-response.luau", str(listener.server_port)], env=env)
+            served.result()
+            if paths != ["/response"]:
+                raise SystemExit(f"{name} HTTP response: expected GET /response, got {paths!r}")
+            expect(f"{name} HTTP response", result, expected)
+    print("HTTP response: all three preserved the bytes and reported their expected repeated-header values")
+
+
 def check_http_redirects(fino, lune, lute):
     hits = Counter()
     hostname = "localhost."
@@ -1092,7 +1132,7 @@ def main():
                 f"{dir_copy}, {move_result}, {symlink_result}, {hard_link_result}"
             )
     failed = False
-    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_gzip, check_hash, check_stdio_bytes, check_scheduler, check_http, check_http_redirects, check_websocket, check_sse, check_checksum_stream, check_tcp):
+    for check in (check_toml, check_yaml, check_regex, check_time, check_base64, check_gzip, check_hash, check_stdio_bytes, check_scheduler, check_http, check_http_response, check_http_redirects, check_websocket, check_sse, check_checksum_stream, check_tcp):
         try:
             check(args.fino, args.lune, args.lute)
         except (OSError, subprocess.TimeoutExpired, SystemExit) as error:
