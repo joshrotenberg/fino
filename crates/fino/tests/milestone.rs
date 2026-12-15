@@ -49,6 +49,17 @@ fn cli_runs_the_default_and_selected_exports() {
         )),
         "--help|--\n"
     );
+
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("main.luau"), "return { tasks = 1 }").unwrap();
+    let output = fino(temp.path(), &["task", "main.luau", "report"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("main.luau: expected a tasks table"),
+        "{error}"
+    );
 }
 
 #[cfg(unix)]
