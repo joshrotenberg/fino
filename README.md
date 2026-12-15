@@ -535,6 +535,8 @@ Fino resolves the selected dependency graph before running any code. It reports 
 
 Keep generated source files outside the project directory to prevent builds from triggering themselves. After moving a directory, save a source file or the manifest to trigger a rebuild if the watcher reports only the directory change.
 
+[Watch a project task and recover from an error](docs/project-task-watch.md)
+
 ## Test a Luau project
 
 `fino test` discovers `*.test.luau` files recursively from the nearest project manifest, or from the current directory when no manifest exists. The scan skips symlinks and `.git`. Pass a directory to search there or a `.luau` file to run just that suite. Relative CLI paths resolve from your current directory. With a manifest, the tests themselves run from the project root. Each test file returns a table of named functions. A function receives the standard CLI context, and it passes if it returns without raising an error. Suites get fresh VMs, and cases within a suite share their VM. [Example suite](crates/fino/examples/reference-project/tests/lines.test.luau)
