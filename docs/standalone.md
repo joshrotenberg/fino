@@ -87,5 +87,6 @@ Load it with `require("./asset")` from the entry script. Both build formats
 include the module and can decode it after the original source is removed.
 Rebuild the executable when the data changes. The Base64 decoder accepts up to
 4 MiB of encoded input, yielding at most 3 MiB of data. To send the bytes to
-stdout, use `@fino/io.write` with the host context.
+stdout, use `@fino/io.write` with the host context and pipe or redirect the
+output. A Windows console expects UTF-8.
 [Relocation test](../crates/fino/tests/build.rs)
