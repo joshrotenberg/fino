@@ -1,5 +1,7 @@
 # General-purpose TOML — TL1 qualification and API contract
 
+> **Historical note.** This page documents `require("fino.toml")` in the [pinned Fennel prototype](https://github.com/joshrotenberg/fino/blob/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37/docs/toml.md). For Luau, see [`@fino/toml` in the README](../README.md#encode-and-decode-toml).
+
 Selected November 6, 2026: reusable TOML support from scripts, ordinary-function
 tasks, REPL and embedding. This is independent of static fino.toml project parsing
 and executable fino.fnl loading; neither project contract changes here.
