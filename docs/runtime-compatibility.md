@@ -108,6 +108,8 @@ The [shared workload](../crates/fino/examples/runtime-compat/workload.luau) read
 
 The [Fino fixture](../crates/fino/examples/runtime-compat/fino.luau) also calls `@fino/fs.read_bounded(ctx, path, maxBytes)` on the same file. It checks that a 3-byte limit returns all three bytes, a 2-byte limit raises `input exceeds 2 bytes`, and a retry at 3 bytes returns the original contents.
 
+The shared workload calls Fino’s `@fino/fs.list`, Lune’s `@lune/fs.readDir` and Lute’s `@std/fs.listDirectory`. For each API, the fixture expects zero entries for `nested/empty`, errors for the regular file `binary.bin` and the missing directory `missing`, then zero entries for `nested/empty` on retry.
+
 | Workload | Fino | Lune 0.11.2 | Lute 1.0.0 |
 | --- | --- | --- | --- |
 | Read a file as bytes | `ctx.fs.read` preserves CRLF, NUL and non-UTF-8 bytes. A missing read raises. | `@lune/fs.readFile` passed the same cases. | `@std/fs.readFileToString` passed the same cases. |
@@ -277,7 +279,7 @@ Fino's native capture API is `@fino/process.run`. Lune callers can keep `@lune/p
 
 Both `run` calls take the executable at `argv[1]`. For `exec`, pass `program` separately from the remaining `args`. The [Lute entry](../crates/fino/examples/runtime-compat/lute.luau) skips the script filename in `process.args[1]`.
 
-On macOS arm64, the [pinned harness](../crates/fino/examples/runtime-compat/verify.py) checked the same [exit 7 case](../crates/fino/examples/runtime-compat/workload.luau#L61) across all four calls. Separate `stdout` and `stderr` byte strings matched exactly. The [Python child](../crates/fino/examples/runtime-compat/child.py) received `"two words"`, `"--flag"` and `""`, used the requested `cwd` and saw a string override, an inherited variable, and a variable set to an empty string. Native Fino also removed a variable with `env = { FINO_COMPAT_DROP = false }`. The other capture APIs declare string-valued environment maps, and their capture runs retained the omitted variable. A later child without the overlay saw the original environment values in each of the four cases.
+On macOS arm64, the [pinned harness](../crates/fino/examples/runtime-compat/verify.py) checked the same [exit 7 case](../crates/fino/examples/runtime-compat/workload.luau#L68) across all four calls. Separate `stdout` and `stderr` byte strings matched exactly. The [Python child](../crates/fino/examples/runtime-compat/child.py) received `"two words"`, `"--flag"` and `""`, used the requested `cwd` and saw a string override, an inherited variable, and a variable set to an empty string. Native Fino also removed a variable with `env = { FINO_COMPAT_DROP = false }`. The other capture APIs declare string-valued environment maps, and their capture runs retained the omitted variable. A later child without the overlay saw the original environment values in each of the four cases.
 
 The native [Fino](../crates/fino/examples/runtime-compat/fino.luau) and [Lute](../crates/fino/examples/runtime-compat/lute.luau) fixtures check a missing executable and a self-terminating child with default capture. The SIGTERM case runs on POSIX hosts.
 

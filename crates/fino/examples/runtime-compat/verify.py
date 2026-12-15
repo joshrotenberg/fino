@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 HERE = Path(__file__).resolve().parent
 VERSIONS = {"lune": "lune 0.11.2", "lute": "1.0.0"}
 FILESYSTEM = "filesystem: read, binary, list, recursive selection, missing file, metadata"
+LIST = "filesystem list: empty directory, file error, missing directory error, retry"
 BOUNDED_READ = "filesystem bounded read: exact limit, overflow, recovery"
 MUTATION = "filesystem mutation: mkdir, write, replace, metadata, remove"
 CAPTURE = "process capture: argv, cwd, env overlay, stdout, stderr, exit status"
@@ -29,11 +30,11 @@ INPUT = "process stdin: one-shot input"
 LIVE = "process handle: read, write, close, wait"
 EXPECTED = {
     "fino": [
-        FILESYSTEM, BOUNDED_READ, CAPTURE, INPUT,
+        FILESYSTEM, LIST, BOUNDED_READ, CAPTURE, INPUT,
         "process deadline: Fino timeout reported", LIVE, LAUNCH,
     ],
-    "lune": [FILESYSTEM, MUTATION, CAPTURE, INPUT, LIVE],
-    "lute": [FILESYSTEM, MUTATION, CAPTURE, LAUNCH],
+    "lune": [FILESYSTEM, LIST, MUTATION, CAPTURE, INPUT, LIVE],
+    "lute": [FILESYSTEM, LIST, MUTATION, CAPTURE, LAUNCH],
 }
 MKDIR = {
     "fino": "ok error error ok ok error error error",
@@ -1136,7 +1137,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="fino-runtime-compat-") as temporary:
         scratch = Path(temporary).resolve()
         root = scratch / "files"
-        (root / "nested").mkdir(parents=True)
+        (root / "nested" / "empty").mkdir(parents=True)
         (root / "with space.txt").write_bytes(b"first\r\nsecond\n")
         (root / "binary.bin").write_bytes(b"\x00\xff\n")
         (root / "nested" / "inner.txt").write_text("nested\n")
