@@ -383,7 +383,8 @@ def check_websocket(fino, lune, lute):
                 url = ready.read_text()
                 for name, executable in [("lune", lune), ("lute", lute)]:
                     result = run([executable, "run", HERE / f"{name}-websocket.luau", url])
-                    expect(f"{name} WebSocket echo", result, ["websocket: text and binary echoes"])
+                    expect(f"{name} WebSocket echo", result,
+                           ["websocket: text, binary, empty text, empty binary, close"])
                 stdout, stderr = server.communicate(timeout=5)
                 if server.returncode or stdout or stderr:
                     raise SystemExit(f"Fino WebSocket listener exited {server.returncode}\n{stdout}{stderr}")
@@ -391,7 +392,7 @@ def check_websocket(fino, lune, lute):
                 if server.poll() is None:
                     server.kill()
                     server.communicate()
-    print("WebSockets: Fino, Lune, and Lute exchanged text and binary messages with Fino's loopback listener")
+    print("WebSockets: Fino echoed text, binary, empty text, and empty binary to Lune and Lute")
 
 
 def check_sse(fino, lune, lute):
