@@ -691,7 +691,18 @@ fn entry_function(
         }
         Entry::Module(exports) => {
             let (table, name) = match task {
-                Some(name) => (exports.raw_get::<Table>("tasks")?, name),
+                Some(name) => {
+                    let tasks = exports.raw_get::<Value>("tasks")?;
+                    // Preserve the existing conversion error for a missing export.
+                    if !tasks.is_nil() && !tasks.is_table() {
+                        return Err(mlua::Error::runtime(format!(
+                            "{}: expected a tasks table, got {}",
+                            path.display(),
+                            tasks.type_name()
+                        )));
+                    }
+                    (lua.unpack::<Table>(tasks)?, name)
+                }
                 None => (exports.clone(), OsStr::new("main")),
             };
             let key = lua.create_string(name.as_encoded_bytes())?;
