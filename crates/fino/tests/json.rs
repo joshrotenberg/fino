@@ -190,6 +190,36 @@ fn malformed_or_unsupported_values_are_reported() -> fino::mlua::Result<()> {
 }
 
 #[test]
+fn json_encode_shape_errors_have_one_runtime_prefix() -> fino::mlua::Result<()> {
+    let source = r#"local json = require("@fino/json")
+local marked = json.array()
+marked[2] = "two"
+return json.encode(marked)"#;
+    let lua = Lua::new();
+    let encode = fino::load_inline(&lua, fino::InlineLanguage::Luau, source)?;
+    let (ok, caught, rendered): (bool, Value, String) = lua
+        .load("local ok, err = pcall(...); return ok, err, tostring(err)")
+        .call(&encode)?;
+    assert!(!ok);
+    assert!(matches!(caught, Value::Error(_)), "{caught:?}");
+
+    let output = app(Path::new("."), &["-e", source])?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for message in [rendered.as_str(), stderr.as_ref()] {
+        assert_eq!(
+            message.lines().next(),
+            Some("runtime error: json.encode: expected a dense array without extra fields"),
+            "{message}"
+        );
+        assert!(message.contains("stack traceback:"), "{message}");
+        assert!(message.contains("<eval>.luau:4:"), "{message}");
+    }
+    Ok(())
+}
+
+#[test]
 fn embedded_json_preserves_cancellation_before_validating_input() -> fino::mlua::Result<()> {
     use fino::{InterruptHandle, Interrupted};
 
@@ -202,6 +232,7 @@ fn embedded_json_preserves_cancellation_before_validating_input() -> fino::mlua:
     for (name, invalid) in [
         ("decode", Value::String(lua.create_string([0xff])?)),
         ("decode", Value::Integer(7)),
+        ("encode", Value::Table(lua.create_table_from([(2, "two")])?)),
         ("array", Value::Integer(7)),
     ] {
         let function: Function = json.raw_get(name)?;

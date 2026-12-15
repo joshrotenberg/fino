@@ -200,7 +200,12 @@ impl Encoded<'_> {
     fn table<S: Serializer>(&self, table: &Table, serializer: S) -> Result<S::Ok, S::Error> {
         let marked: Option<bool> = self.state.arrays.raw_get(table).map_err(S::Error::custom)?;
         let depth = self.depth + 1;
-        match shape(table, marked.unwrap_or(false)).map_err(S::Error::custom)? {
+        let shape = shape(table, marked.unwrap_or(false)).map_err(|error| match error {
+            // `encode` already wraps the Serde error in a runtime error.
+            Error::RuntimeError(message) => S::Error::custom(message),
+            other => S::Error::custom(other),
+        })?;
+        match shape {
             Shape::Array(len) => {
                 let mut array = serializer.serialize_seq(Some(len))?;
                 for index in 1..=len {
