@@ -41,10 +41,27 @@ fn bounds_output_across_members_and_validates_the_last_trailer() -> mlua::Result
     let decompress: Function = module.raw_get("decompress")?;
     assert!(module.is_readonly());
 
-    // Optional extra fields let a valid stream reach the exact compressed
-    // input limit without exceeding the decoded output limit.
     let empty: LuaString = compress.call("")?;
     let empty = empty.as_bytes();
+    let invalid = "gzip.decompress: invalid gzip header";
+    let eof = format!("gzip.decompress: {}", std::io::ErrorKind::UnexpectedEof);
+    for (input, expected) in [
+        (b"notgzip".as_slice(), invalid),
+        (b"x", invalid),
+        (b"\x1f\x00", invalid),
+        (&empty[..0], eof.as_str()),
+        (&empty[..1], eof.as_str()),
+        (&empty[..2], eof.as_str()),
+        (&empty[..9], eof.as_str()),
+    ] {
+        let err = decompress
+            .call::<Value>(lua.create_string(input)?)
+            .unwrap_err();
+        assert!(err.to_string().contains(expected), "{input:?}: {err}");
+    }
+
+    // Optional extra fields let a valid stream reach the exact compressed
+    // input limit without exceeding the decoded output limit.
     let member_len = 64 * 1024;
     let extra = member_len - empty.len() - 2;
     let mut padded_member = empty[..10].to_vec();
