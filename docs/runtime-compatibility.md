@@ -259,14 +259,16 @@ Fino's native capture API is `@fino/process.run`. Lune callers can keep `@lune/p
 
 | Runtime and captured call | One-shot stdin | Exit 7 | SIGTERM | Missing executable |
 | --- | --- | --- | --- | --- |
-| Fino native [`@fino/process.run(ctx, argv, options?)`](../crates/fino/stdlib/process.luau) | `input` (byte string) echoed with `["stdin-complete"] = true` | `success = false`, `status = 7` | Unverified for native `run`. `RunResult` declares `signal` as optional. | [Raised a `spawn` error](../crates/fino/tests/unix_process.rs#L17) |
+| Fino native [`@fino/process.run(ctx, argv, options?)`](../crates/fino/stdlib/process.luau) | `input` (byte string) echoed with `["stdin-complete"] = true` | `success = false`, `status = 7` | `success = false`, `status = 143`, `signal = 15` | Raised |
 | Fino adapter [`@lune/process.exec(program, args?, options?)`](../crates/fino/stdlib/lune-process.luau) | `stdio.stdin` (string or buffer) | `ok = false`, `code = 7` | `ok = true`, `code = 0` | Raised |
 | Lune 0.11.2 [`@lune/process.exec(program, args?, options?)`](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-process/types.d.luau) | `stdio.stdin` (string or buffer) | `ok = false`, `code = 7` | `ok = true`, `code = 0` | Raised |
-| Lute 1.0.0 [`@std/process.run(argv, options)`](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/process.luau) | Stdio mode only, no payload field | `ok = false`, `exitcode = 7` | Unverified | Unverified |
+| Lute 1.0.0 [`@std/process.run(argv, options)`](https://github.com/luau-lang/lute/blob/v1.0.0/definitions/process.luau) | Stdio mode only, no payload field | `ok = false`, `exitcode = 7` | `ok = false`, `exitcode = 0` | Raised |
 
 Both `run` calls take the executable at `argv[1]`. For `exec`, pass `program` separately from the remaining `args`. The [Lute entry](../crates/fino/examples/runtime-compat/lute.luau) skips the script filename in `process.args[1]`.
 
 On macOS arm64, the [pinned harness](../crates/fino/examples/runtime-compat/verify.py) checked the same [exit 7 case](../crates/fino/examples/runtime-compat/workload.luau#L57) across all four calls. Separate `stdout` and `stderr` byte strings matched exactly. The [Python child](../crates/fino/examples/runtime-compat/child.py) received `"two words"`, `"--flag"` and `""`, used the requested `cwd` and saw both an `env` override and an inherited variable.
+
+The native [Fino](../crates/fino/examples/runtime-compat/fino.luau) and [Lute](../crates/fino/examples/runtime-compat/lute.luau) fixtures check a missing executable and a self-terminating child with default capture. The SIGTERM case runs on POSIX hosts.
 
 Both `exec` implementations ran the same [strict six-case fixture](../crates/fino/examples/runtime-compat/lune-process-exec-workload.luau). It also checked binary input echoed on `stdout`, reversed bytes on `stderr`, explicit `stdio = "default"` and empty streams on SIGTERM. The pinned comparison covers default capture. Fino's native process namespace adds live handles and deadlines.
 

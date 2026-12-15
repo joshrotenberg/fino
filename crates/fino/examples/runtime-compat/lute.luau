@@ -55,3 +55,15 @@ workload.captured({
     stdout = result.stdout,
     stderr = result.stderr,
 })
+
+local missing = join(scratch, "absent-executable")
+assert(not pcall(function()
+    process.run({missing})
+end), "missing executable should raise")
+print("process launch: missing executable raised")
+
+if process.args[6] == "signal" then
+    local terminated = process.run({python, child, "signal"})
+    assert(terminated.ok == false and terminated.exitcode == 0)
+    print("process signal: SIGTERM")
+end
