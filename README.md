@@ -544,7 +544,24 @@ return {
 
 `--json` writes a report to stdout on completion, with `passed`, `failed`, `tests`, and `suite_errors`. Each case has a `file`, `name`, and `status`, with an `error` on failure. Test logs from `print` and the standard I/O provider go to stderr. On Unix, stderr also receives native output and inherited subprocess logs. The exit status is `0` when all selected tests pass, `1` for a test or suite failure, and `2` when nothing matches or the command arguments or scan fail. On Unix, Ctrl-C exits with `130`.
 
-Try the line-count reference project with an installed `fino` on PATH. It checks the input in a dependency task and prints the count from a shared Luau module.
+With `fino` on `PATH`, start at the checkout root and run one case from the line-count reference project's `src` directory.
+
+```sh
+(
+  cd crates/fino/examples/reference-project/src || exit 1
+  fino test --filter 'tests/lines.test.luau::counts the sample' --json
+)
+```
+
+Fino finds `../fino.toml` and reports the file relative to the project root. The filter spans the `::` separator and matches only `counts the sample file`.
+
+```json
+{"passed":1,"failed":0,"tests":[{"file":"tests/lines.test.luau","name":"counts the sample file","status":"passed"}],"suite_errors":[]}
+```
+
+Change `sample` to `Sample` to try a filter that matches zero cases. Fino exits with status `2` and prints `{"passed":0,"failed":0,"tests":[],"suite_errors":[]}`. With the original filter, omitting `--json` prints a `PASS` line followed by `1 passed, 0 failed, 0 suite errors`.
+
+The full line-count example checks the input in a dependency task and prints the count from a shared Luau module.
 
 ```sh
 cd crates/fino/examples/reference-project
