@@ -92,6 +92,44 @@ def restore(project, cache):
         Path(temp.name).unlink(missing_ok=True)
 
 
+def verify_bundles(project, fino):
+    build = project.parent / "build"
+    recipient = project.parent / "recipient"
+    build.mkdir()
+    recipient.mkdir()
+    apps = []
+    for mode, flags in (("source", []), ("bytecode", ["--bytecode"])):
+        output = build / f"verify-{mode}"
+        subprocess.run([fino, "build", *flags, "verify.luau", "-o", output],
+                       cwd=project, check=True, stdin=subprocess.DEVNULL, timeout=30)
+        apps.append(output.rename(recipient / output.name))
+
+    sample = recipient / "sample.txt"
+    shutil.copyfile(project / "sample.txt", sample)
+    shutil.rmtree(project)
+    shutil.rmtree(build)
+    if project.exists() or build.exists() or set(recipient.iterdir()) != {*apps, sample}:
+        raise AssertionError("expected only the relocated executables and sample.txt")
+
+    def run(app):
+        return subprocess.run([app], cwd=recipient, env={"PATH": ""}, capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=30)
+
+    expected = (0, b"codec.decode matched sample.txt\n", b"")
+    for app in apps:
+        result = run(app)
+        if (result.returncode, result.stdout, result.stderr) != expected:
+            raise AssertionError(f"unexpected result with sample.txt: {result!r}")
+
+    sample.unlink()
+    for app in apps:
+        result = run(app)
+        if (result.returncode != 1 or result.stdout
+                or b'fs.read "sample.txt"' not in result.stderr):
+            raise AssertionError(f"unexpected result without sample.txt: {result!r}")
+    print("relocated source and bytecode codec checks passed")
+
+
 def exercise(project, cache, fino):
     reference = Path(__file__).resolve().parents[1] / "reference-project"
     shutil.copytree(reference, project)
@@ -106,6 +144,7 @@ local codec = require("codec")
 local ctx = host.arguments(...)
 local decoded = codec.decode(buffer.fromstring("dGVhCmNvZmZlZQo="))
 assert(buffer.tostring(decoded) == ctx.fs.read("sample.txt"))
+print("codec.decode matched sample.txt")
 """)
 
     dest = project / "vendor" / "codec.luau"
@@ -135,6 +174,10 @@ assert(buffer.tostring(decoded) == ctx.fs.read("sample.txt"))
     if not os.path.samestat(before, dest.stat()) or dest.read_bytes() != original:
         raise AssertionError("failed restore changed the installed module")
     print("fresh restore and failed update passed")
+
+    if fino:
+        lock.write_text(f"{SOURCE}\n{ARCHIVE}\n{MODULE}\n")
+        verify_bundles(project, fino)
 
 
 if __name__ == "__main__":

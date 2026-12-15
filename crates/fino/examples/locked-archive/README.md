@@ -21,8 +21,27 @@ there. With Fino, it checks all three entries, runs the two tests and runs
 before the report prints `sample.txt: 2 lines`.
 
 Both modes verify the fresh install and retry with a wrong member hash.
-The original file must retain its identity and bytes. The temporary project
-is removed on exit.
+The original file must retain its identity and bytes. The restore-only
+control must exit 0 with empty stderr and print just
+`fresh restore and failed update passed`.
+
+```sh
+python3 -IB crates/fino/examples/locked-archive/verify.py "$CACHE"
+```
+
+With Fino, the script then builds `verify.luau` twice, once with `fino build`
+and once with `fino build --bytecode`. Run this on Apple Silicon macOS or
+64-bit Linux with execution allowed under `/tmp`. The script moves both
+[standalones](../../../../docs/standalone.md) to a fresh recipient and copies
+only `sample.txt` alongside them. It removes the build directory and the
+entire scratch project, including `fino.modules.toml` and `vendor/`.
+
+Each app runs from the recipient with an empty `PATH` and compares the
+bytes from `codec.decode` with `sample.txt`. Both must exit 0, print exactly
+`codec.decode matched sample.txt` followed by a newline and leave stderr
+empty. Without `sample.txt`, both must exit 1 with empty stdout and a read
+error naming the file on stderr. Success ends with
+`relocated source and bytecode codec checks passed`.
 
 ## Opt-in Rust probe
 
