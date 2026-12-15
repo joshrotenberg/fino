@@ -271,7 +271,7 @@ Fino's native capture API is `@fino/process.run`. Lune callers can keep `@lune/p
 
 Both `run` calls take the executable at `argv[1]`. For `exec`, pass `program` separately from the remaining `args`. The [Lute entry](../crates/fino/examples/runtime-compat/lute.luau) skips the script filename in `process.args[1]`.
 
-On macOS arm64, the [pinned harness](../crates/fino/examples/runtime-compat/verify.py) checked the same [exit 7 case](../crates/fino/examples/runtime-compat/workload.luau#L57) across all four calls. Separate `stdout` and `stderr` byte strings matched exactly. The [Python child](../crates/fino/examples/runtime-compat/child.py) received `"two words"`, `"--flag"` and `""`, used the requested `cwd` and saw both an `env` override and an inherited variable.
+On macOS arm64, the [pinned harness](../crates/fino/examples/runtime-compat/verify.py) checked the same [exit 7 case](../crates/fino/examples/runtime-compat/workload.luau#L61) across all four calls. Separate `stdout` and `stderr` byte strings matched exactly. The [Python child](../crates/fino/examples/runtime-compat/child.py) received `"two words"`, `"--flag"` and `""`, used the requested `cwd` and saw both an `env` override and an inherited variable.
 
 The native [Fino](../crates/fino/examples/runtime-compat/fino.luau) and [Lute](../crates/fino/examples/runtime-compat/lute.luau) fixtures check a missing executable and a self-terminating child with default capture. The SIGTERM case runs on POSIX hosts.
 
