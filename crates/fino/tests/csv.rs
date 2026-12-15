@@ -55,6 +55,20 @@ fn csv_round_trips_byte_fields_and_keeps_the_first_record() -> fino::mlua::Resul
 }
 
 #[test]
+fn csv_keeps_an_unterminated_quoted_field_through_eof() -> fino::mlua::Result<()> {
+    let lua = Lua::new();
+    let csv = load_csv(&lua)?;
+    let decode: Function = csv.raw_get("decode")?;
+
+    let unterminated: Vec<Vec<String>> = decode.call("a,\"b\nc,d\n")?;
+    assert_eq!(unterminated, [["a", "b\nc,d\n"]]);
+
+    let closed: Vec<Vec<String>> = decode.call("a,\"b\"\nc,d\n")?;
+    assert_eq!(closed, [["a", "b"], ["c", "d"]]);
+    Ok(())
+}
+
+#[test]
 fn csv_rejects_holes_extra_keys_and_non_string_fields() -> fino::mlua::Result<()> {
     let lua = Lua::new();
     let csv = load_csv(&lua)?;
