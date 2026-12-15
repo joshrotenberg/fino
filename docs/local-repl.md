@@ -53,6 +53,8 @@ On Unix with `fino` on `PATH`, paste this into a shell. This standard-library cl
 python3 -IB - <<'PY'
 import json
 import signal
+from pathlib import Path
+from shutil import which
 from subprocess import PIPE, Popen
 from tempfile import TemporaryDirectory
 
@@ -79,9 +81,13 @@ def evaluate(proc, request_id, code):
 def timed_out(_signum, _frame):
     raise TimeoutError("Fino session timed out")
 
+fino = which("fino")
+if fino is None:
+    raise SystemExit("Install Fino and put it on PATH")
+runner = Path(fino).absolute()
 signal.signal(signal.SIGALRM, timed_out)
 with TemporaryDirectory(dir="/tmp") as cwd:
-    proc = Popen(["fino", "repl", "--stdio", "--jsonrpc"], cwd=cwd,
+    proc = Popen([runner, "repl", "--stdio", "--jsonrpc"], cwd=cwd,
                  stdin=PIPE, stdout=PIPE)
     try:
         signal.alarm(10)
