@@ -33,13 +33,13 @@ show the first launch and the next three separately with normal OS caches.
 
 Generate the [target-specific third-party notice drafts](notice-draft/README.md) to trace texts, sources and native evidence.
 
-Packaging requires the approved project `LICENSE` at the checkout root and the
-reviewed notices for the selected feature set at `release/notices/macos-arm64.txt`
-or `release/notices/linux-x86_64.txt`. Both files must be nonempty regular files
-matching the checked-in revision. Until both inputs land for a target, a candidate
-dispatch will fail at its packaging step. Use the local staged-runner command
-above to exercise the release features while those inputs are pending. License and notice review belongs to the
-[release checklist](https://github.com/joshrotenberg/fino/issues/137).
+Packaging requires the project license choice and both full texts
+([LICENSE](../LICENSE), [LICENSE-MIT](../LICENSE-MIT) and
+[LICENSE-APACHE](../LICENSE-APACHE)). It also requires reviewed notices for the
+selected feature set at `release/notices/macos-arm64.txt` or
+`release/notices/linux-x86_64.txt`. Each input must be a nonempty regular file
+matching the checked-in revision. Use the local staged-runner command above
+while the target notices are pending. [Release checklist](https://github.com/joshrotenberg/fino/issues/137)
 
 ```sh
 python3 release/candidate.py --runner target/release/fino --output /path/to/new-candidate-directory

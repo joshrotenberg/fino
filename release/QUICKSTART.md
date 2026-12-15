@@ -16,4 +16,5 @@ or `sha256sum` on Linux. Extract the archive and open its directory.
 The last two commands print `hello, Luau`. The task reads the included
 `fino.toml` and forwards any arguments to the same script.
 To run Fino from another directory, place the executable in a directory on
-your PATH. Keep the included license and third-party notices with your copy.
+your PATH. Keep `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE` and
+`THIRD-PARTY-NOTICES.txt` with your copy.

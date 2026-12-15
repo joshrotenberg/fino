@@ -715,3 +715,9 @@ Use the [read-only PR review queue](docs/pr-review-queue.md) to see which Fino p
 The active workspace member is `crates/fino`. The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37).
 
 Taro is a separate Lisp-to-Luau compiler whose output can use the Fino runner and libraries. [Historical Lisp material](docs/runtime-plan.md#language-boundary)
+
+## License
+
+Fino-owned work is available under the [MIT License](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option. Third-party
+components retain their own licenses.

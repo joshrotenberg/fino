@@ -2,3 +2,6 @@
 members = ["crates/fino", "crates/fino-convert"]
 default-members = ["crates/fino"]
 resolver = "3"
+
+[workspace.package]
+license = "MIT OR Apache-2.0"
