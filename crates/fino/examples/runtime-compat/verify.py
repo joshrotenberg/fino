@@ -396,6 +396,11 @@ def check_websocket(fino, lune, lute):
 
 
 def check_sse(fino, lune, lute):
+    first = (
+        ": ping\r\nevent: update\r\nid: 7\r\nretry: 125\r\n"
+        "data: first\r\ndata: λ🧪\r\n\r\n"
+    ).encode("utf-8")
+    second = b"data: second\n\n"
     cases = [("fino", [fino], True), ("lune", [lune, "run"], False), ("lute", [lute, "run"], False)]
     env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
     for name, command, expected_early in cases:
@@ -412,7 +417,6 @@ def check_sse(fino, lune, lute):
                     self.send_response(204)
                     self.end_headers()
                     return
-                first, second = b"data: first\n\n", b"data: second\n\n"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(first) + len(second)))
