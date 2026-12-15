@@ -49,6 +49,11 @@ fn decompress(lua: &Lua, value: Value) -> mlua::Result<LuaString> {
     if bytes.len() > MAX_GZIP_BYTES {
         return Err(Error::runtime("gzip.decompress: input exceeds 5 MiB"));
     }
+    // flate2 reads the entire 10-byte fixed header before checking the magic.
+    if bytes.len() < 10 && !matches!(bytes.as_ref(), [] | [0x1f] | [0x1f, 0x8b, ..]) {
+        InterruptHandle::check_active()?;
+        return Err(Error::runtime("gzip.decompress: invalid gzip header"));
+    }
     lua.create_string(decode(bytes.as_ref())?)
 }
 
