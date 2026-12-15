@@ -32,11 +32,17 @@ directory. It forms the reference with the original CLI from the staged project.
 lune run cli/netray.luau compile Benchmark/RemoteScope.idl --out-dir <scratch-lune-output> --scope Research
 ```
 
-`CompileInfo.txt` must report `RemoteScope = "Foo"`. The Fino caller passes the
-same `Research` fallback and asserts the effective scope in the compiler
-metadata before creating the output directory. It reads at most 4096 bytes of
-schema and writes four files after compilation succeeds. The verifier checks
-the reference SHA-256 digests and compares the four files byte-for-byte.
+For one direct Fino run, the verifier stages a sibling script with the same
+arguments and a fresh output directory. It checks the strict header and the
+exact three Lune imports, inserts the Fino script marker and replaces only
+those imports with a call to [cli-host.luau](cli-host.luau). The original
+parser, compiler call, sorted metadata formatting and five writes stay intact.
+
+The adapter uses Fino's argv, raw streams and filesystem. It maps missing
+metadata to `{exists = false}` and `directory` to `dir`. Any call to
+`process.exit` fails this success control. The verifier checks the five Lune
+digests and requires exactly the same five files byte-for-byte on Fino,
+including `RemoteScope = "Foo"` despite the `Research` fallback.
 
 | File | SHA-256 |
 | --- | --- |
@@ -44,20 +50,23 @@ the reference SHA-256 digests and compares the four files byte-for-byte.
 | `Client.luau` | `3ea4071d02163e23440ced6697ef4c2a778d179bc1c429789937d611a9db84bd` |
 | `Types.luau` | `81bbb11e62021312bbdd5e02513eaabb2ffabad633078fc6214bf22748d27095` |
 | `Schema.idl` | `c60e008b61a145cd983e17133bf8d10e6ba4f46da4e2278ce16ea342ba41ed25` |
+| `CompileInfo.txt` | `ea9a171370dd377c738cc9adf50adb30b64383fba64969748f7c21bc9f3c6cea` |
 
-The verifier runs the caller directly, builds both standalone formats, and
+Both Fino paths limit schema reads to 4096 bytes. The separate thin caller
+checks the same scope override before creating its output directory.
+The verifier compares the thin caller's four files (modules and schema)
+directly and after relocation. It builds both standalone formats and
 moves each executable and a copy of the schema into a separate recipient
 tree. It removes the staged project and its build paths before running either
-standalone. Both run with no Lune on `PATH`. Each Fino mode checks that a
-missing schema fails before the requested output directory is created.
+standalone. Both run with no Lune on `PATH`. In each thin caller mode, a
+missing schema must fail before the output directory is created.
 The verifier compares generated Roblox modules as files, removes its scratch
 directory, and needs no network.
 
-The original CLI stops at `require("@lune/stdio")` under Fino because the
-registry has no implementation for that module. The fixture uses a thin caller
-with Fino's host and filesystem providers. Strict checking of the unchanged
-core reports upstream diagnostics, beginning with a nullable `Token?` at
+The unadapted CLI stops at `require("@lune/stdio")` under Fino because the
+registry has no implementation for that module. Strict checking of the
+unchanged core reports diagnostics beginning with a nullable `Token?` at
 `src/idl/Parser.luau:256`, also observed in Lute. The result qualifies runtime
-file generation only. Checked-project migration, CLI parser and help parity,
-Fino `CompileInfo.txt`, execution of the generated code, and the 0.1.0 release
-gate are outside this fixture.
+file generation only. Checked-project migration, general CLI parity, help,
+exit behavior, execution of the generated code and the 0.1.0 release gate
+remain outside this fixture.

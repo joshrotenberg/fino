@@ -17,8 +17,13 @@ OUTPUT_HASHES = {
     "Server.luau": "b4206ff8ada8233e53f59fcdedd100e8efc969ab2df211c4ddd98bec68f23260",
     "Client.luau": "3ea4071d02163e23440ced6697ef4c2a778d179bc1c429789937d611a9db84bd",
     "Types.luau": "81bbb11e62021312bbdd5e02513eaabb2ffabad633078fc6214bf22748d27095",
+    "CompileInfo.txt": "ea9a171370dd377c738cc9adf50adb30b64383fba64969748f7c21bc9f3c6cea",
     "Schema.idl": "c60e008b61a145cd983e17133bf8d10e6ba4f46da4e2278ce16ea342ba41ed25",
 }
+LUNE_IMPORTS = b"""local fs = require("@lune/fs")
+local process = require("@lune/process")
+local stdio = require("@lune/stdio")
+"""
 
 
 def stage(archive, project):
@@ -43,6 +48,23 @@ def stage(archive, project):
                 target.write_bytes(source.read())
 
 
+def stage_cli(project):
+    cli = project / "cli"
+    original = (cli / "netray.luau").read_bytes()
+    header, _, body = original.partition(b"\n")
+    if header != b"--!strict" or body.count(LUNE_IMPORTS) != 1:
+        raise SystemExit("unexpected NetRay CLI header or host imports")
+    shutil.copyfile(Path(__file__).with_name("cli-host.luau"), cli / "cli-host.luau")
+    binding = b'local fs, process, stdio = require("./cli-host")(...)\n'
+    entry = cli / "fino-netray.luau"
+    entry.write_bytes(header + b"\n-- fino: script\n" + body.replace(LUNE_IMPORTS, binding))
+    return entry
+
+
+def compile_args(output):
+    return ["compile", SCHEMA, "--out-dir", output, "--scope", "Research"]
+
+
 def run(command, cwd, env=None, missing=False):
     result = subprocess.run(command, cwd=cwd, env=env, capture_output=True,
                             text=True, timeout=60)
@@ -56,14 +78,18 @@ def run(command, cwd, env=None, missing=False):
     )
 
 
-def verify_fino(mode, command, directory, schema, reference, env=None):
-    output = directory / "output"
-    run([*command, schema, output], directory, env)
+def compare_outputs(mode, output, reference):
     if {path.name for path in output.iterdir()} != reference.keys():
         raise SystemExit(f"{mode}: unexpected output files")
     for name, expected in reference.items():
         if (output / name).read_bytes() != expected:
             raise SystemExit(f"{mode}: {name} differs from Lune")
+
+
+def verify_fino(mode, command, directory, schema, reference, env=None):
+    output = directory / "output"
+    run([*command, schema, output], directory, env)
+    compare_outputs(mode, output, reference)
 
     rejected = directory / "missing-output"
     run([*command, "missing.idl", rejected], directory, env, missing=True)
@@ -88,21 +114,29 @@ def main():
         if run([lune, "--version"], scratch).strip() != "lune 0.11.2":
             raise SystemExit("expected Lune 0.11.2")
         lune_output = scratch / "lune-output"
-        run([lune, "run", "cli/netray.luau", "compile", SCHEMA, "--out-dir",
-             lune_output, "--scope", "Research"], project)
+        run([lune, "run", "cli/netray.luau", *compile_args(lune_output)], project)
+        if {path.name for path in lune_output.iterdir()} != OUTPUT_HASHES.keys():
+            raise SystemExit("Lune: unexpected output files")
         scopes = [line for line in (lune_output / "CompileInfo.txt").read_text().splitlines()
                   if line.startswith("RemoteScope = ")]
         if scopes != ['RemoteScope = "Foo"']:
             raise SystemExit(f"unexpected Lune effective scope: {scopes}")
 
-        reference = {}
+        cli_reference = {}
         for name, expected_hash in OUTPUT_HASHES.items():
             payload = (lune_output / name).read_bytes()
             if hashlib.sha256(payload).hexdigest() != expected_hash:
                 raise SystemExit(f"unexpected Lune SHA-256 for {name}")
-            reference[name] = payload
-        print("Lune 0.11.2: four SHA-256 pins and effective scope Foo verified")
+            cli_reference[name] = payload
+        print("Lune 0.11.2: five SHA-256 pins and effective scope Foo verified")
 
+        cli_output = scratch / "fino-cli-output"
+        run([fino, stage_cli(project), *compile_args(cli_output)], project)
+        compare_outputs("direct CLI", cli_output, cli_reference)
+        print("direct CLI: five files match Lune, including CompileInfo.txt with scope Foo")
+
+        reference = {name: data for name, data in cli_reference.items()
+                     if name != "CompileInfo.txt"}
         entry = project / "cli/fino-compile.luau"
         shutil.copyfile(Path(__file__).with_name("compile.luau"), entry)
         verify_fino("direct", [fino, entry], project, SCHEMA, reference)
