@@ -308,7 +308,7 @@ The verifier runs HTTP in separate processes and reports its result even if the 
 
 ### Repeated headers on a finite HTTP response
 
-The [verifier](../crates/fino/examples/runtime-compat/verify.py) serves one `GET /response` per client on the same IPv4 loopback port. It sends HTTP 202, separate `x-part` fields with values `one` and `two` in that order, and seven bytes (`http\0\255\n` in Luau). The [shared workload](../crates/fino/examples/runtime-compat/http-workload.luau) checks the status and exact bytes, including NUL and invalid UTF-8.
+The [verifier](../crates/fino/examples/runtime-compat/verify.py) serves one complete `GET /response` per client after the [truncation probe](#truncated-http-response-and-recovery). It sends HTTP 202, separate `x-part` fields with values `one` and `two` in that order, and seven bytes (`http\0\255\n` in Luau). The [shared workload](../crates/fino/examples/runtime-compat/http-workload.luau) checks the status and exact bytes, including NUL and invalid UTF-8.
 
 | Client | Status and body | Observed `x-part` projection |
 | --- | --- | --- |
@@ -317,6 +317,10 @@ The [verifier](../crates/fino/examples/runtime-compat/verify.py) serves one `GET
 | [Lute 1.0.0](../crates/fino/examples/runtime-compat/lute-http-response.luau) | `status` and `body` | `headers["x-part"]` is the string `"one, two"` |
 
 These results were verified on macOS arm64.
+
+### Truncated HTTP response and recovery
+
+Each script first requests `GET /response/truncated` from the shared IPv4 loopback peer. It returns HTTP 202 and advertises a seven-byte body, then closes after sending the six-byte prefix `http\0\255`. On macOS arm64, Fino receives that exact prefix and its next read raises. The buffered Lune 0.11.2 and Lute 1.0.0 requests raise before returning a response. All three then request `GET /response` in the same VM and check its seven exact bytes and repeated headers. The verifier checks the request order and bytes sent.
 
 ### HTTP redirects
 
