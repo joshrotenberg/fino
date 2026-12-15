@@ -45,6 +45,80 @@ The client fixture requires a project module, evaluates twice in the same worksp
 
 `fino repl --stdio --jsonrpc` selects JSON-RPC 2.0 over the same private pipes, with one message per line and the same 1 MiB input limit. Each process owns one workspace. Send `repl/describe` to see the methods and notifications.
 
+### Python 3 client
+
+On Unix with `fino` on `PATH`, paste this into a shell. This standard-library client starts Fino in a temporary directory with private pipes and gives the session ten seconds. It waits for the first result before incrementing `workspace.count` in the same workspace.
+
+```sh
+python3 -IB - <<'PY'
+import json
+import signal
+from pathlib import Path
+from shutil import which
+from subprocess import PIPE, Popen
+from tempfile import TemporaryDirectory
+
+def evaluate(proc, request_id, code):
+    request = {"jsonrpc": "2.0", "id": request_id, "method": "repl/eval",
+               "params": {"code": code}}
+    proc.stdin.write((json.dumps(request) + "\n").encode("utf-8"))
+    proc.stdin.flush()
+    while True:
+        line = proc.stdout.readline(1 << 20)
+        if not line.endswith(b"\n"):
+            raise EOFError("Missing, incomplete or oversized Fino frame")
+        msg = json.loads(line)
+        if "id" not in msg and msg.get("method") in ("repl/started", "repl/output"):
+            continue
+        if msg.get("id") != request_id or "error" in msg:
+            raise RuntimeError(msg)
+        result = msg["result"]
+        if result["status"] != "ok":
+            raise RuntimeError(result)
+        value, = result["values"]
+        return value
+
+def timed_out(_signum, _frame):
+    raise TimeoutError("Fino session timed out")
+
+fino = which("fino")
+if fino is None:
+    raise SystemExit("Install Fino and put it on PATH")
+runner = Path(fino).absolute()
+signal.signal(signal.SIGALRM, timed_out)
+with TemporaryDirectory(dir="/tmp") as cwd:
+    proc = Popen([runner, "repl", "--stdio", "--jsonrpc"], cwd=cwd,
+                 stdin=PIPE, stdout=PIPE)
+    try:
+        signal.alarm(10)
+        with proc.stdout, proc.stdin:  # Close stdin after both replies.
+            first = evaluate(proc, "set",
+                             "workspace.count = 41; return workspace.count")
+            second = evaluate(proc, "add",
+                              "workspace.count += 1; print('updated'); return workspace.count")
+        if proc.wait(timeout=5):
+            raise RuntimeError(f"Fino exited with {proc.returncode}")
+    finally:
+        signal.alarm(0)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+print(first, second, sep="\n")
+PY
+```
+
+The client reads `repl/started` and `repl/output` notifications, including the `updated` message from Luau’s `print`, while waiting for each result. It prints the two returned values.
+
+```text
+41
+42
+```
+
+Both evaluations finish on their own. To stop a running evaluation, follow the [interrupt example](#streaming-and-interruption).
+
+### Streaming and interruption
+
 Send an eval request, then keep reading stdout while it runs.
 
 ```jsonl
