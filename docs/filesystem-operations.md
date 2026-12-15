@@ -23,6 +23,10 @@ cargo run --locked -p fino -- crates/fino/examples/fs-write.luau "$demo/report.b
 
 The script expects a new path. It replaces its initial file with a three-byte binary payload and prints `file 3 bytes`. The integration test runs the same script from the CLI and from Rust with disk and virtual providers. [Runnable script](../crates/fino/examples/fs-write.luau)
 
+## Option tables
+
+On disk, `mkdir` accepts `parents`, `rmdir` accepts `recursive`, and `copy_file`, `copy_dir`, and `move_file` accept `overwrite`. Each option is a boolean that defaults to `false`. The disk provider rejects any other key before changing the filesystem, even when the table also contains the documented option.
+
 ## Bounded binary reads
 
 `fs.read_bounded(ctx, path, maxBytes)` returns all bytes through the first EOF as a Luau string, including NUL and invalid UTF-8. An input exactly at the effective limit succeeds. A larger input raises an error and yields no partial result. Zero accepts an empty input. The disk provider requires a UTF-8 path and a non-negative, exactly representable integer limit up to `2^53 - 1`. The effective limit is the smaller of that value and Luau’s 1 GiB string ceiling. When the caller allows more than 1 GiB, overflow identifies the VM ceiling.

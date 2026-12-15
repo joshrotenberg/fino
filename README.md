@@ -28,7 +28,7 @@ The planned 0.1.0 archives target macOS 15 arm64 and Ubuntu 24.04 Linux x86-64 w
 
 ## Preview limitations
 
-- Disk filesystem operations can ignore unknown option keys and still perform the default operation. The strict checker can also accept unknown keys in inline option tables. Use the documented option names. [Filesystem options](docs/filesystem-operations.md)
+- The strict checker can accept unknown keys in inline filesystem option tables. The disk provider rejects them at runtime before changing any files or directories. [Filesystem options](docs/filesystem-operations.md#option-tables)
 - The CSV decoder accepts unterminated quoted fields and can treat later records as part of the same field. Validate input separately when your workflow must reject malformed CSV. [CSV codec](#encode-and-decode-csv)
 
 ## Run a script
