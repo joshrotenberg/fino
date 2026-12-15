@@ -306,6 +306,18 @@ Fino's `spawn`, `defer` and `delay` each return a [task handle](task-scheduler.m
 
 The verifier runs HTTP in separate processes and reports its result even if the scheduler probe fails. Lune and Lute share the buffered workload, and Fino runs its streaming loopback fixture. Fino's HTTP integration tests also exercise deadline and cancellation against an independent peer. Cross-runtime streaming, deadline, and cancellation comparisons remain open. [Upstream HTTP workload](../crates/fino/examples/runtime-compat/http-workload.luau) · [Fino HTTP tests](../crates/fino/tests/http_loopback.rs)
 
+### Repeated headers on a finite HTTP response
+
+The [verifier](../crates/fino/examples/runtime-compat/verify.py) serves one `GET /response` per client on the same IPv4 loopback port. It sends HTTP 202, separate `x-part` fields with values `one` and `two` in that order, and seven bytes (`http\0\255\n` in Luau). The [shared workload](../crates/fino/examples/runtime-compat/http-workload.luau) checks the status and exact bytes, including NUL and invalid UTF-8.
+
+| Client | Status and body | Observed `x-part` projection |
+| --- | --- | --- |
+| [Fino](../crates/fino/examples/runtime-compat/fino-http-response.luau) | `status` and `read(3)` through EOF inside the task scope | Two entries in the typed `headers` array, `one` then `two` |
+| [Lune 0.11.2](../crates/fino/examples/runtime-compat/lune-http-response.luau) | Legacy `statusCode` and `body` | `headers["x-part"]` is the string `"one"` |
+| [Lute 1.0.0](../crates/fino/examples/runtime-compat/lute-http-response.luau) | `status` and `body` | `headers["x-part"]` is the string `"one, two"` |
+
+These results were verified on macOS arm64.
+
 ### HTTP redirects
 
 On macOS arm64, Fino, Lune 0.11.2, and Lute 1.0.0 resolved `localhost.` and followed the same two-hop absolute redirect chain on a shared IPv4 loopback server. The trailing dot exercises Fino's system resolver. When the system cannot resolve that name to the expected loopback addresses, the verifier reports that the hostname probe was skipped and runs the redirect comparison with a numeric URL. A separate Fino fixture holds a lookup past the task deadline, verifies that the late address is ignored, and follows a verified HTTPS redirect in the same VM. [Fino hostname resolution](http.md#hostname-resolution)
