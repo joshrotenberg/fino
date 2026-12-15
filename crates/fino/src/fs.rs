@@ -34,19 +34,34 @@ fn has_final_name(path: &str) -> bool {
 }
 
 fn boolean_option(options: Value, operation: &str, name: &str) -> mlua::Result<bool> {
-    match options {
-        Value::Nil => Ok(false),
-        Value::Table(options) => match options.raw_get::<Value>(name)? {
-            Value::Nil => Ok(false),
-            Value::Boolean(value) => Ok(value),
-            _ => Err(Error::runtime(format!(
+    let options = match options {
+        Value::Nil => return Ok(false),
+        Value::Table(options) => options,
+        _ => {
+            return Err(Error::runtime(format!(
+                "{operation} expects an options table"
+            )));
+        }
+    };
+    let enabled = match options.raw_get::<Value>(name)? {
+        Value::Nil => false,
+        Value::Boolean(value) => value,
+        _ => {
+            return Err(Error::runtime(format!(
                 "{operation} expects a boolean {name} option"
-            ))),
-        },
-        _ => Err(Error::runtime(format!(
-            "{operation} expects an options table"
+            )));
+        }
+    };
+    options.for_each::<Value, Value>(|key, _| match key {
+        Value::String(key) if key == name => Ok(()),
+        Value::String(key) => Err(Error::runtime(format!(
+            "{operation}: unknown option {key:?}"
         ))),
-    }
+        _ => Err(Error::runtime(format!(
+            "{operation}: option keys must be strings"
+        ))),
+    })?;
+    Ok(enabled)
 }
 
 fn mkdir(_: &Lua, (path, options): (Value, Value)) -> mlua::Result<()> {
