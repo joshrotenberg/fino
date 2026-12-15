@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "crates/fino/examples"
 VERSION = "0.1.0"
 TARGETS = {("Darwin", "arm64"): "macos-arm64", ("Linux", "x86_64"): "linux-x86_64"}
-FILES = ("fino", "LICENSE", "THIRD-PARTY-NOTICES.txt", "QUICKSTART.md", "script.luau", "fino.toml")
+LICENSE_FILES = ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE")
+FILES = ("fino", *LICENSE_FILES, "THIRD-PARTY-NOTICES.txt", "QUICKSTART.md", "script.luau", "fino.toml")
 
 
 def digest(path):
@@ -203,7 +204,7 @@ def main():
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--output", type=Path, help="fresh directory for the validated archive")
     parser.add_argument("--fixture-inputs", type=Path,
-                        help="local rehearsal only, with LICENSE and release/notices/<target>.txt")
+                        help="local rehearsal only, with the project license files and release/notices/<target>.txt")
     args = parser.parse_args()
     runner = require_file(args.runner.absolute())
     target = TARGETS.get((platform.system(), platform.machine()))
@@ -218,8 +219,8 @@ def main():
         inputs = ROOT if args.fixture_inputs is None else args.fixture_inputs.resolve()
         if args.fixture_inputs is not None and inputs.is_relative_to(ROOT):
             raise ValueError("place disposable fixture inputs outside the checkout")
-        legal = {"LICENSE": inputs / "LICENSE",
-                 "THIRD-PARTY-NOTICES.txt": inputs / "release/notices" / f"{target}.txt"}
+        legal = {name: inputs / name for name in LICENSE_FILES}
+        legal["THIRD-PARTY-NOTICES.txt"] = inputs / "release/notices" / f"{target}.txt"
         problems = []
         for path in legal.values():
             try:
