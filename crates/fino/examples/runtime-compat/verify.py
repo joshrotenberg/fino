@@ -23,12 +23,13 @@ VERSIONS = {"lune": "lune 0.11.2", "lute": "1.0.0"}
 FILESYSTEM = "filesystem: read, binary, list, recursive selection, missing file"
 MUTATION = "filesystem mutation: mkdir, write, replace, metadata, remove"
 CAPTURE = "process capture: argv, cwd, env overlay, stdout, stderr, exit status"
+LAUNCH = "process launch: missing executable raised"
 INPUT = "process stdin: one-shot input"
 LIVE = "process handle: read, write, close, wait"
 EXPECTED = {
-    "fino": [FILESYSTEM, CAPTURE, INPUT, "process deadline: Fino timeout reported", LIVE],
+    "fino": [FILESYSTEM, CAPTURE, INPUT, "process deadline: Fino timeout reported", LIVE, LAUNCH],
     "lune": [FILESYSTEM, MUTATION, CAPTURE, INPUT, LIVE],
-    "lute": [FILESYSTEM, MUTATION, CAPTURE],
+    "lute": [FILESYSTEM, MUTATION, CAPTURE, LAUNCH],
 }
 MKDIR = {
     "fino": "ok error error ok ok error error error",
@@ -1078,11 +1079,11 @@ def main():
             move_result = check_move_file(name, command, scratch)
             symlink_result = check_symlinks(name, command, scratch) if os.name == "posix" else "symlink fixture skipped"
             hard_link_result = check_hard_links(name, command, scratch)
-            result = run(
-                [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"],
-                env=env,
-            )
-            expect(name, result, expected)
+            fixture = [*command, HERE / f"{name}.luau", root, scratch, sys.executable, HERE / "child.py"]
+            if os.name == "posix" and name in ("fino", "lute"):
+                fixture.append("signal")
+                expected = [*expected, "process signal: SIGTERM"]
+            expect(name, run(fixture, env=env), expected)
             if (scratch / "mutation").exists():
                 raise SystemExit(f"{name}: mutation fixture did not remove its directory")
             print(

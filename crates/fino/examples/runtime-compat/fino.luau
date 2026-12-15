@@ -50,3 +50,16 @@ assert(task.scope(ctx, function(scope)
         return job.wait().success
     end)
 end) == "completed")
+
+local missing = path.join(ctx, scratch, "absent-executable")
+assert(not pcall(function()
+    process.run(ctx, {missing})
+end), "missing executable should raise")
+print("process launch: missing executable raised")
+
+if args[5] == "signal" then
+    local terminated = process.run(ctx, {python, child, "signal"})
+    assert(terminated.success == false and terminated.status == 143 and terminated.signal == 15)
+    assert(terminated.stdout == "" and terminated.stderr == "")
+    print("process signal: SIGTERM")
+end
