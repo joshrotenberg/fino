@@ -66,7 +66,48 @@ directory, and needs no network.
 The unadapted CLI stops at `require("@lune/stdio")` under Fino because the
 registry has no implementation for that module. Strict checking of the
 unchanged core reports diagnostics beginning with a nullable `Token?` at
-`src/idl/Parser.luau:256`, also observed in Lute. The result qualifies runtime
-file generation only. Checked-project migration, general CLI parity, help,
-exit behavior, execution of the generated code and the 0.1.0 release gate
-remain outside this fixture.
+`src/idl/Parser.luau:256`, also observed in Lute. The default checks qualify
+runtime file generation only. Checked-project migration, general CLI parity,
+execution of the generated code and the 0.1.0 release gate remain out of scope.
+
+## Optional Rust exit qualification
+
+Set `NETRAY_ARCHIVE` and `LUNE` to the local inputs above. Passing
+`--exit-host` adds the [Rust example](../../embed_netray_exit.rs) to the
+existing checks.
+
+```sh
+cargo build --locked --offline -p fino --bin fino --example embed_netray_exit --target-dir target
+python3 crates/fino/examples/runtime-compat/netray/verify.py \
+  --archive "$NETRAY_ARCHIVE" --lune "$LUNE" \
+  --fino target/debug/fino --scratch-parent target \
+  --exit-host target/debug/examples/embed_netray_exit
+```
+
+The verifier wraps a second copy of the pinned CLI in a function, replacing
+the same three imports with the existing filesystem and stream bindings and
+a [private process adapter](exit-host.luau). It compares status and both raw
+streams with the original on Lune 0.11.2. The other stream must be empty in
+each single run.
+
+| Arguments | Status | Output |
+| --- | --- | --- |
+| `compile Benchmark/RemoteScope.idl --wut` | 1 | 433 bytes on stderr |
+| `compile --help` | 0 | 398 bytes on stdout |
+
+Each invocation has a fresh exit token. The adapter closes the worker at
+its first yield and accepts only that token and a status of 0 or 1. Nested
+help yields from the protected body of `xpcall`. Its error handler cannot
+yield. The bad option exits after `xpcall` returns. Scheduler callbacks run
+in separate coroutines and must yield through `scope.wait`. They cannot use
+this adapter to exit the worker.
+
+Before publishing the outcome, Luau cancels the task scope and checks that
+the sleeping sibling is dead, the temporary file and directory are gone,
+and the closed owner rejects a new watch. Rust evaluates `return 17` in the
+same VM. In the reuse run it calls the same entry again with fresh arguments
+and a fresh outcome for nested help, then keeps the first status of 1. The
+Rust guard's `Drop` implementation finishes a separate proof log before
+`main` returns its `ExitCode`. The verifier checks the log in order. The
+example adds no public `process.exit` API. A direct Fino script containing
+`return 7` must still exit silently with status 0.
