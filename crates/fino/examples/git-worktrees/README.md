@@ -21,3 +21,24 @@ independent of the optional `lockReason` and `pruneReason` strings.
 `worktrees.parse(bytes)` preserves raw path bytes, including spaces and newlines.
 If a path or other string contains invalid UTF-8, JSON encoding fails.
 The fixture suite runs without invoking Git.
+
+## Check which worktrees are clean
+
+The readiness report combines the inventory with the [Git status parser](../git-status/status.luau).
+
+```sh
+target/debug/fino check "$dir/readiness.luau"
+target/debug/fino test "$dir/readiness.test.luau"
+target/debug/fino "$dir/readiness.luau" .
+```
+
+Each JSON row wraps the original inventory record in `worktree` and adds
+`health`. A clean or dirty checkout also reports `dirtyCount`, the number of
+Git status records. Bare and prunable entries skip status. A missing or
+replaced checkout is marked unavailable if Git cannot confirm both its root
+and common Git directory. The report uses the on-disk Git metadata and
+ignores inherited repository and index overrides.
+
+Use this report with repositories you trust. The commands read separately,
+so the result describes observations made during the scan. A provider error
+or a status failure after the checkout check stops the report.
