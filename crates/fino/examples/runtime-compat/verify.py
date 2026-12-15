@@ -259,7 +259,8 @@ def check_http(fino, lune, lute):
 
 def check_http_response(fino, lune, lute):
     payload = b"http\x00\xff\n"
-    paths = []
+    replies = []
+    expected_replies = [("/response/truncated", len(payload) - 1), ("/response", len(payload))]
 
     class Response(BaseHTTPRequestHandler):
         timeout = 5
@@ -269,14 +270,21 @@ def check_http_response(fino, lune, lute):
 
         def do_GET(self):
             # Lune can send an absolute-form request target.
-            paths.append(urlsplit(self.path).path)
+            path = urlsplit(self.path).path
+            if path not in ("/response/truncated", "/response"):
+                self.send_error(404)
+                return
+            body = payload[:-1] if path == "/response/truncated" else payload
             self.send_response(202)
+            self.send_header("Connection", "close")
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(payload)))
             self.send_header("x-part", "one")
             self.send_header("x-part", "two")
             self.end_headers()
-            self.wfile.write(payload)
+            written = self.wfile.write(body)
+            self.wfile.flush()
+            replies.append((path, written))
 
     env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
     cases = [
@@ -287,14 +295,15 @@ def check_http_response(fino, lune, lute):
     with HTTPServer(("127.0.0.1", 0), Response) as listener, ThreadPoolExecutor(max_workers=1) as pool:
         listener.timeout = 5
         for name, command, expected in cases:
-            paths.clear()
-            served = pool.submit(listener.handle_request)
+            replies.clear()
+            served = [pool.submit(listener.handle_request) for _ in expected_replies]
             result = run([*command, HERE / f"{name}-http-response.luau", str(listener.server_port)], env=env)
-            served.result()
-            if paths != ["/response"]:
-                raise SystemExit(f"{name} HTTP response: expected GET /response, got {paths!r}")
+            for request in served:
+                request.result()
+            if replies != expected_replies:
+                raise SystemExit(f"{name} HTTP response: expected {expected_replies!r}, got {replies!r}")
             expect(f"{name} HTTP response", result, expected)
-    print("HTTP response: all three preserved the bytes and reported their expected repeated-header values")
+    print("HTTP response: all three rejected truncation, then read the exact bytes and expected repeated headers")
 
 
 def check_http_redirects(fino, lune, lute):
