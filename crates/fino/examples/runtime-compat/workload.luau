@@ -33,6 +33,13 @@ function workload.filesystem(
     assert(not ok, "a missing file should raise")
     checkMetadata(binary, #data, root, missing)
     print("filesystem: read, binary, list, recursive selection, missing file, metadata")
+
+    local empty = join(join(root, "nested"), "empty")
+    assert(#list(empty) == 0, "expected an empty directory")
+    assert(not pcall(list, binary), "listing a regular file should raise")
+    assert(not pcall(list, missing), "listing a missing directory should raise")
+    assert(#list(empty) == 0, "expected an empty directory on retry")
+    print("filesystem list: empty directory, file error, missing directory error, retry")
 end
 
 function workload.mutation(
