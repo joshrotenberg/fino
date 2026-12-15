@@ -96,7 +96,7 @@ fn number(n: f64) -> Result<f64, &'static str> {
     if !n.is_finite() {
         Err("numbers must be finite")
     } else if n.fract() == 0.0 && n.abs() > MAX_SAFE_INTEGER as f64 {
-        Err("integer exceeds the safe JSON range")
+        Err("number with no fractional part is outside the safe JSON integer range")
     } else {
         Ok(n)
     }
