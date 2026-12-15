@@ -74,7 +74,7 @@ fn saved_turn_reports_can_be_recovered_delivered_and_acknowledged()
     assert!(!invalid_turn.status.success());
     assert!(
         String::from_utf8_lossy(&invalid_turn.stderr)
-            .contains("integer exceeds the safe JSON range")
+            .contains("number with no fractional part is outside the safe JSON integer range")
     );
     assert_eq!(fs::read(&state)?, acknowledged);
 

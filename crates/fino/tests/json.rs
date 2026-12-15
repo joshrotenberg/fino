@@ -72,6 +72,7 @@ fn an_embedded_vm_round_trips_json_shapes_without_host_setup() -> fino::mlua::Re
         "false",
         r#""hé\u0000雪""#,
         "9007199254740991",
+        "-9007199254740991",
     ] {
         let decoded: Value = decode.call(source)?;
         let encoded: String = encode.call(decoded)?;
@@ -120,7 +121,19 @@ fn malformed_or_unsupported_values_are_reported() -> fino::mlua::Result<()> {
     let decode: Function = json.raw_get("decode")?;
     let array: Function = json.raw_get("array")?;
 
-    for invalid in ["[] {}", "[1,]", r#""\ud800""#, "9007199254740992", "1e400"] {
+    let message = "number with no fractional part is outside the safe JSON integer range";
+    let decode_error = format!("json.decode: {message}");
+    let encode_error = format!("json.encode: {message}");
+    for source in ["9007199254740992", "-9007199254740992", "1e300"] {
+        let error = decode.call::<Value>(source).unwrap_err().to_string();
+        assert!(error.contains(&decode_error), "{source}: {error}");
+
+        let number = Value::Number(source.parse().unwrap());
+        let error = encode.call::<String>(number).unwrap_err().to_string();
+        assert!(error.contains(&encode_error), "{source}: {error}");
+    }
+
+    for invalid in ["[] {}", "[1,]", r#""\ud800""#, "1e400"] {
         assert!(decode.call::<Value>(invalid).is_err(), "{invalid}");
     }
     assert!(decode.call::<Value>(lua.create_string([0xff])?).is_err());
@@ -128,7 +141,6 @@ fn malformed_or_unsupported_values_are_reported() -> fino::mlua::Result<()> {
         Value::Nil,
         Value::Number(f64::NAN),
         Value::Number(f64::INFINITY),
-        Value::Number(9_007_199_254_740_992.0),
         Value::Function(lua.create_function(|_, ()| Ok(()))?),
         Value::String(lua.create_string([0xff])?),
     ] {
