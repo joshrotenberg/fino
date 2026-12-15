@@ -61,7 +61,7 @@ gh api --hostname github.com --method GET --paginate \
 
 1. Check that the PR is still open and all 40 characters of `head` match column 3.
 2. Only `OWNER`, `MEMBER` and `COLLABORATOR` comments count. If column 8 has a URL, find that exact comment. For a valid decision, compare its full SHA with column 7. A decision for a previous head calls for fresh review. A malformed marker shows `correct handoff` with a dash in column 7.
-3. Check columns 5–6 against the most recently created decision for the current head. The word after `Fino queue:` gives the decision and the text after `|` names the next owner. A cleared draft stays with the PR owner. A later malformed marker overrides an earlier clearance.
+3. Compare the action in column 5 with the selected marker. A current hold, discussion, or confirmed open clearance takes its next owner from after `|`. A cleared draft stays with its PR owner. `needs fresh review` keeps the default owner for the PR state, `coordinator` for open PRs and `PR owner` for drafts. `correct handoff` and `refresh queue` go to the coordinator. A later malformed marker can supersede an earlier clearance.
 
 For `needs review` or `await handoff`, verify that no qualifying decision appears. If any read fails or the data changes between reads, repeat the comparison with fresh data.
 
