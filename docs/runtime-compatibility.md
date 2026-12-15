@@ -279,12 +279,25 @@ The adapter delegates to `ctx.process.run`. Fino's CLI grants access through the
 
 ## Scheduler and loopback HTTP
 
+On macOS arm64, all three runtimes passed the [shared scheduler workload](../crates/fino/examples/runtime-compat/scheduler-workload.luau). Here `f` is a callback and `s` is a delay in seconds. In the [Fino entry](../crates/fino/examples/runtime-compat/fino-scheduler.luau), `task.scope(ctx, body)` supplies `scope` to `body`.
+
+| Operation | Lune 0.11.2 [`@lune/task`](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-task/types.d.luau) | Lute 1.0.0 [`@std/task`](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/task.luau) | Fino [`@fino/task`](../crates/fino/stdlib/task-types.luau) |
+| --- | --- | --- | --- |
+| Spawn | `task.spawn(f)` | `task.spawn(f)` | `scope.spawn(f)` |
+| Defer | `task.defer(f)` | `task.defer(f)` | `scope.defer(f)` |
+| Delay | `local t = task.delay(s, f)` | `local t = coroutine.create(f)` then `task.delay(s, t)` | `local h = scope.delay(s, f)` |
+| Wait | `task.wait(0.12)` | `task.wait(0.12)` | `scope.wait(0.12)` |
+| Cancel a pending timer | `task.cancel(t)` | `task.cancel(t)` | `assert(h.cancel())` |
+
+`spawn` ran its callback before returning. `defer` and the 0.01 s `delay` returned before their callbacks ran. By the end of `wait`, both had run and the cancelled 0.02 s timer had not. The workload checks `elapsed >= 0.12` using the seconds reported by `wait`.
+
+Both upstream APIs declare `thread` results for `spawn`, `defer` and `delay`. The [Lune entry](../crates/fino/examples/runtime-compat/lune-scheduler.luau) cancels the thread returned by `delay`. In a separate macOS arm64 probe, Lute's `delay` returned a function with either a callback or a coroutine. The [Lute entry](../crates/fino/examples/runtime-compat/lute-scheduler.luau) treats that result as unusable for cancellation and keeps the coroutine passed to `delay`. Lute's `task.cancel` calls `coroutine.close` on that thread.
+
+Fino's `spawn`, `defer` and `delay` each return a [task handle](task-scheduler.md). In the [separate scope fixture](../crates/fino/examples/task-scope.luau), `h.cancel()` on one timer returns `true` then `false`. `scope.cancel()` cancels a sleeping task and a pending timer. The first scope returns `"cancelled"` and the second returns `"completed"` in the [same VM](../crates/fino/tests/task_scheduler.rs).
+
 | Probe | Lune 0.11.2 | Lute 1.0.0 | Fino |
 | --- | --- | --- | --- |
-| Spawn, defer, delay, wait and cancel | `@lune/task` returns a thread from `delay` and accepts that thread in `cancel`. [Lune task declarations](https://github.com/lune-org/lune/blob/v0.11.2/crates/lune-std-task/types.d.luau) | On this release, `@std/task.delay` returned the native delay function for both callback and coroutine inputs. `cancel` requires a thread, so the fixture retains and cancels the coroutine it passed to `delay`. [Lute task source](https://github.com/luau-lang/lute/blob/v1.0.0/lute/std/libs/task.luau) | `@fino/task` takes a Fino context and owns work through `task.scope`. Each scheduled callback has its own `cancel()` handle. The scope can cancel all its remaining work and the same VM can start another scope. [Scoped task fixture](task-scheduler.md) |
 | Exchange a binary POST through a loopback listener | `@lune/net.serve` and `request` preserved the headers and bytes, returned 202 and 404 as data, and shut down. On this pin a port-zero handle reported port zero, so the harness passes a selected ephemeral port. | `@lute/net/server.serve` reports the assigned port and `@std/net.request` passed the same workload. The fixture closes the handle and verifies that the process exits. | `@fino/http` streamed a typed binary response to a POST, preserved duplicate headers, and closed the listener. [HTTP fixture](http.md) |
-
-On macOS arm64, all three passed the same strict scheduler assertions. Spawn runs before returning, deferred and delayed work stay queued until the caller yields, wait reports at least the requested time, and the cancelled timer never runs. The full pinned verifier also runs Fino's scope cancellation and same-VM restart fixture. [Shared scheduler workload](../crates/fino/examples/runtime-compat/scheduler-workload.luau)
 
 The verifier runs HTTP in separate processes and reports its result even if the scheduler probe fails. Lune and Lute share the buffered workload, and Fino runs its streaming loopback fixture. Fino's HTTP integration tests also exercise deadline and cancellation against an independent peer. Cross-runtime streaming, deadline, and cancellation comparisons remain open. [Upstream HTTP workload](../crates/fino/examples/runtime-compat/http-workload.luau) · [Fino HTTP tests](../crates/fino/tests/http_loopback.rs)
 
