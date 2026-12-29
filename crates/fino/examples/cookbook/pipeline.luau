@@ -3,6 +3,7 @@
 -- Run a shell-style pipeline with a deadline: count unique words in a file.
 -- Words are compared as bytes.
 -- Usage: fino pipeline.luau FILE
+local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local process = require("@fino/process")
@@ -10,6 +11,12 @@ local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
 local file = assert(argv[1], "usage: pipeline.luau FILE")
+-- Reading the file is not covered by the deadline, so accept only a regular file.
+local metadata = fs.metadata(ctx, file)
+if metadata == nil or metadata.kind ~= "file" then
+    error(file .. " is not a regular file")
+end
+
 local output = task.with_timeout(ctx, 5, function()
     local collected = ""
     task.scope(ctx, function(scope)

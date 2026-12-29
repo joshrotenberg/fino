@@ -14,7 +14,7 @@ if count == nil or count < 1 or count % 1 ~= 0 or count == math.huge then
 end
 
 -- NUL separates fields and records, because it cannot appear in any of them.
-local command = {"git", "log", "--no-show-signature", "-z", "-n", string.format("%d", count), "--format=%h%x00%an%x00%s"}
+local command = {"git", "log", "--no-show-signature", "--encoding=UTF-8", "-z", "-n", string.format("%d", count), "--format=%h%x00%an%x00%s"}
 local result = process.run(ctx, command)
 if not result.success then
     error("git log failed: " .. (result.stderr or ""))

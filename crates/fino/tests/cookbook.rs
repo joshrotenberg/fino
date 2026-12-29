@@ -268,6 +268,9 @@ fn pipeline_counts_unique_words() {
         stdout("pipeline.luau", &[file.to_str().unwrap()], ""),
         "2 unique words\n"
     );
+    let rejected = run("pipeline.luau", &[dir.path().to_str().unwrap()], "");
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("not a regular file"));
     fs::write(&file, " \n\n").unwrap();
     assert_eq!(
         stdout("pipeline.luau", &[file.to_str().unwrap()], ""),
