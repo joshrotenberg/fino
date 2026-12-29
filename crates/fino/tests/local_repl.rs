@@ -107,7 +107,7 @@ fn a_stdio_client_streams_and_interrupts_an_exact_evaluation_in_one_live_workspa
     assert_eq!(client.receive(), json!({"id":2,"type":"value","value":"6"}));
     client.done(2, "ok");
 
-    client.send(json!({"id":3,"op":"eval","code":"workspace.quantity = 5; ctx.io['write-error-line']('updated'); ctx.io.write(string.char(255)); return workspace.price * workspace.quantity"}));
+    client.send(json!({"id":3,"op":"eval","code":"workspace.quantity = 5; ctx.io.write_error_line('updated'); ctx.io.write(string.char(255)); return workspace.price * workspace.quantity"}));
     assert_eq!(
         client.receive(),
         json!({"id":3,"type":"out","stream":"stderr","text":"updated\n"})

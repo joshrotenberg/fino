@@ -18,7 +18,7 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
     local cursors: {[string]: string} = {}
     return {
         io = {
-            ["write-line"] = function(line: string)
+            write_line = function(line: string)
                 table.insert(lines, line)
             end,
         },
@@ -27,7 +27,7 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
                 test.equal(table.concat(argv, " ", 1, 4), "gh api --hostname github.com")
                 if argv[6] == "HEAD" then
                     return {success = true, status = 0, stdout = "HTTP/2.0 200 OK\r\nDate: Sun, 13 Dec 2026 21:54:50 GMT\r\n",
-                        ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+                        stdin_bytes = 0, stdin_complete = true}
                 end
                 if argv[9] and argv[9]:find("query QueueConfirmation", 1, true) then
                     local confirmation = replies[argv[13]]
@@ -45,7 +45,7 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
                     end
                     assert(confirmation, "missing confirmation fixture")
                     return {success = not confirmation.failure, status = if confirmation.failure then 1 else 0,
-                        stdout = confirmation.stdout, stderr = confirmation.failure, ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+                        stdout = confirmation.stdout, stderr = confirmation.failure, stdin_bytes = 0, stdin_complete = true}
                 end
                 local listing = argv[5] == "--method"
                 local key = if listing then argv[8] else argv[11]
@@ -84,8 +84,8 @@ local function context(replies: {[string]: Reply}, refreshed: string?, projectio
                     status = if reply.failure then 1 else 0,
                     stdout = stdout,
                     stderr = reply.failure,
-                    ["stdin-bytes"] = 0,
-                    ["stdin-complete"] = true,
+                    stdin_bytes = 0,
+                    stdin_complete = true,
                 }
             end,
         },
@@ -213,7 +213,7 @@ return {
         local ctx = {io = base.io, process = {run = function(argv: process.Args, options: process.RunOptions?): process.RunResult
             if argv[15] == "after=after-item-1" then
                 return {success = true, status = 0, stdout = '{"more":false,"cursor":null,"rows":[]}',
-                    ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+                    stdin_bytes = 0, stdin_complete = true}
             end
             return base.process.run(argv, options)
         end}}
@@ -249,7 +249,7 @@ return {
                     end
                 end
                 return {success = true, status = 0, stdout = json.encode({more = count > 100,
-                    cursor = "cursor-for-id-100", rows = rows}), ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+                    cursor = "cursor-for-id-100", rows = rows}), stdin_bytes = 0, stdin_complete = true}
             end},
         }
         queue.main(ctx, {})

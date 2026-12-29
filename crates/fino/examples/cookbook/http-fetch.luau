@@ -44,4 +44,4 @@ local value = document[field]
 if value == nil then
     error(string.format("the response has no field %q", field))
 end
-io["write-line"](ctx, if type(value) == "string" then value else json.encode(value))
+io.write_line(ctx, if type(value) == "string" then value else json.encode(value))

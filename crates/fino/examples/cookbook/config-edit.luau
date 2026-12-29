@@ -9,7 +9,7 @@ local toml = require("@fino/toml")
 local ctx, argv = host.arguments(...)
 
 local file = assert(argv[1], "usage: config-edit.luau FILE")
-local text = ctx.fs.read(file)
+local text = fs.read(ctx, file)
 local build = toml.decode(text).build
 if type(build) ~= "number" or build % 1 ~= 0 or build < 0 or build >= 2 ^ 53 - 1 then
     error("build must be a non-negative top-level integer")
@@ -39,4 +39,4 @@ if updated == nil then
     error("build must be written as plain decimal digits on its own line")
 end
 fs.write(ctx, file, updated)
-io["write-line"](ctx, string.format("%s: build %s", file, nextBuild))
+io.write_line(ctx, string.format("%s: build %s", file, nextBuild))

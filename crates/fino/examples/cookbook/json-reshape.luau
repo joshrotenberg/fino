@@ -34,4 +34,4 @@ for index, row in rows :: {{[string]: unknown}} do
     end
     table.insert(kept, picked)
 end
-io["write-line"](ctx, json.encode(kept))
+io.write_line(ctx, json.encode(kept))

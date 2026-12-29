@@ -30,7 +30,7 @@ local function groupBy<T, K>(keyFor: (T) -> K, values: {T}): {[K]: {T}}
     for index = 1, rawlen(values) do
         local value = values[index]
         local key = keyFor(value)
-        assert(key ~= nil, "array.group-by callback returned nil")
+        assert(key ~= nil, "array.group_by callback returned nil")
         local group = groups[key]
         if group then
             table.insert(group, value)
@@ -41,4 +41,4 @@ local function groupBy<T, K>(keyFor: (T) -> K, values: {T}): {[K]: {T}}
     return groups
 end
 
-return {map = map, filter = filter, ["group-by"] = groupBy, sort = sort}
+return {map = map, filter = filter, group_by = groupBy, sort = sort}

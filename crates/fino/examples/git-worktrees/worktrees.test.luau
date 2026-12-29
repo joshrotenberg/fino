@@ -69,7 +69,7 @@ return {
             test.equal(table.concat(argv, "\0"), "git\0--no-optional-locks\0worktree\0list\0--porcelain\0-z")
             test.equal(assert(options).cwd, "/my repo")
             return {success = false, status = 128, stderr = "not a repository",
-                ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+                stdin_bytes = 0, stdin_complete = true}
         end
         local ctx: process.Context = {process = {run = run}}
         test.throws(function() worktrees.list(ctx, "/my repo") end, "128: not a repository")

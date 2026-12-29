@@ -13,7 +13,7 @@ local function main(ctx: types.Context, argv: mcp.Args): summary.Output
     local row = mcp.with_stdio(ctx, options, function(client: mcp.Client)
         return summary.call(client, {file = argv[4]})
     end)
-    ctx.io["write-line"](json.encode(row))
+    ctx.io.write_line(json.encode(row))
     return row
 end
 

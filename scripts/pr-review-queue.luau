@@ -21,7 +21,7 @@ local function readPullRequest(value: unknown): PullRequest
 end
 
 local function fetch(ctx: process.Context, command: process.Args, missingNode: string?): string
-    local result = process.run(ctx, command, {["timeout-ms"] = 30_000, env = {GH_PROMPT_DISABLED = "1"}})
+    local result = process.run(ctx, command, {timeout_ms = 30_000, env = {GH_PROMPT_DISABLED = "1"}})
     if not result.success then
         local diagnostic = (result.stderr or ""):gsub("%s+$", "")
         if missingNode and diagnostic == "gh: Could not resolve to a node with the global id of '" .. missingNode .. "'" then
@@ -228,12 +228,12 @@ local function main(ctx: ioTypes.OutputContext & process.Context, argv: process.
     -- reads. A PR opened during the scan still needs its first comment read.
     pulls = openPulls(ctx)
     if #pulls == 0 then
-        io["write-line"](ctx, "No open pull requests.")
+        io.write_line(ctx, "No open pull requests.")
         return
     end
     local lines: {string} = {}
     for _, pull in pulls do table.insert(lines, queueLine(ctx, pull, histories[pull.number], since)) end
-    for _, line in lines do io["write-line"](ctx, line) end
+    for _, line in lines do io.write_line(ctx, line) end
 end
 
 return {main = main}

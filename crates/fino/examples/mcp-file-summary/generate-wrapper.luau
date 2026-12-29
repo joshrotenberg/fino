@@ -236,7 +236,7 @@ local function main(ctx: mcp.Context & mcp.HttpContext & io.OutputContext, argv:
         local options = {command = argv[2], args = table.move(argv, 3, #argv, 1, {})}
         source = mcp.with_stdio(ctx, options, discover)
     end
-    ctx.io["write-line"](source)
+    ctx.io.write_line(source)
 end
 
 return main(...)

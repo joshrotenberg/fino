@@ -31,4 +31,4 @@ local commits = json.array()
 for index = 1, #fields, 3 do
     table.insert(commits, {hash = fields[index], author = fields[index + 1], subject = fields[index + 2]})
 end
-io["write-line"](ctx, json.encode(commits))
+io.write_line(ctx, json.encode(commits))

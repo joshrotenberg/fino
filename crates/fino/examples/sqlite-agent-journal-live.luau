@@ -170,7 +170,7 @@ local function seed(ctx: Context, client: Client, path: string, cwd: string, mod
         journal.checkpoint_first(ctx, path, request, threadId, run)
     end
     if live then
-        ctx.io["write-line"](table.concat({"armed", threadId, run.id, run.cursor or ""}, "\t"))
+        ctx.io.write_line(table.concat({"armed", threadId, run.id, run.cursor or ""}, "\t"))
         client.wait_turn(threadId, run.id)
         error("fixture expected Fino to be killed while the turn was active")
     end
@@ -194,7 +194,7 @@ local function resume(ctx: Context, client: Client, path: string, cwd: string, m
         end
         if mode == "recover" then
             local status = runStatus(request, threadId, run.id)
-            ctx.io["write-line"](table.concat({"reconnected", threadId, run.id, status, run.cursor or ""}, "\t"))
+            ctx.io.write_line(table.concat({"reconnected", threadId, run.id, status, run.cursor or ""}, "\t"))
             if status == "inProgress" then
                 client.wait_turn(threadId, run.id)
             else
