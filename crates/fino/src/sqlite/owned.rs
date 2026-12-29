@@ -57,7 +57,9 @@ impl FileLock {
             pager
                 .pragma_update(None, "locking_mode", "EXCLUSIVE")
                 .map_err(Error::external)?;
-            super::Database::new(pager)?
+            let mut database = super::Database::new(pager)?;
+            database.fixed_journal = true;
+            database
         };
         let result = callback(&mut database)?;
         check_identity(&database.connection, self.identity, path)?;

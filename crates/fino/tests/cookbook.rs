@@ -322,6 +322,36 @@ fn sqlite_counter_keeps_its_count_between_runs() {
         stdout("sqlite-counter.luau", &[database, "ada"], ""),
         "ada: 2\n"
     );
+    let file = rusqlite::Connection::open(database).unwrap();
+    let pragma = |sql: &str| file.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(pragma("PRAGMA user_version"), 2);
+    assert_eq!(pragma("SELECT count(*) FROM runs"), 2);
+
+    // A file from the script before it kept a version migrates in place.
+    let older = dir.path().join("older.db");
+    rusqlite::Connection::open(&older)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL);
+             INSERT INTO visits VALUES ('ada', 41)",
+        )
+        .unwrap();
+    let older = older.to_str().unwrap();
+    assert_eq!(
+        stdout("sqlite-counter.luau", &[older, "ada"], ""),
+        "ada: 42\n"
+    );
+
+    // A file from a newer release is refused and left alone.
+    file.execute_batch("PRAGMA user_version = 3").unwrap();
+    let refused = run("sqlite-counter.luau", &[database, "ada"], "");
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("has schema version 3, newer than this script"),
+        "{stderr}"
+    );
+    assert_eq!(pragma("SELECT count FROM visits WHERE name = 'ada'"), 2);
 }
 
 #[cfg(feature = "mcp")]

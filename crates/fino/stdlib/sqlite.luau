@@ -8,13 +8,28 @@ export type Statements = {
     read execute: (Statements, string, Parameters?) -> number,
     read query: (Statements, string, Parameters?) -> Result,
 }
+-- The journal modes a script may set. Both keep rollback and crash recovery.
+export type JournalMode = "delete" | "wal"
 export type Transaction = Statements & {
     read execute_many: (Transaction, string, {Parameters}) -> number,
+    -- The schema version of the file, SQLite's user_version: a whole number in the signed 32-bit range.
+    read user_version: (Transaction) -> number,
+    -- Commits or rolls back with the rest of the transaction.
+    read set_user_version: (Transaction, number) -> (),
 }
 export type Connection = Statements & {
     read transaction: <R...>(Connection, (Transaction) -> (R...)) -> (R...),
+    read user_version: (Connection) -> number,
+    -- The current mode in lowercase. A file from another program can be in a mode a script may not set.
+    read journal_mode: (Connection) -> string,
+    -- Needs an idle connection. Raises an error when SQLite keeps another mode.
+    read set_journal_mode: (Connection, JournalMode) -> (),
 }
-export type Reader = {read query: (Reader, string, Parameters?) -> Result}
+export type Reader = {
+    read query: (Reader, string, Parameters?) -> Result,
+    read user_version: (Reader) -> number,
+    read journal_mode: (Reader) -> string,
+}
 type Open = <R...>(string, (Connection) -> (R...)) -> (R...)
 type OpenReadOnly = <R...>(string, (Reader) -> (R...)) -> (R...)
 type OpenOwned = <R...>(string, ((Reader) -> ())?, (Connection) -> (R...)) -> (R...)
