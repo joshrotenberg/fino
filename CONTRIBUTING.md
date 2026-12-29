@@ -37,7 +37,7 @@ For changes shared across the runtime, run the wider `cargo test --locked -p fin
 
 ## Commits and pull request titles
 
-Use a lowercase type, a scope and a short description for each commit subject, PR title, issue title and branch name. For example, `docs(agents): add contributor and agent guides`. [Types and scopes](AGENTS.md#commit-style) Mark a breaking change with `!` before the colon or a `BREAKING CHANGE:` footer describing the change. Pull requests are squash merged, and the PR title becomes the commit subject. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
+Use a lowercase type, an optional scope and a short description for each commit subject and PR title. For example, `docs: add contributor and agent guides`. Mark a breaking change with `!` before the colon or a `BREAKING CHANGE:` footer describing the change. When merging, use the PR title as the merge commit subject. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
 
 ## Hand off an assigned implementation issue
 
