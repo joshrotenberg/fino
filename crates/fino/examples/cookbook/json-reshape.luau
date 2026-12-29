@@ -7,6 +7,8 @@ local io = require("@fino/io")
 local json = require("@fino/json")
 local ctx, argv = host.arguments(...)
 
+assert(#argv > 0, "usage: json-reshape.luau FIELD [FIELD ...] < input.json")
+
 local chunks: {string} = {}
 local chunk = io.read(ctx, 16384)
 while chunk ~= nil do

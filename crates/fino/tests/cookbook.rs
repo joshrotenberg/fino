@@ -129,6 +129,9 @@ fn json_reshape_keeps_the_named_fields() {
     );
     let rows: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(rows, serde_json::json!([{"a": 1, "c": null}, {"a": 3}]));
+    let failure = run("json-reshape.luau", &[], r#"[{"a":1}]"#);
+    assert_eq!(failure.status.code(), Some(1));
+    assert!(failure.stdout.is_empty());
     for invalid in [r#"[{"a":1},[]]"#, r#"[{"a":1},2]"#, r#"{"a":1}"#] {
         let failure = run("json-reshape.luau", &["a"], invalid);
         assert_eq!(failure.status.code(), Some(1), "{invalid}");
@@ -220,6 +223,14 @@ fn config_edit_bumps_the_build_number_and_keeps_the_rest() {
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
         before.replacen("build = 41", "build = 42", 1)
+    );
+
+    let nested = "matrix = [\n  [1, 2],\n]\nnote = '''\n[owner]\nbuild = 7\n'''\nbuild = 7\n";
+    fs::write(&file, nested).unwrap();
+    stdout("config-edit.luau", &[path], "");
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        nested.replace("'''\nbuild = 7", "'''\nbuild = 8")
     );
 
     for rejected in [

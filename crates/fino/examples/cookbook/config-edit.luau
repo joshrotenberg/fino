@@ -17,23 +17,26 @@ end
 local nextBuild = string.format("%d", build + 1)
 
 -- Change only the digits so comments, key order and other values stay as written.
+-- A candidate line counts only if the decoded document then has the new top-level value,
+-- which rules out a `build` key in another table or inside a multi-line string.
 local lines = string.split(text, "\n")
-local edited = false
+local updated: string? = nil
 for index, line in lines do
-    if string.match(line, "^%s*%[") then
-        break
-    end
     local prefix, digits, rest = string.match(line, "^(%s*build%s*=%s*)(%d+)(.*)$")
     local plain = rest ~= nil and (string.match(rest, "^%s*$") ~= nil or string.match(rest, "^%s*#") ~= nil)
     if prefix ~= nil and rest ~= nil and plain and tonumber(digits) == build then
         lines[index] = prefix .. nextBuild .. rest
-        edited = true
-        break
+        local candidate = table.concat(lines, "\n")
+        local ok, document = pcall(toml.decode, candidate)
+        if ok and document.build == build + 1 then
+            updated = candidate
+            break
+        end
+        lines[index] = line
     end
 end
-local updated = table.concat(lines, "\n")
-if not edited or toml.decode(updated).build ~= build + 1 then
-    error("build must be written as plain decimal digits before the first table header")
+if updated == nil then
+    error("build must be written as plain decimal digits on its own line")
 end
 fs.write(ctx, file, updated)
 io["write-line"](ctx, string.format("%s: build %s", file, nextBuild))

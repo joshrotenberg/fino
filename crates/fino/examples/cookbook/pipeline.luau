@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- Run a shell-style pipeline with a deadline: count unique words in a file.
+-- Words are compared as bytes.
 -- Usage: fino pipeline.luau FILE
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -17,7 +18,7 @@ local output = task.with_timeout(ctx, 5, function()
             {"sed", "/^$/d"},
             {"sort", "-u"},
             {"wc", "-l"},
-        })
+        }, {env = {LC_ALL = "C"}})
         pipeline.write(ctx.fs.read(file))
         pipeline.close_stdin()
         local chunk = pipeline.read_stdout()
