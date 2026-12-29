@@ -20,7 +20,12 @@ fn run_fixture(lua: &Lua, provider: Table, arguments: &[&str]) -> mlua::Result<b
     let Entry::Script(script) = fino::load_entry(lua, fixture())? else {
         panic!("expected the directory copy script");
     };
-    script.call((context, arguments))
+    let (ok, failure): (bool, mlua::Value) = script.call((context, arguments))?;
+    if !ok {
+        // Shown with the failed assertion, so a platform difference names its cause.
+        eprintln!("copy_dir fixture failed: {}", failure.to_string()?);
+    }
+    Ok(ok)
 }
 
 #[test]
