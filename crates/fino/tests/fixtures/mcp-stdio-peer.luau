@@ -10,11 +10,11 @@ local pendingToken
 
 local function send(message)
     message.jsonrpc = "2.0"
-    io["write-line"](ctx, json.encode(message))
+    io.write_line(ctx, json.encode(message))
 end
 
 while true do
-    local line = io["read-line"](ctx)
+    local line = io.read_line(ctx)
     if line == nil then
         break
     end

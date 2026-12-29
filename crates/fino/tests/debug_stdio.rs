@@ -400,7 +400,7 @@ fn closing_the_command_pipe_interrupts_running_luau() {
     let source = project.path().join("loop.luau");
     fs::write(
         &source,
-        "-- fino: script\nlocal ctx = ...\nassert(ctx.io['read-line']() == nil)\nprint('running')\nwhile true do end\n",
+        "-- fino: script\nlocal ctx = ...\nassert(ctx.io.read_line() == nil)\nprint('running')\nwhile true do end\n",
     )
     .unwrap();
     let mut client = Client::start(fino(), project.path());

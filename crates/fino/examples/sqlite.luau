@@ -62,7 +62,7 @@ local function main(ctx: sqlite.Context & io.OutputContext, argv: {string})
     end)
     local expired = assert(saved)
     assert(not pcall(function() expired:query("SELECT 1") end), "expired connection still works")
-    ctx.io["write-line"](report)
+    ctx.io.write_line(report)
 end
 
 return {main = main, exercise = exercise}

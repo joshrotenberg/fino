@@ -11,7 +11,7 @@ local function main(ctx: status.Context, argv: status.Args)
     function workspace.refresh()
         local stdout = status.read(ctx, workspace.root)
         local rows = status.parse(stdout)
-        workspace.groups = array["group-by"](status.directory, rows)
+        workspace.groups = array.group_by(status.directory, rows)
         return workspace
     end
 
@@ -20,7 +20,7 @@ local function main(ctx: status.Context, argv: status.Args)
     end
 
     workspace.refresh()
-    io["write-line"](ctx, workspace.format())
+    io.write_line(ctx, workspace.format())
     return workspace
 end
 

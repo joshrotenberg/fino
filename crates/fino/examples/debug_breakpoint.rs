@@ -128,11 +128,11 @@ fn main() -> mlua::Result<()> {
     let ctx = fino::standard_context(&lua, interrupt.clone())?;
     ctx.raw_set("fs", fino::disk_filesystem(&lua)?)?;
     let output = fino::standard_output(&lua)?;
-    let write_line: Function = output.raw_get("write-line")?;
+    let write_line: Function = output.raw_get("write_line")?;
     let writes = Rc::new(Cell::new(0));
     let writes_seen = writes.clone();
     output.raw_set(
-        "write-line",
+        "write_line",
         lua.create_function(move |_, text: LuaString| {
             if text.as_bytes().as_ref() != b"sample.txt: 2 lines" {
                 return Err(mlua::Error::runtime("unexpected line-count report"));

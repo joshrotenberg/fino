@@ -164,20 +164,20 @@ impl Request {
                     }
                     request.input = input.as_bytes().to_vec();
                 }
-                "max-output" if op == Operation::Run => {
+                "max_output" if op == Operation::Run => {
                     let Value::Integer(limit) = value else {
-                        return Err(op.invalid("max-output must be an integer"));
+                        return Err(op.invalid("max_output must be an integer"));
                     };
                     if !(1..=MAX_BYTES as i64).contains(&limit) {
-                        return Err(op.invalid("max-output must be between 1 byte and 16 MiB"));
+                        return Err(op.invalid("max_output must be between 1 byte and 16 MiB"));
                     }
                     request.limit = limit as usize;
                 }
-                "timeout-ms" if op == Operation::Run => match value {
+                "timeout_ms" if op == Operation::Run => match value {
                     Value::Integer(ms) if ms > 0 => {
                         request.timeout = Some(Duration::from_millis(ms as u64));
                     }
-                    _ => return Err(op.invalid("timeout-ms must be a positive integer")),
+                    _ => return Err(op.invalid("timeout_ms must be a positive integer")),
                 },
                 "stdout" if op == Operation::Run => {
                     request.stdout = OutputMode::parse(value, "stdout")?
@@ -217,8 +217,8 @@ impl Capture {
         if matches!(self.stderr_mode, OutputMode::Capture) {
             table.raw_set("stderr", lua.create_string(self.stderr)?)?;
         }
-        table.raw_set("stdin-bytes", self.written)?;
-        table.raw_set("stdin-complete", self.written == self.input_len)?;
+        table.raw_set("stdin_bytes", self.written)?;
+        table.raw_set("stdin_complete", self.written == self.input_len)?;
         Ok(table)
     }
 }
@@ -608,7 +608,7 @@ mod unix {
                 if n > remaining {
                     return Err(ProcessError::new(
                         "output-limit",
-                        "combined output exceeded max-output",
+                        "combined output exceeded max_output",
                     ));
                 }
             }

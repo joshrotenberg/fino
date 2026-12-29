@@ -7,8 +7,8 @@ export type RunOptions = {
     cwd: string?,
     env: {[string]: string | false}?,
     input: string?,
-    ["max-output"]: number?,
-    ["timeout-ms"]: number?,
+    max_output: number?,
+    timeout_ms: number?,
     stdout: StreamMode?,
     stderr: StreamMode?,
 }
@@ -18,8 +18,8 @@ export type RunResult = {
     signal: number?,
     stdout: string?,
     stderr: string?,
-    ["stdin-bytes"]: number,
-    ["stdin-complete"]: boolean,
+    stdin_bytes: number,
+    stdin_complete: boolean,
 }
 export type Context = {
     read process: {read run: (Args, RunOptions?) -> RunResult},

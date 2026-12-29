@@ -13,7 +13,7 @@ export type Review = {root: string, pr: number, base: string, head: string, docu
 
 local function filePath(ctx: host.Context, file: string): string
     assert(#file > 0 and file ~= ":memory:" and file:sub(1, 5) ~= "file:", "expected a durable filesystem path")
-    local parent = process.run(ctx, {"/bin/pwd", "-P"}, {cwd = path.dirname(ctx, file), ["timeout-ms"] = 10_000})
+    local parent = process.run(ctx, {"/bin/pwd", "-P"}, {cwd = path.dirname(ctx, file), timeout_ms = 10_000})
     assert(parent.success, "journal parent directory is unavailable")
     local dir = (assert(parent.stdout):gsub("\n$", ""))
     return path.join(ctx, dir, assert(path.basename(ctx, file), "expected a journal filename"))

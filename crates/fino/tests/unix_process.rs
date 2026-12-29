@@ -109,7 +109,7 @@ fn timeout_preserves_partial_capture_and_the_provider_can_run_again() -> mlua::R
     let lua = Lua::new();
     let ctx = standard_context(&lua, InterruptHandle::default())?;
     let run: Function = ctx.raw_get::<Table>("process")?.raw_get("run")?;
-    let options = lua.create_table_from([("timeout-ms", 700)])?;
+    let options = lua.create_table_from([("timeout_ms", 700)])?;
     let args = lua.create_sequence_from([
         "/bin/sh",
         "-c",
@@ -123,7 +123,7 @@ fn timeout_preserves_partial_capture_and_the_provider_can_run_again() -> mlua::R
         Some((b"before-timeout".as_slice(), b"before-error".as_slice()))
     );
 
-    options.raw_set("timeout-ms", 3000)?;
+    options.raw_set("timeout_ms", 3000)?;
     let args = lua.create_sequence_from(["/bin/sh", "-c", "printf recovered; exit 7"])?;
     let result: Table = run.call((args, &options))?;
     assert_eq!(result.raw_get::<i32>("status")?, 7);
@@ -146,12 +146,12 @@ fn malformed_timeout_is_rejected_before_spawn() -> mlua::Result<()> {
         Value::Number(f64::INFINITY),
         Value::String(lua.create_string("50")?),
     ] {
-        options.raw_set("timeout-ms", invalid)?;
+        options.raw_set("timeout_ms", invalid)?;
         let error = run.call::<Table>((&args, &options)).unwrap_err();
         assert!(
             error
                 .to_string()
-                .contains("timeout-ms must be a positive integer")
+                .contains("timeout_ms must be a positive integer")
         );
         assert!(!temp.path().join("marker").exists());
     }
@@ -298,7 +298,7 @@ fn manifest_watch_reloads_edited_modules_and_recovers_from_invalid_manifest() ->
         r#"local io = require("@fino/io")
             return {main = function(ctx, argv)
                 assert(#argv == 0)
-                io["write-line"](ctx, "dependency")
+                io.write_line(ctx, "dependency")
             end}"#,
     )?;
     fs::write(
@@ -307,14 +307,14 @@ fn manifest_watch_reloads_edited_modules_and_recovers_from_invalid_manifest() ->
 -- fino: script
 local ctx, argv = ...
 local process = require("@fino/process")
-local writeLine = require("@fino/io")["write-line"]
+local writeLine = require("@fino/io").write_line
 local label = require("./src/label").value
 writeLine(ctx, label .. ":" .. table.concat(argv, "|"))
 ctx.fs.write("artifact.txt", label)
 if label == "first" then
     assert(process.run(ctx, {
         "/bin/sh", "-c", "while test -f hold; do sleep 0.02; done",
-    }, {["timeout-ms"] = 8000}).success)
+    }, {timeout_ms = 8000}).success)
 end
 writeLine(ctx, "finished:" .. label)
 "#,
@@ -338,7 +338,7 @@ writeLine(ctx, "finished:" .. label)
         wait_for_output(&errors, b"TOML parse error")?;
         fs::write(
             root.join("replacement.luau"),
-            "-- fino: script\nlocal ctx = ...\nrequire('@fino/io')['write-line'](ctx, 'replacement')",
+            "-- fino: script\nlocal ctx = ...\nrequire('@fino/io').write_line(ctx, 'replacement')",
         )?;
         fs::write(
             &manifest,

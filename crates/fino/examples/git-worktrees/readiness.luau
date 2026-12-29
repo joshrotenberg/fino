@@ -122,7 +122,7 @@ end
 local function main(ctx: worktrees.Context & LinkContext, argv: worktrees.Args): {Row}
     assert(#argv <= 1, "expected at most one Git repository directory")
     local rows = scan(ctx, argv[1] or ".")
-    io["write-line"](ctx, json.encode(rows))
+    io.write_line(ctx, json.encode(rows))
     return rows
 end
 

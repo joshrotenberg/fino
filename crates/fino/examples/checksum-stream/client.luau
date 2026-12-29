@@ -13,7 +13,7 @@ local function readSample(stream: sse.Stream, label: string)
     local event = assert(stream.next(), "stream ended before the checksum")
     assert(event.event == "checksum", "unexpected event")
     local row = sample.fromValue(json.decode(event.data))
-    ctx.io["write-line"](string.format("%s %d %s", label, row.bytes, row.sha256))
+    ctx.io.write_line(string.format("%s %d %s", label, row.bytes, row.sha256))
 end
 
 task.with_timeout(ctx, 5, function()

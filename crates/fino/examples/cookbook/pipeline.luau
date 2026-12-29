@@ -26,7 +26,7 @@ local output = task.with_timeout(ctx, 5, function()
             {"sort", "-u"},
             {"wc", "-l"},
         }, {env = {LC_ALL = "C"}})
-        pipeline.write(ctx.fs.read(file))
+        pipeline.write(fs.read(ctx, file))
         pipeline.close_stdin()
         local chunk = pipeline.read_stdout()
         while chunk ~= nil do
@@ -39,4 +39,4 @@ local output = task.with_timeout(ctx, 5, function()
     end)
     return collected
 end)
-io["write-line"](ctx, (string.gsub(output, "%s", "")) .. " unique words")
+io.write_line(ctx, (string.gsub(output, "%s", "")) .. " unique words")

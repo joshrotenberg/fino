@@ -24,7 +24,7 @@ end
 
 local function git(ctx: Context, cwd: string, ...: string): string
     return checked(process.run(ctx, {"git", "--no-pager", "-c", "core.fsmonitor=false", ...}, {
-        cwd = cwd, env = gitEnv, ["timeout-ms"] = 10_000, ["max-output"] = 1024 * 1024,
+        cwd = cwd, env = gitEnv, timeout_ms = 10_000, max_output = 1024 * 1024,
     }), "Git checkout check")
 end
 
@@ -98,11 +98,11 @@ local function main(ctx: Context, args: {string})
         "-c", 'web_search="disabled"', "--disable", "multi_agent", "--disable", "multi_agent_v2",
         "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--cd", root, "--json", "--color", "never", "-",
     }, {
-        cwd = root, input = prompt, env = gitEnv, ["timeout-ms"] = timeout, ["max-output"] = 8 * 1024 * 1024,
+        cwd = root, input = prompt, env = gitEnv, timeout_ms = timeout, max_output = 8 * 1024 * 1024,
     })
     local stdout = checked(result, "Codex exec")
-    assert(result["stdin-complete"], "incomplete Codex prompt transfer")
-    io["write-line"](ctx, json.encode({
+    assert(result.stdin_complete, "incomplete Codex prompt transfer")
+    io.write_line(ctx, json.encode({
         checkout = root, requested_profile = profile, thread_id = completedThread(stdout), status = "completed",
     }))
 end
