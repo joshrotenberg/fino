@@ -118,7 +118,7 @@ fn capture_output(lua: &Lua, ctx: &Table) -> fino::mlua::Result<Rc<RefCell<Vec<u
     let capture = Rc::clone(&bytes);
     let io = lua.create_table()?;
     io.raw_set(
-        "write-line",
+        "write_line",
         lua.create_function(move |_, line: LuaString| {
             let mut output = capture.borrow_mut();
             output.extend_from_slice(line.as_bytes().as_ref());

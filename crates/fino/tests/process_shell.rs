@@ -160,7 +160,7 @@ fn captured_shell_timeout_preserves_partial_output_and_reaps() -> mlua::Result<(
     )?
     .call(())?;
     let shell: Function = module.raw_get("shell")?;
-    let options = lua.create_table_from([("timeout-ms", 1200)])?;
+    let options = lua.create_table_from([("timeout_ms", 1200)])?;
     let error = shell
         .call::<Table>((
             &ctx,

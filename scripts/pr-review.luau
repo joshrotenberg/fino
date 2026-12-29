@@ -53,7 +53,7 @@ local function git(ctx: process.Context, checkout: string, arguments: process.Ar
         table.insert(argv, argument)
     end
     return checkedCommand(process.run(ctx, argv, {
-        cwd = checkout, env = gitEnvironment, ["timeout-ms"] = 10_000, ["max-output"] = 4_194_304,
+        cwd = checkout, env = gitEnvironment, timeout_ms = 10_000, max_output = 4_194_304,
     }), "git " .. arguments[1])
 end
 
@@ -140,7 +140,7 @@ local function executable(ctx: process.Context, name: string): string
     if name:sub(1, 1) == "/" or not name:find("/", 1, true) then
         return name
     end
-    local cwd = checkedCommand(process.run(ctx, {"/bin/pwd", "-P"}, {["timeout-ms"] = 10_000}), "pwd")
+    local cwd = checkedCommand(process.run(ctx, {"/bin/pwd", "-P"}, {timeout_ms = 10_000}), "pwd")
     return cwd:gsub("\n$", "") .. "/" .. name
 end
 
@@ -182,8 +182,8 @@ local function main(ctx: host.Context, argv: host.Args)
             return journal.import(ctx, db, executable(ctx, argv[4] or "codex"), review, false)
         end)
         assert(verifyCheckout(ctx, checkout, assert(expected).head) == root, "review checkout root changed")
-        io["write-error-line"](ctx, ("journal: imported %d items"):format(added))
-        io["write-line"](ctx, assert(report))
+        io.write_error_line(ctx, ("journal: imported %d items"):format(added))
+        io.write_line(ctx, assert(report))
         return
     end
     local file: string? = nil
@@ -236,10 +236,10 @@ Report up to 20 actionable findings introduced by the diff. Give a severity from
             else
                 local result = process.run(ctx, command, {
                     cwd = launch, env = reviewEnvironment, input = prompt,
-                    ["timeout-ms"] = deadline, ["max-output"] = 4_194_304,
+                    timeout_ms = deadline, max_output = 4_194_304,
                 })
                 checkedCommand(result, "Codex reviewer")
-                assert(result["stdin-complete"], "Codex did not accept the full review prompt")
+                assert(result.stdin_complete, "Codex did not accept the full review prompt")
             end
             local metadata = assert(fs.metadata(ctx, resultPath), "Codex did not write a review result")
             local size = metadata.size
@@ -268,7 +268,7 @@ Report up to 20 actionable findings introduced by the diff. Give a severity from
     else
         report = run(nil)
     end
-    io["write-line"](ctx, report)
+    io.write_line(ctx, report)
 end
 
 return {main = main}

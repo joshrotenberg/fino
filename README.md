@@ -49,7 +49,7 @@ local io = require("@fino/io")
 local ctx, argv = host.arguments(...)
 
 local message = if #argv == 0 then "hello, Luau" else table.concat(argv, "|")
-io["write-line"](ctx, message)
+io.write_line(ctx, message)
 return {message = message}
 ```
 
@@ -225,11 +225,11 @@ Each mode loads the same code in a fresh VM and reuses 4,096 Rust-created row ta
 cargo run --locked --example embed_interrupt
 ```
 
-The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io["write-line"]`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Luau script](crates/fino/examples/embed-interrupt.luau)
+The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io.write_line`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Luau script](crates/fino/examples/embed-interrupt.luau)
 
 ## Read lines from the standard library
 
-Import `@fino/fs` and call `fs["read-lines"](ctx, path)`. The function returns a dense Luau array of strings. It preserves blank lines and file bytes, treats LF and CRLF as line endings, and returns an empty array for an empty file. It reads the whole file through `ctx.fs.read`. The CLI supplies a disk provider. An embedder can construct a provider with `fino::filesystem` or supply its own table with the same shape. The `@fino/fs-types` import provides the Luau types used to check this contract. Both import names are reserved for Fino's shipped modules. [Fino implementation](crates/fino/stdlib/fs.luau) · [Luau types](crates/fino/stdlib/fs-types.luau) · [Rust example](crates/fino/examples/embed_read_lines.rs)
+Import `@fino/fs` and call `fs.read(ctx, path)` for the whole file as one byte string, or `fs.read_lines(ctx, path)` for its lines. `read_lines` returns a dense Luau array of strings. It preserves blank lines and file bytes, treats LF and CRLF as line endings, and returns an empty array for an empty file. It reads the whole file through `ctx.fs.read`. The CLI supplies a disk provider. An embedder can construct a provider with `fino::filesystem` or supply its own table with the same shape. The `@fino/fs-types` import provides the Luau types used to check this contract. Both import names are reserved for Fino's shipped modules. [Fino implementation](crates/fino/stdlib/fs.luau) · [Luau types](crates/fino/stdlib/fs-types.luau) · [Rust example](crates/fino/examples/embed_read_lines.rs)
 
 ```sh
 cargo build --locked
@@ -243,7 +243,7 @@ cargo run --locked --example embed_read_lines
 
 Both runs print `alpha||beta`. The Rust example serves the bytes from memory. The checker follows the imports and checks the call without reading the input file. The provider accepts UTF-8 paths and reports read failures with the path.
 
-Build a standalone executable with `fino build "$script" -o read-lines` or add `--bytecode`. The runner ships the standard-library sources and includes the example's imported modules in either bundle format. The relocated executable needs the input file at runtime. Start it with `-i "$notes"` and use `:source module["read-lines"]` to see the shipped Luau definition.
+Build a standalone executable with `fino build "$script" -o read-lines` or add `--bytecode`. The runner ships the standard-library sources and includes the example's imported modules in either bundle format. The relocated executable needs the input file at runtime. Start it with `-i "$notes"` and use `:source module.read_lines` to see the shipped Luau definition.
 
 ## Summarize a directory
 
@@ -261,7 +261,7 @@ cargo run --quiet --locked --example embed_file_summary -- "$data"
 target/debug/fino task "$script" report "$data/notes.txt"
 ```
 
-Both directory runs print the same rows and `TOTAL: 13 bytes, 2 lines, 3 words`. The Rust host supplies `ctx.fs`, `ctx.path`, and a checked `ctx.io.write-line` callback. `fs.list` returns a sorted array of tables with `name` and `kind` fields. `path.join` follows the host OS's path rules, including replacing the base when the second path is absolute. Paths and directory entry names must be UTF-8. [Rust host](crates/fino/examples/embed_file_summary.rs)
+Both directory runs print the same rows and `TOTAL: 13 bytes, 2 lines, 3 words`. The Rust host supplies `ctx.fs`, `ctx.path`, and a checked `ctx.io.write_line` callback. `fs.list` returns a sorted array of tables with `name` and `kind` fields. `path.join` follows the host OS's path rules, including replacing the base when the second path is absolute. Paths and directory entry names must be UTF-8. [Rust host](crates/fino/examples/embed_file_summary.rs)
 
 Start with `-i` to inspect the returned report. After editing a row, call `workspace.refresh()` to recompute totals from the same in-memory rows. `workspace.format()` returns the current text report.
 
@@ -291,30 +291,30 @@ local env = require("@fino/env")
 local io = require("@fino/io")
 
 return {main = function(ctx)
-    io["write-line"](ctx, env.get(ctx, "FINO_GREETING") or "hello")
+    io.write_line(ctx, env.get(ctx, "FINO_GREETING") or "hello")
 end}
 ```
 
-`io["write-line"]` and `io["write-error-line"]` write to stdout and stderr respectively and append a newline. `io.write` writes exactly the supplied bytes to stdout. The CLI provider flushes the stream and reports failures to the script. Embedders can supply matching tables or opt in to `fino::environment` and `fino::standard_io`. The contracts live in `@fino/env-types` and `@fino/io-types`. [Provider contract](crates/fino/stdlib/io-types.luau) · [Embedded checks](crates/fino/tests/environment_io.rs)
+`io.write_line` and `io.write_error_line` write to stdout and stderr respectively and append a newline. `io.write` writes exactly the supplied bytes to stdout. The CLI provider flushes the stream and reports failures to the script. Embedders can supply matching tables or opt in to `fino::environment` and `fino::standard_io`. The contracts live in `@fino/env-types` and `@fino/io-types`. [Provider contract](crates/fino/stdlib/io-types.luau) · [Embedded checks](crates/fino/tests/environment_io.rs)
 
 ### Read standard input
 
-`io["read-line"]` returns the next input line as bytes in a Luau string. It removes LF or CRLF, preserves an empty line as `""`, and returns `nil` at EOF. The last line can end without a newline.
+`io.read_line` returns the next input line as bytes in a Luau string. It removes LF or CRLF, preserves an empty line as `""`, and returns `nil` at EOF. The last line can end without a newline.
 
 ```luau
 local io = require("@fino/io")
 
 return {main = function(ctx)
-    local line = io["read-line"](ctx)
+    local line = io.read_line(ctx)
     if line ~= nil then
-        io["write-line"](ctx, line)
+        io.write_line(ctx, line)
     end
 end}
 ```
 
 For a binary pipe, `io.read(ctx, maxBytes)` returns a nonempty string of at most `maxBytes` or `nil` on EOF. Pass an integer from 1 through 16,384. A short read can return as soon as bytes arrive, while the writer is still open. CR, LF, NUL and invalid UTF-8 are preserved. A terminal's configured line discipline still applies. Byte reads, line reads and piped REPL commands consume the same buffered input. An embedding host that grants binary input supplies `ctx.io.read(maxBytes)` with these semantics. [Binary copy example](crates/fino/examples/stdio-bytes.luau) · [Runtime comparison](docs/runtime-compatibility.md#terminal-input)
 
-A piped REPL and its scripts take turns reading the same stream. In a terminal, the script reads from stdin during evaluation, and the editor handles commands when control returns to the prompt. On Unix, Ctrl-C interrupts a waiting read and leaves a live REPL usable. On Unix, a script read from a terminal reopens the stdin device for interruptible reads, so the device must be accessible to the runner. An embedded host supplies `ctx.io["read-line"]` to choose the input source. [Input contract](crates/fino/stdlib/io-types.luau) · [CLI and embedding tests](crates/fino/tests/input.rs)
+A piped REPL and its scripts take turns reading the same stream. In a terminal, the script reads from stdin during evaluation, and the editor handles commands when control returns to the prompt. On Unix, Ctrl-C interrupts a waiting read and leaves a live REPL usable. On Unix, a script read from a terminal reopens the stdin device for interruptible reads, so the device must be accessible to the runner. An embedded host supplies `ctx.io.read_line` to choose the input source. [Input contract](crates/fino/stdlib/io-types.luau) · [CLI and embedding tests](crates/fino/tests/input.rs)
 
 ## Transform dense arrays
 
@@ -331,13 +331,13 @@ This prints `20, 40`. The checker infers the callback's element type and the res
 
 ### Group and sort rows
 
-`array["group-by"](keyFor, values)` returns a new table of dense arrays. Each group keeps its rows in input order. The key function's first result must be a valid Luau table key. `array.sort(before, values)` returns a shallow sorted copy. The comparator returns true when its first argument belongs before its second. Equal elements have unspecified order, as in Luau's `table.sort`. Both helpers retain the original row values.
+`array.group_by(keyFor, values)` returns a new table of dense arrays. Each group keeps its rows in input order. The key function's first result must be a valid Luau table key. `array.sort(before, values)` returns a shallow sorted copy. The comparator returns true when its first argument belongs before its second. Equal elements have unspecified order, as in Luau's `table.sort`. Both helpers retain the original row values.
 
 ```luau
 local array = require("@fino/array")
 type Row = {kind: string, price: number}
 local rows = {{kind = "tea", price = 7}, {kind = "coffee", price = 4}, {kind = "tea", price = 2}}
-local grouped = array["group-by"](function(row: Row) return row.kind end, rows)
+local grouped = array.group_by(function(row: Row) return row.kind end, rows)
 local sorted = array.sort(function(a: Row, b: Row) return a.price < b.price end, grouped.tea)
 print(sorted[1].price)
 ```
@@ -610,7 +610,7 @@ target/debug/fino -i "$script" .
 
 `run(ctx, argv, options)` from `@fino/process` delegates to the process provider in `ctx`. Its options include working directory, environment overrides, byte input, stream modes, a capture limit, and a deadline. Captured output is a byte string. An inherited stream has no output field in the result. A nonzero child exit is a result with an exit status. Failures such as inability to start the child raise an error. The standard process provider runs on Unix. [Process module and types](crates/fino/stdlib/process.luau)
 
-In the REPL, `workspace.format()` formats the current rows. `workspace.refresh()` reruns Git and updates the same workspace table after the command and parser succeed. A Rust host can load the same entry into its own VM and supply `ctx.process.run` and `ctx.io["write-line"]`. The integration tests exercise the standard process provider and a replay of its recorded response. [CLI and embedding tests](crates/fino/tests/git_status.rs)
+In the REPL, `workspace.format()` formats the current rows. `workspace.refresh()` reruns Git and updates the same workspace table after the command and parser succeed. A Rust host can load the same entry into its own VM and supply `ctx.process.run` and `ctx.io.write_line`. The integration tests exercise the standard process provider and a replay of its recorded response. [CLI and embedding tests](crates/fino/tests/git_status.rs)
 
 If Git is still running when you press **Ctrl-C**, the REPL cancels the command and returns to the prompt. You can format the previous report or call `workspace.refresh()` again. The interrupted refresh test checks that Git has exited, the previous groups and user-added fields survive, and a later refresh picks up a new file. [REPL integration test](crates/fino/tests/git_status.rs)
 
@@ -628,7 +628,7 @@ FINO_DEMO_TIMEOUT_MS=200 "$runner" tasks run stream
 
 In the first run, the child prints its start lines, waits a second, and prints its finish line before the next task. In the second, the child's start lines still arrive live. The deadline stops that task and the command exits with status 1 before the completion task runs.
 
-`timeout-ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](crates/fino/tests/unix_process.rs)
+`timeout_ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](crates/fino/tests/unix_process.rs)
 
 ## Discover and call MCP tools over stdio
 

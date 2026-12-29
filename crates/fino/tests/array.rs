@@ -185,11 +185,11 @@ local function before(a: Row, b: Row): boolean
     return a.price < b.price
 end
 return {
-    ["group-by"] = array["group-by"],
+    group_by = array.group_by,
     sort = array.sort,
     main = function()
         local rows = {{label = "tea", price = 7}, {label = "coffee", price = 4}, {label = "tea", price = 2}}
-        local grouped = array["group-by"](label, rows)
+        local grouped = array.group_by(label, rows)
         local sorted = array.sort(before, rows)
         assert(rawequal(grouped.tea[2], sorted[1]))
         print(grouped.tea[1].price + sorted[1].price)
@@ -217,8 +217,8 @@ fn checker_infers_group_keys_and_sort_element_types() -> io::Result<()> {
 
     for (original, bad, evidence) in [
         (
-            "array[\"group-by\"](label, rows)",
-            "array[\"group-by\"](label, {false})",
+            "array.group_by(label, rows)",
+            "array.group_by(label, {false})",
             "boolean",
         ),
         (
@@ -247,7 +247,7 @@ fn embedded_groups_and_sort_copy_containers_and_share_rows() -> fino::mlua::Resu
     fs::write(&entry, GROUP_AND_SORT)?;
     let lua = Lua::new();
     let exports = fino::load_module(&lua, &entry)?;
-    let group_by: Function = exports.raw_get("group-by")?;
+    let group_by: Function = exports.raw_get("group_by")?;
     let sort: Function = exports.raw_get("sort")?;
 
     let high = lua.create_table_from([("price", 8)])?;
@@ -342,7 +342,7 @@ fn embedded_groups_and_sort_copy_containers_and_share_rows() -> fino::mlua::Resu
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("array.group-by callback returned nil"),
+        error.contains("array.group_by callback returned nil"),
         "{error}"
     );
     let fail = lua.create_function(|_, _: fino::mlua::MultiValue| {

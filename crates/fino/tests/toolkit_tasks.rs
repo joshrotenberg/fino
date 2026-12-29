@@ -172,7 +172,7 @@ fn a_rust_host_calls_the_same_task_functions() -> fino::mlua::Result<()> {
     let sink = lines.clone();
     let output = lua.create_table()?;
     output.raw_set(
-        "write-line",
+        "write_line",
         lua.create_function(move |_, line: LuaString| sink.raw_set(sink.raw_len() + 1, line))?,
     )?;
     ctx.raw_set("io", output)?;

@@ -11,7 +11,7 @@ const SCRIPT: &str = r#"--!strict
 local io = require("@fino/io")
 local types = require("@fino/io-types")
 type Context = types.InputContext & types.ByteInputContext & types.OutputContext & types.WriteContext
-local readLine = io["read-line"]
+local readLine = io.read_line
 return {
     nextLine = readLine,
     nextBytes = io.read,
@@ -30,7 +30,7 @@ return {
             while true do
                 local line = readLine(ctx)
                 if line == nil then break end
-                io["write-line"](ctx, line)
+                io.write_line(ctx, line)
             end
         end
         return {first = if argv[1] == "first" then readLine(ctx) else nil, quantity = 4}
@@ -75,8 +75,8 @@ fn checker_and_cli_accept_byte_lines_with_blank_input_and_eof() -> io::Result<()
     fs::write(
         &entry,
         SCRIPT.replace(
-            "io[\"write-line\"](ctx, line)",
-            "io[\"write-line\"](ctx, readLine(ctx))",
+            "io.write_line(ctx, line)",
+            "io.write_line(ctx, readLine(ctx))",
         ),
     )?;
     let rejected = Command::new(env!("CARGO_BIN_EXE_fino"))
@@ -86,8 +86,7 @@ fn checker_and_cli_accept_byte_lines_with_blank_input_and_eof() -> io::Result<()
     assert!(!rejected.status.success(), "{rejected:?}");
     let diagnostic = String::from_utf8_lossy(&rejected.stderr);
     assert!(
-        diagnostic.contains("io[\"write-line\"](ctx, readLine(ctx))")
-            && diagnostic.contains("string?"),
+        diagnostic.contains("io.write_line(ctx, readLine(ctx))") && diagnostic.contains("string?"),
         "{diagnostic}"
     );
     Ok(())
@@ -132,10 +131,10 @@ fn an_embedded_host_supplies_its_own_byte_lines() -> fino::mlua::Result<()> {
     fs::write(&entry, SCRIPT)?;
     let lua = Lua::new();
     let io = fino::standard_io(&lua)?;
-    assert!(io.raw_get::<fino::mlua::Value>("read-line")?.is_nil());
+    assert!(io.raw_get::<fino::mlua::Value>("read_line")?.is_nil());
     let mut lines = [b"\0\xff".as_slice(), b"".as_slice()].into_iter();
     io.raw_set(
-        "read-line",
+        "read_line",
         lua.create_function_mut(move |lua, ()| {
             lines.next().map(|line| lua.create_string(line)).transpose()
         })?,
