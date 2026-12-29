@@ -15,7 +15,7 @@ local index = 1
 while index <= #argv do
     local argument = argv[index]
     if argument == "--help" or argument == "-h" then
-        io["write-line"](ctx, usage)
+        io.write_line(ctx, usage)
         return
     elseif argument == "--shout" then
         shout = true
@@ -41,5 +41,5 @@ if shout then
     greeting = string.upper(greeting)
 end
 for _ = 1, times do
-    io["write-line"](ctx, greeting)
+    io.write_line(ctx, greeting)
 end

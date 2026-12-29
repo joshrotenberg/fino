@@ -81,7 +81,7 @@ fn run_server(
     ctx.raw_set("fs", fs)?;
     let line =
         lua.create_function(move |_, url: String| ready.send(url).map_err(mlua::Error::external))?;
-    ctx.raw_set("io", lua.create_table_from([("write-line", line)])?)?;
+    ctx.raw_set("io", lua.create_table_from([("write_line", line)])?)?;
     let result = interrupt.run_until(Instant::now() + timeout, || {
         run_script(&lua, ctx, "server.luau", "service.toml")
     });
@@ -129,7 +129,7 @@ fn embedded_client_cancels_the_watch_before_requesting_a_fresh_checksum() -> mlu
         lines.borrow_mut().push(line);
         Ok(())
     })?;
-    ctx.raw_set("io", lua.create_table_from([("write-line", line)])?)?;
+    ctx.raw_set("io", lua.create_table_from([("write_line", line)])?)?;
     let result = budget.run_until(Instant::now() + timeout, || {
         run_script(&lua, ctx, "client.luau", &url)
     });
@@ -171,7 +171,7 @@ fn interrupted_sample_propagates_before_http_headers_are_sent() -> mlua::Result<
             assert(path == "sample" and limit == 16 * 1024 * 1024)
             return interruptedRead()
         end}
-        ctx.io = {["write-line"] = function() end}
+        ctx.io = {write_line = function() end}
         ctx.http = {listen = function()
             return {url = "http://127.0.0.1:1", poll_accept = function()
                 return {method = "GET", target = "/snapshot", headers = {}, body = "",

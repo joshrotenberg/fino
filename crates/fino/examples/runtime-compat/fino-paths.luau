@@ -16,4 +16,4 @@ local rows = workload(
         return joined, path.normalize(ctx, joined)
     end
 )
-io["write-line"](ctx, json.encode(rows))
+io.write_line(ctx, json.encode(rows))

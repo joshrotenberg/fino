@@ -22,5 +22,5 @@ return function(ctx: host.Context, argv: host.Args)
             error(`unexpected NetRay process.exit({code})`, 0)
         end,
     }
-    return fs, process, {write = ctx.io.write, ewrite = ctx.io["write-error"]}
+    return fs, process, {write = ctx.io.write, ewrite = ctx.io.write_error}
 end

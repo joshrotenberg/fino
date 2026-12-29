@@ -24,7 +24,7 @@ return {
                 test.equal(argv[2], "-P")
                 test.equal(assert(opts).cwd, "/main.git/worktrees/clean/../../../clean/")
                 return {success = true, status = 0, stdout = "/clean\n",
-                    ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+                    stdin_bytes = 0, stdin_complete = true}
             end
             test.equal(argv[2], "--no-optional-locks")
             local options = assert(opts)
@@ -62,7 +62,7 @@ return {
                 test.equal(env.GIT_DIR, false)
             end
             return {success = success, status = if success then 0 else 128, stdout = stdout,
-                ["stdin-bytes"] = 0, ["stdin-complete"] = true}
+                stdin_bytes = 0, stdin_complete = true}
         end
         local function metadata(path: string): fsTypes.Metadata?
             if path == "/main.git/worktrees/clean/../../../clean/" then

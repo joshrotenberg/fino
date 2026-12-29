@@ -6,4 +6,4 @@ local lines = require("./src/lines")
 local ctx, argv = host.arguments(...)
 local path = argv[1] or "sample.txt"
 
-io["write-line"](ctx, ("%s: %d lines"):format(path, lines.count(ctx.fs.read(path))))
+io.write_line(ctx, ("%s: %d lines"):format(path, lines.count(ctx.fs.read(path))))

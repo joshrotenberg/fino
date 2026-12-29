@@ -35,7 +35,7 @@ fn reporting_context(lua: &Lua) -> fino::mlua::Result<(Table, Arc<Mutex<Vec<u8>>
     ctx.raw_set("path", fino::native_paths(lua)?)?;
     let output = Arc::new(Mutex::new(Vec::new()));
     let io = lua.create_table()?;
-    for (name, ending) in [("write", b"".as_slice()), ("write-line", b"\n")] {
+    for (name, ending) in [("write", b"".as_slice()), ("write_line", b"\n")] {
         let captured = output.clone();
         io.raw_set(
             name,

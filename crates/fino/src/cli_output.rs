@@ -46,9 +46,9 @@ pub(super) fn install_output(
     let io: Table = ctx.raw_get("io")?;
     for (operation, stream, newline) in [
         ("write", "stdout", false),
-        ("write-line", "stdout", true),
-        ("write-error", "stderr", false),
-        ("write-error-line", "stderr", true),
+        ("write_line", "stdout", true),
+        ("write_error", "stderr", false),
+        ("write_error_line", "stderr", true),
     ] {
         let emit = emit.clone();
         io.raw_set(

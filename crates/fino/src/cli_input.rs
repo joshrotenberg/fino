@@ -58,7 +58,7 @@ impl Input {
         )?;
         let input = self.clone();
         io.raw_set(
-            "read-line",
+            "read_line",
             lua.create_function(move |lua, ()| {
                 let mut line = Vec::new();
                 if input.with_reader(true, |reader| reader.read_until(b'\n', &mut line))? == 0 {

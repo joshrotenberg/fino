@@ -35,8 +35,8 @@ fn checker_and_cli_use_the_shipped_module() -> io::Result<()> {
     assert_eq!(success(fino(&["main.luau", "notes.txt"])), EXPECTED);
 
     let bad = SCRIPT.replace(
-        "fs[\"read-lines\"](ctx, assert(argv[1], \"expected a file path\"))",
-        "fs[\"read-lines\"](ctx, 42)",
+        "fs.read_lines(ctx, assert(argv[1], \"expected a file path\"))",
+        "fs.read_lines(ctx, 42)",
     );
     fs::write(&entry, bad)?;
     let checked = fino(&["check", "main.luau"]);
@@ -44,7 +44,7 @@ fn checker_and_cli_use_the_shipped_module() -> io::Result<()> {
     let error = String::from_utf8_lossy(&checked.stderr);
     assert!(
         error.contains("main.luau:9:")
-            && error.contains("fs[\"read-lines\"](ctx, 42)")
+            && error.contains("fs.read_lines(ctx, 42)")
             && error.contains("number")
             && error.contains("string"),
         "{error}"

@@ -26,7 +26,7 @@ local function stats(ctx: fsTypes.Context, filenames: types.Paths)
 end
 
 local function write(ctx: ioTypes.OutputContext, value: unknown)
-    io["write-line"](ctx, json.encode(value))
+    io.write_line(ctx, json.encode(value))
 end
 
 local function main(ctx: types.Context, argv: types.Paths)

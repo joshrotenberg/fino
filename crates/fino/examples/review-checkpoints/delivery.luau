@@ -17,7 +17,7 @@ local function main(ctx: Context, argv: {string})
             follower.save(ctx, path, original, state)
         end
     end
-    ctx.io["write-line"](json.encode({session_id = state.session_id, acknowledged = state.acknowledged, pending = state.pending}))
+    ctx.io.write_line(json.encode({session_id = state.session_id, acknowledged = state.acknowledged, pending = state.pending}))
 end
 
 return {main = main}

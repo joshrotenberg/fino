@@ -28,7 +28,7 @@ fn strict_path_workload_matches_in_the_cli_and_embedded_vm() -> mlua::Result<()>
     let captured = output.clone();
     let io = lua.create_table()?;
     io.raw_set(
-        "write-line",
+        "write_line",
         lua.create_function(move |_, bytes: LuaString| {
             let mut output = captured.borrow_mut();
             output.extend_from_slice(&bytes.as_bytes());

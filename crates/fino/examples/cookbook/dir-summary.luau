@@ -28,5 +28,5 @@ end
 table.sort(extensions)
 for _, extension in extensions do
     local total = totals[extension]
-    io["write-line"](ctx, string.format("%-10s %4d files %8d bytes", extension, total.files, total.bytes))
+    io.write_line(ctx, string.format("%-10s %4d files %8d bytes", extension, total.files, total.bytes))
 end

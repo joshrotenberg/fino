@@ -26,7 +26,7 @@ local function main(ctx: Context, argv: mcp.Args)
             rejected_traversal = client.call_tool("file_summary", {file = "../outside-grant.txt"}).isError == true,
         }
     end)
-    io["write-line"](ctx, json.encode(report))
+    io.write_line(ctx, json.encode(report))
 end
 
 return {main = main}

@@ -75,7 +75,7 @@ end
 
 local function printReport(ctx: types.ReportContext, files: types.Paths): Report
     local workspace = report(ctx, files)
-    io["write-line"](ctx, workspace.format())
+    io.write_line(ctx, workspace.format())
     return workspace
 end
 

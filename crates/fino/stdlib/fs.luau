@@ -59,6 +59,10 @@ local function metadata(ctx: types.MetadataContext, path: string): types.Metadat
     return ctx.fs.metadata(path)
 end
 
+local function read(ctx: types.Context, path: string): string
+    return ctx.fs.read(path)
+end
+
 local function readLines(ctx: types.Context, path: string): types.Lines
     local lines = string.split(ctx.fs.read(path), "\n")
     for index = 1, #lines - 1 do
@@ -98,7 +102,7 @@ local function glob(ctx: types.GlobContext, directory: string, pattern: string):
 end
 
 return {
-    read_bounded = readBounded, ["read-lines"] = readLines, write = write, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
+    read = read, read_bounded = readBounded, read_lines = readLines, write = write, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
     symlink = symlink, read_link = readLink, hard_link = hardLink,
     mkdir = mkdir, rmdir = rmdir, copy_dir = copyDir, metadata = metadata, list = list, walk = walk,
     temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,

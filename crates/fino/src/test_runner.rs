@@ -268,10 +268,10 @@ fn run_suite(
             use fino::mlua::{Function, Table};
             cli_repl::install_print_to(lua, || io::stderr().lock())?;
             let output: Table = ctx.raw_get("io")?;
-            output.raw_set("write", output.raw_get::<Function>("write-error")?)?;
+            output.raw_set("write", output.raw_get::<Function>("write_error")?)?;
             output.raw_set(
-                "write-line",
-                output.raw_get::<Function>("write-error-line")?,
+                "write_line",
+                output.raw_get::<Function>("write_error_line")?,
             )?;
         } else {
             cli_repl::install_print(lua)?;

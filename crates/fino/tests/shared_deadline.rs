@@ -165,7 +165,7 @@ local task = require("@fino/task")
 local ctx, seconds, milliseconds = ...
 return task.with_timeout(ctx, seconds, function()
     return process.shell(ctx, "printf captured; exec /bin/sleep 30", nil, {
-        ["timeout-ms"] = milliseconds,
+        timeout_ms = milliseconds,
     })
 end)
 "#,
@@ -216,7 +216,7 @@ fn a_deadline_interrupts_a_cli_input_read_while_the_pipe_stays_open() -> io::Res
 local task = require("@fino/task")
 local ctx = ...
 return task.with_timeout(ctx, 0.05, function()
-    return ctx.io["read-line"]()
+    return ctx.io.read_line()
 end)
 "#;
     let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))

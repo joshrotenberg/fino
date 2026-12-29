@@ -10,7 +10,7 @@ local function main(ctx: mcp.HttpContext & io.OutputContext, argv: mcp.Args)
         assert(#tools == 1 and tools[1].name == "file_summary", "expected to discover file_summary")
         return {tools = tools, result = client.call_tool(tools[1].name, {file = argv[2]})}
     end)
-    ctx.io["write-line"](json.encode(report))
+    ctx.io.write_line(json.encode(report))
     return report
 end
 

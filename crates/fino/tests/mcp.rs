@@ -277,7 +277,7 @@ end)
         let lua = Lua::new();
         let ctx = lua.create_table()?;
         let io = lua.create_table()?;
-        io.raw_set("write-line", lua.create_function(|_, _: String| Ok(()))?)?;
+        io.raw_set("write_line", lua.create_function(|_, _: String| Ok(()))?)?;
         ctx.raw_set("io", io)?;
         let interrupt = InterruptHandle::default();
         fino::mcp::install(&lua, &ctx, interrupt.clone())?;

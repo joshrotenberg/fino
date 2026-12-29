@@ -45,7 +45,7 @@ local function serve(scope: task.Scope, listener: http.Server, path: string)
     if not ok then
         -- A peer can disconnect while its request waits behind a watch.
         if string.find(tostring(writer), "@fino/http: closed: HTTP peer disconnected before the response", 1, true) then
-            ctx.io["write-line"]("peer disconnected before response")
+            ctx.io.write_line("peer disconnected before response")
             return
         end
         error(writer, 0)
@@ -62,7 +62,7 @@ end
 
 task.scope(ctx, function(scope)
     local listener = http.listen(ctx, scope)
-    ctx.io["write-line"](listener.url)
+    ctx.io.write_line(listener.url)
     while true do
         serve(scope, listener, file)
     end
