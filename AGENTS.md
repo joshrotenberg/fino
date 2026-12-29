@@ -9,7 +9,7 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
 ## Layout
 
 - Active code is in `crates/fino` (CLI, REPL, Rust library, standard library) and `crates/fino-convert` (optional Lua source conversion).
-- A namespace has three parts that change together: its typed Luau module in `crates/fino/stdlib`, its Rust provider in `crates/fino/src`, and its entry in `crates/fino/src/stdlib.rs`.
+- A namespace has a typed Luau module in `crates/fino/stdlib` and an entry in `crates/fino/src/stdlib.rs`. A namespace that needs the operating system also has a Rust provider in `crates/fino/src`. Change the parts a namespace has together.
 - Runnable examples are in `crates/fino/examples`. Start with the [cookbook](crates/fino/examples/cookbook). Integration tests are in `crates/fino/tests`.
 - The top-level `src/`, `lua/`, `examples/`, `tests/`, `dev/` and `ROADMAP.md` belong to the earlier Fennel runtime. Do not edit them.
 - The live roadmap is [docs/runtime-plan.md](docs/runtime-plan.md).
@@ -18,7 +18,7 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
 
 - Never commit to `main`. All work lands through a pull request.
 - Every change has an issue. Check for an existing issue and an open pull request before starting.
-- Claim an issue before implementing: create the branch, add an empty commit, push, and open a draft pull request whose body is the plan and which closes the issue.
+- The owner claims an issue before implementation starts: create the branch, add an empty commit, push, and open a draft pull request whose body is the plan and which closes the issue.
 
   ```sh
   git checkout -b <type>/<short-description>
@@ -27,6 +27,7 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
   gh pr create --draft --title "<type>(<scope>): <description>" --body "<plan>"
   ```
 
+- A dispatched builder does not claim, push or publish. It implements in the worktree it was given and returns the result. The owner or dispatching parent holds the claim and publishes the commits.
 - Keep each branch and pull request to its issue. File a new issue for anything else you find.
 - Update the pull request body when the plan changes. Mark it ready only when the checks below pass.
 - Pull requests are squash merged. The pull request title becomes the commit subject on `main`.
@@ -34,9 +35,10 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
 
 ## Commit style
 
-Use Conventional Commits everywhere: commit subjects, pull request titles, issue titles and branch names. Always include a scope.
+Use Conventional Commits for commit subjects, pull request titles and issue titles. Always include a scope.
 
-- Format: `type(scope): description`, lowercase, imperative, no trailing period. Branches use `type/short-description`.
+- Format: `type(scope): description`, lowercase, imperative, no trailing period.
+- Branch names use the same types as `type/short-description`, without a scope, because Git does not allow a colon in a branch name.
 - Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
 - Scopes for tools: `cli`, `repl`, `check`, `build`, `tasks`, `test`, `mcp`, `agent`, `embed`, `convert`, `release`, `ci`, `agents`, `cookbook`.
 - Scopes for the standard library: the module name, such as `fs`, `process`, `http`, `json`, `sqlite` or `task`. Use `stdlib` for a change across modules.
@@ -52,7 +54,7 @@ cargo clippy --locked -p fino --all-targets --features mcp,sqlite -- -D warnings
 cargo test --locked -p fino --features mcp,sqlite
 ```
 
-- Add `lua-conversion` to the feature list when a change touches `crates/fino-convert` or the conversion paths.
+- When a change touches `crates/fino-convert` or the conversion paths, add `lua-conversion` to the feature list and also run `cargo test --locked -p fino-convert`.
 - Run `fino check` on every Luau file you add or change. Pass `--mcp` before `check` for a file that imports `@fino/mcp`.
 - Report the checks you ran and their results in the pull request. Say which checks you did not run.
 
@@ -69,7 +71,8 @@ These apply to commits, pull requests, issues, the README, docs and code comment
 - No em dashes.
 - State facts. Describe what changed and why, and leave judgment to the reader. No marketing tone.
 - Give a reproduction for every bug and every claim about behavior: the command and what it printed.
-- Do not put local paths, machine names, session IDs or credentials in the repository, an issue or a pull request. The repository is public.
+- Do not put credentials, tokens, local paths or machine names in the repository, an issue or a pull request. The repository is public.
+- Provider thread and turn IDs are allowed where the [handoff procedure](CONTRIBUTING.md#hand-off-an-assigned-implementation-issue) asks for them. Do not post any other session identifier or transcript.
 
 ## Code conventions
 
