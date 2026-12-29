@@ -125,7 +125,7 @@ pub(in crate::fs) fn copy_dir(
     }
 
     // The copied root is visited last. A root its owner can write gets its mode in
-    // staging like every other directory. macOS 15 refuses an exclusive rename of a
+    // staging like every other directory. On Apple platforms, macOS 15 refuses an exclusive rename of a
     // directory its owner cannot write, even within one parent, so such a root is
     // published with the staging mode, 0700, and gets its mode afterwards. That
     // mode goes through a descriptor opened before publication, so it reaches the
@@ -134,7 +134,9 @@ pub(in crate::fs) fn copy_dir(
     debug_assert_eq!(root, staged);
     #[allow(clippy::useless_conversion, reason = "mode_t differs by platform")]
     let late_mode = Mode::from_raw_mode(fd::RawMode::try_from(root_mode).expect("permission bits"));
-    let late_root = if late_mode.contains(Mode::WUSR) {
+    // Linux and Android rename a read-only directory within one parent, so only
+    // Apple platforms defer.
+    let late_root = if !cfg!(target_vendor = "apple") || late_mode.contains(Mode::WUSR) {
         directory_modes.push((root, root_mode));
         None
     } else {
