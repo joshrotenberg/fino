@@ -47,7 +47,10 @@ A script that creates and migrates its own file needs two settings that SQLite e
 ```luau
 local SCHEMA = 2
 sqlite.with_open(ctx, path, function(db)
+    db:execute("CREATE TABLE IF NOT EXISTS migrations (applied INTEGER NOT NULL)")
     db:transaction(function(tx)
+        -- A real write first: it takes the write lock and waits for another process that holds it.
+        tx:execute("DELETE FROM migrations WHERE 0")
         local version = tx:user_version()
         assert(version <= SCHEMA, "this file was written by a newer release")
         if version < 1 then
@@ -56,10 +59,15 @@ sqlite.with_open(ctx, path, function(db)
         if version < 2 then
             tx:execute("ALTER TABLE visits ADD COLUMN seen TEXT")
         end
-        tx:set_user_version(SCHEMA)
+        if version < SCHEMA then
+            tx:execute("INSERT INTO migrations VALUES (?1)", {SCHEMA})
+            tx:set_user_version(SCHEMA)
+        end
     end)
 end)
 ```
+
+The migration writes before it reads the version, and the order matters when two processes can open the file at the same time. `db:transaction` starts a deferred transaction, which takes the write lock at its first write. If it reads the version first and another process holds the write lock, SQLite fails the later write at once instead of waiting, and two first runs can both read version 0. A transaction whose first statement is a write waits for the lock, and then reads the version the other process committed. The write has to be a real one: `CREATE TABLE IF NOT EXISTS` on a table that exists only reads. That is why the example creates its `migrations` table before the transaction and starts the transaction with a `DELETE` that removes no rows. Once `db:transaction(callback, {mode = "immediate"})` from #224 is available, use it instead and drop the leading write.
 
 **Journal mode.** Call `db:set_journal_mode("wal")` first in the `with_open` callback to create a file in WAL mode or to convert an existing one. The mode is stored in the file, so later opens need no call, and repeating the call is harmless. The connection must be idle: SQLite cannot change the mode inside a transaction. The change applies to the main database only. If SQLite keeps another mode, the method raises an error that names it. A `:memory:` database always reports `"memory"`. [SQLite journal modes](https://www.sqlite.org/pragma.html#pragma_journal_mode) · [WAL](https://www.sqlite.org/wal.html)
 
