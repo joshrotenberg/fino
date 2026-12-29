@@ -24,7 +24,7 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
   git checkout -b <type>/<short-description>
   git commit --allow-empty -m "chore(<scope>): start work on #<issue>"
   git push -u origin HEAD
-  gh pr create --draft --title "<type>(<scope>): <description>" --body "<plan>"
+  gh pr create --draft --title "<type>(<scope>): <description>" --body "<plan>. Closes #<issue>."
   ```
 
 - A dispatched builder does not claim, push or publish. It implements in the worktree it was given and returns the result. The owner or dispatching parent holds the claim and publishes the commits.
@@ -42,7 +42,7 @@ Use Conventional Commits for commit subjects, pull request titles and issue titl
 - Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
 - Scopes for tools: `cli`, `repl`, `check`, `build`, `tasks`, `test`, `mcp`, `agent`, `embed`, `convert`, `release`, `ci`, `agents`, `cookbook`.
 - Scopes for the standard library: the module name, such as `fs`, `process`, `http`, `json`, `sqlite` or `task`. Use `stdlib` for a change across modules.
-- Mark a breaking change with `!` before the colon.
+- Mark a breaking change with `!` before the colon, so the marker survives the squash merge. A `BREAKING CHANGE:` footer may describe it but does not replace the `!`.
 
 ## Checks before every push
 
@@ -55,7 +55,7 @@ cargo test --locked -p fino --features mcp,sqlite
 ```
 
 - When a change touches `crates/fino-convert` or the conversion paths, add `lua-conversion` to the feature list and also run `cargo test --locked -p fino-convert`.
-- Run `fino check` on every Luau file you add or change. Pass `--mcp` before `check` for a file that imports `@fino/mcp`.
+- Run `fino check` on every Luau file you add or change. Pass `--mcp` before `check` for a file that imports `@fino/mcp`. A fixture that is meant to fail the checker is exempt when a test asserts its diagnostic.
 - Report the checks you ran and their results in the pull request. Say which checks you did not run.
 
 ## Authorship
