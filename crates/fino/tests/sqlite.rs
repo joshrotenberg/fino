@@ -1172,3 +1172,46 @@ fn strict_mode_keeps_multiple_returns_with_and_without_options_and_rejects_wrong
     }
     Ok(())
 }
+
+#[test]
+fn the_wrappers_pass_two_arguments_to_a_host_provider_when_options_are_absent()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let file = root.path().join("provider.luau");
+    std::fs::write(
+        &file,
+        r##"
+local sqlite = require("@fino/sqlite")
+-- An embedded provider written before the options existed.
+local function strict(...)
+    assert(select("#", ...) == 2, `provider received {select("#", ...)} arguments`)
+    local path, use = ...
+    return use(path), "two"
+end
+local function current(...)
+    local path, use, options = ...
+    assert(select("#", ...) == 3 and options.busy_timeout_ms == 250, "options were not forwarded")
+    return use(path), "three"
+end
+local function run()
+    local old = {sqlite = {with_open = strict, with_read_only = strict}}
+    local new = {sqlite = {with_open = current, with_read_only = current}}
+    local function echo(db) return db end
+    for _, name in {"with_open", "with_read_only"} do
+        local open = (sqlite :: any)[name]
+        local value, count = open(old, name, echo)
+        assert(value == name and count == "two")
+        value, count = open(old, name, echo, nil)
+        assert(value == name and count == "two")
+        value, count = open(new, name, echo, {busy_timeout_ms = 250})
+        assert(value == name and count == "three")
+    end
+end
+return {run = run}
+"##,
+    )?;
+    let lua = Lua::new();
+    let module = load_module(&lua, &file)?;
+    module.raw_get::<Function>("run")?.call::<()>(())?;
+    Ok(())
+}

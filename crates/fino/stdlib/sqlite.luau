@@ -45,12 +45,19 @@ end
 
 local function withOpen<R...>(ctx: Context, path: string, use: (Connection) -> (R...), options: OpenOptions?): (R...)
     local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
+    -- A provider written before the options existed takes exactly two arguments.
+    if options == nil then
+        return provider.with_open(path, use)
+    end
     return provider.with_open(path, use, options)
 end
 
 local function withReadOnly<R...>(ctx: Context, path: string, use: (Reader) -> (R...), options: OpenOptions?): (R...)
     local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
     local open = assert(provider.with_read_only, "host does not provide a read-only SQLite opener")
+    if options == nil then
+        return open(path, use)
+    end
     return open(path, use, options)
 end
 
