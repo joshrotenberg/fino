@@ -1,0 +1,38 @@
+name: Bug report
+description: Something Fino does differently from what its documentation or types say.
+title: "fix(scope): "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a conventional-commit title with a scope, such as `fix(process): a missing cwd is reported as a missing executable`. For a vulnerability, follow the [security policy](https://github.com/joshrotenberg/fino/blob/main/SECURITY.md) and do not open a public issue.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The smallest script or command that shows the problem, and how you ran it.
+      render: sh
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed
+      description: What Fino printed, including the exit status.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What you expected, with a link to the documentation or type that says so if there is one.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Fino commit or `fino --version`, operating system and architecture, and Cargo features if you built it.
+    validations:
+      required: true

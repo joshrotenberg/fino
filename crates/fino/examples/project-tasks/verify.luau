@@ -5,4 +5,4 @@ local io = require("@fino/io")
 local ctx = host.arguments(...)
 
 assert(#ctx.fs.read("fino.toml") > 0, "empty project manifest")
-io["write-line"](ctx, "Luau read fino.toml")
+io.write_line(ctx, "Luau read fino.toml")

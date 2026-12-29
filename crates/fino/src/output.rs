@@ -19,7 +19,7 @@ fn write_text(
         .map_err(|error| Error::runtime(format!("{stream}: {error}")))
 }
 
-/// Create a `ctx.io` provider with checked `write(text)` and `write-line(text)` on stdout.
+/// Create a `ctx.io` provider with checked `write(text)` and `write_line(text)` on stdout.
 pub fn standard_output(lua: &Lua) -> mlua::Result<Table> {
     let output = lua.create_table()?;
     output.raw_set(
@@ -29,9 +29,9 @@ pub fn standard_output(lua: &Lua) -> mlua::Result<Table> {
         })?,
     )?;
     output.raw_set(
-        "write-line",
+        "write_line",
         lua.create_function(|_, value| {
-            write_text(value, "write-line", "stdout", b"\n", io::stdout().lock())
+            write_text(value, "write_line", "stdout", b"\n", io::stdout().lock())
         })?,
     )?;
     Ok(output)
@@ -41,17 +41,17 @@ pub fn standard_output(lua: &Lua) -> mlua::Result<Table> {
 pub fn standard_io(lua: &Lua) -> mlua::Result<Table> {
     let output = standard_output(lua)?;
     output.raw_set(
-        "write-error",
+        "write_error",
         lua.create_function(|_, value| {
-            write_text(value, "write-error", "stderr", b"", io::stderr().lock())
+            write_text(value, "write_error", "stderr", b"", io::stderr().lock())
         })?,
     )?;
     output.raw_set(
-        "write-error-line",
+        "write_error_line",
         lua.create_function(|_, value| {
             write_text(
                 value,
-                "write-error-line",
+                "write_error_line",
                 "stderr",
                 b"\n",
                 io::stderr().lock(),

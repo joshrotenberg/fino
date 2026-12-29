@@ -15,8 +15,8 @@ return {
     main = function(ctx: Context, argv: {string})
         local name = argv[1]
         local value = env.get(ctx, name)
-        io["write-line"](ctx, if value then "value=" .. value else "missing")
-        io["write-error-line"](ctx, "finished")
+        io.write_line(ctx, if value then "value=" .. value else "missing")
+        io.write_error_line(ctx, "finished")
         return value
     end,
 }"#;
@@ -128,8 +128,8 @@ fn embedded_environment_and_outputs_are_injected_separately() -> fino::mlua::Res
 
     let output = lua.create_table()?;
     for (operation, rendered) in [
-        ("write-line", "value=memory"),
-        ("write-error-line", "finished"),
+        ("write_line", "value=memory"),
+        ("write_error_line", "finished"),
     ] {
         output.raw_set(
             operation,
@@ -141,7 +141,7 @@ fn embedded_environment_and_outputs_are_injected_separately() -> fino::mlua::Res
     }
     assert!(
         fino::standard_output(&lua)?
-            .raw_get::<Value>("write-error-line")?
+            .raw_get::<Value>("write_error_line")?
             .is_nil()
     );
     ctx.raw_set("io", output)?;
@@ -251,7 +251,7 @@ fn print_keeps_its_order_with_io_writes_and_children_on_a_pipe() -> std::io::Res
         time::{Duration, Instant},
     };
 
-    const PREFIX: &[u8] = b"1 print\n2 write-line\n3\tnil\tprint\n4 write\n5 child\n6 print\n";
+    const PREFIX: &[u8] = b"1 print\n2 write_line\n3\tnil\tprint\n4 write\n5 child\n6 print\n";
     let dir = tempfile::tempdir()?;
     fs::write(
         dir.path().join("order.luau"),
@@ -260,12 +260,12 @@ local io = require("@fino/io")
 local process = require("@fino/process")
 local ctx = ...
 print("1 print")
-io["write-line"](ctx, "2 write-line")
+io.write_line(ctx, "2 write_line")
 print("3", nil, "print")
 io.write(ctx, "4 write\n")
 process.run(ctx, {"/bin/sh", "-c", "echo 5 child"}, {stdout = "inherit"})
 print("6 print")
-assert(io["read-line"](ctx) == "continue")
+assert(io.read_line(ctx) == "continue")
 print("7 print")
 "#,
     )?;
@@ -323,7 +323,7 @@ fn closed_stdout_only_consumes_batch_print_writes_and_flushes() -> io::Result<()
 local ctx, argv = ...
 local io = require("@fino/io")
 if argv[1] == "write" then
-    io["write-line"](ctx, "explicit output")
+    io.write_line(ctx, "explicit output")
 elseif argv[1] == "caught-error" then
     local sentinel = {}
     local value = setmetatable({}, {__tostring = function() error(sentinel) end})
@@ -339,7 +339,7 @@ else
     assert(converted)
 end
 ctx.fs.write("tail", "reached")
-io["write-error-line"](ctx, "tail reached")
+io.write_error_line(ctx, "tail reached")
 "#;
     fn check(
         root: &Path,
@@ -426,11 +426,11 @@ fn batch_print_continues_after_non_pipe_stdout_errors() -> io::Result<()> {
 local ctx, args = ...
 local io = require("@fino/io")
 if args[1] == "write" then
-    io["write-line"](ctx, "explicit output")
+    io.write_line(ctx, "explicit output")
 else
     print("first", "second")
 end
-io["write-error-line"](ctx, "tail reached")
+io.write_error_line(ctx, "tail reached")
 "#;
 
     let dir = tempfile::tempdir()?;

@@ -20,7 +20,7 @@ local io = require("@fino/io")
 local helper = require("./helper")
 local ctx, argv = host.arguments(...)
 local message = table.concat(argv, "|")
-io["write-line"](ctx, message)
+io.write_line(ctx, message)
 return {message = message, helper = helper}, "extra"
 "#;
 
@@ -247,7 +247,7 @@ fn embedded_script_is_callable_with_host_providers_and_shares_module_identity()
     let ctx = lua.create_table()?;
     let io = lua.create_table()?;
     io.raw_set(
-        "write-line",
+        "write_line",
         lua.create_function(move |_, line: String| {
             captured.borrow_mut().push(line);
             Ok(())

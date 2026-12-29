@@ -18,4 +18,4 @@ local visits = sqlite.with_open(ctx, database, function(db)
         return tx:query("SELECT count FROM visits WHERE name = ?1", {name}).rows[1][1]
     end)
 end)
-io["write-line"](ctx, string.format("%s: %s", name, tostring(visits)))
+io.write_line(ctx, string.format("%s: %s", name, tostring(visits)))

@@ -10,7 +10,7 @@ local function main(ctx: Context, argv: {string})
     assert(#argv == 1, "expected CHECKPOINT")
     local report = checkpoint.read(ctx, argv[1])
     assert(report ~= nil, "review checkpoint does not exist")
-    ctx.io["write-line"](json.encode(report))
+    ctx.io.write_line(json.encode(report))
 end
 
 return {main = main}

@@ -9,6 +9,6 @@ local timeout = assert(tonumber(env.get(ctx, "FINO_DEMO_TIMEOUT_MS") or "3000"))
 local result = process.run(ctx, {"/bin/sh", "child.sh", "luau"}, {
     stdout = "inherit",
     stderr = "inherit",
-    ["timeout-ms"] = timeout,
+    timeout_ms = timeout,
 })
 assert(result.success, "child exited " .. tostring(result.status))

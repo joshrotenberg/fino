@@ -24,7 +24,7 @@ fn cancel_and_resume() -> mlua::Result<i64> {
     let (requested, acknowledged) = mpsc::channel();
     let output = lua.create_table()?;
     output.raw_set(
-        "write-line",
+        "write_line",
         lua.create_function(move |_, line: String| {
             assert_eq!(line, "started");
             started.send(()).map_err(mlua::Error::external)?;

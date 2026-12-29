@@ -1,6 +1,6 @@
 # REPL implementation progress
 
-Project: `/Users/joshrotenberg/Code/scratch/fennel-repl-spike`.
+Project: `~/Code/scratch/fennel-repl-spike`.
 Direction and acceptance criteria: [ROADMAP.md](../ROADMAP.md).
 
 ## Current checkpoint — October 21, 2026, 08:16 PDT (America/Los_Angeles)
@@ -999,7 +999,7 @@ The hourly cadence was not resumed or modified.
 Reference work was read-only. Consulted Babashka's official README/project goals
 and book (project/tasks/library model). The supplied GitHub repository fetch
 returned a cache miss, so reviewed its existing local checkout at
-/Users/joshrotenberg/Code/github.com/joshrotenberg/bb-playground, clean at commit
+~/Code/github.com/joshrotenberg/bb-playground, clean at commit
 f1ea9ea3b10367debab180491875364d97cf75e9. Read the full 18-level README tour,
 root/scripts bb.edn configuration, and selected script-demo, verification and
 README-consistency test sources. No bb tasks, downloads, provider calls or other
@@ -2557,8 +2557,8 @@ No commit or push was performed in this planning turn.
 Changed files: ROADMAP.md, README.md, docs/cli.md, docs/reporting.md and this log;
 the existing Fino automation's saved prompt/updated_at only. Fresh comparison
 preserved ACTIVE status, the 30-minute interval, name, target chat and all other
-settings. The chat cwd is /Users/joshrotenberg; project commands use the unchanged
-/Users/joshrotenberg/Code/scratch/fennel-repl-spike checkout.
+settings. The chat cwd is ~; project commands use the unchanged
+~/Code/scratch/fennel-repl-spike checkout.
 
 Verification: read the applicable instructions/current roadmap and progress,
 checked Git root/status/branch/remote/upstream and remote heads, and compared the
@@ -4256,7 +4256,7 @@ Initial fixture failure: inherited TERM=dumb overrode Shell's terminal type, so
 tab was inserted literally and workspace.comp evaluated nil. Corrected only the
 fixture environment to TERM=xterm-256color; focused rerun and full gate pass.
 No production completion change. Failed full output is retained in chat, with an
-explicit observation summary in /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-development-defaults-20261106T161436/initial-observations.txt.
+explicit observation summary in ~/Code/scratch/fennel-repl-spike/target/fino-development-defaults-20261106T161436/initial-observations.txt.
 Other evidence: source-before.json, results.json and 01–51.log there. Prior T3-A
 and T2 gates remain history, not substitutes for this run. Platform evidence is
 this macOS/Unix host; no general path-library or Windows/release claim.
@@ -4360,7 +4360,7 @@ Actual new suite output:
 Serial verify functions passed: exact order/cwd/EOF, all failure cutoffs, live original data, native interruption/recovery, public host and compiled explicit process dependency
 ```
 
-Evidence: /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-serial-verify-functions-20261106T164431/
+Evidence: ~/Code/scratch/fennel-repl-spike/target/fino-serial-verify-functions-20261106T164431/
 results.json, source-before.json and 01–11.log. No ignored prior evidence was
 reconstructed or upstream pin/patch modified. Platform evidence is this existing
 macOS/Unix host, not release/Windows support. No own-checkout composed workflow
@@ -4454,7 +4454,7 @@ Actual separate own-checkout task output ended with:
 Verified 3 of 3 Rust workflow(s).
 ```
 
-Evidence: /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-verify-task-acceptance-20261106T171429/
+Evidence: ~/Code/scratch/fennel-repl-spike/target/fino-verify-task-acceptance-20261106T171429/
 results.json, source-before.json and 01–53.log; 53.log is the separate actual
 workflow. No historical ignored evidence was fabricated or upstream bytes
 rewritten. Current evidence is this macOS/Unix host; no release/Windows claim.
@@ -4539,7 +4539,7 @@ README REPL block produced an unquote diagnostic. The exact documented block
 with EOF passed; separate interactive comma-exit passed. No runtime fix is
 claimed. Retain this as unselected piped-command friction for a later decision.
 A patch-format conflict rejected an initial README write; corrected write
-succeeded with no source data loss. Evidence: /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-docs-direction-20261106T181542/
+succeeded with no source data loss. Evidence: ~/Code/scratch/fennel-repl-spike/target/fino-docs-direction-20261106T181542/
 onboarding.log, onboarding-result.json, readme-smoke.py and observations.txt.
 Failed output is in chat; notes are explicitly observations rather than invented
 raw logs. Final owned diff whitespace checks are run before staging.
@@ -4614,7 +4614,7 @@ Actual copied release output was
 fino 0.1.0
 ```
 
-Receipts are stored under /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/fino-version-final-20261106T185843/
+Receipts are stored under ~/Code/scratch/fennel-repl-spike/target/fino-version-final-20261106T185843/
 results.json, source-before.json and 01–54.log. 54.log records the release-copy
 stdout/stderr/status. The initial combined documentation patch was rejected on
 a stale README context before application, then corrected. Review removed one unused fixture import,
@@ -5032,7 +5032,7 @@ gate. Focused smoke/task tests also passed before the gate. Review removed one
 unused Python import before final verification. No behavior check failed.
 The first checkpoint-writing command had an undefined placeholder before its
 write and was corrected without replaying a file append.
-Evidence is under /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/testing-task-gate-20261106T211719
+Evidence is under ~/Code/scratch/fennel-repl-spike/target/testing-task-gate-20261106T211719
 with results.json, source-before.json and 01–57.log. Focused receipts are under
 target/testing-task/process.log and process.json.
 
@@ -5205,7 +5205,7 @@ provenance reconstruction checks, 60 serial commands total. Results include
 191 Rust tests plus one rustdoc example, strict all-target Clippy, fmt, all-target
 build, warnings-denied rustdoc, 41 PTY suites and 12 probes. All implementation/
 test/docs hashes stayed stable throughout that gate. Receipts are at
-/Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/testing-fennel-project-gate-20261106T220418
+~/Code/scratch/fennel-repl-spike/target/testing-fennel-project-gate-20261106T220418
 with source-before.json, results.json and 01–60.log. Earlier gates are inherited
 only. No behavior check failed. An initial multi-file patch had a README context
 mismatch and applied no writes; correcting the anchor applied the intended patch.
@@ -5332,7 +5332,7 @@ TOML/Test.Builder reconstruction checks, 61 serial commands total. Counts are
 191 Rust tests plus one rustdoc example, strict all-target Clippy/fmt/build/
 warnings-denied rustdoc, 42 PTY suites and 12 probes. All source/test/docs hashes
 stayed stable through the gate. Receipts are at
-/Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/testing-delivery-gate-20261106T224441
+~/Code/scratch/fennel-repl-spike/target/testing-delivery-gate-20261106T224441
 with source-before.json, results.json and 01–61.log. Earlier gates remain
 inherited evidence only. Acceptance docs/README queue wording changed afterward,
 with implementation/fixture hashes checked again before integration.
@@ -5612,7 +5612,7 @@ one rustdoc example, strict all-target Clippy/fmt/build/warnings-denied rustdoc,
 43 PTY suites and 12 probes. Implementation/test/docs hashes stayed stable through
 the gate. No behavior check failed. Final source-slice status wording in
 README/ROADMAP/docs was reviewed separately from runtime verification. Receipts
-are at /Users/joshrotenberg/Code/scratch/fennel-repl-spike/target/starter-source-gate-20261106T235241
+are at ~/Code/scratch/fennel-repl-spike/target/starter-source-gate-20261106T235241
 with source-before.json, results.json and 01–62.log, plus focused process.json/log
 under target/starter-source. Prior gate results are inherited only.
 

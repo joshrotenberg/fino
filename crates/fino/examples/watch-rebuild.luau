@@ -35,7 +35,7 @@ local function build(ctx: host.Context, argv: process.Args, timeout: number): pr
         end)
         scope.spawn(function()
             drain(child.read_stderr, function(bytes)
-                io["write-error"](ctx, bytes)
+                io.write_error(ctx, bytes)
             end)
         end)
     end)
@@ -52,7 +52,7 @@ local function main(ctx: host.Context, args: host.Args)
 
     task.scope(ctx, function(scope)
         local watch = fs.watch(ctx, scope, args[1], true)
-        io["write-line"](ctx, "watching " .. args[1])
+        io.write_line(ctx, "watching " .. args[1])
         local builds = 0
         while limit == 0 or builds < limit do
             if builds > 0 then
@@ -61,12 +61,12 @@ local function main(ctx: host.Context, args: host.Args)
                 watch.poll()
             end
             builds += 1
-            io["write-line"](ctx, "build " .. tostring(builds))
+            io.write_line(ctx, "build " .. tostring(builds))
             local result = build(ctx, command, timeout / 1000)
             if result == nil then
-                io["write-error-line"](ctx, "build " .. tostring(builds) .. " timed out")
+                io.write_error_line(ctx, "build " .. tostring(builds) .. " timed out")
             else
-                io["write-line"](ctx, "build " .. tostring(builds) .. " exit " .. tostring(result.status))
+                io.write_line(ctx, "build " .. tostring(builds) .. " exit " .. tostring(result.status))
             end
         end
     end)

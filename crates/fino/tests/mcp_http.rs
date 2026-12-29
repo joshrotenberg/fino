@@ -142,7 +142,7 @@ fn authored_file_summary_matches_both_transports_in_cli_and_embedding()
     let lua = Lua::new();
     let ctx = lua.create_table()?;
     let io = lua.create_table()?;
-    io.raw_set("write-line", lua.create_function(|_, _: String| Ok(()))?)?;
+    io.raw_set("write_line", lua.create_function(|_, _: String| Ok(()))?)?;
     ctx.raw_set("io", io)?;
     let interrupt = InterruptHandle::default();
     fino::mcp::install(&lua, &ctx, interrupt.clone())?;
@@ -211,7 +211,7 @@ local function main(ctx: mcp.HttpContext & io.OutputContext, argv: mcp.Args)
         assert(json.is_array(empty.rows) and #empty.rows == 0)
         return result
     end)
-    ctx.io["write-line"](json.encode(result))
+    ctx.io.write_line(json.encode(result))
 end
 return main(...)
 "#;
