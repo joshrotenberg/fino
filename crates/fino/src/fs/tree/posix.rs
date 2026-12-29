@@ -47,6 +47,8 @@ pub(in crate::fs) fn copy_dir(
         .expect("resolved destination has a parent");
     let staging = tempfile::Builder::new()
         .prefix(".fino-copy-dir-")
+        // Owner-only until the copy has its final modes, whatever the umask is.
+        .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(parent)
         .map_err(failure)?;
     let staged = staging.path().to_path_buf();
@@ -122,16 +124,22 @@ pub(in crate::fs) fn copy_dir(
         }
     }
 
-    // The copied root is visited last. Its mode is applied after publication,
-    // because macOS 15 refuses an exclusive rename of a directory its owner
-    // cannot write, even within one parent. The mode goes through a descriptor
-    // opened before publication, so it reaches the copied directory even if the
-    // destination path is replaced afterwards.
+    // The copied root is visited last. A root its owner can write gets its mode in
+    // staging like every other directory. macOS 15 refuses an exclusive rename of a
+    // directory its owner cannot write, even within one parent, so such a root is
+    // published with the staging mode, 0700, and gets its mode afterwards. That
+    // mode goes through a descriptor opened before publication, so it reaches the
+    // copied directory even if the destination path is replaced.
     let (root, root_mode) = directory_modes.pop().expect("copied root");
     debug_assert_eq!(root, staged);
     #[allow(clippy::useless_conversion, reason = "mode_t differs by platform")]
-    let root_mode = Mode::from_raw_mode(fd::RawMode::try_from(root_mode).expect("permission bits"));
-    let root_fd = fd::openat(CWD, &staged, OPEN_DIRECTORY, Mode::empty()).map_err(fd_failure)?;
+    let late_mode = Mode::from_raw_mode(fd::RawMode::try_from(root_mode).expect("permission bits"));
+    let late_root = if late_mode.contains(Mode::WUSR) {
+        directory_modes.push((root, root_mode));
+        None
+    } else {
+        Some(fd::openat(CWD, &staged, OPEN_DIRECTORY, Mode::empty()).map_err(fd_failure)?)
+    };
     let mut changed = 0;
     let result = (|| {
         for (directory, mode) in &directory_modes {
@@ -157,12 +165,21 @@ pub(in crate::fs) fn copy_dir(
             // From here the copy is published. The staging path is either gone or holds
             // the previous destination, so neither failure below may roll staging back.
             let displaced = staging.keep();
-            let mode_applied = fd::fchmod(&root_fd, root_mode).map_err(|error| {
-                Error::runtime(format!(
-                    "fs.copy_dir: {destination:?} was published, but applying its mode failed: {}",
-                    io::Error::from(error)
-                ))
-            });
+            if let Some(root) = late_root
+                && let Err(error) = fd::fchmod(&root, late_mode)
+            {
+                let error = io::Error::from(error);
+                // Keep the previous destination: the caller is told the copy failed.
+                return Err(Error::runtime(if exchanged {
+                    format!(
+                        "fs.copy_dir: {destination:?} was replaced, but applying its mode failed: {error}. The previous entry is at {displaced:?}"
+                    )
+                } else {
+                    format!(
+                        "fs.copy_dir: {destination:?} was published, but applying its mode failed: {error}"
+                    )
+                }));
+            }
             if exchanged {
                 cleanup::remove_displaced(&displaced, &source_stat).map_err(|error| {
                     Error::runtime(format!(
@@ -170,7 +187,7 @@ pub(in crate::fs) fn copy_dir(
                     ))
                 })?;
             }
-            mode_applied
+            Ok(())
         }
         Err(error) => {
             // Restore access to directories from parents to children so staging can be removed.
