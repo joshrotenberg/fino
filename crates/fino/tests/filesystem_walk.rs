@@ -11,6 +11,18 @@ use fino::{
     mlua::{self, Function, Lua, Table},
 };
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/fs-walk.luau")
 }
@@ -43,7 +55,7 @@ fn cli_and_rust_host_walk_the_same_tree_depth_first() -> mlua::Result<()> {
             .args(depth)
             .output()?;
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(output.stdout, expected.as_bytes());
+        assert_eq!(lf(&output.stdout), expected.as_bytes());
     }
 
     let lua = Lua::new();

@@ -1,5 +1,17 @@
 use std::{fs, path::Path, process::Command};
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const CHECK_USAGE: &str =
     "Usage: fino check [--json] FILE\n       fino check [--json] [--lang luau] -e SOURCE\n";
 const REPL_USAGE: &str = "Usage: fino repl --stdio [--jsonrpc]\n";
@@ -13,7 +25,7 @@ fn assert_cli(root: &Path, argv: &[&str], status: i32, stdout: &str, stderr: &st
         .unwrap();
     assert_eq!(output.status.code(), Some(status), "{argv:?}: {output:?}");
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(lf(&output.stdout)).unwrap(),
         stdout,
         "{argv:?}"
     );

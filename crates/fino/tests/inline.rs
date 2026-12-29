@@ -4,6 +4,18 @@ use std::{
     process::{Command, Output},
 };
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const SHEBANG: &str = "#!/usr/bin/env fino\n";
 const FINO: &str = env!("CARGO_BIN_EXE_fino");
 
@@ -15,7 +27,7 @@ fn cli(dir: &Path) -> Command {
 
 fn assert_success(output: Output, stdout: &[u8]) {
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, stdout);
+    assert_eq!(lf(&output.stdout), stdout);
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 

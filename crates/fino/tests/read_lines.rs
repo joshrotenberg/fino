@@ -5,6 +5,18 @@ use std::{
 
 use fino::mlua::{Function, Lua, LuaString, Table, Value};
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const SCRIPT: &str = include_str!("../examples/read-lines/main.luau");
 const DATA: &[u8] = b"alpha\r\n\nbeta\n";
 const EXPECTED: &[u8] = b"alpha||beta\n";
@@ -15,7 +27,7 @@ fn success(output: Output) -> Vec<u8> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    output.stdout
+    lf(&output.stdout)
 }
 
 #[test]
