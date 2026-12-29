@@ -27,7 +27,11 @@ table.sort(keys)
 for _, key in keys do
     local total = 0
     for _, row in groups[key] do
-        total += tonumber(row[sumIndex]) or error("not a number: " .. row[sumIndex])
+        local value = tonumber(row[sumIndex])
+        if value == nil or value ~= value or math.abs(value) == math.huge then
+            error("not a finite number: " .. row[sumIndex])
+        end
+        total += value
     end
     io["write-line"](ctx, string.format("%-12s %s", key, tostring(total)))
 end

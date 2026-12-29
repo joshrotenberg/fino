@@ -38,12 +38,8 @@ fn run(name: &str, args: &[&str], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    // A script that rejects its arguments can exit before reading stdin.
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     child.wait_with_output().unwrap()
 }
 
@@ -114,6 +110,17 @@ fn git_log_reports_commits_as_json() {
         .output()
         .unwrap();
     assert!(output.status.success());
+    for count in ["0", "1.5", "1e999", "x"] {
+        let mut command = Command::new(FINO);
+        isolate(&mut command);
+        let failure = command
+            .arg(script("git-log.luau"))
+            .arg(count)
+            .output()
+            .unwrap();
+        assert_eq!(failure.status.code(), Some(1), "{count}");
+        assert!(failure.stdout.is_empty(), "{count}");
+    }
     let commits: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(commits.as_array().unwrap().len(), 1);
     assert_eq!(commits[0]["author"], "Cook");
@@ -129,7 +136,7 @@ fn json_reshape_keeps_the_named_fields() {
     );
     let rows: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(rows, serde_json::json!([{"a": 1, "c": null}, {"a": 3}]));
-    let failure = run("json-reshape.luau", &[], r#"[{"a":1}]"#);
+    let failure = run("json-reshape.luau", &[], "");
     assert_eq!(failure.status.code(), Some(1));
     assert!(failure.stdout.is_empty());
     for invalid in [r#"[{"a":1},[]]"#, r#"[{"a":1},2]"#, r#"{"a":1}"#] {
@@ -146,10 +153,11 @@ fn dir_summary_totals_sizes_by_extension() {
     fs::write(dir.path().join("a.txt"), "12345").unwrap();
     fs::write(dir.path().join("nested/b.txt"), "678").unwrap();
     fs::write(dir.path().join("README"), "1").unwrap();
+    fs::write(dir.path().join("report.(none)"), "22").unwrap();
     let text = stdout("dir-summary.luau", &[dir.path().to_str().unwrap()], "");
     assert_eq!(
         text,
-        "(none)        1 files        1 bytes\ntxt           2 files        8 bytes\n"
+        "(none)        1 files        1 bytes\n(none)        1 files        2 bytes\ntxt           2 files        8 bytes\n"
     );
 }
 
@@ -280,6 +288,14 @@ fn csv_group_totals_a_column_per_group() {
         ),
         "coffee       1234567\ntea          9.5\n"
     );
+    fs::write(&file, "kind,price\ntea,1e999\n").unwrap();
+    let failure = run(
+        "csv-group.luau",
+        &[file.to_str().unwrap(), "kind", "price"],
+        "",
+    );
+    assert_eq!(failure.status.code(), Some(1));
+    assert!(failure.stdout.is_empty());
 }
 
 #[cfg(feature = "sqlite")]

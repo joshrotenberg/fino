@@ -11,7 +11,8 @@ local root = argv[1] or "."
 local totals: {[string]: {files: number, bytes: number}} = {}
 for entry in fs.walk(ctx, root) do
     if entry.kind == "file" then
-        local extension = string.match(entry.name, "%.([^.]+)$") or "(none)"
+        -- The empty string stands for "no extension", which no real extension can equal.
+        local extension = string.match(entry.name, "%.([^.]+)$") or ""
         local metadata = fs.metadata(ctx, entry.path)
         local total = totals[extension] or {files = 0, bytes = 0}
         total.files += 1
@@ -27,5 +28,5 @@ end
 table.sort(extensions)
 for _, extension in extensions do
     local total = totals[extension]
-    io["write-line"](ctx, string.format("%-10s %4d files %8d bytes", extension, total.files, total.bytes))
+    io["write-line"](ctx, string.format("%-10s %4d files %8d bytes", if extension == "" then "(none)" else extension, total.files, total.bytes))
 end
