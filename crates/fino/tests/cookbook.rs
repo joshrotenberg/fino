@@ -288,7 +288,12 @@ fn csv_group_totals_a_column_per_group() {
         ),
         "coffee       1234567\ntea          9.5\n"
     );
-    for rejected in ["tea,1e999\n", "tea,1e308\ntea,1e308\n", "tea,nan\n"] {
+    for rejected in [
+        "tea,1e999\n",
+        "tea,1e308\ntea,1e308\n",
+        "coffee,7\ntea,nan\n",
+        "coffee,7\ntea\n",
+    ] {
         fs::write(&file, format!("kind,price\n{rejected}")).unwrap();
         let failure = run(
             "csv-group.luau",

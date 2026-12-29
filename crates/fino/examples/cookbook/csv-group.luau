@@ -24,17 +24,22 @@ for key in groups do
     table.insert(keys, key)
 end
 table.sort(keys)
+-- Total every group before writing, so rejected input prints no partial report.
+local report: {string} = {}
 for _, key in keys do
     local total = 0
     for _, row in groups[key] do
-        local value = tonumber(row[sumIndex])
+        local value = tonumber(row[sumIndex] or "")
         if value == nil or value ~= value or math.abs(value) == math.huge then
-            error("not a finite number: " .. row[sumIndex])
+            error(string.format("%s is not a finite number in group %s", sumColumn, key))
         end
         total += value
     end
     if math.abs(total) == math.huge then
         error("the total for " .. key .. " is too large")
     end
-    io["write-line"](ctx, string.format("%-12s %s", key, tostring(total)))
+    table.insert(report, string.format("%-12s %s", key, tostring(total)))
+end
+for _, line in report do
+    io["write-line"](ctx, line)
 end
