@@ -76,10 +76,11 @@ These apply to commits, pull requests, issues, the README, docs and code comment
 
 ## Code conventions
 
-- Public names in the standard library use `snake_case`: functions, option keys and result fields. Protocol keys keep the spelling their protocol defines. Existing kebab-case names are being renamed under [#100](https://github.com/joshrotenberg/fino/issues/100).
+- Public names in the standard library use `snake_case`: functions, option keys and result fields. Protocol keys keep the spelling their protocol defines. [`tests/stdlib_naming.rs`](crates/fino/tests/stdlib_naming.rs) rejects a hyphenated key in the shipped modules.
 - Write Luau in strict mode (`--!strict`).
 - Use a new API in a strict Luau example before treating it as supported, and cover it with an integration test.
 - Put operating-system work, cancellation and resource ownership in Rust providers. Keep pure library code in Luau.
+- Write Fino's own project tooling as a Fino Luau script run with `fino`, as [`scripts/pr-review.luau`](scripts/pr-review.luau) is: review runners, verification, release and repository automation. When Fino cannot do the job, name the gap and file or reference an issue for it before using another tool.
 - Do not add a dependency without stating its license and why the standard library or an existing dependency does not cover the need.
 
 ## Review
