@@ -5,6 +5,18 @@ use fino::{
     mlua::{self, Lua, Table},
 };
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 fn fixture() -> &'static Path {
     Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -93,7 +105,7 @@ mod disk {
             .arg("overwrite")
             .output()?;
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(output.stdout, b"ok\n");
+        assert_eq!(lf(&output.stdout), b"ok\n");
         assert!(output.stderr.is_empty());
         assert!(!cli.join("old").exists());
 
@@ -103,7 +115,7 @@ mod disk {
             .arg("overwrite")
             .output()?;
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(output.stdout, b"ok\n");
+        assert_eq!(lf(&output.stdout), b"ok\n");
         assert!(output.stderr.is_empty());
         assert_eq!(fs::read_dir(tmp.path())?.count(), 2);
 

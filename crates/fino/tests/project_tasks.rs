@@ -5,11 +5,19 @@ use std::{
 };
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_fino"))
+    let mut output = Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(dir)
         .args(args)
         .output()
-        .unwrap()
+        .unwrap();
+    // Luau's native print uses text-mode stdout, which ends lines with CRLF
+    // on Windows (#213). Every stdout in this file is text.
+    if cfg!(windows) {
+        output.stdout = String::from_utf8_lossy(&output.stdout)
+            .replace("\r\n", "\n")
+            .into_bytes();
+    }
+    output
 }
 
 fn assert_success(output: &Output) {

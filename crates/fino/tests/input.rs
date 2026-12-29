@@ -7,6 +7,18 @@ use std::{
 
 use fino::mlua::{Function, Lua, LuaString};
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const SCRIPT: &str = r#"--!strict
 local io = require("@fino/io")
 local types = require("@fino/io-types")
@@ -106,7 +118,7 @@ fn piped_repl_and_script_share_stdin_in_order() -> io::Result<()> {
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(
-        output.stdout,
+        lf(&output.stdout),
         b"\"before prompt\"\n\"script input\"\n4\nnil\n"
     );
     Ok(())
@@ -120,7 +132,7 @@ fn byte_line_and_repl_reads_share_the_buffer() -> io::Result<()> {
     let output = run(&entry, true, "mixed",
         b"ABrest\r\nCworkspace.quantity\nnextBytes(ctx, 2)\nXYworkspace.quantity\nnextBytes(ctx, 1)\n")?;
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"4\n\"XY\"\n4\nnil\n");
+    assert_eq!(lf(&output.stdout), b"4\n\"XY\"\n4\nnil\n");
     Ok(())
 }
 
