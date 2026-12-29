@@ -1,0 +1,42 @@
+--!strict
+-- fino: script
+-- Parse flags and positional arguments, and print help.
+-- Usage: fino flags.luau [--shout] [--times N] NAME
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx, argv = host.arguments(...)
+
+local usage = "usage: flags.luau [--shout] [--times N] NAME"
+local shout = false
+local times = 1
+local names: {string} = {}
+
+local index = 1
+while index <= #argv do
+    local argument = argv[index]
+    if argument == "--help" or argument == "-h" then
+        io["write-line"](ctx, usage)
+        return
+    elseif argument == "--shout" then
+        shout = true
+    elseif argument == "--times" then
+        index += 1
+        times = tonumber(argv[index]) or error("--times needs a number\n" .. usage)
+    elseif string.sub(argument, 1, 1) == "-" then
+        error("unknown option " .. argument .. "\n" .. usage)
+    else
+        table.insert(names, argument)
+    end
+    index += 1
+end
+if #names ~= 1 then
+    error(usage)
+end
+
+local greeting = "hello, " .. names[1]
+if shout then
+    greeting = string.upper(greeting)
+end
+for _ = 1, times do
+    io["write-line"](ctx, greeting)
+end

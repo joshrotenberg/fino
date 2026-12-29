@@ -1,0 +1,34 @@
+--!strict
+-- fino: script
+-- Fetch a URL, check the status and print one field of the JSON body.
+-- Usage: fino http-fetch.luau URL FIELD
+local host = require("@fino/host")
+local http = require("@fino/http")
+local io = require("@fino/io")
+local json = require("@fino/json")
+local task = require("@fino/task")
+local ctx, argv = host.arguments(...)
+
+local url = assert(argv[1], "usage: http-fetch.luau URL FIELD")
+local field = assert(argv[2], "usage: http-fetch.luau URL FIELD")
+
+local status: number, body: string = 0, ""
+task.with_timeout(ctx, 10, function()
+    task.scope(ctx, function(scope)
+        local response = http.request(ctx, scope, url, {headers = {{name = "accept", value = "application/json"}}})
+        local chunks: {string} = {}
+        local chunk = response.read()
+        while chunk ~= nil do
+            table.insert(chunks, chunk)
+            chunk = response.read()
+        end
+        response.close()
+        status, body = response.status, table.concat(chunks)
+    end)
+end)
+
+if status ~= 200 then
+    error(string.format("GET %s returned %d", url, status))
+end
+local document = json.decode(body) :: {[string]: unknown}
+io["write-line"](ctx, tostring(document[field]))

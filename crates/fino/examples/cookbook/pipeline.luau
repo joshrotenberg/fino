@@ -1,0 +1,33 @@
+--!strict
+-- fino: script
+-- Run a shell-style pipeline with a deadline: count unique words in a file.
+-- Usage: fino pipeline.luau FILE
+local host = require("@fino/host")
+local io = require("@fino/io")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx, argv = host.arguments(...)
+
+local file = assert(argv[1], "usage: pipeline.luau FILE")
+local output = task.with_timeout(ctx, 5, function()
+    local collected = ""
+    task.scope(ctx, function(scope)
+        local pipeline = process.pipeline(ctx, scope, {
+            {"tr", "-s", "[:space:]", "\n"},
+            {"sort", "-u"},
+            {"wc", "-l"},
+        })
+        pipeline.write(ctx.fs.read(file))
+        pipeline.close_stdin()
+        local chunk = pipeline.read_stdout()
+        while chunk ~= nil do
+            collected ..= chunk
+            chunk = pipeline.read_stdout()
+        end
+        for stage, exit in pipeline.wait() do
+            assert(exit.success, "pipeline stage " .. stage .. " failed")
+        end
+    end)
+    return collected
+end)
+io["write-line"](ctx, (string.gsub(output, "%s", "")) .. " unique words")
