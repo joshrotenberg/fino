@@ -12,7 +12,10 @@ local database, name = assert(argv[1], usage), assert(argv[2], usage)
 
 local visits = sqlite.with_open(ctx, database, function(db)
     db:execute("CREATE TABLE IF NOT EXISTS visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL)")
-    db:execute("INSERT INTO visits VALUES (?1, 1) ON CONFLICT (name) DO UPDATE SET count = count + 1", {name})
-    return db:query("SELECT count FROM visits WHERE name = ?1", {name}).rows[1][1]
+    -- One transaction, so the count read back is the one this run wrote.
+    return db:transaction(function(tx)
+        tx:execute("INSERT INTO visits VALUES (?1, 1) ON CONFLICT (name) DO UPDATE SET count = count + 1", {name})
+        return tx:query("SELECT count FROM visits WHERE name = ?1", {name}).rows[1][1]
+    end)
 end)
 io["write-line"](ctx, string.format("%s: %s", name, tostring(visits)))

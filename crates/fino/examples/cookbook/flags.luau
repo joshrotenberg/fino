@@ -21,7 +21,10 @@ while index <= #argv do
         shout = true
     elseif argument == "--times" then
         index += 1
-        times = tonumber(argv[index]) or error("--times needs a number\n" .. usage)
+        times = tonumber(argv[index]) or -1
+        if times < 0 or times % 1 ~= 0 or times == math.huge then
+            error("--times needs a non-negative whole number\n" .. usage)
+        end
     elseif string.sub(argument, 1, 1) == "-" then
         error("unknown option " .. argument .. "\n" .. usage)
     else

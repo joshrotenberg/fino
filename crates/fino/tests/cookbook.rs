@@ -129,6 +129,11 @@ fn json_reshape_keeps_the_named_fields() {
     );
     let rows: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(rows, serde_json::json!([{"a": 1, "c": null}, {"a": 3}]));
+    for invalid in [r#"[{"a":1},[]]"#, r#"[{"a":1},2]"#, r#"{"a":1}"#] {
+        let failure = run("json-reshape.luau", &["a"], invalid);
+        assert_eq!(failure.status.code(), Some(1), "{invalid}");
+        assert!(failure.stdout.is_empty(), "{invalid}");
+    }
 }
 
 #[test]
@@ -152,6 +157,11 @@ fn flags_parses_options_and_reports_usage() {
         "HELLO, FINO\nHELLO, FINO\n"
     );
     assert!(stdout("flags.luau", &["--help"], "").starts_with("usage:"));
+    for count in ["-1", "1.5", "1e999", "many"] {
+        let failure = run("flags.luau", &["--times", count, "fino"], "");
+        assert_eq!(failure.status.code(), Some(1), "{count}");
+        assert!(failure.stdout.is_empty(), "{count}");
+    }
     let failure = run("flags.luau", &["--bogus", "fino"], "");
     assert_eq!(failure.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&failure.stderr).contains("unknown option --bogus"));
@@ -212,7 +222,12 @@ fn config_edit_bumps_the_build_number_and_keeps_the_rest() {
         before.replacen("build = 41", "build = 42", 1)
     );
 
-    for rejected in ["build = 1.5\n", "name = \"demo\"\n", "build = 0x10\n"] {
+    for rejected in [
+        "build = 1.5\n",
+        "build = 1.0\n",
+        "name = \"demo\"\n",
+        "build = 0x10\n",
+    ] {
         fs::write(&file, rejected).unwrap();
         let failure = run("config-edit.luau", &[path], "");
         assert_eq!(failure.status.code(), Some(1), "{rejected}");

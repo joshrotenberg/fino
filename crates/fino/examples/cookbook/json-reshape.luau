@@ -18,7 +18,10 @@ local rows = json.decode(table.concat(chunks))
 assert(json.is_array(rows), "input must be a JSON array")
 
 local kept = json.array()
-for _, row in rows :: {{[string]: unknown}} do
+for index, row in rows :: {{[string]: unknown}} do
+    if type(row) ~= "table" or json.is_array(row) then
+        error(string.format("row %d is not a JSON object", index))
+    end
     local picked = {}
     for _, field in argv do
         picked[field] = row[field]

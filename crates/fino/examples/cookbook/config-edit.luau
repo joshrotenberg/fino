@@ -24,7 +24,8 @@ for index, line in lines do
         break
     end
     local prefix, digits, rest = string.match(line, "^(%s*build%s*=%s*)(%d+)(.*)$")
-    if prefix ~= nil and rest ~= nil and tonumber(digits) == build then
+    local plain = rest ~= nil and (string.match(rest, "^%s*$") ~= nil or string.match(rest, "^%s*#") ~= nil)
+    if prefix ~= nil and rest ~= nil and plain and tonumber(digits) == build then
         lines[index] = prefix .. nextBuild .. rest
         edited = true
         break
