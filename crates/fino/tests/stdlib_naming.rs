@@ -7,6 +7,11 @@ use std::path::Path;
 #[test]
 fn standard_library_modules_define_no_hyphenated_keys() {
     let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    // A bracketed string key followed by `:` (a type field) or a single `=`
+    // (a table field or an assignment). `==` is a comparison, not a definition.
+    let definition =
+        regex::Regex::new(r#"\[\s*["']([a-z0-9]+(?:-[a-z0-9]+)+)["']\s*\]\s*(?::|=(?:[^=]|$))"#)
+            .unwrap();
     let mut offenders = Vec::new();
     for entry in fs::read_dir(&stdlib).unwrap() {
         let path = entry.unwrap().path();
@@ -16,24 +21,35 @@ fn standard_library_modules_define_no_hyphenated_keys() {
         }
         let source = fs::read_to_string(&path).unwrap();
         for (number, line) in source.lines().enumerate() {
-            let mut rest = line;
-            while let Some(start) = rest.find("[\"") {
-                let after = &rest[start + 2..];
-                let Some(end) = after.find("\"]") else { break };
-                let key = &after[..end];
-                let defined = after[end + 2..].trim_start().starts_with([':', '=']);
-                let hyphenated = key.contains('-')
-                    && key
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-                if defined && hyphenated {
-                    offenders.push(format!("{name}:{}: {key}", number + 1));
-                }
-                rest = &after[end + 2..];
+            for found in definition.captures_iter(line) {
+                offenders.push(format!("{name}:{}: {}", number + 1, &found[1]));
             }
         }
     }
     assert!(offenders.is_empty(), "hyphenated keys: {offenders:#?}");
+}
+
+#[test]
+fn the_definition_pattern_separates_definitions_from_lookups() {
+    let definition =
+        regex::Regex::new(r#"\[\s*["']([a-z0-9]+(?:-[a-z0-9]+)+)["']\s*\]\s*(?::|=(?:[^=]|$))"#)
+            .unwrap();
+    for defined in [
+        r#"["group-by"] = groupBy,"#,
+        "['group-by'] = groupBy,",
+        r#"[ "group-by" ] = groupBy"#,
+        r#"    ["timeout-ms"]: number?,"#,
+        r#"result["stdin-bytes"] ="#,
+    ] {
+        assert!(definition.is_match(defined), "{defined}");
+    }
+    for lookup in [
+        r#"if options["some-key"] == nil then"#,
+        r#"local value = headers["content-type"]"#,
+        r#"["snake_case"] = 1"#,
+    ] {
+        assert!(!definition.is_match(lookup), "{lookup}");
+    }
 }
 
 #[test]
