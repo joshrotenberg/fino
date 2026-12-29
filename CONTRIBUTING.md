@@ -25,7 +25,7 @@ Describe the workload and the closest existing API or package. You can open a pr
 
 ## Check your change
 
-Check changes locally before you push. [CI](.github/workflows/ci.yml) runs the formatter, clippy and the test suite on Linux and macOS for every pull request, and on Windows without blocking. Run the integration target for the behavior you changed. For the TOML example above, the target checks the strict Luau API and runs the same fixture through the CLI and an embedded VM.
+Check changes locally before you push. [CI](.github/workflows/ci.yml) runs the formatter and clippy on Linux for every pull request. It runs the test suite and checks the cookbook scripts on Linux and macOS, and on Windows without blocking. Run the integration target for the behavior you changed. For the TOML example above, the target checks the strict Luau API and runs the same fixture through the CLI and an embedded VM.
 
 ```sh
 cargo test --locked -p fino --test toml
