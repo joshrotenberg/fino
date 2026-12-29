@@ -122,6 +122,11 @@ pub(in crate::fs) fn copy_dir(
         }
     }
 
+    // The copied root is visited last. Its mode is applied after publication,
+    // because macOS 15 refuses an exclusive rename of a directory its owner
+    // cannot write, even within one parent.
+    let (root, root_mode) = directory_modes.pop().expect("copied root");
+    debug_assert_eq!(root, staged);
     let mut changed = 0;
     let result = (|| {
         for (directory, mode) in &directory_modes {
@@ -130,18 +135,23 @@ pub(in crate::fs) fn copy_dir(
             changed += 1;
         }
         InterruptHandle::check_active()?;
-        // A same-parent rename also works when the copied root is read-only.
-        match rename::rename_noreplace(&staged, &destination) {
-            Ok(()) => Ok(false),
+        let exchanged = match rename::rename_noreplace(&staged, &destination) {
+            Ok(()) => false,
             Err(error) if overwrite && error.kind() == io::ErrorKind::AlreadyExists => {
                 validate_replacement(source, &source_stat, &destination).map_err(failure)?;
                 InterruptHandle::check_active()?;
                 fd::renameat_with(CWD, &staged, CWD, &destination, fd::RenameFlags::EXCHANGE)
                     .map_err(fd_failure)?;
-                Ok(true)
+                true
             }
-            Err(error) => Err(failure(error)),
-        }
+            Err(error) => return Err(failure(error)),
+        };
+        fs::set_permissions(&destination, fs::Permissions::from_mode(root_mode)).map_err(|error| {
+            Error::runtime(format!(
+                "fs.copy_dir: {destination:?} was published, but applying its mode failed: {error}"
+            ))
+        })?;
+        Ok(exchanged)
     })();
     match result {
         Ok(exchanged) => {
