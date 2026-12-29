@@ -157,7 +157,7 @@ fn dir_summary_totals_sizes_by_extension() {
     let text = stdout("dir-summary.luau", &[dir.path().to_str().unwrap()], "");
     assert_eq!(
         text,
-        "(none)        1 files        1 bytes\n(none)        1 files        2 bytes\ntxt           2 files        8 bytes\n"
+        "(none)        1 files        1 bytes\n.(none)       1 files        2 bytes\n.txt          2 files        8 bytes\n"
     );
 }
 
@@ -288,14 +288,16 @@ fn csv_group_totals_a_column_per_group() {
         ),
         "coffee       1234567\ntea          9.5\n"
     );
-    fs::write(&file, "kind,price\ntea,1e999\n").unwrap();
-    let failure = run(
-        "csv-group.luau",
-        &[file.to_str().unwrap(), "kind", "price"],
-        "",
-    );
-    assert_eq!(failure.status.code(), Some(1));
-    assert!(failure.stdout.is_empty());
+    for rejected in ["tea,1e999\n", "tea,1e308\ntea,1e308\n", "tea,nan\n"] {
+        fs::write(&file, format!("kind,price\n{rejected}")).unwrap();
+        let failure = run(
+            "csv-group.luau",
+            &[file.to_str().unwrap(), "kind", "price"],
+            "",
+        );
+        assert_eq!(failure.status.code(), Some(1), "{rejected}");
+        assert!(failure.stdout.is_empty(), "{rejected}");
+    }
 }
 
 #[cfg(feature = "sqlite")]

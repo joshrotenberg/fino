@@ -33,5 +33,8 @@ for _, key in keys do
         end
         total += value
     end
+    if math.abs(total) == math.huge then
+        error("the total for " .. key .. " is too large")
+    end
     io["write-line"](ctx, string.format("%-12s %s", key, tostring(total)))
 end
