@@ -4,18 +4,6 @@ use std::{
     process::{Command, Output},
 };
 
-/// Luau's native print and the piped REPL write through text-mode stdout,
-/// which ends lines with CRLF on Windows (#213). Compare against LF there.
-fn lf(stdout: &[u8]) -> Vec<u8> {
-    if cfg!(windows) {
-        String::from_utf8_lossy(stdout)
-            .replace("\r\n", "\n")
-            .into_bytes()
-    } else {
-        stdout.to_vec()
-    }
-}
-
 const SHEBANG: &str = "#!/usr/bin/env fino\n";
 const FINO: &str = env!("CARGO_BIN_EXE_fino");
 
@@ -27,7 +15,7 @@ fn cli(dir: &Path) -> Command {
 
 fn assert_success(output: Output, stdout: &[u8]) {
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(lf(&output.stdout), stdout);
+    assert_eq!(output.stdout, stdout);
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
@@ -105,7 +93,10 @@ fn inline_and_saved_scripts_forward_arguments_and_print_the_first_value() -> io:
         "local _, argv = ...\nprint('first')\nreturn require('@fino/json').encode(argv), 'ignored'";
     let path = temp.path().join(format!("args.{extension}"));
     fs::write(&path, format!("{SHEBANG}{expression}"))?;
-    let expected = "first\n[\"--\",\"-e\",\"\",\"two words\",\"café\"]\n";
+    // The first line comes from Luau's native print, which ends it with CRLF
+    // on Windows (#213). The CLI writes the returned value with LF.
+    let print_end = if cfg!(windows) { "\r\n" } else { "\n" };
+    let expected = format!("first{print_end}[\"--\",\"-e\",\"\",\"two words\",\"café\"]\n");
     assert_success(
         cli(temp.path())
             .args(flags)

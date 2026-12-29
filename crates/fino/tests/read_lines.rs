@@ -27,7 +27,7 @@ fn success(output: Output) -> Vec<u8> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    lf(&output.stdout)
+    output.stdout
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn checker_and_cli_use_the_shipped_module() -> io::Result<()> {
     };
     assert!(success(fino(&["check", "main.luau"])).is_empty());
     fs::write(dir.path().join("notes.txt"), DATA)?;
-    assert_eq!(success(fino(&["main.luau", "notes.txt"])), EXPECTED);
+    assert_eq!(lf(&success(fino(&["main.luau", "notes.txt"]))), EXPECTED);
 
     let bad = SCRIPT.replace(
         "fs.read_lines(ctx, assert(argv[1], \"expected a file path\"))",
@@ -158,7 +158,7 @@ fn both_bundle_formats_carry_the_standard_library() -> io::Result<()> {
             .env("PATH", "")
             .arg("notes.txt")
             .output()?;
-        assert_eq!(success(output), EXPECTED);
+        assert_eq!(lf(&success(output)), EXPECTED);
     }
     Ok(())
 }

@@ -5,18 +5,6 @@ use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
 use fino::mlua::{Function, Lua, LuaString, Value};
 
-/// Luau's native print and the piped REPL write through text-mode stdout,
-/// which ends lines with CRLF on Windows (#213). Compare against LF there.
-fn lf(stdout: &[u8]) -> Vec<u8> {
-    if cfg!(windows) {
-        String::from_utf8_lossy(stdout)
-            .replace("\r\n", "\n")
-            .into_bytes()
-    } else {
-        stdout.to_vec()
-    }
-}
-
 const SCRIPT: &str = r#"--!strict
 local env = require("@fino/env")
 local io = require("@fino/io")
@@ -36,7 +24,7 @@ return {
 fn assert_report(command: &mut Command, expected: &[u8]) -> io::Result<()> {
     let output = command.output()?;
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(lf(&output.stdout), expected);
+    assert_eq!(output.stdout, expected);
     assert_eq!(output.stderr, b"finished\n");
     Ok(())
 }

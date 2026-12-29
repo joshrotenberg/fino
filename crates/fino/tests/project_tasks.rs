@@ -5,19 +5,23 @@ use std::{
 };
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    let mut output = Command::new(env!("CARGO_BIN_EXE_fino"))
+    Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(dir)
         .args(args)
         .output()
-        .unwrap();
-    // Luau's native print uses text-mode stdout, which ends lines with CRLF
-    // on Windows (#213). Every stdout in this file is text.
+        .unwrap()
+}
+
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
     if cfg!(windows) {
-        output.stdout = String::from_utf8_lossy(&output.stdout)
+        String::from_utf8_lossy(stdout)
             .replace("\r\n", "\n")
-            .into_bytes();
+            .into_bytes()
+    } else {
+        stdout.to_vec()
     }
-    output
 }
 
 fn assert_success(output: &Output) {
@@ -101,7 +105,7 @@ return {tasks = {dash = echo("dash"), long = echo("long"), short = echo("short")
     ] {
         let output = run(root, &[&["tasks"][..], args].concat());
         assert_success(&output);
-        assert_eq!(output.stdout, expected.as_bytes());
+        assert_eq!(lf(&output.stdout), expected.as_bytes());
     }
 }
 
@@ -323,10 +327,10 @@ fn a_failed_dependency_stops_later_initializers_and_groups_take_no_arguments() {
     let failed = run(dir, &["tasks", "run", "all"]);
     assert_error(&failed, "project task \"fail\"");
     assert_error(&failed, "fail.luau:2: dependency broke");
-    assert_eq!(failed.stdout, b"first\n");
+    assert_eq!(lf(&failed.stdout), b"first\n");
 
     fs::write(dir.join("fail.luau"), "return {main = function() end}").unwrap();
     let success = run(dir, &["tasks", "run", "all"]);
     assert_success(&success);
-    assert_eq!(success.stdout, b"first\ninitializer\nlater\n");
+    assert_eq!(lf(&success.stdout), b"first\ninitializer\nlater\n");
 }

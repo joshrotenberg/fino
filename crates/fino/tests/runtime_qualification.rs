@@ -16,18 +16,6 @@ use serde_json::{Value, json};
 #[path = "fixtures/native_execution.rs"]
 mod native_execution;
 
-/// Luau's native print and the piped REPL write through text-mode stdout,
-/// which ends lines with CRLF on Windows (#213). Compare against LF there.
-fn lf(stdout: &[u8]) -> Vec<u8> {
-    if cfg!(windows) {
-        String::from_utf8_lossy(stdout)
-            .replace("\r\n", "\n")
-            .into_bytes()
-    } else {
-        stdout.to_vec()
-    }
-}
-
 const ITERATIONS: i64 = 1_000_000;
 const EXPECTED_SUM: i64 = ITERATIONS * (ITERATIONS + 1);
 
@@ -50,7 +38,7 @@ fn startup(root: &Path) -> Value {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(lf(&output.stdout), b"7\n");
+        assert_eq!(output.stdout, b"7\n");
         start.elapsed()
     };
     let first = milliseconds(sample());
