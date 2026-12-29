@@ -1164,7 +1164,7 @@ fn strict_mode_keeps_multiple_returns_with_and_without_options_and_rejects_wrong
         ),
         (
             "kind.luau",
-            r#"local failure = sqlite.failure(ctx, nil); return failure ~= nil and failure.kind == "retry""#,
+            r#"local failure = assert(sqlite.failure(ctx, nil)); local kind: "retry" = failure.kind; return kind"#,
         ),
     ] {
         let rejected = check(name, body)?;

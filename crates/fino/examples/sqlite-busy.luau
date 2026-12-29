@@ -32,12 +32,12 @@ while true do
     attempts += 1
     local ok, count, who = pcall(sqlite.with_open, ctx, database, visit, options)
     if ok then
-        io["write-line"](ctx, string.format("%s: %d", who, count))
+        io.write_line(ctx, string.format("%s: %d", who, count))
         break
     end
     local failure = sqlite.failure(ctx, count)
     if not (failure and failure.kind == "busy") or attempts == 3 then
         error(count, 0)
     end
-    io["write-line"](ctx, "busy, retrying")
+    io.write_line(ctx, "busy, retrying")
 end
