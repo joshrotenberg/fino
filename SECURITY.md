@@ -22,5 +22,5 @@ In scope:
 
 Out of scope:
 
-- A script that does what its author wrote. Fino runs scripts with the user's own permissions and is not a sandbox for untrusted code unless a host supplies restricted providers.
+- A script that does what its author wrote. Fino runs scripts with the user's own permissions and is not a sandbox. A host that supplies restricted providers limits which capabilities a script is granted. It does not isolate the VM or bound its memory and CPU use, so untrusted code still needs an isolation backend. [Execution providers](docs/execution-providers.md)
 - Vulnerabilities in third-party agent CLIs that Fino examples launch.
