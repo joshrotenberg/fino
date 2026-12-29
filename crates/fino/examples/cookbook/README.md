@@ -9,7 +9,7 @@ Ten small scripts for everyday jobs, written against the public Fino API. Each o
 | [dir-summary.luau](dir-summary.luau) | Walk a directory and total file sizes by extension | `fino dir-summary.luau .` |
 | [http-fetch.luau](http-fetch.luau) | Fetch a URL with a deadline and print one JSON field | `fino http-fetch.luau http://127.0.0.1:8000/doc.json name` |
 | [flags.luau](flags.luau) | Parse flags and positional arguments and print help | `fino flags.luau --shout --times 2 fino` |
-| [config-edit.luau](config-edit.luau) | Read a TOML file, change a value and write it back | `fino config-edit.luau app.toml` |
+| [config-edit.luau](config-edit.luau) | Bump an integer in a TOML file and leave the rest as written | `fino config-edit.luau app.toml` |
 | [pipeline.luau](pipeline.luau) | Run a pipeline of child processes with a deadline | `fino pipeline.luau notes.txt` |
 | [csv-group.luau](csv-group.luau) | Group CSV rows by one column and total another | `fino csv-group.luau prices.csv kind price` |
 | [sqlite-counter.luau](sqlite-counter.luau) | Keep state between runs in SQLite | `fino sqlite-counter.luau visits.db ada` |
@@ -17,8 +17,8 @@ Ten small scripts for everyday jobs, written against the public Fino API. Each o
 
 ## Notes
 
-- `config-edit.luau` rewrites the whole file. `@fino/toml` does not keep comments, key order or `[table]` headers.
-- `git-log.luau`, `pipeline.luau` and the tests need a Unix system with `git`, `tr`, `sort` and `wc` on `PATH`.
+- `config-edit.luau` changes the digits of one line and checks the result by decoding it again. Encoding the decoded document would drop comments, key order and `[table]` headers, and would turn date values into strings.
+- `git-log.luau`, `pipeline.luau` and the tests need a Unix system with `git`, `tr`, `sed`, `sort` and `wc` on `PATH`.
 - A failed script exits with status 1 and prints the error with a stack traceback.
 
 [Integration tests](../../tests/cookbook.rs) · [Friction notes in #195](https://github.com/joshrotenberg/fino/issues/195)

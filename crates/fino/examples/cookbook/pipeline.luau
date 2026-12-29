@@ -14,6 +14,7 @@ local output = task.with_timeout(ctx, 5, function()
     task.scope(ctx, function(scope)
         local pipeline = process.pipeline(ctx, scope, {
             {"tr", "-s", "[:space:]", "\n"},
+            {"sed", "/^$/d"},
             {"sort", "-u"},
             {"wc", "-l"},
         })

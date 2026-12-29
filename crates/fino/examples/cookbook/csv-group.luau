@@ -29,5 +29,5 @@ for _, key in keys do
     for _, row in groups[key] do
         total += tonumber(row[sumIndex]) or error("not a number: " .. row[sumIndex])
     end
-    io["write-line"](ctx, string.format("%-12s %g", key, total))
+    io["write-line"](ctx, string.format("%-12s %s", key, tostring(total)))
 end

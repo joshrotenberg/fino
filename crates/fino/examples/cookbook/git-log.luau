@@ -11,14 +11,14 @@ local ctx, argv = host.arguments(...)
 local count = tonumber(argv[1] or "5")
 assert(count ~= nil and count >= 1, "COUNT must be a positive number")
 
-local result = process.run(ctx, {"git", "log", "-n", tostring(count), "--format=%h%x09%an%x09%s"})
+local result = process.run(ctx, {"git", "log", "-n", tostring(count), "--format=%h%x1f%an%x1f%s"})
 if not result.success then
     error("git log failed: " .. (result.stderr or ""))
 end
 
 local commits = json.array()
 for line in string.gmatch(result.stdout or "", "[^\n]+") do
-    local parts = string.split(line, "\t")
-    table.insert(commits, {hash = parts[1], author = parts[2], subject = parts[3]})
+    local hash, author, subject = string.match(line, "^([^\31]*)\31([^\31]*)\31(.*)$")
+    table.insert(commits, {hash = hash, author = author, subject = subject})
 end
 io["write-line"](ctx, json.encode(commits))

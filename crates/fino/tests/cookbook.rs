@@ -80,9 +80,21 @@ fn every_script_passes_the_strict_checker() {
 #[test]
 fn git_log_reports_commits_as_json() {
     let repo = tempfile::tempdir().unwrap();
+    let isolate = |command: &mut Command| {
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(repo.path());
+    };
     let git = |args: &[&str]| {
-        let status = Command::new("git")
-            .current_dir(repo.path())
+        let mut command = Command::new("git");
+        isolate(&mut command);
+        let status = command
             .args(["-c", "user.name=Cook", "-c", "user.email=cook@example.com"])
             .args(args)
             .stdout(Stdio::null())
@@ -92,10 +104,11 @@ fn git_log_reports_commits_as_json() {
     };
     git(&["init", "--quiet"]);
     git(&["commit", "--quiet", "--allow-empty", "-m", "first"]);
-    git(&["commit", "--quiet", "--allow-empty", "-m", "second"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "tabbed\tsecond"]);
 
-    let output = Command::new(FINO)
-        .current_dir(repo.path())
+    let mut command = Command::new(FINO);
+    isolate(&mut command);
+    let output = command
         .arg(script("git-log.luau"))
         .arg("1")
         .output()
@@ -104,7 +117,7 @@ fn git_log_reports_commits_as_json() {
     let commits: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(commits.as_array().unwrap().len(), 1);
     assert_eq!(commits[0]["author"], "Cook");
-    assert_eq!(commits[0]["subject"], "second");
+    assert_eq!(commits[0]["subject"], "tabbed\tsecond");
 }
 
 #[test]
@@ -149,7 +162,12 @@ fn http_fetch_prints_one_field_and_rejects_other_statuses() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
-        for (status, body) in [("200 OK", r#"{"name":"fino"}"#), ("404 Not Found", "{}")] {
+        for (status, body) in [
+            ("200 OK", r#"{"name":"fino","tags":["a",null]}"#),
+            ("200 OK", r#"{"name":"fino","tags":["a",null]}"#),
+            ("200 OK", "{}"),
+            ("404 Not Found", "{}"),
+        ] {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = Vec::new();
             let mut byte = [0];
@@ -167,6 +185,13 @@ fn http_fetch_prints_one_field_and_rejects_other_statuses() {
     });
     let url = format!("http://{address}/doc.json");
     assert_eq!(stdout("http-fetch.luau", &[&url, "name"], ""), "fino\n");
+    assert_eq!(
+        stdout("http-fetch.luau", &[&url, "tags"], ""),
+        "[\"a\",null]\n"
+    );
+    let absent = run("http-fetch.luau", &[&url, "name"], "");
+    assert_eq!(absent.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&absent.stderr).contains("no field"));
     let failure = run("http-fetch.luau", &[&url, "name"], "");
     assert_eq!(failure.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&failure.stderr).contains("returned 404"));
@@ -174,15 +199,25 @@ fn http_fetch_prints_one_field_and_rejects_other_statuses() {
 }
 
 #[test]
-fn config_edit_bumps_the_build_number_in_place() {
+fn config_edit_bumps_the_build_number_and_keeps_the_rest() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("app.toml");
-    fs::write(&file, "name = \"demo\"\nbuild = 41\n").unwrap();
-    let text = stdout("config-edit.luau", &[file.to_str().unwrap()], "");
+    let path = file.to_str().unwrap();
+    let before = "# app settings\nname = \"demo\"\nbuild = 41 # bumped by CI\nrelease = 2026-01-01\n\n[owner]\nbuild = 41\n";
+    fs::write(&file, before).unwrap();
+    let text = stdout("config-edit.luau", &[path], "");
     assert!(text.ends_with(": build 42\n"));
-    let written = fs::read_to_string(&file).unwrap();
-    assert!(written.contains("build = 42"));
-    assert!(written.contains("name = \"demo\""));
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        before.replacen("build = 41", "build = 42", 1)
+    );
+
+    for rejected in ["build = 1.5\n", "name = \"demo\"\n", "build = 0x10\n"] {
+        fs::write(&file, rejected).unwrap();
+        let failure = run("config-edit.luau", &[path], "");
+        assert_eq!(failure.status.code(), Some(1), "{rejected}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), rejected);
+    }
 }
 
 #[test]
@@ -194,20 +229,30 @@ fn pipeline_counts_unique_words() {
         stdout("pipeline.luau", &[file.to_str().unwrap()], ""),
         "3 unique words\n"
     );
+    fs::write(&file, "  a b a\n").unwrap();
+    assert_eq!(
+        stdout("pipeline.luau", &[file.to_str().unwrap()], ""),
+        "2 unique words\n"
+    );
+    fs::write(&file, " \n\n").unwrap();
+    assert_eq!(
+        stdout("pipeline.luau", &[file.to_str().unwrap()], ""),
+        "0 unique words\n"
+    );
 }
 
 #[test]
 fn csv_group_totals_a_column_per_group() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("prices.csv");
-    fs::write(&file, "kind,price\ntea,7\ncoffee,4\ntea,2.5\n").unwrap();
+    fs::write(&file, "kind,price\ntea,7\ncoffee,1234567\ntea,2.5\n").unwrap();
     assert_eq!(
         stdout(
             "csv-group.luau",
             &[file.to_str().unwrap(), "kind", "price"],
             ""
         ),
-        "coffee       4\ntea          9.5\n"
+        "coffee       1234567\ntea          9.5\n"
     );
 }
 

@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- Fetch a URL, check the status and print one field of the JSON body.
+-- A string prints as text. Any other value prints as JSON.
 -- Usage: fino http-fetch.luau URL FIELD
 local host = require("@fino/host")
 local http = require("@fino/http")
@@ -31,4 +32,8 @@ if status ~= 200 then
     error(string.format("GET %s returned %d", url, status))
 end
 local document = json.decode(body) :: {[string]: unknown}
-io["write-line"](ctx, tostring(document[field]))
+local value = document[field]
+if value == nil then
+    error(string.format("the response has no field %q", field))
+end
+io["write-line"](ctx, if type(value) == "string" then value else json.encode(value))
