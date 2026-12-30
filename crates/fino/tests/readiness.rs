@@ -200,15 +200,44 @@ return used, late
     Ok(())
 }
 
-/// Voluntary context switches of the calling thread: how often it slept.
+/// A script that sleeps is not woken to look for interrupts or events. The
+/// script runs in its own process, so nothing else can wake its thread.
 #[cfg(target_os = "linux")]
-fn thread_sleeps() -> u64 {
-    std::fs::read_to_string("/proc/thread-self/status")
-        .unwrap_or_default()
-        .lines()
-        .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))
-        .and_then(|count| count.trim().parse().ok())
-        .unwrap_or(0)
+#[test]
+fn a_sleeping_script_stays_asleep() -> std::io::Result<()> {
+    let script = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("readiness-sleep.luau");
+    std::fs::write(
+        &script,
+        r#"-- fino: script
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+task.scope(ctx, function(scope)
+    scope.wait(30)
+end)
+"#,
+    )?;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_fino"))
+        .arg(&script)
+        .spawn()?;
+    // How often the main thread has gone to sleep, from its start.
+    let sleeps = |id: u32| -> std::io::Result<u64> {
+        Ok(std::fs::read_to_string(format!("/proc/{id}/status"))?
+            .lines()
+            .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))
+            .and_then(|count| count.trim().parse().ok())
+            .unwrap_or(u64::MAX))
+    };
+    std::thread::sleep(Duration::from_millis(1500));
+    let before = sleeps(child.id());
+    std::thread::sleep(Duration::from_secs(2));
+    let after = sleeps(child.id());
+    child.kill()?;
+    child.wait()?;
+    let count = after? - before?;
+    // A check every 50 ms would be 40 sleeps, and a 5 ms poll 400.
+    assert!(count <= 4, "two idle seconds held {count} sleeps");
+    Ok(())
 }
 
 #[test]
@@ -216,9 +245,6 @@ fn a_request_from_another_thread_ends_a_sleeping_scope_at_once() -> mlua::Result
     let lua = Lua::new();
     let interrupt = InterruptHandle::default();
     let ctx = fino::standard_context(&lua, interrupt.clone())?;
-    #[cfg(target_os = "linux")]
-    lua.globals()
-        .raw_set("sleeps", lua.create_function(|_, ()| Ok(thread_sleeps()))?)?;
     let script = fino::load_inline(
         &lua,
         InlineLanguage::Luau,
@@ -226,15 +252,6 @@ fn a_request_from_another_thread_ends_a_sleeping_scope_at_once() -> mlua::Result
 local task = require("@fino/task")
 local ctx, started = ...
 task.scope(ctx, function(scope)
-    if sleeps ~= nil then
-        -- One second of sleep is one sleep, not a check every few
-        -- milliseconds. The loop is warm after the first wait.
-        scope.wait(0.01)
-        local before = sleeps()
-        scope.wait(1)
-        local count = sleeps() - before
-        assert(count <= 5, `a one second wait slept {count} times`)
-    end
     started()
     scope.wait(600)
 end)
@@ -249,18 +266,19 @@ end)
     })?;
     let requester = interrupt.clone();
     let requested = std::thread::spawn(move || {
-        waiting.recv().unwrap();
+        // The script fails before it reports, if its own check fails.
+        waiting.recv_timeout(Duration::from_secs(20)).ok()?;
         std::thread::sleep(Duration::from_millis(200));
         let at = Instant::now();
         assert!(requester.request());
-        at
+        Some(at)
     });
     let result = interrupt.run_until(Instant::now() + Duration::from_secs(30), || {
         script.call::<()>((ctx, started))
     });
-    let late = requested.join().unwrap().elapsed();
     let error = result.unwrap_err().to_string();
     assert!(error.contains("evaluation interrupted"), "{error}");
+    let late = requested.join().unwrap().expect("a request").elapsed();
     assert!(late < Duration::from_secs(5), "noticed after {late:?}");
     Ok(())
 }
