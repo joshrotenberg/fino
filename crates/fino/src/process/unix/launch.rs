@@ -56,6 +56,13 @@ impl Child {
         self.process.as_raw_nonzero().get().unsigned_abs()
     }
 
+    /// See [`Entry::asked`].
+    pub(super) fn asked(&self, left: Duration) {
+        if let Some(entry) = &self.entry {
+            entry.asked(left);
+        }
+    }
+
     pub(super) fn process(&self) -> Pid {
         self.process
     }

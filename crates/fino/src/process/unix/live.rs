@@ -84,6 +84,8 @@ impl LiveChild {
     }
 
     fn close(&self) -> mlua::Result<()> {
+        // Closed on every return, or the terminal would not hang up.
+        let mut terminal = self.terminal.lock().unwrap().take();
         let Some(mut child) = self.child.lock().unwrap().take() else {
             return Ok(());
         };
@@ -91,7 +93,6 @@ impl LiveChild {
         if child.reaped {
             return Ok(());
         }
-        let mut terminal = self.terminal.lock().unwrap().take();
         let stopped = child
             .stop(|child| {
                 drain(&mut child.stdout, &mut Vec::new(), 0, 0);

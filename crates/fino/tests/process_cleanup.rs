@@ -407,7 +407,12 @@ fn with_grace(start: &str) -> String {
     )
 }
 
-const GRACEFUL: [(&str, &str); 4] = [
+/// `/bin/sh` ends at SIGTERM. The program that it runs cleans up.
+const NESTED: &str =
+    r#"process.shell(ctx, '/bin/sh -c "$1" sh "$2"; true', {source, fifo}, options)"#;
+
+const GRACEFUL: [(&str, &str); 5] = [
+    ("nested shell", NESTED),
     ("shell", "process.shell(ctx, source, {fifo}, options)"),
     (
         "spawn",
@@ -443,7 +448,9 @@ fn a_grace_period_lets_children_clean_up_when_fino_ends() -> io::Result<()> {
 
 #[test]
 fn a_grace_period_applies_to_a_deadline_and_a_cancelled_scope() -> io::Result<()> {
+    let nested = format!("options.timeout = 0.5\nassert(not pcall(function() {NESTED} end))");
     for (name, start) in [
+        ("nested timeout", nested.as_str()),
         (
             "timeout",
             "options.timeout = 0.5\n\
@@ -503,5 +510,59 @@ fn an_invalid_grace_period_is_rejected() -> io::Result<()> {
 end"#;
     let output = fixture.command(body)?.output()?;
     assert!(output.status.success(), "{output:?}");
+    Ok(())
+}
+
+#[test]
+fn a_second_sigterm_leaves_the_rest_of_the_grace_period() -> io::Result<()> {
+    let source = r#"exec 3>"$1"; trap 'printf t >&3' TERM; printf r >&3
+while :; do sleep 0.05; done"#;
+    let mut fixture = Fixture::new()?;
+    let mut fino = fixture
+        .command(&format!(
+            "process.shell(ctx, [==[{source}]==], {{fifo}}, {{grace = 2}})"
+        ))?
+        .spawn()?;
+    fixture.wait_for(b"r");
+    let started = Instant::now();
+    signal(&fino, Signal::TERM);
+    fixture.wait_for(b"t");
+    thread::sleep(Duration::from_millis(1_200));
+    signal(&fino, Signal::TERM);
+    assert_eq!(fino.wait()?.code(), Some(143));
+    assert!(started.elapsed() < Duration::from_millis(1_900));
+    let mut seen = Vec::new();
+    while let Err(error) = fixture.witness.read_to_end(&mut seen) {
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(started.elapsed() < LIMIT);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(seen, b"", "SIGTERM came twice");
+    assert!(started.elapsed() >= Duration::from_millis(1_900));
+    assert!(started.elapsed() < Duration::from_millis(3_000));
+    Ok(())
+}
+
+#[test]
+fn a_terminal_with_a_grace_period_hangs_up_when_its_scope_ends() -> io::Result<()> {
+    let mut fixture = Fixture::new()?;
+    // The background program ends through the hangup. The handle stays in use.
+    let body = r#"local source = 'exec 3>"$1"; /bin/sleep 60 & printf r >&3; exit 0'
+local terminal
+task.scope(ctx, function(scope)
+    terminal = process.spawn_pty(ctx, scope, {"/bin/sh", "-c", source, "sh", fifo}, {grace = 5})
+    terminal.wait()
+end)
+print("closed")
+io.read_line(ctx)
+print(terminal.pid)"#;
+    let mut fino = fixture.command(body)?.stdin(Stdio::piped()).spawn()?;
+    let mut line = String::new();
+    BufReader::new(fino.stdout.take().unwrap()).read_line(&mut line)?;
+    assert_eq!(line, "closed\n");
+    fixture.wait_for(b"r");
+    fixture.assert_no_child_left("terminal");
+    drop(fino.stdin.take());
+    fino.wait()?;
     Ok(())
 }

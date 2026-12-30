@@ -578,7 +578,7 @@ mod unix {
     use mlua::ErrorContext;
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-    use rustix::process::{Signal, kill_process, kill_process_group};
+    use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
     use launch::{Child, Group, Stdio};
 
@@ -593,6 +593,7 @@ mod unix {
     const TICK: Duration = Duration::from_millis(10);
     const DRAIN_CHUNKS: usize = 64;
     const GRACE_TICK: Duration = Duration::from_millis(5);
+    const GROUP_TICK: Duration = Duration::from_millis(20);
     const KILL_PAUSE: Duration = Duration::from_millis(1);
     const KILL_ROUNDS: u32 = 250;
     const EXIT_ROUNDS: u32 = 100;
@@ -686,16 +687,24 @@ mod unix {
         }
 
         /// Stop the whole group. With a grace period, SIGTERM comes first and
-        /// the direct child has that long to end. `drain` keeps its output
+        /// the group has that long to end. `drain` keeps the child's output
         /// moving meanwhile, so that a full pipe does not hold it up.
         fn stop(&mut self, mut drain: impl FnMut(&mut Child)) -> io::Result<()> {
             if !self.grace.is_zero() && matches!(self.signal_group(Signal::TERM), Ok(true)) {
+                self.child.asked(self.grace);
                 // A stopped process handles SIGTERM once it goes on.
                 let _ = self.signal_group(Signal::CONT);
                 let started = Instant::now();
-                while started.elapsed() < self.grace && matches!(self.has_exited(), Ok(false)) {
+                loop {
                     drain(&mut self.child);
-                    std::thread::sleep(GRACE_TICK);
+                    let left = self.grace.saturating_sub(started.elapsed());
+                    let exited = !matches!(self.has_exited(), Ok(false));
+                    // A shell ends at once, while its program cleans up.
+                    if left.is_zero() || exited && !group_is_running(self.child.process()) {
+                        break;
+                    }
+                    self.child.asked(left);
+                    std::thread::sleep(left.min(if exited { GROUP_TICK } else { GRACE_TICK }));
                 }
             }
             self.kill()
@@ -794,6 +803,32 @@ mod unix {
             Err(error) => return Err(ProcessError::io("io", error)),
         }
         Ok(())
+    }
+
+    /// Whether a member of the group can still run, once its leader has ended
+    /// and waits to be reaped. Zombies cannot run.
+    #[cfg(target_os = "linux")]
+    fn group_is_running(group: Pid) -> bool {
+        // A group with a zombie accepts signals here, so look at each member.
+        let running = |stat: &str| {
+            // The name before the last parenthesis can hold any character.
+            let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+            let (state, _parent, member) = (fields.next()?, fields.next()?, fields.next()?);
+            Some(!matches!(state, "Z" | "X") && member.parse() == Ok(group.as_raw_nonzero().get()))
+        };
+        std::fs::read_dir("/proc").is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry.file_name().as_encoded_bytes()[0].is_ascii_digit()
+                    && std::fs::read(entry.path().join("stat"))
+                        .is_ok_and(|stat| running(&String::from_utf8_lossy(&stat)) == Some(true))
+            })
+        })
+    }
+
+    /// macOS rejects a signal to a group that only has zombies left.
+    #[cfg(not(target_os = "linux"))]
+    fn group_is_running(group: Pid) -> bool {
+        rustix::process::test_kill_process_group(group).is_ok()
     }
 
     /// Read what is available. Keep what fits beside the `other` stream's bytes

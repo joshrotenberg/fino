@@ -49,6 +49,13 @@ const KILL_PAUSE_US: u32 = 2_000;
 /// `pkill -f script.luau` do not kill the guard along with Fino.
 const NAME: &std::ffi::CStr = c"child-guard";
 
+/// The guard's only argument. Change it with the table's layout, since a `fino`
+/// file that is replaced while it runs can start another version as the guard.
+const LAYOUT: &str = "2";
+
+/// More descriptors than this are not worth closing one by one.
+const CLOSED_ONE_BY_ONE: c_int = 65_536;
+
 type Table = [Slot; ENTRIES];
 
 #[derive(Default)]
@@ -57,6 +64,8 @@ struct Slot {
     group: AtomicI32,
     /// How long the group has between SIGTERM and SIGKILL. Zero skips SIGTERM.
     grace_ms: AtomicU32,
+    /// Not zero once Fino has sent SIGTERM. `grace_ms` is then what is left.
+    asked: AtomicU32,
 }
 
 struct Guard {
@@ -85,8 +94,11 @@ static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 /// this program can. Call it before anything else in `main`.
 pub fn enter() {
     let mut args = env::args_os();
-    if args.next().is_some_and(|name| name == guard_name()) && args.next().is_none() {
-        // SAFETY: `start_program` passes the table as stdout.
+    if args.next().is_some_and(|name| name == guard_name()) {
+        if args.next().is_none_or(|layout| layout != LAYOUT) {
+            std::process::exit(1);
+        }
+        // SAFETY: `Guard::start` passes the table as stdout.
         let Ok(table) = map_table(Some(unsafe { BorrowedFd::borrow_raw(1) })) else {
             std::process::exit(1);
         };
@@ -132,6 +144,10 @@ impl Entry {
         let registry = match &mut *registry {
             Some(current) if current.owner == std::process::id() => {
                 if !current.guard.is_running() {
+                    // Something killed the guard, or the program could not
+                    // become one, as when the dynamic loader started it.
+                    // A fork works in both cases.
+                    current.file = None;
                     current.guard = Guard::start(current.table, current.file.as_ref())?;
                 }
                 current
@@ -155,8 +171,8 @@ impl Entry {
             .enumerate()
             .find(|(_, entry)| free(entry))
             .ok_or_else(|| io::Error::other(format!("more than {ENTRIES} live children")))?;
-        let grace = u32::try_from(grace.as_nanos().div_ceil(1_000_000)).unwrap_or(u32::MAX);
-        entry.grace_ms.store(grace, Ordering::Relaxed);
+        entry.grace_ms.store(milliseconds(grace), Ordering::Relaxed);
+        entry.asked.store(0, Ordering::Relaxed);
         entry.group.store(RESERVED, Ordering::SeqCst);
         registry.used = registry.used.max(index + 1);
         Ok(Self(entry))
@@ -166,12 +182,23 @@ impl Entry {
     pub(super) fn group(&self) -> &'static AtomicI32 {
         &self.0.group
     }
+
+    /// Fino has sent SIGTERM. If it is killed now, the guard waits for the
+    /// rest of the grace period and does not ask again.
+    pub(super) fn asked(&self, left: Duration) {
+        self.0.grace_ms.store(milliseconds(left), Ordering::Relaxed);
+        self.0.asked.store(1, Ordering::SeqCst);
+    }
 }
 
 impl Drop for Entry {
     fn drop(&mut self) {
         self.0.group.store(FREE, Ordering::SeqCst);
     }
+}
+
+fn milliseconds(duration: Duration) -> u32 {
+    u32::try_from(duration.as_nanos().div_ceil(1_000_000)).unwrap_or(u32::MAX)
 }
 
 /// Shared memory that a program can be started with.
@@ -215,7 +242,7 @@ impl Guard {
             (Some(program), Some(file)) => {
                 let ended = ended.try_clone()?.into();
                 spawn_guard(
-                    &Command::new(program),
+                    Command::new(program).arg(LAYOUT),
                     guard_name(),
                     ended,
                     file.try_clone()?,
@@ -313,7 +340,8 @@ fn kill_groups(table: &Table) {
                 continue;
             }
             let in_grace = elapsed < slot.grace_ms.load(Ordering::Relaxed).into();
-            let signal = match (in_grace, first) {
+            let ask = first && slot.asked.load(Ordering::SeqCst) == 0;
+            let signal = match (in_grace, ask) {
                 // Repeat this until the group is gone. On macOS a process that
                 // is being forked can miss a signal sent to its group (#305),
                 // and EPERM means that only zombies are left.
@@ -353,7 +381,7 @@ unsafe fn close_from(first: c_int) {
         if libc::syscall(libc::SYS_close_range, first, u32::MAX, 0) == 0 {
             return;
         }
-        for descriptor in first..libc::getdtablesize() {
+        for descriptor in first..libc::getdtablesize().min(CLOSED_ONE_BY_ONE) {
             libc::close(descriptor);
         }
     }
