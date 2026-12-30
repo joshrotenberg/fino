@@ -117,14 +117,14 @@ return 0
 }
 
 #[test]
-fn child_pipes_and_exit_do_not_wait_for_a_poll_interval() -> mlua::Result<()> {
+fn child_pipes_do_not_wait_for_a_poll_interval() -> mlua::Result<()> {
     // The child starts another program before each reply, which gives the
     // script the time to go to sleep first.
     let quick = run(r#"
 local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx = ...
-local trips, exits = {}, {}
+local trips = {}
 task.scope(ctx, function(scope)
     local echo = "while read -r line; do sleep 0; echo \"$line\"; done"
     local child = process.spawn(ctx, scope, {"sh", "-c", echo})
@@ -142,6 +142,27 @@ task.scope(ctx, function(scope)
     child.close_stdin()
     assert(child.read_stdout() == nil)
     assert(child.wait().success)
+end)
+table.sort(trips)
+return trips[#trips // 10]
+"#)?;
+    assert!(
+        quick < POLL,
+        "nine in ten round trips through a pipe took over {quick} s"
+    );
+    Ok(())
+}
+
+// Other Unix systems poll for a child's exit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_exit_does_not_wait_for_a_poll_interval() -> mlua::Result<()> {
+    let quick = run(r#"
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = ...
+local exits = {}
+task.scope(ctx, function(scope)
     for index = 1, 100 do
         local ending = process.spawn(ctx, scope, {"sleep", "0"})
         local before = os.clock()
@@ -149,13 +170,12 @@ task.scope(ctx, function(scope)
         exits[index] = os.clock() - before
     end
 end)
-table.sort(trips)
 table.sort(exits)
-return math.max(trips[#trips // 10], exits[#exits // 10])
+return exits[#exits // 10]
 "#)?;
     assert!(
         quick < POLL,
-        "nine in ten round trips through a pipe, or waits for an exit, took over {quick} s"
+        "nine in ten waits for an exit took over {quick} s"
     );
     Ok(())
 }
