@@ -2,17 +2,19 @@
 -- fino: script
 -- Fetch the URLs on stdin, at most N at once, and print the bodies in the input order.
 -- A URL that has not finished after TIMEOUT_SECONDS for the whole list, 300 without it, counts as failed.
+-- Exits with 1 when a URL fails, and 2 for wrong usage.
 -- Usage: fino fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt
 -- Replaces: `xargs -n 1 -P 4 curl -fsS < urls.txt`, which mixes the bodies (shell)
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 local workers = tonumber(argv[1]) or 0
 local timeout = tonumber(argv[2] or "300") or 0
 local usage = "usage: fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt, with N from 1 to 32"
-assert(workers >= 1 and workers <= 32 and timeout > 0 and timeout < math.huge, usage)
+if not (workers >= 1 and workers <= 32 and timeout > 0 and timeout < 2 ^ 53) then process.exit(ctx, 2, usage) end
 local urls: {string} = {}
 for line in function() return io.read_line(ctx) end do
     for url in string.gmatch(line, "%S+") do
@@ -57,4 +59,4 @@ for index, url in urls do
         io.write_error_line(ctx, `{url}: {string.split(reason, "\n")[1]}`)
     end
 end
-assert(failed == 0, `{failed} of {#urls} URLs failed`)
+if failed > 0 then process.exit(ctx, 1, `{failed} of {#urls} URLs failed`) end

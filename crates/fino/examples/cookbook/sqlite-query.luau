@@ -6,10 +6,12 @@
 -- Replaces: `sqlite3 -header -column shop.db 'SELECT * FROM items'` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local sqlite = require("@fino/sqlite")
 local ctx, argv = host.arguments(...)
 local usage = "usage: sqlite-query.luau DATABASE SQL [VALUE ...]"
-local database, sql = assert(argv[1], usage), assert(argv[2], usage)
+if #argv < 2 then process.exit(ctx, 2, usage) end
+local database, sql = argv[1], argv[2]
 
 local function show(cell: sqlite.Value): string
     if type(cell) == "table" then

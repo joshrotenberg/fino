@@ -56,20 +56,20 @@ stderr_contains = 'fs.list "backups"'
 name = "source without a name"
 args = [".", "backups", "7", "2026-01-03"]
 files = { "backups/" = "" }
-status = 1
-stderr_contains = '"." has no name to use for the backup'
+status = 2
+stderr = "\".\" has no name to use for the backup\n"
 
 [[case]]
 name = "keep nothing"
 args = ["--prune", "notes", "backups", "0"]
-status = 1
-stderr_contains = 'KEEP must be a whole number from 1, not "0"'
+status = 2
+stderr = "KEEP must be a whole number from 1, not \"0\"\n"
 
 [[case]]
 name = "date in another format"
 args = ["notes", "backups", "7", "3 Jan"]
-status = 1
-stderr_contains = 'DATE must be a day such as 2026-01-31, not "3 Jan"'
+status = 2
+stderr = "DATE must be a day such as 2026-01-31, not \"3 Jan\"\n"
 
 [[case]]
 name = "backup with a later date"
@@ -82,5 +82,5 @@ stderr_contains = "notes-2027-01-01 is later than the new backup of 2026-01-03, 
 name = "date that is not in the calendar"
 args = ["notes", "backups", "7", "2026-13-99"]
 files = { "notes/a.txt" = "a", "backups/" = "" }
-status = 1
-stderr_contains = 'DATE must be a day such as 2026-01-31, not "2026-13-99"'
+status = 2
+stderr = "DATE must be a day such as 2026-01-31, not \"2026-13-99\"\n"

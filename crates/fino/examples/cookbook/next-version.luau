@@ -2,6 +2,7 @@
 -- fino: script
 -- Print the next semantic version, from the Conventional Commits since the last vX.Y.Z tag.
 -- A breaking change raises the major version, feat the minor version and any other commit the patch.
+-- Exits with 1 when there are no commits since that tag.
 -- Usage: fino next-version.luau
 -- Replaces: `git describe --tags --abbrev=0 | awk -F. '{print $1 "." $2 "." $3 + 1}'` (shell)
 local host = require("@fino/host")
@@ -48,7 +49,7 @@ for _, message in string.split(git("log", "-z", "--no-show-signature", "--format
 end
 
 if count == 0 then
-    error(`no commits since {last}`, 0)
+    process.exit(ctx, 1, `no commits since {last}`)
 elseif breaking then
     major, minor, patch = major + 1, 0, 0
 elseif feature then

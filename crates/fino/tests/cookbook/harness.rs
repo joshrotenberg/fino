@@ -79,6 +79,7 @@ struct Case {
     stdout: Option<Content>,
     stdout_json: Option<String>,
     stdout_matches: Option<String>,
+    stderr: Option<String>,
     stderr_contains: Option<String>,
     #[serde(default)]
     after: BTreeMap<String, Content>,
@@ -240,8 +241,14 @@ fn validate(script: &str, manifest: &Manifest) -> Result<(), String> {
         if outputs.iter().filter(|given| **given).count() > 1 {
             return fail("give only one of stdout, stdout_json and stdout_matches");
         }
-        if case.status != 0 && case.stderr_contains.as_deref().unwrap_or("").is_empty() {
-            return fail("a case with a nonzero status needs stderr_contains");
+        if case.stderr.is_some() && case.stderr_contains.is_some() {
+            return fail("give only one of stderr and stderr_contains");
+        }
+        if case.status != 0
+            && case.stderr.is_none()
+            && case.stderr_contains.as_deref().unwrap_or("").is_empty()
+        {
+            return fail("a case with a nonzero status needs stderr or stderr_contains");
         }
         if case.stop && case.client.is_empty() {
             return fail("stop needs client requests");
@@ -757,13 +764,18 @@ fn run_case(root: &Path, script: &Script, case: &Case) -> Result<(), String> {
     }
     compare_stdout(case, &finished.stdout, &expand, &mut problems)?;
     let stderr = String::from_utf8_lossy(&finished.stderr).replace("\r\n", "\n");
-    match &case.stderr_contains {
-        Some(fragment) if !stderr.contains(&place.expand(fragment)) => problems.push(format!(
+    match (&case.stderr, &case.stderr_contains) {
+        (Some(exact), _) if stderr != place.expand(exact) => problems.push(format!(
+            "stderr is not {:?}\nstderr was:\n{}",
+            place.expand(exact),
+            indent(&stderr)
+        )),
+        (_, Some(fragment)) if !stderr.contains(&place.expand(fragment)) => problems.push(format!(
             "stderr does not contain {:?}\nstderr was:\n{}",
             place.expand(fragment),
             indent(&stderr)
         )),
-        None if !stderr.is_empty() => {
+        (None, None) if !stderr.is_empty() => {
             problems.push(format!("unexpected stderr:\n{}", indent(&stderr)));
         }
         _ => {}

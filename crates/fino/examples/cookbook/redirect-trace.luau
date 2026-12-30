@@ -6,10 +6,11 @@
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
-local first = assert(argv[1], "usage: redirect-trace.luau URL")
+local first = argv[1] or process.exit(ctx, 2, "usage: redirect-trace.luau URL")
 local MAX_HOPS = 10
 
 -- A location can be a full URL, start at the host, or be relative to the page.

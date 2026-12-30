@@ -51,7 +51,7 @@ args = ["{http}/a.txt", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a8
 files = { "out.txt" = "old\n" }
 http = [{ path = "/a.txt", body = "changed\n" }]
 status = 1
-stderr_contains = "out.txt was not written: expected SHA-256 bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"
+stderr = "out.txt was not written: expected SHA-256 bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7, got 7f8b1dfc466b6249f06cbe55c9174df2578e7754da793fded244ef5cba2a38f1\n"
 
 [[case]]
 name = "error status"
@@ -70,5 +70,11 @@ stderr_contains = "more than 5 redirects"
 [[case]]
 name = "digest that is cut off"
 args = ["{http}/a.txt", "out.txt", "bfb4de38"]
-status = 1
-stderr_contains = "SHA256 must be 64 hexadecimal characters"
+status = 2
+stderr = "SHA256 must be 64 hexadecimal characters\n"
+
+[[case]]
+name = "usage"
+args = ["{http}/a.txt", "out.txt"]
+status = 2
+stderr = "usage: download.luau URL FILE SHA256\n"

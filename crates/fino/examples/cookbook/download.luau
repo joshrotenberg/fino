@@ -2,6 +2,7 @@
 -- fino: script
 -- Download a file and keep it only when its SHA-256 matches.
 -- Follows up to 5 redirects, also to another host. Files can have up to 16 MiB.
+-- Exits with 1 when the digest differs, and 2 for wrong usage.
 -- Usage: fino download.luau URL FILE SHA256
 -- Replaces: `curl -fsSL -o FILE URL && echo "SHA256  FILE" | sha256sum -c` (shell)
 local fs = require("@fino/fs")
@@ -9,12 +10,14 @@ local hash = require("@fino/hash")
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 local usage = "usage: download.luau URL FILE SHA256"
-local url, file = assert(argv[1], usage), assert(argv[2], usage)
-local expected = string.lower(assert(argv[3], usage))
-assert(#expected == 64 and string.find(expected, "%X") == nil, "SHA256 must be 64 hexadecimal characters")
+if #argv < 2 then process.exit(ctx, 2, usage) end
+local url, file = argv[1], argv[2]
+local expected = string.lower(argv[3] or process.exit(ctx, 2, usage))
+if #expected ~= 64 or string.find(expected, "%X") then process.exit(ctx, 2, "SHA256 must be 64 hexadecimal characters") end
 
 -- A location can be a full URL, start at the host, or be relative to the page.
 local function following(response: http.Response, from: string): string
@@ -55,6 +58,8 @@ task.with_timeout(ctx, 300, function()
 end)
 local contents = table.concat(parts)
 local actual = hash.sha256(contents)
-assert(actual == expected, `{file} was not written: expected SHA-256 {expected}, got {actual}`)
+if actual ~= expected then
+    process.exit(ctx, 1, `{file} was not written: expected SHA-256 {expected}, got {actual}`)
+end
 fs.write(ctx, file, contents)
 io.write_line(ctx, `{file}: {#contents} bytes, SHA-256 matches`)

@@ -7,6 +7,7 @@ local base64 = require("@fino/base64")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local TYPES: {[string]: string} = {
@@ -20,7 +21,7 @@ local TYPES: {[string]: string} = {
     webp = "image/webp",
 }
 
-local file = argv[1] or error("usage: data-uri.luau IMAGE")
+local file = argv[1] or process.exit(ctx, 2, "usage: data-uri.luau IMAGE")
 local extension = string.lower(string.match(file, "%.(%w+)$") or "")
-local mediaType = TYPES[extension] or error(`{file} has no known image extension, such as .png or .svg`)
+local mediaType = TYPES[extension] or process.exit(ctx, 2, `{file} has no known image extension, such as .png or .svg`)
 io.write_line(ctx, `data:{mediaType};base64,{base64.encode(fs.read(ctx, file))}`)

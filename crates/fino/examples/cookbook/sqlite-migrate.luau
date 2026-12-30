@@ -8,10 +8,12 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local sqlite = require("@fino/sqlite")
 local ctx, argv = host.arguments(...)
 local usage = "usage: sqlite-migrate.luau DATABASE DIRECTORY"
-local database, directory = assert(argv[1], usage), assert(argv[2], usage)
+if #argv < 2 then process.exit(ctx, 2, usage) end
+local database, directory = argv[1], argv[2]
 local versions: {number}, names: {[number]: string} = {}, {}
 for _, entry in fs.list(ctx, directory) do
     if string.find(entry.name, "%.sql$") then

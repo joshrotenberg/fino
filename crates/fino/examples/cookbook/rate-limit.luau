@@ -2,6 +2,7 @@
 -- fino: script
 -- Run a command for each line on stdin, and start at most N per second.
 -- The line is the last argument of the command. Empty lines are skipped.
+-- Exits with 1 when a command fails, and 2 for wrong usage.
 -- Usage: fino rate-limit.luau N COMMAND [ARG ...] < items.txt
 -- Replaces: `while read -r id; do ./sync "$id" < /dev/null; sleep 0.2; done < ids.txt` (shell)
 local host = require("@fino/host")
@@ -11,8 +12,8 @@ local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
 local usage = "usage: rate-limit.luau N COMMAND [ARG ...] < items.txt"
-local rate = tonumber(argv[1]) or error(usage, 0)
-assert(rate > 0 and #argv >= 2, usage)
+local rate = tonumber(argv[1]) or process.exit(ctx, 2, usage)
+if not (rate > 0 and 1 / rate < math.huge and #argv >= 2) then process.exit(ctx, 2, usage) end
 
 local total, failed = 0, 0
 task.scope(ctx, function(scope)
@@ -34,5 +35,5 @@ task.scope(ctx, function(scope)
     end
 end)
 if failed > 0 then
-    error(`{failed} of {total} items failed`, 0)
+    process.exit(ctx, 1, `{failed} of {total} items failed`)
 end
