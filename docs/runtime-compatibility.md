@@ -290,7 +290,7 @@ Both `exec` implementations ran the same [strict seven-case fixture](../crates/f
 The adapter delegates to `ctx.process.run`. Fino's CLI grants access through the standard Unix provider. Embedded hosts can [grant their own provider](runtime-namespaces.md#captured-lune-processes) on other platforms. [Adapter tests](../crates/fino/tests/lune_process.rs) cover strict CLI checks and execution, a host-supplied `run` and rejection of source and bytecode bundles without the target VM grant.
 
 - **Live children.** Fino's scoped [`@fino/process.spawn`](../crates/fino/examples/runtime-compat/fino.luau) and Lune's [`@lune/process.create`](../crates/fino/examples/runtime-compat/lune.luau) read `ready`, replied, closed stdin, read the echo through EOF and collected a successful exit. Lute's `run` returns a completed result.
-- **Deadlines.** Fino's native `run` raised a timeout with `timeout_ms = 100`. A [separate Unix test](../crates/fino/tests/unix_process.rs#L581) verifies child reaping. Neither pinned upstream capture call has a deadline option. Lune exposes `kill` on its live `create` handle.
+- **Deadlines.** Fino's native `run` raised a timeout with `timeout = 0.1`. A [separate Unix test](../crates/fino/tests/unix_process.rs#L592) verifies child reaping. Neither pinned upstream capture call has a deadline option. Lune exposes `kill` on its live `create` handle.
 
 ## Scheduler and loopback HTTP
 

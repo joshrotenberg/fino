@@ -1,6 +1,6 @@
 # MCP tool search and isolated execution
 
-The local MCP artifact supplies a tool name, description, input and output schemas, declared capabilities, and an inventory of bundled modules. `fino --mcp mcp inspect` exposes that metadata directly from the manifest. The file-summary artifact was copied to an empty workspace, granted a local input directory, and called over stdio and Streamable HTTP. [Artifact commands](../README.md#publish-a-local-tool-artifact) · [Relocation tests](../crates/fino/tests/mcp_publish.rs)
+The local MCP artifact supplies a tool name, description, input and output schemas, declared capabilities, and an inventory of bundled modules. `fino --mcp mcp inspect` exposes that metadata directly from the manifest. The file-summary artifact was copied to an empty workspace, granted a local input directory, and called over stdio and Streamable HTTP. [Artifact commands](guide/mcp.md#publish-a-local-tool-artifact) · [Relocation tests](../crates/fino/tests/mcp_publish.rs)
 
 ## Search by description
 
