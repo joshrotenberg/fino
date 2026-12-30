@@ -15,7 +15,8 @@ local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
 local file = argv[1] or process.exit(ctx, 2, "usage: mock-api.luau ROUTES_FILE [PORT]")
-local port = tonumber(argv[2] or "0") or process.exit(ctx, 2, "PORT must be a number")
+local port = tonumber(argv[2] or "0") or -1
+if not (port >= 0 and port <= 65535 and port % 1 == 0) then process.exit(ctx, 2, "PORT must be a whole number from 0 to 65535") end
 
 type Reply = {status: number, body: string}
 local replies: {[string]: Reply} = {}

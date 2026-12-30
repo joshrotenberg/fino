@@ -47,3 +47,10 @@ name = "usage"
 args = ["old.json"]
 status = 2
 stderr = "usage: json-diff.luau OLD NEW\n"
+
+[[case]]
+name = "missing file"
+args = ["old.json", "new.json"]
+files = { "old.json" = "{}" }
+status = 2
+stderr = "new.json is not a file\n"

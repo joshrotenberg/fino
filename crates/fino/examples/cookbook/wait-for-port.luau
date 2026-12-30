@@ -17,7 +17,7 @@ local port = tonumber(argv[2]) or process.exit(ctx, 2, usage)
 local timeout = tonumber(argv[3] or "30") or process.exit(ctx, 2, usage)
 
 if not (port % 1 == 0 and port >= 1 and port <= 65535) then process.exit(ctx, 2, "PORT must be a whole number from 1 to 65535") end
-if not (timeout > 0 and timeout < math.huge) then process.exit(ctx, 2, "TIMEOUT_SECONDS must be more than 0") end
+if not (timeout > 0 and timeout < 2 ^ 53) then process.exit(ctx, 2, "TIMEOUT_SECONDS must be more than 0 and less than 2^53") end
 
 -- The deadline is around the scope, so it also ends an attempt that gets no answer.
 local ready = pcall(task.with_timeout, ctx, timeout, function()

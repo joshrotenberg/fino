@@ -2,7 +2,7 @@
 -- fino: script
 -- Write a SHA256SUMS file for a directory, or verify the files against it.
 -- Files can have up to 16 MiB. Symlinks are not listed.
--- Exits with 1 when a file does not match, and 2 for wrong usage or a list that cannot be read.
+-- Exits with 1 when a file does not match, and 2 for wrong usage or a list that is missing, empty or damaged.
 -- Usage: fino checksums.luau [--check] DIRECTORY
 -- Replaces: `sha256sum * > SHA256SUMS` and `sha256sum -c SHA256SUMS` (shell)
 local fs = require("@fino/fs")
@@ -38,6 +38,10 @@ if not check then
     return
 end
 
+local metadata = fs.metadata(ctx, list)
+if metadata == nil or metadata.kind == "directory" then
+    process.exit(ctx, 2, `{list} is not a file`)
+end
 local total, bad = 0, 0
 for number, line in fs.read_lines(ctx, list) do
     -- An asterisk before the name marks a file that sha256sum read in binary mode.
@@ -47,10 +51,10 @@ for number, line in fs.read_lines(ctx, list) do
         return -- so that the checker knows that the values below are not nil
     end
     local file = path.join(ctx, root, name)
-    local result, metadata = "OK", fs.metadata(ctx, file)
-    if metadata == nil then
+    local result, found = "OK", fs.metadata(ctx, file)
+    if found == nil then
         result = "MISSING"
-    elseif (metadata.size or 0) > LIMIT then
+    elseif (found.size or 0) > LIMIT then
         result = "TOO LARGE (over 16 MiB)"
     elseif digest(file) ~= string.lower(expected) then
         result = "FAILED"

@@ -13,8 +13,10 @@ local ctx, argv = host.arguments(...)
 local usage = "usage: tcp-send.luau HOST PORT LINE [TIMEOUT_SECONDS]"
 if #argv < 3 then process.exit(ctx, 2, usage) end
 local address, line = argv[1], argv[3]
-local port = tonumber(argv[2]) or process.exit(ctx, 2, "PORT must be a number")
-local timeout = tonumber(argv[4] or "5") or process.exit(ctx, 2, "TIMEOUT_SECONDS must be a number")
+local port = tonumber(argv[2]) or 0
+local timeout = tonumber(argv[4] or "5") or 0
+if not (port >= 1 and port <= 65535 and port % 1 == 0) then process.exit(ctx, 2, "PORT must be a whole number from 1 to 65535") end
+if not (timeout > 0 and timeout < 2 ^ 53) then process.exit(ctx, 2, "TIMEOUT_SECONDS must be more than 0 and less than 2^53") end
 
 local reply = ""
 task.with_timeout(ctx, timeout, function()

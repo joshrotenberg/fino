@@ -62,4 +62,10 @@ response = "one\n"
 name = "port that is not a number"
 args = [".", "http"]
 status = 2
-stderr = "PORT must be a number\n"
+stderr = "PORT must be a whole number from 0 to 65535\n"
+
+[[case]]
+name = "port out of range"
+args = [".", "70000"]
+status = 2
+stderr = "PORT must be a whole number from 0 to 65535\n"

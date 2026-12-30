@@ -3,7 +3,7 @@
 -- Print the value at a path such as items.0.name in a JSON file.
 -- Text is printed without quotes. Other values are printed as JSON. Array positions start at 0.
 -- A key that contains a dot cannot be reached.
--- Exits with 1 when there is nothing at the path, and 2 for wrong usage or a file that is not JSON.
+-- Exits with 1 when there is nothing at the path, and 2 for wrong usage or a file that is missing or not JSON.
 -- Usage: fino json-get.luau FILE PATH
 -- Replaces: `jq -r '.items[0].name' order.json` (shell)
 local fs = require("@fino/fs")
@@ -17,6 +17,10 @@ if #argv ~= 2 then
     process.exit(ctx, 2, "usage: json-get.luau FILE PATH")
 end
 local file, path = argv[1], argv[2]
+local metadata = fs.metadata(ctx, file)
+if metadata == nil or metadata.kind == "directory" then
+    process.exit(ctx, 2, `{file} is not a file`)
+end
 
 -- Some Windows editors start a file with a byte order mark, which json.decode refuses.
 local ok, value = pcall(json.decode, (string.gsub(fs.read(ctx, file), "^\xEF\xBB\xBF", "")))

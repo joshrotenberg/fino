@@ -88,3 +88,9 @@ stderr = "usage: fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt, with N from 1 to
 name = "usage"
 status = 2
 stderr = "usage: fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt, with N from 1 to 32\n"
+
+[[case]]
+name = "timeout that is too large"
+args = ["1", "1e19"]
+status = 2
+stderr = "usage: fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt, with N from 1 to 32\n"

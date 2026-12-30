@@ -99,3 +99,9 @@ response = "saved\n"
 name = "usage"
 status = 2
 stderr = "usage: webhook-receiver.luau FILE [PORT]\n"
+
+[[case]]
+name = "port out of range"
+args = ["events.jsonl", "70000"]
+status = 2
+stderr = "PORT must be a whole number from 0 to 65535\n"

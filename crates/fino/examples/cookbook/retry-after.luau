@@ -14,7 +14,7 @@ local ctx, argv = host.arguments(...)
 local usage = "usage: retry-after.luau URL [ATTEMPTS] [TIMEOUT_SECONDS]"
 local url = argv[1] or process.exit(ctx, 2, usage)
 local attempts, timeout = tonumber(argv[2] or "5") or 0, tonumber(argv[3] or "60") or 0
-if not (attempts >= 1 and attempts % 1 == 0 and timeout > 0 and timeout < math.huge) then process.exit(ctx, 2, usage) end
+if not (attempts >= 1 and attempts % 1 == 0 and timeout > 0 and timeout < 2 ^ 53) then process.exit(ctx, 2, usage) end
 local MAX_WAIT = 300
 -- The header holds seconds, or a date such as "Wed, 21 Oct 2026 07:28:00 GMT".
 local function delay(headers: {http.Header}): number

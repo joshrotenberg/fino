@@ -95,3 +95,9 @@ stderr = "usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]\n"
 name = "no files"
 status = 2
 stderr = "usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]\n"
+
+[[case]]
+name = "timeout that is too large"
+args = ["--timeout", "1e19", "a.md"]
+status = 2
+stderr = "usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]\n"

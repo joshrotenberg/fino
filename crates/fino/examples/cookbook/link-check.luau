@@ -15,7 +15,7 @@ local ctx, argv = host.arguments(...)
 
 local timeout = if argv[1] == "--timeout" then tonumber(argv[2]) or 0 else 10
 local files = if argv[1] == "--timeout" then table.move(argv, 3, #argv, 1, {}) else argv
-if #files == 0 or not (timeout > 0 and timeout < math.huge) then
+if #files == 0 or not (timeout > 0 and timeout < 2 ^ 53) then
     process.exit(ctx, 2, "usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]")
 end
 local urls: {string} = {}

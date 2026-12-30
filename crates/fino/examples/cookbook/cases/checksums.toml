@@ -87,3 +87,10 @@ args = ["dist"]
 files = { "dist/a\\b" = "abc" }
 stdout = "1 files in dist/SHA256SUMS\n"
 after = { "dist/SHA256SUMS" = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a\\b\n" }
+
+[[case]]
+name = "missing list"
+args = ["--check", "dist"]
+files = { "dist/a.txt" = "a\n" }
+status = 2
+stderr = "dist{sep}SHA256SUMS is not a file\n"

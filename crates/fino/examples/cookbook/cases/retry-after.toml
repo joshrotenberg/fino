@@ -123,3 +123,9 @@ task.scope(ctx, function(scope)
     scope.cancel()
 end)
 """
+
+[[case]]
+name = "timeout that is too large"
+args = ["http://127.0.0.1:{closed_port}/", "1", "1e19"]
+status = 2
+stderr = "usage: retry-after.luau URL [ATTEMPTS] [TIMEOUT_SECONDS]\n"

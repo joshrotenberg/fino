@@ -13,7 +13,7 @@ local ctx, argv = host.arguments(...)
 
 local usage = "usage: rate-limit.luau N COMMAND [ARG ...] < items.txt"
 local rate = tonumber(argv[1]) or process.exit(ctx, 2, usage)
-if not (rate > 0 and #argv >= 2) then process.exit(ctx, 2, usage) end
+if not (rate > 0 and 1 / rate < math.huge and #argv >= 2) then process.exit(ctx, 2, usage) end
 
 local total, failed = 0, 0
 task.scope(ctx, function(scope)

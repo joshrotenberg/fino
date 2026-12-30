@@ -50,3 +50,9 @@ name = "usage"
 args = ["order.json"]
 status = 2
 stderr = "usage: json-get.luau FILE PATH\n"
+
+[[case]]
+name = "missing file"
+args = ["order.json", "items"]
+status = 2
+stderr = "order.json is not a file\n"
