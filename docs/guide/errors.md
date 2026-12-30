@@ -113,10 +113,58 @@ Things to know:
 - `pcall` does not stop an exit. The function that caught it ends at its next call, loop step or return, so code that cleans up after a `pcall` does not run.
 - Task scopes close first. Their programs, connections and temporary files are released, and open SQLite transactions roll back. Put resources in a [task scope](concurrency.md) to release them on every path. A clean-up that fails during an exit is not reported.
 - A message gets a newline if it does not end in one. A status that is not an integer from 0 to 255, or a message that is not a string, raises an ordinary error.
-- `fino check` does not treat a bare call as the end of a branch. Write `return process.exit(...)` or `value or process.exit(...)` when the code after it depends on that.
+- `fino check` does not treat a bare call as the end of a branch. [Exit in the middle of a script](#exit-in-the-middle-of-a-script) shows what to write when the code after it depends on that.
 - In the `-i` prompt, an exit ends Fino. `fino repl --stdio` reports it as an error and keeps the session. A tool that `fino mcp serve` runs cannot exit. The call fails and the server continues.
 
 An exit also has rules in [project tasks](tasks.md#end-a-task-early), in [tests](testing.md#test-code-that-exits) and in [Rust hosts](embedding.md#receive-an-exit). [CLI and embedding tests](../../crates/fino/tests/script_exit.rs)
+
+## Exit in the middle of a script
+
+After `if count == nil then process.exit(...) end`, the checker still counts `count` as a possible `nil`. Two forms avoid that. Use `value or process.exit(...)` for a missing value. For any other test, put `error("unreachable")` after the exit. It never runs, and it tells the checker that the branch ends.
+
+<!-- sample: file=bars.luau -->
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+
+local label = argv[2] or process.exit(ctx, 2, "usage: fino bars.luau COUNT LABEL")
+local count = tonumber(argv[1])
+if count == nil or count < 1 then
+    process.exit(ctx, 2, `{argv[1]} is not a count`)
+    error("unreachable")
+end
+print(label, string.rep("#", count))
+```
+
+```sh
+fino bars.luau 3 tea
+fino bars.luau x tea || echo "status $?"
+fino bars.luau || echo "status $?"
+```
+
+<!-- sample: output -->
+
+```text
+tea	###
+status 2
+status 2
+```
+
+<!-- sample: stderr -->
+
+```text
+x is not a count
+usage: fino bars.luau COUNT LABEL
+```
+
+`return process.exit(...)` works when the script runs, and it passes the check in a function whose written return type is one value, such as `: number`. In the main body of a script and in other functions, the check can reject it. The message is one of these:
+
+- `Expected this to be '()', but got 'never'`, or the same with other types in place of `()`.
+- `Expected this to be unreachable, but got 'string'`, with the type of a later `return`. It points at that `return`, not at the exit.
 
 ## Raise an error
 
@@ -149,7 +197,7 @@ false	port 70000 is out of range
 
 ## Catch an error
 
-`pcall(f, ...)` calls `f` and returns `true` and the results, or `false` and the error. Errors from Fino's own functions are not strings, so convert them with `tostring`. The first line has the message and the rest is the traceback.
+`pcall(f, ...)` calls `f` and returns `true` and the results, or `false` and the error. The text of a caught error is its message, without the `runtime error:` prefix and the traceback.
 
 ```luau
 --!strict
@@ -162,16 +210,38 @@ local ok, result = pcall(fs.read, ctx, "settings.txt")
 if ok then
     print(result)
 else
-    local message = string.split(tostring(result), "\n")[1]
-    print("using the defaults: " .. message)
+    print(`using the defaults: {result}`)
 end
 ```
 
 <!-- sample: output -->
 
 ```text
-using the defaults: runtime error: fs.read "settings.txt": No such file or directory (os error 2)
+using the defaults: fs.read "settings.txt": No such file or directory (os error 2)
 ```
+
+Errors from Fino's own functions are values whose `typeof` is `error`, not strings. `print` and string interpolation show their text. Call `tostring(err)` before you use one with a string function or `..`.
+
+To pass a caught error on, raise the same value with `error(err, 0)`. If nothing catches it, Fino prints it with its traceback.
+
+To print the traceback of an error that you handle, use `xpcall`:
+
+```luau
+--!strict
+local json = require("@fino/json")
+
+local function load_settings()
+    return json.decode("{")
+end
+
+xpcall(load_settings, function(err: any)
+    print(tostring(err) .. "\n" .. debug.traceback())
+end)
+```
+
+For an error inside `task.scope` or `task.with_timeout`, put the `xpcall` inside the body. The calls of the body are gone when the function returns.
+
+A message can have several lines. Lines at the end of a native error's message that have the form of a stack traceback are removed, even when they come from the output of another program. [Tests](../../crates/fino/tests/caught_errors.rs)
 
 `fino check` can reject `pcall(f, ...)` when `f` has optional parameters that you leave out. Put the call in a function instead: `pcall(function() return process.run(ctx, argv) end)`.
 

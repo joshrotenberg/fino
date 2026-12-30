@@ -55,7 +55,7 @@ print(pcall(function()
 end))
 
 local ok, message = pcall(jsonrpc.encode, {jsonrpc = "2.0", id = 1})
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:
@@ -78,7 +78,7 @@ The returned error has one of these codes:
 
 - `-32700`: the text is not valid JSON, or is larger than 16 MiB.
 - `-32600`: it is JSON but not a valid message. A batch gives this code too. So does a response with both `result` and `"error": null`, because `null` counts as present.
-- `-32000`: the message is valid but holds a value that Luau cannot represent, such as a whole number beyond plus or minus 9007199254740991.
+- `-32000`: the message is valid but holds a value that Luau cannot represent, such as an integer beyond plus or minus 9007199254740991.
 
 `null` becomes `json.null`, so an `id` that was sent as `null` is `json.null` and an absent one is `nil`.
 

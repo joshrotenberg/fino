@@ -97,7 +97,7 @@ print(run({"printf", "ok"}))
 print(pcall(run, {"sh", "-c", "echo broken >&2; exit 3"}))
 
 local started, reason = pcall(run, {"no-such-program"})
-print(started, string.split(tostring(reason), "\n")[1])
+print(started, reason)
 ```
 
 <!-- sample: output -->
@@ -136,6 +136,45 @@ fino wrapper.luau || echo "status $?"
 status 3
 ```
 
+## Pass standard input on
+
+A program does not share the standard input of the script. `process.run` gives it empty input unless you set `input`, and it raises no error for the input that the program did not get. To pass the input on, read it to the end first. This script runs the command in its arguments.
+
+<!-- sample: file=pass-input.luau -->
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local io = require("@fino/io")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+
+local parts: {string} = {}
+local part = io.read(ctx, 16384)
+while part ~= nil do
+    table.insert(parts, part)
+    part = io.read(ctx, 16384)
+end
+
+print("without input:", process.run(ctx, argv).stdout)
+print("with input:", process.run(ctx, argv, {input = table.concat(parts)}).stdout)
+```
+
+```sh
+printf 'tea\n' | fino pass-input.luau cat
+```
+
+<!-- sample: output -->
+
+```text
+without input:	
+with input:	tea
+
+```
+
+`input` can have up to 16 MiB. Captured output stops at 1 MiB unless you [allow more](#allow-more-output). The program starts after the input has ended, so this does not suit a program that asks questions at the terminal. The cookbook script [load-env](../../crates/fino/examples/cookbook/load-env.luau) reads the input only when `--stdin` asks for it.
+
 ## Set a directory, variables or a time limit
 
 ```luau
@@ -157,7 +196,7 @@ print(greeting.stdout)
 local ok, message = pcall(function()
     return process.run(ctx, {"sleep", "10"}, {timeout = 0.1})
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 <!-- sample: output -->
@@ -189,7 +228,7 @@ local command = {"head", "-c", "2000000", "/dev/zero"}
 local ok, reason = pcall(function()
     return process.run(ctx, command)
 end)
-print(ok, string.split(tostring(reason), "\n")[1])
+print(ok, reason)
 
 local result = process.run(ctx, command, {max_output = 4 * 1024 * 1024})
 print(#assert(result.stdout))
@@ -203,6 +242,66 @@ false	ctx.process.run: output-limit: combined output exceeded max_output
 ```
 
 For more than 16 MiB, let the program write to a file, or read its output in pieces with [`process.spawn`](../live-child.md).
+
+## Read the output line by line while the program runs
+
+`process.run` returns when the program has ended. To handle each line as it arrives, start the program with `process.spawn` in a [task scope](concurrency.md). `read_stdout` returns the next piece of output, and a piece can end in the middle of a line. Keep that part for the next piece.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local io = require("@fino/io")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+local function each_line(argv: {string}, handle: (line: string) -> ()): process.ExitStatus
+    local status: process.ExitStatus? = nil
+    task.scope(ctx, function(scope)
+        local child = process.spawn(ctx, scope, argv)
+        child.close_stdin()
+        scope.spawn(function()
+            for chunk in child.read_stderr do
+                io.write_error(ctx, chunk)
+            end
+        end)
+        local rest = ""
+        for chunk in child.read_stdout do
+            local lines = string.split(rest .. chunk, "\n")
+            rest = table.remove(lines) or ""
+            for _, line in lines do
+                handle(line)
+            end
+        end
+        if rest ~= "" then
+            handle(rest)
+        end
+        status = child.wait()
+    end)
+    return assert(status)
+end
+
+local started = ctx.task.now()
+local first: number? = nil
+local status = each_line({"sh", "-c", "echo building; sleep 2; echo testing; exit 3"}, function(line)
+    first = first or ctx.task.now() - started
+    print("> " .. line)
+end)
+print(status.success, status.status)
+print("first line before the end:", assert(first) < 2)
+```
+
+<!-- sample: output -->
+
+```text
+> building
+> testing
+false	3
+first line before the end:	true
+```
+
+The second task reads standard error, because a program that writes much there stops until someone reads it. Many programs hold their output back when it does not go to a terminal, so several lines can arrive together. An option of the program, such as `python3 -u`, or a [terminal](../live-child.md#pseudoterminals) avoids that. The cookbook script [prefix-output](../../crates/fino/examples/cookbook/prefix-output.luau) prints the lines of several programs at once.
 
 ## Use a shell pipeline
 

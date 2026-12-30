@@ -30,7 +30,7 @@ end
 print("error values kept", kept)
 
 local hostOk, hostError = pcall(json.decode, "{")
-print("host error", hostOk, tostring(hostError):match("^[^\n]*"))
+print("host error", hostOk, hostError)
 
 local overflowOk, overflow = pcall(recurse, 1)
 print("overflow", overflowOk, tostring(overflow):match("stack overflow") ~= nil)
@@ -95,7 +95,7 @@ fn caught_errors_keep_their_values_through_every_kind_of_frame() {
             Some(0),
             "table error\tfalse\ttable\t7\n\
              error values kept\t20000\n\
-             host error\tfalse\truntime error: json.decode: EOF while parsing an object at line 1 column 1\n\
+             host error\tfalse\tjson.decode: EOF while parsing an object at line 1 column 1\n\
              overflow\tfalse\ttrue\n\
              resumed\t1\n\
              coroutine error\tfalse\tfrom a coroutine\n\

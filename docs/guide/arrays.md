@@ -43,3 +43,40 @@ print(sorted[1].price)
 ```
 
 The checker infers the key and row types for grouping. Sorting uses an explicit Luau generic to connect the comparator's argument types with the array's element type. [Grouping source](../../crates/fino/stdlib/array.luau) · [Sorting source](../../crates/fino/stdlib/array-sort.luau)
+
+## Sort text
+
+`<` on strings, `table.sort` and `array.sort` with `<` compare bytes, not the alphabet of a language. Capital letters come before small ones, `é` comes after `z`, and `"10"` comes before `"9"`. `table.sort` changes the array itself, and `array.sort` returns a copy.
+
+```luau
+--!strict
+local array = require("@fino/array")
+
+local words = {"fig", "Pear", "éclair", "apple"}
+table.sort(words)
+print(table.concat(words, " "))
+
+local any_case = array.sort(function(a: string, b: string): boolean
+    return string.lower(a) < string.lower(b)
+end, words)
+print(table.concat(any_case, " "))
+
+local sizes = {"10", "9", "100"}
+table.sort(sizes)
+print(table.concat(sizes, " "))
+table.sort(sizes, function(a, b)
+    return assert(tonumber(a)) < assert(tonumber(b))
+end)
+print(table.concat(sizes, " "))
+```
+
+<!-- sample: output -->
+
+```text
+Pear apple fig éclair
+apple fig Pear éclair
+10 100 9
+9 10 100
+```
+
+`string.lower` changes only the letters A to Z, so `É` and `é` stay different. Fino has no function that sorts by the rules of a language. The cookbook script [semver-compare](../../crates/fino/examples/cookbook/semver-compare.luau) sorts version numbers.

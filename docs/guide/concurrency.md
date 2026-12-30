@@ -221,7 +221,7 @@ local ok, reason = pcall(function()
         print("step two", process.run(ctx, {"sleep", "10"}).success)
     end)
 end)
-print(ok, string.split(tostring(reason), "\n")[1])
+print(ok, reason)
 ```
 
 <!-- sample: output -->

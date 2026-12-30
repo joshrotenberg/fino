@@ -31,7 +31,7 @@ In a directory that holds only this script it prints:
 1
 ```
 
-A function reports a failure by raising an error. `pcall` catches it. The error is not always a string: `tostring(err)` gives its message, which can be followed by a stack trace, and `string.split(tostring(err), "\n")[1]` gives the first line.
+A function reports a failure by raising an error. `pcall` catches it. The error is not always a string: `tostring(err)` gives its message, and `print` shows it.
 
 Save an example as `example.luau`, check it with `fino check example.luau` and run it with `fino example.luau`.
 
@@ -78,10 +78,6 @@ These support the modules above. Scripts rarely need them.
 - [fs-walk](fs-walk.md): Holds the directory walker behind `fs.walk`.
 - [fs-watch](fs-watch.md): Holds the directory watcher that `@fino/fs` exports as `fs.watch`.
 - [io-types](io-types.md): Holds the context types for `@fino/io`.
-- [lua-wrapper-host](lua-wrapper-host.md): Runs Lua 5.4 libraries that were converted with `fino convert` and expect luv, dkjson and POSIX standard input.
-- [lua-wrapper-host/dkjson](lua-wrapper-host-dkjson.md): Returns the dkjson replacement from `@fino/lua-wrapper-host`.
-- [lua-wrapper-host/luv](lua-wrapper-host-luv.md): Returns the luv replacement from `@fino/lua-wrapper-host`.
-- [lua-wrapper-host/posix-stdin](lua-wrapper-host-posix-stdin.md): Returns the standard input replacement from `@fino/lua-wrapper-host`.
 - [path-types](path-types.md): Holds the context types for `@fino/path`.
 - [sse-parser](sse-parser.md): Decodes the text of an event stream for `@fino/sse`.
 - [task-types](task-types.md): Holds the types that `@fino/task` uses.

@@ -119,6 +119,10 @@ jobs:
         run: |
           cargo +1.100.1 test --locked --release -p fino --features mcp,sqlite --no-run \
             --message-format=json > "$RUNNER_TEMP/test-artifacts.json"
+          # Documentation samples run examples, and have no time for a first build.
+          cargo +1.100.1 build --locked -p fino --features mcp,sqlite --examples
+          CARGO=$(rustup which --toolchain 1.100.1 cargo)
+          export CARGO RUSTUP_TOOLCHAIN=1.100.1
           python3 release/runner_tests.py --runner "target/$PROFILE/fino" \
             --artifacts "$RUNNER_TEMP/test-artifacts.json" 2>&1 | tee "$RUNNER_TEMP/reports/runner-tests.log"
       - name: Compare pinned macOS runtimes

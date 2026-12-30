@@ -517,7 +517,7 @@ impl Decoder<'_> {
     }
 
     /// Parse the number at the cursor with the reference path's results:
-    /// correctly rounded, finite, and exact when it has no fractional part.
+    /// correctly rounded, finite, and exact when it is written as an integer.
     fn number(&mut self) -> Option<f64> {
         let text = self.text;
         let mut at = self.at;
@@ -589,7 +589,8 @@ impl Decoder<'_> {
 
         // Nineteen digits fit in a u64, so `mantissa` is exact up to there.
         let magnitude = if integer {
-            // An integer with more digits is out of range in any case.
+            // An integer with more digits is out of range in any case, and
+            // the reference path has the error.
             if count > 19 || mantissa > MAX_SAFE_INTEGER as u64 {
                 return self.unsupported();
             }
@@ -601,9 +602,6 @@ impl Decoder<'_> {
             } else {
                 mantissa as f64 * EXACT_POWERS[exponent as usize]
             }
-        } else if count <= 19 && exponent >= 0 && mantissa > 1 << 53 {
-            // At least 2^53, so it has no fractional part and is out of range.
-            return self.unsupported();
         } else if count <= 19 && (-18..0).contains(&exponent) {
             // Here the mantissa exceeds 2^53, so this quotient has at least
             // 57 bits. Its lowest bit can then record a remainder without
@@ -628,9 +626,6 @@ impl Decoder<'_> {
             };
             parsed
         };
-        if !integer && magnitude.fract() == 0.0 && magnitude > MAX_SAFE_INTEGER as f64 {
-            return self.unsupported();
-        }
         Some(if negative { -magnitude } else { magnitude })
     }
 

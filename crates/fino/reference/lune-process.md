@@ -12,6 +12,8 @@ Runs a program, waits for it to exit and returns its output. `program` is looked
 
 Raises when the program cannot start or when an argument or option is not supported. The errors from running it contain `ctx.process.run`, and [`process.run`](process.md) describes them.
 
+When a signal ends the program, `ok` is `true` and `code` is 0 if captured stderr is empty. Otherwise `ok` is `false` and `code` is 1. Use `process.run` to detect a signal.
+
 These points differ from Lune:
 
 - The `shell` option raises. Run the shell yourself, as in `exec("sh", {"-c", "ls | wc -l"})`.
@@ -20,7 +22,6 @@ These points differ from Lune:
 - `cwd` does not replace a leading `~` with the home directory.
 - Standard output and standard error together can have at most 1 MiB. More raises and the output is lost. `stdin` can have at most 16 MiB.
 - A background process that keeps the output open after the program has exited raises an error. Lune waits until the output closes.
-- When a signal ended the program, `ok` is `true` and `code` is 0. Lune does the same only when the program wrote nothing to standard error, and otherwise gives `ok = false` and `code = 1`. Use `process.run` to detect a signal.
 - While the program runs, other tasks in the script wait. In Lune, other threads continue.
 
 ```luau platforms=unix reason="`exec` raises an error on Windows"
@@ -72,6 +73,6 @@ Standard input for a program. The other two fields exist for scripts that set th
 How a program ended and what it wrote.
 
 - `ok`: `true` when `code` is 0.
-- `code`: the exit status, or 0 when a signal ended the program.
+- `code`: the exit status. For a program ended by a signal, 0 if captured stderr is empty or 1 otherwise.
 - `stdout`: everything the program wrote to standard output.
 - `stderr`: everything the program wrote to standard error.
