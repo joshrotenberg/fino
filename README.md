@@ -11,7 +11,7 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 ## Quickstart
 
-Build from the checkout root with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
+Build from the checkout root with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support. A build for another target needs that toolchain for the host as well, because the build compiles the standard modules with a host copy of Luau.
 
 ```sh
 cargo +1.100.1 build --locked -p fino --bin fino --features mcp,sqlite
