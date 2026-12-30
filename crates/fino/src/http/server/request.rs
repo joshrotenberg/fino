@@ -1,0 +1,501 @@
+//! Incremental parsing of one HTTP/1.x request in a connection's buffer.
+
+use std::mem::MaybeUninit;
+
+use hyper::StatusCode;
+
+use super::REQUEST_LIMIT;
+
+const MAX_FIELDS: usize = 100;
+const LINE_LIMIT: usize = 4096;
+const TRAILER_LIMIT: usize = 16 * 1024;
+
+/// A byte range relative to the start of the request.
+type Span = (u32, u32);
+
+fn span(buffer: &[u8], part: &[u8]) -> Span {
+    let start = part.as_ptr() as usize - buffer.as_ptr() as usize;
+    (start as u32, (start + part.len()) as u32)
+}
+
+fn slice(request: &[u8], span: Span) -> &[u8] {
+    &request[span.0 as usize..span.1 as usize]
+}
+
+pub(super) enum Progress {
+    /// More input is needed.
+    Partial,
+    Complete,
+    /// The request is rejected with this status.
+    Invalid(StatusCode),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum Framing {
+    #[default]
+    None,
+    Length(usize),
+    Chunked,
+}
+
+impl Framing {
+    pub(super) fn is_empty(self) -> bool {
+        matches!(self, Self::None | Self::Length(0))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Head {
+    method: Span,
+    target: Span,
+    pub(super) fields: Vec<(Span, Span)>,
+    /// Bytes from the start of the request through the blank line.
+    pub(super) length: usize,
+    /// The minor HTTP version, 0 or 1.
+    pub(super) version: u8,
+    pub(super) keep_alive: bool,
+    pub(super) framing: Framing,
+    pub(super) expects_continue: bool,
+    pub(super) is_head: bool,
+}
+
+fn tokens(value: &[u8]) -> impl Iterator<Item = &[u8]> {
+    value.split(|&byte| byte == b',').map(<[u8]>::trim_ascii)
+}
+
+fn decimal(value: &[u8]) -> Option<usize> {
+    if value.is_empty() || value.len() > 18 || !value.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(
+        value
+            .iter()
+            .fold(0, |total, digit| total * 10 + usize::from(*digit - b'0')),
+    )
+}
+
+impl Head {
+    /// Parse the head at the start of `buffer`. `scanned` remembers how far
+    /// earlier calls searched for the blank line that ends it, so a peer that
+    /// sends a byte at a time costs one pass over its head.
+    pub(super) fn parse(&mut self, buffer: &mut [u8], scanned: &mut usize) -> Progress {
+        let from = scanned.saturating_sub(2);
+        let ends = buffer[from..].windows(2).enumerate().any(|(at, pair)| {
+            pair[0] == b'\n'
+                && (pair[1] == b'\n'
+                    || (pair[1] == b'\r' && buffer.get(from + at + 2) == Some(&b'\n')))
+        });
+        *scanned = buffer.len();
+        if !ends {
+            return Progress::Partial;
+        }
+
+        let mut storage = [const { MaybeUninit::<httparse::Header<'_>>::uninit() }; MAX_FIELDS];
+        let mut request = httparse::Request::new(&mut []);
+        let length = match request.parse_with_uninit_headers(buffer, &mut storage) {
+            Ok(httparse::Status::Complete(length)) => length,
+            // Blank lines may precede the request line.
+            Ok(httparse::Status::Partial) => return Progress::Partial,
+            Err(httparse::Error::TooManyHeaders) => {
+                return Progress::Invalid(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE);
+            }
+            Err(_) => return Progress::Invalid(StatusCode::BAD_REQUEST),
+        };
+        let (Some(method), Some(target), Some(version)) =
+            (request.method, request.path, request.version)
+        else {
+            return Progress::Invalid(StatusCode::BAD_REQUEST);
+        };
+        self.method = span(buffer, method.as_bytes());
+        self.target = span(buffer, target.as_bytes());
+        self.version = version;
+        self.length = length;
+        self.is_head = method == "HEAD";
+        self.expects_continue = false;
+        self.fields.clear();
+
+        let mut content_length = None;
+        let mut chunked = None;
+        let mut close = false;
+        let mut persist = false;
+        for field in request.headers.iter() {
+            let name = field.name.as_bytes();
+            let value = field.value;
+            if name.eq_ignore_ascii_case(b"content-length") {
+                let Some(length) = decimal(value) else {
+                    return Progress::Invalid(StatusCode::BAD_REQUEST);
+                };
+                if content_length.is_some_and(|earlier| earlier != length) {
+                    return Progress::Invalid(StatusCode::BAD_REQUEST);
+                }
+                content_length = Some(length);
+            } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
+                chunked = Some(
+                    tokens(value)
+                        .last()
+                        .is_some_and(|coding| coding.eq_ignore_ascii_case(b"chunked")),
+                );
+            } else if name.eq_ignore_ascii_case(b"connection") {
+                for token in tokens(value) {
+                    close |= token.eq_ignore_ascii_case(b"close");
+                    persist |= token.eq_ignore_ascii_case(b"keep-alive");
+                }
+            } else if name.eq_ignore_ascii_case(b"expect") {
+                self.expects_continue = version == 1 && value.eq_ignore_ascii_case(b"100-continue");
+            }
+            self.fields.push((span(buffer, name), span(buffer, value)));
+        }
+        // A body with two framings, or one this server cannot delimit, could
+        // be read differently by an intermediary. Refuse it.
+        self.framing = match (chunked, content_length) {
+            (Some(true), None) if version == 1 => Framing::Chunked,
+            (Some(_), _) => return Progress::Invalid(StatusCode::BAD_REQUEST),
+            (None, Some(length)) => Framing::Length(length),
+            (None, None) => Framing::None,
+        };
+        self.keep_alive = if version == 1 {
+            !close
+        } else {
+            persist && !close
+        };
+        // Field names are case-insensitive. Luau sees them in lower case.
+        for &((start, end), _) in &self.fields {
+            buffer[start as usize..end as usize].make_ascii_lowercase();
+        }
+        Progress::Complete
+    }
+
+    pub(super) fn method<'a>(&self, request: &'a [u8]) -> &'a [u8] {
+        slice(request, self.method)
+    }
+
+    pub(super) fn target<'a>(&self, request: &'a [u8]) -> &'a [u8] {
+        slice(request, self.target)
+    }
+
+    pub(super) fn fields<'a>(
+        &'a self,
+        request: &'a [u8],
+    ) -> impl Iterator<Item = (&'a [u8], &'a [u8])> {
+        self.fields
+            .iter()
+            .map(move |&(name, value)| (slice(request, name), slice(request, value)))
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Chunk {
+    #[default]
+    Size,
+    Data(usize),
+    End,
+    Trailer,
+}
+
+/// The body that follows a parsed head.
+#[derive(Default)]
+pub(super) struct Body {
+    framing: Framing,
+    head: usize,
+    chunk: Chunk,
+    trailer: usize,
+    /// The payload of a chunked body, with its framing removed.
+    decoded: Vec<u8>,
+}
+
+fn line(input: &[u8]) -> Result<Option<(&[u8], usize)>, StatusCode> {
+    match input.iter().position(|&byte| byte == b'\n') {
+        Some(end) => {
+            let line = &input[..end];
+            Ok(Some((line.strip_suffix(b"\r").unwrap_or(line), end + 1)))
+        }
+        None if input.len() > LINE_LIMIT => Err(StatusCode::BAD_REQUEST),
+        None => Ok(None),
+    }
+}
+
+fn chunk_size(line: &[u8]) -> Option<usize> {
+    let digits = line
+        .iter()
+        .position(|byte| !byte.is_ascii_hexdigit())
+        .unwrap_or(line.len());
+    let extension = line[digits..].trim_ascii_start();
+    if digits == 0 || digits > 15 || !(extension.is_empty() || extension[0] == b';') {
+        return None;
+    }
+    usize::from_str_radix(std::str::from_utf8(&line[..digits]).ok()?, 16).ok()
+}
+
+impl Body {
+    pub(super) fn begin(&mut self, framing: Framing, head: usize) {
+        self.framing = framing;
+        self.head = head;
+        self.chunk = Chunk::Size;
+        self.trailer = 0;
+        self.decoded.clear();
+    }
+
+    /// Bytes held outside the connection's input buffer.
+    pub(super) fn len(&self) -> usize {
+        self.decoded.len()
+    }
+
+    /// Input bytes the complete request occupies, from its start.
+    pub(super) fn consumed(&self) -> usize {
+        match self.framing {
+            Framing::Length(length) => self.head + length,
+            Framing::None | Framing::Chunked => self.head,
+        }
+    }
+
+    pub(super) fn bytes<'a>(&'a self, request: &'a [u8]) -> &'a [u8] {
+        match self.framing {
+            Framing::None => &[],
+            Framing::Length(length) => &request[self.head..self.head + length],
+            Framing::Chunked => &self.decoded,
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.framing = Framing::None;
+        self.decoded = Vec::new();
+    }
+
+    /// Take body bytes from `input`, where the request begins at `start`.
+    /// Decoded chunk framing is removed from `input` as it is read.
+    pub(super) fn decode(&mut self, input: &mut Vec<u8>, start: usize) -> Progress {
+        let body = start + self.head;
+        match self.framing {
+            Framing::None => Progress::Complete,
+            Framing::Length(length) => {
+                let needed = body + length;
+                if input.len() >= needed {
+                    Progress::Complete
+                } else {
+                    input.reserve(needed - input.len());
+                    Progress::Partial
+                }
+            }
+            Framing::Chunked => {
+                let mut at = body;
+                let progress = self.chunks(input, &mut at);
+                input.drain(body..at);
+                progress
+            }
+        }
+    }
+
+    fn chunks(&mut self, input: &[u8], at: &mut usize) -> Progress {
+        loop {
+            let rest = &input[*at..];
+            match self.chunk {
+                Chunk::Size => {
+                    let (line, used) = match line(rest) {
+                        Ok(Some(found)) => found,
+                        Ok(None) => return Progress::Partial,
+                        Err(status) => return Progress::Invalid(status),
+                    };
+                    let Some(size) = chunk_size(line) else {
+                        return Progress::Invalid(StatusCode::BAD_REQUEST);
+                    };
+                    if size > REQUEST_LIMIT - self.decoded.len() {
+                        return Progress::Invalid(StatusCode::PAYLOAD_TOO_LARGE);
+                    }
+                    *at += used;
+                    self.chunk = if size == 0 {
+                        Chunk::Trailer
+                    } else {
+                        Chunk::Data(size)
+                    };
+                }
+                Chunk::Data(remaining) => {
+                    if rest.is_empty() {
+                        return Progress::Partial;
+                    }
+                    let count = remaining.min(rest.len());
+                    self.decoded.extend_from_slice(&rest[..count]);
+                    *at += count;
+                    self.chunk = if count == remaining {
+                        Chunk::End
+                    } else {
+                        Chunk::Data(remaining - count)
+                    };
+                }
+                Chunk::End => match rest {
+                    [b'\r', b'\n', ..] => {
+                        *at += 2;
+                        self.chunk = Chunk::Size;
+                    }
+                    [b'\n', ..] => {
+                        *at += 1;
+                        self.chunk = Chunk::Size;
+                    }
+                    [] | [b'\r'] => return Progress::Partial,
+                    _ => return Progress::Invalid(StatusCode::BAD_REQUEST),
+                },
+                Chunk::Trailer => {
+                    let (line, used) = match line(rest) {
+                        Ok(Some(found)) => found,
+                        Ok(None) => return Progress::Partial,
+                        Err(status) => return Progress::Invalid(status),
+                    };
+                    *at += used;
+                    if line.is_empty() {
+                        return Progress::Complete;
+                    }
+                    // Trailer fields are read and dropped.
+                    self.trailer += used;
+                    if self.trailer > TRAILER_LIMIT {
+                        return Progress::Invalid(StatusCode::BAD_REQUEST);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> (Head, Progress, Vec<u8>) {
+        let mut head = Head::default();
+        let mut buffer = text.as_bytes().to_vec();
+        let progress = head.parse(&mut buffer, &mut 0);
+        (head, progress, buffer)
+    }
+
+    fn rejected(text: &str) -> StatusCode {
+        match parse(text).1 {
+            Progress::Invalid(status) => status,
+            _ => panic!("{text:?} was not rejected"),
+        }
+    }
+
+    #[test]
+    fn a_head_reports_its_fields_and_connection_rules() {
+        let text = "\r\nPOST /a?b=1 HTTP/1.1\r\nHost: x\r\nX-Mixed: Kept Case \r\nContent-Length: 3\r\n\r\nabc";
+        let (head, progress, buffer) = parse(text);
+        assert!(matches!(progress, Progress::Complete));
+        assert_eq!(head.method(&buffer), b"POST");
+        assert_eq!(head.target(&buffer), b"/a?b=1");
+        assert_eq!(head.length, text.len() - 3);
+        assert_eq!(head.framing, Framing::Length(3));
+        assert!(head.keep_alive && !head.is_head && head.version == 1);
+        let fields: Vec<_> = head.fields(&buffer).collect();
+        assert_eq!(fields[1], (b"x-mixed".as_slice(), b"Kept Case".as_slice()));
+        assert_eq!(fields.len(), 3);
+
+        let (head, ..) = parse("HEAD / HTTP/1.1\r\nConnection: Keep-Alive, Close\r\n\r\n");
+        assert!(head.is_head && !head.keep_alive && head.framing == Framing::None);
+        let (head, ..) = parse("GET / HTTP/1.0\r\n\r\n");
+        assert!(!head.keep_alive && head.version == 0);
+        let (head, ..) = parse("GET / HTTP/1.0\nconnection: keep-alive\n\n");
+        assert!(head.keep_alive);
+        let (head, ..) = parse(
+            "PUT / HTTP/1.1\r\nTransfer-Encoding: gzip, Chunked\r\nExpect: 100-Continue\r\n\r\n",
+        );
+        assert!(head.framing == Framing::Chunked && head.expects_continue);
+    }
+
+    #[test]
+    fn a_head_is_parsed_once_its_blank_line_arrives() {
+        let text = b"GET /slow HTTP/1.1\r\nhost: example\r\n\r\n";
+        let mut head = Head::default();
+        let mut scanned = 0;
+        for end in 1..text.len() {
+            let mut buffer = text[..end].to_vec();
+            assert!(matches!(
+                head.parse(&mut buffer, &mut scanned),
+                Progress::Partial
+            ));
+            assert_eq!(scanned, end);
+        }
+        let mut buffer = text.to_vec();
+        assert!(matches!(
+            head.parse(&mut buffer, &mut scanned),
+            Progress::Complete
+        ));
+    }
+
+    #[test]
+    fn ambiguous_or_malformed_heads_are_rejected() {
+        for text in [
+            "GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
+            "GET / HTTP/1.1\r\nContent-Length: +1\r\n\r\n",
+            "GET / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "GET / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
+            "GET / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "GET / HTTP/1.1\r\nbad name: x\r\n\r\n",
+            "GET /\r\n\r\n",
+        ] {
+            assert_eq!(rejected(text), StatusCode::BAD_REQUEST, "{text:?}");
+        }
+        let many = format!(
+            "GET / HTTP/1.1\r\n{}\r\n",
+            "x: y\r\n".repeat(MAX_FIELDS + 1)
+        );
+        assert_eq!(rejected(&many), StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE);
+    }
+
+    fn decode(parts: &[&[u8]]) -> (Result<bool, StatusCode>, Vec<u8>, Vec<u8>) {
+        let mut body = Body::default();
+        let mut input = b"HEAD".to_vec();
+        body.begin(Framing::Chunked, 4);
+        let mut complete = false;
+        for part in parts {
+            input.extend_from_slice(part);
+            match body.decode(&mut input, 0) {
+                Progress::Partial => {}
+                Progress::Complete => complete = true,
+                Progress::Invalid(status) => return (Err(status), Vec::new(), input),
+            }
+        }
+        (Ok(complete), body.bytes(&input).to_vec(), input)
+    }
+
+    #[test]
+    fn chunked_bodies_decode_across_arbitrary_reads() {
+        let wire = b"5\r\nhello\r\n1;note=1\r\n \r\n6\nworld!\n0\r\nx-trailer: 1\r\n\r\nNEXT";
+        let (complete, body, input) = decode(&[wire]);
+        assert_eq!(complete, Ok(true));
+        assert_eq!(body, b"hello world!");
+        assert_eq!(
+            input, b"HEADNEXT",
+            "framing is consumed and later input kept"
+        );
+
+        let bytes: Vec<&[u8]> = wire.chunks(1).collect();
+        let (complete, body, input) = decode(&bytes);
+        assert_eq!(
+            (complete, body.as_slice()),
+            (Ok(true), b"hello world!".as_slice())
+        );
+        assert_eq!(input, b"HEADNEXT");
+
+        assert_eq!(decode(&[b"5\r\nhel"]).0, Ok(false));
+        assert_eq!(decode(&[b"zz\r\n"]).0, Err(StatusCode::BAD_REQUEST));
+        assert_eq!(decode(&[b"1\r\nab\r\n"]).0, Err(StatusCode::BAD_REQUEST));
+        assert_eq!(decode(&[b"5 x\r\n"]).0, Err(StatusCode::BAD_REQUEST));
+        assert_eq!(
+            decode(&[b"100001\r\n"]).0,
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
+        );
+        assert_eq!(
+            decode(&[&[b'1'; LINE_LIMIT + 1]]).0,
+            Err(StatusCode::BAD_REQUEST)
+        );
+    }
+
+    #[test]
+    fn sized_bodies_wait_for_every_byte() {
+        let mut body = Body::default();
+        let mut input = b"xxHEADab".to_vec();
+        body.begin(Framing::Length(3), 4);
+        assert!(matches!(body.decode(&mut input, 2), Progress::Partial));
+        input.extend_from_slice(b"cNEXT");
+        assert!(matches!(body.decode(&mut input, 2), Progress::Complete));
+        assert_eq!(body.bytes(&input[2..]), b"abc");
+        assert_eq!((body.consumed(), body.len()), (7, 0));
+    }
+}

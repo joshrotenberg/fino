@@ -200,15 +200,53 @@ pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<T
     Ok(ctx)
 }
 
+/// Limits the host places on the standard HTTP provider.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct HttpLimits {
+    /// Connections one `http.listen` server keeps open at a time. Further
+    /// peers wait in the listen backlog until a connection closes.
+    pub server_connections: usize,
+}
+
+impl Default for HttpLimits {
+    fn default() -> Self {
+        Self {
+            server_connections: http::server::DEFAULT_CONNECTIONS,
+        }
+    }
+}
+
+impl HttpLimits {
+    /// Replace the number of connections one listener keeps open.
+    pub fn with_server_connections(mut self, connections: usize) -> Self {
+        self.server_connections = connections;
+        self
+    }
+}
+
 /// Grant the standard outbound HTTP and WebSocket clients and plain loopback listeners.
 pub fn install_http(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
-    ctx.raw_set("http", http::module(lua, None)?)
+    install_http_with_limits(lua, ctx, None, HttpLimits::default())
 }
 
 /// Grant the HTTP provider with the supplied PEM certificates as HTTPS and WSS trust roots.
 pub fn install_http_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Result<()> {
-    let trust = http::tls::custom_ca(ca_pem).map_err(mlua::Error::external)?;
-    ctx.raw_set("http", http::module(lua, Some(trust))?)
+    install_http_with_limits(lua, ctx, Some(ca_pem), HttpLimits::default())
+}
+
+/// Grant the HTTP provider with the host's limits. `ca_pem` replaces the
+/// bundled HTTPS and WSS trust roots when it is supplied.
+pub fn install_http_with_limits(
+    lua: &Lua,
+    ctx: &Table,
+    ca_pem: Option<&[u8]>,
+    limits: HttpLimits,
+) -> mlua::Result<()> {
+    let trust = ca_pem
+        .map(|pem| http::tls::custom_ca(pem).map_err(mlua::Error::external))
+        .transpose()?;
+    ctx.raw_set("http", http::module(lua, trust, limits.server_connections)?)
 }
 
 /// Grant plain and verified TLS outbound TCP connections and plain loopback listeners.

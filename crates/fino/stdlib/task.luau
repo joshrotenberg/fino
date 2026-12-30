@@ -329,7 +329,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         return handle
     end
 
-    local function wait(seconds: number?): number
+    local function wait(seconds: number?, ...: any): number
         if tasks[running()] == nil then
             error("scope.wait requires a task owned by this scope", 0)
         end
@@ -337,6 +337,11 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             error("scope.wait needs a yieldable callback; put task.with_timeout around task.scope", 0)
         end
         local duration = seconds or 0
+        if type(duration) == "userdata" then
+            -- A provider module waits for its host event, and may pass a
+            -- function to call if the task is cancelled. See `Clock.events`.
+            return yield(duration, (...))
+        end
         if not (duration >= 0 and duration < math.huge) then
             error(DURATION_RANGE, 0)
         end
