@@ -1627,6 +1627,14 @@ fn strict_mode_keeps_multiple_returns_with_and_without_options_and_rejects_wrong
     sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = 250})
     sqlite.with_open(ctx, path, function(db) end, {synchronous = "normal"})
     sqlite.with_read_only(ctx, path, function(db) end, {synchronous = "full"})
+    -- Optional values, alone and together.
+    local wait: number? = tonumber("250")
+    local level: ("normal" | "full")? = if wait then "normal" else nil
+    sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = wait})
+    sqlite.with_open(ctx, path, function(db) end, {synchronous = level})
+    sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = wait, synchronous = level})
+    sqlite.with_read_only(ctx, path, function(db) end, {busy_timeout_ms = wait})
+    sqlite.with_read_only(ctx, path, function(db) end, {synchronous = level})
     -- An empty options literal in a generic call needs the annotation.
     local defaults: sqlite.OpenOptions = {}
     local ok, err = pcall(sqlite.with_open, ctx, path, function(db) return 1, "x" end, defaults)
