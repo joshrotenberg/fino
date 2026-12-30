@@ -147,6 +147,17 @@ stderr_contains = "git kept done: "
 verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "done\nmain\nrelease\n" }
 
 [[case]]
+name = "base with a date"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "trunk"],
+]
+args = ["--delete", "trunk@{now}"]
+stdout = "no merged branches to delete\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\ntrunk\n" }
+
+[[case]]
 name = "nothing to list"
 setup = [
     ["git", "init", "--quiet"],
