@@ -12,6 +12,18 @@ fn run(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 fn assert_success(output: &Output) {
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
@@ -93,7 +105,7 @@ return {tasks = {dash = echo("dash"), long = echo("long"), short = echo("short")
     ] {
         let output = run(root, &[&["tasks"][..], args].concat());
         assert_success(&output);
-        assert_eq!(output.stdout, expected.as_bytes());
+        assert_eq!(lf(&output.stdout), expected.as_bytes());
     }
 }
 
@@ -315,10 +327,10 @@ fn a_failed_dependency_stops_later_initializers_and_groups_take_no_arguments() {
     let failed = run(dir, &["tasks", "run", "all"]);
     assert_error(&failed, "project task \"fail\"");
     assert_error(&failed, "fail.luau:2: dependency broke");
-    assert_eq!(failed.stdout, b"first\n");
+    assert_eq!(lf(&failed.stdout), b"first\n");
 
     fs::write(dir.join("fail.luau"), "return {main = function() end}").unwrap();
     let success = run(dir, &["tasks", "run", "all"]);
     assert_success(&success);
-    assert_eq!(success.stdout, b"first\ninitializer\nlater\n");
+    assert_eq!(lf(&success.stdout), b"first\ninitializer\nlater\n");
 }

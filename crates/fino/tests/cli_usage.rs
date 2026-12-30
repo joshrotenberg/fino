@@ -1,22 +1,52 @@
 use std::{fs, path::Path, process::Command};
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const CHECK_USAGE: &str =
     "Usage: fino check [--json] FILE\n       fino check [--json] [--lang luau] -e SOURCE\n";
 const REPL_USAGE: &str = "Usage: fino repl --stdio [--jsonrpc]\n";
 const DEBUG_USAGE: &str = "Usage: fino debug --stdio\n";
 
 fn assert_cli(root: &Path, argv: &[&str], status: i32, stdout: &str, stderr: &str) {
+    assert_output(root, argv, status, stdout, stderr, false);
+}
+
+/// For stdout that a script wrote with `print`. Everything else the CLI
+/// writes, such as usage text, diagnostics and JSON, is compared exactly.
+fn assert_printed(root: &Path, argv: &[&str], status: i32, stdout: &str, stderr: &str) {
+    assert_output(root, argv, status, stdout, stderr, true);
+}
+
+fn assert_output(
+    root: &Path,
+    argv: &[&str],
+    status: i32,
+    stdout: &str,
+    stderr: &str,
+    printed: bool,
+) {
     let output = Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(root)
         .args(argv)
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(status), "{argv:?}: {output:?}");
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        stdout,
-        "{argv:?}"
-    );
+    let actual = if printed {
+        lf(&output.stdout)
+    } else {
+        output.stdout
+    };
+    assert_eq!(String::from_utf8(actual).unwrap(), stdout, "{argv:?}");
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         stderr,
@@ -104,7 +134,7 @@ fn dash_named_sources_receive_their_literal_arguments() {
         &["./-entry.luau", "--missing", "-V"],
         &["-i", "-entry.luau", "--missing", "-V"],
     ] {
-        assert_cli(root, args, 0, "--missing|-V\n", "");
+        assert_printed(root, args, 0, "--missing|-V\n", "");
     }
     #[cfg(unix)]
     {
@@ -138,7 +168,7 @@ fn task_help_and_missing_operands_preserve_literal_task_names_and_arguments() {
         assert_cli(root, command, 1, "", usage);
         assert_cli(root, &[command, &["entry.luau"]].concat(), 1, "", usage);
         let operands = ["entry.luau", "--help", "-h", "--", "two words", ""];
-        assert_cli(
+        assert_printed(
             root,
             &[command, &operands].concat(),
             0,
