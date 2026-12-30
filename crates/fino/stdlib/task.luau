@@ -65,6 +65,9 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     local clock = ctx.task
     local events: types.Events? = if owner ~= nil then clock.events else nil
     local tasks: {[thread]: Task} = {}
+    -- The task this scheduler is resuming, which is the usual caller of the
+    -- scope's functions. It is in `tasks`, so they need not look it up there.
+    local active: thread? = nil
     local order = 0
     local cancelled = false
     local closed = false
@@ -218,7 +221,10 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         if task.abandon then
             task.abandon = false
         end
+        local outer = active
+        active = worker
         local ok, yielded, detail, abandon = resumeWorker(worker, elapsed)
+        active = outer
         if not ok then
             tasks[worker] = nil
             taskScopes[worker] = nil
@@ -345,7 +351,8 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     end
 
     local function wait(seconds: number?, ...: any): number
-        if tasks[running()] == nil then
+        local caller = running()
+        if caller ~= active and tasks[caller] == nil then
             error("scope.wait requires a task owned by this scope")
         end
         if not isyieldable() then
@@ -381,7 +388,8 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             if cancelled or closed then
                 error(SCOPE_CLOSED)
             end
-            if tasks[running()] == nil then
+            local caller = running()
+            if caller ~= active and tasks[caller] == nil then
                 error("scope resources require a task owned by this scope")
             end
             if owner == nil then
@@ -490,6 +498,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
 
     local ok, failure = pcall(drive)
     closed = true
+    active = nil
     for worker, task in tasks do
         task.state = IDLE
         taskScopes[worker] = nil
