@@ -77,3 +77,19 @@ args = ["results.json"]
 files = { "results.json" = '{"numTotalTests":"<script>alert(1)</script>","numFailedTests":0,"testResults":[]}' }
 status = 1
 stderr_contains = 'numTotalTests, numFailedTests or testResults is wrong'
+
+[[case]]
+name = "lists and messages that are null"
+args = ["results.json"]
+stdout_matches = '''(?s).*
+<h1>0 of 1 tests failed, and 1 test files failed outside a test</h1>
+.*<tr class="passed"><td>passed</td><td>adds</td><td></td></tr>
+.*<pre class="failed">no message</pre>
+</html>
+'''
+[case.files]
+"results.json" = """
+{"numTotalTests":1,"numFailedTests":0,"testResults":[
+{"name":"a.test.ts","status":"passed","assertionResults":[{"fullName":"adds","status":"passed","failureMessages":null}]},
+{"name":"b.test.ts","status":"failed","message":null,"assertionResults":null}]}
+"""

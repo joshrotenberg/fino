@@ -52,3 +52,18 @@ web                      main                 no upstream
 '''
 status = 1
 stderr_contains = "git status failed in 1 of 3 repositories"
+
+[[case]]
+name = "damaged repository inside another one"
+args = ["src"]
+files = { "src/broken/.git/" = "" }
+setup = [["git", "init", "--quiet"]]
+stdout_matches = 'broken                   fatal: not a git repository.*'
+status = 1
+stderr_contains = "git status failed in 1 of 1 repositories"
+
+[[case]]
+name = "linked worktree"
+args = ["src"]
+setup = [["git", "init", "--quiet", "main"], ["git", "-C", "main", "commit", "--quiet", "--allow-empty", "-m", "one"], ["git", "-C", "main", "worktree", "add", "--quiet", "-b", "side", "../src/side"]]
+stdout = "side                     side                 no upstream\n"

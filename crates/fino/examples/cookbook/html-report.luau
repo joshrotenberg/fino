@@ -28,10 +28,10 @@ local body: {string}, broken = {}, 0
 for _, suite in report.testResults do
     table.insert(body, `<h2>{escape(suite.name)}</h2>\n<table>`)
     local failed = false
-    for _, test in suite.assertionResults do
+    for _, test in if type(suite.assertionResults) == "table" then suite.assertionResults else {} do
         failed = failed or test.status == "failed"
         local name, status = escape(test.fullName), escape(test.status)
-        for _, message in test.failureMessages or {} do
+        for _, message in if type(test.failureMessages) == "table" then test.failureMessages else {} do
             name ..= `<pre>{escape(message)}</pre>`
         end
         -- A skipped test has no duration.
@@ -41,7 +41,7 @@ for _, suite in report.testResults do
     table.insert(body, "</table>")
     if suite.status == "failed" and not failed then
         broken += 1 -- a syntax error, for example, is only in the message of the file
-        table.insert(body, `<pre class="failed">{escape(suite.message or "no message")}</pre>`)
+        table.insert(body, `<pre class="failed">{escape(if type(suite.message) == "string" then suite.message else "no message")}</pre>`)
     end
 end
 io.write(ctx, [[

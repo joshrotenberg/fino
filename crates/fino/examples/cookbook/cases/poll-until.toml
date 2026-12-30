@@ -104,3 +104,14 @@ name = "URL that is not one"
 args = ["jobs/1"]
 status = 1
 stderr_contains = "@fino/http: invalid: "
+
+[[case]]
+name = "goes on after text that is not JSON"
+args = ["{http}/jobs/1", "30", "0.01"]
+stdout = "done\n"
+[[case.http]]
+path = "/jobs/1"
+body = "<h1>starting</h1>"
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"done"}'

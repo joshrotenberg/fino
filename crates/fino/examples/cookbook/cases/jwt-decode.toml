@@ -58,3 +58,8 @@ stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.WzFd.c2ln\n"
 stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n[1]\n"
 status = 1
 stderr_contains = "the payload is not valid: it is not a JSON object"
+
+[[case]]
+name = "expiry that no calendar holds"
+stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjk5OTk5OTk5OTk5OTk5OTk5OTk5fQ.c2ln\n"
+stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n{\"exp\":99999999999999999999}\nexpires after the year 9999\n"

@@ -38,7 +38,9 @@ if not ok or type(claims) ~= "table" or json.is_array(claims) then
     error("the payload is not valid: it is not a JSON object")
 end
 local expires = (claims :: {[string]: unknown}).exp
-if type(expires) == "number" then
+if type(expires) == "number" and expires >= 253402300800 then
+    io.write_line(ctx, "expires after the year 9999")
+elseif type(expires) == "number" then
     local date = time.format_rfc3339(math.floor(expires) * 1000)
     io.write_line(ctx, if expires <= os.time() then `expired at {date}` else `expires at {date}`)
 elseif expires == nil then

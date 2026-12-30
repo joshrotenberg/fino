@@ -20,7 +20,8 @@ for _, entry in fs.list(ctx, directory) do
         continue
     end
     count += 1
-    local result = process.run(ctx, {"git", "-C", repository, "status", "--porcelain=v2", "--branch"},
+    -- Name .git, or Git shows the repository around a damaged one.
+    local result = process.run(ctx, {"git", "-C", repository, "--git-dir=.git", "status", "--porcelain=v2", "--branch"},
         {max_output = 16 * 1024 * 1024})
     if not result.success then
         -- One damaged repository must not hide the others.
@@ -28,7 +29,6 @@ for _, entry in fs.list(ctx, directory) do
         io.write_line(ctx, `{string.format("%-24s", entry.name)} {string.split(result.stderr or "", "\n")[1]}`)
         continue
     end
-
     local branch, changed = "", 0
     local ahead: string?, behind: string? = nil, nil
     for _, line in string.split(result.stdout or "", "\n") do

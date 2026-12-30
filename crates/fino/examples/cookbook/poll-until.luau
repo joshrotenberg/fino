@@ -1,7 +1,7 @@
 --!strict
 -- fino: script
 -- Poll a job URL until the `status` in its JSON is "done", with a deadline.
--- Stops at once when the status is "failed". No answer or a 5xx status only means "not yet".
+-- Stops at once when the status is "failed". No answer, a 5xx status or text that is not JSON only means "not yet".
 -- Usage: fino poll-until.luau URL [TIMEOUT_SECONDS] [INTERVAL_SECONDS]
 -- Replaces: `until curl -fsS URL | jq -e '.status == "done"'; do sleep 5; done` (shell)
 local host = require("@fino/host")
@@ -32,8 +32,10 @@ local function poll(scope: task.Scope)
         return
     end
     assert(status == 200, `GET {url} returned {status}`)
-    local job = json.decode(body) :: {status: unknown}
-    if type(job) ~= "table" or type(job.status) ~= "string" then
+    local decoded, job = pcall(json.decode, body)
+    if not decoded then
+        problem = "text that is not JSON"
+    elseif type(job) ~= "table" or type(job.status) ~= "string" then
         error(`{url} has no text in the field "status"`, 0)
     elseif job.status ~= last then
         last = job.status
@@ -43,9 +45,7 @@ end
 
 local outcome = task.scope(ctx, function(scope)
     -- Cancelling the scope, unlike task.with_timeout, lets the error name the last status.
-    local deadline = scope.delay(timeout, function()
-        scope.cancel()
-    end)
+    local deadline = scope.delay(timeout, function() scope.cancel() end)
     poll(scope)
     while last ~= "done" and last ~= "failed" do
         scope.wait(interval)
