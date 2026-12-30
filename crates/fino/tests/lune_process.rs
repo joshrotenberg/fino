@@ -177,11 +177,18 @@ fn cli_checks_and_runs_the_captured_namespace() -> mlua::Result<()> {
         r#"--!strict
 -- fino: script
 local process = require("@lune/process")
-local result = process.exec("/bin/sh", {"-c", "printf out; printf err >&2; exit 7"})
-assert(not result.ok and result.code == 7)
-local signal = process.exec("/bin/sh", {"-c", "kill -TERM $$"})
-assert(signal.ok and signal.code == 0 and signal.stdout == "" and signal.stderr == "")
-print(result.stdout .. "|" .. result.stderr)
+local function expect(command: string, ok: boolean, code: number, stdout: string, stderr: string)
+    local result = process.exec("/bin/sh", {"-c", command})
+    assert(result.ok == ok and result.code == code, command)
+    assert(result.stdout == stdout and result.stderr == stderr, command)
+end
+
+expect("printf out; printf err >&2; exit 7", false, 7, "out", "err")
+expect("printf out; printf err >&2; exit 0", true, 0, "out", "err")
+expect("kill -TERM $$", true, 0, "", "")
+expect("printf out; kill -TERM $$", true, 0, "out", "")
+expect("printf out; printf 'bad\n' >&2; kill -TERM $$", false, 1, "out", "bad\n")
+expect("printf '\\377\\000' >&2; kill -TERM $$", false, 1, "", string.char(255, 0))
 "#,
     )?;
     let binary = env!("CARGO_BIN_EXE_fino");
@@ -189,7 +196,7 @@ print(result.stdout .. "|" .. result.stderr)
     assert!(check.status.success(), "{check:?}");
     let run = Command::new(binary).arg(&script).output()?;
     assert!(run.status.success(), "{run:?}");
-    assert_eq!(run.stdout, b"out|err\n");
+    assert!(run.stdout.is_empty(), "{run:?}");
     assert!(run.stderr.is_empty(), "{run:?}");
     Ok(())
 }

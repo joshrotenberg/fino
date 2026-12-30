@@ -2,6 +2,8 @@
 
 Luau's own `string` functions cover most text work: `string.split`, `string.find`, `string.gsub` with [Lua patterns](https://luau.org/library#string-library), `string.format`. The modules on this page add regular expressions, timestamps, Base64, gzip and checksums. They take strings and need no `ctx`.
 
+Every function, option and limit: [`regex`](../reference/regex.md), [`time`](../reference/time.md), [`base64`](../reference/base64.md), [`gzip`](../reference/gzip.md) and [`hash`](../reference/hash.md) in the module reference.
+
 ## Find a regular-expression match
 
 ```luau
@@ -25,6 +27,77 @@ true	nil
 `require("@fino/regex").find(pattern, text)` returns the first match as a read-only record with `text`, `start` and `finish` fields, or `nil` on a miss. The positions are one-based UTF-8 byte indices, both inclusive, so `string.sub(text, match.start, match.finish)` returns the matched text. For an empty match, `finish == start - 1`. [Strict example](../../crates/fino/examples/runtime-compat/fino-regex.luau) · [CLI and embedding tests](../../crates/fino/tests/regex.rs)
 
 Each call compiles a Rust regex and searches one UTF-8 string. Unicode classes, alternation and inline flags are supported. Backreferences, look-around and malformed syntax raise errors. Limits are 4 KiB of pattern text and 1 MiB of input text. The approximate compiled-size limit is 4 MiB for inputs through 256 KiB, then decreases inversely with the input length to 1 MiB at maximum input size. Fino checks for interruption around compilation and search. [Pattern syntax](https://docs.rs/regex/1.13.2/regex/#syntax) · [Pinned runtime comparison](../runtime-compatibility.md#regular-expression-matching)
+
+## Put a hyphen in a Lua pattern
+
+`fino check` warns about the string patterns `[%d-]` and `[%s-]`.
+
+<!-- sample: file=dates.luau -->
+
+```luau
+--!strict
+print(string.match("due 2026-12-30", "[%d-]+"))
+```
+
+```sh
+fino check dates.luau
+```
+
+<!-- sample: stderr -->
+
+```text
+dates.luau:2:38: FormatString: Invalid match pattern: character range can't include character sets
+print(string.match("due 2026-12-30", "[%d-]+"))
+                                     ^
+```
+
+Inside `[]`, a hyphen makes a range such as `a-z`. A class such as `%d` cannot be the start or the end of a range, so the checker takes the hyphen for a mistake. It is a warning: the exit status is 0, and the pattern matches digits and hyphens when the script runs. Write `%-` for a hyphen to avoid the warning.
+
+```luau
+--!strict
+print(string.match("due 2026-12-30", "[%d%-]+"))
+print((string.gsub("green tea - hot", "[%s%-]+", "_")))
+```
+
+<!-- sample: output -->
+
+```text
+2026-12-30
+green_tea_hot
+```
+
+## Count the characters of a string
+
+`#text` counts bytes. In UTF-8, a letter such as `ï` takes more than one byte. `utf8.len` counts the code points, which are the characters of most text. `string.sub` cuts at bytes too, so use `utf8.offset` to find where a character starts.
+
+```luau
+--!strict
+local word = "naïve"
+print(#word, utf8.len(word))
+
+local function first(text: string, count: number): string
+    local after = utf8.offset(text, count + 1)
+    return if after == nil then text else string.sub(text, 1, after - 1)
+end
+print(first(word, 3), first(word, 9))
+
+for _, code in utf8.codes("né") do
+    print(utf8.char(code))
+end
+print(utf8.len("caf\xE9"))
+```
+
+<!-- sample: output -->
+
+```text
+6	5
+naï	naïve
+n
+é
+nil	4
+```
+
+For text that is not valid UTF-8, `utf8.len` returns `nil` and the position of the first wrong byte. `utf8.codes` raises an error for such text, and `utf8.offset` can. Test text from outside with `utf8.len` first. An accent that is stored separately from its letter counts as one more, and so does each part of a combined emoji. `string.upper` and `string.lower` change only the letters A to Z. The cookbook script [text-table](../../crates/fino/examples/cookbook/text-table.luau) uses `utf8.len` to align columns. [Sort text](arrays.md#sort-text)
 
 ## Convert timestamps
 

@@ -18,34 +18,8 @@ HARNESS = runpy.run_path(str(FIXTURE / "verify.py"))
 
 def prepare(work, checkouts):
     HARNESS["prepare"](work, checkouts)
-    host = PROOF.parent.parent / "stdlib" / "lua-wrapper-host.luau"
-    shutil.copyfile(host, work / "wrapper-host.luau")
-
-    support = work / "support.luau"
-    builtin = 'require("@fino/lua-wrapper-host")'
-    original = support.read_text()
-    if original.count(builtin) != 1:
-        raise ValueError("Expected one wrapper-host import in support.luau")
-    support.write_text(original.replace(builtin, 'require("wrapper_host")'))
-
-    manifest = [
-        "[packages]",
-        *(
-            f'{provider}_wrapper = {{ root = "{provider}/lua", untyped = true }}'
-            for provider in checkouts
-        ),
-        "",
-        "[aliases]",
-        'wrapper_host = "./wrapper-host.luau"',
-        'luv = "./luv.luau"',
-        'dkjson = "./dkjson.luau"',
-        '"codex_wrapper.posix_stdin" = "./posix-stdin.luau"',
-        '"claude_wrapper.posix_stdin" = "./posix-stdin.luau"',
-    ]
-    (work / "fino.modules.toml").write_text("\n".join(manifest) + "\n")
     (work / "main.luau").rename(work / "fixture-main.luau")
-    for source in PROOF.glob("*.luau"):
-        shutil.copyfile(source, work / source.name)
+    shutil.copyfile(PROOF / "main.luau", work / "main.luau")
 
 
 def verify(fino, embed, checkouts):
@@ -61,7 +35,8 @@ def verify(fino, embed, checkouts):
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONUTF8": "1",
         }
-        for path in sorted(work.glob("*.luau")):
+        sources = [*work.glob("*.luau"), *(work / "lua-wrapper-host").glob("*.luau")]
+        for path in sorted(sources):
             subprocess.run(
                 [fino, "check", path], cwd=work, env=env, check=True, timeout=20
             )

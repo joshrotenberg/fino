@@ -16,6 +16,8 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned, version};
 
 #[path = "http_loopback/certificates.rs"]
 mod certificates;
+#[path = "support/cpu.rs"]
+mod cpu;
 #[path = "support/loopback.rs"]
 mod loopback;
 
@@ -264,6 +266,165 @@ end)
     let observed = peer.join();
     result?;
     observed.unwrap()?;
+    Ok(())
+}
+
+/// Write far more than the socket buffers hold to a peer that starts
+/// reading after `delay`, so the writer has to wait for the socket.
+fn large_tls_write(
+    protocol: &'static rustls::SupportedProtocolVersion,
+    delay: Duration,
+) -> mlua::Result<()> {
+    const BLOCK: &[u8] = b"0123456789abcdef";
+    const BLOCKS: usize = 1024 * 1024;
+    let certificates = Certificates::new("localhost", protocol);
+    let listener = listener()?;
+    let port = listener.local_addr()?.port();
+    let config = certificates.server.clone();
+    let writer = cpu::ThreadClock::current();
+    let peer = thread::spawn(move || -> io::Result<f64> {
+        let mut socket = accept(&listener)?;
+        let mut session = ServerConnection::new(config).unwrap();
+        // A TLS 1.3 server also sends session tickets here, which the
+        // writing client leaves unread.
+        session.complete_io(&mut socket)?;
+        // The least CPU the writer uses in a tenth of the delay. It first has
+        // the socket buffers to fill, which takes some of them.
+        let window = delay / 10;
+        let least = (0..10)
+            .map(|_| {
+                let before = writer.seconds();
+                thread::sleep(window);
+                writer.seconds() - before
+            })
+            .fold(f64::INFINITY, f64::min);
+        let mut stream = StreamOwned::new(session, socket);
+        let mut received = Vec::new();
+        stream.read_to_end(&mut received)?;
+        assert_eq!(received.len(), BLOCK.len() * BLOCKS);
+        assert!(received.chunks(BLOCK.len()).all(|chunk| chunk == BLOCK));
+        stream.write_all(received.len().to_string().as_bytes())?;
+        stream.conn.send_close_notify();
+        stream.flush()?;
+        Ok(least)
+    });
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_tcp_with_ca(&lua, &ctx, certificates.root_pem.as_bytes())?;
+    let script = fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local ctx, port, blocks = ...
+local task = require("@fino/task")
+local tcp = require("@fino/tcp")
+task.with_timeout(ctx, 120, function()
+    task.scope(ctx, function(scope)
+        local stream = tcp.connect(ctx, scope, "localhost", port, {tls = true})
+        local payload = string.rep("0123456789abcdef", blocks)
+        stream.write(payload)
+        stream.shutdown_write()
+        local reply = ""
+        while true do
+            local data = stream.read()
+            if data == nil then
+                break
+            end
+            reply ..= data
+        end
+        assert(reply == tostring(#payload), reply)
+    end)
+end)
+"#,
+    )?;
+    let started = std::time::Instant::now();
+    let result = script.call::<()>((ctx, port, BLOCKS));
+    let observed = peer.join();
+    result?;
+    let used = observed.unwrap()?;
+    let waited = delay.as_secs_f64();
+    assert!(
+        started.elapsed().as_secs_f64() >= waited,
+        "the peer cannot have read the payload yet"
+    );
+    // While the peer is not reading, the writer sleeps instead of retrying.
+    let window = waited / 10.0;
+    assert!(
+        delay.is_zero() || used <= window / 10.0,
+        "the writer used at least {used} s of CPU in each {window} s"
+    );
+    Ok(())
+}
+
+#[test]
+fn closing_a_tls_1_3_stream_after_its_last_write_delivers_everything() -> mlua::Result<()> {
+    const BLOCKS: usize = 512 * 1024;
+    let certificates = Certificates::new("localhost", &version::TLS13);
+    let listener = listener()?;
+    let port = listener.local_addr()?.port();
+    let config = certificates.server.clone();
+    let peer = thread::spawn(move || -> io::Result<usize> {
+        let mut socket = accept(&listener)?;
+        let mut session = ServerConnection::new(config).unwrap();
+        // The server's session tickets go out here. The client never reads.
+        session.complete_io(&mut socket)?;
+        let mut stream = StreamOwned::new(session, socket);
+        // Read slowly, so the client still has bytes on their way when it
+        // closes the stream.
+        let mut buffer = vec![0; 256 * 1024];
+        let mut received = 0;
+        loop {
+            match stream.read(&mut buffer)? {
+                0 => return Ok(received),
+                count => received += count,
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_tcp_with_ca(&lua, &ctx, certificates.root_pem.as_bytes())?;
+    fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local ctx, port, blocks = ...
+local task = require("@fino/task")
+local tcp = require("@fino/tcp")
+task.with_timeout(ctx, 30, function()
+    task.scope(ctx, function(scope)
+        local stream = tcp.connect(ctx, scope, "localhost", port, {tls = true})
+        stream.write(string.rep("0123456789abcdef", blocks))
+        stream.shutdown_write()
+        stream.close()
+    end)
+end)
+"#,
+    )?
+    .call::<()>((ctx, port, BLOCKS))?;
+    // Everything written arrives, and the stream ends in order.
+    let received = peer.join().unwrap()?;
+    assert_eq!(received, 16 * BLOCKS);
+    Ok(())
+}
+
+#[test]
+fn a_large_tls_1_2_write_waits_for_a_slow_reader_without_spinning() -> mlua::Result<()> {
+    large_tls_write(&version::TLS12, Duration::from_secs(2))
+}
+
+#[test]
+fn a_large_tls_1_3_write_waits_for_a_slow_reader_without_spinning() -> mlua::Result<()> {
+    large_tls_write(&version::TLS13, Duration::from_secs(2))
+}
+
+#[test]
+fn a_large_tls_write_reaches_a_peer_that_reads_at_once() -> mlua::Result<()> {
+    for protocol in [&version::TLS12, &version::TLS13] {
+        for _ in 0..3 {
+            large_tls_write(protocol, Duration::ZERO)?;
+        }
+    }
     Ok(())
 }
 

@@ -64,7 +64,7 @@ A program started with the `grace` option gets SIGTERM first, also from the guar
 
 Fino does not stop these programs:
 
-- A program that left the child's process group or session, for example through `setsid`.
+- A program that left the child's process group or session, for example with the `setsid` command on Linux.
 - A background program whose call completed, or whose `wait()` returned.
 - Any child when the guard is killed together with Fino, as an out-of-memory kill of a whole container does, or `killall -KILL fino` on macOS. The guard ignores Ctrl-C and SIGTERM.
 - An MCP server started by `@fino/mcp`. It sees the end of its stdin.

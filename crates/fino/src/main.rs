@@ -15,6 +15,8 @@ mod project_watch;
 mod repl_text;
 mod test_runner;
 
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 use std::{
     env,
     error::Error,
@@ -23,7 +25,6 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant},
 };
 
 use fino::{
@@ -451,6 +452,7 @@ fn with_vm<T>(
     let lua = Lua::new();
     lua.set_compiler(fino::standard_module_compiler());
     fino::freeze_builtins(&lua)?;
+    fino::shorten_caught_errors(&lua)?;
     if interactive {
         cli_repl::install_print(&lua)?;
     }

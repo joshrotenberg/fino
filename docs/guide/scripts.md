@@ -139,6 +139,53 @@ fino double.luau 21
 
 [Typed imports and runtime validation](../../crates/fino/examples/type-exports)
 
+## Find the directory of the script
+
+A relative path starts at the directory where you run `fino`, not at the script. Fino has no function that returns the location of the script. On macOS and Linux, `debug.info(1, "s")` gives the absolute path of the file that calls it, and `path.dirname` takes the directory from it.
+
+<!-- sample: file=tools/motto.luau files="tools/" -->
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local path = require("@fino/path")
+local ctx = host.arguments(...)
+
+local file = debug.info(1, "s")
+if string.sub(file, 1, 1) ~= "/" then
+    error(`cannot tell where this script is: {file}`, 0)
+end
+local directory = path.dirname(ctx, file)
+print(fs.read(ctx, path.join(ctx, directory, "motto.txt")))
+```
+
+```sh
+echo "measure twice" > tools/motto.txt
+ln -s tools/motto.luau motto
+mkdir elsewhere
+cd elsewhere
+fino ../tools/motto.luau
+fino ../motto
+```
+
+<!-- sample: output -->
+
+```text
+measure twice
+
+measure twice
+
+```
+
+Symbolic links are resolved, so the result is the directory of the real file. Keep the test for `/`. The text is not a full path in two cases:
+
+- A path longer than 255 bytes loses its beginning and starts with `...`.
+- In an [executable](build.md), the text is a relative name such as `motto.luau`.
+
+A script that must work in these cases can take the directory as an argument. Fixed data can also go into a [module](#split-a-script-into-modules). `require` starts at the file that contains it, and `fino build` includes the module.
+
 ## Evaluate a line
 
 `fino -e` runs Luau text and prints its first non-nil result. A script file whose first line is `#!/usr/bin/env fino` can run the same code and prints the result in the same way.

@@ -33,7 +33,7 @@ local header, payload = decode("header", parts[1]), decode("payload", parts[2])
 io.write_line(ctx, header)
 io.write_line(ctx, payload)
 
--- json.decode refuses whole numbers over 2^53. Only exp is needed here, so cut the others down.
+-- json.decode refuses integers over 2^53. Only exp is needed here, so cut the others down.
 local safe = string.gsub(payload, string.rep("%d", 16) .. "+", "9007199254740991")
 local ok, claims = pcall(json.decode, safe)
 if not ok or type(claims) ~= "table" or json.is_array(claims) then

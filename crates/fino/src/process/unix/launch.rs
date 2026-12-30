@@ -533,8 +533,8 @@ mod linux {
             for program in &launch.exec.programs {
                 libc::execve(program.as_ptr(), launch.exec.direct(), environment);
                 let mut error = errno();
-                if error == libc::ENOEXEC && launch.group == Group::Session {
-                    // Like execvp, which a terminal program has always used.
+                if error == libc::ENOEXEC {
+                    // Like execvp, run a script without a #! line with sh.
                     let arguments = launch.exec.through_shell(program);
                     libc::execve(SHELL.as_ptr(), arguments, environment);
                     error = errno();

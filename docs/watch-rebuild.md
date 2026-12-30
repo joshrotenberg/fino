@@ -12,10 +12,10 @@ The watcher coalesces filesystem notifications into a single pending change. Eac
 demo=$(mktemp -d)
 printf 'first\n' > "$demo/message.txt"
 cargo run --locked -p fino -- crates/fino/examples/watch-rebuild.luau \
-  "$demo" 2000 0 /bin/cat "$demo/message.txt"
+  "$demo" 2 0 /bin/cat "$demo/message.txt"
 ```
 
-Edit `message.txt` from another terminal. The example starts with one build, then builds again after edits. The second argument is the timeout per build in milliseconds. The third limits the number of builds, with zero running until interrupted.
+Edit `message.txt` from another terminal. The example starts with one build, then builds again after edits. The second argument is the timeout per build in seconds. The third limits the number of builds, with zero running until interrupted.
 
 The watcher stays open across builds. Each build owns its child in a separate scope, streams stdout and stderr bytes to the corresponding terminal stream, and settles its child before starting another build. Changes during a build queue a rebuild. A short delay coalesces nearby changes before the next build reads its inputs. The deadline covers the child's exit and both output streams. A timeout ends the current build and returns to watching. Ctrl-C settles both the build and the watcher. Keep generated output outside the watched tree or route the watcher to source directories.
 

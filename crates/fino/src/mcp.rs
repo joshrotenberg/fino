@@ -23,7 +23,7 @@ use tower_mcp::{
 
 use crate::{
     DeadlineExceeded, InlineLanguage, InterruptHandle, Interrupted, Namespaces, check,
-    namespaces::McpEnabled, seconds,
+    json::text_to_decode, namespaces::McpEnabled, seconds,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -331,7 +331,7 @@ fn with_client<T: ClientTransport>(
                 "list_tools",
                 scope.create_function(|_, ()| {
                     let tools = requests.run(client.list_all_tools(), None)?;
-                    serde_json::to_string(&tools).map_err(Error::external)
+                    text_to_decode(&tools)
                 })?,
             )?;
             session.raw_set(
@@ -350,7 +350,7 @@ fn with_client<T: ClientTransport>(
                             "tool structuredContent must be an object",
                         ));
                     }
-                    serde_json::to_string(&result).map_err(Error::external)
+                    text_to_decode(&result)
                 })?,
             )?;
             session.set_readonly(true);

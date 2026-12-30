@@ -50,16 +50,24 @@ export type Child = {
 
 type Reader = (size: number?) -> string?
 type Writer = (data: string, offset: number) -> number
+-- A provider answers each `try_*` call without blocking. Beside one it may
+-- name a host event that fires when the call is worth repeating. The task
+-- then sleeps until that event, and otherwise it polls on a timer.
+type Event = unknown
 type LiveControl = {
     read pid: number,
     read signal: ((SignalName) -> boolean)?,
     read try_wait: () -> ExitStatus?,
+    read exited: Event?,
 }
 export type LivePipes = LiveControl & {
     read try_write: Writer,
     read close_stdin: () -> (),
     read try_read_stdout: Reader,
     read try_read_stderr: Reader,
+    read stdin_ready: Event?,
+    read stdout_ready: Event?,
+    read stderr_ready: Event?,
 }
 export type SpawnContext = {
     read process: {read spawn: (owner: unknown, Args, SpawnOptions?) -> LivePipes},
@@ -94,6 +102,8 @@ export type Pty = {
 type LivePty = LiveControl & {
     read try_write: Writer,
     read try_read: Reader,
+    read readable: Event?,
+    read writable: Event?,
     read resize: (rows: number, columns: number) -> (),
 }
 export type PtyContext = {
@@ -143,25 +153,38 @@ local function shell(ctx: Context, source: string, args: Args?, options: RunOpti
     return run(ctx, shellArgv(source, args), options)
 end
 
-local function readLive(scope: task.Scope, read: Reader, size: number?): string?
+local function park(scope: task.Scope, event: Event?)
+    if event == nil then
+        scope.wait(POLL_INTERVAL)
+    else
+        -- The scheduler takes a host event in place of a duration.
+        (scope.wait :: any)(event)
+    end
+end
+
+local function readLive(scope: task.Scope, read: Reader, size: number?, ready: Event?): string?
     scope.resource_owner()
     while true do
         local chunk = read(size)
         if chunk ~= nil then
             return if #chunk == 0 then nil else chunk
         end
-        scope.wait(POLL_INTERVAL)
+        park(scope, ready)
     end
 end
 
-local function writeLive(scope: task.Scope, write: Writer, data: string)
+local function writeLive(scope: task.Scope, write: Writer, data: string, ready: Event?)
     scope.resource_owner()
     local offset = 0
     while offset < #data do
         local written = write(data, offset)
         offset += written
         if offset < #data then
-            scope.wait(if written == 0 then POLL_INTERVAL else 0)
+            if written == 0 then
+                park(scope, ready)
+            else
+                scope.wait(0)
+            end
         end
     end
 end
@@ -179,7 +202,7 @@ local function waitLive(scope: task.Scope, control: LiveControl): ExitStatus
         if status ~= nil then
             return status
         end
-        scope.wait(POLL_INTERVAL)
+        park(scope, control.exited)
     end
 end
 
@@ -190,17 +213,17 @@ local function childHandle(scope: task.Scope, pipes: LivePipes): Child
             return signalLive(scope, pipes, name)
         end,
         write = function(data: string)
-            writeLive(scope, pipes.try_write, data)
+            writeLive(scope, pipes.try_write, data, pipes.stdin_ready)
         end,
         close_stdin = function()
             scope.resource_owner()
             pipes.close_stdin()
         end,
         read_stdout = function(size)
-            return readLive(scope, pipes.try_read_stdout, size)
+            return readLive(scope, pipes.try_read_stdout, size, pipes.stdout_ready)
         end,
         read_stderr = function(size)
-            return readLive(scope, pipes.try_read_stderr, size)
+            return readLive(scope, pipes.try_read_stderr, size, pipes.stderr_ready)
         end,
         wait = function(): ExitStatus
             return waitLive(scope, pipes)
@@ -264,10 +287,10 @@ local function spawnPty(ctx: PtyContext, scope: task.Scope, argv: Args, options:
             return signalLive(scope, terminal, name)
         end,
         write = function(data)
-            writeLive(scope, terminal.try_write, data)
+            writeLive(scope, terminal.try_write, data, terminal.writable)
         end,
         read = function(size)
-            return readLive(scope, terminal.try_read, size)
+            return readLive(scope, terminal.try_read, size, terminal.readable)
         end,
         resize = function(rows, columns)
             scope.resource_owner()
