@@ -172,3 +172,163 @@ fn returns_status_two_for_no_matches_invalid_options_and_missing_paths() {
         );
     }
 }
+
+#[test]
+fn equal_compares_plain_tables_and_buffers_by_content_and_reports_the_first_difference() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(root.join("equal.test.luau"), EQUAL_SUITE).unwrap();
+    fs::write(root.join("fino.toml"), "").unwrap();
+    let checked = run(root, &["check", "equal.test.luau"]);
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let cases = report(&run(root, &["test", "--json"]), 1);
+    assert_eq!(cases["passed"], 9, "{cases:#}");
+    assert_eq!(cases["failed"], 1, "{cases:#}");
+    // The error names the line of the call, not a line of the module.
+    let error = cases["tests"][0]["error"].as_str().unwrap();
+    assert!(
+        error.contains(
+            "equal.test.luau:24: .rows[2].name: expected \"b\" (string), got \"c\" (string)"
+        ),
+        "{error}"
+    );
+}
+
+const EQUAL_SUITE: &str = r##"--!strict
+local json = require("@fino/json")
+local test = require("@fino/test")
+
+local function differs(actual: unknown, expected: unknown, message: string)
+    local ok, err = pcall(test.equal, actual, expected)
+    assert(not ok, "expected a difference: " .. message)
+    local text = tostring(err)
+    assert(string.sub(text, -#message) == message, `got {text}\nwant {message}`)
+end
+
+local function contains(text: string, part: string)
+    assert(string.find(text, part, 1, true) ~= nil, `got {text}\nwant {part}`)
+end
+
+local function message(actual: unknown, expected: unknown): string
+    local ok, err = pcall(test.equal, actual, expected)
+    assert(not ok, "expected a difference")
+    return tostring(err)
+end
+
+return {
+    ["a failure at the call site"] = function()
+        test.equal(json.decode('{"rows":[{"name":"a"},{"name":"c"}]}'), {rows = {{name = "a"}, {name = "b"}}})
+    end,
+    ["equal contents"] = function()
+        local text = '{"rows":[{"n":1,"tags":["x",null]}],"empty":{}}'
+        test.equal(json.decode(text), json.decode(text))
+        test.equal(json.decode(text), {empty = {}, rows = {{tags = {"x", json.null} :: {unknown}, n = 1}}})
+        test.equal(table.freeze({1, 2}), {1, 2})
+        test.equal({[1.5] = true, [-1] = false}, {[-1] = false, [1.5] = true})
+        -- JSON arrays are plain tables, so an empty array equals an empty object.
+        test.equal(json.decode("[]"), json.decode("{}"))
+    end,
+    ["scalars keep their messages"] = function()
+        differs(1, 2, "expected 2 (number), got 1 (number)")
+        differs(nil, false, "expected false (boolean), got nil (nil)")
+        differs("a\nb", "a", [[expected "a" (string), got "a\nb" (string)]])
+        contains(message(0 / 0, 0 / 0), "expected nan (number), got nan (number)")
+    end,
+    ["paths"] = function()
+        differs({a = {1, 2, 3}}, {a = {1, 2}}, ".a[3]: expected nil (nil), got 3 (number)")
+        differs({a = 1}, {a = 1, ["b c"] = 2}, [[["b c"]: expected 2 (number), got nil (nil)]])
+        differs({["x\ny"] = 1}, {["x\ny"] = 2}, [[["x\ny"]: expected 2 (number), got 1 (number)]])
+        -- Number keys outside the array part.
+        differs({1, 2, [1.5] = 1}, {1, 2, [1.5] = 2}, "[1.5]: expected 2 (number), got 1 (number)")
+        differs({1, [0] = 1}, {1, [0] = 2}, "[0]: expected 2 (number), got 1 (number)")
+        differs({[true] = 1}, {[true] = 2}, "[true]: expected 2 (number), got 1 (number)")
+        contains(message(json.decode('{"a":null}'), {}), ".a: expected nil (nil), got ")
+        contains(message({}, 1), "expected 1 (number), got table: ")
+    end,
+    ["the first difference does not depend on insertion order"] = function()
+        local forward: {[any]: number}, backward: {[any]: number} = {}, {}
+        for index = 1, 50 do
+            forward["k" .. index] = index
+            backward["k" .. 51 - index] = 0
+        end
+        differs(forward, backward, ".k1: expected 0 (number), got 1 (number)")
+        forward[7] = 1
+        differs(forward, backward, "[7]: expected nil (nil), got 1 (number)")
+    end,
+    ["cycles and shared tables"] = function()
+        local function ring(value: number): any
+            local first: any = {value = 1}
+            first.next = {value = value, next = first}
+            return first
+        end
+        test.equal(ring(2), ring(2))
+        differs(ring(3), ring(2), ".next.value: expected 2 (number), got 3 (number)")
+        -- Rings of different lengths repeat only after every pair of nodes.
+        local function long_ring(length: number): any
+            local first: any = {}
+            local last = first
+            for _ = 2, length do
+                last.next = {}
+                last = last.next
+            end
+            last.next = first
+            return first
+        end
+        test.equal(long_ring(300), long_ring(301))
+        -- One table compared with two others is compared with each of them.
+        local both = {1}
+        differs({a = both, b = both}, {a = {1}, b = {2}}, ".b[1]: expected 2 (number), got 1 (number)")
+        local function shared(leaf: number): any
+            local node: any = {leaf}
+            for _ = 1, 60 do
+                node = {node, node}
+            end
+            return node
+        end
+        -- 2^60 paths, 61 pairs.
+        test.equal(shared(1), shared(1))
+        contains(message(shared(1), shared(2)), "[1]: expected 2 (number), got 1 (number)")
+    end,
+    ["buffers"] = function()
+        test.equal(buffer.fromstring("abc"), buffer.fromstring("abc"))
+        test.equal({buffer.fromstring("abc")}, {buffer.fromstring("abc")})
+        differs(buffer.fromstring("abc"), buffer.fromstring("abd"), "first difference at offset 2: expected 100, got 99")
+        differs(buffer.fromstring("ab"), buffer.fromstring("abc"), "first difference at offset 2: expected 99, got the end")
+    end,
+    ["tables with a metatable compare with =="] = function()
+        local meta = {}
+        local a, b = setmetatable({1}, meta), setmetatable({1}, meta)
+        test.equal(a, a)
+        contains(message(a, b), "(table with a metatable)")
+        contains(message({1}, a), "(table with a metatable), got table: ")
+        local by_id = {__eq = function(left: any, right: any) return left.id == right.id end}
+        test.equal({setmetatable({id = 1, note = "a"}, by_id)}, {setmetatable({id = 1, note = "b"}, by_id)} :: any)
+    end,
+    ["long values are shortened around the difference"] = function()
+        local text = string.rep("a", 100000)
+        local found = message({text .. "x" .. text}, {text .. "y" .. text})
+        assert(#found < 700, tostring(#found))
+        contains(found, "aaay")
+        contains(found, "aaax")
+        contains(found, "first difference at byte 100001")
+        differs("b" .. text, "b" .. text .. "c", "first difference at byte 100002")
+    end,
+    ["deep paths are shortened"] = function()
+        local function deep(value: number): any
+            local node: any = {last = value}
+            for _ = 1, 100000 do
+                node = {some_field = node}
+            end
+            return node
+        end
+        test.equal(deep(1), deep(1))
+        local found = message(deep(1), deep(2))
+        assert(#found < 700, tostring(#found))
+        contains(found, ".last: expected 2 (number), got 1 (number)")
+    end,
+}
+"##;

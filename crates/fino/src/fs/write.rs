@@ -87,6 +87,110 @@ pub(super) fn replace(path: &str, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn create_new(path: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
+    let (path, _) = destination(path, false)?;
+    let mut staged = tempfile::Builder::new()
+        .prefix(".fino-write-new-")
+        .permissions(fs::Permissions::from_mode(mode))
+        .tempfile_in(path.parent().unwrap_or(Path::new(".")))?;
+    verify_creation_mode(staged.as_file(), mode)?;
+    #[cfg(target_os = "macos")]
+    verify_no_extended_acl(staged.as_file())?;
+    staged.write_all(bytes)?;
+    staged
+        .persist_noclobber(path)
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(super) fn create_new(_: &str, _: &[u8], _: u32) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "explicit file creation modes are supported on Linux and macOS",
+    ))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn verify_creation_mode(file: &fs::File, requested: u32) -> io::Result<()> {
+    let actual = file.metadata()?.permissions().mode() & 0o7777;
+    if actual & !requested != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("staging file mode {actual:04o} exceeds requested mode {requested:04o}"),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn verify_no_extended_acl(file: &fs::File) -> io::Result<()> {
+    use std::ffi::{c_int, c_void};
+    use std::os::fd::AsRawFd;
+
+    const ACL_TYPE_EXTENDED: c_int = 0x100;
+    const ACL_FIRST_ENTRY: c_int = 0;
+
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: c_int, acl_type: c_int) -> *mut c_void;
+        fn acl_valid(acl: *mut c_void) -> c_int;
+        fn acl_get_entry(acl: *mut c_void, entry_id: c_int, entry: *mut *mut c_void) -> c_int;
+        fn acl_free(acl: *mut c_void) -> c_int;
+    }
+
+    // SAFETY: The file keeps its descriptor open for the whole call.
+    let acl = unsafe { acl_get_fd_np(file.as_raw_fd(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        let error = io::Error::last_os_error();
+        // Darwin reports ENOENT when the open file has no ACL.
+        return if error.kind() == io::ErrorKind::NotFound {
+            Ok(())
+        } else {
+            Err(error)
+        };
+    }
+
+    let mut entry = std::ptr::null_mut();
+    // SAFETY: The non-null ACL came from acl_get_fd_np. The output pointer
+    // stays valid for the call, and the borrowed entry never outlives the ACL.
+    let result = unsafe {
+        if acl_valid(acl) != 0 {
+            Err(io::Error::last_os_error())
+        } else if acl_get_entry(acl, ACL_FIRST_ENTRY, &mut entry) == 0 {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "staging file has an extended ACL",
+            ))
+        } else {
+            let error = io::Error::last_os_error();
+            // Darwin returns EINVAL for the first entry of a valid empty ACL.
+            if error.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error()) {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    };
+    // SAFETY: This releases the allocation from acl_get_fd_np exactly once.
+    unsafe { acl_free(acl) };
+    result
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn creation_mode_check_rejects_extra_permissions_on_an_empty_descriptor() -> io::Result<()> {
+    let file = tempfile::tempfile()?;
+    file.set_permissions(fs::Permissions::from_mode(0o640))?;
+    assert_eq!(file.metadata()?.len(), 0);
+    assert_eq!(
+        verify_creation_mode(&file, 0o600).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    verify_creation_mode(&file, 0o660)?;
+    Ok(())
+}
+
 pub(super) fn copy_file(source: &str, path: &str, overwrite: bool) -> io::Result<()> {
     let (path, _) = destination(path, overwrite)?;
     let (mut source, metadata) = open_copy_source(Path::new(source), true)?;
