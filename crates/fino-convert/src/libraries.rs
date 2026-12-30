@@ -1,8 +1,7 @@
 //! Lua modules often add to the builtin library tables or fill them in for an
 //! older Lua. Fino's library tables are read-only, so the first kind of
 //! statement fails when the module loads. Report those at conversion time, and
-//! replace the fill-ins that Luau already satisfies with a statement that
-//! does nothing.
+//! guard the fill-ins so that they assign only a member that is missing.
 
 use std::ops::Range;
 
@@ -217,10 +216,10 @@ fn first_operand(expression: &Expression) -> &Expression {
     }
 }
 
-/// `library.member = library.member or fallback` for a member Luau has. The
-/// member is never false, so the fallbacks are never evaluated and the
-/// statement assigns the member to itself.
-fn fills_in_existing_member(assignment: &Assignment) -> Option<&str> {
+/// `library.member = library.member or fallback` for a member Luau has, as
+/// the library and the member. While the member is there, the fallbacks are
+/// never evaluated and the statement assigns the member to itself.
+fn fills_in_existing_member(assignment: &Assignment) -> Option<(&str, &str)> {
     let mut variables = assignment.variables().iter();
     let mut expressions = assignment.expressions().iter();
     let (Some(target), None) = (variables.next(), variables.next()) else {
@@ -235,7 +234,7 @@ fn fills_in_existing_member(assignment: &Assignment) -> Option<&str> {
     let (library, name, _) = member(target)?;
     let (current_library, current_name, _) = member(current)?;
     (library == current_library && name == current_name && members(library)?.contains(&name))
-        .then_some(library)
+        .then_some((library, name))
 }
 
 // `string = string` and `local string = string` keep naming the builtin table.
@@ -449,17 +448,18 @@ fn unsupported(library: &str, name: &str, token: &Token) -> Option<Diagnostic> {
     })
 }
 
-/// A statement that does nothing. Luau has no empty statement.
-pub(crate) const NOTHING: &str = "do end";
-
 /// Check the statements that run whenever the module loads. Returns the
-/// statements to blank, each with the offset at which to write [`NOTHING`],
-/// and the first assignment that cannot work. Statements inside functions and
+/// fill-ins to guard, each as its extent and the member it fills in, and the
+/// first assignment that cannot work. Statements inside functions and
 /// branches may never run, so those are left to fail at runtime if they do.
-pub(crate) fn check(ast: &Ast, source: &str) -> (Vec<(Range<usize>, usize)>, Option<Diagnostic>) {
+///
+/// A fill-in is guarded whatever its library's name refers to. The module
+/// may run after another module has put a table of its own under that name,
+/// and then the member can be missing.
+pub(crate) fn check(ast: &Ast) -> (Vec<(Range<usize>, String)>, Option<Diagnostic>) {
     let rebound = Rebound::find(ast);
     let mut shadowed = Vec::new();
-    let mut dropped = Vec::new();
+    let mut guarded = Vec::new();
     let mut diagnostic = None;
     for statement in ast.nodes().stmts() {
         let start = statement.start_position().map_or(0, |start| start.bytes());
@@ -480,21 +480,10 @@ pub(crate) fn check(ast: &Ast, source: &str) -> (Vec<(Range<usize>, usize)>, Opt
                 continue;
             }
             Stmt::Assignment(assignment) => {
-                if let Some(library) = fills_in_existing_member(assignment)
-                    && builtin(library)
+                if let Some((library, name)) = fills_in_existing_member(assignment)
                     && let Some(end) = assignment.end_position()
-                    // The replacement has to fit on one of the statement's lines.
-                    && let Some(line) = source[start..end.bytes()]
-                        .split_inclusive('\n')
-                        .scan(start, |at, line| {
-                            let from = *at;
-                            *at += line.len();
-                            Some((from, line.trim_end_matches(['\r', '\n'])))
-                        })
-                        .find(|(_, line)| line.len() >= NOTHING.len())
                 {
-                    // The statement's own semicolon stays and still ends it.
-                    dropped.push((start..end.bytes(), line.0));
+                    guarded.push((start..end.bytes(), format!("{library}.{name}")));
                     continue;
                 }
                 assignment
@@ -514,5 +503,5 @@ pub(crate) fn check(ast: &Ast, source: &str) -> (Vec<(Range<usize>, usize)>, Opt
             diagnostic = unsupported(library, name, token);
         }
     }
-    (dropped, diagnostic)
+    (guarded, diagnostic)
 }

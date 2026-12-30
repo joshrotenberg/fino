@@ -160,7 +160,7 @@ mod enabled {
     fn library_fill_ins_run_and_library_writes_are_reported_at_their_source() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
-        // Luau already has both members, so neither statement does anything.
+        // Luau already has both members, so neither statement assigns anything.
         fs::write(
             root.join("legacy.lua"),
             "-- fino: lua51\n\
@@ -182,6 +182,31 @@ mod enabled {
         let output = run(root, &["-e", "return require('./converted').amount"]);
         assert_success(&output);
         assert_eq!(output.stdout, b"3\n");
+
+        // Another module may have put a table of its own under the library's
+        // name by the time this one loads. The fill-in then supplies what
+        // that table lacks, in a source run and in both kinds of built app.
+        fs::write(
+            root.join("own.luau"),
+            "_G.table = {getn = function() return 7 end}\n\
+             print(require('./legacy.lua').amount)\n",
+        )
+        .unwrap();
+        let output = run(root, &["own.luau"]);
+        assert_success(&output);
+        assert_eq!(output.stdout, b"7\n");
+        for (app, build) in [
+            ("app", &["build", "own.luau", "-o", "app"][..]),
+            (
+                "app-bytecode",
+                &["build", "--bytecode", "own.luau", "-o", "app-bytecode"],
+            ),
+        ] {
+            assert_success(&run(root, build));
+            let output = Command::new(root.join(app)).output().unwrap();
+            assert_success(&output);
+            assert_eq!(output.stdout, b"7\n");
+        }
 
         // A new or replaced member cannot work. Every route says where it is.
         for (statement, message) in [
@@ -236,7 +261,7 @@ mod enabled {
         assert_eq!(output.stdout, b"42\n");
 
         // Assigning a parameter of a library's name, or `X = X or …`, leaves
-        // the library alone, so the fill-ins after them are still dropped.
+        // the library alone, and the fill-ins after them assign nothing.
         fs::write(
             root.join("legacy.lua"),
             "-- fino: lua51\n\
@@ -251,8 +276,8 @@ mod enabled {
         assert_success(&output);
         assert_eq!(output.stdout, b"42\n");
 
-        // A module that reaches its environment may have rebound the name, so
-        // the statement stays and runs as it would in plain Luau.
+        // A module that reaches its environment may have rebound the name.
+        // The fill-in then assigns the member its table lacks.
         fs::write(
             root.join("legacy.lua"),
             "-- fino: lua51\n\
