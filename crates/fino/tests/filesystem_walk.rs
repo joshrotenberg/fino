@@ -73,14 +73,19 @@ fn cli_and_rust_host_walk_the_same_tree_depth_first() -> mlua::Result<()> {
     let result = result
         .sequence_values::<String>()
         .collect::<mlua::Result<Vec<_>>>()?;
+    // Join one component at a time: the walk returns native separators.
     let expected = [
-        "alpha",
-        "alpha/a.txt",
-        "alpha/nested",
-        "alpha/nested/leaf.txt",
-        "z.txt",
+        &["alpha"][..],
+        &["alpha", "a.txt"],
+        &["alpha", "nested"],
+        &["alpha", "nested", "leaf.txt"],
+        &["z.txt"],
     ]
-    .map(|path| root.join(path).to_str().unwrap().to_owned());
+    .map(|parts| {
+        let mut path = root.to_owned();
+        path.extend(parts);
+        path.to_str().unwrap().to_owned()
+    });
     assert_eq!(result, expected);
     Ok(())
 }
