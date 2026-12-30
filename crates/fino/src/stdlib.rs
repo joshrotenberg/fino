@@ -6,13 +6,8 @@ pub(crate) fn is_standard_path(spec: &str) -> bool {
     spec.starts_with("@fino/") || spec.starts_with("@lune/")
 }
 
-/// Whether a bundled module is a shipped one. A bundled file can have a shipped
-/// module's name, so its text decides.
-pub(crate) fn is_shipped_source(path: &str, source: &str) -> bool {
-    shipped_source(path) == Some(source)
-}
-
-/// The text of the shipped module that a bundle records under `path`.
+/// The text of the shipped module that a bundle records under `path`. A bundled
+/// file can have the same name, so compare its text before treating it as shipped.
 pub(crate) fn shipped_source(path: &str) -> Option<&'static str> {
     path.strip_suffix(".luau")
         .and_then(Module::named)
@@ -76,6 +71,9 @@ static BYTECODE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/stdlib_b
 /// for each of `@fino/fs`, `@fino/process` and `@fino/task`, although most of
 /// that code only passes its arguments on to the host. A module that starts
 /// with `--!native` keeps its native code.
+///
+/// A [bundle](crate::bundle) brings its own copy of these modules. The VM loads
+/// that copy, also without native code, and the same for the bundle loader.
 ///
 /// The bytecode is what [`standard_module_compiler`] makes of the sources, so
 /// tracebacks name the same chunks, functions and lines. Give the VM that
