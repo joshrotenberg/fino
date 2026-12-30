@@ -208,7 +208,7 @@ task.channel<T>(scope: Scope): Channel<T>
 
 Creates a channel, a queue that hands values from one task to another in the order they were sent. A task that waits for a value uses no CPU.
 
-Create it inside the scope whose tasks receive from it. Any code can send, also a task of a scope inside that one. Name the type of the values between `<<` and `>>` when you create it. Without it, the checker takes any value to `send` and knows nothing about what `next` returns.
+Pass the scope whose tasks receive from it. Any code can send. A task of a scope inside that one can send too, but the receiver only continues when the inner scope has ended. Name the type of the values between `<<` and `>>` when you create it. Without it, the checker takes any value to `send` and knows nothing about what `next` returns.
 
 Example:
 
@@ -366,13 +366,13 @@ What `task.channel` returns, for values of type `T`. Its functions are called wi
 
 The channel has no size limit. A value that every `next` refuses stays in it, so take the values you do not want with a `next` that has no filter.
 
-Without a timeout, `next` waits until a value or a `close` arrives, and the scope stays open for it. Close the channel when nothing more will be sent.
+Close the channel when nothing more will be sent. When tasks still wait for a channel without a timeout and nothing else is left to run in the scope, `task.scope` raises an error that says so.
 
 Type name in a script: `task.Channel<T>`.
 
-- `read Channel.send(value: T): ()`: adds a value and returns at once. A waiting task gets it on its next turn. Raises when `value` is `nil` and after `close`.
-- `read Channel.next(timeout: number?, accept: ((T) -> boolean)?): (T?, ("timeout" | "closed")?)`: returns the oldest value that `accept` returns `true` for, or the oldest value when there is no `accept`. Values that `accept` refuses stay for later calls and for other tasks. When nothing fits, waits up to `timeout` seconds, or without a limit when it is omitted. Then returns `nil` and `"timeout"`, or `nil` and `"closed"` when the channel is closed. A `timeout` of 0 only looks. An error in `accept` is raised by `next`, and the value stays. Raises when `timeout` is negative or not finite, and when it has to wait and the caller is not a task of the scope.
-- `read Channel.close(): ()`: ends every wait. Values that are already in the channel can still be taken. Calling it again does nothing.
+- `read Channel.send(value: T): ()`: hands the value to the task that has waited longest and takes it, or keeps it in the channel, and returns at once. The receiver continues on the next turn. Raises when `value` is `nil` and after `close`.
+- `read Channel.next(timeout: number?, accept: ((T) -> boolean)?): (T?, ("timeout" | "closed")?)`: returns the oldest value that `accept` returns `true` for, or the oldest value when there is no `accept`. Values that `accept` refuses stay for later calls and for other tasks. When nothing fits, waits up to `timeout` seconds, or without a limit when it is omitted. Then returns `nil` and `"timeout"`, or `nil` and `"closed"` when the channel is closed. A `timeout` of 0 only looks. `accept` cannot wait or use the same channel, and can run in the task that sends. An error in it is raised by `next`, and the value stays. Raises when `timeout` is negative or not finite. Also raises when it has to wait and the caller is not a task of the scope, or is inside `task.with_timeout`.
+- `read Channel.close(): ()`: ends every wait. Values that are already in the channel can still be taken. Calling it again does nothing. A channel needs no `close` for clean-up.
 
 ## Short type names
 

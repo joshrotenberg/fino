@@ -7,12 +7,9 @@ use std::{
     sync::Arc,
 };
 
-use mlua::{Error, ErrorContext, Function, Lua, UserData, UserDataMethods, Value};
+use mlua::{Error, ErrorContext, Function, Lua, UserData, Value};
 
-use crate::{
-    errors::message,
-    event_loop::{Signal, WakeQueue},
-};
+use crate::{errors::message, event_loop::WakeQueue};
 
 // Cleanups run on the VM thread, so they can hold that thread's loop sources.
 type Cleanup = Box<dyn FnOnce() -> mlua::Result<()>>;
@@ -43,12 +40,7 @@ impl Drop for Registration {
     }
 }
 
-impl UserData for ResourceOwner {
-    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        // `@fino/task-channel` wakes its own waiting tasks.
-        methods.add_method("signal", |_, _, ()| Ok(Signal::default()));
-    }
-}
+impl UserData for ResourceOwner {}
 
 impl ResourceOwner {
     fn new() -> mlua::Result<Self> {

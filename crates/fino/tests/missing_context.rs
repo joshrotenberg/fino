@@ -55,7 +55,7 @@ fn a_call_without_the_context_names_the_function_at_the_callers_line() {
 /// Calls every exported function of these modules, so a new wrapper in one of them
 /// cannot leave the check out. Add a new module to the list.
 const EVERY_FUNCTION: &str = r#"-- fino: script
-local takes_no_context = {["sqlite.integer"] = true, ["task.current_scope"] = true}
+local takes_no_context = {["sqlite.integer"] = true, ["task.channel"] = true, ["task.current_scope"] = true}
 local modules = {
     agent = require("@fino/agent"), env = require("@fino/env"), fs = require("@fino/fs"),
     http = require("@fino/http"), io = require("@fino/io"), path = require("@fino/path"),

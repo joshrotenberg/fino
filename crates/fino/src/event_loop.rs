@@ -18,7 +18,7 @@ use std::{
 };
 
 use mio::{Events, Poll, Registry, Token, Waker, event::Event};
-use mlua::{UserData, UserDataMethods};
+use mlua::UserData;
 
 const WAKE: Token = Token(usize::MAX);
 const SUB_BITS: u32 = usize::BITS / 2;
@@ -151,17 +151,7 @@ struct SignalState {
 #[derive(Clone, Default)]
 pub(crate) struct Signal(Arc<Mutex<SignalState>>);
 
-impl UserData for Signal {
-    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
-        // The waiting task has always looked before it arms the signal, on
-        // this same thread, so there is nothing to remember for the next one.
-        methods.add_method("wake", |_, signal, ()| {
-            signal.notify_all();
-            signal.clear();
-            Ok(())
-        });
-    }
-}
+impl UserData for Signal {}
 
 impl Signal {
     /// Wake the longest waiting task, or remember the event for the next one.

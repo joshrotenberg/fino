@@ -15,6 +15,7 @@ local IDLE = 0
 local READY = 1 -- due now, in arrival order
 local TIMER = 2 -- in the deadline heap
 local PARKED = 3 -- waiting for a host event
+local LISTENING = 4 -- waiting for a channel without a limit
 
 -- A field that can be empty holds false, never nil. The collector retires
 -- the key of a nil field, and the next write then has to rebuild the table.
@@ -36,6 +37,9 @@ type Task = {
 local WAIT = {}
 -- `scope.wait(event)` yields this marker with a host event. See `Clock.events`.
 local EVENT = {}
+-- `scope.wait(waiter)` yields this marker with the waiter of a channel, which
+-- gets the task and the function that makes it runnable again.
+local CHANNEL = {}
 -- A clock without host events re-polls a waiting provider at this interval.
 local EVENT_POLL = 0.005
 -- A scope that always has runnable tasks still lets the host deliver events.
@@ -44,6 +48,7 @@ local CLOCK_RANGE = "task clock must return finite, non-decreasing seconds"
 local DEADLINE_RANGE = "task deadline exceeds the clock range"
 local DURATION_RANGE = "task duration must be finite and non-negative"
 local SCOPE_CLOSED = "task scope is closed"
+local STUCK = "a task waits for a channel and nothing is left that can send to it; close the channel after the last value"
 
 -- The task that a scheduler is resuming at this moment, and the scope that
 -- owns it. A resume inside a resume puts the outer pair back when it
@@ -94,6 +99,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     local timers = 0
     local parked: {[number]: Task} = {}
     local parkedCount = 0
+    local listening = 0
     local slots = 0
     local fired: {number} = {}
 
@@ -219,6 +225,18 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         end
     end
 
+    -- What a channel calls for a task that waits for it.
+    local function wakeListener(task: Task)
+        if task.state == TIMER then
+            removeTimer(task)
+        elseif task.state == LISTENING then
+            listening -= 1
+        else
+            return
+        end
+        schedule(task, readClock(), 0, false)
+    end
+
     @native
     local function resume(task: Task, elapsed: number?, driver: boolean)
         local worker = task.worker
@@ -279,6 +297,18 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
                 -- A provider waits for its host event instead of a duration.
                 park(task, detail, abandon)
                 fresh = false
+            elseif yielded == CHANNEL then
+                local waiter: any = detail
+                waiter.task = task
+                waiter.wake = wakeListener
+                task.abandon = abandon
+                if waiter.timeout == nil then
+                    task.state = LISTENING
+                    listening += 1
+                else
+                    schedule(task, readClock(), waiter.timeout, false)
+                end
+                fresh = false
             else
                 tasks[worker] = nil
                 close(worker)
@@ -301,6 +331,8 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             if host ~= nil then
                 host.disarm(owner, task.event, task.index)
             end
+        elseif state == LISTENING then
+            listening -= 1
         elseif task.event and host ~= nil then
             -- The event already chose this task. Offer it to another waiter.
             host.pass(task.event)
@@ -370,10 +402,15 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             error("scope.wait needs a yieldable callback; put task.with_timeout around task.scope")
         end
         local duration = seconds or 0
-        if type(duration) == "userdata" then
-            -- A provider module waits for its host event, and may pass a
-            -- function to call if the task is cancelled. See `Clock.events`.
-            return yield(EVENT, duration, (...))
+        if type(duration) ~= "number" then
+            -- A provider module waits for its host event, and a channel for its
+            -- next value. Both may pass a function to call if the task is
+            -- cancelled. See `Clock.events` and `task-channel.luau`.
+            if type(duration) == "userdata" then
+                return yield(EVENT, duration, (...))
+            elseif type(duration) == "table" and (duration :: any).channel then
+                return yield(CHANNEL, duration, (...))
+            end
         end
         if not (duration >= 0 and duration < math.huge) then
             error(DURATION_RANGE)
@@ -457,6 +494,9 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             end
             if job == nil then
                 if parkedCount == 0 or host == nil then
+                    if listening > 0 then
+                        error(STUCK, 0)
+                    end
                     break
                 end
                 -- Only a host event can make progress.

@@ -460,11 +460,23 @@ impl Declarations {
     fn canonical(&self, id: &TypeId) -> TypeId {
         match &self.definition(id).ty {
             Ty::Ref(next) => self.canonical(next),
-            // `export type Channel<T> = types.Channel<T>`
-            Ty::Applied(base, _) => match &**base {
-                Ty::Ref(next) => self.canonical(next),
-                _ => id.clone(),
-            },
+            // `export type Channel<T> = types.Channel<T>`, but not a type that
+            // fills in the parameter, such as `types.Channel<string>`.
+            Ty::Applied(base, arguments) => {
+                let arguments: Vec<_> = arguments
+                    .iter()
+                    .map(|ty| ty.text(&|id| id.name.clone()))
+                    .collect();
+                match &**base {
+                    Ty::Ref(next)
+                        if self.definition(id).generics
+                            == format!("<{}>", arguments.join(", ")) =>
+                    {
+                        self.canonical(next)
+                    }
+                    _ => id.clone(),
+                }
+            }
             _ => id.clone(),
         }
     }
