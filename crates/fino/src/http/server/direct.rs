@@ -23,6 +23,14 @@ use mlua::{Function, Lua, ffi};
 
 use super::{Guard, Server, Written, push_field};
 
+// The upvalues of every function here, after the server. Luau interns a
+// string each time it is given as text, which costs more than the table
+// access it is for, so the two keys of a header row are kept as values. So
+// is a row to copy, which is cheaper than building one key by key.
+const NAME: c_int = ffi::lua_upvalueindex(2);
+const VALUE: c_int = ffi::lua_upvalueindex(3);
+const ROW: c_int = ffi::lua_upvalueindex(4);
+
 /// Wrap `entry` in a closure that keeps `server` alive.
 pub(super) fn function(
     lua: &Lua,
@@ -31,12 +39,22 @@ pub(super) fn function(
     name: &'static CStr,
 ) -> mlua::Result<Function> {
     // SAFETY: the closure leaves exactly one value, the new function, on the
-    // stack mlua gave it. Its upvalue is a userdata that owns an `Rc<Server>`
-    // and drops it when the function is collected.
+    // stack mlua gave it, which has room for the six values used here. The
+    // first upvalue is a userdata that owns an `Rc<Server>` and drops it when
+    // the function is collected. The others are described at `NAME`.
     unsafe {
         lua.exec_raw((), |state| {
             ffi::lua_newuserdata_t(state, server.clone());
-            ffi::lua_pushcclosurek(state, entry, name.as_ptr(), 1, None);
+            ffi::lua_pushliteral(state, c"name");
+            ffi::lua_pushliteral(state, c"value");
+            ffi::lua_createtable(state, 0, 2);
+            for key in [-3, -3] {
+                // `{name = "", value = ""}`, in the order `take` fills it.
+                ffi::lua_pushvalue(state, key);
+                ffi::lua_pushliteral(state, c"");
+                ffi::lua_rawset(state, -3);
+            }
+            ffi::lua_pushcclosurek(state, entry, name.as_ptr(), 4, None);
         })
     }
 }
@@ -53,8 +71,9 @@ unsafe fn server<'a>(state: *mut ffi::lua_State) -> &'a Rc<Server> {
 }
 
 unsafe fn push_bytes(state: *mut ffi::lua_State, bytes: &[u8]) {
-    // SAFETY: Luau copies `bytes` before the call returns.
-    unsafe { ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len()) };
+    // SAFETY: Luau copies `bytes` before the call returns. A slice's pointer
+    // is never null, and Luau reads nothing through it for an empty one.
+    unsafe { ffi::lua_pushlstring_(state, bytes.as_ptr().cast(), bytes.len()) };
 }
 
 /// The string at `index`, or `None` for any other type. The slice is valid
@@ -92,7 +111,7 @@ unsafe fn integer(state: *mut ffi::lua_State, index: c_int) -> Option<u64> {
 /// `poll_accept` must look instead: the listener closed or failed.
 pub(super) unsafe extern "C-unwind" fn take(state: *mut ffi::lua_State) -> c_int {
     // SAFETY: Luau calls this as a closure from `function`, with room for
-    // twenty stack values. At most nine are live at once.
+    // twenty stack values. At most ten are live at once.
     unsafe {
         let server = server(state);
         let Ok(mut borrowed) = server.state.try_borrow_mut() else {
@@ -121,11 +140,13 @@ pub(super) unsafe extern "C-unwind" fn take(state: *mut ffi::lua_State) -> c_int
         push_bytes(state, head.target(request));
         ffi::lua_createtable(state, head.fields.len() as c_int, 0);
         for (index, (name, value)) in head.fields(request).enumerate() {
-            ffi::lua_createtable(state, 0, 2);
+            ffi::lua_clonetable(state, ROW);
+            ffi::lua_pushvalue(state, NAME);
             push_bytes(state, name);
-            ffi::lua_rawsetfield(state, -2, c"name".as_ptr());
+            ffi::lua_rawset(state, -3);
+            ffi::lua_pushvalue(state, VALUE);
             push_bytes(state, value);
-            ffi::lua_rawsetfield(state, -2, c"value".as_ptr());
+            ffi::lua_rawset(state, -3);
             ffi::lua_rawseti_(state, -2, index as c_int + 1);
         }
         push_bytes(state, connection.body.bytes(request));
@@ -167,8 +188,10 @@ unsafe fn fields(state: *mut ffi::lua_State, index: c_int, out: &mut Vec<u8>) ->
                 && ffi::lua_tonumberx(state, -2, std::ptr::null_mut()) == count
                 && ffi::lua_type(state, -1) == ffi::LUA_TTABLE;
             if complete {
-                ffi::lua_rawgetfield(state, -1, c"name".as_ptr());
-                ffi::lua_rawgetfield(state, -2, c"value".as_ptr());
+                ffi::lua_pushvalue(state, NAME);
+                ffi::lua_rawget(state, -2);
+                ffi::lua_pushvalue(state, VALUE);
+                ffi::lua_rawget(state, -3);
                 complete = match (string(state, -2), string(state, -1)) {
                     (Some(name), Some(value)) => push_field(out, name, value),
                     _ => false,
