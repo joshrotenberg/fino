@@ -255,32 +255,25 @@
       "reason": "Seal 0.8.3's server closes each connection after one response without saying `Connection: close`, and exits with code 101 when a client disconnects first; wrk cannot complete a run"
     },
     {
-      "row": "http-*-1024",
+      "row": "tasks-1000000",
       "runtime": "lune",
       "status": "failed",
-      "match": "socket errors \\([^)]*read[^)]*\\) against",
-      "intermittent": true,
-      "reason": "Lune 0.11.2 resets a share of the 1,024 connections that varies from run to run: 0.005%, 0.26% and 1.04% of the requests in three smoke runs on a busy 4-core machine, so it is sometimes above the 1% limit"
-    },
-    {
-      "row": "tasks-1000000",
-      "runtime": "lune",
       "match": "out of Lua stack",
-      "reason": "Lune 0.11.2 reports `out of Lua stack` in each task once about a million are pending, and none of them finishes"
+      "reason": "Lune 0.11.2 reports `out of Lua stack` while it spawns a million tasks, and exits without finishing them"
     },
     {
       "row": "tasks-1000000",
-      "runtime": "fino",
+      "runtime": "baseline-fino",
       "status": "timeout",
       "match": "no result within",
-      "reason": "the time Fino's task scope takes grows with the square of the number of pending tasks at f9ac92e (4,000 tasks: 1.5 s; 16,000: about 50 s), so a million do not finish within the limit. Remove this entry when the scheduler is linear"
+      "reason": "the time Fino's task scope takes grows with the square of the number of pending tasks at f9ac92e (4,000 tasks: 1.5 s; 16,000: about 50 s), so a million do not finish within the limit. Remove this entry when the baseline's scheduler is linear"
     },
     {
       "row": "json-twitter-*",
-      "runtime": "fino",
+      "runtime": "baseline-fino",
       "status": "failed",
       "match": "outside the safe JSON integer range",
-      "reason": "@fino/json refuses integers outside the exact double range (2^53), and twitter.json has 18-digit tweet ids"
+      "reason": "at f9ac92e, @fino/json refuses integers outside the exact double range (2^53), and twitter.json has 18-digit tweet ids"
     },
     {
       "row": "luau-bench:bench/tests/vibemark67/git.lua",

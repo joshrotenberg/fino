@@ -18,8 +18,9 @@ import scoreboard
 from scoreboard import Row, Runtime, rank, suite_summary
 
 
-def runtime(runtime_id: str, role: str = "contender") -> Runtime:
-    return Runtime(runtime_id, runtime_id, "1", role, "luau", Path("/nonexistent"), ["{bin}", "{script}"], [runtime_id])
+def runtime(runtime_id: str, role: str = "contender", baseline: bool = False) -> Runtime:
+    return Runtime(runtime_id, runtime_id, "1", role, "luau", Path("/nonexistent"), ["{bin}", "{script}"], [runtime_id],
+                   baseline=baseline)
 
 
 RUNTIMES = [runtime("fino-main", "fino"), runtime("lune"), runtime("zune"), runtime("luau", "reference")]
@@ -133,44 +134,74 @@ class RowTest(unittest.TestCase):
 
     def test_totals_and_socket_error_rate(self):
         row = Row("http-plaintext-8", "http", "Plaintext", "req/s", "higher")
+        row.judge = scoreboard.judge_socket_errors
         row.add("lune", 1000.0, totals={"socket_errors": 1, "responses": 99}, p50_seconds=0.1)
         row.add("lune", 3000.0, totals={"socket_errors": 3, "responses": 297}, p50_seconds=0.3)
         cell = row.finish(RUNTIMES, [])["cells"]["lune"]
         self.assertEqual((cell["socket_errors"], cell["responses"]), (4, 396))
         self.assertAlmostEqual(cell["socket_error_rate"], 0.01)
+        self.assertEqual(cell["status"], "ok")  # exactly at the limit is not above it
         self.assertAlmostEqual(cell["p50_seconds"], 0.2)
         self.assertEqual(scoreboard.socket_error_rate(0, 0), 0.0)
 
 
 class SocketErrorTest(unittest.TestCase):
-    def run_with(self, responses: int, **errors: int) -> dict:
-        counts = {"connect_errors": 0, "read_errors": 0, "write_errors": 0, "timeouts": 0, **errors}
-        return {"responses": responses, "duration_us": 2_000_000, **counts}
+    """An HTTP cell is judged once, on the socket errors of all its runs together."""
 
-    def test_few_errors_are_counted_and_the_run_stands(self):
-        self.assertEqual(scoreboard.socket_errors(self.run_with(100_000, connect_errors=140, timeouts=7)), (147, None))
-        self.assertEqual(scoreboard.socket_errors(self.run_with(99, read_errors=1)), (1, None))  # exactly 1%
-        self.assertEqual(scoreboard.socket_errors(self.run_with(100)), (0, None))
+    FINO, LUNE, ZUNE = RUNTIMES[0], RUNTIMES[1], RUNTIMES[2]
 
-    def test_many_errors_fail_the_run(self):
-        errors, problem = scoreboard.socket_errors(self.run_with(9_800, read_errors=150, timeouts=50))
-        self.assertEqual(errors, 200)
-        self.assertEqual(problem, "200 socket errors (150 read, 50 timeout) against 9,800 responses: 2.0% of the"
-                                  " requests, above the 1% limit; the 4,900 req/s it reached is not ranked")
+    def row(self, runs: dict[str, list[tuple[float, int, int]]]) -> dict:
         row = Row("http-plaintext-1024", "http", "Plaintext", "req/s", "higher")
-        row.add("lune", 50_000.0)  # an earlier clean run does not rescue the cell
-        row.mark("lune", "failed", problem)
-        row.add("zune", 10.0)
-        result = row.finish(RUNTIMES, [])
-        self.assertEqual(result["leaders"], ["zune"])
-        self.assertTrue(scoreboard.is_unexpected(result["cells"]["lune"]))
+        row.judge = scoreboard.judge_socket_errors
+        for runtime_id, samples in runs.items():
+            for rate, responses, errors in samples:
+                row.add(runtime_id, rate, totals={"socket_errors": errors, "responses": responses})
+        return row.finish(RUNTIMES, [])
+
+    def test_one_bad_run_does_not_decide(self):
+        """Lune's three observed runs: 1.04%, 0.005% and 0.26% of the requests."""
+        runs = [(27_000.0, 53_858, 565), (32_000.0, 64_000, 3), (31_000.0, 62_000, 162)]
+        for order in (runs, runs[::-1], [runs[1], runs[0], runs[2]]):
+            cell = self.row({"lune": order, "zune": [(10.0, 100, 0)]})["cells"]["lune"]
+            self.assertEqual(cell["status"], "ok")
+            self.assertEqual(cell["median"], 31_000.0)
+            self.assertAlmostEqual(cell["socket_error_rate"], 730 / (179_858 + 730))
+
+    def test_a_clean_cell_still_shows_its_rate(self):
+        cell = self.row({"lune": [(1000.0, 5000, 0)]})["cells"]["lune"]
+        self.assertEqual((cell["status"], cell["socket_error_rate"], cell["socket_errors"]), ("ok", 0.0, 0))
+
+    def test_over_the_limit_keeps_the_number_but_not_the_rank(self):
+        result = self.row({"lune": [(50_000.0, 9_800, 200), (52_000.0, 9_800, 200)], "zune": [(10.0, 100, 0)]})
+        cell = result["cells"]["lune"]
+        self.assertEqual(cell["status"], "unranked")
+        self.assertEqual(cell["median"], 51_000.0)
+        self.assertAlmostEqual(cell["socket_error_rate"], 0.02)
+        self.assertEqual(cell["reason"], "400 socket errors against 19,600 responses over 2 runs: 2.00% of the requests,"
+                                         " above the 1% limit")
+        self.assertEqual(result["leaders"], ["zune"])  # 10 req/s leads: the unranked 51,000 is not compared
+        self.assertNotIn("vs_first", cell)
+        self.assertEqual(result["cells"]["zune"]["vs_first"], 1.0)
+
+    def test_an_unranked_rival_is_no_problem_but_an_unranked_fino_is(self):
+        result = self.row({"lune": [(50_000.0, 9_800, 200)], "fino-main": [(900.0, 9_800, 200)]})
+        self.assertFalse(scoreboard.is_unexpected(result["cells"]["lune"]))
+        self.assertIsNone(scoreboard.cell_problem(result["cells"]["lune"], self.LUNE))
+        self.assertIn("not ranked", scoreboard.cell_problem(result["cells"]["fino-main"], self.FINO))
+        self.assertEqual(result["leaders"], [])
+
+    def test_no_entry_can_make_the_outcome_depend_on_the_run(self):
+        manifest = json.loads(scoreboard.MANIFEST.read_text())
+        self.assertFalse([entry for entry in manifest["expected_failures"] if "socket" in entry.get("match", "")])
 
 
 class ExpectationTest(unittest.TestCase):
     ENTRIES = [
         {"row": "http-*", "runtime": "seal", "status": "failed", "match": r"\(exit 101\)", "reason": "seal exits"},
-        {"row": "tasks-1000000", "runtime": "fino", "status": "timeout", "reason": "quadratic scheduler"},
+        {"row": "tasks-1000000", "runtime": "baseline-fino", "status": "timeout", "reason": "quadratic scheduler"},
     ]
+    BASELINE = runtime("fino-main", "fino", baseline=True)
+    CANDIDATE = runtime("fino-candidate", "fino")
 
     def judge(self, row_id: str, who: Runtime, cell: dict) -> dict:
         scoreboard.judge_expectation(cell, scoreboard.expectation_for(self.ENTRIES, row_id, who))
@@ -180,6 +211,7 @@ class ExpectationTest(unittest.TestCase):
         cell = self.judge("http-json-64", runtime("seal"), {"status": "failed", "reason": "server exited (exit 101)"})
         self.assertEqual(cell["expected"], "seal exits")
         self.assertFalse(scoreboard.is_unexpected(cell))
+        self.assertIsNone(scoreboard.cell_problem(cell, runtime("seal")))
 
     def test_a_different_failure_on_a_listed_cell_is_unexpected(self):
         cell = self.judge("http-json-64", runtime("seal"), {"status": "failed", "reason": "3 of 9 responses were wrong"})
@@ -190,38 +222,58 @@ class ExpectationTest(unittest.TestCase):
         self.assertTrue(scoreboard.is_unexpected(timed_out))
 
     def test_unlisted_timeout_is_unexpected(self):
-        cell = self.judge("tasks-16000", runtime("fino-main", "fino"), {"status": "timeout", "reason": "no result"})
+        cell = self.judge("tasks-16000", self.BASELINE, {"status": "timeout", "reason": "no result"})
         self.assertTrue(scoreboard.is_unexpected(cell))
 
-    def test_fino_entry_covers_every_fino_column(self):
-        cell = self.judge("tasks-1000000", runtime("fino-candidate", "fino"), {"status": "timeout", "reason": "no result"})
-        self.assertEqual(cell["expected"], "quadratic scheduler")
-        other = self.judge("tasks-1000000", runtime("lune"), {"status": "timeout", "reason": "no result"})
+    def test_only_the_baseline_column_is_excused(self):
+        timeout = {"status": "timeout", "reason": "no result within 120 s"}
+        baseline = self.judge("tasks-1000000", self.BASELINE, dict(timeout))
+        self.assertEqual(baseline["expected"], "quadratic scheduler")
+        self.assertIsNone(scoreboard.cell_problem(baseline, self.BASELINE))
+        candidate = self.judge("tasks-1000000", self.CANDIDATE, dict(timeout))
+        self.assertNotIn("expected", candidate)
+        self.assertEqual(scoreboard.cell_problem(candidate, self.CANDIDATE), "timeout: no result within 120 s")
+        # A Fino column that nobody named as the baseline is a build under test.
+        unnamed = self.judge("tasks-1000000", runtime("fino-main", "fino"), dict(timeout))
+        self.assertTrue(scoreboard.is_unexpected(unnamed))
+        other = self.judge("tasks-1000000", runtime("lune"), dict(timeout))
         self.assertTrue(scoreboard.is_unexpected(other))
 
-    def test_unexpected_pass_is_recorded(self):
-        cell = self.judge("tasks-1000000", runtime("fino-main", "fino"), ok(3.0))
-        self.assertEqual(cell["unexpected_pass"], "quadratic scheduler")
+    def test_no_entry_can_name_a_fino_column_under_test(self):
+        """The entry from the review: a timeout listed for `fino`."""
+        for name in ("fino", "fino-candidate", "fino-main", "fino-*"):
+            entries = [{"row": "tasks-1000000", "runtime": name, "status": "timeout", "reason": "x"}]
+            for who in (self.BASELINE, self.CANDIDATE):
+                self.assertIsNone(scoreboard.expectation_for(entries, "tasks-1000000", who))
+            problems = scoreboard.manifest_problems({"runtimes": {"lune": {}}, "expected_failures": entries})
+            self.assertEqual(len(problems), 1)
+            self.assertIn("never excused", problems[0])
+
+    def test_a_listed_failure_that_did_not_happen_is_a_problem(self):
+        cell = self.judge("tasks-1000000", self.BASELINE, ok(3.0))
+        self.assertEqual(cell["stale_expectation"], "quadratic scheduler")
         self.assertFalse(scoreboard.is_unexpected(cell))
+        self.assertIn("did not happen", scoreboard.cell_problem(cell, self.BASELINE))
+        candidate = self.judge("tasks-1000000", self.CANDIDATE, ok(3.0))  # no entry applies to it
+        self.assertIsNone(scoreboard.cell_problem(candidate, self.CANDIDATE))
 
-    def test_intermittent_entry_expects_the_failure_but_not_every_time(self):
-        entries = [{"row": "http-*-1024", "runtime": "lune", "status": "failed", "match": "socket errors",
-                    "intermittent": True, "reason": "resets connections"}]
-        over = {"status": "failed", "reason": "565 socket errors (565 read) against 53,858 responses"}
-        scoreboard.judge_expectation(over, scoreboard.expectation_for(entries, "http-json-1024", runtime("lune")))
-        self.assertEqual(over["expected"], "resets connections")
-        under = ok(28_000.0)
-        scoreboard.judge_expectation(under, scoreboard.expectation_for(entries, "http-json-1024", runtime("lune")))
-        self.assertNotIn("unexpected_pass", under)
-        self.assertIsNone(scoreboard.expectation_for(entries, "http-json-64", runtime("lune")))
+    def test_manifest_problems(self):
+        def problems(**entry) -> list[str]:
+            return scoreboard.manifest_problems({"runtimes": {"lune": {}}, "expected_failures": [entry]})
+        good = {"row": "http-*", "runtime": "lune", "status": "failed", "match": "exit 1", "reason": "why"}
+        self.assertEqual(problems(**good), [])
+        self.assertEqual(problems(**{**good, "runtime": "baseline-fino"}), [])
+        self.assertIn("unknown keys ['intermittent']", problems(**good, intermittent=True)[0])
+        self.assertIn("status must be", problems(**{**good, "status": "flaky"})[0])
+        self.assertIn("needs row, runtime, status and reason", problems(row="http-*", runtime="lune", reason="why")[0])
+        self.assertIn("pinned runtime", problems(**{**good, "runtime": "elsewhere"})[0])
+        self.assertIn("not a regular expression", problems(**{**good, "match": "("})[0])
 
-    def test_manifest_entries_are_well_formed(self):
-        manifest = json.loads((scoreboard.HERE / "manifest.json").read_text())
-        for entry in manifest["expected_failures"]:
-            self.assertLessEqual({"row", "runtime", "reason"}, set(entry))
-            self.assertLessEqual(set(entry), {"row", "runtime", "reason", "status", "match", "intermittent"})
-            self.assertIn(entry.get("status", "failed"), ("failed", "timeout"))
-            re.compile(entry.get("match", ""))
+    def test_the_shipped_manifest_is_well_formed(self):
+        manifest = json.loads(scoreboard.MANIFEST.read_text())
+        self.assertEqual(scoreboard.manifest_problems(manifest), [])
+        fino = sorted(entry["row"] for entry in manifest["expected_failures"] if entry["runtime"] == "baseline-fino")
+        self.assertEqual(fino, ["json-twitter-*", "tasks-1000000"])  # the baseline's two, and no suite program
 
 
 def times(seconds: float, runs: int = 3) -> list[float]:
@@ -297,20 +349,16 @@ class SuiteSummaryTest(unittest.TestCase):
         self.assertEqual(result["cells"]["fino-main"]["status"], "ok")
         self.assertEqual(result["benchmarks_in_mean"], 3)
 
-    def test_listed_program_is_left_out_for_everyone(self):
-        listed = {"bench/tests/c.lua"}
+    def test_a_program_left_out_is_left_out_for_everyone(self):
         result = self.summary(self.samples((1.0, 1.0, 400.0)),
-                              {"bench/tests/c.lua": {"lune": {"status": "failed", "reason": "no getfenv"}}}, listed)
+                              {"bench/tests/c.lua": {"lune": {"status": "failed", "reason": "no getfenv"}}},
+                              {"bench/tests/c.lua"})
         self.assertEqual(result["not_compared"], ["bench/tests/c.lua"])
         self.assertEqual(result["benchmarks_in_mean"], 2)
         self.assertEqual(result["cells"]["lune"]["status"], "ok")  # the listed failure does not cost the mean
         self.assertAlmostEqual(result["cells"]["fino-main"]["median"], 1.0)
         self.assertEqual(result["cells"]["lune"]["programs_failed"], 1)
         self.assertIn("bench/tests/c.lua", result["failed"]["lune"])
-        # The set is the same whether or not anything failed on the listed program.
-        clean = self.summary(self.samples((1.0, 1.0, 400.0)), None, listed)
-        self.assertEqual(clean["benchmarks_in_mean"], 2)
-        self.assertEqual(clean["cells"]["fino-main"]["median"], result["cells"]["fino-main"]["median"])
 
     def test_missing_cell(self):
         samples = self.samples((1.0, 1.0, 1.0))
@@ -347,6 +395,148 @@ class SuiteSummaryTest(unittest.TestCase):
     def test_geomean_is_the_mean_of_logs(self):
         result = self.summary(self.samples((0.25, 4.0, 8.0)))
         self.assertAlmostEqual(result["cells"]["fino-main"]["median"], math.exp(math.log(0.25 * 4.0 * 8.0) / 3))
+
+
+SUITE = ["bench/tests/a.lua", "bench/tests/b.lua", "bench/tests/c.lua"]
+C = "luau-bench:bench/tests/c.lua"
+
+
+def suite_entry(who: str, status: str = "failed", match: str = "no getfenv", row: str = C) -> dict:
+    return {"row": row, "runtime": who, "status": status, "match": match, "reason": f"{who} cannot run it"}
+
+
+class SuiteRulesTest(unittest.TestCase):
+    """Which programs leave the mean, and what a manifest entry can and cannot do.
+
+    Three programs. Lune takes 1 s on each and the reference 2 s. Fino takes
+    1 s on the first two and 250 s on the third, which puts it 6.3 times
+    behind Lune on the mean over all three and level with it without the third.
+    """
+
+    MAIN = runtime("fino-main", "fino", baseline=True)
+    CANDIDATE = runtime("fino-candidate", "fino")
+    LUNE, ZUNE, LUAU = runtime("lune"), runtime("zune"), runtime("luau", "reference")
+
+    def run_suite(self, entries: list[dict], failures: dict | None = None, runtimes: list[Runtime] | None = None):
+        runtimes = runtimes or [self.CANDIDATE, self.LUNE, self.LUAU]
+        seconds = {"fino-candidate": (1.0, 1.0, 250.0), "fino-main": (1.0, 1.0, 250.0), "lune": (1.0, 1.0, 1.0),
+                   "zune": (1.5, 1.5, 1.5), "luau": (2.0, 2.0, 2.0)}
+        failures = {path: dict((failures or {}).get(path, {})) for path in SUITE}
+        samples = {path: {who.id: {"run": times(seconds[who.id][index])} for who in runtimes
+                          if who.id not in failures[path]} for index, path in enumerate(SUITE)}
+        manifest = {"expected_failures": entries, "data": {"luau-bench": {"url": "https://example.invalid/luau"}}}
+        ctx = scoreboard.Context(scoreboard.Settings.full(), runtimes, manifest, Path("/cache"), Path("/work"),
+                                 Path("/stage"), True)
+        row = ctx.row("vm-luau-bench", "vm", "Luau benchmark suite", "s", "lower", "")
+        scoreboard.summarize_upstream(ctx, row, SUITE, runtimes, samples, failures, 64)
+        return ctx, row.finish(runtimes, entries)
+
+    def test_fino_is_behind_on_the_whole_suite(self):
+        ctx, row = self.run_suite([])
+        self.assertEqual(ctx.problems, [])
+        self.assertEqual(row["leaders"], ["lune"])
+        self.assertAlmostEqual(row["cells"]["fino-candidate"]["vs_first"], 250 ** (1 / 3))
+        self.assertEqual(ctx.upstream["programs_compared"], 3)
+        self.assertEqual(ctx.upstream["not_compared"], [])
+
+    def test_an_entry_for_fino_removes_nothing_and_excuses_nothing(self):
+        """The review's manifest line, in every spelling: the slow program stays
+        compared, a slow Fino stays behind, and a Fino that times out is a problem."""
+        timeout = {"bench/tests/c.lua": {"fino-candidate": {"status": "timeout", "reason": "no result within 300 s"}}}
+        for who in ("fino", "fino-candidate", "baseline-fino"):
+            entries = [suite_entry(who, "timeout", "no result")]
+            ctx, row = self.run_suite(entries)
+            self.assertEqual(ctx.upstream["programs_compared"], 3)
+            self.assertEqual(row["leaders"], ["lune"])
+            self.assertGreater(row["cells"]["fino-candidate"]["vs_first"], 6.2)
+
+            ctx, row = self.run_suite(entries, timeout)
+            cell = row["cells"]["fino-candidate"]
+            self.assertEqual(ctx.upstream["programs_compared"], 3)
+            self.assertEqual((cell["status"], cell["programs_missed"]), ("timeout", 1))
+            self.assertNotIn("median", cell)
+            self.assertNotIn("expected", cell)
+            self.assertEqual(row["leaders"], ["lune"])
+            self.assertIsNotNone(scoreboard.cell_problem(cell, self.CANDIDATE))
+
+    def test_a_hard_failure_of_fino_is_never_a_reason_to_drop_a_program(self):
+        failed = {"bench/tests/c.lua": {"fino-main": {"status": "failed", "reason": "no getfenv here"}}}
+        ctx, row = self.run_suite([suite_entry("baseline-fino")], failed, [self.MAIN, self.LUNE, self.LUAU])
+        cell = row["cells"]["fino-main"]
+        self.assertEqual(ctx.upstream["programs_compared"], 3)
+        self.assertEqual(cell["status"], "failed")  # no mean, not ranked ...
+        self.assertNotIn("median", cell)
+        self.assertEqual(cell["expected"], "baseline-fino cannot run it")  # ... but known, for the baseline only
+        self.assertIsNone(scoreboard.cell_problem(cell, self.MAIN))
+        self.assertEqual(row["leaders"], ["lune"])
+
+    def test_the_baseline_entry_does_not_cover_a_candidate(self):
+        failed = {"bench/tests/c.lua": {"fino-candidate": {"status": "failed", "reason": "no getfenv here"}}}
+        ctx, row = self.run_suite([suite_entry("baseline-fino")], failed)
+        self.assertNotIn("expected", row["cells"]["fino-candidate"])
+        self.assertEqual(scoreboard.cell_problem(row["cells"]["fino-candidate"], self.CANDIDATE)[:7], "failed:")
+
+    def test_a_rivals_listed_hard_failure_removes_the_program_for_everyone(self):
+        failed = {"bench/tests/c.lua": {"lune": {"status": "failed", "reason": "c.luau:7: no getfenv"}}}
+        ctx, row = self.run_suite([suite_entry("lune")], failed)
+        self.assertEqual(ctx.problems, [])
+        self.assertEqual(ctx.upstream["programs_compared"], 2)
+        self.assertEqual(ctx.upstream["not_compared"], [{"program": "bench/tests/c.lua", "causes": [
+            {"runtime": "lune", "known": "lune cannot run it", "reason": "c.luau:7: no getfenv"}]}])
+        self.assertEqual(row["cells"]["lune"]["status"], "ok")
+        self.assertAlmostEqual(row["cells"]["fino-candidate"]["vs_first"], 1.0)
+        self.assertEqual(ctx.upstream["failed"]["lune"]["bench/tests/c.lua"]["expected"], "lune cannot run it")
+
+    def test_fino_failing_a_removed_program_is_still_a_problem(self):
+        failed = {"bench/tests/c.lua": {"lune": {"status": "failed", "reason": "c.luau:7: no getfenv"},
+                                        "fino-candidate": {"status": "failed", "reason": "bit32 is nil"}}}
+        ctx, row = self.run_suite([suite_entry("lune")], failed)
+        self.assertEqual(ctx.problems, ["luau-bench:bench/tests/c.lua / fino-candidate: failed: bit32 is nil"])
+        self.assertEqual(row["cells"]["fino-candidate"]["status"], "ok")  # ranked on the two compared programs
+
+    def test_a_timeout_never_removes_a_program(self):
+        timeout = {"bench/tests/c.lua": {"lune": {"status": "timeout", "reason": "no result within 300 s"}}}
+        for entries, known in (([suite_entry("lune", "timeout", "no result")], True),  # listed as a timeout
+                               ([suite_entry("lune")], False),  # listed as a hard failure: not what happened
+                               ([], False)):
+            ctx, row = self.run_suite(entries, timeout, [self.CANDIDATE, self.LUNE, self.ZUNE, self.LUAU])
+            cell = row["cells"]["lune"]
+            self.assertEqual(ctx.upstream["programs_compared"], 3)
+            self.assertEqual((cell["status"], cell["programs_missed"], cell["programs_compared"]), ("timeout", 1, 3))
+            self.assertEqual("expected" in cell, known)
+            self.assertEqual(scoreboard.cell_problem(cell, self.LUNE) is None, known)
+            self.assertEqual(row["leaders"], ["zune"])
+            self.assertGreater(row["cells"]["fino-candidate"]["vs_first"], 4.0)  # still behind, on all three
+
+    def test_a_failure_with_another_message_removes_nothing(self):
+        failed = {"bench/tests/c.lua": {"lune": {"status": "failed", "reason": "segmentation fault"}}}
+        ctx, row = self.run_suite([suite_entry("lune")], failed)
+        self.assertEqual(ctx.upstream["programs_compared"], 3)
+        self.assertEqual(row["cells"]["lune"]["status"], "failed")
+        self.assertIsNotNone(scoreboard.cell_problem(row["cells"]["lune"], self.LUNE))
+        self.assertEqual(row["leaders"], ["fino-candidate"])  # the only contender with a mean; Lune is red
+
+    def test_a_stale_entry_is_a_problem_and_removes_nothing(self):
+        ctx, row = self.run_suite([suite_entry("lune")])  # listed, but Lune completes the program
+        self.assertEqual(ctx.upstream["programs_compared"], 3)
+        self.assertEqual(ctx.upstream["not_compared"], [])
+        self.assertGreater(row["cells"]["fino-candidate"]["vs_first"], 6.2)
+        self.assertEqual(len(ctx.problems), 1)
+        self.assertIn("luau-bench:bench/tests/c.lua / lune: manifest.json lists a known failure here", ctx.problems[0])
+        self.assertIn("did not happen", ctx.problems[0])
+
+    def test_an_entry_for_a_program_that_was_not_run_is_ignored(self):
+        ctx, _ = self.run_suite([suite_entry("lune", row="luau-bench:bench/tests/elsewhere.lua")])
+        self.assertEqual(ctx.problems, [])
+
+    def test_removed_programs_is_a_pure_function_of_what_happened(self):
+        entries = [suite_entry("lune"), suite_entry("baseline-fino")]
+        failures = {"bench/tests/c.lua": {"lune": {"status": "failed", "reason": "no getfenv"},
+                                          "fino-main": {"status": "failed", "reason": "no getfenv"}}}
+        removed = scoreboard.removed_programs(entries, [self.MAIN, self.LUNE], SUITE, failures)
+        self.assertEqual([cause["runtime"] for cause in removed["bench/tests/c.lua"]], ["lune"])
+        self.assertEqual(scoreboard.removed_programs(entries, [self.MAIN], SUITE, failures), {})
+        self.assertEqual(scoreboard.removed_programs(entries, [self.MAIN, self.LUNE], SUITE, {}), {})
 
 
 class WordsTest(unittest.TestCase):

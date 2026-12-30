@@ -12,7 +12,7 @@ The command downloads the runtimes pinned in [manifest.json](manifest.json), che
 - `results.json` holds every sample, the medians and spreads, the machine description, and the computed rankings.
 - `index.html` is a self-contained page (inline CSS and script, no remote resources, light and dark) with the table, the leader of each row and Fino's distance from first.
 
-It also prints the table as plain text. The exit status is non-zero when a present runtime fails or times out on any row, or on any program of the Luau benchmark suite, unless `expected_failures` in the manifest lists that failure. [Failures and timeouts](#failures-and-timeouts) has the rules.
+It also prints the table as plain text. The exit status is 1 when a runtime fails or times out on any row or on any program of the Luau benchmark suite, unless `expected_failures` in the manifest lists that failure for a pinned runtime. A Fino build under test is never excused. [Failures and timeouts](#failures-and-timeouts) has the rules.
 
 ## Run it
 
@@ -24,6 +24,7 @@ You need Linux on x86-64, Python 3.10 or later (standard library only), [hyperfi
 | `scoreboard.py --fino main=PATH` | The full run described below | about 2 hours (estimated from the smoke test; HTTP alone is about 55 minutes) |
 
 - Pass `--fino LABEL=PATH` once per Fino build to compare. Each build gets its own column.
+- `--baseline LABEL` names one of those columns as a reference build that is not under test, such as the commit a branch started from. Only that column gets the known failures the manifest lists for `baseline-fino`. Without the option every Fino column is under test.
 - `--only start,http,tasks,vm,json,io` selects row groups, and `--runtimes lune,zune` selects pinned runtimes.
 - `--upstream-filter REGEX` runs a subset of the Luau benchmark suite.
 - Results go to `--out` (default `bench/scoreboard/out`) and downloads are kept in `--cache` (default `bench/scoreboard/.cache`). Both defaults are ignored by Git. `--offline` uses the cache only. Use a cache directory from one run at a time.
@@ -54,8 +55,9 @@ A program prints `key=value` tokens. The harness reads its metric from them and 
 | Files and processes | write and read 100 MiB, list 10,000 files, spawn 200 processes | in-script time | size and SHA-256 of the file on disk, entry count, exit count |
 
 - **Start** does not run one `hyperfine --runs 200` per runtime. Ten rounds go through the runtimes in turn, and each round gives a runtime one `hyperfine -N --warmup 20 --runs 20`. The 200 times are pooled into one median. A runtime's starts are therefore spread over the whole measurement, and each round begins with its own 20 warm-up starts.
-- **HTTP** follows the plaintext and JSON serialization requirements of [TechEmpower FrameworkBenchmarks](https://github.com/TechEmpower/FrameworkBenchmarks) at commit `57d92fbec6f8fd7431bc77326dd0484e60c96e20`: the fixed body, `Content-Type`, `Server` and `Date` headers, `Content-Length` or `Transfer-Encoding`, and a JSON object built for each request. The load profile is the scoreboard's own: wrk without pipelining. A cell shows its socket errors (failed connects, reads and writes, and timeouts) with their share of the requests. A run in which that share is above 1% is a failure, so the cell is not ranked, and the failure message carries the throughput it reached.
-- **Tasks** yield with zero delay: the task goes to the back of the scheduler's queue and resumes on the next pass. The call differs by runtime because `task.wait()` is not that everywhere.
+- **HTTP** follows the plaintext and JSON serialization requirements of [TechEmpower FrameworkBenchmarks](https://github.com/TechEmpower/FrameworkBenchmarks) at commit `57d92fbec6f8fd7431bc77326dd0484e60c96e20`: the fixed body, `Content-Type`, `Server` and `Date` headers, `Content-Length` or `Transfer-Encoding`, and a JSON object built for each request. The load profile is the scoreboard's own: wrk without pipelining. Every cell shows its socket errors (failed connects, reads and writes, and timeouts) as a share of the requests, pooled over all runs of the cell. The cell is judged once, on that pooled share, so no single run decides and the order of the runs does not matter. Up to 1%, the cell is ranked. Above 1%, the cell keeps its throughput, greyed, and is not ranked. That costs a pinned runtime its place on the row and nothing else. For a Fino column it also makes the command exit with status 1.
+- **Tasks** spawn tasks that each yield to the scheduler twice. The time runs from before the first spawn until the last task finishes. Each runtime uses the fastest yield it offers that lets all the other tasks run. [The tasks yield](#the-tasks-yield) has the candidates and their times.
+- **JSON** documents come from [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) at a pinned commit and are fetched at run time. The comparison allows what Lua tables cannot express: an empty array may come back as an empty object, and an object member whose value is `null` may be dropped. Numbers must agree to 12 significant digits.
 
   | Runtime | Yield | Why |
   | --- | --- | --- |
@@ -70,10 +72,11 @@ A program prints `key=value` tokens. The harness reads its metric from them and 
 
 ### The Luau benchmark suite
 
-The suite is every program in `bench/tests`, `bench/micro_tests` and `bench/gc` of luau-lang/luau at tag 0.748 that imports `bench_support` and is not inside a resource directory. All of them are run on every Luau runtime. Which of them are compared is settled without looking at how the ranked runtimes did:
+The suite is every program in `bench/tests`, `bench/micro_tests` and `bench/gc` of luau-lang/luau at tag 0.748 that imports `bench_support` and is not inside a resource directory. All of them are run on every Luau runtime.
 
 - A program runs standalone unless the stock `luau` CLI fails it. A timeout of `luau` does not drop a program; it is a timeout of that column.
-- A standalone program that `expected_failures` lists for any runtime is run and reported, and left out of the mean for every runtime. These are programs that need a global some runtimes do not provide.
+- A standalone program is left out of the mean, for every runtime alike, only when a pinned runtime failed it in this run with the failure `expected_failures` lists for that runtime: status `failed`, and the `match` found in the message. These are programs that need a global the rival does not provide. The page lists each one with the runtime and the reason.
+- Nothing else takes a program out. A timeout does not, listed or not: the runtime that timed out has no mean. Nothing a Fino column does takes a program out, and that includes the baseline. A listed failure that did not happen takes nothing out and is an error.
 - The rest are the compared programs.
 
 A runtime's cell is the geometric mean of its per-benchmark medians over all benchmarks of the compared programs. A runtime that fails or times out on any compared program has no mean: its cell shows the outcome and how many programs it did not complete, and it is not ranked. Every ranked column is thus a mean over the same benchmarks, and failing a slow program can never improve a column's place.
@@ -107,10 +110,24 @@ Every failure and every timeout makes the command exit with status 1, unless the
 }
 ```
 
-- `row` is a row id with shell wildcards, or `luau-bench:<path>` for a suite program. `runtime` is a runtime id; `fino` covers every Fino column.
-- `status` (`failed` or `timeout`) and `match` (a regular expression searched in the recorded message) say which failure is known. A different failure on the same cell is unexpected. Give both where you can.
-- When a listed cell has a result, the page and the log say that a known failure did not happen. That does not change the exit status. Remove the entry.
-- `"intermittent": true` marks a failure that happens in some runs only, such as Lune's socket errors at 1,024 connections, which are sometimes above the 1% limit. A result on such a cell is not reported.
+- `row` is a row id with shell wildcards, or `luau-bench:<path>` for a suite program.
+- `runtime` is the id of a pinned runtime, or `baseline-fino`.
+- `status` is `failed` or `timeout`. `match` is a regular expression searched in the recorded message. A different failure on the same cell is unexpected.
+- A listed failure that does not happen is an error: the cell or program is reported and the command exits with status 1 until the entry is removed. An entry therefore cannot stay behind and excuse a later regression.
+- No entry can name a Fino column under test. The command refuses to start, with status 2, when an entry names `fino`, a Fino column id or anything else that is not a pinned runtime or `baseline-fino`. It refuses unknown keys too.
+- `baseline-fino` entries apply only to the column that `--baseline LABEL` names. The manifest has two, for what Fino at f9ac92e cannot do: finish 1,000,000 tasks within the limit, and decode `twitter.json`. They make those two cells `known` on the baseline column. The cells stay unranked.
+
+What an entry does is limited to this:
+
+| Entry | The cell | The exit status | The suite |
+| --- | --- | --- | --- |
+| `failed` for a pinned runtime, and it fails that way | `failed (known)`, not ranked | not affected | a `luau-bench:` program leaves the mean for every runtime |
+| `timeout` for a pinned runtime, and it times out | `timeout (known)`, not ranked | not affected | the program stays; the runtime has no mean |
+| `baseline-fino`, on the `--baseline` column | `known`, not ranked | not affected | the program stays; the baseline has no mean |
+| any entry, and the listed failure does not happen | the result, with a note | 1 | nothing is left out |
+| any entry, and something else goes wrong | `unexpected`, not ranked | 1 | nothing is left out |
+
+A Fino column that is not the baseline has no row in this table: whatever it fails is unexpected.
 
 ## The held-back rule
 
