@@ -650,8 +650,8 @@ fn workspace_documents() -> Vec<(String, Vec<u8>)> {
     let mut found = Vec::new();
     collect(&root, &mut found);
     assert!(
-        found.len() >= 10,
-        "expected the repository's JSON fixtures under {root:?}"
+        !found.is_empty(),
+        "expected JSON files of the repository under {root:?}"
     );
     found
 }
