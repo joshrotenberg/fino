@@ -26,6 +26,7 @@ You need Linux on x86-64, Python 3.10 or later (standard library only), [hyperfi
 - Pass `--fino LABEL=PATH` once per Fino build to compare. Each build gets its own column.
 - A Fino binary must stay the same file for the whole run. The command exits with status 1 when one changed meanwhile, for example because a build replaced it.
 - `--baseline LABEL` names one of those columns as a reference build that is not under test, such as the commit a branch started from. Only that column gets the known failures the manifest lists for `baseline-fino`. Without the option every Fino column is under test.
+- Never give `--baseline` for a build under test. The option excuses that column's listed failures, so a run that passes with it says nothing about the build. The page heads the column "not under test" for that reason. Give it for the build you compare against, or not at all.
 - `--only start,http,tasks,vm,json,io` selects row groups, and `--runtimes lune,zune` selects pinned runtimes.
 - `--upstream-filter REGEX` runs a subset of the Luau benchmark suite.
 - Results go to `--out` (default `bench/scoreboard/out`) and downloads are kept in `--cache` (default `bench/scoreboard/.cache`). Both defaults are ignored by Git. `--offline` uses the cache only. Use a cache directory from one run at a time.
