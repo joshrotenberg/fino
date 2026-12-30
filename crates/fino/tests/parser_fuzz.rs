@@ -14,6 +14,8 @@
 //! document it is working on in the file that it names at the start.
 use std::{
     fs,
+    io::{self, Write as _},
+    panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     process,
     sync::{Arc, Mutex},
@@ -108,7 +110,10 @@ impl Run {
                 if let Some((start, document)) = &*current
                     && start.elapsed() > TIME_LIMIT
                 {
-                    eprintln!(
+                    // The test harness captures `eprintln!`, and an abort
+                    // discards what it captured.
+                    let _ = writeln!(
+                        io::stderr(),
                         "{name}: seed {seed}: over {TIME_LIMIT:?} on {}",
                         document.escape_ascii()
                     );
@@ -133,7 +138,8 @@ impl Run {
             fs::write(keep, document).unwrap();
         }
         *self.current.lock().unwrap() = Some((Instant::now(), document.to_vec()));
-        let outcome = check();
+        let outcome = panic::catch_unwind(AssertUnwindSafe(check))
+            .unwrap_or_else(|_| Err("panicked, with the message above".into()));
         *self.current.lock().unwrap() = None;
         match outcome {
             Ok(decoded) => self.decoded += usize::from(decoded),
@@ -193,30 +199,51 @@ impl Module {
     }
 }
 
-/// Whether two values hold the same data. Each null is its module's own value.
-fn same(left: &Value, right: &Value, nulls: &[Value]) -> bool {
-    if nulls.contains(left) || nulls.contains(right) {
-        return nulls.contains(left) && nulls.contains(right);
+/// How to tell whether two values hold the same data.
+struct Same<'a> {
+    /// What stands for null in each module.
+    nulls: &'a [Value],
+    /// Whether a zero has to keep its sign.
+    sign: bool,
+    /// Whether an empty table is an array, where a module tells the two apart.
+    array: Option<&'a dyn Fn(&Table) -> bool>,
+}
+
+impl Same<'_> {
+    fn values(&self, left: &Value, right: &Value) -> bool {
+        let null = |value| self.nulls.contains(value);
+        match (left, right) {
+            _ if null(left) || null(right) => null(left) && null(right),
+            (Value::Number(left), Value::Number(right)) => {
+                left.is_nan() && right.is_nan()
+                    || left == right
+                        && (!self.sign || left.is_sign_negative() == right.is_sign_negative())
+            }
+            (Value::Table(left), Value::Table(right)) => self.tables(left, right),
+            _ => left == right,
+        }
     }
-    match (left, right) {
-        (Value::Number(left), Value::Number(right)) => {
-            left == right || left.is_nan() && right.is_nan()
-        }
-        (Value::Table(left), Value::Table(right)) => {
-            let count = |table: &Table| table.pairs::<Value, Value>().count();
-            count(left) == count(right)
-                && left.pairs::<Value, Value>().all(|pair| {
-                    let (key, value) = pair.unwrap();
-                    same(&value, &right.raw_get(key).unwrap(), nulls)
-                })
-        }
-        _ => left == right,
+
+    fn tables(&self, left: &Table, right: &Table) -> bool {
+        // mlua turns a whole number into an integer, which has no negative zero.
+        let field = |table: &Table, key: &Value| match table.raw_get(key).unwrap() {
+            Value::Integer(_) => Value::Number(table.raw_get(key).unwrap()),
+            value => value,
+        };
+        let count = |table: &Table| table.pairs::<Value, Value>().count();
+        let fields = count(left);
+        fields == count(right)
+            && (fields > 0 || self.array.is_none_or(|array| array(left) == array(right)))
+            && left.pairs::<Value, Value>().all(|pair| {
+                let (key, _) = pair.unwrap();
+                self.values(&field(left, &key), &field(right, &key))
+            })
     }
 }
 
 /// Decode a document, encode the value and decode that. The value must not
 /// change.
-fn round_trip(module: &Module, document: &[u8], nulls: &[Value]) -> Result<bool, String> {
+fn round_trip(module: &Module, document: &[u8], same: &Same) -> Result<bool, String> {
     let Ok(value) = module.decode(document) else {
         return Ok(false);
     };
@@ -227,7 +254,7 @@ fn round_trip(module: &Module, document: &[u8], nulls: &[Value]) -> Result<bool,
         let text = text.escape_ascii();
         format!("decoded, encoded as {text}, then failed to decode: {error}")
     })?;
-    if same(&value, &again, nulls) {
+    if same.values(&value, &again) {
         Ok(true)
     } else {
         Err(format!("changed when encoded as {}", text.escape_ascii()))
@@ -468,17 +495,35 @@ const CSV_TOKENS: &[&str] = &[
     "\u{feff}", "\0",
 ];
 
+const PLAIN: Same = Same {
+    nulls: &[],
+    sign: true,
+    array: None,
+};
+
+fn is_toml_array(toml: &Module, table: &Table) -> bool {
+    let document = toml.lua.create_table_from([("v", table)]).unwrap();
+    toml.encode(&Value::Table(document)).unwrap() == b"v = []\n"
+}
+
 #[test]
 fn json_survives_mutated_documents() {
     let lua = Lua::new();
     let json = Module::load(&lua, "json");
+    let is_array: Function = json.exports.raw_get("is_array").unwrap();
+    let same = Same {
+        nulls: &[Value::NULL],
+        // The encoder writes -0 as 0.
+        sign: false,
+        array: Some(&|table| is_array.call(table).unwrap()),
+    };
     let corpus = corpus(JSON, "json/test_parsing", "json");
     let (mut run, mut random) = Run::new("json");
     while run.more() {
         let document = mutate(&mut random, &corpus, JSON_TOKENS);
         run.document(&document, || {
-            let decoded = round_trip(&json, &document, &[Value::NULL])?;
-            // serde_json reads the same grammar and has no limits on numbers.
+            let decoded = round_trip(&json, &document, &same)?;
+            // serde_json reads the same grammar and does not limit whole numbers.
             match serde_json::from_slice::<serde_json::Value>(&document) {
                 Err(error) if decoded => Err(format!("accepted, and serde_json says: {error}")),
                 _ => Ok(decoded),
@@ -491,11 +536,17 @@ fn json_survives_mutated_documents() {
 fn toml_survives_mutated_documents() {
     let lua = Lua::new();
     let toml = Module::load(&lua, "toml");
+    let array = |table: &Table| is_toml_array(&toml, table);
+    let same = Same {
+        nulls: &[],
+        sign: true,
+        array: Some(&array),
+    };
     let corpus = corpus(TOML, "toml/tests", "toml");
     let (mut run, mut random) = Run::new("toml");
     while run.more() {
         let document = mutate(&mut random, &corpus, TOML_TOKENS);
-        run.document(&document, || round_trip(&toml, &document, &[]));
+        run.document(&document, || round_trip(&toml, &document, &same));
     }
 }
 
@@ -505,6 +556,11 @@ fn yaml_survives_mutated_documents() {
     let yaml = Module::load(&lua, "yaml");
     let json = Module::load(&lua, "json");
     let nulls = [Value::NULL, yaml.exports.raw_get("null").unwrap()];
+    let same = Same {
+        nulls: &nulls,
+        sign: true,
+        array: None,
+    };
     let mut corpus = corpus(YAML, "yaml", "yaml");
     corpus.extend(JSON.iter().map(|text| text.as_bytes().to_vec()));
     let (mut run, mut random) = Run::new("yaml");
@@ -516,7 +572,7 @@ fn yaml_survives_mutated_documents() {
             };
             // A document that is also JSON means the same.
             match json.decode(&document) {
-                Ok(other) if !same(&value, &other, &nulls) => {
+                Ok(other) if !same.values(&value, &other) => {
                     Err(format!("{value:?} is {other:?} as JSON"))
                 }
                 _ => Ok(true),
@@ -533,13 +589,12 @@ fn csv_survives_mutated_documents() {
     let (mut run, mut random) = Run::new("csv");
     while run.more() {
         let document = mutate(&mut random, &corpus, CSV_TOKENS);
-        run.document(&document, || round_trip(&csv, &document, &[]));
+        run.document(&document, || round_trip(&csv, &document, &PLAIN));
     }
 }
 
-/// Text that is hard to quote. YAML's printable set leaves out most control
-/// characters, so they only appear when `control` is set.
-fn text(random: &mut Random, control: bool) -> String {
+/// Text that is hard to quote.
+fn text(random: &mut Random) -> String {
     const PIECES: &[&str] = &[
         "a", "b", "é", "雪", "😀", " ", "  ", "\n", "\r", "\r\n", "\t", "\"", "'", "\\", ",", ":",
         ": ", "#", " #", "-", "- ", "?", "[", "]", "{", "}", "|", ">", "%", "@", "&", "*", "!",
@@ -549,7 +604,7 @@ fn text(random: &mut Random, control: bool) -> String {
     const CONTROL: &[&str] = &["\0", "\u{1}", "\u{8}", "\u{b}", "\u{c}", "\u{1b}", "\u{1f}"];
     let mut text = String::new();
     for _ in 0..random.below(6) {
-        text.push_str(if control && random.one_in(4) {
+        text.push_str(if random.one_in(4) {
             random.pick(CONTROL)
         } else {
             random.pick(PIECES)
@@ -581,7 +636,7 @@ fn value(random: &mut Random, lua: &Lua, array: &Function, null: bool, depth: us
         0 | 1 => Value::Boolean(random.one_in(2)),
         2 => Value::Number(number(random)),
         3 | 4 => {
-            let text = text(random, true);
+            let text = text(random);
             Value::String(lua.create_string(text).unwrap())
         }
         5 => {
@@ -599,7 +654,7 @@ fn value(random: &mut Random, lua: &Lua, array: &Function, null: bool, depth: us
 fn table(random: &mut Random, lua: &Lua, array: &Function, null: bool, depth: usize) -> Table {
     let table = lua.create_table().unwrap();
     for _ in 0..random.below(5) {
-        let key = text(random, true);
+        let key = text(random);
         let item = value(random, lua, array, null, depth - 1);
         table.raw_set(key, item).unwrap();
     }
@@ -613,14 +668,22 @@ fn encoded_json_reads_back_as_json_and_yaml() {
     let yaml = Module::load(&lua, "yaml");
     let nulls = [Value::NULL, yaml.exports.raw_get("null").unwrap()];
     let array: Function = json.exports.raw_get("array").unwrap();
+    let check: Function = json.exports.raw_get("is_array").unwrap();
+    let is_array: &dyn Fn(&Table) -> bool = &|table| check.call(table).unwrap();
     let (mut run, mut random) = Run::new("json-values");
     while run.more() {
         let value = value(&mut random, &lua, &array, true, 5);
-        let encoded = json.encode(&value).unwrap();
-        run.document(&encoded, || {
-            for module in [&json, &yaml] {
+        run.document(format!("{value:#?}").as_bytes(), || {
+            let encoded = json.encode(&value)?;
+            for (module, array) in [(&json, Some(is_array)), (&yaml, None)] {
+                let same = Same {
+                    nulls: &nulls,
+                    // The encoder writes -0 as 0.
+                    sign: false,
+                    array,
+                };
                 let again = module.decode(&encoded)?;
-                if !same(&value, &again, &nulls) {
+                if !same.values(&value, &again) {
                     return Err(format!("{value:?} decoded as {again:?}"));
                 }
             }
@@ -634,13 +697,18 @@ fn encoded_toml_reads_back() {
     let lua = Lua::new();
     let toml = Module::load(&lua, "toml");
     let array: Function = toml.exports.raw_get("array").unwrap();
+    let is_array = |table: &Table| is_toml_array(&toml, table);
+    let same = Same {
+        nulls: &[],
+        sign: true,
+        array: Some(&is_array),
+    };
     let (mut run, mut random) = Run::new("toml-values");
     while run.more() {
         let value = Value::Table(table(&mut random, &lua, &array, false, 5));
-        let encoded = toml.encode(&value).unwrap();
-        run.document(&encoded, || {
-            let again = toml.decode(&encoded)?;
-            if same(&value, &again, &[]) {
+        run.document(format!("{value:#?}").as_bytes(), || {
+            let again = toml.decode(&toml.encode(&value)?)?;
+            if same.values(&value, &again) {
                 Ok(true)
             } else {
                 Err(format!("{value:?} decoded as {again:?}"))
@@ -657,7 +725,7 @@ fn encoded_csv_reads_back() {
     while run.more() {
         let rows = (0..random.below(5)).map(|_| {
             let fields = (0..=random.below(4)).map(|_| {
-                let field = text(&mut random, true);
+                let field = text(&mut random);
                 lua.create_string(field).unwrap()
             });
             lua.create_sequence_from(fields.collect::<Vec<_>>())
@@ -665,10 +733,9 @@ fn encoded_csv_reads_back() {
         });
         let rows = rows.collect::<Vec<_>>();
         let rows = Value::Table(lua.create_sequence_from(rows).unwrap());
-        let encoded = csv.encode(&rows).unwrap();
-        run.document(&encoded, || {
-            let again = csv.decode(&encoded)?;
-            if same(&rows, &again, &[]) {
+        run.document(format!("{rows:#?}").as_bytes(), || {
+            let again = csv.decode(&csv.encode(&rows)?)?;
+            if PLAIN.values(&rows, &again) {
                 Ok(true)
             } else {
                 Err(format!("decoded as {again:?}"))

@@ -23,16 +23,18 @@ use serde_json::{Map, Value as Json};
 
 const MAX_SAFE_INTEGER: i128 = (1 << 53) - 1;
 
-type Known = &'static [(&'static str, &'static str)];
+/// A case, the reason, and text that the deviation has to contain.
+type Known = &'static [(&'static str, &'static str, &'static str)];
 
 const WHOLE: &str = "a whole number beyond 2^53 - 1 is rejected, also with an exponent";
+const UNSAFE: &str = "outside the safe JSON integer range";
 
 const KNOWN_JSON: Known = &[
-    ("y_number.json", WHOLE),
-    ("y_number_real_capital_e.json", WHOLE),
-    ("y_number_real_exponent.json", WHOLE),
-    ("y_number_real_fraction_exponent.json", WHOLE),
-    ("y_object_extreme_numbers.json", WHOLE),
+    ("y_number.json", WHOLE, UNSAFE),
+    ("y_number_real_capital_e.json", WHOLE, UNSAFE),
+    ("y_number_real_exponent.json", WHOLE, UNSAFE),
+    ("y_number_real_fraction_exponent.json", WHOLE, UNSAFE),
+    ("y_object_extreme_numbers.json", WHOLE, UNSAFE),
 ];
 
 /// JSONTestSuite leaves these to the implementation. Fino accepts them and
@@ -75,11 +77,13 @@ const KNOWN_TOML: Known = &[];
 const KNOWN_YAML: Known = &[(
     "2JQS",
     "two empty keys in one mapping, and duplicate keys are rejected",
+    "duplicate mapping key",
 )];
 
 const KNOWN_CSV: Known = &[(
     "location_coordinates.csv",
     "the suite's JSON has another phone number than its CSV",
+    "2095257564",
 )];
 
 struct Module {
@@ -139,15 +143,20 @@ impl Report {
             self.deviations.len(),
         );
         assert!(cases > 0, "{suite}: no cases found");
-        let known = known.iter().copied().collect::<BTreeMap<_, _>>();
+        let listed = |case: &str, why: &str| {
+            known
+                .iter()
+                .any(|(known, _, text)| *known == case && why.contains(text))
+        };
         let new = self
             .deviations
             .iter()
-            .filter(|(case, _)| !known.contains_key(case.as_str()))
+            .filter(|(case, why)| !listed(case, why))
             .map(|(case, why)| format!("{case}: {why}"))
             .collect::<Vec<_>>();
         let fixed = known
-            .keys()
+            .iter()
+            .map(|(case, ..)| case)
             .filter(|case| !self.deviations.contains_key(**case))
             .collect::<Vec<_>>();
         assert!(
@@ -215,9 +224,12 @@ fn same(expected: &Json, actual: &Value, null: &dyn Fn(&Value) -> bool) -> Resul
     match (expected, actual) {
         (Json::Null, value) if null(value) => Ok(()),
         (Json::Bool(expected), Value::Boolean(actual)) if expected == actual => Ok(()),
-        (Json::Number(expected), Value::Number(actual)) if expected.as_f64() == Some(*actual) => {
+        (Json::Number(expected), Value::Number(actual))
+            if expected.as_f64().map(f64::to_bits) == Some(actual.to_bits()) =>
+        {
             Ok(())
         }
+        // The document itself is a number. See `field`.
         (Json::Number(expected), Value::Integer(actual))
             if expected.as_f64() == Some(*actual as f64) =>
         {
@@ -282,6 +294,7 @@ fn json_test_suite() {
                 let encoded = json.encode(value).map_err(|error| first_line(&error))?;
                 let again: Json = serde_json::from_slice(&encoded.as_bytes())
                     .map_err(|error| format!("encoded as invalid JSON: {error}"))?;
+                // The encoder writes -0 as 0, which compares as equal here.
                 (as_f64(&again) == as_f64(&expected))
                     .then_some(())
                     .ok_or_else(|| format!("encoded as {again}"))
@@ -343,10 +356,12 @@ fn toml_test() {
     let toml = Module::load("toml");
     let list = fs::read_to_string(root.join("files-toml-1.1.0")).unwrap();
     let mut report = Report::default();
+    let mut limits = 0;
     for name in list.lines().filter(|name| name.ends_with(".toml")) {
         let source = fs::read(root.join(name)).unwrap();
         let result = toml.decode(&source);
         if name.starts_with("invalid/") {
+            limits += usize::from(result.as_ref().is_err_and(is_unsafe_integer));
             report.record(name, rejected(result));
             continue;
         }
@@ -355,26 +370,35 @@ fn toml_test() {
         // The README limits integers to those a Luau number holds exactly.
         if holds_unsafe_integer(&expected) {
             match result {
-                Err(error) if error.to_string().contains("safe Luau range") => report.excluded += 1,
+                Err(error) if is_unsafe_integer(&error) => report.excluded += 1,
                 other => report.record(name, Err(format!("unsafe integer gave {other:?}"))),
             }
             continue;
         }
         let outcome = accepted(result).and_then(|value| {
             same_toml(&expected, &value)?;
-            // Encode a document of the same types and decode it again.
+            // Encode the value, and a document that also has the suite's dates.
             let input = toml_input(&toml, &expected).map_err(|error| first_line(&error))?;
-            let encoded = toml.encode(input).map_err(|error| first_line(&error))?;
-            let text = String::from_utf8_lossy(&encoded.as_bytes()).into_owned();
-            toml.decode(text.as_bytes())
-                .map_err(|error| format!("encoded as {text:?}: {}", first_line(&error)))
-                .and_then(|value| {
-                    same_toml(&expected, &value)
-                        .map_err(|why| format!("encoded as {text:?}: {why}"))
-                })
+            for value in [value, input] {
+                let encoded = toml.encode(value).map_err(|error| first_line(&error))?;
+                let text = String::from_utf8_lossy(&encoded.as_bytes()).into_owned();
+                let fails = |why| format!("encoded as {text:?}: {why}");
+                let again = toml
+                    .decode(text.as_bytes())
+                    .map_err(|error| fails(first_line(&error)))?;
+                same_toml(&expected, &again).map_err(fails)?;
+                let parsed = text
+                    .parse::<::toml::Table>()
+                    .map_err(|error| fails(error.to_string()))?;
+                if !same_shape(&expected, &parsed.into()) {
+                    return Err(fails("an array became a table, or the reverse".into()));
+                }
+            }
+            Ok(())
         });
         report.record(name, outcome);
     }
+    println!("toml-test: {limits} invalid cases are rejected for the size of an integer");
     report.finish("toml-test, TOML 1.1.0", KNOWN_TOML);
 }
 
@@ -438,6 +462,32 @@ fn same_toml(expected: &Json, actual: &Value) -> Result<(), String> {
         _ => false,
     };
     if same { Ok(()) } else { differs() }
+}
+
+/// Luau has one empty table, so the encoded text tells `[]` from `{}`.
+fn same_shape(expected: &Json, actual: &::toml::Value) -> bool {
+    use ::toml::Value::{Array, Table};
+    match (tagged(expected), expected, actual) {
+        (Some(_), _, actual) => !matches!(actual, Array(_) | Table(_)),
+        (None, Json::Array(items), Array(found)) => {
+            items.len() == found.len()
+                && items
+                    .iter()
+                    .zip(found)
+                    .all(|(item, found)| same_shape(item, found))
+        }
+        (None, Json::Object(items), Table(found)) => {
+            items.len() == found.len()
+                && items
+                    .iter()
+                    .all(|(key, item)| found.get(key).is_some_and(|found| same_shape(item, found)))
+        }
+        _ => false,
+    }
+}
+
+fn is_unsafe_integer(error: &mlua::Error) -> bool {
+    error.to_string().contains("safe Luau range")
 }
 
 /// One spelling for a date or time. Fino keeps the spelling of the source, and
@@ -630,8 +680,11 @@ fn decode_csv(csv: &Module, source: &[u8]) -> Result<Rows, String> {
         .sequence_values::<Table>()
         .map(|row| {
             row.unwrap()
-                .sequence_values::<LuaString>()
-                .map(|field| field.unwrap().as_bytes().to_vec())
+                .sequence_values::<Value>()
+                .map(|field| match field.unwrap() {
+                    Value::String(field) => field.as_bytes().to_vec(),
+                    other => panic!("a field is {other:?}"),
+                })
                 .collect()
         })
         .collect())

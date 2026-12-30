@@ -79,6 +79,7 @@ jobs:
         run: cargo test --locked -p fino --features mcp,sqlite --test cookbook every_script -- --nocapture
       - name: Run the parser conformance suites
         if: ${{ !cancelled() && matrix.target == 'linux-x86_64' }}
+        timeout-minutes: 10
         run: |
           target/debug/fino scripts/parser-suites.luau "$RUNNER_TEMP/parser-suites"
           FINO_PARSER_SUITES="$RUNNER_TEMP/parser-suites" cargo test --locked -p fino --features mcp,sqlite --test conformance -- --include-ignored --nocapture

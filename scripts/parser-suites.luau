@@ -44,6 +44,8 @@ local SUITES: {Suite} = {
     },
 }
 
+local ATTEMPTS = 3
+
 -- A Git hook sets these, and they would send the commands to its repository.
 local GIT_ENVIRONMENT: {[string]: string | false} = {
     GIT_DIR = false, GIT_WORK_TREE = false, GIT_INDEX_FILE = false, GIT_COMMON_DIR = false,
@@ -67,11 +69,10 @@ for _, suite in SUITES do
         return result.stdout or ""
     end
 
-    if fs.metadata(ctx, `{checkout}/.git`) == nil then
-        fs.mkdir(ctx, checkout, {parents = true})
-        git({"init", "--quiet"})
-        git({"remote", "add", "origin", suite.repository})
-    end
+    -- Each step can run again, so a second run completes one that stopped.
+    fs.mkdir(ctx, checkout, {parents = true})
+    git({"init", "--quiet"})
+    git({"config", "remote.origin.url", suite.repository})
     -- Leave out what the tests do not read, such as the parsers and results
     -- that JSONTestSuite carries.
     local patterns = {"sparse-checkout", "set", "--no-cone"}
@@ -79,7 +80,17 @@ for _, suite in SUITES do
         table.insert(patterns, `/{path}`)
     end
     git(patterns)
-    git({"fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", suite.commit})
-    git({"checkout", "--quiet", "--detach", suite.commit})
+    for attempt = 1, ATTEMPTS do
+        local ok, message = pcall(function()
+            git({"fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", suite.commit})
+            git({"checkout", "--quiet", "--detach", suite.commit})
+        end)
+        if ok then
+            break
+        elseif attempt == ATTEMPTS then
+            error(message, 0)
+        end
+        io.write_error_line(ctx, `{suite.name}: attempt {attempt} failed, trying again`)
+    end
     io.write_line(ctx, `{suite.name}: {suite.repository} at {suite.commit} ({suite.license})`)
 end
