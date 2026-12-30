@@ -45,6 +45,7 @@ end)
 local count = 0
 for _, port in ports do
     if open[port] then
+        open[port] = false -- a port can be in two of the ranges
         count += 1
         io.write_line(ctx, tostring(port))
     end

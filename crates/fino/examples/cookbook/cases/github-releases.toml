@@ -49,3 +49,9 @@ name = "repository without an owner"
 args = ["tool"]
 status = 1
 stderr_contains = "usage: github-releases.luau"
+
+[[case]]
+name = "release without a date"
+args = ["--base-url", "{http}", "acme/tool"]
+http = [{ path = "/repos/acme/tool/releases/latest", body = '{"tag_name":"v1","published_at":null,"assets":[]}' }]
+stdout = "v1 no date\n"

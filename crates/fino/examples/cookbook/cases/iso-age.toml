@@ -31,3 +31,9 @@ stderr_contains = 'cannot read the time "2026-02-30T00:00:00Z": day was not in r
 name = "no arguments"
 status = 1
 stderr_contains = "usage: iso-age.luau"
+
+[[case]]
+name = "fraction in the wrong place"
+args = ["2026-01-02T00:00:00Z.5"]
+status = 1
+stderr_contains = 'cannot read the time "2026-01-02T00:00:00Z.5": '

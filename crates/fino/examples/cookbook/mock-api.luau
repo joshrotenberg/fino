@@ -4,7 +4,7 @@
 -- The file maps a request to a reply: {"GET /users/1": {"status": 200, "body": {"name": "Ada"}}}.
 -- `status` defaults to 200. A route without a query string matches any query string.
 -- Usage: fino mock-api.luau ROUTES_FILE [PORT]
--- Replaces: `npx json-server db.json` (Node.js)
+-- Replaces: an `http.server` handler with a dictionary of canned replies (Python)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local http = require("@fino/http")

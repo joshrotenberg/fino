@@ -32,3 +32,22 @@ stderr_contains = '"9000-8000" is not a port or a range'
 name = "no ports"
 status = 1
 stderr_contains = "usage: port-scan.luau"
+
+[[case]]
+name = "port given twice"
+args = ["{http_port}", "{http_port}"]
+stdout = "{http_port}\n"
+
+[[case]]
+name = "last port of a range"
+platforms = ["linux", "macos"]
+args = ["{http_port}"]
+setup = [["sh", "-c", "\"$0\" \"$1\" \"$(($2 - 2))-$2\" | grep -qx \"$2\"", "{fino}", "{script}", "{http_port}"]]
+stdout = "{http_port}\n"
+
+# Nothing listens on these reserved ports. The count shows that the whole range was used.
+[[case]]
+name = "range with nothing open"
+args = ["1-3"]
+status = 1
+stderr_contains = "none of 3 ports are open"

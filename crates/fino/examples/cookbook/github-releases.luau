@@ -52,8 +52,9 @@ elseif status ~= 200 then
 end
 
 local release = json.decode(table.concat(parts)) ::
-    {tag_name: string, published_at: string, assets: {{browser_download_url: string}}}
-io.write_line(ctx, `{release.tag_name} {string.sub(release.published_at, 1, 10)}`)
+    {tag_name: string, published_at: unknown, assets: {{browser_download_url: string}}}
+local published = release.published_at
+io.write_line(ctx, `{release.tag_name} {if type(published) == "string" then string.sub(published, 1, 10) else "no date"}`)
 for _, asset in release.assets do
     io.write_line(ctx, asset.browser_download_url)
 end

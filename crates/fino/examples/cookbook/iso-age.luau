@@ -11,7 +11,7 @@ local ctx, argv = host.arguments(...)
 
 local function seconds(text: string): number
     -- Docker and Kubernetes write nanoseconds, and the parser takes at most three digits.
-    local whole = string.gsub(text, "%.%d+", "")
+    local whole = string.gsub(text, "(%d%d:%d%d:%d%d)%.%d+", "%1")
     local ok, result = pcall(time.parse_rfc3339, whole)
     if not ok then
         local reason = string.match(tostring(result), "parse_rfc3339: ([^\n]*)") or "unknown format"
