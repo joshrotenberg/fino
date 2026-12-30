@@ -114,7 +114,7 @@ The [runtime roadmap](docs/runtime-plan.md) tracks Lune and Lute compatibility, 
 
 ## Development
 
-Start with the [contributor guide](CONTRIBUTING.md). The active workspace member is `crates/fino`. The [project page](docs/guide/contributing.md) links the plans, the review records and the history.
+Start with the [contributor guide](CONTRIBUTING.md). The runtime is in `crates/fino`. The [project page](docs/guide/contributing.md) links the plans, the review records and the history.
 
 ## License
 

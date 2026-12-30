@@ -17,7 +17,7 @@ The check succeeds silently. The script encodes a configuration, decodes it agai
 - [crates/fino](crates/fino) contains the active Luau CLI and Rust library. A downstream Rust project should point its Cargo path dependency at this member. Keep the checkout layout intact. Fino’s [build script](crates/fino/build.rs) reads the repository’s Cargo.lock to identify its bytecode ABI and compiles the [vendored Luau analyzer](vendor/luau-analysis).
 - For a built-in module, start with its typed API in [stdlib](crates/fino/stdlib). For example, [trace `@fino/toml`](docs/runtime-namespaces.md#trace-a-built-in-module) from its [Luau declaration](crates/fino/stdlib/toml.luau) to its [Rust implementation](crates/fino/src/toml.rs). The [module registry](crates/fino/src/stdlib.rs) supplies identities and source to the checker, loader and bundler. For modules that use host capabilities, follow the [namespace and provider contract](docs/runtime-namespaces.md).
 - [Integration tests](crates/fino/tests) exercise the CLI and Rust host. They share runnable [examples](crates/fino/examples), including the pinned [runtime compatibility fixtures](crates/fino/examples/runtime-compat). Repository tools such as the [PR queue](scripts/pr-review-queue.luau) live under `scripts/`.
-- The top-level `src/`, `lua/`, `examples/` and `tests/` trees document the earlier Fennel runtime. The optional [fino-convert crate](crates/fino-convert) handles Lua source conversion for the current runtime. [Language history](docs/runtime-plan.md#language-boundary)
+- The optional [fino-convert crate](crates/fino-convert) handles Lua source conversion.
 
 ## Propose a namespace
 
@@ -37,10 +37,10 @@ Those commands are for quick iteration. Before every push, run the full set in [
 
 ## Change the documentation
 
-The pages of the site are the Markdown files that [docs/SUMMARY.md](docs/SUMMARY.md) lists. A test runs or checks every fenced sample in them and in the README, and checks the links. [How to mark a sample](crates/fino/tests/docs/README.md)
+The pages of the site are the Markdown files that [docs/SUMMARY.md](docs/SUMMARY.md) lists. One test runs or checks every fenced sample in them and in the README. Another checks the links in all Markdown files. Add a new page to `docs/SUMMARY.md`. [How to mark a sample](crates/fino/tests/docs/README.md)
 
 ```sh
-cargo test --locked -p fino --features mcp,sqlite --test docs -- --nocapture
+cargo test --locked -p fino --features mcp,sqlite --test docs --test docs_links -- --nocapture
 ```
 
 CI also builds the site with mdBook 0.5.4 and runs mdbook-lint 0.17.0 with the rules in [.mdbook-lint.toml](.mdbook-lint.toml). The build runs `fino` from `PATH`.
