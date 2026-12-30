@@ -74,7 +74,12 @@ export type Pipeline = {
     read read_stderr: (stage: number, size: number?) -> string?,
     read wait: () -> {ExitStatus},
 }
-export type PtyOptions = SpawnOptions & {rows: number?, columns: number?}
+export type PtyOptions = {
+    cwd: string?,
+    env: {[string]: string | false}?,
+    rows: number?,
+    columns: number?,
+}
 export type Pty = {
     read pid: number,
     read signal: (SignalName) -> boolean,
