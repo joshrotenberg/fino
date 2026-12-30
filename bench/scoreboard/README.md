@@ -237,7 +237,7 @@ fino bench/scoreboard/known_main.luau out/results.json --fino LABEL --exit-statu
 - It exits 2 when its arguments or `known-main.json` cannot be used.
 - It prints the list with what happened to each entry, and the workflow puts that in the job summary.
 
-Each entry names a `row`, the expected failure (`status`, and `match`, a text the recorded message must contain) and `removed_by`, the issue or pull request that will remove it. The list has one entry: `tasks-1000000` times out, until [#235](https://github.com/joshrotenberg/fino/pull/235).
+Each entry names a `row`, the expected failure (`status`, and `match`, a text the recorded message must contain) and `removed_by`, the issue or pull request that will remove it. The list is empty.
 
 `known-main.json` is not the manifest. Only `known_main.luau` reads it, after the scoreboard has finished. It changes no cell, no ranking and no exit status of `scoreboard.luau`, and it says nothing about any other `--fino` column: a candidate build that times out at 1,000,000 tasks still makes the scoreboard exit with status 1.
 

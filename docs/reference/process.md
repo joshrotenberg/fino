@@ -631,11 +631,15 @@ type LivePipes =
         read pid: number,
         read signal: ((SignalName) -> boolean)?,
         read try_wait: () -> ExitStatus?,
+        read exited: unknown?,
     }
     & {
         read try_write: (data: string, offset: number) -> number,
         read close_stdin: () -> (),
         read try_read_stdout: (size: number?) -> string?,
         read try_read_stderr: (size: number?) -> string?,
+        read stdin_ready: unknown?,
+        read stdout_ready: unknown?,
+        read stderr_ready: unknown?,
     }
 ```
