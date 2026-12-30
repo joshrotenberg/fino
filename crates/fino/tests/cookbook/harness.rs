@@ -252,11 +252,7 @@ fn discover(root: &Path, only: Option<&str>) -> Result<(Vec<Script>, Vec<String>
 }
 
 fn feature_enabled(name: &str) -> bool {
-    match name {
-        "mcp" => cfg!(feature = "mcp"),
-        "sqlite" => cfg!(feature = "sqlite"),
-        _ => false,
-    }
+    (name == "mcp" && cfg!(feature = "mcp")) || (name == "sqlite" && cfg!(feature = "sqlite"))
 }
 
 fn on_path(name: &str) -> bool {
