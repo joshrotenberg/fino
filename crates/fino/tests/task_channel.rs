@@ -505,8 +505,10 @@ local status = task.scope(fake, function(scope)
     channel.send(1)
 end)
 assert(status == "cancelled")
--- Nobody of that scope takes a value any more.
+-- The value that a task had in hand is back, and nobody of that scope takes
+-- another one.
 channel.send(2)
+assert(channel.next(0) == 1)
 fails("cannot wait here", channel.next, 1, function() return false end)
 local last = channel.next(0, function(value) return value == 2 end)
 assert(last == 2)
@@ -528,6 +530,73 @@ task.scope(fake, function(scope)
     end)
     assert(value == 1)
     assert(channel.next(0) == 2)
+end)
+"#);
+}
+
+/// The same for a deadline that ends the task that cancels.
+#[test]
+fn a_deadline_that_ends_the_canceller_loses_no_value() {
+    run(r#"
+for round = 1, 60 do
+    task.scope(ctx, function(scope)
+        local channel = task.channel<<number>>(scope)
+        local handles: {task.Handle} = {}
+        for index = 1, 300 do
+            handles[index] = scope.spawn(function() channel.next() end)
+        end
+        for value = 1, 150 do
+            channel.send(value)
+        end
+        pcall(task.with_timeout, ctx, 0.00002 + round * 0.000002, function()
+            for _, handle in handles do
+                handle.cancel()
+            end
+        end)
+        for _, handle in handles do
+            handle.cancel()
+        end
+        -- Nobody waits now, so these stay.
+        channel.send(151)
+        for value = 1, 151 do
+            local got = channel.next(0)
+            assert(got == value, `round {round}: {got} in place of {value}`)
+        end
+    end)
+end
+"#);
+}
+
+/// A task whose wait never began takes no value and hides nobody behind it.
+#[test]
+fn a_wait_that_the_clock_refused_is_forgotten() {
+    run(r#"
+local refuse = false
+local clock = table.clone(fake.task)
+clock.now = function()
+    if refuse then
+        refuse = false
+        error("interrupted")
+    end
+    return time
+end
+task.scope({task = clock} :: any, function(scope)
+    local channel = task.channel<<number>>(scope)
+    refuse = true
+    fails("interrupted", scope.spawn, function() channel.next(5) end)
+    channel.send(1)
+    assert(channel.next(0) == 1)
+
+    refuse = true
+    fails("interrupted", scope.spawn, function() channel.next(5) end)
+    local reason: string? = nil
+    scope.spawn(function()
+        local _, why = channel.next()
+        reason = why
+    end)
+    channel.close()
+    scope.wait()
+    assert(reason == "closed")
 end)
 "#);
 }
