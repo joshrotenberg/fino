@@ -622,8 +622,7 @@ fn number(random: &mut Random) -> f64 {
             2 => (random.next() >> 11) as f64 / (1u64 << random.below(60)) as f64,
             _ => f64::from_bits(random.next()),
         };
-        // JSON rejects larger whole numbers.
-        if number.is_finite() && (number.fract() != 0.0 || number.abs() < (1u64 << 53) as f64) {
+        if number.is_finite() {
             return number;
         }
     }
