@@ -39,6 +39,12 @@ cargo clippy --locked -p fino --all-targets -- -D warnings
 
 For changes shared across the runtime, run the wider `cargo test --locked -p fino` suite. The optional runtime features are `mcp` for MCP, `sqlite` for SQLite, and `lua-conversion` for the converter integration. For example, use `cargo test --locked -p fino --features sqlite --test sqlite` for the SQLite provider. [Cargo features](crates/fino/Cargo.toml)
 
+A change to `@fino/json` has two decoders and two encoders to keep in step. The unit tests compare them on generated documents and on every `.json` file in the checkout. To compare them on documents of your own as well, name the files or directories in `FINO_JSON_CORPUS`, separated the way `PATH` is. Each `.json` file under them is decoded both ways, and each value that decodes is encoded both ways.
+
+```sh
+FINO_JSON_CORPUS=/path/to/corpus:/path/to/another cargo test --locked -p fino --lib json:: -- --nocapture
+```
+
 ## Commits and pull request titles
 
 Use a lowercase type, an optional scope and a short description for each commit subject and PR title. For example, `docs: add contributor and agent guides`. Mark a breaking change with `!` before the colon or a `BREAKING CHANGE:` footer describing the change. When merging, use the PR title as the merge commit subject. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
