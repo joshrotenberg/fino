@@ -7,6 +7,7 @@ local ctx, argv = ...
 local marker = argv[1]
 local pending
 local pendingToken
+local bound
 
 local function send(message)
     message.jsonrpc = "2.0"
@@ -26,6 +27,9 @@ while true do
             capabilities = {tools = {}},
             serverInfo = {name = "fino-test-peer", version = "1"},
         }})
+    elseif method == "tools/list" and bound ~= nil then
+        local tools = `[\{"name":"bound","inputSchema":\{"type":"object","enum":[{bound}]}}]`
+        io.write_line(ctx, `\{"jsonrpc":"2.0","id":{id},"result":\{"tools":{tools}}}`)
     elseif method == "tools/list" then
         send({id = id, result = {tools = {{
             name = "progress",
@@ -62,6 +66,7 @@ while true do
             send({id = id, error = {code = -32602, message = "bad arguments"}})
             continue
         elseif name == "number" then
+            bound = message.params.arguments.text
             local result = `\{"content":[],"structuredContent":\{"value":{message.params.arguments.text}}}`
             io.write_line(ctx, `\{"jsonrpc":"2.0","id":{id},"result":{result}}`)
             continue

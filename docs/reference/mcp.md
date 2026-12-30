@@ -222,7 +222,7 @@ A connection to one server. Its functions work only until the callback ends and 
 
 Type name in a script: `mcp.Client`.
 
-- `Client.list_tools(): {Tool}`: asks the server for its tools and returns all of them. Fino follows the pages of a long list.
+- `Client.list_tools(): {Tool}`: asks the server for its tools and returns all of them. Fino follows the pages of a long list. Raises when a schema holds a number that `Result` does not allow.
 - `Client.call_tool(name: string, arguments: {[string]: unknown}): Result`: calls a tool and returns its result. `arguments` is a table with string keys, or `{}` for none, and must be a value that `json.encode` accepts. A tool that fails, or a server that rejects the arguments, usually gives a result with `isError` set to `true`. Raises when the server answers with a protocol error, as `fino mcp serve` does for an unknown tool.
 
 ### type Settings
