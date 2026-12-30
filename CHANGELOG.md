@@ -30,6 +30,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - A connection between requests is closed after 60 seconds. A peer that takes no response bytes for 60 seconds is closed. A request still has ten seconds for its head and ten for its body.
 - A response whose writer closes before its task next waits is sent with `Content-Length`. Every response used to be chunked. `Date` is now the first field of a response.
 - `write` on a response waits while its peer has 256 KiB unread, or while the listener holds 256 MiB across its connections. A connection's next pipelined request is taken up once its previous response has been sent.
+- Responses to requests that reached a listener together are sent together, once the handler has taken the last of them or its tasks wait. A response that completes with no other request waiting is still sent at once.
 - A request with both `Content-Length` and `Transfer-Encoding` is refused with 400, where `Transfer-Encoding` used to win. A declared body over 1 MiB is refused with 413 before any of it is read.
 - A request whose handler drops it unanswered gets its 503 within a few seconds even when the script does nothing else. The listener runs Luau's collector in millisecond slices while such a request waits.
 

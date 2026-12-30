@@ -119,6 +119,12 @@ task.scope(ctx, function(scope)
                 scope.wait(tonumber(string.sub(target, 8)) :: number)
                 writer.write(tostring(cpu() - before))
                 writer.close()
+            elseif target == "/work" then
+                -- The response is complete, and the task keeps the thread.
+                exchange.respond(200).close()
+                local stop = os.clock() + 0.4
+                while os.clock() < stop do
+                end
             elseif target == "/idle" then
                 local before = cpu()
                 scope.wait(1)
@@ -374,6 +380,27 @@ fn a_connection_is_reused_for_sequential_and_pipelined_requests() {
     assert_eq!(last.field("connection"), Some("close"));
     assert_eq!(last.text(), "GET /bye 0:");
     assert!(closed(&mut peer));
+    service.stop();
+}
+
+#[test]
+fn a_finished_response_leaves_before_its_handler_goes_on_working() {
+    // Responses to requests that arrived together are sent together, but
+    // the last of them does not wait for the script to come back to the loop.
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    let mut other = service.connect();
+    let started = Instant::now();
+    send(&mut peer, b"GET /work HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut peer).status, 200);
+    let lone = started.elapsed();
+    assert!(lone < Duration::from_millis(200), "took {lone:?}");
+    // The handler is still busy. A second request waits for it, and both
+    // of the next pair are answered once the first of them has been.
+    send(&mut peer, b"GET /work HTTP/1.1\r\nHost: x\r\n\r\n");
+    send(&mut other, b"GET /second HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut peer).status, 200);
+    assert_eq!(reply(&mut other).text(), "GET /second 0:");
     service.stop();
 }
 

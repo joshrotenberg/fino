@@ -1256,8 +1256,42 @@ impl Server {
         } else {
             Phase::Closing
         };
-        if self.send(state, slot) {
-            self.proceed(state, slot);
+        // Requests that arrived together are answered together. A response
+        // written while its peer is still asleep wakes that peer, which costs
+        // more than the write, and then every later response of the turn
+        // wakes it again. So while the handler has more requests to take,
+        // a finished response waits for the last of them, or for the loop's
+        // next turn if the handler stops to wait first.
+        self.request_flush(state, slot);
+        if state.queue.is_empty() {
+            self.flush_dirty(state);
+        }
+    }
+
+    /// Send what the connections marked by `request_flush` have gathered.
+    fn flush_dirty(&self, state: &mut State) {
+        let mut dirty = std::mem::take(&mut state.dirty);
+        for slot in dirty.drain(..) {
+            let Some(connection) = state.connections.get_mut(slot).and_then(Option::as_mut) else {
+                continue;
+            };
+            // The slot may have passed to another connection since.
+            if !std::mem::take(&mut connection.dirty) {
+                continue;
+            }
+            match connection.phase {
+                Phase::Staged => self.commit(connection),
+                Phase::Streaming => connection.frame(),
+                _ => {}
+            }
+            if connection.sent < connection.out.len() && self.send(state, slot) {
+                // A response that has gone makes way for the next request.
+                self.proceed(state, slot);
+            }
+        }
+        // Keep the list's storage for the next turn.
+        if state.dirty.is_empty() {
+            state.dirty = dirty;
         }
     }
 
@@ -1448,28 +1482,7 @@ impl Handler for Server {
         }
         self.reap(state);
         state.flush_requested = false;
-        let mut dirty = std::mem::take(&mut state.dirty);
-        for slot in dirty.drain(..) {
-            let Some(connection) = state.connections.get_mut(slot).and_then(Option::as_mut) else {
-                continue;
-            };
-            // The slot may have passed to another connection since.
-            if !std::mem::take(&mut connection.dirty) {
-                continue;
-            }
-            match connection.phase {
-                Phase::Staged => self.commit(connection),
-                Phase::Streaming => connection.frame(),
-                _ => {}
-            }
-            if connection.sent < connection.out.len() {
-                self.send(state, slot);
-            }
-        }
-        // Keep the list's storage for the next turn.
-        if state.dirty.is_empty() {
-            state.dirty = dirty;
-        }
+        self.flush_dirty(state);
     }
 }
 
