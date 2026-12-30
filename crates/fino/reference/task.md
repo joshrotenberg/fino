@@ -110,7 +110,7 @@ local ok, message = pcall(function()
         end)
     end)
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 
 local answer = task.with_timeout(ctx, 30, function()
     return 6 * 7

@@ -55,14 +55,14 @@ port = 8080
 print(config.name, config.released, #config.tags, config.server.port)
 
 local ok, message = pcall(toml.decode, "id = 9007199254740992")
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:
 
 ```text
 demo	2026-01-02	0	8080
-false	runtime error: toml.decode: line 1, column 6: integer exceeds the safe Luau range
+false	toml.decode: line 1, column 6: integer exceeds the safe Luau range
 ```
 
 ## toml.encode
@@ -161,7 +161,7 @@ print(toml.encode({released = released}))
 print(toml.encode({released = "2026-01-02"}))
 
 local ok, message = pcall(toml.datetime, "2026-02-30")
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:
@@ -172,7 +172,7 @@ released = 2026-01-02
 
 released = "2026-01-02"
 
-false	runtime error: toml.datetime: invalid date, expected day between 01 and 28
+false	toml.datetime: invalid date, expected day between 01 and 28
 ```
 
 ## Types

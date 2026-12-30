@@ -47,16 +47,16 @@ print(next(empty.list), next(empty.map))
 
 for _, text in {"id: 9007199254740992", "a: 1\na: 2", ""} do
     local ok, message = pcall(yaml.decode, text)
-    print(ok, string.split(tostring(message), "\n")[1])
+    print(ok, message)
 end
 ```
 
 ```text
 demo	2026-01-02	false	2
 nil	nil
-false	runtime error: yaml.decode: line 1, column 5: integer exceeds the safe Luau range
-false	runtime error: yaml.decode: line 2, column 1: duplicate mapping key
-false	runtime error: yaml.decode: line 1, column 1: expected one YAML document
+false	yaml.decode: line 1, column 5: integer exceeds the safe Luau range
+false	yaml.decode: line 2, column 1: duplicate mapping key
+false	yaml.decode: line 1, column 1: expected one YAML document
 ```
 
 ## null

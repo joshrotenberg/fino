@@ -30,14 +30,14 @@ print((finish - start) / 1000 / 60)
 print(os.date("!%A", start // 1000))
 
 local ok, message = pcall(time.parse_rfc3339, "2024-02-30T00:00:00Z")
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 ```text
 1709163000000
 90.00833333333334
 Wednesday
-false	runtime error: time.parse_rfc3339: day was not in range
+false	time.parse_rfc3339: day was not in range
 ```
 
 ## format_rfc3339
