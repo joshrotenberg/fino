@@ -1,6 +1,6 @@
 # Work on Fino
 
-The [contributor guide](../../CONTRIBUTING.md) covers the checkout, the build and the checks. The active workspace member is `crates/fino`.
+The [contributor guide](../../CONTRIBUTING.md) covers the checkout, the build and the checks. The runtime is in `crates/fino`. The optional Lua source converter is in `crates/fino-convert`.
 
 ```sh
 cargo test --locked --all-targets
@@ -18,11 +18,11 @@ These pages describe the project itself. They stay in the repository and are not
 - [Runtime qualification](../runtime-qualification.md): release checks and their results.
 - [Agent tooling](../agent-tooling-spec.md): the review and implementation launchers.
 - [Pull request review queue](../pr-review-queue.md): see which Fino pull requests need attention and check a decision against the current commit.
-- [MCP consumers](../mcp-consumers.md): projects that use Fino's MCP tools.
+- [MCP tool search and isolated execution](../mcp-consumers.md): results of an earlier experiment with published MCP tools.
 
 ## History
 
-The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37). Taro is a separate Lisp-to-Luau compiler whose output can use the Fino runner and libraries. [Historical Lisp material](../runtime-plan.md#language-boundary)
+Fino began as a Fennel runtime. That prototype and its guides are kept at the tag [checkpoint/pre-luau](https://github.com/joshrotenberg/fino/tree/checkpoint/pre-luau). Taro is a separate Lisp-to-Luau compiler whose output can use the Fino runner and libraries. [Language boundary and history](../runtime-plan.md#language-boundary)
 
 ## This book
 

@@ -17,41 +17,14 @@ disabled-rules = ["MD013", "MD033", "CONTENT004"]
 ignore-paths = [
     # Only an include. The included file is linted under its own path.
     "docs/cookbook.md",
-    # Records and plans of the project. docs/guide/contributing.md links them.
-    "docs/agent-tooling-spec.md",
-    "docs/mcp-consumers.md",
-    "docs/pr-review-queue.md",
-    "docs/runtime-compatibility.md",
-    "docs/runtime-plan.md",
-    "docs/runtime-qualification.md",
-    # Guides of the earlier Fennel prototype. Remove these lines with the files.
-    "docs/agent-plugin-spike.md",
-    "docs/build-task.md",
-    "docs/cli-identity.md",
-    "docs/cli-reliability.md",
-    "docs/cli.md",
-    "docs/development-tasks.md",
-    "docs/embedding.md",
-    "docs/fennel-project-loading.md",
-    "docs/filesystem.md",
-    "docs/json.md",
-    "docs/local-running.md",
-    "docs/process-output.md",
-    "docs/process.md",
-    "docs/progress.md",
-    "docs/project-audit.md",
-    "docs/project-config.md",
-    "docs/projects.md",
-    "docs/quickstart.md",
-    "docs/report-json.md",
-    "docs/reporting.md",
-    "docs/runtime-reference.md",
-    "docs/schema-compatibility.md",
-    "docs/starter.md",
-    "docs/testing.md",
-    "docs/toml-diagnostics.md",
-    "docs/toml.md",
-    "docs/verification.md",
+    # Records about developing Fino, not guides to using it. They are not in the
+    # site, and docs/guide/contributing.md links them.
+    "docs/agent-tooling-spec.md", # a specification of planned agent tools
+    "docs/mcp-consumers.md", # results of an experiment from before the Luau-only design
+    "docs/pr-review-queue.md", # a tool for the maintainers of this repository
+    "docs/runtime-compatibility.md", # measurements against Lune and Lute
+    "docs/runtime-plan.md", # the roadmap
+    "docs/runtime-qualification.md", # release checks and their results
 ]
 
 # `print` separates its values with tabs, and samples show its exact output.
@@ -72,8 +45,9 @@ include_defaults = false
 [CONTENT003]
 min_words = 10
 
-# The site preprocessor adds docs/reference, so SUMMARY.md does not list it. The
-# other files are the ones above. This rule sees paths without `docs/`.
+# Every other page in docs must be in SUMMARY.md. The site preprocessor adds
+# docs/reference. The other files are the records above. This rule sees paths
+# without `docs/`.
 [MDBOOK005]
 ignore_patterns = [
     "reference/**",
@@ -83,31 +57,4 @@ ignore_patterns = [
     "runtime-compatibility.md",
     "runtime-plan.md",
     "runtime-qualification.md",
-    "agent-plugin-spike.md",
-    "build-task.md",
-    "cli-identity.md",
-    "cli-reliability.md",
-    "cli.md",
-    "development-tasks.md",
-    "embedding.md",
-    "fennel-project-loading.md",
-    "filesystem.md",
-    "json.md",
-    "local-running.md",
-    "process-output.md",
-    "process.md",
-    "progress.md",
-    "project-audit.md",
-    "project-config.md",
-    "projects.md",
-    "quickstart.md",
-    "report-json.md",
-    "reporting.md",
-    "runtime-reference.md",
-    "schema-compatibility.md",
-    "starter.md",
-    "testing.md",
-    "toml-diagnostics.md",
-    "toml.md",
-    "verification.md",
 ]
