@@ -2,6 +2,8 @@
 
 `@fino/array` filters, maps, groups and sorts arrays. It needs no `ctx`, because it only works on values in memory.
 
+Every function, option and limit: [`array`](../reference/array.md) in the module reference.
+
 ## Transform dense arrays
 
 `@fino/array` provides `array.map(f, values)` and `array.filter(pred, values)` for dense, 1-based Luau arrays. Both visit elements in order and return fresh outer tables. A filtered row is the original Luau table. Mapping can return the same row or a different value. Each map call uses the callback's first result and raises an error if that result is `nil`. Filtering retains an element when the predicate's first result is truthy. [Array implementation](../../crates/fino/stdlib/array.luau)
