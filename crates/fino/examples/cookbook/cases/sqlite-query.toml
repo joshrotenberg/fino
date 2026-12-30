@@ -79,3 +79,10 @@ args = ["shop.db", "SELECT char(27) || '[2J' AS c"]
 files = { "items.csv" = "name\n12\n" }
 setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
 stdout = "c\n----\n [2J\n"
+
+[[case]]
+name = "query that gives other rows each time"
+args = ["shop.db", "SELECT length(hex(randomblob(8))) AS n, random() AS r WHERE ? = 'tea'", "tea"]
+files = { "items.csv" = "name\n1.10\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+stdout_matches = 'n   r *\n--  -+\n16  -?\d+'

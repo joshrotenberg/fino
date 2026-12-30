@@ -21,11 +21,7 @@ local function show(cell: sqlite.Value): string
     return (string.gsub(tostring(cell), "[%s%c]", " "))
 end
 
-local function run(bind: (string) -> sqlite.Value): string
-    local values: {sqlite.Value} = {}
-    for index = 3, #argv do
-        table.insert(values, bind(argv[index]))
-    end
+local function run(values: {sqlite.Value}): string
     local result = sqlite.with_read_only(ctx, database, function(db) return db:query(sql, values) end)
     local lines: {{string}} = {result.columns, {}}
     for _, row in result.rows do
@@ -51,10 +47,14 @@ local function run(bind: (string) -> sqlite.Value): string
     end
     return table.concat(output, "\n")
 end
-local output = run(function(text) return text end)
--- SQLite sorts every number below every text, so `count(*) >= ?` is never true for a text.
-local other = run(function(text) return if string.find(text, "^%-?[%d.]+$") then tonumber(text) or text else text end)
-if other ~= output then
-    error("the rows depend on the type of a VALUE: write CAST(? AS NUMERIC) or CAST(? AS TEXT) in the query", 0)
+local values: {sqlite.Value}, numeric = {}, false
+for index = 3, #argv do
+    local number = if string.find(argv[index], "^%-?[%d.]+$") then tonumber(argv[index]) else nil
+    table.insert(values, number or argv[index])
+    numeric = numeric or number ~= nil
 end
+local output = run(table.move(argv, 3, #argv, 1, {}) :: {any})
+-- SQLite sorts every number below every text, so `count(*) >= ?` is never true for a text.
+assert(not numeric or run(values) == output,
+    "the rows depend on the type of a VALUE: write CAST(? AS NUMERIC) or CAST(? AS TEXT) in the query")
 io.write_line(ctx, output)
