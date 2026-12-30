@@ -1,0 +1,52 @@
+job = "Text and data formats"
+
+[[case]]
+name = "text without quotes"
+args = ["order.json", "items.0.name"]
+files = { "order.json" = '{"items":[{"name":"green tea","price":4.5}]}' }
+stdout = "green tea\n"
+
+[[case]]
+name = "list as JSON"
+args = ["order.json", "items.1.tags"]
+files = { "order.json" = '{"items":[{},{"tags":["hot", 2, null]}]}' }
+stdout = "[\"hot\",2,null]\n"
+
+[[case]]
+name = "null is a value"
+args = ["order.json", "note"]
+files = { "order.json" = '{"note":null}' }
+stdout = "null\n"
+
+[[case]]
+name = "position after the last item"
+args = ["order.json", "items.1.name"]
+files = { "order.json" = '{"items":[{"name":"tea"}]}' }
+status = 1
+stderr_contains = "order.json: nothing at items.1\n"
+
+[[case]]
+name = "name used on an array"
+args = ["order.json", "items.name"]
+files = { "order.json" = '{"items":[{"name":"tea"}]}' }
+status = 1
+stderr_contains = "order.json: nothing at items.name"
+
+[[case]]
+name = "invalid JSON"
+args = ["order.json", "items"]
+files = { "order.json" = '{"items":' }
+status = 1
+stderr_contains = "order.json: runtime error: json.decode: EOF while parsing a value at line 1 column 9"
+
+[[case]]
+name = "byte order mark"
+args = ["a.json", "a"]
+files = { "a.json" = "\uFEFF{\"a\":1}" }
+stdout = "1\n"
+
+[[case]]
+name = "usage"
+args = ["order.json"]
+status = 1
+stderr_contains = "usage: json-get.luau FILE PATH"

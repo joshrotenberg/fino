@@ -11,7 +11,7 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 ## Quickstart
 
-Build from the checkout root with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
+Build from the checkout root with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support. A build for another target needs that toolchain for the host as well, because the build compiles the standard modules with a host copy of Luau.
 
 ```sh
 cargo +1.100.1 build --locked -p fino --bin fino --features mcp,sqlite
@@ -35,7 +35,7 @@ The planned 0.1.0 archives target macOS 15 arm64 and Ubuntu 24.04 Linux x86-64 w
 
 ## Preview limitations
 
-- The strict checker can accept unknown keys in inline filesystem option tables. The disk provider rejects them at runtime before changing any files or directories. [Filesystem options](docs/filesystem-operations.md#option-tables)
+- `fino check` reports an unknown key only in an option table written where the checker knows its type, such as the call itself. Most providers reject an unknown key when the script runs, but `tcp.connect` and the `mcp` functions ignore it. [Checked options](docs/check-diagnostics.md#option-keys-and-module-functions)
 - The CSV decoder accepts unterminated quoted fields and can treat later records as part of the same field. Validate input separately when your workflow must reject malformed CSV. [CSV codec](#encode-and-decode-csv)
 
 ## Run a script
@@ -173,7 +173,7 @@ A prebuilt Fino runner can package a script for its own platform. Give the build
 
 With `fino` on `PATH`, [build and relocate a two-file Luau program](docs/standalone.md) without a checkout.
 
-From a release build, try line-total with the runner and inputs copied outside the checkout.
+From a release build, try line-total with the runner and inputs copied outside the checkout. A runner built with `--profile dist` (in `target/dist`) is a third smaller, and so is each executable it builds.
 
 ```sh
 cargo build --release --locked
@@ -474,7 +474,7 @@ The decoder accepts up to 64 nested collections. It rejects duplicate keys, comp
 
 `require("@fino/regex").find(pattern, text)` returns the first match as a read-only record with `text`, `start` and `finish` fields, or `nil` on a miss. The positions are one-based UTF-8 byte indices, both inclusive, so `string.sub(text, match.start, match.finish)` returns the matched text. For an empty match, `finish == start - 1`. [Strict example](crates/fino/examples/runtime-compat/fino-regex.luau) · [CLI and embedding tests](crates/fino/tests/regex.rs)
 
-Each call compiles a Rust regex and searches one UTF-8 string. Unicode classes, alternation and inline flags are supported. Backreferences, look-around and malformed syntax raise errors. Limits are 4 KiB of pattern text, 1 MiB of input text, and a 1 MiB approximate compiled-size limit. Fino checks for interruption around compilation and search. [Pattern syntax](https://docs.rs/regex/1.13.2/regex/#syntax) · [Pinned runtime comparison](docs/runtime-compatibility.md#regular-expression-matching)
+Each call compiles a Rust regex and searches one UTF-8 string. Unicode classes, alternation and inline flags are supported. Backreferences, look-around and malformed syntax raise errors. Limits are 4 KiB of pattern text and 1 MiB of input text. The approximate compiled-size limit is 4 MiB for inputs through 256 KiB, then decreases inversely with the input length to 1 MiB at maximum input size. Fino checks for interruption around compilation and search. [Pattern syntax](https://docs.rs/regex/1.13.2/regex/#syntax) · [Pinned runtime comparison](docs/runtime-compatibility.md#regular-expression-matching)
 
 ## Convert timestamps
 
@@ -602,7 +602,7 @@ return {
 }
 ```
 
-`equal(actual, expected)` uses Luau equality. `throws` checks that the callback raises and can match literal text in the error. Use `--filter TEXT` to select tests by a case-sensitive substring of `file::name`. The runner executes the top level of each discovered suite to find its cases and reports any suite load errors, even when the filter would skip all of its cases. Results are ordered by file and case name.
+`equal(actual, expected)` compares plain tables and buffers by content and every other value with `==`. The error gives the path of the first difference, for example `.rows[2].name: expected "b" (string), got "c" (string)`. Key order does not matter, cyclic tables are handled, and long values and paths are shortened. A table with a metatable compares with `==`, so it equals only itself unless the metatable has `__eq`. A field set to `json.null` differs from a missing field. An empty JSON array equals an empty object. Tables used as keys compare by identity, and a table equals itself even when it contains NaN. Use `assert(rawequal(a, b))` to check that two values are the same table or buffer. `throws` checks that the callback raises and can match literal text in the error. Use `--filter TEXT` to select tests by a case-sensitive substring of `file::name`. The runner executes the top level of each discovered suite to find its cases and reports any suite load errors, even when the filter would skip all of its cases. Results are ordered by file and case name.
 
 `--json` writes a report to stdout on completion, with `passed`, `failed`, `tests`, and `suite_errors`. Each case has a `file`, `name`, and `status`, with an `error` on failure. Test logs from `print` and the standard I/O provider go to stderr. On Unix, stderr also receives native output and inherited subprocess logs. The exit status is `0` when all selected tests pass, `1` for a test or suite failure, and `2` when nothing matches or the command arguments or scan fail. On Unix, Ctrl-C exits with `130`.
 

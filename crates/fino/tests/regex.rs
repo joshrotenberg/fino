@@ -111,6 +111,37 @@ fn enforces_resource_and_string_limits() -> mlua::Result<()> {
             "{error}"
         );
     }
+
+    for (length, limit) in [
+        (0, 4194304),
+        (256 * 1024, 4194304),
+        (512 * 1024, 2097152),
+        (text.len(), 1048576),
+    ] {
+        let error = find
+            .call::<Value>((r"(\w{64}){64}", &text[..length]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("size limit of {limit} bytes"))
+                && error.contains("[A-Za-z0-9_]"),
+            "{error}"
+        );
+    }
+    for (pattern, diagnostic) in [
+        ("a{2,", "unclosed counted repetition"),
+        ("a{4,2}", "invalid repetition count range"),
+        ("a{4294967296}", "decimal literal invalid"),
+    ] {
+        let error = find
+            .call::<Value>((pattern, "aaaa"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(diagnostic) && !error.contains("[A-Za-z0-9_]"),
+            "{error}"
+        );
+    }
     let empty: Table = find.call(("", ""))?;
     assert_eq!(
         (

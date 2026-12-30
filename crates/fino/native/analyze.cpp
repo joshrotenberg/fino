@@ -2,15 +2,21 @@
 #include "Luau/ConfigResolver.h"
 #include "Luau/Frontend.h"
 
+#include "stdlib_checks.h"
+
 #include <charconv>
 #include <exception>
 #include <string_view>
+#include <unordered_map>
 
 extern "C" {
 
 struct FinoSource {
     const char* data;
     size_t size;
+    // The import path of a standard module. Empty for the caller's own files.
+    const char* standardName;
+    size_t standardNameSize;
 };
 
 using FinoReport = void (*)(void* context, const char* name, size_t nameSize, unsigned line, unsigned column,
@@ -109,6 +115,18 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
 
     Luau::FrontendOptions options;
     options.runLintChecks = true;
+    fino::StandardModules standard;
+    for (size_t i = 0; i < count; ++i)
+        if (sources[i].standardNameSize)
+            standard.emplace(fileName(i), std::string(sources[i].standardName, sources[i].standardNameSize));
+    std::unordered_map<Luau::ModuleName, std::vector<fino::Finding>> findings;
+    options.customModuleCheck = [&](const Luau::SourceModule& source, const Luau::Module& module)
+    {
+        if (module.mode == Luau::Mode::NoCheck || !source.root)
+            return;
+        fino::OptionLiterals literals{module, standard, findings[source.name]};
+        source.root->visit(&literals);
+    };
     Luau::Frontend frontend(Luau::SolverMode::New, &files, &config, options);
     Luau::registerBuiltinGlobals(frontend, frontend.globals);
     Luau::freeze(frontend.globals.globalTypes);
@@ -127,12 +145,22 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
             continue;
         }
 
+        const auto& unknownOptions = findings[name];
         for (const auto& error : result->errors)
         {
+            if (error.moduleName == name && fino::coveredByFinding(error, unknownOptions))
+                continue;
             if (auto* syntax = Luau::get_if<Luau::SyntaxError>(&error.data))
                 report.diagnostic(error.moduleName, error.location, "SyntaxError", syntax->message);
+            else if (auto message = fino::missingExport(frontend, error, standard))
+                report.diagnostic(error.moduleName, error.location, "TypeError", *message);
             else
                 report.diagnostic(error.moduleName, error.location, "TypeError", Luau::toString(error, {&files}));
+        }
+        for (const auto& finding : unknownOptions)
+        {
+            report.diagnostic(name, finding.key, "TypeError", finding.message);
+            passed = false;
         }
 
         for (const auto& lint : result->lintResult.errors)

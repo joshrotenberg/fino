@@ -14,6 +14,7 @@ export type Context = env.Context
     & fs.Context
     & fs.BoundedReadContext
     & fs.WriteContext
+    & fs.WriteNewContext
     & fs.RemoveFileContext
     & fs.SymlinkContext
     & fs.ReadLinkContext

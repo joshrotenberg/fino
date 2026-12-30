@@ -1,0 +1,69 @@
+job = "Testing, MCP and small tools"
+
+[[case]]
+name = "adds tax"
+args = ["invoice.csv", "19"]
+files = { "invoice.csv" = "item,quantity,price\n\"Tea, green\",3,4.35\nConsulting,1.5,80\n" }
+stdout = """
+        13.05  Tea, green
+       120.00  Consulting
+       133.05  subtotal
+        25.28  tax 19%
+       158.33  total
+"""
+
+[[case]]
+name = "rounds halves up"
+args = ["invoice.csv", "8.875"]
+files = { "invoice.csv" = "item,quantity,price\nscrew,0.5,0.01\nplate,1,1.15\n" }
+stdout = """
+         0.01  screw
+         1.15  plate
+         1.16  subtotal
+         0.10  tax 8.875%
+         1.26  total
+"""
+
+[[case]]
+name = "no items"
+args = ["invoice.csv", "0"]
+files = { "invoice.csv" = "item,quantity,price\n" }
+stdout = """
+         0.00  subtotal
+         0.00  tax 0%
+         0.00  total
+"""
+
+[[case]]
+name = "price that is not a number"
+args = ["invoice.csv", "19"]
+files = { "invoice.csv" = "item,quantity,price\ntea,1,2\nmug,1,4 EUR\n" }
+status = 1
+stderr_contains = 'invoice.csv: row 3: price must be a number with at most 2 decimals, got "4 EUR"'
+
+[[case]]
+name = "fraction of a cent"
+args = ["invoice.csv", "19"]
+files = { "invoice.csv" = "item,quantity,price\ntea,1,2.005\n" }
+status = 1
+stderr_contains = "row 2: price must be a number with at most 2 decimals"
+
+[[case]]
+name = "amount that is too large"
+args = ["invoice.csv", "19"]
+files = { "invoice.csv" = "item,quantity,price\ntea,9999999999,9999999999\n" }
+status = 1
+stderr_contains = "the amounts are too large to add exactly"
+
+[[case]]
+name = "missing column"
+args = ["invoice.csv", "19"]
+files = { "invoice.csv" = "item,price\ntea,2\n" }
+status = 1
+stderr_contains = "the first row must be item,quantity,price"
+
+[[case]]
+name = "usage"
+args = ["invoice.csv"]
+status = 1
+stderr_contains = "usage: invoice-total.luau"
