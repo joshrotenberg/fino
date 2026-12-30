@@ -54,7 +54,7 @@ Save an example as `example.luau`, check it with `fino check example.luau` and r
 - [path](path.md): Join, normalize and split file paths as text, without touching the disk. Exports `join`, `normalize`, `basename`, `dirname`.
 - [process](process.md): Run other programs, pass them input and read their output. Exports `run`, `shell`, `spawn`, `spawn_shell`, `pipeline`, `spawn_pty`.
 - [regex](regex.md): Search text with regular expressions. Exports `find`.
-- [sqlite](sqlite.md): Open, query and change SQLite databases. Exports `null`, `integer`, `with_open`, `with_snapshot`, `with_read_only`, `with_owned_file`.
+- [sqlite](sqlite.md): Open, query and change SQLite databases. Exports `null`, `integer`, `with_open`, `with_snapshot`, `with_read_only`, `with_owned_file`, `failure`.
 - [sse](sse.md): Read a stream of server-sent events over HTTP. Exports `open`.
 - [task](task.md): Run concurrent tasks, wait, and set deadlines. Exports `scope`, `with_timeout`, `current_scope`.
 - [tcp](tcp.md): Open TCP connections, with or without TLS, and listen on the local machine. Exports `connect`, `listen`.

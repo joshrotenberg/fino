@@ -14,7 +14,8 @@ local sqlite = require("@fino/sqlite")
 - [`sqlite.with_snapshot`](#sqlitewith_snapshot)
 - [`sqlite.with_read_only`](#sqlitewith_read_only)
 - [`sqlite.with_owned_file`](#sqlitewith_owned_file)
-- Types: [`Null`](#type-null), [`Integer`](#type-integer), [`Connection`](#type-connection), [`Statements`](#type-statements), [`Transaction`](#type-transaction), [`Value`](#type-value), [`Result`](#type-result), [`Reader`](#type-reader)
+- [`sqlite.failure`](#sqlitefailure)
+- Types: [`Null`](#type-null), [`Integer`](#type-integer), [`Connection`](#type-connection), [`OpenOptions`](#type-openoptions), [`Statements`](#type-statements), [`Transaction`](#type-transaction), [`TransactionOptions`](#type-transactionoptions), [`Value`](#type-value), [`Result`](#type-result), [`Reader`](#type-reader), [`Failure`](#type-failure)
 
 ## sqlite.null
 
@@ -35,7 +36,12 @@ Not described yet.
 ## sqlite.with_open
 
 ```luau
-sqlite.with_open<R...>(ctx: Context, path: string, use: (Connection) -> R...): R...
+sqlite.with_open<R...>(
+    ctx: Context,
+    path: string,
+    use: (Connection) -> R...,
+    options: OpenOptions?,
+): R...
 ```
 
 Not described yet.
@@ -51,7 +57,12 @@ Not described yet.
 ## sqlite.with_read_only
 
 ```luau
-sqlite.with_read_only<R...>(ctx: Context, path: string, use: (Reader) -> R...): R...
+sqlite.with_read_only<R...>(
+    ctx: Context,
+    path: string,
+    use: (Reader) -> R...,
+    options: OpenOptions?,
+): R...
 ```
 
 Not described yet.
@@ -65,6 +76,14 @@ sqlite.with_owned_file<R...>(
     validate: ((Reader) -> ())?,
     use: (Connection) -> R...,
 ): R...
+```
+
+Not described yet.
+
+## sqlite.failure
+
+```luau
+sqlite.failure(ctx: Context, err: unknown): Failure?
 ```
 
 Not described yet.
@@ -96,7 +115,15 @@ Type name in a script: `sqlite.Connection`.
 
 It also has every member of `Statements`.
 
-- `read Connection:transaction<R...>(arg1: (Transaction) -> R...): R...`
+- `read Connection:transaction<R...>(arg1: (Transaction) -> R..., arg2: TransactionOptions?): R...`
+
+### type OpenOptions
+
+Not described yet.
+
+Type name in a script: `sqlite.OpenOptions`.
+
+- `read busy_timeout_ms: number?`
 
 ### type Statements
 
@@ -116,6 +143,14 @@ Type name in a script: `sqlite.Transaction`.
 It also has every member of `Statements`.
 
 - `read Transaction:execute_many(arg1: string, arg2: {{Value}}): number`
+
+### type TransactionOptions
+
+Not described yet.
+
+Type name in a script: `sqlite.TransactionOptions`.
+
+- `read mode: ("deferred" | "immediate")?`
 
 ### type Value
 
@@ -144,6 +179,15 @@ Type name in a script: `sqlite.Reader`.
 
 - `read Reader:query(arg1: string, arg2: {Value}?): Result`
 
+### type Failure
+
+Not described yet.
+
+Type name in a script: `sqlite.Failure`.
+
+- `read kind: "busy" | "locked"`
+- `read message: string`
+
 ## Short type names
 
 The signatures on this page write these types out in full.
@@ -154,4 +198,4 @@ The signatures on this page write these types out in full.
 
 `ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
 
-- `Context`: `ctx.sqlite.with_open`, `ctx.sqlite.with_snapshot`, `ctx.sqlite.with_read_only`, `ctx.sqlite.with_owned_file`
+- `Context`: `ctx.sqlite.with_open`, `ctx.sqlite.with_snapshot`, `ctx.sqlite.with_read_only`, `ctx.sqlite.with_owned_file`, `ctx.sqlite.failure`
