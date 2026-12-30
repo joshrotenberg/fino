@@ -4,18 +4,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// Luau's native print and the piped REPL write through text-mode stdout,
-/// which ends lines with CRLF on Windows (#213). Compare against LF there.
-fn lf(stdout: &[u8]) -> Vec<u8> {
-    if cfg!(windows) {
-        String::from_utf8_lossy(stdout)
-            .replace("\r\n", "\n")
-            .into_bytes()
-    } else {
-        stdout.to_vec()
-    }
-}
-
 #[test]
 fn the_luau_prompt_edits_the_live_row_and_keeps_session_globals() -> io::Result<()> {
     let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total/main.luau");
@@ -54,8 +42,7 @@ s
     let output = child.wait_with_output()?;
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
-    let transcript = lf(&output.stdout);
-    let transcript = String::from_utf8_lossy(&transcript);
+    let transcript = String::from_utf8_lossy(&output.stdout);
     assert!(
         transcript.starts_with("coffee 18.00\ntrue\n27\n28\n"),
         "{transcript}"

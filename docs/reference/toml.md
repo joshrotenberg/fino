@@ -229,4 +229,4 @@ A date or time from `toml.datetime`. `toml.decode` never returns one.
 
 Type name in a script: `toml.DateTime`.
 
-- `text: string`: the text passed to `toml.datetime`. It cannot be changed.
+- `read text: string`: the text passed to `toml.datetime`. It cannot be changed.

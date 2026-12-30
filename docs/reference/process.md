@@ -8,7 +8,7 @@ Run other programs, pass them input and read their output.
 local process = require("@fino/process")
 ```
 
-These functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
+`process.id` works everywhere. The other functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
 
 Choose by what you need. `process.run` starts a program, waits for it and returns its output. `process.shell` does the same for a line of shell code. `process.spawn` starts a program that keeps running while the script talks to it. A program that exits with a failure is a normal result: check `result.success`. An error is raised only when the program cannot start, passes a limit or a deadline, or when an argument is invalid.
 
@@ -20,6 +20,9 @@ A program is given as an array of its name and arguments. No shell reads them, s
 - [`process.spawn_shell`](#processspawn_shell): Starts `source` with `/bin/sh -c` and returns a `Child`, as `process.spawn` does.
 - [`process.pipeline`](#processpipeline): Starts several programs and connects the standard output of each to the standard input of the next, without a shell.
 - [`process.spawn_pty`](#processspawn_pty): Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords.
+- [`process.id`](#processid): Returns the process ID of the program that runs the script.
+- [`process.parent_id`](#processparent_id): Returns the process ID of the parent, which is the program that started this one.
+- [`process.alive`](#processalive): Returns whether a process with this ID exists now.
 - Types: [`RunOptions`](#type-runoptions), [`RunResult`](#type-runresult), [`SpawnOptions`](#type-spawnoptions), [`Child`](#type-child), [`SignalName`](#type-signalname), [`ExitStatus`](#type-exitstatus), [`Pipeline`](#type-pipeline), [`PtyOptions`](#type-ptyoptions), [`Pty`](#type-pty)
 
 ## process.run
@@ -33,13 +36,15 @@ Runs a program, waits for it to exit and returns the result. By default it captu
 Raises when the program cannot be started, passes a limit or runs out of time. The first line of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
 
 - `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
-- `timeout`: `timeout_ms` ran out. Fino killed the program and every process in its group.
-- `output-limit`: the captured output passed `max_output`. Fino killed the program and every process in its group. The output captured so far is lost.
-- `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited.
+- `timeout`: `timeout_ms` ran out. If the program was still running, Fino killed it and every process in its group.
+- `output-limit`: the captured output passed `max_output`. If the program was still running, Fino killed it and every process in its group. The output captured so far is lost.
+- `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited. That process keeps running.
+
+Once the program itself has exited, Fino does not stop the processes that it left in the background, whichever of these errors is raised. `process.shell(ctx, "sleep 60 & exit 0", nil, {timeout_ms = 100})` raises `timeout`, and the `sleep` runs on. End the command with `wait` to keep the program alive until its background processes finish. Then a timeout stops them too.
 
 A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -93,7 +98,7 @@ Runs `source` with `/bin/sh -c` and returns the result, with the same options an
 
 Pass values as `args` and refer to them as `"$1"`, `"$2"` or `"$@"` in quotes. Do not join them into `source`, where the shell would read them as code. Pass `nil` for `args` when you only need options.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -126,9 +131,9 @@ process.spawn(
 
 Starts a program and returns at once with a `Child`, so that the script can write to it and read from it while it runs. All three standard streams are pipes.
 
-The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and its process group if they are still running. Call `child.wait()` first to let it finish. Read both output streams of a program that writes a lot, because a full pipe stops it.
+The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and every process in its group. Call `child.wait()` first to let the child finish. After `child.wait()` has returned, Fino kills nothing: a background process that the child left behind keeps running. Read both output streams of a program that writes a lot, because a full pipe stops it.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -169,7 +174,7 @@ process.spawn_shell(
 
 Starts `source` with `/bin/sh -c` and returns a `Child`, as `process.spawn` does. `args` become `"$1"`, `"$2"` and so on, as in `process.shell`.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -209,7 +214,7 @@ Starts several programs and connects the standard output of each to the standard
 
 If one stage cannot start, the function stops the stages that did and raises. The pipeline belongs to `scope`, as a child from `process.spawn` does. Close the input when you have nothing more to write, or the first program can wait for ever.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -250,9 +255,9 @@ process.spawn_pty(
 ): Pty
 ```
 
-Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does.
+Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does. The terminal closes with the scope, and that ends a background process which does not ignore the hangup signal `HUP`.
 
-Example (Linux and macOS only):
+Example (Linux and macOS only, because the function works nowhere else):
 
 ```luau
 --!strict
@@ -276,6 +281,136 @@ Output:
 
 ```text
 30 100	true
+```
+
+## process.id
+
+```luau
+process.id(ctx: IdentityContext): number
+```
+
+Returns the process ID of the program that runs the script. In a program that embeds Fino, that is the program itself. It works on Windows too.
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+fs.write(ctx, "app.pid", tostring(process.id(ctx)))
+print(tonumber(fs.read(ctx, "app.pid")) == process.id(ctx))
+```
+
+Output:
+
+```text
+true
+```
+
+## process.parent_id
+
+```luau
+process.parent_id(ctx: IdentityContext): number?
+```
+
+Returns the process ID of the parent, which is the program that started this one. Returns `nil` when the parent is outside the PID namespace of this process, as in some containers. When the parent exits, the system assigns another one, so the value can change. Raises an error on Windows.
+
+Example (Unix only, because both functions raise an error on Windows):
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+local parent = process.parent_id(ctx)
+print(parent ~= process.id(ctx))
+if parent ~= nil then
+    print(process.alive(ctx, parent))
+end
+```
+
+Output:
+
+```text
+true
+true
+```
+
+## process.alive
+
+```luau
+process.alive(ctx: IdentityContext, pid: number): boolean
+```
+
+Returns whether a process with this ID exists now. It sends no signal, and a process of another user counts too.
+
+`true` can mean less than it seems to:
+
+- The system uses IDs again. Another process can have the ID of one that ended, so store something else with a recorded ID, such as a start time.
+- A child that has exited counts as alive until its parent collects its status. For a child from `process.spawn`, `child.wait()` and the end of the scope do that.
+- On Linux the ID of a thread counts as well.
+
+Only processes in the PID namespace of the script are visible. A process outside a container gives `false` inside it.
+
+Raises an error when `pid` is not a whole number from 1 to 2147483647, and on Windows for every `pid`.
+
+Example (Unix only, because Fino starts no programs on Windows):
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+task.scope(ctx, function(scope)
+    local child = process.spawn(ctx, scope, {"cat"})
+    print(process.alive(ctx, child.pid))
+    child.close_stdin()
+    child.wait()
+    print(process.alive(ctx, child.pid))
+end)
+```
+
+Output:
+
+```text
+true
+false
+```
+
+A test can pass a table of its own in place of `ctx`. When the table has only some of the three lookups, `fino check` accepts it only with the type `process.IdentityContext` written out. A call to a missing lookup raises an error.
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local process = require("@fino/process")
+
+local fake: process.IdentityContext = {
+    process = {
+        alive = function(pid)
+            return pid == 42
+        end,
+    },
+}
+print(process.alive(fake, 42), process.alive(fake, 43))
+print((pcall(process.id, fake)))
+```
+
+Output:
+
+```text
+true	false
+false
 ```
 
 ## Types
@@ -323,13 +458,13 @@ A running program from `process.spawn` or `process.spawn_shell`. Its functions w
 
 Type name in a script: `process.Child`.
 
-- `pid: number`: the process ID.
-- `Child.signal(name: SignalName): boolean`: sends a signal to the program and its process group. Returns `true` when the signal was sent and `false` when the program is already gone. The names have no `SIG` in front.
-- `Child.write(data: string): ()`: sends bytes to standard input, and waits while the pipe is full. Raises when the input is closed.
-- `Child.close_stdin(): ()`: closes standard input, which tells the program that there is no more.
-- `Child.read_stdout(size: number?): string?`: waits for output and returns the next piece, or `nil` when the program has closed the stream. A piece has at most `size` bytes, from 1 to 8192, and is not a whole line. Default 8192.
-- `Child.read_stderr(size: number?): string?`: the same for standard error.
-- `Child.wait(): ExitStatus`: waits for the program to exit and returns its status. A failure status is not an error.
+- `read pid: number`: the process ID.
+- `read Child.signal(name: SignalName): boolean`: sends a signal to the program and its process group. Returns `true` when the signal was sent and `false` when the program is already gone. The names have no `SIG` in front.
+- `read Child.write(data: string): ()`: sends bytes to standard input, and waits while the pipe is full. Raises when the input is closed.
+- `read Child.close_stdin(): ()`: closes standard input, which tells the program that there is no more.
+- `read Child.read_stdout(size: number?): string?`: waits for output and returns the next piece, or `nil` when the program has closed the stream. A piece has at most `size` bytes, from 1 to 8192, and is not a whole line. Default 8192.
+- `read Child.read_stderr(size: number?): string?`: the same for standard error.
+- `read Child.wait(): ExitStatus`: waits for the program to exit and returns its status. A failure status is not an error.
 
 ### type SignalName
 
@@ -366,13 +501,13 @@ Running programs from `process.pipeline`. Stages count from 1. Its functions fol
 
 Type name in a script: `process.Pipeline`.
 
-- `pids: {number}`: the process ID of each stage.
-- `Pipeline.signal(stage: number, name: SignalName): boolean`: sends a signal to one stage and its process group, as `Child.signal` does.
-- `Pipeline.write(data: string): ()`: sends bytes to standard input of the first stage.
-- `Pipeline.close_stdin(): ()`: closes standard input of the first stage.
-- `Pipeline.read_stdout(size: number?): string?`: returns the next piece of output from the last stage, or `nil` at the end.
-- `Pipeline.read_stderr(stage: number, size: number?): string?`: returns the next piece of standard error from one stage, or `nil` at the end.
-- `Pipeline.wait(): {ExitStatus}`: waits for every stage and returns their statuses in stage order.
+- `read pids: {number}`: the process ID of each stage.
+- `read Pipeline.signal(stage: number, name: SignalName): boolean`: sends a signal to one stage and its process group, as `Child.signal` does.
+- `read Pipeline.write(data: string): ()`: sends bytes to standard input of the first stage.
+- `read Pipeline.close_stdin(): ()`: closes standard input of the first stage.
+- `read Pipeline.read_stdout(size: number?): string?`: returns the next piece of output from the last stage, or `nil` at the end.
+- `read Pipeline.read_stderr(stage: number, size: number?): string?`: returns the next piece of standard error from one stage, or `nil` at the end.
+- `read Pipeline.wait(): {ExitStatus}`: waits for every stage and returns their statuses in stage order.
 
 ### type PtyOptions
 
@@ -391,12 +526,12 @@ A program in its own terminal, from `process.spawn_pty`. Its functions follow th
 
 Type name in a script: `process.Pty`.
 
-- `pid: number`: the process ID.
-- `Pty.signal(name: SignalName): boolean`: sends a signal to the program and its process group, as `Child.signal` does.
-- `Pty.write(data: string): ()`: types bytes into the terminal. End a line with `\n`. `string.char(3)` is Ctrl-C.
-- `Pty.read(size: number?): string?`: waits for output and returns the next piece, or `nil` when every program has closed the terminal. A piece has at most `size` bytes, from 1 to 8192. Default 8192.
-- `Pty.resize(rows: number, columns: number): ()`: changes the size of the terminal. Both numbers go from 1 to 65535.
-- `Pty.wait(): ExitStatus`: waits for the program to exit and returns its status.
+- `read pid: number`: the process ID.
+- `read Pty.signal(name: SignalName): boolean`: sends a signal to the program and its process group, as `Child.signal` does.
+- `read Pty.write(data: string): ()`: types bytes into the terminal. End a line with `\n`. `string.char(3)` is Ctrl-C.
+- `read Pty.read(size: number?): string?`: waits for output and returns the next piece, or `nil` when every program has closed the terminal. A piece has at most `size` bytes, from 1 to 8192. Default 8192.
+- `read Pty.resize(rows: number, columns: number): ()`: changes the size of the terminal. Both numbers go from 1 to 65535.
+- `read Pty.wait(): ExitStatus`: waits for the program to exit and returns its status.
 
 ## Short type names
 
@@ -428,6 +563,7 @@ type Scope = {
 - `SpawnContext`: `ctx.process.spawn`
 - `PipelineContext`: `ctx.process.pipeline`
 - `PtyContext`: `ctx.process.spawn_pty`
+- `IdentityContext`: `ctx.process.id`, `ctx.process.parent_id`, `ctx.process.alive`
 
 A program that embeds Fino supplies values of these types through its own `ctx`. Scripts do not use them.
 

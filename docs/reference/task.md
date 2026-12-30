@@ -207,12 +207,12 @@ What `task.scope` passes to its body. Its functions are called with a dot. After
 
 Type name in a script: `task.Scope`.
 
-- `Scope.spawn(callback: () -> ()): Handle`: starts a task and runs it at once, until it first waits or finishes. Then `spawn` returns and the caller goes on. An error before the first wait is raised by `spawn` itself, where the caller can catch it. A later error ends the scope.
-- `Scope.defer(callback: () -> ()): Handle`: starts a task on the next turn, after the current task waits or finishes. It does not run at the end of the scope.
-- `Scope.delay(seconds: number, callback: () -> ()): Handle`: starts a task after `seconds`. The scope stays open until then, unless the task is cancelled. Raises when `seconds` is negative or not finite. Tasks that are due at the same time run in the order in which they were scheduled.
-- `Scope.wait(seconds: number?): number`: lets other tasks run, continues after at least `seconds`, and returns the seconds that passed. Default 0, which gives the others one turn. Raises when `seconds` is negative or not finite, and when the caller is not a task of this scope. It does not work in a coroutine that the task made itself, or inside `task.with_timeout` called from the task.
-- `Scope.cancel(): boolean`: asks the scope to end and returns `true`, or returns `false` when it was already cancelled or has ended. Waiting tasks never continue. The task that called it runs on until it waits or finishes.
-- `Scope.resource_owner(): unknown`: returns the value that ties a resource to this scope. Modules such as `@fino/process` use it, and scripts do not need it. Raises when the scope is closed and when the caller is not a task of this scope.
+- `read Scope.spawn(callback: () -> ()): Handle`: starts a task and runs it at once, until it first waits or finishes. Then `spawn` returns and the caller goes on. An error before the first wait is raised by `spawn` itself, where the caller can catch it. A later error ends the scope.
+- `read Scope.defer(callback: () -> ()): Handle`: starts a task on the next turn, after the current task waits or finishes. It does not run at the end of the scope.
+- `read Scope.delay(seconds: number, callback: () -> ()): Handle`: starts a task after `seconds`. The scope stays open until then, unless the task is cancelled. Raises when `seconds` is negative or not finite. Tasks that are due at the same time run in the order in which they were scheduled.
+- `read Scope.wait(seconds: number?): number`: lets other tasks run, continues after at least `seconds`, and returns the seconds that passed. Default 0, which gives the others one turn. Raises when `seconds` is negative or not finite, and when the caller is not a task of this scope. It does not work in a coroutine that the task made itself, or inside `task.with_timeout` called from the task.
+- `read Scope.cancel(): boolean`: asks the scope to end and returns `true`, or returns `false` when it was already cancelled or has ended. Waiting tasks never continue. The task that called it runs on until it waits or finishes.
+- `read Scope.resource_owner(): unknown`: returns the value that ties a resource to this scope. Modules such as `@fino/process` use it, and scripts do not need it. Raises when the scope is closed and when the caller is not a task of this scope.
 
 ### type Handle
 
@@ -220,7 +220,7 @@ A started task, from `spawn`, `defer` or `delay` of a `Scope`. It gives no resul
 
 Type name in a script: `task.Handle`.
 
-- `Handle.cancel(): boolean`: stops a task that is waiting or has not started, and returns `true`. The rest of the task never runs. Returns `false` when the task has finished, was already cancelled, or is running now.
+- `read Handle.cancel(): boolean`: stops a task that is waiting or has not started, and returns `true`. The rest of the task never runs. Returns `false` when the task has finished, was already cancelled, or is running now.
 
 Example:
 

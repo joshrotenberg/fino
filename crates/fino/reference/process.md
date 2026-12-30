@@ -1,6 +1,6 @@
 Run other programs, pass them input and read their output.
 
-These functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
+`process.id` works everywhere. The other functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
 
 Choose by what you need. `process.run` starts a program, waits for it and returns its output. `process.shell` does the same for a line of shell code. `process.spawn` starts a program that keeps running while the script talks to it. A program that exits with a failure is a normal result: check `result.success`. An error is raised only when the program cannot start, passes a limit or a deadline, or when an argument is invalid.
 
@@ -13,9 +13,11 @@ Runs a program, waits for it to exit and returns the result. By default it captu
 Raises when the program cannot be started, passes a limit or runs out of time. The first line of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
 
 - `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
-- `timeout`: `timeout_ms` ran out. Fino killed the program and every process in its group.
-- `output-limit`: the captured output passed `max_output`. Fino killed the program and every process in its group. The output captured so far is lost.
-- `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited.
+- `timeout`: `timeout_ms` ran out. If the program was still running, Fino killed it and every process in its group.
+- `output-limit`: the captured output passed `max_output`. If the program was still running, Fino killed it and every process in its group. The output captured so far is lost.
+- `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited. That process keeps running.
+
+Once the program itself has exited, Fino does not stop the processes that it left in the background, whichever of these errors is raised. `process.shell(ctx, "sleep 60 & exit 0", nil, {timeout_ms = 100})` raises `timeout`, and the `sleep` runs on. End the command with `wait` to keep the program alive until its background processes finish. Then a timeout stops them too.
 
 A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
@@ -80,7 +82,7 @@ IT'S SAFE; REALLY
 
 Starts a program and returns at once with a `Child`, so that the script can write to it and read from it while it runs. All three standard streams are pipes.
 
-The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and its process group if they are still running. Call `child.wait()` first to let it finish. Read both output streams of a program that writes a lot, because a full pipe stops it.
+The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and every process in its group. Call `child.wait()` first to let the child finish. After `child.wait()` has returned, Fino kills nothing: a background process that the child left behind keeps running. Read both output streams of a program that writes a lot, because a full pipe stops it.
 
 ```luau platforms=unix
 --!strict
@@ -164,7 +166,7 @@ b
 
 ## spawn_pty
 
-Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does.
+Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does. The terminal closes with the scope, and that ends a background process which does not ignore the hangup signal `HUP`.
 
 ```luau platforms=linux,macos
 --!strict
@@ -186,6 +188,108 @@ end)
 
 ```text
 30 100	true
+```
+
+## id
+
+Returns the process ID of the program that runs the script. In a program that embeds Fino, that is the program itself. It works on Windows too.
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+fs.write(ctx, "app.pid", tostring(process.id(ctx)))
+print(tonumber(fs.read(ctx, "app.pid")) == process.id(ctx))
+```
+
+```text
+true
+```
+
+## parent_id
+
+Returns the process ID of the parent, which is the program that started this one. Returns `nil` when the parent is outside the PID namespace of this process, as in some containers. When the parent exits, the system assigns another one, so the value can change. Raises an error on Windows.
+
+```luau platforms=unix
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+local parent = process.parent_id(ctx)
+print(parent ~= process.id(ctx))
+if parent ~= nil then
+    print(process.alive(ctx, parent))
+end
+```
+
+```text
+true
+true
+```
+
+## alive
+
+Returns whether a process with this ID exists now. It sends no signal, and a process of another user counts too.
+
+`true` can mean less than it seems to:
+
+- The system uses IDs again. Another process can have the ID of one that ended, so store something else with a recorded ID, such as a start time.
+- A child that has exited counts as alive until its parent collects its status. For a child from `process.spawn`, `child.wait()` and the end of the scope do that.
+- On Linux the ID of a thread counts as well.
+
+Only processes in the PID namespace of the script are visible. A process outside a container gives `false` inside it.
+
+Raises an error when `pid` is not a whole number from 1 to 2147483647, and on Windows for every `pid`.
+
+```luau platforms=unix
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+task.scope(ctx, function(scope)
+    local child = process.spawn(ctx, scope, {"cat"})
+    print(process.alive(ctx, child.pid))
+    child.close_stdin()
+    child.wait()
+    print(process.alive(ctx, child.pid))
+end)
+```
+
+```text
+true
+false
+```
+
+A test can pass a table of its own in place of `ctx`. When the table has only some of the three lookups, `fino check` accepts it only with the type `process.IdentityContext` written out. A call to a missing lookup raises an error.
+
+```luau
+--!strict
+-- fino: script
+local process = require("@fino/process")
+
+local fake: process.IdentityContext = {
+    process = {
+        alive = function(pid)
+            return pid == 42
+        end,
+    },
+}
+print(process.alive(fake, 42), process.alive(fake, 43))
+print((pcall(process.id, fake)))
+```
+
+```text
+true	false
+false
 ```
 
 ## type RunOptions

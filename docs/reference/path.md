@@ -62,7 +62,7 @@ Output:
 port=8080
 ```
 
-Example (Unix only):
+Example (Unix only, because Windows prints `\` in these paths):
 
 ```luau
 --!strict
@@ -98,7 +98,7 @@ Because it does not look at the disk, the result can name a different file when 
 
 On Windows it also changes each `/` to `\`. It keeps the drive or share, and `C:a\..` gives `C:`. A path that starts with `\\?\` or `\\.\` is returned unchanged.
 
-Example (Unix only):
+Example (Unix only, because Windows prints `\` in these paths):
 
 ```luau
 --!strict

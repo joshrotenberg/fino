@@ -34,7 +34,7 @@ return {
 
 At a shell prompt you type `fino test`. This script does the same on Linux, where `/proc/self/exe` is the running `fino`:
 
-Example (Linux only):
+Example (Linux only, because it starts `/proc/self/exe`, which is the running `fino`):
 
 ```luau
 --!strict

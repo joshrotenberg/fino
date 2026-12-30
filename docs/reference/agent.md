@@ -95,13 +95,13 @@ The functions that a host program supplies to run agents.
 
 Type name in a script: `agent.Provider`.
 
-- `Provider.start(request: Request): Run`: starts a run without a session and returns it at once.
-- `Provider.spawn(request: Request): (Session, Run)`: creates a session, starts its first run, and returns both.
-- `Provider.list_sessions(): {Session}`: returns the sessions that have not been released.
-- `Provider.follow_up(session_id: string, turn: Turn): FollowUp`: starts another run in a session that has no active run. The result says whether it started.
-- `Provider.read_events(run_id: string, cursor: number): EventPage`: returns the next events of a run after `cursor`. Start with 0, then pass the `cursor` of the last page. An empty page means that nothing is new, not that the run has ended. Reading does not remove events. Raises for an unknown run or an invalid cursor.
-- `Provider.interrupt(run_id: string): Interrupt`: asks a run to stop. Other runs continue. Keep reading events until the one with the kind `"finished"`.
-- `Provider.release(session_id: string): Release`: closes a session that has no active run. The events of its runs stay readable.
+- `read Provider.start(request: Request): Run`: starts a run without a session and returns it at once.
+- `read Provider.spawn(request: Request): (Session, Run)`: creates a session, starts its first run, and returns both.
+- `read Provider.list_sessions(): {Session}`: returns the sessions that have not been released.
+- `read Provider.follow_up(session_id: string, turn: Turn): FollowUp`: starts another run in a session that has no active run. The result says whether it started.
+- `read Provider.read_events(run_id: string, cursor: number): EventPage`: returns the next events of a run after `cursor`. Start with 0, then pass the `cursor` of the last page. An empty page means that nothing is new, not that the run has ended. Reading does not remove events. Raises for an unknown run or an invalid cursor.
+- `read Provider.interrupt(run_id: string): Interrupt`: asks a run to stop. Other runs continue. Keep reading events until the one with the kind `"finished"`.
+- `read Provider.release(session_id: string): Release`: closes a session that has no active run. The events of its runs stay readable.
 
 ### type Request
 
@@ -111,7 +111,7 @@ Type name in a script: `agent.Request`.
 
 It also has every member of `Turn`.
 
-- `profile: string?`: the name of a configuration that the provider knows, such as a model and its permissions. The provider sets the default.
+- `read profile: string?`: the name of a configuration that the provider knows, such as a model and its permissions. The provider sets the default.
 
 ### type Run
 
@@ -119,8 +119,8 @@ One turn of an agent.
 
 Type name in a script: `agent.Run`.
 
-- `id: string`: identifies the run for `read_events` and `interrupt`.
-- `session_id: string?`: the session that the run belongs to, or `nil` for a run from `start`.
+- `read id: string`: identifies the run for `read_events` and `interrupt`.
+- `read session_id: string?`: the session that the run belongs to, or `nil` for a run from `start`.
 
 ### type Session
 
@@ -128,9 +128,9 @@ An agent that can take more than one turn.
 
 Type name in a script: `agent.Session`.
 
-- `id: string`: identifies the session for `follow_up` and `release`.
-- `provider: string`: the name of the provider.
-- `active_run_id: string?`: the run that has not finished yet, or `nil`.
+- `read id: string`: identifies the session for `follow_up` and `release`.
+- `read provider: string`: the name of the provider.
+- `read active_run_id: string?`: the run that has not finished yet, or `nil`.
 
 ### type Turn
 
@@ -138,8 +138,8 @@ What to ask an agent.
 
 Type name in a script: `agent.Turn`.
 
-- `prompt: string`: the instruction.
-- `timeout_ms: number?`: the time limit for the run in milliseconds. The provider sets the default.
+- `read prompt: string`: the instruction.
+- `read timeout_ms: number?`: the time limit for the run in milliseconds. The provider sets the default.
 
 ### type FollowUp
 
@@ -160,8 +160,8 @@ Some events of one run.
 
 Type name in a script: `agent.EventPage`.
 
-- `events: {Event}`: the events in order. It can be empty.
-- `cursor: number`: the value to pass to the next `read_events`. It is the `sequence` of the last event, or the cursor you passed when the page is empty.
+- `read events: {Event}`: the events in order. It can be empty.
+- `read cursor: number`: the value to pass to the next `read_events`. It is the `sequence` of the last event, or the cursor you passed when the page is empty.
 
 ### type Interrupt
 
@@ -214,6 +214,8 @@ Type name in a script: `agent.Outcome`.
 
 ## Context types
 
-`ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
+`host.Context`, the type of `ctx` from `host.arguments(...)`, has no `agent` field. The `fino` command does not supply it, only a program that embeds Fino can.
+
+These types need it. A strict script names one with a cast, such as `ctx :: agent.Context`.
 
 - `Context`: `ctx.agent.start`, `ctx.agent.spawn`, `ctx.agent.list_sessions`, `ctx.agent.follow_up`, `ctx.agent.read_events`, `ctx.agent.interrupt`, `ctx.agent.release`

@@ -135,10 +135,10 @@ An open event stream, from `sse.open`.
 
 Type name in a script: `sse.Stream`.
 
-- `Stream.next(): Event?`: waits for the next event, or returns `nil` when the stream has ended or was closed. An event that the server did not finish with an empty line is dropped. Raises when the connection breaks, when a line or the data of one event is larger than 1 MiB, and when another task is already waiting in `next`. An error from the connection or a limit closes the stream.
-- `Stream.close(): ()`: closes the connection and drops events that you have not read. You can call it more than once.
-- `Stream.last_event_id(): string`: returns the last ID that the server sent, or an empty string. It works after the stream has ended.
-- `Stream.retry_ms(): number?`: returns how many milliseconds the server asks you to wait before you reconnect, or `nil` when it did not say. It works after the stream has ended.
+- `read Stream.next(): Event?`: waits for the next event, or returns `nil` when the stream has ended or was closed. An event that the server did not finish with an empty line is dropped. Raises when the connection breaks, when a line or the data of one event is larger than 1 MiB, and when another task is already waiting in `next`. An error from the connection or a limit closes the stream.
+- `read Stream.close(): ()`: closes the connection and drops events that you have not read. You can call it more than once.
+- `read Stream.last_event_id(): string`: returns the last ID that the server sent, or an empty string. It works after the stream has ended.
+- `read Stream.retry_ms(): number?`: returns how many milliseconds the server asks you to wait before you reconnect, or `nil` when it did not say. It works after the stream has ended.
 
 ### type Event
 
@@ -146,9 +146,9 @@ One event from `Stream.next`.
 
 Type name in a script: `sse.Event`.
 
-- `event: string`: the name of the event. Default `"message"`.
-- `data: string`: the text of the event. Several `data` lines are joined with `\n`. Bytes that are not UTF-8 are replaced.
-- `id: string`: the last ID that the server sent, in this event or an earlier one, or an empty string.
+- `read event: string`: the name of the event. Default `"message"`.
+- `read data: string`: the text of the event. Several `data` lines are joined with `\n`. Bytes that are not UTF-8 are replaced.
+- `read id: string`: the last ID that the server sent, in this event or an earlier one, or an empty string.
 
 ## Types from other modules
 

@@ -60,7 +60,7 @@ return {
 }
 ```
 
-Example (Linux only; needs a build with the `mcp` feature, run with `fino --mcp example.luau`):
+Example (Linux only, because it starts `/proc/self/exe`, which is the running `fino`; needs a build with the `mcp` feature, run with `fino --mcp example.luau`):
 
 ```luau
 --!strict
@@ -125,7 +125,7 @@ return {
 }
 ```
 
-Example (Linux only; needs a build with the `mcp` feature, run with `fino --mcp example.luau`):
+Example (Linux only, because it starts `/proc/self/exe`, which is the running `fino`; needs a build with the `mcp` feature, run with `fino --mcp example.luau`):
 
 ```luau
 --!strict
@@ -173,7 +173,7 @@ mcp.failure(
 
 Describes an error that `pcall` caught from `mcp.with_stdio`, `mcp.with_http` or a function of a `Client`. Pass the error itself, not `tostring(err)`. Returns `nil` for an error that did not come from this module, such as one raised by your own callback.
 
-Example (Unix only; needs a build with the `mcp` feature, run with `fino --mcp example.luau`):
+Example (Unix only, because it starts `sleep`; needs a build with the `mcp` feature, run with `fino --mcp example.luau`):
 
 ```luau
 --!strict
@@ -231,8 +231,8 @@ Optional settings for one connection.
 
 Type name in a script: `mcp.Settings`.
 
-- `timeout_ms: number?`: the time limit for each request in milliseconds, a whole number of 1 or more. It applies to the first exchange with the server, to each call of `list_tools` and to each call of `call_tool`, and not to the connection as a whole. Default 10000.
-- `on_progress: ((Progress) -> ())?`: a function that Fino calls when the server reports progress on the current `call_tool`. Updates that arrive close together can be merged, so that you see only the latest. An error in the function ends the call with that error. The function cannot use the same client: that raises an error of the kind `"busy"`.
+- `read timeout_ms: number?`: the time limit for each request in milliseconds, a whole number of 1 or more. It applies to the first exchange with the server, to each call of `list_tools` and to each call of `call_tool`, and not to the connection as a whole. Default 10000.
+- `read on_progress: ((Progress) -> ())?`: a function that Fino calls when the server reports progress on the current `call_tool`. Updates that arrive close together can be merged, so that you see only the latest. An error in the function ends the call with that error. The function cannot use the same client: that raises an error of the kind `"busy"`.
 
 ### type Tool
 
@@ -284,7 +284,9 @@ The signatures on this page write these types out in full.
 
 ## Context types
 
-`ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
+`host.Context`, the type of `ctx` from `host.arguments(...)`, has no `mcp` field. `fino --mcp` adds it when the script runs.
+
+These types need it. A strict script names one with a cast, such as `ctx :: mcp.Context`.
 
 - `Context`: `ctx.mcp.with_stdio`, `ctx.mcp.failure`
 - `HttpContext`: `ctx.mcp.with_http`, `ctx.mcp.failure`

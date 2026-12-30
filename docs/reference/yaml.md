@@ -125,7 +125,7 @@ The type of `yaml.null`.
 
 Type name in a script: `yaml.Null`.
 
-- `kind: "null"`: always `"null"`.
+- `read kind: "null"`: always `"null"`.
 
 ### type Mapping
 

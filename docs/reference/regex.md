@@ -99,6 +99,6 @@ One match. The table is read-only. `string.sub(text, match.start, match.finish)`
 
 Type name in a script: `regex.Match`.
 
-- `start: number`: Position of the first byte of the match, counted from 1. Positions count bytes, not characters, so `é` takes two.
-- `finish: number`: Position of the last byte of the match. For a match of empty text, it is `start - 1`.
-- `text: string`: The matched text.
+- `read start: number`: Position of the first byte of the match, counted from 1. Positions count bytes, not characters, so `é` takes two.
+- `read finish: number`: Position of the last byte of the match. For a match of empty text, it is `start - 1`.
+- `read text: string`: The matched text.

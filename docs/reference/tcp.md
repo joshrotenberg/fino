@@ -179,8 +179,8 @@ Options for `tcp.connect`. An unknown key is ignored at run time, but `fino chec
 
 Type name in a script: `tcp.ConnectOptions`.
 
-- `tls: boolean?`: `true` makes a TLS connection. Default `false`.
-- `ttl: number?`: how many routers a packet may pass, from 1 to 255. Default: the setting of the system.
+- `read tls: boolean?`: `true` makes a TLS connection. Default `false`.
+- `read ttl: number?`: how many routers a packet may pass, from 1 to 255. Default: the setting of the system.
 
 ### type Stream
 
@@ -188,12 +188,12 @@ An open connection, from `tcp.connect` or `listener.accept`. Its functions work 
 
 Type name in a script: `tcp.Stream`.
 
-- `local_address: Address`: the address of this side.
-- `remote_address: Address`: the address of the other side.
-- `Stream.read(size: number?): string?`: waits for data and returns what has arrived, or `nil` when the other side has finished sending or you closed the stream. A piece has at most `size` bytes, from 1 to 16384. Default 16384. Raises when the connection breaks. With TLS, it also raises when the connection ends without the closing message of TLS, because data can be missing.
-- `Stream.write(data: string): ()`: sends all of `data` and waits while the other side is slow. When it returns, the system has the data, but the other side may not have read it. Raises when the connection breaks or the write side is closed.
-- `Stream.shutdown_write(): ()`: tells the other side that you have finished sending. You can still read its answer.
-- `Stream.close(): ()`: closes the connection. You can call it more than once.
+- `read local_address: Address`: the address of this side.
+- `read remote_address: Address`: the address of the other side.
+- `read Stream.read(size: number?): string?`: waits for data and returns what has arrived, or `nil` when the other side has finished sending or you closed the stream. A piece has at most `size` bytes, from 1 to 16384. Default 16384. Raises when the connection breaks. With TLS, it also raises when the connection ends without the closing message of TLS, because data can be missing.
+- `read Stream.write(data: string): ()`: sends all of `data` and waits while the other side is slow. When it returns, the system has the data, but the other side may not have read it. Raises when the connection breaks or the write side is closed.
+- `read Stream.shutdown_write(): ()`: tells the other side that you have finished sending. You can still read its answer.
+- `read Stream.close(): ()`: closes the connection. You can call it more than once.
 
 ### type Address
 
@@ -201,8 +201,8 @@ One end of a connection.
 
 Type name in a script: `tcp.Address`.
 
-- `ip: string`: the IP address as text, such as `127.0.0.1`.
-- `port: number`: the port number.
+- `read ip: string`: the IP address as text, such as `127.0.0.1`.
+- `read port: number`: the port number.
 
 ### type Listener
 
@@ -210,9 +210,9 @@ A listening port, from `tcp.listen`.
 
 Type name in a script: `tcp.Listener`.
 
-- `address: Address`: the address and port that it listens on.
-- `Listener.accept(): Stream`: waits for the next client and returns its connection. When 32 connections and listeners are open, it waits until one closes. Raises when the listener is closed.
-- `Listener.close(): ()`: stops listening. Connections that you already accepted stay open.
+- `read address: Address`: the address and port that it listens on.
+- `read Listener.accept(): Stream`: waits for the next client and returns its connection. When 32 connections and listeners are open, it waits until one closes. Raises when the listener is closed.
+- `read Listener.close(): ()`: stops listening. Connections that you already accepted stay open.
 
 ## Types from other modules
 

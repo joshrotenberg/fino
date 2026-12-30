@@ -64,11 +64,22 @@ const TASKS_RUN_USAGE: &str = "Usage: fino tasks run NAME [ARG ...]
 const TASKS_WATCH_USAGE: &str = "Usage: fino tasks watch NAME [ARG ...]
        fino tasks -- watch {--help|-h} [ARG ...]";
 
+const READONLY_HINT: &str = "hint: if the table is a builtin library such as string or table, \
+    it is read-only in Fino. Extend a table that falls back to it instead: \
+    local text = setmetatable({}, {__index = string})";
+
 fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
         Ok(status) => status,
         Err(e) => {
-            let _ = writeln!(io::stderr().lock(), "{e}");
+            let message = e.to_string();
+            let mut stderr = io::stderr().lock();
+            let _ = writeln!(stderr, "{message}");
+            // Luau cannot say which table it was. The builtin libraries are
+            // the read-only tables a script meets without freezing any.
+            if message.contains("attempt to modify a readonly table") {
+                let _ = writeln!(stderr, "{READONLY_HINT}");
+            }
             if e.downcast_ref::<mlua::Error>()
                 .and_then(mlua::Error::downcast_ref::<Interrupted>)
                 .is_some()
@@ -391,6 +402,7 @@ fn with_vm<T>(
 ) -> Result<T, Box<dyn Error>> {
     let lua = Lua::new();
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
+    fino::freeze_builtins(&lua)?;
     if interactive {
         cli_repl::install_print(&lua)?;
     }
@@ -483,7 +495,7 @@ fn run_in_vm(
     };
     if print_result {
         cli_repl::install_print(lua)?;
-        let tostring: Function = lua.globals().raw_get("tostring")?;
+        let tostring: Function = lua.globals().get("tostring")?;
         let text = interrupt.run(|| {
             let value: Value = function.call((ctx, argv))?;
             interrupt.check()?;
