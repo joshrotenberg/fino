@@ -84,6 +84,9 @@ const COALESCE: usize = 4096;
 const FRAMING: usize = 64;
 const SCRATCH: usize = 16 * 1024;
 const RETAINED_BUFFER: usize = 16 * 1024;
+// A buffer of this capacity is handed back to the system when its connection
+// closes. See `release`.
+const RELEASE: usize = 64 * 1024;
 const LISTENER: usize = 0;
 const SLOT_BITS: u32 = 24;
 const SERIAL_LIMIT: u64 = 1 << 29;
@@ -194,10 +197,13 @@ impl Connection {
     }
 
     /// Before `more` bytes join the output, drop the bytes already sent if
-    /// the buffer would otherwise grow. A response that the peer never quite
-    /// catches up with then stays within what a writer may leave unsent.
+    /// the buffer would otherwise grow, or once they outweigh the rest, which
+    /// then costs less to move than they did to send. A response that the
+    /// peer never quite catches up with stays within what a writer may leave
+    /// unsent, and the memory it touches stays near what is unsent.
     fn reclaim(&mut self, more: usize) {
-        if self.sent > 0 && self.out.len() + more > self.out.capacity() {
+        let unsent = self.out.len() - self.sent;
+        if self.sent > 0 && (self.out.len() + more > self.out.capacity() || self.sent >= unsent) {
             self.out.drain(..self.sent);
             self.sent = 0;
         }
@@ -670,6 +676,13 @@ impl Server {
         if connection.throttled {
             self.drained.notify_all();
         }
+        for buffer in [
+            &mut connection.out,
+            &mut connection.stage,
+            &mut connection.input,
+        ] {
+            release(buffer);
+        }
         drop(connection);
         self.resume(state);
     }
@@ -969,6 +982,10 @@ impl Server {
             push_chunk(&mut connection.out, &connection.stage);
         }
         connection.stage.clear();
+        // Later writes of this size go straight to the output.
+        if connection.stage.capacity() > RETAINED_BUFFER {
+            connection.stage = Vec::new();
+        }
         connection.phase = Phase::Streaming;
     }
 
@@ -1349,6 +1366,32 @@ fn collect_slice(lua: &Lua) -> mlua::Result<bool> {
         }
     }
 }
+
+/// Give the memory of a large buffer that is about to be freed back to the
+/// system. An allocator keeps freed blocks of this size for reuse, so what
+/// a listener held for peers that have gone would otherwise stay resident
+/// until as many came again.
+#[cfg(target_os = "linux")]
+fn release(buffer: &mut Vec<u8>) {
+    const PAGE: usize = 4096;
+    if buffer.capacity() < RELEASE {
+        return;
+    }
+    buffer.clear();
+    let range = buffer.spare_capacity_mut().as_mut_ptr_range();
+    // Whole pages inside the buffer. A larger system page fails the call.
+    let start = (range.start as usize).next_multiple_of(PAGE);
+    let end = range.end as usize / PAGE * PAGE;
+    if start < end {
+        // SAFETY: the pages lie within an allocation that `buffer` owns and
+        // holds no initialised element of. Dropping the contents of unused
+        // capacity leaves it as valid as it was.
+        unsafe { libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_DONTNEED) };
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn release(_: &mut Vec<u8>) {}
 
 /// The moment `limit` from now, or none when that is beyond the clock.
 fn after(limit: Duration) -> Option<Instant> {
@@ -1760,6 +1803,27 @@ mod tests {
         push_decimal(&mut out, 0);
         push_decimal(&mut out, 1_048_576);
         assert_eq!(out, b"01048576");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_large_buffer_gives_its_pages_back_before_it_is_freed() {
+        const PAGE: usize = 4096;
+        let mut buffer = vec![1u8; 1 << 20];
+        release(&mut buffer);
+        assert!(buffer.is_empty());
+        let start = (buffer.as_ptr() as usize).next_multiple_of(PAGE);
+        let pages = (buffer.as_ptr() as usize + buffer.capacity()) / PAGE - start / PAGE;
+        let mut resident = vec![0u8; pages];
+        // SAFETY: the pages lie within the buffer's allocation, and the
+        // system writes one byte for each of them.
+        let result = unsafe { libc::mincore(start as *mut _, pages * PAGE, resident.as_mut_ptr()) };
+        assert_eq!(result, 0);
+        assert!(pages >= 254 && resident.iter().all(|page| page & 1 == 0));
+        // A small buffer is cheaper to keep than to hand back.
+        let mut small = vec![1u8; PAGE];
+        release(&mut small);
+        assert_eq!(small, [1u8; PAGE]);
     }
 
     #[test]
