@@ -1,7 +1,0 @@
-name = "Fino"
-enabled = false
-items = []
-object = {}
-when = 2024-02-29
-text = "2024-02-29"
-workers = [{ "display.name" = "café" }]

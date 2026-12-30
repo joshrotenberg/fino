@@ -757,9 +757,9 @@ On Unix, the relocated-terminal tests use Python 3 to drive a pseudoterminal.
 
 Use the [read-only PR review queue](docs/pr-review-queue.md) to see which Fino pull requests need attention and check a decision against the current commit.
 
-The active workspace member is `crates/fino`. The previous Fennel prototype and its historical guides are available at the [pinned revision](https://github.com/joshrotenberg/fino/tree/f2be523b0f0f0a03a2bf72409d6c0ccf620d4c37).
+The runtime is in `crates/fino`. The optional Lua source converter is in `crates/fino-convert`.
 
-Taro is a separate Lisp-to-Luau compiler whose output can use the Fino runner and libraries. [Historical Lisp material](docs/runtime-plan.md#language-boundary)
+Taro is a separate Lisp-to-Luau compiler whose output can use the Fino runner and libraries. [Language boundary and history](docs/runtime-plan.md#language-boundary)
 
 ## License
 
