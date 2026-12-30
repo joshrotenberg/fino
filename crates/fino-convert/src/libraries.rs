@@ -1,18 +1,20 @@
 //! Lua modules often add to the builtin library tables or fill them in for an
 //! older Lua. Fino's library tables are read-only, so the first kind of
 //! statement fails when the module loads. Report those at conversion time, and
-//! guard the fill-ins so that they assign only a member that is missing.
+//! guard the plainest fill-ins so that they assign only a member that is
+//! missing. Every other write is left as it is and fails if it runs against a
+//! read-only library.
 
 use std::ops::Range;
 
 use full_moon::{
     ast::{
-        Assignment, Ast, BinOp, Block, Expression, FunctionBody, FunctionCall, FunctionDeclaration,
-        FunctionName, GenericFor, Index, LocalAssignment, LocalFunction, NumericFor, Parameter,
-        Prefix, Stmt, Suffix, Var, VarExpression,
+        Assignment, Ast, BinOp, Block, Call, Expression, FunctionArgs, FunctionBody, FunctionCall,
+        FunctionDeclaration, FunctionName, GenericFor, If, Index, LocalAssignment, LocalFunction,
+        NumericFor, Parameter, Prefix, Stmt, Suffix, UnOp, Var, VarExpression,
     },
     node::Node,
-    tokenizer::{Token, TokenReference, TokenType},
+    tokenizer::{Symbol, Token, TokenReference, TokenType},
     visitors::Visitor,
 };
 
@@ -216,9 +218,111 @@ fn first_operand(expression: &Expression) -> &Expression {
     }
 }
 
-/// `library.member = library.member or fallback` for a member Luau has, as
-/// the library and the member. While the member is there, the fallbacks are
-/// never evaluated and the statement assigns the member to itself.
+/// The library and member tokens of `library.member`, in that form only.
+fn dot_member(var: &Var) -> Option<(&TokenReference, &TokenReference)> {
+    let Var::Expression(var) = var else {
+        return None;
+    };
+    let Prefix::Name(library) = var.prefix() else {
+        return None;
+    };
+    let mut suffixes = var.suffixes();
+    let (Some(Suffix::Index(Index::Dot { name, .. })), None) = (suffixes.next(), suffixes.next())
+    else {
+        return None;
+    };
+    (identifier(library).is_some() && identifier(name).is_some()).then_some((library, name))
+}
+
+/// The last token of a name or dotted name, or of a call of one when `call`
+/// is set. The call takes plain arguments in parentheses or one string.
+fn path_end<'a>(
+    prefix: &'a Prefix,
+    suffixes: impl Iterator<Item = &'a Suffix>,
+    call: bool,
+) -> Option<&'a TokenReference> {
+    let Prefix::Name(name) = prefix else {
+        return None;
+    };
+    let mut last = name;
+    let mut called = false;
+    for suffix in suffixes {
+        if called {
+            return None;
+        }
+        match suffix {
+            Suffix::Index(Index::Dot { name, .. }) => last = name,
+            Suffix::Call(Call::AnonymousCall(arguments)) if call => {
+                last = match &**arguments {
+                    FunctionArgs::Parentheses {
+                        parentheses,
+                        arguments,
+                    } if arguments.iter().all(|value| plain_end(value).is_some()) => {
+                        parentheses.tokens().1
+                    }
+                    FunctionArgs::String(text) => text,
+                    _ => return None,
+                };
+                called = true;
+            }
+            _ => return None,
+        }
+    }
+    (called == call).then_some(last)
+}
+
+/// The last token of a plain expression: a name, a dotted name, a number, a
+/// string, `true`, `false` or `nil`, or a call of a name or dotted name with
+/// plain arguments. Anything else is not plain.
+fn plain_end(expression: &Expression) -> Option<&TokenReference> {
+    match expression {
+        Expression::Number(token) | Expression::String(token) => Some(token),
+        Expression::Symbol(token) => matches!(
+            token.token_type(),
+            TokenType::Symbol {
+                symbol: Symbol::True | Symbol::False | Symbol::Nil
+            }
+        )
+        .then_some(token),
+        Expression::Var(Var::Name(name)) => Some(name),
+        Expression::Var(Var::Expression(var)) => path_end(var.prefix(), var.suffixes(), false),
+        Expression::FunctionCall(call) => path_end(call.prefix(), call.suffixes(), true),
+        _ => None,
+    }
+}
+
+/// The last token of a value that is `library.member`, `library.member or E`
+/// or `(library.member or E)`, where `E` is plain.
+fn fill_in_end<'a>(value: &'a Expression, library: &str, name: &str) -> Option<&'a TokenReference> {
+    let member = |expression: &'a Expression| match expression {
+        Expression::Var(var) => dot_member(var).filter(|(found, member)| {
+            identifier(found) == Some(library) && identifier(member) == Some(name)
+        }),
+        _ => None,
+    };
+    let fallback = |expression: &'a Expression| match expression {
+        Expression::BinaryOperator {
+            lhs,
+            binop: BinOp::Or(_),
+            rhs,
+        } if member(lhs).is_some() => plain_end(rhs),
+        _ => None,
+    };
+    match value {
+        Expression::Parentheses {
+            contained,
+            expression,
+        } => fallback(expression).map(|_| contained.tokens().1),
+        value => member(value)
+            .map(|(_, member)| member)
+            .or_else(|| fallback(value)),
+    }
+}
+
+/// `library.member = library.member or fallback` in any form, for a member
+/// Luau has, as the library and the member. While the member is there, the
+/// fallbacks are never evaluated and the statement assigns the member to
+/// itself. A statement of this kind is never reported.
 fn fills_in_existing_member(assignment: &Assignment) -> Option<(&str, &str)> {
     let mut variables = assignment.variables().iter();
     let mut expressions = assignment.expressions().iter();
@@ -266,17 +370,62 @@ struct Rebound {
     scopes: Vec<Vec<String>>,
     // `_G` tokens that only reach a global that is not a library.
     plain_globals: Vec<usize>,
+    // The fill-ins that may be guarded: extent, library and `library.member`.
+    fill_ins: Vec<(Range<usize>, String, String)>,
+    // The blocks that run only while a member is missing, as `if not
+    // library.member then` leaves them, and the member each open block has.
+    guarded: Vec<(*const Block, String)>,
+    inside: Vec<Option<String>>,
 }
 
 impl Rebound {
-    fn find(ast: &Ast) -> Vec<(usize, Option<String>)> {
+    fn find(ast: &Ast) -> Self {
         let mut rebound = Self::default();
         rebound.visit_ast(ast);
-        let plain = rebound.plain_globals;
+        let plain = std::mem::take(&mut rebound.plain_globals);
         rebound
             .at
             .retain(|(at, library)| library.is_some() || !plain.contains(at));
-        rebound.at
+        rebound
+    }
+
+    // Whether the library's name may mean something else by this offset.
+    fn by(&self, start: usize, library: &str) -> bool {
+        self.at
+            .iter()
+            .any(|(at, name)| *at < start && name.as_deref().is_none_or(|name| name == library))
+    }
+
+    /// A fill-in that a guard cannot change the meaning of. All of this holds:
+    /// one target and one value, on one line. The target is `library.member`
+    /// for a member Luau has, and the library's name is not a local, a
+    /// parameter or a loop variable here. The value is the same
+    /// `library.member`, alone or followed by `or` and a plain expression,
+    /// and that much may be in parentheses.
+    fn fill_in(&self, assignment: &Assignment) -> Option<(Range<usize>, String, String)> {
+        let mut targets = assignment.variables().iter();
+        let mut values = assignment.expressions().iter();
+        let (Some(target), None, Some(value), None) =
+            (targets.next(), targets.next(), values.next(), values.next())
+        else {
+            return None;
+        };
+        let (first, member) = dot_member(target)?;
+        let (library, name) = (identifier(first)?, identifier(member)?);
+        if !members(library)?.contains(&name)
+            || self.scopes.iter().flatten().any(|local| local == library)
+        {
+            return None;
+        }
+        let guard = format!("{library}.{name}");
+        // One that is already guarded stays as it is.
+        if self.inside.iter().flatten().any(|member| *member == guard) {
+            return None;
+        }
+        let last = fill_in_end(value, library, name)?;
+        let (start, end) = (first.token().start_position(), last.token().end_position());
+        (start.line() == end.line())
+            .then(|| (start.bytes()..end.bytes(), library.to_owned(), guard))
     }
 
     fn declare<'a>(&mut self, names: impl IntoIterator<Item = &'a TokenReference>) {
@@ -334,12 +483,33 @@ impl Rebound {
 }
 
 impl Visitor for Rebound {
-    fn visit_block(&mut self, _: &Block) {
+    fn visit_if(&mut self, branch: &If) {
+        if let Expression::UnaryOperator {
+            unop: UnOp::Not(_),
+            expression,
+        } = branch.condition()
+            && let Expression::Var(var) = &**expression
+            && let Some((library, name)) = dot_member(var)
+            && let (Some(library), Some(name)) = (identifier(library), identifier(name))
+        {
+            self.guarded
+                .push((branch.block(), format!("{library}.{name}")));
+        }
+    }
+
+    fn visit_block(&mut self, block: &Block) {
         self.open([]);
+        let member = self
+            .guarded
+            .iter()
+            .find(|(guarded, _)| std::ptr::eq(*guarded, block))
+            .map(|(_, member)| member.clone());
+        self.inside.push(member);
     }
 
     fn visit_block_end(&mut self, _: &Block) {
         self.scopes.pop();
+        self.inside.pop();
     }
 
     fn visit_function_body(&mut self, body: &FunctionBody) {
@@ -383,6 +553,9 @@ impl Visitor for Rebound {
     }
 
     fn visit_assignment(&mut self, assignment: &Assignment) {
+        if let Some(fill_in) = self.fill_in(assignment) {
+            self.fill_ins.push(fill_in);
+        }
         let mut expressions = assignment.expressions().iter();
         for variable in assignment.variables() {
             let value = expressions.next();
@@ -448,36 +621,26 @@ fn unsupported(library: &str, name: &str, token: &Token) -> Option<Diagnostic> {
     })
 }
 
-/// Every fill-in, as its extent and the member it fills in.
-#[derive(Default)]
-struct FillIns(Vec<(Range<usize>, String)>);
-
-impl Visitor for FillIns {
-    fn visit_assignment(&mut self, assignment: &Assignment) {
-        if let Some((library, name)) = fills_in_existing_member(assignment)
-            && let Some(start) = assignment.start_position()
-            && let Some(end) = assignment.end_position()
-        {
-            self.0
-                .push((start.bytes()..end.bytes(), format!("{library}.{name}")));
-        }
-    }
-}
-
-/// Returns the fill-ins to guard, outermost first, and the first assignment
-/// that cannot work.
+/// Returns the fill-ins to guard, each as its extent and the member it fills
+/// in, and the first assignment that cannot work.
 ///
-/// A fill-in is guarded wherever it is and whatever its library's name
-/// refers to. The module may run after another module has put a table of its
-/// own under that name, and then the member can be missing.
+/// A fill-in is guarded only in the one plain form that [`Rebound::fill_in`]
+/// describes, and only while its library's name still means the global: the
+/// module has not assigned the name or reached its environment before then.
+/// A guard reads the member once more and leaves out an assignment of the
+/// member to itself, which a table with a metatable could tell apart.
 ///
 /// Other writes are checked in the statements that run whenever the module
 /// loads. Those inside functions and branches may never run, so they are
-/// left to fail at runtime if they do.
+/// left to fail at runtime if they do, and so is a fill-in in any other form.
 pub(crate) fn check(ast: &Ast) -> (Vec<(Range<usize>, String)>, Option<Diagnostic>) {
-    let mut guarded = FillIns::default();
-    guarded.visit_ast(ast);
     let rebound = Rebound::find(ast);
+    let guarded = rebound
+        .fill_ins
+        .iter()
+        .filter(|(extent, library, _)| !rebound.by(extent.start, library))
+        .map(|(extent, _, member)| (extent.clone(), member.clone()))
+        .collect();
     let mut shadowed = Vec::new();
     let mut diagnostic = None;
     for statement in ast.nodes().stmts() {
@@ -485,9 +648,7 @@ pub(crate) fn check(ast: &Ast) -> (Vec<(Range<usize>, String)>, Option<Diagnosti
         let builtin = |library: &str| {
             members(library).is_some()
                 && !shadowed.iter().any(|name| name == library)
-                && !rebound.iter().any(|(at, name)| {
-                    *at < start && name.as_deref().is_none_or(|name| name == library)
-                })
+                && !rebound.by(start, library)
         };
         let found = match statement {
             Stmt::LocalAssignment(assignment) => {
@@ -519,5 +680,5 @@ pub(crate) fn check(ast: &Ast) -> (Vec<(Range<usize>, String)>, Option<Diagnosti
             diagnostic = unsupported(library, name, token);
         }
     }
-    (guarded.0, diagnostic)
+    (guarded, diagnostic)
 }

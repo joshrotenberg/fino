@@ -168,7 +168,7 @@ mod enabled {
              local count = table.getn\n\
              table.unpack = table.unpack or unpack\n\
              ;(count)({})\n\
-             table.getn = (table.getn or function(t) return #t end)\n\
+             table.getn = (table.getn or count)\n\
              do table.sort = table.sort end\n\
              local function patch() os.time = os.time or error('no clock') end\n\
              patch()\n\
@@ -280,8 +280,8 @@ mod enabled {
         assert_success(&output);
         assert_eq!(output.stdout, b"42\n");
 
-        // A module that reaches its environment may have rebound the name.
-        // The fill-in then assigns the member its table lacks.
+        // A module that reaches its environment may have rebound the name, so
+        // the statement stays and runs as it would in plain Luau.
         fs::write(
             root.join("legacy.lua"),
             "-- fino: lua51\n\
@@ -320,12 +320,93 @@ mod enabled {
     }
 
     #[test]
+    fn fill_ins_run_as_in_lua_whether_or_not_they_are_guarded() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        fs::write(
+            root.join("legacy.lua"),
+            r#"-- fino: lua51
+local seen = {}
+local function note(value) seen[#seen + 1] = tostring(value) end
+-- Guarded: the libraries are Luau's own, so nothing is assigned.
+table.unpack = table.unpack or unpack
+os.time = (os.time or select)
+string.len = string.len or error("no len")
+math.pow = math.pow
+do table.sort = table.sort or require("./missing_sort.lua") end
+local function patch() utf8.char = utf8.char or 1; return true end
+note(patch() and #{table.unpack({1, 2, 3})})
+-- Left alone: these names are locals, and their tables have metatables.
+local Proto = {magnitude = 5}
+Proto.__index = Proto
+local function cache(vector) vector.magnitude = vector.magnitude or 1 end
+local value = setmetatable({}, Proto)
+cache(value)
+note(rawget(value, "magnitude"))
+local writes = 0
+local string = setmetatable({}, {
+    __index = function() return 7 end,
+    __newindex = function() writes = writes + 1 end,
+})
+string.len = string.len or 0
+note(writes)
+local function fill(os) for index = 1, 3 do os.time = os.time or index end return os.time end
+note(fill({}))
+local math = {}
+math.min = math.min or
+  6
+math.max = math.max or ({7})[1]
+note(math.min + math.max)
+return {amount = table.concat(seen, " ")}
+"#,
+        )
+        .unwrap();
+        fs::write(root.join("main.luau"), ENTRY).unwrap();
+        fs::write(root.join("missing_sort.lua"), "error('not loaded')").unwrap();
+        let output = run(root, &["main.luau"]);
+        assert_success(&output);
+        assert_eq!(output.stdout, b"3 5 1 1 13\n");
+
+        // A fill-in in another form is not guarded. Against Luau's own
+        // library it fails where it runs, as any write to a library does.
+        for statement in [
+            "table.unpack = table.unpack or compat[\"unpack\"]",
+            "table.unpack = table.unpack or unpack or error()",
+            "table.unpack = table.unpack\n    or unpack",
+            "math[\"pow\"] = math[\"pow\"]",
+            "local table = table\ntable.unpack = table.unpack or unpack",
+        ] {
+            fs::write(
+                root.join("legacy.lua"),
+                format!(
+                    "-- fino: lua51\nlocal compat = {{}}\n{statement}\nreturn {{amount = 1}}\n"
+                ),
+            )
+            .unwrap();
+            let converted = run(root, &["convert", "--from", "lua51", "legacy.lua"]);
+            assert_success(&converted);
+            assert!(
+                String::from_utf8_lossy(&converted.stdout).contains(statement),
+                "{statement}"
+            );
+            let output = run(root, &["main.luau"]);
+            assert!(!output.status.success(), "{statement}: {output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                error.contains("attempt to modify a readonly table")
+                    && error.contains("hint: if the table is a builtin library"),
+                "{statement}: {error}"
+            );
+        }
+    }
+
+    #[test]
     fn positions_after_a_guarded_fill_in_are_those_of_the_lua_source() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
         let lines = [
             "-- fino: lua51",
-            "table.unpack = table.unpack or function(t) local inside = 1 return t end; local same = 1",
+            "table.unpack = table.unpack or undefined_fallback(missing_name); local same = 1",
             "local unused = 1",
             "do os.time = os.time end",
             "local other = 2",
@@ -334,36 +415,44 @@ mod enabled {
         fs::write(root.join("legacy.lua"), lines.join("\n") + "\n").unwrap();
         // Inside a guarded statement, after it on its line, after one guard
         // and after two.
-        let unused =
-            [(2, "inside"), (2, "same"), (3, "unused"), (5, "other")].map(|(line, name)| {
-                let column = lines[line - 1].find(&format!("local {name}")).unwrap() + 7;
-                (line, column, name)
-            });
+        let found = [
+            (2, "undefined_fallback", "UnknownGlobal"),
+            (2, "missing_name", "UnknownGlobal"),
+            (2, "same", "LocalUnused"),
+            (3, "unused", "LocalUnused"),
+            (5, "other", "LocalUnused"),
+        ]
+        .map(|(line, name, code)| (line, lines[line - 1].find(name).unwrap() + 1, name, code));
         let output = run(root, &["check", "legacy.lua"]);
         assert_success(&output);
         let shown = String::from_utf8_lossy(&output.stderr);
-        for (line, column, name) in unused {
+        for (line, column, name, code) in found {
+            let message = if code == "LocalUnused" {
+                format!("Variable '{name}' is never used; prefix with '_' to silence")
+            } else {
+                format!("Unknown global '{name}'; consider assigning to it first")
+            };
             let expected = format!(
-                "legacy.lua:{line}:{column}: LocalUnused: Variable '{name}' is never used; \
-                 prefix with '_' to silence\n{}\n{}^\n",
+                "legacy.lua:{line}:{column}: {code}: {message}\n{}\n{}^\n",
                 lines[line - 1],
                 " ".repeat(column - 1)
             );
             assert!(shown.contains(&expected), "{expected}\n{shown}");
         }
+        // A guard is on one line, so it adds no lint of its own.
+        assert_eq!(shown.matches("legacy.lua:").count(), found.len(), "{shown}");
         let output = run(root, &["check", "--json", "legacy.lua"]);
         assert_success(&output);
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let diagnostics = report["diagnostics"].as_array().unwrap();
-        let ranges: Vec<Value> = diagnostics
+        let ranges: Vec<Value> = report["diagnostics"]
+            .as_array()
+            .unwrap()
             .iter()
-            .inspect(|diagnostic| assert!(diagnostic["range"].is_object(), "{diagnostic}"))
-            .filter(|diagnostic| diagnostic["code"] == "LocalUnused")
             .map(|diagnostic| diagnostic["range"].clone())
             .collect();
-        let expected: Vec<Value> = unused
+        let expected: Vec<Value> = found
             .iter()
-            .map(|(line, column, name)| {
+            .map(|(line, column, name, _)| {
                 json!({
                     "start": {"line": line, "column": column},
                     "end": {"line": line, "column": column + name.len()},
@@ -371,6 +460,20 @@ mod enabled {
             })
             .collect();
         assert_eq!(ranges, expected);
+
+        // A fill-in on more than one line is not guarded, and is checked as written.
+        fs::write(
+            root.join("spread.lua"),
+            "-- fino: lua51\ntable.unpack = table.unpack\n    or unpack\nlocal after = 1\n",
+        )
+        .unwrap();
+        let output = run(root, &["check", "spread.lua"]);
+        assert_success(&output);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "spread.lua:4:7: LocalUnused: Variable 'after' is never used; \
+             prefix with '_' to silence\nlocal after = 1\n      ^\n"
+        );
 
         // An import that cannot be resolved is reported where the Lua names it.
         let mut lines = lines;

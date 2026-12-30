@@ -602,101 +602,64 @@ mod tests {
         }
     }
 
+    // The plain expressions a guarded fill-in may fall back to.
+    const PLAIN: [&str; 16] = [
+        "unpack",
+        "compat.unpack",
+        "a.b.c",
+        "1",
+        "0x10",
+        "\"text\"",
+        "'text'",
+        "true",
+        "false",
+        "nil",
+        "require(\"compat\")",
+        "require \"compat\"",
+        "make()",
+        "make(a, b.c, 1, \"s\", nil)",
+        "a.b.make(other(1), 'x')",
+        "pick(first(second(third)))",
+    ];
+
     #[test]
-    fn guards_assignments_that_fill_in_a_member_luau_already_has() {
-        let source = "table.unpack = table.unpack or unpack -- 5.1\n\
-                      table.getn = table.getn or function(t)\r\n  return #t\nend\n\
-                      math[\"pow\"] = math[\"pow\"] or function(a, b) return a ^ b end;\n\
-                      return table.unpack";
-        let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
-        assert_eq!(
-            result.luau,
-            "if not table.unpack then table.unpack = table.unpack or unpack end  -- 5.1\n\
-             if not table.getn then table.getn = table.getn or function(t)\r\n  return #t\nend end \n\
-             if not math.pow then math[\"pow\"] = math[\"pow\"] or function(a, b) return a ^ b end end ;\n\
-             return table.unpack"
-        );
-        // Every statement stays on the lines it had, and every offset in the
-        // result maps back to where its text is in the source.
-        assert_eq!(
-            result.luau.matches('\n').count(),
-            source.matches('\n').count()
-        );
-        let added: usize = result.insertions.iter().map(|(_, length)| length).sum();
-        assert_eq!(result.luau.len(), source.len() + added);
-        assert_eq!(result.insertions.len(), 6);
-        for text in [
-            "table.unpack =",
-            "-- 5.1",
-            "table.getn =",
-            "return #t",
-            "math[",
-            "a ^ b",
-            "return table",
-        ] {
-            let generated = result.luau.find(text).unwrap();
-            assert_eq!(
-                result.source_offset(generated),
-                source.find(text).unwrap(),
-                "{text}"
-            );
-        }
-        // An offset inside a guard stands for the place the guard went in.
-        assert_eq!(result.source_offset(0), 0);
-        assert_eq!(result.source_offset(3), 0);
-        let after = result.luau.find(" end  -- 5.1").unwrap();
-        assert_eq!(
-            result.source_offset(after + 2),
-            source.find(" -- 5.1").unwrap()
-        );
-        assert_eq!(result.source_offset(result.luau.len()), source.len());
+    fn guards_each_allowed_form_of_a_fill_in() {
         for (source, luau) in [
-            (
-                "table.unpack = (table.unpack or unpack)",
-                "if not table.unpack then table.unpack = (table.unpack or unpack) end ",
-            ),
-            (
-                "table.unpack = table.unpack or unpack or error()",
-                "if not table.unpack then table.unpack = table.unpack or unpack or error() end ",
-            ),
             (
                 "os.time = os.time",
                 "if not os.time then os.time = os.time end ",
             ),
             (
-                "table -- old\n.unpack = table.unpack\n  or unpack",
-                "if not table.unpack then table -- old\n.unpack = table.unpack\n  or unpack end ",
+                "table.unpack = table.unpack or unpack",
+                "if not table.unpack then table.unpack = table.unpack or unpack end ",
             ),
-            // What follows a guarded statement stays a statement of its own.
+            (
+                "table.unpack = (table.unpack or unpack)",
+                "if not table.unpack then table.unpack = (table.unpack or unpack) end ",
+            ),
+            (
+                "table.unpack=table.unpack or compat.unpack",
+                "if not table.unpack then table.unpack=table.unpack or compat.unpack end ",
+            ),
+            // What surrounds the statement stays where it is on the line.
+            (
+                "table.unpack = table.unpack or unpack; -- 5.1",
+                "if not table.unpack then table.unpack = table.unpack or unpack end ; -- 5.1",
+            ),
             (
                 "local f = print\ntable.unpack = table.unpack or unpack\n;(f)('side')",
                 "local f = print\nif not table.unpack then table.unpack = table.unpack or unpack end \n;(f)('side')",
             ),
             (
-                "#!/usr/bin/lua\n-- fino: lua51\nos.time = os.time\nos.clock = os.clock",
-                "              \n-- fino: aot  \nif not os.time then os.time = os.time end \n\
+                "#!/usr/bin/lua\n-- fino: lua51\r\nos.time = os.time\r\nos.clock = os.clock",
+                "              \n-- fino: aot  \r\nif not os.time then os.time = os.time end \r\n\
                  if not os.clock then os.clock = os.clock end ",
             ),
-            // The guard is right whatever the name refers to when the module
-            // runs, so nothing about the module has to be known to add it.
             (
-                "table = {}\ntable.unpack = table.unpack or unpack",
-                "table = {}\nif not table.unpack then table.unpack = table.unpack or unpack end ",
+                "os.time=os.time os.clock=os.clock",
+                "if not os.time then os.time=os.time end  if not os.clock then os.clock=os.clock end ",
             ),
-            (
-                "local table = {}\ntable.unpack = table.unpack or 1",
-                "local table = {}\nif not table.unpack then table.unpack = table.unpack or 1 end ",
-            ),
-            (
-                "rawset(_G, 'table', {})\ntable.unpack = table.unpack or unpack",
-                "rawset(_G, 'table', {})\nif not table.unpack then table.unpack = table.unpack or unpack end ",
-            ),
-            (
-                "local t = getfenv(); t.os = {}\nos.time = os.time",
-                "local t = getfenv(); t.os = {}\nif not os.time then os.time = os.time end ",
-            ),
-            // A fill-in in a block or a function body runs too, when its
-            // block or function does.
+            // A fill-in in a block or a function body runs when that does.
             (
                 "do table.sort = table.sort end",
                 "do if not table.sort then table.sort = table.sort end  end",
@@ -706,19 +669,160 @@ mod tests {
                 "local function patch()\n  if not os.time then os.time = os.time or 1 end \nend",
             ),
             (
-                "table.getn = table.getn or function() os.time = os.time end",
-                "if not table.getn then table.getn = table.getn or function() \
-                 if not os.time then os.time = os.time end  end end ",
-            ),
-            // Statements with nothing between them stay apart.
-            (
-                "os.time=(os.time)os.clock=os.clock",
-                "if not os.time then os.time=(os.time) end if not os.clock then os.clock=os.clock end ",
+                "for index = 1, 2 do if index then os.time = os.time or index end end",
+                "for index = 1, 2 do if index then if not os.time then os.time = os.time or index end  end end",
             ),
         ] {
             let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
-            assert_eq!(result.luau, luau);
+            assert_eq!(result.luau, luau, "{source}");
         }
+    }
+
+    #[test]
+    fn every_guarded_fill_in_parses_maps_back_and_converts_to_itself() {
+        let members = [
+            "table.unpack",
+            "os.time",
+            "math.pow",
+            "string.len",
+            "utf8.char",
+        ];
+        let contexts = [
+            "{}",
+            "{};",
+            "local before = 1 {} local after = 2",
+            "do {} end",
+            "local function patch(first)\n\t{}\nend\nreturn patch",
+            "if ready then {} else {} end",
+            "repeat {} until done",
+            "local value = function() {} end",
+        ];
+        let mut checked = 0;
+        for member in members {
+            let values = std::iter::once(member.to_owned())
+                .chain(PLAIN.iter().map(|plain| format!("{member} or {plain}")))
+                .chain(PLAIN.iter().map(|plain| format!("({member} or {plain})")));
+            for value in values {
+                let statement = format!("{member} = {value}");
+                let guarded = format!("if not {member} then {statement} end ");
+                for context in contexts {
+                    let source = context.replace("{}", &statement);
+                    let result = convert_module("legacy.lua", &source, Dialect::Lua51).unwrap();
+                    assert_eq!(result.luau, context.replace("{}", &guarded), "{source}");
+                    parse(&result.luau, LuaVersion::luau(), "guarded").unwrap();
+                    // Offsets on either side of a guard are those of the source.
+                    let added: usize = result.insertions.iter().map(|(_, length)| length).sum();
+                    assert_eq!(result.luau.len(), source.len() + added);
+                    let first = result.luau.find(&statement).unwrap();
+                    assert_eq!(
+                        result.source_offset(first),
+                        source.find(&statement).unwrap()
+                    );
+                    assert_eq!(
+                        result.source_offset(first - 1),
+                        source.find(&statement).unwrap()
+                    );
+                    assert_eq!(result.source_offset(result.luau.len()), source.len());
+                    // Converting the result again changes nothing.
+                    let again = convert_module("legacy.lua", &result.luau, Dialect::Lua51).unwrap();
+                    assert_eq!(again.luau, result.luau, "{source}");
+                    assert!(again.insertions.is_empty(), "{source}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(
+            checked,
+            members.len() * (1 + 2 * PLAIN.len()) * contexts.len()
+        );
+    }
+
+    #[test]
+    fn leaves_every_other_fill_in_exactly_as_it_is() {
+        let other_values = [
+            // An index in brackets, anywhere.
+            "compat[\"unpack\"]",
+            "t[1]",
+            "t.x.y[1]",
+            "make(1)[2]",
+            "make(t[1])",
+            // More than one fallback, or an operator.
+            "unpack or error()",
+            "a or t[1]",
+            "a and b",
+            "-1",
+            "not a",
+            "#t",
+            "a + b",
+            "\"a\" .. b",
+            "a == b",
+            // Anything that is not a name, a literal or a plain call.
+            "function(t) return t end",
+            "{}",
+            "{unpack}",
+            "setmetatable({}, {})",
+            "make{}",
+            "...",
+            "obj:get(1)",
+            "obj.child:get()",
+            "(unpack)",
+            "make(1)(2)",
+            "make(1).x",
+            "require(\"compat\").unpack",
+            "make((a))",
+            "make(function() end)",
+            // A value on more than one line.
+            "make(\n  1\n)",
+            "\n    unpack",
+            "[[long\nstring]]",
+        ];
+        let mut sources: Vec<String> = other_values
+            .iter()
+            .map(|value| format!("table.unpack = table.unpack or {value}"))
+            .collect();
+        sources.extend(
+            [
+                "table.unpack = table.unpack\n    or unpack",
+                "table.unpack = table.unpack or\r\n    unpack",
+                "table\n.unpack = table.unpack",
+                "table.unpack = (table.unpack)",
+                "table.unpack = ((table.unpack or unpack))",
+                "table.unpack = (table.unpack or unpack) or pick",
+                // A target or a first operand in brackets.
+                "math[\"pow\"] = math[\"pow\"]",
+                "math[\"pow\"] = math[\"pow\"] or function(a, b) return a ^ b end;",
+                "table['insert'] = table['insert'] or insert",
+                "math.pow = math[\"pow\"] or pow",
+                "math[\"pow\"] = math.pow or pow",
+                // A name that is a local, a parameter or a loop variable
+                // may be a table with a metatable, which a guard would change.
+                "local table = table\ntable.unpack = table.unpack or unpack",
+                "local function cache(vector) vector.magnitude = vector.magnitude or 1 end",
+                "local string = setmetatable({}, {})\nstring.len = string.len or 0",
+                "local os = {}\nlocal function later() os.time = os.time or 1 end",
+                "for _, math in pairs(all) do math.abs = math.abs or 1 end",
+                "for os = 1, 2 do local function f() os.time = os.time end end",
+                "local function outer(table) return function() table.sort = table.sort end end",
+                // A name the module has assigned, or may have through its environment.
+                "table = {}\ntable.unpack = table.unpack or unpack",
+                "function os() end\nos.time = os.time",
+                "local env = getfenv()\nos.time = os.time",
+                "rawset(_G, 'table', {})\ntable.unpack = table.unpack or unpack",
+                // One that is already guarded.
+                "if not table.unpack then table.unpack = table.unpack or unpack end",
+                "if not os.time then os.time = os.time end ",
+            ]
+            .map(str::to_owned),
+        );
+        for source in sources {
+            let result = convert_module("legacy.lua", &source, Dialect::Lua51).unwrap();
+            assert_eq!(result.luau, source);
+            assert!(result.insertions.is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_fill_in_of_a_member_luau_lacks_is_an_addition() {
         // A member Luau lacks is an addition.
         let error = convert_module(
             "legacy.lua",
