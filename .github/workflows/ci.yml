@@ -95,6 +95,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked -p fino --features mcp,sqlite ${{ matrix.test_flags }}
       - name: Check the cookbook scripts
+        if: ${{ !cancelled() }}
         run: |
           cargo build --locked -p fino --bin fino --features mcp,sqlite
           for script in crates/fino/examples/cookbook/*.luau; do
