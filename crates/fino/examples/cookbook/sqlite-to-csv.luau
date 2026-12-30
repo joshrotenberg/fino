@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- Print a SQLite table as CSV with a header. NULL becomes an empty field.
+-- Cells are written as they are. A spreadsheet runs a cell that starts with = as a formula.
 -- Usage: fino sqlite-to-csv.luau DATABASE TABLE > table.csv
 -- Replaces: `sqlite3 -header -csv shop.db 'SELECT * FROM items' > items.csv` (shell)
 local csv = require("@fino/csv")

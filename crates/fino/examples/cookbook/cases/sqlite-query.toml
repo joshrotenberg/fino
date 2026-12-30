@@ -57,3 +57,25 @@ name = "no query"
 args = ["shop.db"]
 status = 1
 stderr_contains = "usage: sqlite-query.luau"
+
+[[case]]
+name = "number that the query casts"
+args = ["shop.db", "SELECT name, count(*) AS c FROM items GROUP BY name HAVING c >= CAST(? AS NUMERIC)", "2"]
+files = { "items.csv" = "name\ntea\ntea\ncoffee\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+stdout = "name  c\n----  -\ntea   2\n"
+
+[[case]]
+name = "number without a cast that would lose rows"
+args = ["shop.db", "SELECT name, count(*) AS c FROM items GROUP BY name HAVING c >= ?", "2"]
+files = { "items.csv" = "name\ntea\ntea\ncoffee\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+status = 1
+stderr_contains = "the rows depend on the type of a VALUE: write CAST(? AS NUMERIC) or CAST(? AS TEXT)"
+
+[[case]]
+name = "control character"
+args = ["shop.db", "SELECT char(27) || '[2J' AS c"]
+files = { "items.csv" = "name\n12\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+stdout = "c\n----\n [2J\n"
