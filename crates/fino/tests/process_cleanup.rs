@@ -176,7 +176,7 @@ fn a_failed_call_stops_programs_that_outlived_the_direct_child() -> io::Result<(
     // The direct child has ended each time. The background program still
     // holds stdout, which keeps the call from completing.
     for (options, kind) in [
-        ("{timeout_ms = 100}", "timeout"),
+        ("{timeout = 0.1}", "timeout"),
         ("nil", "pipe-open-after-exit"),
     ] {
         let mut fixture = Fixture::new()?;

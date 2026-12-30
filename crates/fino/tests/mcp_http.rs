@@ -351,8 +351,24 @@ for _, url in {"file:///tmp/tool", "http://a:b@127.0.0.1/mcp", "http://127.0.0.1
     local ok, err = pcall(mcp.with_http, ctx, url, function() error("unexpected connection") end)
     assert(not ok and assert(mcp.failure(ctx, err)).kind == "invalid")
 end
-local ok, err = pcall(mcp.with_http, ctx, "http://127.0.0.1/mcp", function() end, {timeout_ms = 30001})
-assert(not ok and assert(mcp.failure(ctx, err)).kind == "invalid")
+local function rejects(open, target, settings, message)
+    local ok, err = pcall(open, ctx, target, function() error("unexpected connection") end, settings)
+    local failure = assert(mcp.failure(ctx, err))
+    assert(not ok and failure.kind == "invalid" and failure.message == message, failure.message)
+end
+local endpoint = "http://127.0.0.1/mcp"
+rejects(mcp.with_http, endpoint, {timeout = 30.001}, "HTTP timeout cannot exceed 30 seconds")
+for _, open in {mcp.with_http, mcp.with_stdio} do
+    local target = if open == mcp.with_http then endpoint else {command = "unused", args = {}}
+    rejects(open, target, {timeout_ms = 1000}, "timeout_ms was replaced by timeout, in seconds")
+    rejects(open, target, {timout = 1}, "unknown setting timout, expected on_progress or timeout")
+    rejects(open, target, {1}, "unknown setting of type integer, expected on_progress or timeout")
+    rejects(open, target, {timeout = 1e300}, "timeout is too large")
+    for _, timeout in {0, -1, 0 / 0, math.huge, "1"} :: {any} do
+        rejects(open, target, {timeout = timeout}, "timeout must be a finite number of seconds greater than 0")
+    end
+end
+rejects(mcp.with_stdio, {command = "unused", args = {}, cwd = "."}, nil, "unknown option cwd, expected args or command")
 "#;
     let output = Command::new(FINO)
         .args(["--mcp", "--lang", "luau", "-e", source])
@@ -454,7 +470,7 @@ return mcp.with_http(ctx, endpoint, function(client)
     assert(not ok and assert(mcp.failure(ctx, err)).kind == "timeout")
     return assert(client.call_tool("fast", {}).structuredContent).value
 end, {
-    timeout_ms = 1000,
+    timeout = 1,
     on_progress = function(event)
         assert(event.progress == 1 and event.total == 2 and event.message == "in flight")
         progress = true

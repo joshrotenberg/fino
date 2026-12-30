@@ -24,7 +24,7 @@ end
 
 local function git(ctx: Context, cwd: string, ...: string): string
     return checked(process.run(ctx, {"git", "--no-pager", "-c", "core.fsmonitor=false", ...}, {
-        cwd = cwd, env = gitEnv, timeout_ms = 10_000, max_output = 1024 * 1024,
+        cwd = cwd, env = gitEnv, timeout = 10, max_output = 1024 * 1024,
     }), "Git checkout check")
 end
 
@@ -72,13 +72,13 @@ local function completedThread(stdout: string): string
 end
 
 local function main(ctx: Context, args: {string})
-    assert(#args == 3 or #args == 4, "usage: fino main.luau CHECKOUT PROFILE PROMPT_FILE_OR_- [TIMEOUT_MS]")
+    assert(#args == 3 or #args == 4, "usage: fino main.luau CHECKOUT PROFILE PROMPT_FILE_OR_- [TIMEOUT]")
     local checkout, profile = args[1], args[2]
     assert(checkout:sub(1, 1) == "/", "checkout must be an absolute path")
     assert(profile:match("^[%w_%-]+$"), "expected an existing named profile (letters, digits, underscores, hyphens)")
-    local timeout = if args[4] then tonumber(args[4]) else 480_000
-    assert(timeout and timeout >= 1 and timeout <= 480_000 and timeout % 1 == 0,
-        "timeout must be an integer from 1 to 480000 milliseconds")
+    local timeout = if args[4] then tonumber(args[4]) else 480
+    assert(timeout and timeout > 0 and timeout <= 480,
+        "timeout must be a number of seconds greater than 0 and at most 480")
     for _, directory in string.split(env.get(ctx, "PATH") or "", ":") do
         assert(directory:sub(1, 1) == "/", "PATH must contain only absolute directories")
     end
@@ -98,7 +98,7 @@ local function main(ctx: Context, args: {string})
         "-c", 'web_search="disabled"', "--disable", "multi_agent", "--disable", "multi_agent_v2",
         "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--cd", root, "--json", "--color", "never", "-",
     }, {
-        cwd = root, input = prompt, env = gitEnv, timeout_ms = timeout, max_output = 8 * 1024 * 1024,
+        cwd = root, input = prompt, env = gitEnv, timeout = timeout, max_output = 8 * 1024 * 1024,
     })
     local stdout = checked(result, "Codex exec")
     assert(result.stdin_complete, "incomplete Codex prompt transfer")

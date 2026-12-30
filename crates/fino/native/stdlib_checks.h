@@ -50,7 +50,7 @@ inline std::optional<std::string> closest(std::string_view key, const std::vecto
     for (const auto& name : names)
     {
         size_t distance = Luau::editDistance(key, name);
-        // A dropped or added word, as in `timeout` for `timeout_ms`, counts as two typos.
+        // A dropped or added word, as in `timeout_ms` for `timeout`, counts as two typos.
         if (extendsAtUnderscore(name, key) || extendsAtUnderscore(key, name))
             distance = std::min<size_t>(distance, 2);
         else if (distance > typos || distance >= name.size())
@@ -85,24 +85,37 @@ inline bool endsWith(std::string_view text, std::string_view suffix)
 
 // The option table type that a literal is expected to have, or null for any
 // other expected type. Standard modules name these types `...Options` or
-// `Settings` and declare each as a single table.
+// `Settings` and declare each as a single table. A parameter can add unnamed
+// tables that hold some of the same options, as `@fino/sqlite` does.
 inline const Luau::TableType* optionTable(Luau::TypeId expected, const StandardModules& standard)
 {
     expected = Luau::follow(expected);
     if (auto* alternatives = Luau::get<Luau::UnionType>(expected))
     {
-        // A table literal can only satisfy the table arm of `Options?`.
-        const Luau::TypeId* table = nullptr;
+        // A table literal can only satisfy a table arm of `Options?`.
+        const Luau::TableType* options = nullptr;
+        std::vector<const Luau::TableType*> partial;
         for (const Luau::TypeId& arm : alternatives->options)
         {
             Luau::TypeId type = Luau::follow(arm);
             if (Luau::get<Luau::PrimitiveType>(type) || Luau::get<Luau::SingletonType>(type))
                 continue;
-            if (table)
+            if (auto* named = optionTable(type, standard))
+            {
+                if (options)
+                    return nullptr;
+                options = named;
+            }
+            else if (auto* table = Luau::get<Luau::TableType>(type); table && !table->name && !table->indexer)
+                partial.push_back(table);
+            else
                 return nullptr;
-            table = &arm;
         }
-        return table ? optionTable(*table, standard) : nullptr;
+        for (const auto* table : partial)
+            for (const auto& [name, _] : table->props)
+                if (!options || !options->props.count(name))
+                    return nullptr;
+        return options;
     }
 
     auto* table = Luau::get<Luau::TableType>(expected);
