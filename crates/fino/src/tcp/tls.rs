@@ -43,9 +43,13 @@ impl Stream {
         })
     }
 
-    #[cfg(test)]
     pub(super) fn socket(&self) -> &TcpStream {
         &self.socket
+    }
+
+    /// TLS records wait for the socket to accept them.
+    pub(super) fn wants_write(&self) -> bool {
+        self.session.wants_write()
     }
 
     pub(super) fn flush(&mut self) -> io::Result<()> {

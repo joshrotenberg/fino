@@ -359,6 +359,155 @@ impl EventLoop {
     }
 }
 
+/// The signals of one watched descriptor.
+#[derive(Default)]
+struct Notices {
+    readable: Signal,
+    writable: Signal,
+}
+
+impl Handler for Notices {
+    fn ready(&self, _sub: usize, readiness: Readiness) {
+        if readiness.readable || readiness.closed {
+            self.readable.notify_all();
+        }
+        if readiness.writable || readiness.closed {
+            self.writable.notify_all();
+        }
+    }
+
+    fn expired(&self, _now: Instant) {
+        self.readable.notify_all();
+        self.writable.notify_all();
+    }
+}
+
+/// Which changes of a descriptor a [`Watch`] reports.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Read,
+    Write,
+    Both,
+}
+
+/// Readiness signals for a descriptor that its owner reads and writes
+/// without blocking. The loop reports each change once, so a task waits on a
+/// signal only after the operation it wants reported that it would block.
+///
+/// The owner drops the watch before it closes the descriptor.
+pub(crate) struct Watch {
+    event_loop: Rc<EventLoop>,
+    index: usize,
+    notices: Rc<Notices>,
+    #[cfg(unix)]
+    descriptor: std::os::fd::RawFd,
+}
+
+impl Watch {
+    /// Watch `source` on this thread's loop. Returns `None` where the
+    /// platform or the descriptor cannot be watched, and the caller polls.
+    #[cfg(unix)]
+    pub(crate) fn new(source: &impl std::os::fd::AsRawFd, direction: Direction) -> Option<Self> {
+        use mio::{Interest, unix::SourceFd};
+
+        let event_loop = EventLoop::current().ok()?;
+        let notices = Rc::new(Notices::default());
+        let index = event_loop.add(notices.clone());
+        let descriptor = source.as_raw_fd();
+        let interest = match direction {
+            Direction::Read => Interest::READABLE,
+            Direction::Write => Interest::WRITABLE,
+            Direction::Both => Interest::READABLE | Interest::WRITABLE,
+        };
+        let registered = event_loop.registry().register(
+            &mut SourceFd(&descriptor),
+            EventLoop::token(index, 0),
+            interest,
+        );
+        if registered.is_err() {
+            event_loop.remove(index);
+            return None;
+        }
+        Some(Self {
+            event_loop,
+            index,
+            notices,
+            descriptor,
+        })
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn new<T>(_source: &T, _direction: Direction) -> Option<Self> {
+        None
+    }
+
+    /// Fires when the descriptor may be readable, or was closed.
+    pub(crate) fn readable(&self) -> Signal {
+        self.notices.readable.clone()
+    }
+
+    /// Fires when the descriptor may be writable, or was closed.
+    pub(crate) fn writable(&self) -> Signal {
+        self.notices.writable.clone()
+    }
+
+    /// Wake the waiting tasks now: the owner stopped an operation before the
+    /// descriptor would block, so the loop has no change to report.
+    pub(crate) fn retry(&self) {
+        self.notices.expired(Instant::now());
+    }
+
+    /// Wake the waiting tasks after `delay`, to retry an operation that
+    /// waits on something the loop does not watch.
+    pub(crate) fn retry_after(&self, delay: Duration) {
+        self.event_loop
+            .set_timer(self.index, Some(Instant::now() + delay));
+    }
+
+    /// Wake the waiting tasks if the descriptor is ready in a direction
+    /// `wanted` accepts. Use this after stopping short of a blocked read or
+    /// write, when the loop may already have reported the last change.
+    #[cfg(unix)]
+    pub(crate) fn recheck(&self, wanted: impl FnOnce(bool, bool) -> bool) {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+        // SAFETY: the owner keeps the descriptor open while the watch lives.
+        let descriptor = unsafe { std::os::fd::BorrowedFd::borrow_raw(self.descriptor) };
+        let mut state = [PollFd::new(&descriptor, PollFlags::IN | PollFlags::OUT)];
+        let ready = match poll(&mut state, Some(&Timespec::default())) {
+            Ok(_) => state[0].revents(),
+            Err(_) => PollFlags::ERR,
+        };
+        let failed = ready.intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL);
+        if failed
+            || wanted(
+                ready.contains(PollFlags::IN),
+                ready.contains(PollFlags::OUT),
+            )
+        {
+            self.retry();
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn recheck(&self, _wanted: impl FnOnce(bool, bool) -> bool) {
+        self.retry();
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        let _ = self
+            .event_loop
+            .registry()
+            .deregister(&mut mio::unix::SourceFd(&self.descriptor));
+        self.event_loop.remove(self.index);
+        // Whoever waits finds the descriptor closed.
+        self.retry();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
