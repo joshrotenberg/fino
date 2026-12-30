@@ -172,7 +172,7 @@ From a release build, try line-total with the runner and inputs copied outside t
 <!-- sample: checkout -->
 
 ```sh
-cargo build --release --locked --features mcp,sqlite
+cargo build --release --locked
 demo=$(mktemp -d)
 cp target/release/fino "$demo/fino"
 cp -R crates/fino/examples/line-total "$demo/source"

@@ -20,7 +20,7 @@ There is no published release yet. Build from a checkout with the Rust 1.100.1 t
 ```sh
 git clone https://github.com/joshrotenberg/fino
 cd fino
-cargo +1.100.1 build --release --locked -p fino --bin fino --features mcp,sqlite
+cargo +1.100.1 build --release --locked -p fino --bin fino
 ```
 
 Copy `target/release/fino` to a directory on your `PATH`. It needs no other files. [Install details](docs/guide/install.md)

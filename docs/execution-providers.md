@@ -30,7 +30,7 @@ The verifier uses Python 3.11 or later.
 <!-- sample: checkout -->
 
 ```sh
-cargo build --locked --features mcp
+cargo build --locked
 python3 -B crates/fino/examples/runtime-isolation/verify.py --runner target/debug/fino
 ```
 

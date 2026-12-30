@@ -101,8 +101,9 @@ jobs:
       - name: Check source
         run: |
           cargo +1.100.1 fmt --all -- --check
-          cargo +1.100.1 clippy --release --locked -p fino --all-targets -- -D warnings
-          cargo +1.100.1 test --locked --release -p fino
+          # The build without the default features. The next step tests the one that ships.
+          cargo +1.100.1 clippy --release --locked -p fino --all-targets --no-default-features -- -D warnings
+          cargo +1.100.1 test --locked --release -p fino --no-default-features
       - name: Qualify release features
         env:
           FINO_QUALIFICATION_REPORT: ${{ runner.temp }}/reports/qualification.json
