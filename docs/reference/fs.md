@@ -195,7 +195,7 @@ Creates a file with the given permissions and contents. Use it for a file that o
 
 The file appears with all its contents at once. Raises when anything exists at the path, a symbolic link included, and when the directory does not exist.
 
-Example (Unix only):
+Example (Unix only, because `fs.write_new` raises on Windows):
 
 ```luau
 --!strict
@@ -347,7 +347,7 @@ Creates a symbolic link at `link` that points to `target`. The target text is st
 
 `targetKind` is `"file"` by default. Only Windows uses it: pass `"directory"` there for a link to a directory. Windows also needs permission to create symbolic links.
 
-Example (Unix only):
+Example (Unix only, because Windows needs a permission to create symbolic links):
 
 ```luau
 --!strict
@@ -376,7 +376,7 @@ fs.read_link(ctx: ReadLinkContext, path: string): string
 
 Returns the target text of a symbolic link, whether or not the target exists. Raises when the path is missing or is not a symbolic link.
 
-Example (Unix only):
+Example (Unix only, because Windows needs a permission to create symbolic links):
 
 ```luau
 --!strict
@@ -409,7 +409,7 @@ File `data.bin`:
 12345
 ```
 
-Example (Unix only):
+Example (Unix only, because Windows reports no link count):
 
 ```luau
 --!strict
@@ -501,7 +501,7 @@ Copies a directory and everything in it. `destination` is the full path of the n
 
 Symbolic links are copied as links with the same target text. Permissions are kept, and copied files get new modification times. The source must be a real directory, and the destination cannot be inside it. It works on macOS, Linux and Android and raises elsewhere.
 
-Example (Linux and macOS only):
+Example (Linux and macOS only, because the function raises an error elsewhere):
 
 ```luau
 --!strict
@@ -707,7 +707,7 @@ Returns the paths of the files under `directory` that match `pattern`, sorted. E
 
 In a pattern, `*` matches any text within one name, `?` matches one character, `[abc]` matches one of the listed characters, and `**` matches any number of directories. Always separate names with `/`. Names that start with a dot match like any other name. Raises for a malformed pattern and for a pattern that is absolute or contains `.` or `..` as a name.
 
-Example (Unix only):
+Example (Unix only, because Windows prints `\` in some of these paths):
 
 ```luau
 --!strict

@@ -2,6 +2,8 @@
 
 `fino test` finds files whose names end in `.test.luau` and runs the functions they return.
 
+Every function, option and limit: [`test`](../reference/test.md) in the module reference.
+
 ## Write a test
 
 Put the code to test in a module.

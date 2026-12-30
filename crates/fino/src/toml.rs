@@ -177,11 +177,17 @@ fn decode_value(
         DeValue::String(text) => lua.create_string(text.as_ref()).map(Value::String),
         DeValue::Boolean(value) => Ok(Value::Boolean(*value)),
         DeValue::Integer(value) => {
-            let n = i64::from_str_radix(value.as_str(), value.radix())
-                .ok()
-                .filter(|n| (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(n))
-                .ok_or_else(|| error("integer exceeds the safe Luau range"))?;
-            Ok(Value::Number(n as f64))
+            // The parser leaves missing and invalid digits to its caller.
+            use std::num::IntErrorKind::{NegOverflow, PosOverflow};
+            match i64::from_str_radix(value.as_str(), value.radix()) {
+                Ok(n) if (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&n) => {
+                    Ok(Value::Number(n as f64))
+                }
+                Err(why) if !matches!(why.kind(), PosOverflow | NegOverflow) => {
+                    Err(error("invalid integer"))
+                }
+                _ => Err(error("integer exceeds the safe Luau range")),
+            }
         }
         DeValue::Float(_) => f64::deserialize(ValueDeserializer::from(item.clone()))
             .map(Value::Number)
