@@ -55,4 +55,4 @@ name = "never more than N at the same time"
 args = ["2", "count"]
 stdin = "a\nb\nc\nd\n"
 # Each run counts the runs that are active, itself included, and prints a number over 2.
-stubs = { count = 'mkdir "on.$1"; sleep 0.2; n=$(($(ls -d on.* | wc -l))); [ "$n" -le 2 ] || echo "$n at once"; sleep 0.2; rmdir "on.$1"' }
+stubs = { count = 'mkdir "on.$1"; sleep 0.2; n=0; for run in on.*; do n=$((n + 1)); done; [ "$n" -le 2 ] || echo "$n at once"; sleep 0.2; rmdir "on.$1"' }
