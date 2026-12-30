@@ -2,6 +2,8 @@
 
 `@fino/http` sends requests over HTTP and HTTPS and can run a small server on your own machine.
 
+Every function, option and limit: [`http`](../reference/http.md) and [`sse`](../reference/sse.md) in the module reference.
+
 ## Fetch a URL
 
 A request belongs to a task scope, which closes the connection at the end. `task.with_timeout` limits the whole job, because there is no time limit of its own. Copy the `fetch` function below as it is and change what follows it.

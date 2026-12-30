@@ -2,6 +2,8 @@
 
 `csv.decode` turns CSV text into rows, and `csv.encode` does the reverse. A row is an array of strings.
 
+Every function, option and limit: [`csv`](../reference/csv.md) in the module reference.
+
 ## Read a file with a header
 
 <!-- sample: file=prices.csv -->

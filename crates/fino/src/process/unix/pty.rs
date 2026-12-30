@@ -1,7 +1,8 @@
 use std::{
+    cell::RefCell,
     fs::File,
     io::{self, Read, Write},
-    sync::{Arc, Mutex},
+    rc::Rc,
 };
 
 use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value};
@@ -19,14 +20,19 @@ use super::{
 };
 use crate::{
     InterruptHandle,
+    event_loop::{Direction, Watch},
     process::{Operation, Request},
     task_resources::ResourceOwner,
 };
 
 const OP: Operation = Operation::Pty;
 
+/// The terminal's controlling end with its readiness watch. The watch is
+/// first, so it ends before the descriptor closes.
+type Terminal = (Option<Watch>, File);
+
 #[derive(Clone, Default)]
-struct Master(Arc<Mutex<Option<File>>>);
+struct Master(Rc<RefCell<Option<Terminal>>>);
 
 fn terminal_error(error: impl Into<io::Error>) -> Error {
     io_error(OP, error.into())
@@ -47,11 +53,21 @@ fn resize(file: &File, rows: u16, columns: u16) -> mlua::Result<()> {
 
 impl Master {
     fn access<T>(&self, callback: impl FnOnce(&mut File) -> mlua::Result<T>) -> mlua::Result<T> {
-        let mut slot = self.0.lock().unwrap();
-        let file = slot
+        let mut slot = self.0.borrow_mut();
+        let (_, file) = slot
             .as_mut()
             .ok_or_else(|| OP.invalid("terminal scope has closed"))?;
         callback(file)
+    }
+
+    /// A read or write returned without blocking in the kernel. Wake the
+    /// waiting task to repeat it, since the loop has no change to report.
+    fn stalled(&self, error: &io::Error) {
+        if error.kind() != io::ErrorKind::WouldBlock
+            && let Some((Some(watch), _)) = &*self.0.borrow()
+        {
+            watch.retry();
+        }
     }
 
     fn install(&self, lua: &Lua, table: &Table) -> mlua::Result<()> {
@@ -66,9 +82,13 @@ impl Master {
                     )));
                 }
                 let mut buffer = [0; PIPE_CHUNK];
+                let mut stalled = None;
                 let read = reader.access(|file| match file.read(&mut buffer[..size]) {
                     Ok(count) => Ok(Some(count)),
-                    Err(error) if would_retry(&error) => Ok(None),
+                    Err(error) if would_retry(&error) => {
+                        stalled = Some(error);
+                        Ok(None)
+                    }
                     // Linux reports a hangup on the master as EIO after the
                     // slave has closed and its buffered output was drained.
                     Err(error)
@@ -79,6 +99,9 @@ impl Master {
                     }
                     Err(error) => Err(terminal_error(error)),
                 })?;
+                if let Some(error) = &stalled {
+                    reader.stalled(error);
+                }
                 read.map(|count| lua.create_string(&buffer[..count]))
                     .transpose()
             })?,
@@ -91,17 +114,25 @@ impl Master {
                 let remaining = bytes
                     .get(offset..)
                     .ok_or_else(|| OP.invalid("terminal write offset is out of range"))?;
-                writer.access(|file| {
+                let mut stalled = None;
+                let written = writer.access(|file| {
                     if remaining.is_empty() {
                         return Ok(0);
                     }
                     match file.write(&remaining[..remaining.len().min(PIPE_CHUNK)]) {
                         Ok(0) => Err(OP.invalid("terminal stopped accepting input")),
                         Ok(count) => Ok(count),
-                        Err(error) if would_retry(&error) => Ok(0),
+                        Err(error) if would_retry(&error) => {
+                            stalled = Some(error);
+                            Ok(0)
+                        }
                         Err(error) => Err(terminal_error(error)),
                     }
-                })
+                })?;
+                if let Some(error) = &stalled {
+                    writer.stalled(error);
+                }
+                Ok(written)
             })?,
         )?;
         let terminal = self.clone();
@@ -129,7 +160,7 @@ pub(in crate::process) fn spawn_pty(
     // Cleanup runs in reverse order. Stop and reap the child before closing
     // the master, since closing it can hang up the controlling terminal.
     owner.register(move || {
-        cleanup.0.lock().unwrap().take();
+        cleanup.0.borrow_mut().take();
         Ok(())
     })?;
     let handle = LiveChild::register(&owner, OP)?;
@@ -156,9 +187,14 @@ pub(in crate::process) fn spawn_pty(
     let program = &request.argv[0];
     let child = start(&launch, program, streams, Group::Session, OP, interrupt)?;
     let result = handle.control_table(lua, child.child.id())?;
+    let watch = Watch::new(&file, Direction::Both);
+    if let Some(watch) = &watch {
+        result.raw_set("readable", watch.readable())?;
+        result.raw_set("writable", watch.writable())?;
+    }
     master.install(lua, &result)?;
     result.set_readonly(true);
-    *master.0.lock().unwrap() = Some(file);
+    *master.0.borrow_mut() = Some((watch, file));
     handle.attach(child);
     Ok(result)
 }

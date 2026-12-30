@@ -122,7 +122,11 @@ return {
         output = {type = "object", properties = {words = {type = "integer"}}, required = {"words"}, additionalProperties = false},
     },
     run = function(args: {file: string}, ctx: fs.Context)
-        return {words = count.count(ctx.fs.read(args.file))}
+        local ok, text = pcall(ctx.fs.read, args.file)
+        if not ok then
+            error(`caught <{text}>`, 0)
+        end
+        return {words = count.count(text)}
     end,
 }
 "#,
@@ -184,14 +188,19 @@ return mcp.with_stdio(ctx, {
     return json.encode(client.call_tool(tool.name, {file = "data.txt"}).structuredContent)
 end)
 "#;
-    let result = success(
-        Command::new(FINO)
-            .current_dir(root)
-            .args(["--mcp", "--lang", "luau", "-e", source])
-            .arg(FINO)
-            .arg(&artifact)
-            .output()?,
+    let output = Command::new(FINO)
+        .current_dir(root)
+        .args(["--mcp", "--lang", "luau", "-e", source])
+        .arg(FINO)
+        .arg(&artifact)
+        .output()?;
+    // The server reports the tool's error, which holds the text of the one it caught.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("caught <fs.read \"../data.txt\": expected one filename without a path>\n"),
+        "{stderr}"
     );
+    let result = success(output);
     assert_eq!(
         serde_json::from_slice::<Value>(&result)?,
         json!({"words":3})

@@ -9,9 +9,15 @@ pub(crate) fn is_standard_path(spec: &str) -> bool {
 /// Whether a bundled module is a shipped one. A bundled file can have a shipped
 /// module's name, so its text decides.
 pub(crate) fn is_shipped_source(path: &str, source: &str) -> bool {
+    shipped_source(path) == Some(source)
+}
+
+/// The text of the shipped module that a bundle records under `path`.
+pub(crate) fn shipped_source(path: &str) -> Option<&'static str> {
     path.strip_suffix(".luau")
         .and_then(Module::named)
-        .is_some_and(|module| module.native().is_none() && module.source() == source)
+        .filter(|module| module.native().is_none())
+        .map(Module::source)
 }
 
 const ENVIRONMENTS: &str = "fino::standard_environments";
@@ -69,7 +75,9 @@ static BYTECODE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/stdlib_b
 /// before it runs, and compiling that to native code costs about 2 ms more
 /// for each of `@fino/fs`, `@fino/process` and `@fino/task`, although most of
 /// that code only passes its arguments on to the host. A module that starts
-/// with `--!native` keeps its native code.
+/// with `--!native` keeps its native code. One that marks single functions
+/// `@native` gets native code for those alone, which `@fino/http` and
+/// `@fino/task` do for what runs at each request and each task switch.
 ///
 /// The bytecode is what [`standard_module_compiler`] makes of the sources, so
 /// tracebacks name the same chunks, functions and lines. Give the VM that
@@ -121,7 +129,7 @@ impl Drop for Interpreting<'_> {
 pub(crate) fn interpreting<'lua>(lua: &'lua mlua::Lua, source: &str) -> Option<Interpreting<'lua>> {
     lua.app_data_ref::<Prebuilt>()?;
     let mut directives = source.lines().take_while(|line| line.starts_with("--!"));
-    if directives.any(|line| line.trim_end() == "--!native") {
+    if directives.any(|line| line.trim_end() == "--!native") || source.contains("@native ") {
         return None;
     }
     lua.enable_jit(false);
@@ -147,10 +155,6 @@ pub(crate) enum Module {
     IoTypes,
     Json,
     JsonRpc,
-    LuaWrapperHost,
-    LuaWrapperLuv,
-    LuaWrapperJson,
-    LuaWrapperStdin,
     LuneFs,
     LuneProcess,
     Mcp,
@@ -193,10 +197,6 @@ impl Module {
             "@fino/io-types" => Some(Self::IoTypes),
             "@fino/json" => Some(Self::Json),
             "@fino/jsonrpc" => Some(Self::JsonRpc),
-            "@fino/lua-wrapper-host" => Some(Self::LuaWrapperHost),
-            "@fino/lua-wrapper-host/luv" => Some(Self::LuaWrapperLuv),
-            "@fino/lua-wrapper-host/dkjson" => Some(Self::LuaWrapperJson),
-            "@fino/lua-wrapper-host/posix-stdin" => Some(Self::LuaWrapperStdin),
             "@lune/fs" => Some(Self::LuneFs),
             "@lune/process" => Some(Self::LuneProcess),
             "@fino/mcp" => Some(Self::Mcp),
@@ -240,10 +240,6 @@ impl Module {
             Self::IoTypes => "@fino/io-types.luau",
             Self::Json => "@fino/json.luau",
             Self::JsonRpc => "@fino/jsonrpc.luau",
-            Self::LuaWrapperHost => "@fino/lua-wrapper-host.luau",
-            Self::LuaWrapperLuv => "@fino/lua-wrapper-host/luv.luau",
-            Self::LuaWrapperJson => "@fino/lua-wrapper-host/dkjson.luau",
-            Self::LuaWrapperStdin => "@fino/lua-wrapper-host/posix-stdin.luau",
             Self::LuneFs => "@lune/fs.luau",
             Self::LuneProcess => "@lune/process.luau",
             Self::Mcp => "@fino/mcp.luau",
@@ -328,10 +324,6 @@ impl Module {
             Self::IoTypes => include_str!("../stdlib/io-types.luau"),
             Self::Json => include_str!("../stdlib/json.luau"),
             Self::JsonRpc => include_str!("../stdlib/jsonrpc.luau"),
-            Self::LuaWrapperHost => include_str!("../stdlib/lua-wrapper-host.luau"),
-            Self::LuaWrapperLuv => "return require('@fino/lua-wrapper-host').luv",
-            Self::LuaWrapperJson => "return require('@fino/lua-wrapper-host').dkjson",
-            Self::LuaWrapperStdin => "return require('@fino/lua-wrapper-host').stdin",
             Self::LuneFs => include_str!("../stdlib/lune-fs.luau"),
             Self::LuneProcess => include_str!("../stdlib/lune-process.luau"),
             Self::Mcp => include_str!("../stdlib/mcp.luau"),
@@ -430,14 +422,6 @@ mod tests {
                 "{file}: the build's bytecode differs from the VM's compiler"
             );
         }
-        // These three are a line of Luau each and have no source file.
-        for module in [
-            Module::LuaWrapperLuv,
-            Module::LuaWrapperJson,
-            Module::LuaWrapperStdin,
-        ] {
-            assert_eq!(module.bytecode(), None);
-        }
     }
 
     #[test]
@@ -449,10 +433,6 @@ mod tests {
         assert_eq!(prebuilt(&lua, Module::Fs, source), Module::Fs.bytecode());
         assert!(Module::Fs.bytecode().is_some());
         assert_eq!(prebuilt(&lua, Module::Fs, "return {}"), None);
-        assert_eq!(
-            prebuilt(&lua, Module::LuaWrapperLuv, Module::LuaWrapperLuv.source()),
-            None
-        );
     }
 
     #[test]
@@ -546,6 +526,12 @@ return {
         assert!(interpreting(&lua, "return 1").is_some());
         assert!(interpreting(&lua, "--!strict\n--!native\nreturn 1").is_none());
         assert!(interpreting(&lua, "--!native\r\nreturn 1").is_none());
+        // Luau compiles the marked functions of such a module and no others.
+        let marked = "local f = @native function() end\nreturn f";
+        assert!(interpreting(&lua, marked).is_none());
+        for module in [Module::Http, Module::Task] {
+            assert!(interpreting(&lua, module.source()).is_none(), "{module:?}");
+        }
         // Luau reads directives only from the lines that open the file.
         assert!(interpreting(&lua, "return 1\n--!native").is_some());
         // Each guard turns native code back on, so loads may follow one another.

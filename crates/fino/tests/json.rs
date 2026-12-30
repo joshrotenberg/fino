@@ -142,16 +142,21 @@ fn malformed_or_unsupported_values_are_reported() -> fino::mlua::Result<()> {
     let decode: Function = json.raw_get("decode")?;
     let array: Function = json.raw_get("array")?;
 
-    let message = "number with no fractional part is outside the safe JSON integer range";
-    let decode_error = format!("json.decode: {message}");
-    let encode_error = format!("json.encode: {message}");
-    for source in ["9007199254740992", "-9007199254740992", "1e300"] {
+    for source in [
+        "9007199254740992",
+        "-9007199254740992",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "18446744073709551615",
+        "18446744073709551616",
+        "[1e20, 100000000000000000000]",
+        r#"{"1e20":"\\\"","a":-100000000000000000000}"#,
+    ] {
         let error = decode.call::<Value>(source).unwrap_err().to_string();
-        assert!(error.contains(&decode_error), "{source}: {error}");
-
-        let number = Value::Number(source.parse().unwrap());
-        let error = encode.call::<String>(number).unwrap_err().to_string();
-        assert!(error.contains(&encode_error), "{source}: {error}");
+        assert!(
+            error.contains("json.decode: integer exceeds the safe Luau range"),
+            "{source}: {error}"
+        );
     }
 
     for invalid in ["[] {}", "[1,]", r#""\ud800""#, "1e400"] {
@@ -265,6 +270,16 @@ fn decoding_keeps_its_results_and_messages_for_edge_documents() -> fino::mlua::R
             "\"\u{e9}\\u0000/\\b\\f\\n\\r\\t\\\"\\\\\"",
         ),
         ("[\"\u{7f}\", \"\u{2028}\"]", "[\"\u{7f}\",\"\u{2028}\"]"),
+        // Whole numbers beyond 2^53 - 1, written as doubles.
+        ("1.5e300", "1.5e+300"),
+        ("1e21", "1e+21"),
+        ("-123E+45", "-1.23e+47"),
+        ("9007199254740993.0", "9007199254740992.0"),
+        ("[1e19,1.0e20]", "[1e+19,1e+20]"),
+        (
+            r#"["100000000000000000000",1e20]"#,
+            r#"["100000000000000000000",1e+20]"#,
+        ),
         // Nesting.
         (deep_arrays(127).as_str(), deep_arrays(127).as_str()),
         (deep_objects(127).as_str(), deep_objects(127).as_str()),
@@ -273,12 +288,10 @@ fn decoding_keeps_its_results_and_messages_for_edge_documents() -> fino::mlua::R
         assert_eq!(result.as_deref(), Ok(encoded), "{source}");
     }
 
-    let unsafe_integer = "number with no fractional part is outside the safe JSON integer range";
+    let unsafe_integer = "integer exceeds the safe Luau range";
     for (source, message) in [
-        ("1.5e300", unsafe_integer),
-        ("1e21", unsafe_integer),
         ("123456789012345678", unsafe_integer),
-        ("9007199254740993.0", unsafe_integer),
+        ("123456789012345678901234567890", unsafe_integer),
         ("1e400", "number out of range at line 1 column 5"),
         ("-1e400", "number out of range at line 1 column 6"),
         ("01", "invalid number at line 1 column 2"),
@@ -391,10 +404,8 @@ fn encoding_keeps_its_results_and_messages_for_edge_values() -> fino::mlua::Resu
                 .replacen("[]", "{}", 1)
                 .as_str(),
         ),
-        (
-            "2^53",
-            "error: runtime error: json.encode: number with no fractional part is outside the safe JSON integer range",
-        ),
+        ("2^53", "9007199254740992.0"),
+        ("-2^63", "-9.223372036854776e+18"),
         (
             "0/0",
             "error: runtime error: json.encode: numbers must be finite",
@@ -636,5 +647,30 @@ fn relocated_bundles_load_json_without_a_companion_module() -> io::Result<()> {
         assert!(output.stderr.is_empty(), "{output:?}");
         assert_eq!(lf(&output.stdout), STDOUT);
     }
+    Ok(())
+}
+
+#[test]
+fn rust_callers_get_the_same_limits_on_integers() -> fino::mlua::Result<()> {
+    let lua = Lua::new();
+    let unsafe_integer = "integer exceeds the safe Luau range";
+    // Parsed JSON without its text no longer tells 1e20 from an integer.
+    for source in ["9007199254740992", "100000000000000000000", "1e20", "1e300"] {
+        let parsed = serde_json::from_str(source).unwrap();
+        let error = fino::json_to_luau(&lua, parsed).unwrap_err().to_string();
+        assert!(error.contains(unsafe_integer), "{source}: {error}");
+    }
+    for source in ["9007199254740991", "1e18"] {
+        let parsed: serde_json::Value = serde_json::from_str(source).unwrap();
+        let expected = parsed.as_f64();
+        let value = fino::json_to_luau(&lua, parsed)?;
+        assert_eq!(value.as_f64(), expected, "{source}");
+    }
+    let error = fino::encode_json(&lua, Value::Integer((1 << 53) + 1)).unwrap_err();
+    assert!(error.to_string().contains(unsafe_integer), "{error}");
+    assert_eq!(
+        fino::encode_json(&lua, Value::Integer(1 << 53))?,
+        b"9007199254740992.0"
+    );
     Ok(())
 }

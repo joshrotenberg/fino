@@ -1,0 +1,11 @@
+-- Run /bin/true 200 times, one after another, waiting for each to exit.
+local process = require("@std/process")
+
+local ok = 0
+local started = os.clock()
+for _ = 1, 200 do
+    if process.run({"/bin/true"}).ok then
+        ok += 1
+    end
+end
+print(string.format("ok=%d seconds=%.6f", ok, os.clock() - started))

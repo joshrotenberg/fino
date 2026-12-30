@@ -6,8 +6,7 @@ use serde_json::Value as Json;
 
 use crate::{
     InterruptHandle, encode_json,
-    json::{MAX_BYTES, MAX_SAFE_INTEGER},
-    json_to_luau,
+    json::{MAX_BYTES, MAX_SAFE_INTEGER, parsed_to_luau},
 };
 
 const VERSION: &str = "2.0";
@@ -176,10 +175,11 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
         "decode",
         lua.create_function(|lua, text: LuaString| {
             InterruptHandle::check_active()?;
-            let message = decode(text.as_bytes().as_ref());
+            let bytes = text.as_bytes();
+            let message = decode(bytes.as_ref());
             InterruptHandle::check_active()?;
             let (code, message) = match message {
-                Ok(message) => match json_to_luau(lua, message) {
+                Ok(message) => match parsed_to_luau(lua, message, bytes.as_ref()) {
                     Ok(value) => return Ok((value, Value::Nil)),
                     Err(mlua::Error::RuntimeError(message)) => (-32000, message),
                     Err(error) => return Err(error),

@@ -43,10 +43,10 @@ local function build(ctx: host.Context, argv: process.Args, timeout: number): pr
 end
 
 local function main(ctx: host.Context, args: host.Args)
-    assert(#args >= 4, "Usage: fino watch-rebuild.luau DIRECTORY TIMEOUT_MS BUILD_LIMIT COMMAND [ARG ...]")
-    local timeout = assert(tonumber(args[2]), "expected a timeout in milliseconds")
+    assert(#args >= 4, "Usage: fino watch-rebuild.luau DIRECTORY TIMEOUT_SECONDS BUILD_LIMIT COMMAND [ARG ...]")
+    local timeout = assert(tonumber(args[2]), "expected a timeout in seconds")
     local limit = assert(tonumber(args[3]), "expected a build limit")
-    assert(timeout > 0 and timeout % 1 == 0, "timeout must be a positive integer")
+    assert(timeout > 0, "timeout must be greater than 0")
     assert(limit >= 0 and limit % 1 == 0, "build limit must be a non-negative integer")
     local command = table.move(args, 4, #args, 1, {})
 
@@ -62,7 +62,7 @@ local function main(ctx: host.Context, args: host.Args)
             end
             builds += 1
             io.write_line(ctx, "build " .. tostring(builds))
-            local result = build(ctx, command, timeout / 1000)
+            local result = build(ctx, command, timeout)
             if result == nil then
                 io.write_error_line(ctx, "build " .. tostring(builds) .. " timed out")
             else

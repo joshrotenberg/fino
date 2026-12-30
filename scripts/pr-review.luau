@@ -192,14 +192,14 @@ local function main(ctx: host.Context, argv: host.Args)
         argv = table.move(argv, 3, #argv, 1, {})
     end
     assert(#argv >= 4 and #argv <= 6,
-        "usage: fino scripts/pr-review.luau [--journal DB] CHECKOUT PR BASE_SHA HEAD_SHA [CODEX [TIMEOUT_MS]]")
+        "usage: fino scripts/pr-review.luau [--journal DB] CHECKOUT PR BASE_SHA HEAD_SHA [CODEX [TIMEOUT_SECONDS]]")
     local checkout = argv[1]
     local pr = tonumber(argv[2])
     local base, head = commit(argv[3]), commit(argv[4])
     local reviewer = executable(ctx, argv[5] or "codex")
-    local deadline = tonumber(argv[6] or "300000")
+    local deadline = tonumber(argv[6] or "300")
     assert(pr, "invalid pull request number")
-    assert(deadline and deadline >= 1 and deadline <= 1_800_000 and deadline % 1 == 0, "invalid review deadline")
+    assert(deadline and deadline > 0 and deadline <= 1800, "invalid review deadline")
     local root = verifyCheckout(ctx, checkout, head)
     verifyRange(ctx, checkout, pr, base, head)
 
@@ -236,7 +236,7 @@ Report up to 20 actionable findings introduced by the diff. Give a severity from
             else
                 local result = process.run(ctx, command, {
                     cwd = launch, env = reviewEnvironment, input = prompt,
-                    timeout = deadline / 1000, max_output = 4_194_304,
+                    timeout = deadline, max_output = 4_194_304,
                 })
                 checkedCommand(result, "Codex reviewer")
                 assert(result.stdin_complete, "Codex did not accept the full review prompt")

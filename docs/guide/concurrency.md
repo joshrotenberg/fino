@@ -4,6 +4,8 @@
 
 The examples start programs with `@fino/process`, which needs macOS or Linux.
 
+Every function, option and limit: [`task`](../reference/task.md) in the module reference.
+
 ## Run several commands at once
 
 Save this module as `collect.luau`. It starts one program, reads everything the program prints and returns the result.
@@ -219,7 +221,7 @@ local ok, reason = pcall(function()
         print("step two", process.run(ctx, {"sleep", "10"}).success)
     end)
 end)
-print(ok, string.split(tostring(reason), "\n")[1])
+print(ok, reason)
 ```
 
 <!-- sample: output -->
