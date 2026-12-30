@@ -1018,10 +1018,9 @@ fn closing_the_scope_closes_idle_and_active_connections() {
             Err(error) => assert_eq!(error.kind(), io::ErrorKind::ConnectionReset),
         }
     }
+    // Windows tries a refused loopback connection again for about two seconds.
     assert_eq!(
-        TcpStream::connect_timeout(addr, Duration::from_secs(1))
-            .unwrap_err()
-            .kind(),
+        TcpStream::connect(addr).unwrap_err().kind(),
         io::ErrorKind::ConnectionRefused
     );
 }
