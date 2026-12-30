@@ -251,11 +251,14 @@ impl ModuleSource {
         let path = id.as_ref();
         let chunk_name = format!("@{}", path.display());
         let environment = module_environment(lua, id, files)?;
-        let chunk = lua
-            .load(self.luau())
-            .set_mode(ChunkMode::Text)
-            .set_name(&chunk_name);
-        let function = load_chunk(lua, chunk, &environment)?;
+        let prebuilt = match id {
+            ModuleId::Standard(module) => stdlib::prebuilt(lua, *module, self.luau()),
+            _ => None,
+        };
+        let function = stdlib::load_prebuilt(prebuilt, self.luau(), |code, mode: ChunkMode| {
+            let chunk = lua.load(code).set_mode(mode).set_name(&chunk_name);
+            load_chunk(lua, chunk, &environment)
+        })?;
         introspection::remember(lua, &environment, &chunk_name, self.luau())?;
         if let ModuleId::File(path) = id {
             // Release the app data borrow before invoking caller code.
@@ -647,7 +650,13 @@ fn eval_module(
         if source.is_script() {
             return Err(Error::runtime(script_import_error(path)));
         }
-        let mut values: MultiValue = source.function(lua, id, files)?.call(())?;
+        let function = {
+            let _interpreted = matches!(id, ModuleId::Standard(_))
+                .then(|| stdlib::interpreting(lua, source.luau()))
+                .flatten();
+            source.function(lua, id, files)?
+        };
+        let mut values: MultiValue = function.call(())?;
         if values.len() > 1 {
             return Err(Error::runtime(format!(
                 "{}: module must return a single export",
