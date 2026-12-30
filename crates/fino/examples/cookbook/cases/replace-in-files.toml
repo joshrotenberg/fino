@@ -83,6 +83,14 @@ status = 1
 stderr_contains = "src/b is read-only, so no file was changed"
 
 [[case]]
+name = "write that fails"
+# This file can be read, but nothing can be created next to it, not even by root.
+platforms = ["linux"]
+args = ["--write", "/proc/self", "comm", "fino", "x"]
+status = 1
+stderr_contains = "only the 0 files above were changed"
+
+[[case]]
 name = "usage"
 args = ["--write", "src", "*.txt", "a"]
 status = 1

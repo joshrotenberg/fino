@@ -35,6 +35,17 @@ status = 1
 stderr_contains = "nowhere"
 
 [[case]]
+name = "goes on after a directory that cannot be read"
+# Fino cannot list a name that is not UTF-8. Unlike a mode, that also stops root.
+platforms = ["linux"]
+args = ["key", "d"]
+files = { "d/bad/" = "", "d/z.txt" = "key\n" }
+setup = [["sh", "-c", "touch \"$(printf 'd/bad/\\377')\""]]
+status = 1
+stdout = "d/z.txt:1:key\n"
+stderr_contains = "1 files or directories could not be read"
+
+[[case]]
 name = "usage"
 status = 1
 stderr_contains = "usage: search-files.luau"

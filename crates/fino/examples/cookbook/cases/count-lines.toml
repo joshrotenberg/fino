@@ -35,6 +35,17 @@ name = "empty directory"
 stdout = "total          0 files        0 lines\n"
 
 [[case]]
+name = "goes on after a directory that cannot be read"
+# Fino cannot list a name that is not UTF-8. Unlike a mode, that also stops root.
+platforms = ["linux"]
+args = ["d"]
+files = { "d/bad/" = "", "d/z.txt" = "key\n" }
+setup = [["sh", "-c", "touch \"$(printf 'd/bad/\\377')\""]]
+status = 1
+stdout = ".txt           1 files        1 lines\ntotal          1 files        1 lines\n"
+stderr_contains = "1 files or directories could not be read"
+
+[[case]]
 name = "missing directory"
 args = ["nowhere"]
 status = 1
