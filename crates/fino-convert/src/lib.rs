@@ -114,7 +114,7 @@ pub fn convert_module(
         diagnostic: None,
     };
     lowering.visit_ast(&ast);
-    let (dropped, library_write) = libraries::check(&ast);
+    let (dropped, library_write) = libraries::check(&ast, source);
     // Report whichever problem comes first in the source.
     let diagnostic = match (lowering.diagnostic, library_write) {
         (Some(first), Some(second)) if second.span.start < first.span.start => Some(second),
@@ -127,7 +127,7 @@ pub fn convert_module(
     for (span, replacement) in lowering.edits {
         luau.replace_range(span, &replacement);
     }
-    for span in dropped {
+    for (span, nothing_at) in dropped {
         // Keep the statement's extent so later lines and offsets do not move.
         let blank: String = luau[span.clone()]
             .bytes()
@@ -140,6 +140,11 @@ pub fn convert_module(
             })
             .collect();
         luau.replace_range(span, &blank);
+        // A statement in its place keeps what follows from joining what precedes.
+        luau.replace_range(
+            nothing_at..nothing_at + libraries::NOTHING.len(),
+            libraries::NOTHING,
+        );
     }
     if let Some(end) = shebang_end(source) {
         // Keep source offsets and avoid turning emitted .luau modules into scripts.
@@ -494,7 +499,7 @@ mod tests {
             (
                 "table.insert = function() end",
                 "table.",
-                "replacing the builtin table.insert",
+                "assigning to the builtin table.insert",
             ),
             (
                 "local t = {}\nt.x, os.exit = 1, error",
@@ -506,10 +511,21 @@ mod tests {
                 "table.",
                 "adding table.pack2",
             ),
+            ("M = {}\nM.x, string.y = 1, 2", "string.", "adding string.y"),
+            (
+                "string = string\nstring.x = 1",
+                "string.",
+                "adding string.x",
+            ),
+            (
+                "table.unpack = table.unpack and unpack or nil",
+                "table.",
+                "assigning to the builtin table.unpack",
+            ),
             (
                 "table.unpack = unpack or table.unpack",
                 "table.",
-                "replacing the builtin table.unpack",
+                "assigning to the builtin table.unpack",
             ),
         ] {
             let error = convert_module("legacy.lua", source, Dialect::Lua51).unwrap_err();
@@ -525,10 +541,19 @@ mod tests {
         let source = "string.x = 1\nreturn 5 & 3";
         let error = convert_module("legacy.lua", source, Dialect::Lua54).unwrap_err();
         assert_eq!(error.span, 0..6);
+        // A name the module rebinds later still means the library here.
+        let source = "string.x = 1\nstring = {}";
+        let error = convert_module("legacy.lua", source, Dialect::Lua51).unwrap_err();
+        assert_eq!(error.span, 0..6);
         for source in [
             // A local of the same name is the module's own table.
             "local string = {}\nfunction string.starts() end\nstring.trim = 1",
             "local function table() end\ntable.x = 1",
+            // So is a global of that name once the module has assigned it.
+            "table = {}\ntable.unpack = table.unpack or unpack\ntable.x = 1",
+            "string = setmetatable({}, {__index = string})\nfunction string.starts() end",
+            "function string() end\nstring.x = 1",
+            "local function own() table = {} end\nown()\ntable.unpack = table.unpack or unpack",
             // Statements that may never run are left to the runtime.
             "if not table.unpack then table.unpack = unpack end",
             "local function patch() string.trim = function() end end",
@@ -556,7 +581,32 @@ mod tests {
         );
         assert!(result.luau.contains("\r\n"));
         let code: String = result.luau.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(code, "-- 5.1 return table.unpack");
+        assert_eq!(code, "do end -- 5.1 do end do end ; return table.unpack");
+        assert!(result.luau.starts_with("do end "));
+        // The fallbacks are never evaluated, whatever they are.
+        for (source, luau) in [
+            (
+                "table.unpack = (table.unpack or unpack)",
+                "do end                                 ",
+            ),
+            (
+                "table.unpack = table.unpack or unpack or error()",
+                "do end                                          ",
+            ),
+            ("os.time = os.time", "do end           "),
+            (
+                "table\n.unpack = table.unpack\n  or unpack",
+                "     \ndo end                \n           ",
+            ),
+            // What follows a dropped statement stays a statement of its own.
+            (
+                "local f = print\ntable.unpack = table.unpack or unpack\n;(f)('side')",
+                "local f = print\ndo end                               \n;(f)('side')",
+            ),
+        ] {
+            let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
+            assert_eq!(result.luau, luau);
+        }
         // A member Luau lacks is an addition, and a local table is left alone.
         let error = convert_module(
             "legacy.lua",

@@ -164,8 +164,10 @@ mod enabled {
         fs::write(
             root.join("legacy.lua"),
             "-- fino: lua51\n\
+             local count = table.getn\n\
              table.unpack = table.unpack or unpack\n\
-             table.getn = table.getn or function(t) return #t end\n\
+             ;(count)({})\n\
+             table.getn = (table.getn or function(t) return #t end)\n\
              return {amount = table.getn({table.unpack({4, 5, 6})})}\n",
         )
         .unwrap();
@@ -193,7 +195,7 @@ mod enabled {
             ),
             (
                 "table.insert = function() end",
-                "legacy.lua:3:1: replacing the builtin table.insert is unsupported",
+                "legacy.lua:3:1: assigning to the builtin table.insert is unsupported",
             ),
         ] {
             fs::write(
@@ -215,6 +217,23 @@ mod enabled {
                 assert!(error.contains("Fino's builtins are read-only"), "{error}");
             }
         }
+
+        // A module that gives a library's name its own table may write to that.
+        fs::write(
+            root.join("legacy.lua"),
+            "-- fino: lua51\n\
+             table = {}\n\
+             table.unpack = table.unpack or unpack\n\
+             string = setmetatable({}, {__index = string})\n\
+             function string.starts(s, p) return s:sub(1, #p) == p end\n\
+             local found = string.starts('abc', 'ab') and table.unpack({42})\n\
+             return {amount = found}\n",
+        )
+        .unwrap();
+        assert_success(&run(root, &["check", "main.luau"]));
+        let output = run(root, &["main.luau"]);
+        assert_success(&output);
+        assert_eq!(output.stdout, b"42\n");
 
         // A write that only runs later converts, and fails at its line when it runs.
         fs::write(
