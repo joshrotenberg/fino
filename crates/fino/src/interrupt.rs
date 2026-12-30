@@ -1,11 +1,12 @@
 //! Cooperative interruption, independent of signals or terminal ownership.
 use std::{
     cell::{Cell, RefCell},
-    fmt,
+    ffi::c_void,
+    fmt, hint, ptr,
     rc::Rc,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, ThreadId},
     time::{Duration, Instant},
@@ -15,6 +16,10 @@ const REQUESTED: u64 = 1;
 const PENDING: u64 = 2;
 const GENERATION_STEP: u64 = 4;
 const DEADLINE_HOOK_INTERVAL: Duration = Duration::from_millis(25);
+// Once a deadline has expired, the timer keeps waking the VM this often so a
+// caught expiry is raised again after DEADLINE_HOOK_INTERVAL.
+const DEADLINE_WAKE_INTERVAL: Duration = Duration::from_millis(5);
+const VM_HOOK_KEY: &str = "fino::interrupt_hook";
 
 #[derive(Default)]
 struct State {
@@ -117,7 +122,10 @@ impl InterruptHandle {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
-                Ok(_) => return true,
+                Ok(_) => {
+                    wake_vms(Arc::as_ptr(&self.0));
+                    return true;
+                }
                 Err(current) => state = current,
             }
         }
@@ -172,9 +180,36 @@ impl InterruptHandle {
 
     /// Connect this handle to an owned VM. An embedding application can keep
     /// its existing interrupt hook and use the handle for process calls only.
+    ///
+    /// The VM's interrupt callback stays unset while nothing is due, so Luau
+    /// safepoints cost one pointer test. A request for this handle and the
+    /// deadline timer set the callback, and its next call clears it again.
+    /// Replacing or removing the VM's interrupt through mlua disconnects the handle.
     pub fn install_vm_hook(&self, lua: &mlua::Lua) {
+        let vm = Arc::new(VmHook::default());
         let handle = self.clone();
-        lua.set_interrupt(move |_| handle.hook());
+        let hook = VmHookGuard(vm.clone());
+        lua.set_interrupt(move |_| {
+            // Clear the callback before reading what is pending. Without the
+            // timer, keep it set so an active deadline is polled as before.
+            if !(TIMER_UNAVAILABLE.load(Ordering::Relaxed) && Self::active_deadline().is_some()) {
+                hook.0.disarm();
+            }
+            handle.hook()
+        });
+        // Luau frees the callback slot when the VM closes. A value in its
+        // registry is collected before that, which detaches the slot in time.
+        // Without that guarantee the callback stays set and polls as before.
+        let guard = lua
+            .create_any_userdata(VmHookGuard(vm.clone()))
+            .and_then(|guard| lua.set_named_registry_value(VM_HOOK_KEY, guard));
+        if guard.is_ok() {
+            vm.attach(lua, Arc::as_ptr(&self.0));
+            // A request made before the VM was connected is still to be delivered.
+            if self.0.active.load(Ordering::Acquire) & PENDING != 0 {
+                vm.wake();
+            }
+        }
     }
 
     fn hook(&self) -> mlua::Result<mlua::VmState> {
@@ -251,10 +286,13 @@ impl InterruptHandle {
                 "interrupt handle already active on another thread",
             ));
         }
+        let mut alarm = None;
         let previous = ACTIVE.with_borrow_mut(|active| {
             let inherited = active.as_ref().and_then(|active| active.deadline.clone());
             let deadline = match deadline {
                 Some(at) if inherited.as_ref().is_none_or(|parent| at < parent.at) => {
+                    // An inherited deadline already has its caller's alarm.
+                    alarm = Some(at);
                     Some(Rc::new(Deadline {
                         at,
                         delivered: Cell::new(None),
@@ -271,6 +309,7 @@ impl InterruptHandle {
             handle: self.clone(),
             previous,
             owns,
+            _alarm: alarm.map(Alarm::set),
         })
     }
 }
@@ -279,6 +318,8 @@ struct Operation {
     handle: InterruptHandle,
     previous: Option<Active>,
     owns: bool,
+    // Declared last: the timer stops waking VMs once the scope is restored.
+    _alarm: Option<Alarm>,
 }
 
 impl Operation {
@@ -304,6 +345,269 @@ impl Drop for Operation {
             self.handle.0.active.store(0, Ordering::Release);
             owner.thread = None;
         }
+    }
+}
+
+/// One VM's interrupt callback slot. A signal handler or the deadline timer
+/// stores the callback there, and the VM calls it at its next safepoint.
+#[derive(Default)]
+struct VmHook {
+    // Address of `lua_callbacks(L)->interrupt`. Null before the VM is
+    // attached and from the moment its callback or state goes away.
+    slot: AtomicPtr<AtomicPtr<c_void>>,
+    // mlua's entry point, which runs the closure given to `set_interrupt`.
+    callback: AtomicPtr<c_void>,
+    // The handle whose requests wake this VM. Only compared, never read through.
+    owner: AtomicPtr<State>,
+    // Wakers currently between loading `slot` and storing through it.
+    waking: AtomicUsize,
+    listed: AtomicBool,
+}
+
+// Hooks of live VMs. A signal handler walks this list, so nodes are only
+// ever added and are reused once their hook has been detached.
+struct VmHookNode {
+    hook: AtomicPtr<VmHook>,
+    waking: AtomicUsize,
+    next: AtomicPtr<VmHookNode>,
+}
+
+static VM_HOOKS: AtomicPtr<VmHookNode> = AtomicPtr::new(ptr::null_mut());
+
+impl VmHook {
+    fn attach(self: &Arc<Self>, lua: &mlua::Lua, owner: *const State) {
+        let mut slot = ptr::null_mut::<AtomicPtr<c_void>>();
+        // SAFETY: the closure reads one address from the VM's callback table.
+        // It calls nothing that can raise a Luau error or unwind.
+        let located = unsafe {
+            lua.exec_raw::<()>((), |state| {
+                slot = (&raw mut (*mlua::ffi::lua_callbacks(state)).interrupt).cast();
+            })
+        };
+        if located.is_err() || slot.is_null() {
+            return;
+        }
+        // SAFETY: the VM is alive and `Option<extern fn>` is one nullable
+        // pointer. Luau reads the slot with a plain load at each safepoint,
+        // so a store from another thread is seen at this or the next one.
+        // Upstream's own CLI sets this field from its signal handler.
+        let callback = unsafe { (*slot).swap(ptr::null_mut(), Ordering::AcqRel) };
+        if callback.is_null() {
+            return;
+        }
+        self.callback.store(callback, Ordering::Release);
+        self.owner.store(owner.cast_mut(), Ordering::Release);
+        self.slot.store(slot, Ordering::SeqCst);
+        self.list();
+    }
+
+    fn list(self: &Arc<Self>) {
+        let hook = Arc::as_ptr(self).cast_mut();
+        let mut node = VM_HOOKS.load(Ordering::Acquire);
+        // SAFETY: nodes are leaked and stay valid for the process lifetime.
+        while let Some(free) = unsafe { node.as_ref() } {
+            if free
+                .hook
+                .compare_exchange(ptr::null_mut(), hook, Ordering::SeqCst, Ordering::Relaxed)
+                .is_ok()
+            {
+                self.listed.store(true, Ordering::Release);
+                return;
+            }
+            node = free.next.load(Ordering::Acquire);
+        }
+        let node = Box::leak(Box::new(VmHookNode {
+            hook: AtomicPtr::new(hook),
+            waking: AtomicUsize::new(0),
+            next: AtomicPtr::new(VM_HOOKS.load(Ordering::Acquire)),
+        }));
+        while let Err(head) = VM_HOOKS.compare_exchange_weak(
+            node.next.load(Ordering::Relaxed),
+            node,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            node.next.store(head, Ordering::Relaxed);
+        }
+        self.listed.store(true, Ordering::Release);
+    }
+
+    /// Ask the VM to call back at its next safepoint. Uses only atomics.
+    fn wake(&self) {
+        self.waking.fetch_add(1, Ordering::SeqCst);
+        let slot = self.slot.load(Ordering::SeqCst);
+        if !slot.is_null() {
+            // SAFETY: `detach` clears `slot` and then waits for `waking` to
+            // reach zero before the VM can free the callback table.
+            unsafe { (*slot).store(self.callback.load(Ordering::Acquire), Ordering::Release) };
+        }
+        self.waking.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Called by the VM thread inside the callback, before it reads what is
+    /// pending. A waker that sets the slot after this is seen at the next safepoint.
+    fn disarm(&self) {
+        let slot = self.slot.load(Ordering::Acquire);
+        if !slot.is_null() {
+            // SAFETY: the VM is running this callback, so its slot is alive.
+            unsafe { (*slot).store(ptr::null_mut(), Ordering::Release) };
+        }
+    }
+
+    /// Forget the VM's slot. On return no waker can still write through it.
+    fn detach(&self) {
+        self.slot.store(ptr::null_mut(), Ordering::SeqCst);
+        while self.waking.load(Ordering::SeqCst) != 0 {
+            hint::spin_loop();
+        }
+        if !self.listed.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let hook = ptr::from_ref(self).cast_mut();
+        let mut node = VM_HOOKS.load(Ordering::Acquire);
+        // SAFETY: nodes are leaked and stay valid for the process lifetime.
+        while let Some(listed) = unsafe { node.as_ref() } {
+            if listed
+                .hook
+                .compare_exchange(hook, ptr::null_mut(), Ordering::SeqCst, Ordering::Relaxed)
+                .is_ok()
+            {
+                // The hook may be freed once no list walker still holds it.
+                while listed.waking.load(Ordering::SeqCst) != 0 {
+                    hint::spin_loop();
+                }
+                return;
+            }
+            node = listed.next.load(Ordering::Acquire);
+        }
+    }
+}
+
+impl Drop for VmHook {
+    fn drop(&mut self) {
+        self.detach();
+    }
+}
+
+// Dropped with the closure when mlua replaces or removes the interrupt, and
+// with the registry value when the VM closes. Whichever comes first detaches.
+struct VmHookGuard(Arc<VmHook>);
+
+impl Drop for VmHookGuard {
+    fn drop(&mut self) {
+        self.0.detach();
+    }
+}
+
+/// Wake the VMs connected to `owner`, or every connected VM when it is null.
+/// Called from signal handlers: atomics only, no locks and no allocation.
+fn wake_vms(owner: *const State) {
+    let mut node = VM_HOOKS.load(Ordering::Acquire);
+    // SAFETY: nodes are leaked and stay valid for the process lifetime.
+    while let Some(listed) = unsafe { node.as_ref() } {
+        listed.waking.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: `detach` unlists the hook and waits for `waking` to reach
+        // zero before the hook can be freed.
+        if let Some(hook) = unsafe { listed.hook.load(Ordering::SeqCst).as_ref() }
+            && (owner.is_null() || hook.owner.load(Ordering::Acquire).cast_const() == owner)
+        {
+            hook.wake();
+        }
+        listed.waking.fetch_sub(1, Ordering::SeqCst);
+        node = listed.next.load(Ordering::Acquire);
+    }
+}
+
+/// Wakes connected VMs when a deadline expires, so busy Luau pays nothing
+/// for a deadline until then.
+struct Timer {
+    alarms: Mutex<Alarms>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Alarms {
+    due: Vec<(u64, Instant)>,
+    last: u64,
+    // The time the timer thread sleeps until. None while it waits for an alarm.
+    waking_at: Option<Instant>,
+}
+
+// Set if the timer thread could not start. VMs then poll active deadlines.
+static TIMER_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+
+impl Timer {
+    fn get() -> &'static Self {
+        static TIMER: OnceLock<Timer> = OnceLock::new();
+        static STARTED: OnceLock<()> = OnceLock::new();
+        let timer = TIMER.get_or_init(|| Self {
+            alarms: Mutex::default(),
+            changed: Condvar::new(),
+        });
+        STARTED.get_or_init(|| {
+            let started = thread::Builder::new()
+                .name("fino-deadline".to_owned())
+                .spawn(move || timer.run());
+            if started.is_err() {
+                TIMER_UNAVAILABLE.store(true, Ordering::Relaxed);
+            }
+        });
+        timer
+    }
+
+    fn run(&self) {
+        let mut alarms = self.alarms.lock().unwrap();
+        loop {
+            let now = Instant::now();
+            let mut expired = false;
+            for (_, at) in &mut alarms.due {
+                if *at <= now {
+                    *at = now + DEADLINE_WAKE_INTERVAL;
+                    expired = true;
+                }
+            }
+            if expired {
+                // The deadline belongs to a thread, whichever handle its VM uses.
+                wake_vms(ptr::null());
+            }
+            let next = alarms.due.iter().map(|&(_, at)| at).min();
+            alarms.waking_at = next;
+            alarms = match next {
+                Some(at) => {
+                    let wait = at.saturating_duration_since(now);
+                    self.changed.wait_timeout(alarms, wait).unwrap().0
+                }
+                None => self.changed.wait(alarms).unwrap(),
+            };
+        }
+    }
+}
+
+/// A deadline registered with the timer for as long as its scope is active.
+struct Alarm(u64);
+
+impl Alarm {
+    fn set(at: Instant) -> Self {
+        let timer = Timer::get();
+        let mut alarms = timer.alarms.lock().unwrap();
+        alarms.last += 1;
+        let id = alarms.last;
+        alarms.due.push((id, at));
+        if TIMER_UNAVAILABLE.load(Ordering::Relaxed) {
+            wake_vms(ptr::null());
+        } else if alarms.waking_at.is_none_or(|waking_at| at < waking_at) {
+            alarms.waking_at = Some(at);
+            timer.changed.notify_one();
+        }
+        Self(id)
+    }
+}
+
+impl Drop for Alarm {
+    fn drop(&mut self) {
+        // The timer may wake once more for this alarm and find nothing due.
+        let mut alarms = Timer::get().alarms.lock().unwrap();
+        alarms.due.retain(|&(id, _)| id != self.0);
     }
 }
 
