@@ -129,7 +129,7 @@ return {
         end
         local index, members = fetch.select_members(table.concat(lines, "\n"), RULE)
         test.equal(index.held_back, #held)
-        support.same(index.kept, kept)
+        test.equal(index.kept, kept)
         test.equal(#members, #kept)
         test.equal(members[1], "luau-0.748/" .. kept[1])
     end,
@@ -159,15 +159,15 @@ return {
             end)
             assert(tree ~= nil and index ~= nil, "nothing was fetched")
             test.equal(index.held_back, #held)
-            support.same(index.kept, kept)
+            test.equal(index.kept, kept)
             local expected = table.clone(kept)
             table.insert(expected, "index.json")
             table.sort(expected)
-            support.same(files_under(ctx, tree), expected)
+            test.equal(files_under(ctx, tree), expected)
             test.equal(fs.read(ctx, `{tree}/{kept[1]}`), `contents of {kept[1]}`)
             test.equal(fetch.tree_intact(ctx, tree), true)
             local name = assert(tree:match("[^/]+$"))
-            support.same(support.names_in(ctx, `{cache.directory}/data`), {name, `{name}.tree-sha256`})
+            test.equal(support.names_in(ctx, `{cache.directory}/data`), {name, `{name}.tree-sha256`})
             local seen = fs.read(ctx, `{directory}/seen`)
             support.contains(seen, kept[1]) -- the shell did look during the second pass
             support.lacks(seen, ".gz")
@@ -180,7 +180,7 @@ return {
             cache.offline = true
             local again, same = fetch.fetch_upstream_bench(cache, spec, RULE)
             test.equal(again, tree)
-            support.same(same, index)
+            test.equal(same, index)
         end)
     end,
 
@@ -305,7 +305,7 @@ return {
                 end
             end
             test.equal(fetch.clean_stale(ctx, cache), #stale + 2)
-            support.same(files_under(ctx, cache), {"data/canada.json", "runtimes/lune/download/lune.zip"})
+            test.equal(files_under(ctx, cache), {"data/canada.json", "runtimes/lune/download/lune.zip"})
             test.equal(system.exists(ctx, `{cache}/runtimes/lune/0123.partial-77`), false)
             test.equal(fetch.clean_stale(ctx, `{cache}/nowhere`), 0)
         end)

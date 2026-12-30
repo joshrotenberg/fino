@@ -15,7 +15,7 @@ local system = require("../lib/system")
 local test = require("@fino/test")
 local types = require("../lib/types")
 
-local same, contains = support.same, support.contains
+local contains = support.contains
 
 local function run_in(ctx: system.Context, directory: string, columns: {types.Runtime}): measure.Run
     local none: any = {}
@@ -118,7 +118,7 @@ return {
         local row, launches = measured(ctx, "echo result=42 seconds=0.5", 4)
         test.equal(launches, "odd lune zune lune zune odd zune odd lune odd lune zune ")
         test.equal(row.cells.odd.n, 4)
-        same(measure.rotated({1, 2, 3}, 0), {1, 2, 3})
+        test.equal(measure.rotated({1, 2, 3}, 0), {1, 2, 3})
     end,
 
     ["a wrong answer is a failure, not a time"] = function(ctx)
@@ -132,7 +132,7 @@ return {
             test.equal(row.cells.odd.status, "failed")
             test.equal(row.cells.odd.median, nil)
             contains(row.cells.odd.reason, reason)
-            same(row.leaders, {"lune", "zune"})
+            test.equal(row.leaders, {"lune", "zune"})
             test.equal(launches, "odd lune zune lune zune ") -- it is not started again
         end
     end,
@@ -218,7 +218,7 @@ return {
                 "    {max = 9, percentile = function(_, at) return at end})",
             }, "\n"))
             local report = system.capture(ctx, {system.own_binary(ctx), `{directory}/check.luau`})
-            same(json.decode(assert(report:match("^SCOREBOARD (%b{})"), report)), {
+            test.equal(json.decode(assert(report:match("^SCOREBOARD (%b{})"), report)), {
                 responses = 15, wrong_status = 2, wrong_body = 1, duration_us = 7, bytes = 8, connect_errors = 1,
                 read_errors = 2, write_errors = 3, timeouts = 4, p50_us = 50, p99_us = 99, max_us = 9,
             })

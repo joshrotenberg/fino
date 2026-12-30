@@ -7,7 +7,7 @@ local known_main = require("../known_main")
 local support = require("./support")
 local test = require("@fino/test")
 
-local same, contains = support.same, support.contains
+local contains = support.contains
 local KNOWN: {known_main.Known} =
     {{row = "tasks-1000000", status = "timeout", match = "no result within", removed_by = "#1"}}
 
@@ -66,28 +66,28 @@ return {
             cell("tasks-16000", "fino-main", "failed", "failed: exit 1"),
             cell("tasks-16000", "lune", "timeout", "timeout: 120 s"),
         } do
-            same(wrong(results({TIMEOUT, new}), 1), {`new: tasks-16000 / {new.runtime}: {new.problem}`})
+            test.equal(wrong(results({TIMEOUT, new}), 1), {`new: tasks-16000 / {new.runtime}: {new.problem}`})
         end
         -- The same row failing for a rival is not main's known failure.
-        same(wrong(results({TIMEOUT, RIVAL}), 1), {"new: tasks-1000000 / lune: timeout: no result within 120 s"})
+        test.equal(wrong(results({TIMEOUT, RIVAL}), 1), {"new: tasks-1000000 / lune: timeout: no result within 120 s"})
         -- A rival failing main's listed row does not stand in for main failing it.
-        same(wrong(results({RIVAL}), 1), {
+        test.equal(wrong(results({RIVAL}), 1), {
             "tasks-1000000: no longer fails: remove this entry from known-main.json",
             "new: tasks-1000000 / lune: timeout: no result within 120 s",
         })
-        same(wrong(results({TIMEOUT}, {others = {"group vm stopped early: x"}}), 1), {"new: group vm stopped early: x"})
+        test.equal(wrong(results({TIMEOUT}, {others = {"group vm stopped early: x"}}), 1), {"new: group vm stopped early: x"})
     end,
 
     ["a listed failure that is gone fails, so the list shrinks"] = function()
         local report, reasons = known_main.judge(results({}), KNOWN, "main", 0)
-        same(reasons, {"tasks-1000000: no longer fails: remove this entry from known-main.json"})
+        test.equal(reasons, {"tasks-1000000: no longer fails: remove this entry from known-main.json"})
         test.equal(report[1].fine, false)
         contains(known_main.summary(report, reasons, "main"), "**Failed.**")
         test.equal(#wrong(results({}), 0, {}), 0)
     end,
 
     ["a listed failure that fails another way fails"] = function()
-        same(wrong(results({cell("tasks-1000000", "fino-main", "failed", "failed: exit 139")}), 1),
+        test.equal(wrong(results({cell("tasks-1000000", "fino-main", "failed", "failed: exit 139")}), 1),
             {"tasks-1000000: fails another way: failed: exit 139"})
         test.equal(#wrong(results({cell("tasks-1000000", "fino-main", "timeout",
             "timeout: the server did not start")}), 1), 1)
@@ -95,11 +95,11 @@ return {
 
     ["a run that cannot show the list fails"] = function()
         local empty = "results.json has no rows: the run measured nothing"
-        same(wrong(results({}, {rows = {}}), 0), {empty, "tasks-1000000: the row was not measured"})
-        same(wrong(results({}, {rows = {}}), 0, {}), {empty})
-        same(wrong(results({TIMEOUT}, {others = {"lute: unavailable: SHA-256 mismatch"}}), 1),
+        test.equal(wrong(results({}, {rows = {}}), 0), {empty, "tasks-1000000: the row was not measured"})
+        test.equal(wrong(results({}, {rows = {}}), 0, {}), {empty})
+        test.equal(wrong(results({TIMEOUT}, {others = {"lute: unavailable: SHA-256 mismatch"}}), 1),
             {"new: lute: unavailable: SHA-256 mismatch"})
-        same(wrong(results({TIMEOUT}), 1, nil, "nightly"), {"the run has no Fino column labelled nightly"})
+        test.equal(wrong(results({TIMEOUT}), 1, nil, "nightly"), {"the run has no Fino column labelled nightly"})
         contains(wrong(results({}, {baseline = true}), 0, {})[1], "--baseline")
         contains(wrong(results({}), 2, {})[1], "exited 2")
         contains(wrong(results({TIMEOUT}), 0)[1], "exited 0, but")

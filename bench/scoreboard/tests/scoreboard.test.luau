@@ -21,7 +21,7 @@ local task = require("@fino/task")
 local test = require("@fino/test")
 local types = require("../lib/types")
 
-local same, contains, samples, outcome = support.same, support.contains, support.samples, support.outcome
+local contains, samples, outcome = support.contains, support.samples, support.outcome
 
 local ENTRIES: {types.Expectation} = {
     {row = "tasks-1000000", runtime = "baseline-fino", status = "timeout", match = "no result within",
@@ -109,7 +109,7 @@ local function run(real: any, outcomes: Outcomes, given: Options?): Ended
         if system.exists(ctx, `{out}/results.json`) then
             ended.results = json.decode(fs.read(ctx, `{out}/results.json`))
             contains(fs.read(ctx, `{out}/index.html`), "<title>Luau runtime scoreboard</title>")
-            same(support.names_in(ctx, out), {"index.html", "results.json"}) -- no scratch directory is left
+            test.equal(support.names_in(ctx, out), {"index.html", "results.json"}) -- no scratch directory is left
         end
     end)
     ended.log = table.concat(lines, "\n")
@@ -133,7 +133,7 @@ return {
         test.equal(#failures(ended), 0)
         local results = assert(ended.results)
         test.equal(results.rows[1].cells["fino-main"].expected, "quadratic scheduler")
-        same(results.rows[1].leaders, {"zune"})
+        test.equal(results.rows[1].leaders, {"zune"})
         test.equal(results.schema, 4)
         test.equal(results.runtimes[1].embeds, "Luau a")
         test.equal(results.runtimes[1].baseline, true)
@@ -143,9 +143,9 @@ return {
     ["without a baseline every Fino column is under test"] = function(ctx)
         local ended = run(ctx, good())
         test.equal(ended.status, 1)
-        same(failures(ended), {"tasks-1000000 / fino-main: timeout: no result within 120 s"})
+        test.equal(failures(ended), {"tasks-1000000 / fino-main: timeout: no result within 120 s"})
         contains(ended.log, "1 problem")
-        same(assert(ended.results).problem_cells, {{
+        test.equal(assert(ended.results).problem_cells, {{
             row = "tasks-1000000", runtime = "fino-main", status = "timeout", problem = "timeout: no result within 120 s",
         }})
     end,
@@ -154,7 +154,7 @@ return {
         local late = good({["fino-candidate"] = TIMEOUT})
         local ended = run(ctx, late, {baseline = "main"})
         test.equal(ended.status, 1)
-        same(failures(ended), {"tasks-1000000 / fino-candidate: timeout: no result within 120 s"})
+        test.equal(failures(ended), {"tasks-1000000 / fino-candidate: timeout: no result within 120 s"})
         -- Whatever the manifest says: an entry that names a Fino column under test stops the run.
         ended = run(ctx, late, {baseline = "main", entries = {
             ENTRIES[1], ENTRIES[2], {row = "tasks-1000000", runtime = "fino", status = "timeout", reason = "x"},
@@ -167,7 +167,7 @@ return {
     ["an unlisted failure of a rival exits one"] = function(ctx)
         local ended = run(ctx, good({zune = outcome("failed", "exit 1")}), {baseline = "main"})
         test.equal(ended.status, 1)
-        same(failures(ended), {"tasks-1000000 / zune: failed: exit 1"})
+        test.equal(failures(ended), {"tasks-1000000 / zune: failed: exit 1"})
     end,
 
     ["a listed failure with another outcome exits one"] = function(ctx)
@@ -200,7 +200,7 @@ return {
             error("wrk went away", 0)
         end})
         test.equal(ended.status, 1)
-        same(failures(ended), {"group tasks stopped early: wrk went away"})
+        test.equal(failures(ended), {"group tasks stopped early: wrk went away"})
     end,
 
     -- `resolve` in lib/runtimes.luau: a column that should be there and is not
@@ -295,11 +295,13 @@ return {
         end
     end,
 
-    ["--render refuses another schema"] = function(real)
+    ["--render refuses another schema and a file that is not JSON"] = function(real)
         local ctx = support.quiet(real)
         support.with_directory(ctx, function(directory)
             local argv = {"--render", `{directory}/results.json`, "--out", `{directory}/out`}
             fs.write(ctx, argv[2], json.encode({schema = results_file.SCHEMA - 1}, 1))
+            test.equal(command.status_of(scoreboard.command, ctx, argv), 2)
+            fs.write(ctx, argv[2], "\{")
             test.equal(command.status_of(scoreboard.command, ctx, argv), 2)
             test.equal(system.exists(ctx, `{directory}/out/index.html`), false)
         end)
@@ -315,16 +317,14 @@ return {
         end
     end,
 
-    -- A script has one status for every error, so the process ends with 1
-    -- where the command's own status is 2.
-    ["the process exits non-zero when the arguments are wrong"] = function(ctx)
+    ["the process exits 2 when the arguments are wrong"] = function(ctx)
         support.with_directory(ctx, function(directory)
             for _, arguments in {{"--nonsense"}, {"--only", "nonsense"}, {"--fino", "x"}, {"--baseline", "elsewhere"}} do
                 table.insert(arguments, "--out")
                 table.insert(arguments, `{directory}/out`)
                 local status, printed = fino(ctx, table.unpack(arguments))
-                test.equal(status, 1)
-                contains(printed, "exit status 2")
+                test.equal(status, 2)
+                support.lacks(printed, "traceback")
             end
             test.equal(system.exists(ctx, `{directory}/out/results.json`), false)
             local status, printed = fino(ctx, "--help")
@@ -367,9 +367,9 @@ return {
                 support.lacks(printed, "wrote ")
                 support.lacks(printed, "group io") -- it stops at once
             end
-            same(support.names_in(ctx, `{directory}/old`), {"results.json"})
+            test.equal(support.names_in(ctx, `{directory}/old`), {"results.json"})
             test.equal(fs.read(ctx, `{directory}/old/results.json`), "before")
-            same(support.names_in(ctx, directory), {"old", "slow"}) -- no `new`, no scratch directory
+            test.equal(support.names_in(ctx, directory), {"old", "slow"}) -- no `new`, no scratch directory
         end)
     end,
 
@@ -391,7 +391,7 @@ return {
                 child.signal("INT")
                 test.equal(child.wait().status, 130)
             end)
-            same(support.names_in(ctx, directory), {"cache", "manifest.json", "ready"})
+            test.equal(support.names_in(ctx, directory), {"cache", "manifest.json", "ready"})
         end)
     end,
 
@@ -407,7 +407,7 @@ return {
                 local status, printed = fino(ctx, "--fino", `a={directory}/fake`, "--only", "tasks", "--runtimes", "lune",
                     "--offline", "--cache", `{directory}/cache`, "--out", `{directory}/out`, "--quick")
                 contains(printed, "lune is left out: not in the cache")
-                same(support.names_in(ctx, `{directory}/out`), {"index.html", "results.json"})
+                test.equal(support.names_in(ctx, `{directory}/out`), {"index.html", "results.json"})
                 return status, json.decode(fs.read(ctx, `{directory}/out/results.json`))
             end
             local status, results = measured(answers)
@@ -419,7 +419,7 @@ return {
             test.equal(fs.read(ctx, `{directory}/again/index.html`), fs.read(ctx, `{directory}/out/index.html`))
             status, results = measured(`[ "$2" = 1000000 ] && exit 7\n{answers}`)
             test.equal(status, 1)
-            same(results.unexpected_failures, {"tasks-1000000 / fino-a: failed: exit 7: "})
+            test.equal(results.unexpected_failures, {"tasks-1000000 / fino-a: failed: exit 7: "})
         end)
     end,
 }

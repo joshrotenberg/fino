@@ -46,8 +46,8 @@ return {
         load.watch(watcher, {one}, "lune", function() end)
         test.equal(watcher.load_average_max, 8.4)
         test.equal(watcher.samples, 5)
-        support.same(one.lune, {load_average_max = 8.4, elapsed = 4, busy = 12, own = 3})
-        support.same(other.lune, {load_average_max = 8.4, elapsed = 2, busy = 3, own = 2})
+        test.equal(one.lune, {load_average_max = 8.4, elapsed = 4, busy = 12, own = 3})
+        test.equal(other.lune, {load_average_max = 8.4, elapsed = 2, busy = 3, own = 2})
         near(load.summary(one.lune, 4).others_cores, 2.25)
     end,
 

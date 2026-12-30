@@ -7,7 +7,7 @@ local support = require("./support")
 local test = require("@fino/test")
 local types = require("../lib/types")
 
-local ok, same, near = support.ok, support.same, support.near
+local ok, near = support.ok, support.near
 local MAIN, LUNE = support.column("fino-main", "fino"), support.column("lune")
 local COLUMNS = {MAIN, LUNE, support.column("zune"), support.column("luau", "reference")}
 
@@ -35,7 +35,7 @@ return {
     ["lower is better"] = function()
         local row = ranked("lower", {["fino-main"] = ok(2), lune = ok(1), zune = ok(1.04)})
         test.equal(row.leader, "lune")
-        same(row.leaders, {"lune"})
+        test.equal(row.leaders, {"lune"})
         test.equal(row.cells.lune.vs_first, 1)
         test.equal(row.cells["fino-main"].vs_first, 2)
         test.equal(row.cells["fino-main"].within_5pct, false)
@@ -70,7 +70,7 @@ return {
 
     ["a tie gives every tied column first place"] = function()
         local row = ranked("lower", {["fino-main"] = ok(1), lune = ok(1), zune = ok(3)})
-        same(row.leaders, {"fino-main", "lune"})
+        test.equal(row.leaders, {"fino-main", "lune"})
         test.equal(row.leader, "fino-main")
         test.equal(row.cells.lune.vs_first, 1)
         test.equal(row.cells.lune.within_noise_of_first, nil)
@@ -80,13 +80,13 @@ return {
     ["a timeout is not ranked"] = function()
         local row = ranked("lower",
             {["fino-main"] = {status = "timeout", reason = "no result within 120 s"}, lune = ok(5), zune = ok(9)})
-        same(row.leaders, {"lune"})
-        same(row.cells["fino-main"], {status = "timeout", reason = "no result within 120 s"})
+        test.equal(row.leaders, {"lune"})
+        test.equal(row.cells["fino-main"], {status = "timeout", reason = "no result within 120 s"})
     end,
 
     ["a failure is not ranked"] = function()
         local row = ranked("higher", {["fino-main"] = {status = "failed", reason = "exit 1"}, lune = ok(5), zune = ok(9)})
-        same(row.leaders, {"zune"})
+        test.equal(row.leaders, {"zune"})
         test.equal(row.cells["fino-main"].vs_first, nil)
     end,
 
@@ -102,10 +102,10 @@ return {
                     local others = ranked(better, {lune = ok(2), zune = ok(3)})
                     test.equal(table.find(after.leaders, "fino-main"), nil)
                     test.equal(after.cells["fino-main"].vs_first, nil)
-                    same(after.cells.lune, others.cells.lune)
-                    same(after.cells.zune, others.cells.zune)
+                    test.equal(after.cells.lune, others.cells.lune)
+                    test.equal(after.cells.zune, others.cells.zune)
                     if not table.find(before.leaders, "fino-main") then
-                        same(after.leaders, before.leaders)
+                        test.equal(after.leaders, before.leaders)
                     end
                 end
             end
@@ -114,7 +114,7 @@ return {
 
     ["a missing cell"] = function()
         local row = ranked("lower", {lune = ok(2)})
-        same(row.leaders, {"lune"})
+        test.equal(row.leaders, {"lune"})
         test.equal(row.cells["fino-main"], nil)
         test.equal(row.cells.luau, nil)
     end,
@@ -147,7 +147,7 @@ return {
         local result = rows.finish(row, COLUMNS, {}, 4)
         test.equal(result.cells["fino-main"].status, "timeout")
         test.equal(result.cells["fino-main"].median, nil)
-        same(result.leaders, {"lune"})
+        test.equal(result.leaders, {"lune"})
         test.equal(manifest.is_unexpected(result.cells["fino-main"] :: any), true)
         test.equal(result.cells.zune.status, "unsupported")
     end,
@@ -195,7 +195,7 @@ return {
         near(cell.socket_error_rate, 0.02)
         test.equal(cell.reason, "400 socket errors against 19,600 responses over 2 runs: 2.00% of the requests,"
             .. " above the 1% limit")
-        same(row.leaders, {"zune"}) -- 10 req/s leads: the unranked 51,000 is not compared
+        test.equal(row.leaders, {"zune"}) -- 10 req/s leads: the unranked 51,000 is not compared
         test.equal(cell.vs_first, nil)
         test.equal(row.cells.zune.vs_first, 1)
     end,
@@ -222,7 +222,7 @@ return {
     end,
 
     ["the spread is the interquartile range from four samples on"] = function()
-        same(rows.summarize({4, 1, 3, 2}), {n = 4, median = 2.5, min = 1, max = 4, low = 1.75, high = 3.25})
-        same(rows.summarize({3, 1, 2}), {n = 3, median = 2, min = 1, max = 3, low = 1, high = 3})
+        test.equal(rows.summarize({4, 1, 3, 2}), {n = 4, median = 2.5, min = 1, max = 4, low = 1.75, high = 3.25})
+        test.equal(rows.summarize({3, 1, 2}), {n = 3, median = 2, min = 1, max = 3, low = 1, high = 3})
     end,
 }

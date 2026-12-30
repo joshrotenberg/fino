@@ -59,11 +59,11 @@ return {
             "--fino", "a=/x", "--fino=b=/y=z", "--quick", "--only", "tasks,vm", "--keep-work", "--sizes=8,64", "file",
             "--timeout", "1.5", "--reps", "3",
         }, 1)
-        support.same(parsed.values, {
+        test.equal(parsed.values, {
             fino = {{label = "a", path = "/x"}, {label = "b", path = "/y=z"}}, quick = true, only = {"tasks", "vm"},
             keep_work = true, sizes = {8, 64}, timeout = 1.5, reps = 3,
         })
-        support.same(parsed.operands, {"file"})
+        test.equal(parsed.operands, {"file"})
     end,
 
     ["arguments that are not usable"] = function()

@@ -14,7 +14,7 @@ The command downloads the runtimes pinned in [manifest.json](manifest.json), che
 - `results.json` holds every sample, the medians and spreads, the machine description, and the computed rankings.
 - `index.html` is a self-contained page (inline CSS and script, no remote resources, light and dark) with the table, the leader of each row and Fino's distance from first.
 
-It also prints the table as plain text. The exit status is 1 when a runtime fails or times out on any row or on any program of the Luau benchmark suite, unless `expected_failures` in the manifest lists that failure for a pinned runtime. A Fino build under test is never excused. [Failures and timeouts](#failures-and-timeouts) has the rules. The status is also 1, after a message and with no results written, when the arguments or the manifest are wrong: a Fino script has no other status for an error ([#205](https://github.com/joshrotenberg/fino/issues/205)).
+It also prints the table as plain text. The exit status is 1 when a runtime fails or times out on any row or on any program of the Luau benchmark suite, unless `expected_failures` in the manifest lists that failure for a pinned runtime. A Fino build under test is never excused. [Failures and timeouts](#failures-and-timeouts) has the rules. The status is 2, after a message and with no results written, when the arguments or the manifest are wrong.
 
 Ctrl-C ends a run with status 130 and writes no results: `--out` stays as it was, and nothing the harness started keeps running.
 
@@ -234,9 +234,10 @@ fino bench/scoreboard/known_main.luau out/results.json --fino LABEL --exit-statu
 - It exits 0 when every problem of the run is a failure of the `main` column that `known-main.json` lists, and every listed failure happened.
 - It exits 1 on any other problem, in any column: a new failure or timeout, a rival's unlisted failure, an unranked Fino cell, a stale manifest entry, an unavailable runtime, a group that stopped early. It also exits 1 when the run has no rows.
 - It exits 1 when a listed failure no longer happens, or happens another way. The entry has to be removed, so the list can only shrink.
+- It exits 2 when its arguments or `known-main.json` cannot be used.
 - It prints the list with what happened to each entry, and the workflow puts that in the job summary.
 
-Each entry names a `row`, the expected failure (`status`, and `match`, a text the recorded message must contain) and `removed_by`, the issue or pull request that will remove it. The list has one entry: `tasks-1000000` times out.
+Each entry names a `row`, the expected failure (`status`, and `match`, a text the recorded message must contain) and `removed_by`, the issue or pull request that will remove it. The list has one entry: `tasks-1000000` times out, until [#235](https://github.com/joshrotenberg/fino/pull/235).
 
 `known-main.json` is not the manifest. Only `known_main.luau` reads it, after the scoreboard has finished. It changes no cell, no ranking and no exit status of `scoreboard.luau`, and it says nothing about any other `--fino` column: a candidate build that times out at 1,000,000 tasks still makes the scoreboard exit with status 1.
 

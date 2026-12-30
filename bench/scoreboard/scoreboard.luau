@@ -96,8 +96,10 @@ local OPTIONS: {command.Option} = {
 
 -- Rebuild index.html from a results.json.
 local function render(ctx: system.Context, source: string, out: string): number
-    local results = json.decode(fs.read(ctx, source))
-    if results.schema ~= results_file.SCHEMA then
+    local results = command.read_input(ctx, source)
+    if results == nil then
+        return 2
+    elseif results.schema ~= results_file.SCHEMA then
         launch.log(ctx, `{source} has schema {results.schema}; this version reads schema {results_file.SCHEMA}.`
             .. " Measure again to get a page.")
         return 2
@@ -323,9 +325,13 @@ local function run(ctx: system.Context, parsed: command.Parsed): number
             table.insert(groups, group)
         end
     end
+    local manifest: types.Manifest? = command.read_input(ctx, `{HERE}/manifest.json`)
+    if manifest == nil then
+        return 2
+    end
     return carry_out(ctx, {
         settings = results_file.settings_from(given),
-        manifest = json.decode(fs.read(ctx, `{HERE}/manifest.json`)),
+        manifest = manifest,
         selection = {fino = given.fino or {}, baseline = given.baseline, runtimes = given.runtimes},
         groups = groups,
         asked = asked,

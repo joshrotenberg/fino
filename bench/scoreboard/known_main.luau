@@ -11,9 +11,9 @@
 --   0  when every problem of the run is a failure of the main column that
 --      known-main.json lists, and every listed failure happened;
 --   1  when the run has any other problem (in any column), when a listed
---      failure no longer happens (remove its entry), when the scoreboard's own
---      exit status was neither 0 nor 1, or when known-main.json or the
---      arguments are not usable.
+--      failure no longer happens (remove its entry), or when the scoreboard's
+--      own exit status was neither 0 nor 1;
+--   2  when known-main.json or the arguments are not usable.
 --
 -- It prints a Markdown summary with the list, for the job summary.
 --
@@ -21,7 +21,6 @@
 -- the run: it changes no cell, no ranking and no exit status of the
 -- scoreboard, and it never applies to another --fino column.
 local command = require("./lib/command")
-local fs = require("@fino/fs")
 local io = require("@fino/io")
 local json = require("./lib/ordered-json")
 local system = require("./lib/system")
@@ -189,15 +188,9 @@ local function summary(report: {Tonight}, wrong: {string}, label: string): strin
     return table.concat(lines, "\n")
 end
 
-local function read_json(ctx: system.Context, file: string): (boolean, any)
-    return pcall(function(): any
-        return json.decode(fs.read(ctx, file))
-    end)
-end
-
 local function run(ctx: system.Context, parsed: command.Parsed): number
     local label: string, exit_status: number = parsed.values.fino, parsed.values.exit_status
-    local ok, document = read_json(ctx, `{HERE}/known-main.json`)
+    local ok, document = command.read_json(ctx, `{HERE}/known-main.json`)
     local problems = if ok then known_problems(document) else {`not readable: {text.failure_message(document)}`}
     if #problems > 0 then
         for _, problem in problems do
@@ -206,7 +199,7 @@ local function run(ctx: system.Context, parsed: command.Parsed): number
         return 2
     end
     local known: {Known} = document.known
-    local readable, results = read_json(ctx, parsed.operands[1])
+    local readable, results = command.read_json(ctx, parsed.operands[1])
     local report: {Tonight}, wrong: {string} = {}, {}
     if readable then
         report, wrong = judge(results, known, label, exit_status)

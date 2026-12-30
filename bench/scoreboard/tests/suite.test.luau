@@ -8,7 +8,7 @@ local support = require("./support")
 local test = require("@fino/test")
 local types = require("../lib/types")
 
-local same, near, contains = support.same, support.near, support.contains
+local near, contains = support.near, support.contains
 local A, B, C = "bench/tests/a.lua", "bench/tests/b.lua", "bench/tests/c.lua"
 local PROGRAMS = {A, B, C}
 
@@ -87,7 +87,7 @@ end
 return {
     ["the mean is the geometric mean over the same set"] = function()
         local result = summary(measured(three(1, 2, 4)))
-        same(result.compared, PROGRAMS)
+        test.equal(result.compared, PROGRAMS)
         test.equal(result.benchmarks_in_mean, 3)
         near(result.cells["fino-main"].median, 2)
         near(result.cells.lune.median, 1)
@@ -110,12 +110,12 @@ return {
         contains(cell.reason, C)
         -- The others are still measured over all three programs.
         test.equal(late.benchmarks_in_mean, 3)
-        same(late.cells.lune, slow.cells.lune)
+        test.equal(late.cells.lune, slow.cells.lune)
         local row: types.Row = {
             id = "", group = "", title = "", unit = "s", better = "lower", detail = "", cells = late.cells, leaders = {},
         }
         rows.rank(row, {MAIN, LUNE, LUAU})
-        same(row.leaders, {"lune"})
+        test.equal(row.leaders, {"lune"})
         test.equal(manifest.is_unexpected(cell :: any), true)
     end,
 
@@ -131,14 +131,14 @@ return {
     ["a program the reference fails is not standalone"] = function()
         local everyone = {["fino-main"] = failed("x"), lune = failed("x"), luau = failed("needs a harness")}
         local result = summary(measured(three(1, 1, 1), {[B] = everyone}))
-        same(result.not_standalone, {[B] = "needs a harness"})
+        test.equal(result.not_standalone, {[B] = "needs a harness"})
         test.equal(result.benchmarks_in_mean, 2)
         test.equal(result.cells["fino-main"].status, "ok")
     end,
 
     ["a timeout of the reference does not drop the program"] = function()
         local result = summary(measured(three(1, 1, 1), {[B] = {luau = timed_out("busy machine")}}))
-        same(result.not_standalone, {})
+        test.equal(result.not_standalone, {})
         test.equal(result.cells.luau.status, "timeout")
         test.equal(result.cells["fino-main"].status, "ok")
         test.equal(result.benchmarks_in_mean, 3)
@@ -146,7 +146,7 @@ return {
 
     ["a program left out is left out for everyone"] = function()
         local result = summary(measured(three(1, 1, 400), {[C] = {lune = failed("no getfenv")}}), {[C] = true})
-        same(result.not_compared, {C})
+        test.equal(result.not_compared, {C})
         test.equal(result.benchmarks_in_mean, 2)
         test.equal(result.cells.lune.status, "ok") -- the listed failure does not cost the mean
         near(result.cells["fino-main"].median, 1)
@@ -176,11 +176,11 @@ return {
         local seconds = {["fino-main"] = {1, 1, 1}, lune = {1, 1, 1}}
         local everyone = {[B] = {["fino-main"] = failed("x"), lune = failed("x")}}
         local result = suite.summarize(ids, nil, PROGRAMS, measured(seconds, everyone), {})
-        same(json.keys(result.not_standalone), {B})
+        test.equal(json.keys(result.not_standalone), {B})
         test.equal(result.cells["fino-main"].status, "ok")
         local one_late = {[B] = {["fino-main"] = timed_out("x"), lune = failed("x")}}
         result = suite.summarize(ids, nil, PROGRAMS, measured(seconds, one_late), {})
-        same(result.not_standalone, {})
+        test.equal(result.not_standalone, {})
         test.equal(result.cells["fino-main"].status, "timeout")
         test.equal(result.cells.lune.status, "failed")
     end,
@@ -195,7 +195,7 @@ return {
     ["Fino is behind on the whole suite"] = function()
         local report, row = judged({})
         test.equal(#report.problems, 0)
-        same(row.leaders, {"lune"})
+        test.equal(row.leaders, {"lune"})
         near(row.cells["fino-candidate"].vs_first, 250 ^ (1 / 3))
         test.equal(#report.summary.compared, 3)
         test.equal(#report.summary.not_compared, 0)
@@ -208,7 +208,7 @@ return {
             local entries = {entry(who, "timeout", "no result")}
             local report, row = judged(entries)
             test.equal(#report.summary.compared, 3)
-            same(row.leaders, {"lune"})
+            test.equal(row.leaders, {"lune"})
             assert(assert(row.cells["fino-candidate"].vs_first) > 6.2)
 
             report, row = judged(entries, {[C] = {["fino-candidate"] = timed_out("no result within 300 s")}})
@@ -218,7 +218,7 @@ return {
             test.equal(cell.programs_missed, 1)
             test.equal(cell.median, nil)
             test.equal(cell.expected, nil)
-            same(row.leaders, {"lune"})
+            test.equal(row.leaders, {"lune"})
             assert(problem(row, CANDIDATE) ~= nil)
         end
     end,
@@ -232,7 +232,7 @@ return {
         test.equal(cell.median, nil)
         test.equal(cell.expected, "baseline-fino cannot run it")
         test.equal(problem(row, MAIN), nil)
-        same(row.leaders, {"lune"})
+        test.equal(row.leaders, {"lune"})
     end,
 
     ["the baseline entry does not cover a candidate"] = function()
@@ -245,7 +245,7 @@ return {
         local report, row = judged({entry("lune")}, {[C] = {lune = failed("c.luau:7: no getfenv")}})
         test.equal(#report.problems, 0)
         test.equal(#report.summary.compared, 2)
-        same(report.removed, {[C] = {{runtime = "lune", known = "lune cannot run it", reason = "c.luau:7: no getfenv"}}})
+        test.equal(report.removed, {[C] = {{runtime = "lune", known = "lune cannot run it", reason = "c.luau:7: no getfenv"}}})
         test.equal(row.cells.lune.status, "ok")
         near(row.cells["fino-candidate"].vs_first, 1)
         test.equal(report.summary.failed.lune[C].expected, "lune cannot run it")
@@ -254,7 +254,7 @@ return {
     ["Fino failing a removed program is still a problem"] = function()
         local report, row = judged({entry("lune")},
             {[C] = {lune = failed("c.luau:7: no getfenv"), ["fino-candidate"] = failed("bit32 is nil")}})
-        same(report.problems, {`luau-bench:{C} / fino-candidate: failed: bit32 is nil`})
+        test.equal(report.problems, {`luau-bench:{C} / fino-candidate: failed: bit32 is nil`})
         test.equal(row.cells["fino-candidate"].status, "ok") -- ranked on the two compared programs
     end,
 
@@ -272,7 +272,7 @@ return {
             test.equal(cell.programs_missed, 1)
             test.equal(cell.expected ~= nil, case.known)
             test.equal(problem(row, LUNE) == nil, case.known)
-            same(row.leaders, {"zune"})
+            test.equal(row.leaders, {"zune"})
             assert(assert(row.cells["fino-candidate"].vs_first) > 4) -- still behind, on all three
         end
     end,
@@ -282,7 +282,7 @@ return {
         test.equal(#report.summary.compared, 3)
         test.equal(row.cells.lune.status, "failed")
         assert(problem(row, LUNE) ~= nil)
-        same(row.leaders, {"fino-candidate"}) -- the only contender with a mean; Lune is red
+        test.equal(row.leaders, {"fino-candidate"}) -- the only contender with a mean; Lune is red
     end,
 
     ["a stale entry is a problem and removes nothing"] = function()
@@ -304,8 +304,8 @@ return {
         local removed = suite.removed_programs(entries, {MAIN, LUNE}, PROGRAMS, failures)
         test.equal(#removed[C], 1)
         test.equal(removed[C][1].runtime, "lune")
-        same(suite.removed_programs(entries, {MAIN}, PROGRAMS, failures), {})
-        same(suite.removed_programs(entries, {MAIN, LUNE}, PROGRAMS, {}), {})
+        test.equal(suite.removed_programs(entries, {MAIN}, PROGRAMS, failures), {})
+        test.equal(suite.removed_programs(entries, {MAIN, LUNE}, PROGRAMS, {}), {})
     end,
 
     ["upstream's import is replaced in each of its forms"] = function()
@@ -325,7 +325,7 @@ return {
         local found: suite.Measured = {samples = {[A] = {}}, failures = {}}
         test.equal(suite.add_samples(found, A, "lune", "x\n|><|one|><|1.5|><|2||_||\n|><|two|><|4||_||\n"), true)
         test.equal(suite.add_samples(found, A, "lune", "|><|one|><|3||_||"), true)
-        same(found.samples[A].lune, {one = {0.0015, 0.002, 0.003}, two = {0.004}})
+        test.equal(found.samples[A].lune, {one = {0.0015, 0.002, 0.003}, two = {0.004}})
         test.equal(suite.add_samples(found, A, "zune", "nothing"), false)
     end,
 }

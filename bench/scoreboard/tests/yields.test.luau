@@ -15,7 +15,7 @@ local text = require("../lib/text")
 local types = require("../lib/types")
 local yields = require("../lib/yields")
 
-local same, near, contains = support.same, support.near, support.contains
+local near, contains = support.near, support.contains
 
 local function recorded(ctx: any): {[string]: yields.Entry}
     local entries = support.read_json(ctx, "programs/tasks/yields.json")
@@ -170,11 +170,11 @@ return {
                 "best_seconds": {"16000": 0.020, "1000000": 1.75}, "launches": {"16000": 15, "1000000": 5}},
             "stuck": {"code": "never", "interleaves": false, "excluded": "three tasks never finish"}}}]])
         test.equal(yields.recorded_winner(entry), "wait")
-        same(yields.recorded_problems(entry), {"`defer_self` does not pass both probes"})
+        test.equal(yields.recorded_problems(entry), {"`defer_self` does not pass both probes"})
         entry.chosen = "wait"
         test.equal(#yields.recorded_problems(entry), 0)
         entry.chosen = "delay0"
-        same(yields.recorded_problems(entry),
+        test.equal(yields.recorded_problems(entry),
             {"`wait` is faster at 16,000 tasks", "`wait` is faster at 1,000,000 tasks"})
         test.equal(yields.qualifies(entry.candidates.defer_self), false)
         test.equal(yields.qualifies(entry.candidates.stuck), false)
@@ -263,7 +263,7 @@ return {
                     test.equal(row.cells[id].note, nil)
                     test.equal(row.cells[id].median, 0.5)
                 end
-                same(row.cells.seal, {status = "unsupported", reason = "no scheduler"})
+                test.equal(row.cells.seal, {status = "unsupported", reason = "no scheduler"})
             end
             test.equal(run.task_yields["fino-candidate"].zero_delay, true)
             test.equal(run.task_yields["fino-candidate"].code, "scope.wait()")

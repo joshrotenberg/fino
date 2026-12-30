@@ -1,8 +1,12 @@
 --!strict
 -- What the three commands here share: options (`--name value`, `--name=value`
 -- and flags), a generated `--help`, and the exit status.
+local fs = require("@fino/fs")
 local io = require("@fino/io")
+local json = require("./ordered-json")
+local process = require("@fino/process")
 local system = require("./system")
+local text = require("./text")
 
 export type Kind = "flag" | "text" | "label" | "list" | "integer" | "integers" | "number"
 export type Option = {
@@ -142,6 +146,23 @@ export type Command = {
     run: (system.Context, Parsed) -> number,
 }
 
+-- The JSON file a command was given, or why it cannot be read.
+local function read_json(ctx: system.Context, file: string): (boolean, any)
+    return pcall(function(): any
+        return json.decode(fs.read(ctx, file))
+    end)
+end
+
+-- The same, with nil and a message for the user when it cannot be read.
+local function read_input(ctx: system.Context, file: string): any
+    local ok, document = read_json(ctx, file)
+    if not ok then
+        io.write_error_line(ctx, `{file} is not readable: {text.failure_message(document)}`)
+        return nil
+    end
+    return document
+end
+
 -- Run a command and return its status: 0 when all is well, 1 when the run
 -- shows a problem, 2 when the arguments or the files it reads are not usable.
 local function status_of(command: Command, ctx: system.Context, argv: {string}): number
@@ -157,16 +178,14 @@ local function status_of(command: Command, ctx: system.Context, argv: {string}):
     return command.run(ctx, parsed :: Parsed)
 end
 
--- The `main` of a command. A script has one way to exit non-zero, and that is
--- to raise an error: Fino then exits 1, whatever the error says. So a status
--- of 2 also ends as 1, and the message is where the two differ.
+-- The `main` of a command: the process ends with the command's status.
 local function main_of(command: Command): (system.Context, {string}) -> ()
     return function(ctx, argv)
         local status = status_of(command, ctx, argv)
         if status ~= 0 then
-            error(`exit status {status}`, 0)
+            process.exit(ctx, status)
         end
     end
 end
 
-return {parse = parse, help = help, status_of = status_of, main_of = main_of}
+return {parse = parse, help = help, read_json = read_json, read_input = read_input, status_of = status_of, main_of = main_of}

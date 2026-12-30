@@ -51,7 +51,7 @@ return {
     ["the values of a program that worked"] = function(ctx)
         local outcome = run(ctx, "echo 'seconds=1.5 done=3'; echo note=x >&2")
         test.equal(outcome.status, "ok")
-        support.same(outcome.values, {seconds = "1.5", done = "3", note = "x"})
+        test.equal(outcome.values, {seconds = "1.5", done = "3", note = "x"})
     end,
 
     ["a failure quotes the output, without the harness's own directories"] = function(ctx)

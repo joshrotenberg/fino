@@ -61,7 +61,7 @@ end
 -- work when it did not.
 local function version_text(ctx: system.Context, command: {string}, own: {[string]: string}): (string, string?)
     local ok, result = system.try(ctx, process.run, ctx, command,
-        {timeout_ms = 30_000, env = environment(own)} :: process.RunOptions)
+        {timeout = 30, env = environment(own)} :: process.RunOptions)
     if not ok then
         return "", `does not start: {text.failure_message(result)}`
     end

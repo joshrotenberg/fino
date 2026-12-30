@@ -1,11 +1,10 @@
 --!strict
--- What the tests share: columns, cells, a quiet context and a deep comparison.
+-- What the tests share: columns, cells, and a quiet context.
 local fs = require("@fino/fs")
 local json = require("../lib/ordered-json")
 local rows = require("../lib/rows")
 local system = require("../lib/system")
 local task = require("@fino/task")
-local test = require("@fino/test")
 local text = require("../lib/text")
 local types = require("../lib/types")
 
@@ -24,38 +23,6 @@ local function ok(median: number, low: number?, high: number?, n: number?): type
     return {
         status = "ok", n = n or 5, median = median, low = low or median, high = high or median, min = median, max = median,
     }
-end
-
--- The value with every object's keys in one order, so that equal values have
--- equal JSON.
-local function canonical(value: any): any
-    if type(value) ~= "table" or json.is_array(value) or #value > 0 then
-        if type(value) ~= "table" then
-            return value
-        end
-        local items: {any} = {}
-        for _, item in value do
-            table.insert(items, canonical(item))
-        end
-        return json.array(items)
-    end
-    local names: {string} = {}
-    local copy: {[string]: any} = {}
-    for name, item in value do
-        table.insert(names, name)
-        copy[name] = canonical(item)
-    end
-    if #names == 0 then
-        return json.array({})
-    end
-    table.sort(names)
-    return json.ordered(copy, names)
-end
-
--- `test.equal` compares tables by identity. This compares what is in them; an
--- empty list and an empty object count as the same.
-local function same(actual: any, expected: any)
-    test.equal(json.encode(canonical(actual), 0), json.encode(canonical(expected), 0))
 end
 
 local function near(actual: number?, expected: number)
@@ -139,7 +106,7 @@ local function feed(row: rows.Collector, order: {string}, outcomes: {[string]: O
 end
 
 return {
-    HERE = HERE, column = column, ok = ok, same = same, near = near, contains = contains, lacks = lacks, quiet = quiet,
+    HERE = HERE, column = column, ok = ok, near = near, contains = contains, lacks = lacks, quiet = quiet,
     with_directory = with_directory, read = read, read_json = read_json, names_in = names_in, samples = samples,
     outcome = outcome, feed = feed, starts_with = text.starts_with,
 }

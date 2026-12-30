@@ -213,8 +213,11 @@ local function measure_candidates(ctx: system.Context, scope: task.Scope, given:
         ctx = ctx, directory = system.absolute(ctx, given.cache or `{HERE}/.cache`), offline = given.offline == true,
         log = log, protect = watchman.protect,
     }
-    local manifest: types.Manifest = json.decode(fs.read(ctx, `{HERE}/manifest.json`))
-    local entries: {[string]: yields.Entry} = json.decode(fs.read(ctx, YIELDS))
+    local manifest: types.Manifest? = command.read_input(ctx, `{HERE}/manifest.json`)
+    local entries: {[string]: yields.Entry}? = command.read_input(ctx, YIELDS)
+    if manifest == nil or entries == nil then
+        return 2
+    end
     local present, described = runtimes.resolve(cache, manifest, {fino = given.fino or {}, runtimes = given.runtimes})
     local work = fs.temp_dir(ctx, scope, nil)
     watchman.protect(work)
