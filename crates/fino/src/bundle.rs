@@ -259,9 +259,10 @@ impl Collector {
 /// Expand and compile the entry and all of its statically imported runtime
 /// modules. Macros and their private helpers run only in the build phase.
 ///
-/// With `bytecode`, the payload holds no source text. It keeps module names,
-/// function names and line numbers, so errors and tracebacks still name the
-/// file and line. A [`Repl`](crate::Repl) reports that `:source` has none.
+/// With `bytecode`, the payload holds no source text. It keeps string constants,
+/// line numbers and the names of modules, functions and fields, so errors and
+/// tracebacks still name the file and line. A [`Repl`](crate::Repl) reports
+/// that `:source` has none.
 pub fn build(entry: &Path, bytecode: bool) -> Result<BuiltBundle, String> {
     build_with_namespaces(entry, bytecode, crate::Namespaces::default())
 }
@@ -648,7 +649,8 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let entry = dir.path().join("main.luau");
         fs::create_dir(dir.path().join("@fino"))?;
-        let own = "-- text of the script\nreturn {join = function() return 1 end}";
+        let own =
+            "-- text of the script\nlocal function one(): number return 1 end\nreturn {join = one}";
         fs::write(dir.path().join("@fino").join("path.luau"), own)?;
         fs::write(
             &entry,
@@ -663,7 +665,7 @@ mod tests {
         let source = build(&entry, false).unwrap().payload;
         let bytecode = build(&entry, true).unwrap().payload;
         // The shipped text is in every runner, so the payload omits it too.
-        for text in ["-- text of the script", "--!strict"] {
+        for text in ["-- text of the script", "one(): number", "--!strict"] {
             assert!(holds(&source, text), "{text}");
             assert!(!holds(&bytecode, text), "{text}");
         }

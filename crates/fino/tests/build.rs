@@ -263,20 +263,11 @@ return {fail = fail}
         dir.join(name)
     });
 
-    let count = |app: &Path, text: &str| {
+    // Three comments mark the source, one of them inside a function.
+    let marker = regex::bytes::Regex::new("private note on").unwrap();
+    for (app, copies) in [(&source, 3), (&bytecode, 0)] {
         let bytes = fs::read(app).unwrap();
-        bytes
-            .windows(text.len())
-            .filter(|part| *part == text.as_bytes())
-            .count()
-    };
-    for (text, copies) in [
-        ("private note on", 3),
-        ("local function show(name: string): string", 1),
-        ("local function fail(kind: string)", 1),
-    ] {
-        assert_eq!(count(&source, text), copies, "{text}");
-        assert_eq!(count(&bytecode, text), 0, "{text}");
+        assert_eq!(marker.find_iter(&bytes).count(), copies, "{app:?}");
     }
 
     for (kind, message) in [

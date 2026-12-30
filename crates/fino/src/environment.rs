@@ -4,6 +4,8 @@ use mlua::{Error, Lua, MaybeSend, Table, Value};
 
 /// Create a read-only `ctx.env` provider with `get(name) -> string?`.
 /// A missing value is nil. Present values use the platform's OS-string bytes.
+/// A host can opt in to enumeration by attaching a names callback that
+/// returns a dense sequence of names from the same environment.
 pub fn environment(
     lua: &Lua,
     lookup: impl Fn(&str) -> Option<OsString> + MaybeSend + 'static,
