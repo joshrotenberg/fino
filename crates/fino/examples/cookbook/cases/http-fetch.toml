@@ -1,0 +1,36 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "string field"
+args = ["{http}/doc.json", "name"]
+stdout = "fino\n"
+[[case.http]]
+path = "/doc.json"
+request_headers = { accept = "application/json" }
+body = '{"name":"fino","tags":["a",null]}'
+
+[[case]]
+name = "array field"
+args = ["{http}/doc.json", "tags"]
+http = [{ path = "/doc.json", body = '{"name":"fino","tags":["a",null]}' }]
+stdout = "[\"a\",null]\n"
+
+[[case]]
+name = "absent field"
+args = ["{http}/doc.json", "name"]
+http = [{ path = "/doc.json", body = "{}" }]
+status = 1
+stderr_contains = 'the response has no field "name"'
+
+[[case]]
+name = "error status"
+args = ["{http}/doc.json", "name"]
+http = [{ path = "/doc.json", status = 404, body = "{}" }]
+status = 1
+stderr_contains = "returned 404"
+
+[[case]]
+name = "nothing listening"
+args = ["http://127.0.0.1:{closed_port}/", "name"]
+status = 1
+stderr_contains = "refused"
