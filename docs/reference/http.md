@@ -347,11 +347,12 @@ handler failed:	this handler has a bug
 
 The server has these limits:
 
-- It holds up to 8 connections, counting requests that you have not finished answering. Further clients wait.
+- It holds up to 16,384 connections. Further clients wait.
 - A client has 10 seconds to send its headers and 10 more to send its body. A request body can have up to 1 MiB. Fino answers a late body with 408 and a larger one with 413, and the script does not see either request.
-- Each connection carries one request.
+- A connection stays open for further requests, and closes after 60 seconds without one. A client that reads a response to the end of the connection must send `Connection: close`.
+- A client that takes nothing of a response for 60 seconds is disconnected, and `write` returns `false`. So is one that takes less than about 200 kB a minute.
 
-When the scope ends or `server.close` is called, responses that are still on their way are cut off, even after `writer.close`. No function waits until the client has everything. A script that answers one request and then exits can lose that answer, so keep the scope open for a moment with `scope.wait`.
+When the scope ends or `server.close` is called, Fino hands the finished responses to the system and closes every connection. A short response still arrives. A large one that the client has not read by then is cut off, even after `writer.close`, and so is a response that is not finished. No function waits until the client has everything.
 
 ## http.websocket
 
@@ -502,7 +503,7 @@ Type name in a script: `http.Server`.
 
 - `read url: string`: the address, such as `http://127.0.0.1:8080`, without a slash at the end.
 - `read Server.accept(): Exchange`: waits for the next request, with its whole body, and returns it. Raises when the server is closed.
-- `read Server.close(): ()`: stops the server and cuts off every connection that is still open, unfinished responses included.
+- `read Server.close(): ()`: stops the server and closes every connection. Unfinished responses are cut off, and so is what a slow client has not taken yet.
 
 ### type Exchange
 
@@ -512,7 +513,7 @@ Type name in a script: `http.Exchange`.
 
 - `read method: string`: the request method, such as `"GET"`.
 - `read target: string`: the path and query as the client sent them, such as `/search?q=tea`. Escapes such as `%20` are not decoded. A client that sends a full URL in its request line gives a full URL here.
-- `read headers: {Header}`: the request headers, with names in lowercase.
+- `read headers: {Header}`: the request headers in the order they arrived, with names in lowercase. A header that was sent twice appears twice.
 - `read body: string`: the whole request body, or an empty string.
 - `read Exchange.respond(status: number, headers: {Header}?): Writer`: sends the status and headers and returns a writer for the body. `status` is a whole number from 200 to 599. See `http.Header` for the names that you may not set. Fino adds `Date` and no `Content-Type`. Raises when you call it a second time and when the client has disconnected. An argument error leaves the request open, so you can still answer it.
 
