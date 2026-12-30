@@ -28,7 +28,8 @@ end
 for _, raw in string.split(fs.read(ctx, file), "\n") do
     local line = string.gsub(raw, "\r$", "")
     if place == "inside" and line ~= "<!-- /toc -->" and line ~= "<!-- tocstop -->" then
-        assert(string.match(line, "^%s*$") or string.match(line, "^%s*[-*+%d][%d.)]* "), `{file} needs the lines <!-- toc --> and <!-- /toc --> with only a list between them, not: {line}`)
+        local item = string.match(line, "^%s*$") or string.match(line, "^%s*[-*+] ") or string.match(line, "^%s*%d+[.)] ")
+        assert(item, `{file} needs the lines <!-- toc --> and <!-- /toc --> with only a list between them, not: {line}`)
         continue
     end
     place = if place == "inside" then "after" else place

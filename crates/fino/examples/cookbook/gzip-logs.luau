@@ -4,6 +4,7 @@
 -- Without --write, only list the files. The .gz file keeps the permissions of the log, but gets a new
 -- modification time and belongs to the user who runs this. Lines that are added during the run are lost.
 -- A log that cannot be compressed is reported and kept. The others are still done, and the script fails.
+-- A run that is killed can leave a `.fino-*` file, or a .gz next to its log: delete them by hand.
 -- Usage: fino gzip-logs.luau [--write] DIRECTORY
 -- Replaces: `gzip logs/*.log && gzip -t logs/*.gz` (shell)
 local fs = require("@fino/fs")

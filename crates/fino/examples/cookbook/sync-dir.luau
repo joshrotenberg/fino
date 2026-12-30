@@ -4,6 +4,7 @@
 -- Files are compared by content. Links, empty directories and `.git` are left out. Nothing is written
 -- without --write. The directories must not overlap. To make sure of that, a path that starts with
 -- `..` or goes through a link is refused, and so is one full path with one relative path.
+-- A run that is killed can leave a `.fino-copy-*` file in DESTINATION: delete it by hand.
 -- Usage: fino sync-dir.luau [--write] SOURCE DESTINATION
 -- Replaces: `rsync -rcni --exclude=.git SOURCE/ DESTINATION/`, then again without `-n` (shell)
 local fs = require("@fino/fs")

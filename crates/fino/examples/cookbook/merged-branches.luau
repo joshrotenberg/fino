@@ -27,6 +27,7 @@ local named = string.gsub(string.gsub(base, "[~^].*$", ""), "@{%d.*}$", "")
 local ref = string.gsub(git("rev-parse", "--symbolic-full-name", named), "%s+$", "")
 local branch = string.match(ref, "^refs/heads/(.+)$") or string.match(ref, "^refs/remotes/[^/]+/(.+)$")
 local keep = {main = true, master = true, [named] = true, [branch or named] = true}
+keep[string.match(base, "^(.-)@{") or named] = true
 -- worktreepath is set for a branch that is checked out here or in another worktree.
 local format = "--format=%(refname:lstrip=2)%09%(committerdate:short)%09%(worktreepath)"
 local count = 0
