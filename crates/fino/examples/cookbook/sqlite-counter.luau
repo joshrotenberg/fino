@@ -31,10 +31,11 @@ local visits = sqlite.with_open(ctx, database, function(db)
         end
     end)
     -- One transaction, so the count read back is the one this run wrote.
+    -- "immediate" takes the write lock first, waiting if another process holds it.
     return db:transaction(function(tx)
         tx:execute("INSERT INTO runs VALUES (datetime('now'))")
         tx:execute("INSERT INTO visits VALUES (?1, 1) ON CONFLICT (name) DO UPDATE SET count = count + 1", {name})
         return tx:query("SELECT count FROM visits WHERE name = ?1", {name}).rows[1][1]
-    end)
+    end, {mode = "immediate"})
 end)
 io.write_line(ctx, string.format("%s: %s", name, tostring(visits)))

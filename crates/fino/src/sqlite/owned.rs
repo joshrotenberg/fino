@@ -266,7 +266,7 @@ pub(super) fn with_owned(
         sidecars(path, false, Some(&copy))?;
         // Recovery happens only on the private copy until the caller accepts the receipt.
         let preview = Connection::open(&copy).map_err(Error::external)?;
-        super::with_reader(lua, preview, validate)?;
+        super::with_reader(lua, preview, Default::default(), validate)?;
     } else {
         sidecars(path, true, None)?;
     }

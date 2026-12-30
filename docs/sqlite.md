@@ -8,7 +8,7 @@ cargo run --locked --features sqlite -- crates/fino/examples/sqlite.luau :memory
 cargo run --locked --features sqlite -- crates/fino/examples/sqlite.luau /path/to/new.sqlite3
 ```
 
-`with_open(ctx, path, callback)` accepts a file path or `:memory:`. `db:execute` binds a dense positional parameter array and runs one statement without result columns. `db:query` binds the same kind of parameters and materializes a read-only statement's rows as `{columns, rows}`. Column names and row values are ordered, including duplicate column names. Statements use SQLite placeholders such as `?` and `?1`.
+`with_open(ctx, path, callback, options)` accepts a file path or `:memory:`. The optional `options` table is described under [Share a database file with other processes](#share-a-database-file-with-other-processes). `db:execute` binds a dense positional parameter array and runs one statement without result columns. `db:query` binds the same kind of parameters and materializes a read-only statement's rows as `{columns, rows}`. Column names and row values are ordered, including duplicate column names. Statements use SQLite placeholders such as `?` and `?1`.
 
 `with_snapshot(ctx, path, callback)` opens an existing database file and copies a coherent snapshot to a private, writable temporary database. The source closes before the callback begins. Queries and writes inside the callback use the copy, and the scoped connection expires when the callback ends. Allow temporary disk space comparable to the source database. On Unix, Fino tries `SQLITE_TMPDIR`, `TMPDIR`, then the standard system temporary directories. The resolved directory and its ancestors must belong to the user or root. Group- or world-writable directories must have the sticky bit set. Fino reports an error if none of the candidates is suitable and writable. Fino keeps the copy and its SQLite sidecars together. On Windows, the workspace inherits access permissions from the caller’s temporary directory. Use a directory restricted to the current user for private journal data. Callback success and error unwinding remove that directory. A hard process kill can leave it for operating-system cleanup.
 
@@ -20,7 +20,7 @@ cargo run --locked --features sqlite -- crates/fino/examples/sqlite.luau /path/t
 | INTEGER | `number` for integers in `−(2^53−1)` through `2^53−1`. Bind a full signed 64-bit integer with `sqlite.integer("9223372036854775807")`. Large result integers carry `kind = "integer"` and a decimal string. |
 | REAL | `number`. Finite bound numbers outside the safe integer range or with a fractional part are stored as REAL. Binding a whole-number REAL again as a Luau number uses INTEGER. |
 
-`db:transaction(callback)` gives the callback a scoped statement handle. A successful callback commits. Callback failures and active evaluation deadlines roll back. Fino prevents a caught SQLite `OR ROLLBACK` error from making later writes outside the transaction. The connection requires a rollback journal and reserves transaction SQL, PRAGMAs, attachments, native extensions, and `VACUUM` for the host. Script SQL cannot run any `PRAGMA`. The schema version and the journal mode are available as methods, described under [Own a database file](#own-a-database-file). SQLite's progress hook observes Fino deadlines and interrupts during statement evaluation. SQLite's own busy timeout still governs lock waits. [SQLite transaction semantics](https://www.sqlite.org/lang_transaction.html)
+`db:transaction(callback)` gives the callback a scoped statement handle. A successful callback commits. Callback failures and active evaluation deadlines roll back. Fino prevents a caught SQLite `OR ROLLBACK` error from making later writes outside the transaction. The connection requires a rollback journal and reserves transaction SQL, PRAGMAs, attachments, native extensions, and `VACUUM` for the host. Script SQL cannot run any `PRAGMA`. The schema version and the journal mode are available as methods, described under [Own a database file](#own-a-database-file). SQLite's progress hook observes Fino deadlines and interrupts during statement evaluation. Lock waits on connections Fino opens are bounded as described in the next section. [SQLite transaction semantics](https://www.sqlite.org/lang_transaction.html)
 
 ```sh
 cargo test --locked --features sqlite --test sqlite
@@ -29,6 +29,52 @@ cargo test --locked --features sqlite --test sqlite
 The same strict Luau fixture runs against in-memory and file-backed databases from the CLI and a Rust-owned Lua VM. It checks bound data, NULL and BLOB round trips, the full signed integer representation, callback rollback, commit, and query deadlines. Rust reopens the database files to verify committed rows and the absence of rolled-back writes. An embedding can set its connection options before transferring ownership. On macOS arm64 both paths used bundled SQLite 3.54.1. The CLI reported that version from `sqlite_version()` and `otool` showed no dynamic SQLite library.
 
 [Luau fixture](../crates/fino/examples/sqlite.luau) · [Tests](../crates/fino/tests/sqlite.rs) · [Networking and data epic #10](https://github.com/joshrotenberg/fino/issues/10)
+
+
+## Share a database file with other processes
+
+Another connection can hold a lock the script needs. Three parts of the API cover that case.
+
+**Wait for the lock.** `with_open` and `with_read_only` take an optional fourth argument, `{busy_timeout_ms = N}`. It is the longest time one lock wait may take, in milliseconds. The default is 5000. Zero fails at once. The value must be a finite number, zero or greater, and its fraction is dropped. The wait also ends at the active Fino deadline and on an interrupt, and then the script sees the deadline or interrupt error instead of a lock failure.
+
+**Take the write lock first.** `db:transaction(callback, {mode = "immediate"})` starts the transaction with the write lock, waiting up to the busy timeout for it. Use it for any transaction that reads and then writes. A deferred transaction takes the write lock at its first write. If it has already read and another connection holds the write lock, SQLite fails that write at once without waiting, and no busy timeout changes that. An immediate transaction avoids this upgrade failure. Its commit can still meet contention, for example from a reader in rollback-journal mode, and waits up to the busy timeout. `mode = "deferred"` asks for a deferred transaction. Without `mode`, a connection opened by Fino is deferred, and a connection supplied by a Rust host uses the default that host configured. [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions)
+
+**Tell a lock failure apart.** `sqlite.failure(ctx, err)` takes a value caught by `pcall` and returns `{kind, message}` for a lock failure and `nil` for anything else. It classifies by the primary SQLite result code, through any number of callbacks the error passed.
+
+| `kind` | SQLite code | Meaning |
+| --- | --- | --- |
+| `"busy"` | `SQLITE_BUSY` | Another connection holds the lock and the wait ran out. Retrying is reasonable. |
+| `"locked"` | `SQLITE_LOCKED` | A conflict inside one connection or between shared-cache connections. Waiting does not help. |
+
+A failure that leaves `db:transaction` has rolled the transaction back, so retry the whole `db:transaction` or `with_open` call and not the single statement.
+
+```luau
+local function visit(db: sqlite.Connection): number
+    return db:transaction(function(tx): number
+        local found = tx:query("SELECT count FROM visits WHERE name = ?1", {name}).rows[1]
+        local previous = if found then found[1] else 0
+        assert(type(previous) == "number", "count is not a number")
+        tx:execute("INSERT INTO visits VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET count = ?2", {name, previous + 1})
+        return previous + 1
+    end, {mode = "immediate"})
+end
+
+local ok, count = pcall(sqlite.with_open, ctx, database, visit, {busy_timeout_ms = 10000})
+local failure = if ok then nil else sqlite.failure(ctx, count)
+if failure and failure.kind == "busy" then
+    -- Retry the call, or report the run as retryable.
+end
+```
+
+Script SQL still cannot set these. `PRAGMA busy_timeout`, `BEGIN IMMEDIATE` and every other `PRAGMA` and transaction statement are refused with `not authorized`. One authorizer action covers every pragma, so allowing it would also allow `journal_mode = OFF` and `writable_schema`. A script-issued `BEGIN` or `COMMIT` would break the commit and rollback that `db:transaction` owns. The host sets the wait through SQLite's busy handler API and issues `BEGIN IMMEDIATE` itself.
+
+The bounded wait holds for connections Fino opens and for host connections that opt in. `fino::sqlite::with_connection` leaves the host connection's busy handler in place, so its lock waits follow the host's setting and are not cut short by the Fino deadline. `fino::sqlite::with_connection_with_options` with `ConnectionOptions::default().busy_timeout(duration)` replaces the handler with the bounded one. `with_owned_file` and `with_snapshot` keep their own lock handling. A typed call that passes an empty options literal to these generic functions needs an annotation, such as `local options: sqlite.OpenOptions = {}`.
+
+```sh
+cargo run --locked --features sqlite -- crates/fino/examples/sqlite-busy.luau visits.db ada
+```
+
+[Shared database example](../crates/fino/examples/sqlite-busy.luau)
 
 
 ## Own a database file
@@ -67,7 +113,7 @@ sqlite.with_open(ctx, path, function(db)
 end)
 ```
 
-The migration writes before it reads the version, and the order matters when two processes can open the file at the same time. `db:transaction` starts a deferred transaction, which takes the write lock at its first write. If it reads the version first and another process holds the write lock, SQLite fails the later write at once instead of waiting, and two first runs can both read version 0. A transaction whose first statement is a write waits for the lock, and then reads the version the other process committed. The write has to be a real one: `CREATE TABLE IF NOT EXISTS` on a table that exists only reads. That is why the example creates its `migrations` table before the transaction and starts the transaction with a `DELETE` that removes no rows. Once `db:transaction(callback, {mode = "immediate"})` from #224 is available, use it instead and drop the leading write.
+The migration writes before it reads the version, and the order matters when two processes can open the file at the same time. `db:transaction` starts a deferred transaction, which takes the write lock at its first write. If it reads the version first and another process holds the write lock, SQLite fails the later write at once instead of waiting, and two first runs can both read version 0. A transaction whose first statement is a write waits for the lock, and then reads the version the other process committed. The write has to be a real one: `CREATE TABLE IF NOT EXISTS` on a table that exists only reads. That is why the example creates its `migrations` table before the transaction and starts the transaction with a `DELETE` that removes no rows. With `db:transaction(callback, {mode = "immediate"})` the transaction takes the write lock at its start, and the leading write is not needed.
 
 **Journal mode.** Call `db:set_journal_mode("wal")` first in the `with_open` callback to create a file in WAL mode or to convert an existing one. The mode is stored in the file, so later opens need no call, and repeating the call is harmless. The connection must be idle: SQLite cannot change the mode inside a transaction. The change applies to the main database only. If SQLite keeps another mode, the method raises an error that names it. A `:memory:` database always reports `"memory"`. [SQLite journal modes](https://www.sqlite.org/pragma.html#pragma_journal_mode) · [WAL](https://www.sqlite.org/wal.html)
 
@@ -77,7 +123,7 @@ Changing the journal mode needs the file to itself. When another connection has 
 
 `with_owned_file` handles refuse `set_journal_mode`, because the owner's locking is built for the mode the file has. They support the schema version methods. On a `with_snapshot` connection every change, including the journal mode and the schema version, applies to the private copy and never to the source. `synchronous` and the other connection settings stay with the host.
 
-Use `sqlite.with_read_only(ctx, path, callback)` to open the main database file read-only. The callback receives a scoped reader with `query`, `user_version` and `journal_mode`. An embedding host can omit this capability, in which case the wrapper fails before opening the file.
+Use `sqlite.with_read_only(ctx, path, callback, options)` to open the main database file read-only. The callback receives a scoped reader with `query`, `user_version` and `journal_mode`. An embedding host can omit this capability, in which case the wrapper fails before opening the file.
 
 In write-ahead logging (WAL) mode, SQLite may create `-wal` and `-shm` sidecar files next to the database even for a `SELECT`. If the required sidecars are missing and SQLite cannot write to the directory, the read can fail. [SQLite’s read-only WAL requirements](https://www.sqlite.org/wal.html#read_only_databases)
 

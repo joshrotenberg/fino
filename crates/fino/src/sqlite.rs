@@ -16,7 +16,7 @@ use mlua::{
     AnyUserData, Error, Function, Lua, MultiValue, Table, UserData, UserDataMethods, Value,
 };
 use rusqlite::{
-    OpenFlags, Statement,
+    ErrorCode, OpenFlags, Statement, TransactionBehavior,
     config::DbConfig,
     hooks::{AuthAction, AuthContext, Authorization},
     params_from_iter,
@@ -28,6 +28,47 @@ use crate::{InterruptHandle, fs::path_string};
 pub use rusqlite::Connection;
 
 const MAX_EXACT_INTEGER: i64 = (1 << 53) - 1;
+const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+const BUSY_STEP_LIMIT: u64 = 25;
+
+/// Options for [`with_connection_with_options`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConnectionOptions {
+    busy_timeout: Option<Duration>,
+}
+
+impl ConnectionOptions {
+    /// Replace the connection's busy handler with one that waits for a held
+    /// lock up to `timeout`, and stops earlier at the active Fino deadline or
+    /// on an interrupt. Zero fails at once.
+    #[must_use]
+    pub fn busy_timeout(mut self, timeout: Duration) -> Self {
+        self.busy_timeout = Some(timeout);
+        self
+    }
+}
+
+/// SQLite calls this each time a lock is held elsewhere. `count` restarts at
+/// zero for every lock wait, so the budget covers one wait and not the connection.
+fn bounded_busy_handler(budget: Duration) -> impl FnMut(i32) -> bool + Send + 'static {
+    let mut started = Instant::now();
+    move |count| {
+        let now = Instant::now();
+        if count == 0 {
+            started = now;
+        }
+        let remaining = budget.saturating_sub(now.saturating_duration_since(started));
+        if remaining.is_zero() || InterruptHandle::check_active().is_err() {
+            return false;
+        }
+        let step =
+            Duration::from_millis(u64::from(count.unsigned_abs()).min(BUSY_STEP_LIMIT - 1) + 1);
+        std::thread::sleep(InterruptHandle::bound_wait(step.min(remaining)));
+        // A deadline or interrupt that arrived during the sleep ends the wait.
+        // The caller reports it through `sql_result`.
+        InterruptHandle::check_active().is_ok()
+    }
+}
 
 struct Database {
     connection: Connection,
@@ -37,23 +78,27 @@ struct Database {
 }
 
 impl Database {
-    fn new(mut connection: Connection) -> mlua::Result<Self> {
+    fn new(connection: Connection) -> mlua::Result<Self> {
+        Self::with_options(connection, ConnectionOptions::default())
+    }
+
+    fn with_options(mut connection: Connection, options: ConnectionOptions) -> mlua::Result<Self> {
         InterruptHandle::check_active()?;
         check_idle(&connection)?;
-        let schemas = {
-            let mut statement = connection
-                .prepare("PRAGMA database_list")
+        // The schema probes below read the file and can meet a held lock.
+        if let Some(budget) = options.busy_timeout {
+            connection
+                .busy_handler(Some(bounded_busy_handler(budget)))
                 .map_err(Error::external)?;
-            statement
-                .query_map([], |row| row.get::<_, String>(1))
-                .map_err(Error::external)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(Error::external)?
+        }
+        let schemas = {
+            let mut statement = sql_result(connection.prepare("PRAGMA database_list"))?;
+            let names = sql_result(statement.query_map([], |row| row.get::<_, String>(1)))?;
+            sql_result(names.collect::<rusqlite::Result<Vec<_>>>())?
         };
         for schema in schemas {
-            let journal: String = connection
-                .pragma_query_one(Some(&schema), "journal_mode")
-                .map_err(Error::external)?;
+            let journal: String =
+                sql_result(connection.pragma_query_one(Some(&schema), "journal_mode"))?;
             if journal.eq_ignore_ascii_case("off") {
                 return Err(Error::runtime(format!(
                     "SQLite schema {schema:?} requires a rollback journal"
@@ -149,60 +194,67 @@ impl UserData for Database {
             }
             set_journal_mode(&db.connection, &mode)
         });
-        methods.add_method_mut("transaction", |lua, db, callback: Function| {
-            InterruptHandle::check_active()?;
-            check_idle(&db.connection)?;
-            let tx = db.connection.transaction().map_err(Error::external)?;
-            let result = lua.scope(|scope| {
-                let methods = lua.create_table()?;
-                methods.raw_set(
-                    "execute",
-                    scope.create_function(
-                        |_, (_, sql, args): (Value, String, Option<Table>)| {
+        methods.add_method_mut(
+            "transaction",
+            |lua, db, (callback, options): (Function, Option<Table>)| {
+                InterruptHandle::check_active()?;
+                check_idle(&db.connection)?;
+                // Without a mode a Rust host keeps the default it set on its connection.
+                let tx = sql_result(match transaction_mode(options)? {
+                    Some(behavior) => db.connection.transaction_with_behavior(behavior),
+                    None => db.connection.transaction(),
+                })?;
+                let result = lua.scope(|scope| {
+                    let methods = lua.create_table()?;
+                    methods.raw_set(
+                        "execute",
+                        scope.create_function(
+                            |_, (_, sql, args): (Value, String, Option<Table>)| {
+                                check_transaction(&tx)?;
+                                execute(&tx, &db.script, &sql, args)
+                            },
+                        )?,
+                    )?;
+                    methods.raw_set(
+                        "execute_many",
+                        scope.create_function(|_, (_, sql, rows): (Value, String, Table)| {
                             check_transaction(&tx)?;
-                            execute(&tx, &db.script, &sql, args)
-                        },
-                    )?,
-                )?;
-                methods.raw_set(
-                    "execute_many",
-                    scope.create_function(|_, (_, sql, rows): (Value, String, Table)| {
-                        check_transaction(&tx)?;
-                        execute_many(&tx, &db.script, &sql, rows)
-                    })?,
-                )?;
-                methods.raw_set(
-                    "query",
-                    scope.create_function(
-                        |lua, (_, sql, args): (Value, String, Option<Table>)| {
+                            execute_many(&tx, &db.script, &sql, rows)
+                        })?,
+                    )?;
+                    methods.raw_set(
+                        "query",
+                        scope.create_function(
+                            |lua, (_, sql, args): (Value, String, Option<Table>)| {
+                                check_transaction(&tx)?;
+                                query(lua, &tx, &db.script, &sql, args)
+                            },
+                        )?,
+                    )?;
+                    methods.raw_set(
+                        "user_version",
+                        scope.create_function(|_, _: Value| {
                             check_transaction(&tx)?;
-                            query(lua, &tx, &db.script, &sql, args)
-                        },
-                    )?,
-                )?;
-                methods.raw_set(
-                    "user_version",
-                    scope.create_function(|_, _: Value| {
-                        check_transaction(&tx)?;
-                        user_version(&tx)
-                    })?,
-                )?;
-                methods.raw_set(
-                    "set_user_version",
-                    scope.create_function(|_, (_, version): (Value, Value)| {
-                        check_transaction(&tx)?;
-                        set_user_version(&tx, &version)
-                    })?,
-                )?;
-                methods.set_readonly(true);
-                callback.call::<MultiValue>(methods)
-            });
-            let value = result?;
-            InterruptHandle::check_active()?;
-            check_transaction(&tx)?;
-            tx.commit().map_err(Error::external)?;
-            Ok(value)
-        });
+                            user_version(&tx)
+                        })?,
+                    )?;
+                    methods.raw_set(
+                        "set_user_version",
+                        scope.create_function(|_, (_, version): (Value, Value)| {
+                            check_transaction(&tx)?;
+                            set_user_version(&tx, &version)
+                        })?,
+                    )?;
+                    methods.set_readonly(true);
+                    callback.call::<MultiValue>(methods)
+                });
+                let value = result?;
+                InterruptHandle::check_active()?;
+                check_transaction(&tx)?;
+                sql_result(tx.commit())?;
+                Ok(value)
+            },
+        );
     }
 }
 
@@ -292,6 +344,79 @@ fn set_journal_mode(connection: &Connection, mode: &Value) -> mlua::Result<()> {
         ))),
         None => Err(Error::runtime("SQLite reported no journal mode")),
     }
+}
+
+fn check_options(options: &Table, operation: &str, known: &[&str]) -> mlua::Result<()> {
+    for pair in options.pairs::<Value, Value>() {
+        let (key, _) = pair?;
+        let name = match &key {
+            Value::String(name) => name.to_string_lossy(),
+            other => format!("of type {}", other.type_name()),
+        };
+        if !known.contains(&name.as_str()) {
+            return Err(Error::runtime(format!(
+                "{operation}: unknown option {name}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn busy_timeout(options: Option<Table>, operation: &str) -> mlua::Result<Duration> {
+    let Some(options) = options else {
+        return Ok(DEFAULT_BUSY_TIMEOUT);
+    };
+    check_options(&options, operation, &["busy_timeout_ms"])?;
+    let millis = match options.raw_get::<Value>("busy_timeout_ms")? {
+        Value::Nil => return Ok(DEFAULT_BUSY_TIMEOUT),
+        Value::Integer(n) => n as f64,
+        Value::Number(n) => n,
+        _ => f64::NAN,
+    };
+    if !millis.is_finite() || millis < 0.0 {
+        return Err(Error::runtime(format!(
+            "{operation}: busy_timeout_ms must be a finite number of milliseconds, zero or greater"
+        )));
+    }
+    // The cast saturates. The host deadline still bounds a very long wait.
+    Ok(Duration::from_millis(millis as u64))
+}
+
+fn transaction_mode(options: Option<Table>) -> mlua::Result<Option<TransactionBehavior>> {
+    let Some(options) = options else {
+        return Ok(None);
+    };
+    check_options(&options, "db:transaction", &["mode"])?;
+    match options.raw_get::<Value>("mode")? {
+        Value::Nil => Ok(None),
+        Value::String(mode) if mode == "deferred" => Ok(Some(TransactionBehavior::Deferred)),
+        Value::String(mode) if mode == "immediate" => Ok(Some(TransactionBehavior::Immediate)),
+        _ => Err(Error::runtime(
+            "db:transaction: mode must be \"deferred\" or \"immediate\"",
+        )),
+    }
+}
+
+/// Classify a caught error as a SQLite lock failure, by the primary result
+/// code. `busy`: another connection holds the lock, and retrying the whole
+/// call is reasonable. `locked`: a conflict inside one connection or between
+/// shared-cache connections. Any other value returns `nil`.
+pub fn failure(lua: &Lua, value: Value) -> mlua::Result<Option<Table>> {
+    let Value::Error(error) = value else {
+        return Ok(None);
+    };
+    let Some(cause) = error.downcast_ref::<rusqlite::Error>() else {
+        return Ok(None);
+    };
+    let kind = match cause.sqlite_error_code() {
+        Some(ErrorCode::DatabaseBusy) => "busy",
+        Some(ErrorCode::DatabaseLocked) => "locked",
+        _ => return Ok(None),
+    };
+    let details =
+        lua.create_table_from([("kind", kind.to_owned()), ("message", cause.to_string())])?;
+    details.set_readonly(true);
+    Ok(Some(details))
 }
 
 fn check_statement(mut sql: &str) -> mlua::Result<()> {
@@ -508,17 +633,40 @@ fn decode(lua: &Lua, value: ValueRef<'_>) -> mlua::Result<Value> {
 /// Consume a host-supplied connection and expose it for one synchronous call.
 /// Fino replaces the connection's authorizer and progress hooks. The
 /// connection closes when the scope ends, and escaped Lua handles expire.
+/// The connection keeps its busy handler, so its lock waits are not bounded
+/// by the Fino deadline. Use [`with_connection_with_options`] for that.
 pub fn with_connection<R>(
     lua: &Lua,
     connection: Connection,
     use_connection: impl FnOnce(AnyUserData) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
-    let mut database = Database::new(connection)?;
+    with_connection_with_options(
+        lua,
+        connection,
+        ConnectionOptions::default(),
+        use_connection,
+    )
+}
+
+/// [`with_connection`] with opt-in settings. A busy timeout replaces the
+/// connection's busy handler with one bounded by the active Fino deadline.
+pub fn with_connection_with_options<R>(
+    lua: &Lua,
+    connection: Connection,
+    options: ConnectionOptions,
+    use_connection: impl FnOnce(AnyUserData) -> mlua::Result<R>,
+) -> mlua::Result<R> {
+    let mut database = Database::with_options(connection, options)?;
     lua.scope(|scope| use_connection(scope.create_userdata_ref_mut(&mut database)?))
 }
 
-fn with_reader(lua: &Lua, connection: Connection, callback: Function) -> mlua::Result<MultiValue> {
-    let db = Database::new(connection)?;
+fn with_reader(
+    lua: &Lua,
+    connection: Connection,
+    options: ConnectionOptions,
+    callback: Function,
+) -> mlua::Result<MultiValue> {
+    let db = Database::with_options(connection, options)?;
     lua.scope(|scope| {
         let reader = lua.create_table()?;
         reader.raw_set(
@@ -695,25 +843,33 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     ] {
         provider.raw_set(
             method,
-            lua.create_function(move |lua, (path, callback): (Value, Function)| {
-                InterruptHandle::check_active()?;
-                let operation = if method == "with_open" {
-                    "sqlite.with_open"
-                } else {
-                    "sqlite.with_read_only"
-                };
-                let path = path_string(&path, operation)?;
-                if path.is_empty() || path.starts_with("file:") {
-                    return Err(Error::runtime("SQLite opener expects a path or :memory:"));
-                }
-                let connection =
-                    Connection::open_with_flags(&*path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-                        .map_err(Error::external)?;
-                if flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
-                    return with_reader(lua, connection, callback);
-                }
-                with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
-            })?,
+            lua.create_function(
+                move |lua, (path, callback, options): (Value, Function, Option<Table>)| {
+                    InterruptHandle::check_active()?;
+                    let operation = if method == "with_open" {
+                        "sqlite.with_open"
+                    } else {
+                        "sqlite.with_read_only"
+                    };
+                    let path = path_string(&path, operation)?;
+                    if path.is_empty() || path.starts_with("file:") {
+                        return Err(Error::runtime("SQLite opener expects a path or :memory:"));
+                    }
+                    let options = ConnectionOptions::default()
+                        .busy_timeout(busy_timeout(options, operation)?);
+                    let connection = Connection::open_with_flags(
+                        &*path,
+                        flags | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    )
+                    .map_err(Error::external)?;
+                    if flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                        return with_reader(lua, connection, options, callback);
+                    }
+                    with_connection_with_options(lua, connection, options, |db| {
+                        callback.call::<MultiValue>(db)
+                    })
+                },
+            )?,
         )?;
     }
     #[cfg(unix)]
@@ -748,6 +904,7 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
             })
         })?,
     )?;
+    provider.raw_set("failure", lua.create_function(failure)?)?;
     provider.set_readonly(true);
     ctx.raw_set("sqlite", provider)
 }
