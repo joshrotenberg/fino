@@ -9,6 +9,9 @@
 //!     --test conformance -- --include-ignored --nocapture
 //! ```
 //!
+//! The limits that Fino sets on purpose are in `docs/guide/json.md`,
+//! `docs/guide/toml-yaml.md` and `docs/guide/csv.md`.
+//!
 //! Every deviation has an entry with a reason in a `KNOWN_*` list. A deviation
 //! that is not listed fails the test, and so does an entry that no longer
 //! deviates.
@@ -119,7 +122,7 @@ impl Module {
 #[derive(Default)]
 struct Report {
     passed: usize,
-    /// Documents that use something the README excludes, and are rejected.
+    /// Documents that use something the guide excludes, and are rejected.
     excluded: usize,
     deviations: BTreeMap<String, String>,
 }
@@ -367,7 +370,7 @@ fn toml_test() {
         }
         let expected = fs::read(root.join(name).with_extension("json")).unwrap();
         let expected: Json = serde_json::from_slice(&expected).unwrap();
-        // The README limits integers to those a Luau number holds exactly.
+        // The guide limits integers to those a Luau number holds exactly.
         if holds_unsafe_integer(&expected) {
             match result {
                 Err(error) if is_unsafe_integer(&error) => report.excluded += 1,
@@ -591,7 +594,7 @@ fn yaml_test_suite() {
     }
     println!(
         "yaml-test-suite: {unchecked} accepted cases have no expected value, \
-         {limits} invalid cases reach something the README excludes first"
+         {limits} invalid cases reach something the guide excludes first"
     );
     report.finish("yaml-test-suite", KNOWN_YAML);
 }
@@ -601,7 +604,7 @@ const KEY: &str = "mapping keys must be untagged scalar text without anchors";
 const DOCUMENTS: &str = "multiple YAML documents are unsupported";
 const LIMITS: &[&str] = &[NODE, KEY, DOCUMENTS];
 
-/// The error for a valid document that uses something the README excludes.
+/// The error for a valid document that uses something the guide excludes.
 fn outside_the_profile(events: &str) -> Option<&'static str> {
     let mut documents = 0;
     // Whether each open collection is a mapping, and how many nodes it has.
