@@ -384,3 +384,135 @@ fn assert_bundle_error(root: &Path, expected: &str) {
         assert!(error.contains(expected), "{error}");
     }
 }
+
+#[test]
+fn parser_recovery_reports_the_syntax_error_and_the_real_unused_local() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let fixture = "local x = 1\nlocal = 2\n";
+
+    for (mode, syntax_line) in [("", 2), ("--!strict\n", 3), ("--!nonstrict\n", 3)] {
+        fs::write(root.join("recovery.luau"), format!("{mode}{fixture}")).unwrap();
+        let payload = report(check(root, &["check", "--json", "recovery.luau"]), 1);
+        assert_eq!(payload["ok"], false);
+        let diagnostics = payload["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(), 2, "{payload}");
+        let syntax = &diagnostics[0];
+        assert_eq!(syntax["code"], "SyntaxError");
+        assert_eq!(syntax["severity"], "error");
+        assert_eq!(
+            syntax["message"],
+            "Expected identifier when parsing variable name, got '='"
+        );
+        assert_eq!(
+            syntax["range"]["start"],
+            json!({"line": syntax_line, "column": 7})
+        );
+        let lint = &diagnostics[1];
+        assert_eq!(lint["code"], "LocalUnused");
+        assert_eq!(lint["severity"], "warning");
+        assert_eq!(
+            lint["message"],
+            "Variable 'x' is never used; prefix with '_' to silence"
+        );
+    }
+
+    fs::write(root.join("recovery.luau"), fixture).unwrap();
+    let text = check(root, &["check", "recovery.luau"]);
+    assert_eq!(text.status.code(), Some(1));
+    assert!(text.stdout.is_empty());
+    let text = String::from_utf8(text.stderr).unwrap();
+    assert!(text.contains("recovery.luau:2:7: SyntaxError:"), "{text}");
+    assert!(text.contains("recovery.luau:1:7: LocalUnused:"), "{text}");
+    assert!(!text.contains("%error-id%"), "{text}");
+}
+
+#[test]
+fn multiple_recovery_names_do_not_hide_legal_names_or_string_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let prefix = r#"--!strict
+local error_id = 1
+local t = {["%error-id%"] = 1, ["%error-id%"] = 2}
+"#;
+    let recovered = format!(
+        "{prefix}local , = 1, 2\nlocal function () end\nlocal methods = {{}}\nfunction methods.() end\nfunction methods.() end\nreturn t, methods\n"
+    );
+    let valid = format!("{prefix}return t\n");
+
+    let payload = report(check(root, &["check", "--json", "-e", &recovered]), 1);
+    assert_eq!(payload["ok"], false);
+    let diagnostics = payload["diagnostics"].as_array().unwrap();
+    let (syntax, lints) = diagnostics.split_at(5);
+    let locations: Vec<_> = syntax
+        .iter()
+        .map(|diagnostic| {
+            assert_eq!(diagnostic["severity"], "error");
+            assert_eq!(diagnostic["code"], "SyntaxError");
+            diagnostic["range"]["start"].clone()
+        })
+        .collect();
+    assert_eq!(
+        locations,
+        [
+            json!({"line":4, "column":7}),
+            json!({"line":4, "column":9}),
+            json!({"line":5, "column":16}),
+            json!({"line":7, "column":18}),
+            json!({"line":8, "column":18}),
+        ]
+    );
+    assert_eq!(lints.len(), 2, "{payload}");
+    assert_eq!(lints[0]["code"], "LocalUnused");
+    assert_eq!(
+        lints[0]["message"],
+        "Variable 'error_id' is never used; prefix with '_' to silence"
+    );
+    assert_eq!(lints[1]["code"], "TableLiteral");
+    assert_eq!(
+        lints[1]["message"],
+        "Table field '%error-id%' is a duplicate; previously defined at line 3"
+    );
+    let payload = report(check(root, &["check", "--json", "-e", &valid]), 0);
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["diagnostics"], json!(lints));
+}
+
+#[test]
+fn only_real_function_names_get_named_return_lints_during_recovery() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = r#"--!nonstrict
+local function real() if math.random() > 0.5 then return 1 end end
+local function () g = 1; print(g); if math.random() > 0.5 then return 1 end end
+return real
+"#;
+    let payload = report(check(root, &["check", "--json", "-e", source]), 1);
+    let diagnostics = payload["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 3, "{payload}");
+    assert_eq!(diagnostics[0]["code"], "SyntaxError");
+    assert_eq!(
+        diagnostics[0]["range"]["start"],
+        json!({"line":3, "column":16})
+    );
+    let lint = &diagnostics[1];
+    assert_eq!(lint["code"], "ImplicitReturn");
+    assert_eq!(lint["severity"], "warning");
+    assert!(
+        lint["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Function 'real' can implicitly return no values"),
+        "{lint}"
+    );
+    let global = &diagnostics[2];
+    assert_eq!(global["code"], "GlobalUsedAsLocal");
+    assert_eq!(global["severity"], "warning");
+    assert!(
+        global["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Global 'g' "),
+        "{global}"
+    );
+}
