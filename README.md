@@ -137,7 +137,7 @@ A prebuilt Fino runner can package a script for its own platform. Give the build
 
 With `fino` on `PATH`, [build and relocate a two-file Luau program](docs/standalone.md) without a checkout.
 
-From a release build, try line-total with the runner and inputs copied outside the checkout.
+From a release build, try line-total with the runner and inputs copied outside the checkout. A runner built with `--profile dist` (in `target/dist`) is a third smaller, and so is each executable it builds.
 
 ```sh
 cargo build --release --locked

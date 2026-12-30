@@ -15,16 +15,22 @@ artifact. Windows has its own compatibility lane in the
 ## Local rehearsal
 
 Use Python 3.11 or newer and a native Rust 1.100.1 toolchain. From the
-checkout root, build the release runner and exercise a staged copy.
+checkout root, build the runner and exercise a staged copy. The Linux lane
+ships the `dist` profile: whole-program optimization and no symbol table make
+the runner a third smaller and quicker to start, and its build takes about
+twice as long. The macOS lane stays on `release` until its
+[native notice evidence](notice-draft/native-evidence.md) is collected again
+for such a build; use `--release` and `target/release/fino` there.
 
 ```sh
-cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite
-python3 release/candidate.py --runner target/release/fino
+cargo +1.100.1 build --locked --profile dist -p fino --bin fino --features mcp,sqlite
+python3 release/candidate.py --runner target/dist/fino
 ```
 
 The smoke uses a temporary installation, home and empty PATH directory outside
 the checkout. It checks the example, project task, checker diagnostics,
-ordinary Luau, interactive interruption, MCP discovery and invocation, and SQLite.
+ordinary Luau, a runtime error's traceback, a JSON round trip, interactive
+interruption, MCP discovery and invocation, and SQLite.
 It builds the bundled example in source and bytecode formats, removes the staged
 runner and author source, then launches each relocated app four times. Reports
 show the first launch and the next three separately with normal OS caches.
@@ -42,7 +48,7 @@ matching the checked-in revision. Use the local staged-runner command above
 while the target notices are pending. [Release checklist](https://github.com/joshrotenberg/fino/issues/137)
 
 ```sh
-python3 release/candidate.py --runner target/release/fino --output /path/to/new-candidate-directory
+python3 release/candidate.py --runner target/dist/fino --output /path/to/new-candidate-directory
 ```
 
 The helper checks archive paths, file modes, and contents, then runs the installed

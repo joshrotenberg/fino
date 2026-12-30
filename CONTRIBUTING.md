@@ -12,6 +12,8 @@ cargo run --quiet --locked -p fino -- crates/fino/examples/runtime-compat/fino-t
 
 The check succeeds silently. The script encodes a configuration, decodes it again, and prints `configuration round trip`.
 
+On x86-64 GNU/Linux the [build script](crates/fino/build.rs) links the compiler's `libstdc++.a` and `libgcc_eh.a` into the `fino` binary, because loading the shared copies adds about 0.5 ms to every start. Without those archives the binary uses the shared libraries. Set `FINO_DEFAULT_LINK=1` to leave the link alone, for example for a distribution package. Tests, examples and embedders always link the default way. Build the runner to install with `cargo build --locked --profile dist -p fino`; it is a third smaller than a `--release` build and takes about twice as long to build.
+
 ## Find the code
 
 - [crates/fino](crates/fino) contains the active Luau CLI and Rust library. A downstream Rust project should point its Cargo path dependency at this member. Keep the checkout layout intact. Fino’s [build script](crates/fino/build.rs) reads the repository’s Cargo.lock to identify its bytecode ABI and compiles the [vendored Luau analyzer](vendor/luau-analysis).
