@@ -2,6 +2,7 @@
 -- fino: script
 -- Print which of the given ports on this machine accept connections.
 -- Checks 127.0.0.1 and fails when no port is open.
+-- A port that gives no answer holds the script up until the system gives up, which can take minutes.
 -- Usage: fino port-scan.luau PORT|FIRST-LAST [...]
 -- Replaces: `for p in 3000 5432 8080; do nc -z 127.0.0.1 $p && echo $p; done` (shell)
 local host = require("@fino/host")

@@ -1,7 +1,7 @@
 --!strict
 -- fino: script
 -- Apply numbered .sql files to a SQLite database, each one once and in order.
--- Files are named like 001-create-users.sql. Each one runs in a transaction, so it cannot hold BEGIN or PRAGMA.
+-- Files are named like 001-create-users.sql. Each one runs in a transaction, so it cannot hold BEGIN, PRAGMA or SELECT.
 -- Usage: fino sqlite-migrate.luau DATABASE DIRECTORY
 -- Replaces: `for f in migrations/*.sql; do sqlite3 app.db < "$f"; done` (shell)
 local fs = require("@fino/fs")

@@ -103,3 +103,11 @@ stderr_contains = "users.sql does not start with a number"
 name = "usage"
 status = 1
 stderr_contains = "usage: sqlite-migrate.luau"
+
+[[case]]
+name = "semicolons in quoted names"
+args = ["app.db", "migrations"]
+stdout = "applied 1-names.sql\n1 applied, 0 already there\n"
+changed = ["app.db"]
+[case.files]
+"migrations/1-names.sql" = "CREATE TABLE \"a;'\" (x);\nCREATE TABLE `b;'` (x);\nCREATE TABLE [c;'] (x);\n"
