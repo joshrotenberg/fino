@@ -770,7 +770,8 @@ fn intact_builtins(lua: &Lua) -> mlua::Result<Option<Table>> {
 /// loops. The `fino` command does this for the VMs it creates.
 ///
 /// From then on, assigning to a field of a builtin library such as
-/// `math.floor` raises Luau's read-only table error. The global table itself
+/// `math.floor`, or of the metatable that strings share, raises Luau's
+/// read-only table error. The global table itself
 /// is left as it is: it keeps its builtins, its metatable and its other
 /// globals, and all of them stay readable and writable through `_G` and
 /// `Lua::globals`. A module can still assign any global name in its own
@@ -812,6 +813,10 @@ pub fn freeze_builtins(lua: &Lua) -> mlua::Result<()> {
         if let Value::Function(function) = globals.raw_get(name)? {
             builtins.raw_set(name, function)?;
         }
+    }
+    // Strings reach their methods through this metatable.
+    if let Some(strings) = lua.type_metatable::<mlua::LuaString>() {
+        strings.set_readonly(true);
     }
     builtins.set_readonly(true);
     // Lets the loader bind imports to this table. See `load_chunk`.

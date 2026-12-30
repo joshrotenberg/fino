@@ -170,8 +170,8 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let mut protocol_out = super::cli_output::reserve_stdout()?;
     let lua = Lua::new();
     // A tool sees the same read-only builtins here as under `fino tool.luau`.
-    // No call can change a library, and the builtins' names in the global
-    // table are put back after each call.
+    // No call can change a library or the metatable that strings share, and
+    // the builtins' names in the global table are put back after each call.
     fino::freeze_builtins(&lua)?;
     let deadline = Rc::new(Cell::new(None::<Instant>));
     let vm_deadline = deadline.clone();

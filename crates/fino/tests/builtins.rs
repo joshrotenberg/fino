@@ -40,6 +40,10 @@ fn the_cli_rejects_assignments_to_library_members() {
             "attempt to modify a readonly table",
         ),
         (
+            "getmetatable('').__index = {upper = function() return 'patched' end}",
+            "attempt to modify a readonly table",
+        ),
+        (
             "table.insert(rawget(_G, 'math'), 1)",
             "attempt to modify a readonly table",
         ),

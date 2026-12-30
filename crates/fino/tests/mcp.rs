@@ -289,6 +289,8 @@ return {
     run = function(args)
         local replaced = pcall(function()
             string.upper = function() return "patched" end
+        end) or pcall(function()
+            getmetatable("").__index = {upper = function() return "patched" end}
         end)
         -- What an earlier call left under the builtins' names.
         local found = rawget(_G, "type")(1) .. " " .. tostring(rawget(_G, "string") == string)
