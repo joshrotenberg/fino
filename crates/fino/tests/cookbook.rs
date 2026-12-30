@@ -352,6 +352,22 @@ fn sqlite_counter_keeps_its_count_between_runs() {
         "{stderr}"
     );
     assert_eq!(pragma("SELECT count FROM visits WHERE name = 'ada'"), 2);
+
+    // A newer release may have dropped a table this script knows. The refusal
+    // must not bring it back.
+    let newer = dir.path().join("newer.db");
+    let newer_file = rusqlite::Connection::open(&newer).unwrap();
+    newer_file
+        .execute_batch("CREATE TABLE totals (n INTEGER); PRAGMA user_version = 3")
+        .unwrap();
+    let refused = run("sqlite-counter.luau", &[newer.to_str().unwrap(), "ada"], "");
+    assert!(!refused.status.success());
+    let tables: String = newer_file
+        .query_row("SELECT group_concat(name) FROM sqlite_schema", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(tables, "totals");
 }
 
 #[cfg(feature = "sqlite")]
