@@ -78,6 +78,9 @@ impl Artifact {
         if manifest.version != 1 || manifest.capabilities.len() > 1 {
             return Err("unsupported MCP artifact manifest".into());
         }
+        if manifest.tool.replaced_timeout.is_some() {
+            return Err("this MCP artifact records timeout_ms, which was replaced by timeout, in seconds. Change its source and publish it again".into());
+        }
         let source = &bytes[source_offset..];
         if checksum(source) != manifest.source_sha256 {
             return Err("MCP artifact source checksum mismatch".into());
@@ -118,7 +121,7 @@ impl Artifact {
         let (definition, handler) = Definition::read_with_timeout(
             lua,
             &entry.exports,
-            self.manifest.tool.timeout_ms.is_some(),
+            self.manifest.tool.timeout.is_some(),
         )?;
         if definition != self.manifest.tool {
             return Err("MCP artifact tool definition does not match its manifest".into());

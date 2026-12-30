@@ -1,5 +1,6 @@
 #[cfg(unix)]
 mod cli_debug;
+mod cli_doc;
 mod cli_input;
 #[cfg(unix)]
 mod cli_output;
@@ -24,7 +25,7 @@ use std::{
 };
 
 use fino::{
-    Entry, InlineLanguage, InterruptHandle, Interrupted, LoadedFile,
+    Entry, InlineLanguage, InterruptHandle, Interrupted, LoadedFile, ScriptExit,
     mlua::{self, ErrorContext, Function, Lua, Table, Value},
 };
 
@@ -42,6 +43,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino check [--json] [--lang luau] -e SOURCE
        fino convert [--json] --from lua51|lua54 FILE
        fino build [--bytecode] FILE -o APP
+       fino doc [MODULE | MODULE.NAME]
        fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
        fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT
@@ -70,6 +72,11 @@ fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
         Ok(status) => status,
         Err(e) => {
+            let error = e.downcast_ref::<mlua::Error>();
+            if let Some(exit) = error.and_then(ScriptExit::from_error) {
+                report_exit(exit);
+                return ExitCode::from(exit.status());
+            }
             let message = e.to_string();
             let mut stderr = io::stderr().lock();
             let _ = writeln!(stderr, "{message}");
@@ -78,7 +85,7 @@ fn main() -> ExitCode {
             if message.contains("attempt to modify a readonly table") {
                 let _ = writeln!(stderr, "{READONLY_HINT}");
             }
-            if e.downcast_ref::<mlua::Error>()
+            if error
                 .and_then(mlua::Error::downcast_ref::<Interrupted>)
                 .is_some()
             {
@@ -88,6 +95,23 @@ fn main() -> ExitCode {
             }
         }
     }
+}
+
+/// Report a script's exit. Output errors do not change the status it chose.
+fn report_exit(exit: &ScriptExit) {
+    let _ = io::stdout().lock().flush();
+    if let Some(line) = exit_line(exit) {
+        let _ = io::stderr().lock().write_all(&line);
+    }
+}
+
+/// A script's exit message, ending in a newline.
+fn exit_line(exit: &ScriptExit) -> Option<Vec<u8>> {
+    let mut line = exit.message()?.to_vec();
+    if !line.ends_with(b"\n") {
+        line.push(b'\n');
+    }
+    Some(line)
 }
 
 fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
@@ -138,6 +162,7 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             return Err("MCP is only available for direct script runs".into());
         }
         Some("convert") => convert(rest)?,
+        Some("doc") => cli_doc::run(rest)?,
         Some("build") => build(rest, namespaces)?,
         Some("tasks") => project_tasks(rest, mcp)?,
         Some("repl") if rest == ["--stdio"] || rest == ["--stdio", "--jsonrpc"] => {
@@ -597,7 +622,15 @@ fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
             });
             interrupt.check()?;
             if let Err(error) = result {
-                writeln!(io::stderr().lock(), "{error}")?;
+                match error
+                    .downcast_ref::<mlua::Error>()
+                    .and_then(ScriptExit::from_error)
+                {
+                    Some(exit) => {
+                        report_exit(exit);
+                    }
+                    None => writeln!(io::stderr().lock(), "{error}")?,
+                }
             }
             watcher.wait(&interrupt)?;
         }
@@ -640,7 +673,15 @@ fn run_project_plan(
                     let (function, _) = entry_function(lua, file, entry, select)?;
                     function.call::<()>((&ctx, arguments(lua, args)?))
                 };
-                execute().with_context(|_| format!("project task {name:?}"))?;
+                let result = execute();
+                match interrupt.take_exit() {
+                    // Status 0 completes this task. The tasks that depend on it still run.
+                    Some(exit) if exit.status() == 0 => {
+                        report_exit(&exit);
+                    }
+                    Some(exit) => return Err(mlua::Error::external(exit)),
+                    None => result.with_context(|_| format!("project task {name:?}"))?,
+                }
             }
             Ok(())
         })?;
@@ -681,7 +722,27 @@ fn cli_context(
         input.install(lua, &io)?;
     }
     ctx.raw_set("io", io)?;
-    ctx.raw_set("env", fino::environment(lua, |name| env::var_os(name))?)?;
+    let environment = fino::environment(lua, |name| env::var_os(name))?;
+    environment.raw_set(
+        "names",
+        lua.create_function(|lua, ()| {
+            let mut names = Vec::new();
+            for (name, _) in env::vars_os() {
+                let name = name.into_string().map_err(|_| {
+                    mlua::Error::runtime("env.names: environment contains a non-UTF-8 name")
+                })?;
+                // Windows stores per-drive working directories as entries like =C:.
+                if cfg!(windows)
+                    && matches!(name.as_bytes(), [b'=', b'A'..=b'Z' | b'a'..=b'z', b':'])
+                {
+                    continue;
+                }
+                names.push(name);
+            }
+            lua.create_sequence_from(names)
+        })?,
+    )?;
+    ctx.raw_set("env", environment)?;
     #[cfg(feature = "sqlite")]
     fino::sqlite::install(lua, &ctx)?;
     #[cfg(feature = "mcp")]

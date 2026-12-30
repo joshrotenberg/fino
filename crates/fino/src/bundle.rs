@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Entry, LoadedFile, PreparedEntry, introspection,
     modules::{self, ModuleId, SourceFiles, imports::bundle_imports},
-    stdlib::NativeModule,
+    stdlib::{self, NativeModule},
 };
 
 /// Versioned header followed by a little-endian manifest length, the JSON
@@ -440,10 +440,13 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
     }
     let loader = take(&mut bytes, manifest.loader_size)?;
     let (mode, support) = loader_chunk(manifest.bytecode_abi.as_deref(), loader)?;
+    let support_environment = modules::empty_environment(lua)?;
+    stdlib::mark_environment(lua, &support_environment)?;
     let (make_require, load_module): (Function, Function) = lua
         .load(support)
         .set_mode(mode)
         .set_name("=Fino bundle loader")
+        .set_environment(support_environment)
         .call(())?;
 
     let records: Vec<Table> = (0..manifest.modules.len())
@@ -477,6 +480,9 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
                     .flatten()
             }) {
                 introspection::remember(lua, &environment, &chunk_name, source)?;
+                if stdlib::is_shipped_source(&module.name, source) {
+                    stdlib::mark_environment(lua, &environment)?;
+                }
             }
             if id == 0 {
                 // The entry runs next. The loader compiles every other
