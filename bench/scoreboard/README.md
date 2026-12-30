@@ -213,4 +213,4 @@ To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable
 - The harness keeps the first 4 MiB of a program's output and drops the rest.
 - What other processes used is measured from `/proc/stat`. On a system without it, only the load average is recorded and no cell is marked.
 - Without the stock `luau` column (`--runtimes` without `luau`), the suite takes the standalone programs to be those at least one runtime did not fail.
-- The nightly workflow in `.github/workflows/scoreboard.yml` has not been run yet. Hosted runners are shared machines and will produce noisier numbers than a dedicated one.
+- The nightly workflow in `.github/workflows/scoreboard.yml` has not been run yet. Hosted runners are shared machines and will produce noisier numbers than a dedicated one. It measures the tip of `main` as a build under test, with no baseline, so it fails until Fino finishes 1,000,000 tasks within the limit and decodes `twitter.json`.

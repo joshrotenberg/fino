@@ -26,11 +26,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # the job runs downloaded runtime binaries
-      - name: Test the ranking, the suite summary and the fetch filter
+      - name: Test the ranking, the suite rules, the exit status, the page and the fetch filter
         run: python3 -m unittest discover -s bench/scoreboard -v
       - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends hyperfine wrk time
       - run: rustup toolchain install 1.100.1 --profile minimal
       - run: cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite
+      # The build is a column under test: no --baseline, so nothing Fino fails is
+      # excused and the job fails until main passes every row.
       - name: Run the scoreboard
         env:
           QUICK: ${{ inputs.quick && '--quick' || '' }}
