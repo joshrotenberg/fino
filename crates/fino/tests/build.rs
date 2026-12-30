@@ -11,6 +11,9 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+#[path = "support/relocation.rs"]
+mod relocation;
+
 /// Luau's native print and the piped REPL write through text-mode stdout,
 /// which ends lines with CRLF on Windows (#213). Compare against LF there.
 fn lf(stdout: &[u8]) -> Vec<u8> {
@@ -58,7 +61,7 @@ fn verify_relocation(options: &[&str]) {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
     let runner = root.join(format!("prebuilt-fino{EXE_SUFFIX}"));
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner).unwrap();
+    relocation::copy_runner(&runner).unwrap();
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total");
     let script_dir = root.join("line-total");
     fs::create_dir(&script_dir).unwrap();
@@ -211,7 +214,7 @@ fn relocated_bundles_resolve_external_tools_at_launch() {
 
     let project = tempfile::tempdir().unwrap();
     let runner = project.path().join("prebuilt-fino");
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner).unwrap();
+    relocation::copy_runner(&runner).unwrap();
     fs::write(
         project.path().join("main.luau"),
         r#"--!strict
@@ -291,7 +294,7 @@ exit 7
 fn relocated_bundles_preserve_bytes_from_a_static_module() {
     let project = tempfile::tempdir().unwrap();
     let runner = project.path().join(format!("prebuilt-fino{EXE_SUFFIX}"));
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner).unwrap();
+    relocation::copy_runner(&runner).unwrap();
     let entry = project.path().join("entry.luau");
     fs::write(
         &entry,
