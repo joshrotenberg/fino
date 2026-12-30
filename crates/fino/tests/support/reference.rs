@@ -362,7 +362,7 @@ fn required(expression: &Expression) -> Option<String> {
 }
 
 enum Local {
-    Function(FunctionBody),
+    Function(Box<FunctionBody>),
     Value(Option<TypeInfo>, Expression),
 }
 
@@ -527,7 +527,7 @@ fn parse_module(declarations: &Declarations, spec: &str, source: &str) -> Option
             Stmt::LocalFunction(function) => {
                 locals.insert(
                     name(function.name()),
-                    Local::Function(function.body().clone()),
+                    Local::Function(Box::new(function.body().clone())),
                 );
             }
             Stmt::LocalAssignment(assignment) => {
