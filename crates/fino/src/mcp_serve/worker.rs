@@ -37,6 +37,7 @@ impl Drop for CancelOnDrop {
 struct Call {
     args: Json,
     reply: oneshot::Sender<CallToolResult>,
+    peer: CancellationToken,
     cancelled: CancellationToken,
     interrupt: InterruptHandle,
 }
@@ -91,6 +92,7 @@ pub(super) fn start<'scope, 'env>(
                 let call = Call {
                     args,
                     reply,
+                    peer: peer.clone(),
                     cancelled: cancel.cancelled.clone(),
                     interrupt: cancel.interrupt.clone(),
                 };
@@ -103,8 +105,9 @@ pub(super) fn start<'scope, 'env>(
                     })
                 };
                 Ok(tokio::select! {
-                    result = invoke => result,
+                    biased;
                     _ = peer.cancelled() => CallToolResult::error("tool execution cancelled"),
+                    result = invoke => result,
                 })
             }
         })
@@ -143,12 +146,13 @@ fn execute(lua: &Lua, ctx: &Table, handler: &Function, call: Call, deadline: Dur
     let Call {
         args,
         reply,
+        peer,
         cancelled,
         interrupt,
     } = call;
     interrupt.install_vm_hook(lua);
     let result = interrupt.run_until(Instant::now() + deadline, || {
-        if cancelled.is_cancelled() {
+        if cancelled.is_cancelled() || peer.is_cancelled() {
             return Err(mlua::Error::external(Interrupted));
         }
         let args = fino::json_to_luau(lua, args)?;
