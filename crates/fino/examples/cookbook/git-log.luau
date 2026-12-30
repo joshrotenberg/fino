@@ -2,6 +2,7 @@
 -- fino: script
 -- Wrap an external command and reshape its output as JSON.
 -- Usage: fino git-log.luau [COUNT]
+-- Replaces: `git log -5 --format=%h%x09%an%x09%s | jq -R 'split("\t")'` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")

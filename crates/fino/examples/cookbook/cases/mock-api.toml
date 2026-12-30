@@ -1,0 +1,75 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "serves the replies and logs each request"
+args = ["routes.json"]
+stop = true
+stdout_matches = '''serving routes\.json at http://127\.0\.0\.1:\d+
+GET /users/1 200
+GET /users\?page=2 200
+GET /users\?page=9 200
+POST /users 201
+DELETE /users/1 204
+GET /nope 404
+'''
+[case.files]
+"routes.json" = '''
+{
+  "GET /users/1": {"body": {"name": "Ada"}},
+  "GET /users": {"body": ["first"]},
+  "GET /users?page=2": {"body": ["second"]},
+  "POST /users": {"status": 201, "body": null},
+  "DELETE /users/1": {"status": 204}
+}
+'''
+[[case.client]]
+path = "/users/1"
+response = '{"name":"Ada"}'
+response_headers = { content-type = "application/json" }
+[[case.client]]
+path = "/users?page=2"
+response = '["second"]'
+[[case.client]]
+path = "/users?page=9"
+response = '["first"]'
+[[case.client]]
+path = "/users"
+method = "POST"
+body = "{}"
+status = 201
+response = "null"
+[[case.client]]
+path = "/users/1"
+method = "DELETE"
+status = 204
+[[case.client]]
+path = "/nope"
+status = 404
+response = '{"error":"no reply for GET /nope"}'
+
+[[case]]
+name = "route without a method"
+args = ["routes.json"]
+files = { "routes.json" = '{"/users": {}}' }
+status = 1
+stderr_contains = 'routes.json: "/users" must look like "GET /path"'
+
+[[case]]
+name = "status that is text"
+args = ["routes.json"]
+files = { "routes.json" = '{"GET /": {"status": "ok"}}' }
+status = 1
+stderr_contains = 'routes.json: the status for "GET /" must be a whole number from 200 to 599'
+
+[[case]]
+name = "array instead of an object"
+args = ["routes.json"]
+files = { "routes.json" = "[]" }
+status = 1
+stderr_contains = "routes.json must hold a JSON object"
+
+[[case]]
+name = "missing file"
+args = ["routes.json"]
+status = 1
+stderr_contains = "routes.json"

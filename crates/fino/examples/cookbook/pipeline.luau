@@ -3,6 +3,7 @@
 -- Run a shell-style pipeline with a deadline: count unique words in a file.
 -- Words are compared as bytes.
 -- Usage: fino pipeline.luau FILE
+-- Replaces: `tr -s '[:space:]' '\n' < FILE | sort -u | wc -l` (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")

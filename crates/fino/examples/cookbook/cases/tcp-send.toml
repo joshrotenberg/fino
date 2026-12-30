@@ -1,0 +1,27 @@
+job = "HTTP and networking"
+
+# The local server speaks HTTP, so the line is a whole request.
+[[case]]
+name = "first line of the reply"
+args = ["localhost", "{http_port}", "GET /ping HTTP/1.1\r\nHost: localhost\r\n\r"]
+http = [{ path = "/ping", body = "pong\n" }]
+stdout_matches = 'HTTP/1\.1 200.*'
+
+[[case]]
+name = "no reply in time"
+args = ["127.0.0.1", "{http_port}", "GET /ping HTTP/1.1\r\nHost: localhost\r\n\r", "0.2"]
+http = [{ path = "/ping", delay_ms = 1000 }]
+status = 1
+stderr_contains = "evaluation deadline exceeded"
+
+[[case]]
+name = "nothing listening"
+args = ["127.0.0.1", "{closed_port}", "PING"]
+status = 1
+stderr_contains = "refused"
+
+[[case]]
+name = "no line"
+args = ["127.0.0.1", "6379"]
+status = 1
+stderr_contains = "usage: tcp-send.luau"
