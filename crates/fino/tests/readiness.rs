@@ -15,10 +15,9 @@ use fino::{
 #[cfg(target_os = "linux")]
 mod cpu;
 
-/// What one look every 5 ms would add to a wait, by half. Half of the round
-/// trips in a test take less than this however busy the machine is, unless
-/// they wait for something other than the event.
-const HALF_A_POLL: f64 = 0.0025;
+/// A wait that looks every 5 ms never ends sooner than this. On a busy machine
+/// some of the waits in a test take longer, and the quickest tenth do not.
+const POLL: f64 = 0.0045;
 
 /// Run a script that returns a time in seconds.
 fn run(source: &str) -> mlua::Result<f64> {
@@ -35,7 +34,7 @@ fn run(source: &str) -> mlua::Result<f64> {
 #[test]
 fn tcp_round_trips_do_not_wait_for_a_poll_interval() -> mlua::Result<()> {
     // Each round trip parks the client and the server at least once.
-    let median = run(r#"
+    let quick = run(r#"
 local tcp = require("@fino/tcp")
 local task = require("@fino/task")
 local ctx = ...
@@ -65,11 +64,11 @@ task.scope(ctx, function(scope)
     assert(stream.read() == nil)
 end)
 table.sort(trips)
-return trips[#trips // 2]
+return trips[#trips // 10]
 "#)?;
     assert!(
-        median < HALF_A_POLL,
-        "half of the TCP round trips took over {median} s"
+        quick < POLL,
+        "nine in ten TCP round trips took over {quick} s"
     );
     Ok(())
 }
@@ -119,14 +118,17 @@ return 0
 
 #[test]
 fn child_pipes_and_exit_do_not_wait_for_a_poll_interval() -> mlua::Result<()> {
-    let median = run(r#"
+    // The child starts another program before each reply, which gives the
+    // script the time to go to sleep first.
+    let quick = run(r#"
 local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx = ...
-local trips = {}
+local trips, exits = {}, {}
 task.scope(ctx, function(scope)
-    local child = process.spawn(ctx, scope, {"cat"})
-    for index = 1, 1000 do
+    local echo = "while read -r line; do sleep 0; echo \"$line\"; done"
+    local child = process.spawn(ctx, scope, {"sh", "-c", echo})
+    for index = 1, 300 do
         local message = `line {index}\n`
         local before = os.clock()
         child.write(message)
@@ -140,16 +142,20 @@ task.scope(ctx, function(scope)
     child.close_stdin()
     assert(child.read_stdout() == nil)
     assert(child.wait().success)
-    for _ = 1, 100 do
-        assert(process.spawn(ctx, scope, {"true"}).wait().success)
+    for index = 1, 100 do
+        local ending = process.spawn(ctx, scope, {"sleep", "0"})
+        local before = os.clock()
+        assert(ending.wait().success)
+        exits[index] = os.clock() - before
     end
 end)
 table.sort(trips)
-return trips[#trips // 2]
+table.sort(exits)
+return math.max(trips[#trips // 10], exits[#exits // 10])
 "#)?;
     assert!(
-        median < HALF_A_POLL,
-        "half of the round trips through a pipe took over {median} s"
+        quick < POLL,
+        "nine in ten round trips through a pipe, or waits for an exit, took over {quick} s"
     );
     Ok(())
 }

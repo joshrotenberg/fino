@@ -220,19 +220,12 @@ task.scope(ctx, function(scope)
                 writer.close()
             elseif target == "/quiet" then
                 -- The CPU the thread uses while this response stays open for
-                -- ten seconds, and what one run of the collector costs.
+                -- ten seconds, and how often it goes back to sleep.
                 local writer = exchange.respond(200)
                 writer.write("cpu ")
-                local before = cpu()
+                local before, slept = cpu(), sleeps()
                 scope.wait(10)
-                local used = cpu() - before
-                local run = math.huge
-                for _ = 1, 3 do
-                    before = cpu()
-                    collectgarbage("collect")
-                    run = math.min(run, cpu() - before)
-                end
-                writer.write(`{used} {run}`)
+                writer.write(`{cpu() - before} {sleeps() - slept}`)
                 writer.close()
             elseif target == "/spoil" then
                 -- Report the request as it arrived, then change every part
@@ -1166,15 +1159,11 @@ fn a_peer_that_stops_reading_a_closing_response_is_closed() {
 /// Ask for `blocks` blocks of 10,000 bytes and take `rate` bytes a second
 /// in steady small reads. Returns the body bytes received and the time taken.
 fn trickle(addr: SocketAddr, blocks: usize, rate: usize) -> (usize, Duration) {
-    trickle_with(addr, blocks, rate, "Connection: close\r\n")
-}
-
-fn trickle_with(addr: SocketAddr, blocks: usize, rate: usize, field: &str) -> (usize, Duration) {
     let step = Duration::from_millis(50);
     // The socket keeps the buffers the system gives any client.
     let mut peer = TcpStream::connect(addr).unwrap();
     peer.set_read_timeout(Some(TIMEOUT)).unwrap();
-    let request = format!("GET /bytes/{blocks} HTTP/1.1\r\nHost: x\r\n{field}\r\n");
+    let request = format!("GET /bytes/{blocks} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     peer.write_all(request.as_bytes()).unwrap();
     let started = Instant::now();
     let mut buffer = vec![0; rate / 20];
@@ -1281,18 +1270,46 @@ fn a_peer_that_goes_away_with_a_response_unsent_frees_its_place_at_once() {
 
 #[test]
 fn the_wait_for_the_next_request_starts_when_the_response_has_gone() {
-    // Reading this response takes several idle and read timeouts, however
-    // fast the machine is: its reader sleeps between a hundred small reads.
     let timeout = Duration::from_secs(1);
     let service = serve(
         HttpLimits::default()
             .with_server_read_timeout(timeout)
-            .with_server_idle_timeout(timeout),
+            .with_server_idle_timeout(timeout)
+            .with_server_write_timeout(LIFETIME),
     );
-    let (body, took) = trickle_with(service.addr, 100, 200_000, "");
-    assert_eq!(body, 1_000_000);
-    // The connection then idles out, which ends the peer's read.
-    assert!(took > timeout * 4, "{took:?}");
+    let mut buffer = vec![0; 64 * 1024];
+    let mut read = |peer: &mut BufReader<TcpStream>, body: &mut usize| {
+        let count = peer.read(&mut buffer).unwrap_or(0);
+        // Chunk sizes are hexadecimal, so they never contain the filler.
+        *body += buffer[..count].iter().filter(|&&byte| byte == b'y').count();
+        count
+    };
+    // Each response is more than the system's buffers hold, so its handler
+    // ends once the peer has read a part. The system takes the rest in large
+    // steps, and sizes spread over a step leave the listener some of one.
+    let mut peers = Vec::new();
+    for blocks in (1200..1360).step_by(20) {
+        let mut peer = service.connect();
+        let request = format!("GET /bytes/{blocks} HTTP/1.1\r\nHost: x\r\n\r\n");
+        send(&mut peer, request.as_bytes());
+        let mut body = 0;
+        let ended = loop {
+            assert_ne!(read(&mut peer, &mut body), 0, "ended before its handler");
+            if let Ok(report) = service.reports.try_recv() {
+                break report;
+            }
+            thread::sleep(Duration::from_millis(2));
+        };
+        assert_eq!(ended, format!("/bytes/{blocks} true"));
+        peers.push((peer, body, blocks * 10_000));
+    }
+    // The peers now take nothing for several idle and read timeouts.
+    thread::sleep(timeout * 3);
+    for (mut peer, mut body, sent) in peers {
+        // The connection idles out after the rest, which ends the last read.
+        while read(&mut peer, &mut body) > 0 {}
+        assert_eq!(body, sent);
+    }
     service.stop();
 }
 
@@ -1516,15 +1533,16 @@ fn a_response_that_its_handler_holds_stays_open_and_writable() {
     let quiet = reply(&mut peer);
     let waited = asked.elapsed();
     assert!(waited >= Duration::from_secs(10), "ended after {waited:?}");
-    // The collector runs for it three times in ten seconds, twice through
-    // the heap. All the while would be hundreds of times.
+    // The collector runs for it three times in ten seconds, for a few slices.
+    // All the while would be thousands of slices, with a sleep between each,
+    // and a loop that never sleeps would use most of the ten seconds.
     let quiet = numbers(quiet.text());
-    let [used, run] = quiet[..] else {
+    let [used, slept] = quiet[..] else {
         panic!("{quiet:?}");
     };
     assert!(
-        used <= 60.0 * run,
-        "an idle response cost {used} s of CPU, a run of the collector {run} s"
+        used <= 1.0 && slept <= 200.0,
+        "an idle response cost {used} s of CPU in {slept} turns"
     );
     service.stop();
 }
@@ -1595,14 +1613,18 @@ fn a_handler_date_replaces_the_listener_date() {
 #[test]
 fn a_dropped_writer_is_found_while_requests_keep_arriving() {
     let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    // The collector starts by itself once the heap has doubled. That takes
+    // more requests than arrive here, so it is the listener that runs it.
+    send(&mut peer, b"GET /heap/0.1 HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut peer).status, 200);
     let mut dropped = service.connect();
     send(&mut dropped, b"GET /forget HTTP/1.1\r\nHost: x\r\n\r\n");
     let ended = thread::spawn(move || reply(&mut dropped).text().to_owned());
-    let mut peer = service.connect();
     while !ended.is_finished() {
         send(&mut peer, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
         assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
-        thread::sleep(Duration::from_millis(5));
+        thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(ended.join().unwrap(), "first");
     service.stop();

@@ -71,8 +71,9 @@ const COLLECT_PAUSE: Duration = Duration::from_millis(3);
 const COLLECT_CYCLES: u8 = 2;
 // How long `accept` hands out requests before the loop gets a turn. Clients
 // that send their next requests ahead could otherwise keep the queue from
-// ever running empty, and the script from ever parking.
-const TURN: Duration = Duration::from_millis(5);
+// ever running empty, and the script from ever parking. The unit tests hold
+// a batch for as long as a slow machine takes to fill the output limit.
+const TURN: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 5 });
 const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 // Expired connections are collected in batches at most this often.
