@@ -235,6 +235,37 @@ mod enabled {
         assert_success(&output);
         assert_eq!(output.stdout, b"42\n");
 
+        // Assigning a parameter of a library's name, or `X = X or …`, leaves
+        // the library alone, so the fill-ins after them are still dropped.
+        fs::write(
+            root.join("legacy.lua"),
+            "-- fino: lua51\n\
+             local function merge(table, other) table = table or {} return table end\n\
+             table.unpack = table.unpack or unpack\n\
+             utf8 = utf8 or {}\n\
+             utf8.char = utf8.char or error\n\
+             return {amount = #merge(nil) + table.unpack({42})}\n",
+        )
+        .unwrap();
+        let output = run(root, &["main.luau"]);
+        assert_success(&output);
+        assert_eq!(output.stdout, b"42\n");
+
+        // A module that reaches its environment may have rebound the name, so
+        // the statement stays and runs as it would in plain Luau.
+        fs::write(
+            root.join("legacy.lua"),
+            "-- fino: lua51\n\
+             local env = getfenv()\n\
+             env.table = {}\n\
+             table.unpack = table.unpack or unpack\n\
+             return {amount = table.unpack({42})}\n",
+        )
+        .unwrap();
+        let output = run(root, &["main.luau"]);
+        assert_success(&output);
+        assert_eq!(output.stdout, b"42\n");
+
         // A write that only runs later converts, and fails at its line when it runs.
         fs::write(
             root.join("legacy.lua"),

@@ -8,8 +8,9 @@ use std::ops::Range;
 
 use full_moon::{
     ast::{
-        Assignment, Ast, BinOp, Expression, FunctionDeclaration, FunctionName, Index,
-        LocalAssignment, Prefix, Stmt, Suffix, Var,
+        Assignment, Ast, BinOp, Block, Expression, FunctionBody, FunctionCall, FunctionDeclaration,
+        FunctionName, GenericFor, Index, LocalAssignment, LocalFunction, NumericFor, Parameter,
+        Prefix, Stmt, Suffix, Var, VarExpression,
     },
     node::Node,
     tokenizer::{Token, TokenReference, TokenType},
@@ -254,33 +255,143 @@ fn shadows(assignment: &LocalAssignment, shadowed: &mut Vec<String>) {
     }
 }
 
-/// Where the module assigns a library's name a value of its own, at any
-/// depth. A function that does so may have been called by the time a later
-/// statement runs. An assignment to a nested local of that name is recorded
-/// too, which only makes the check more cautious.
+/// Where a library's name may stop meaning the builtin table for the
+/// statements that follow: a global assignment to that name at any depth, in
+/// case its function has been called by then, or a use of the environment
+/// itself, which can rebind any name.
 #[derive(Default)]
-struct Rebound(Vec<(usize, String)>);
+struct Rebound {
+    // The offset and the library, or `None` for every library.
+    at: Vec<(usize, Option<String>)>,
+    // Locals in scope during the visit. The first list is the module's own.
+    scopes: Vec<Vec<String>>,
+    // `_G` tokens that only reach a global that is not a library.
+    plain_globals: Vec<usize>,
+}
 
 impl Rebound {
-    fn record(&mut self, name: &TokenReference) {
+    fn find(ast: &Ast) -> Vec<(usize, Option<String>)> {
+        let mut rebound = Self::default();
+        rebound.visit_ast(ast);
+        let plain = rebound.plain_globals;
+        rebound
+            .at
+            .retain(|(at, library)| library.is_some() || !plain.contains(at));
+        rebound.at
+    }
+
+    fn declare<'a>(&mut self, names: impl IntoIterator<Item = &'a TokenReference>) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.extend(names.into_iter().filter_map(identifier).map(str::to_owned));
+        }
+    }
+
+    fn open<'a>(&mut self, names: impl IntoIterator<Item = &'a TokenReference>) {
+        self.scopes.push(Vec::new());
+        self.declare(names);
+    }
+
+    // A local or parameter inside a function, loop or block. Assigning it
+    // changes nothing for the module's own statements. A module-level local
+    // that still names the library does: `local table = table; table = {}`.
+    fn nested_local(&self, name: &str) -> bool {
+        self.scopes
+            .iter()
+            .skip(1)
+            .any(|scope| scope.iter().any(|local| local == name))
+    }
+
+    fn assigned(&mut self, name: &TokenReference) {
         if let Some(library) = identifier(name)
             && members(library).is_some()
+            && !self.nested_local(library)
         {
-            self.0
-                .push((name.token().start_position().bytes(), library.to_owned()));
+            let at = name.token().start_position().bytes();
+            self.at.push((at, Some(library.to_owned())));
+        }
+    }
+
+    // `_G.name` and `_G["name"]` for a name that is not a library.
+    fn plain_global(&mut self, prefix: &Prefix, index: Option<&Suffix>) {
+        let Prefix::Name(global) = prefix else {
+            return;
+        };
+        let name = match index {
+            Some(Suffix::Index(Index::Dot { name, .. })) => identifier(name),
+            Some(Suffix::Index(Index::Brackets { expression, .. })) => match &**expression {
+                Expression::String(key) => match key.token_type() {
+                    TokenType::StringLiteral { literal, .. } => Some(literal.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        if identifier(global) == Some("_G") && name.is_some_and(|name| members(name).is_none()) {
+            self.plain_globals
+                .push(global.token().start_position().bytes());
         }
     }
 }
 
 impl Visitor for Rebound {
+    fn visit_block(&mut self, _: &Block) {
+        self.open([]);
+    }
+
+    fn visit_block_end(&mut self, _: &Block) {
+        self.scopes.pop();
+    }
+
+    fn visit_function_body(&mut self, body: &FunctionBody) {
+        self.open(
+            body.parameters()
+                .iter()
+                .filter_map(|parameter| match parameter {
+                    Parameter::Name(name) => Some(name),
+                    _ => None,
+                }),
+        );
+    }
+
+    fn visit_function_body_end(&mut self, _: &FunctionBody) {
+        self.scopes.pop();
+    }
+
+    fn visit_numeric_for(&mut self, numeric: &NumericFor) {
+        self.open([numeric.index_variable()]);
+    }
+
+    fn visit_numeric_for_end(&mut self, _: &NumericFor) {
+        self.scopes.pop();
+    }
+
+    fn visit_generic_for(&mut self, generic: &GenericFor) {
+        self.open(generic.names());
+    }
+
+    fn visit_generic_for_end(&mut self, _: &GenericFor) {
+        self.scopes.pop();
+    }
+
+    // A local is in scope after its statement, a local function inside itself.
+    fn visit_local_assignment_end(&mut self, assignment: &LocalAssignment) {
+        self.declare(assignment.names());
+    }
+
+    fn visit_local_function(&mut self, function: &LocalFunction) {
+        self.declare([function.name()]);
+    }
+
     fn visit_assignment(&mut self, assignment: &Assignment) {
         let mut expressions = assignment.expressions().iter();
         for variable in assignment.variables() {
             let value = expressions.next();
+            // `utf8 = utf8 or fallback` keeps the library, as `utf8 = utf8` does.
             if let Var::Name(name) = variable
-                && !identifier(name).is_some_and(|text| renames(value, text))
+                && !identifier(name).is_some_and(|text| renames(value.map(first_operand), text))
             {
-                self.record(name);
+                self.assigned(name);
             }
         }
     }
@@ -288,7 +399,23 @@ impl Visitor for Rebound {
     fn visit_function_declaration(&mut self, function: &FunctionDeclaration) {
         let name = function.name();
         if let (1, None) = (name.names().len(), name.method_name()) {
-            self.record(name.names().iter().next().unwrap());
+            self.assigned(name.names().iter().next().unwrap());
+        }
+    }
+
+    fn visit_var_expression(&mut self, var: &VarExpression) {
+        self.plain_global(var.prefix(), var.suffixes().next());
+    }
+
+    fn visit_function_call(&mut self, call: &FunctionCall) {
+        self.plain_global(call.prefix(), call.suffixes().next());
+    }
+
+    fn visit_identifier(&mut self, token: &Token) {
+        if let TokenType::Identifier { identifier } = token.token_type()
+            && matches!(identifier.as_str(), "_G" | "getfenv" | "setfenv")
+        {
+            self.at.push((token.start_position().bytes(), None));
         }
     }
 }
@@ -330,8 +457,7 @@ pub(crate) const NOTHING: &str = "do end";
 /// and the first assignment that cannot work. Statements inside functions and
 /// branches may never run, so those are left to fail at runtime if they do.
 pub(crate) fn check(ast: &Ast, source: &str) -> (Vec<(Range<usize>, usize)>, Option<Diagnostic>) {
-    let mut rebound = Rebound::default();
-    rebound.visit_ast(ast);
+    let rebound = Rebound::find(ast);
     let mut shadowed = Vec::new();
     let mut dropped = Vec::new();
     let mut diagnostic = None;
@@ -340,10 +466,9 @@ pub(crate) fn check(ast: &Ast, source: &str) -> (Vec<(Range<usize>, usize)>, Opt
         let builtin = |library: &str| {
             members(library).is_some()
                 && !shadowed.iter().any(|name| name == library)
-                && !rebound
-                    .0
-                    .iter()
-                    .any(|(at, name)| *at < start && name == library)
+                && !rebound.iter().any(|(at, name)| {
+                    *at < start && name.as_deref().is_none_or(|name| name == library)
+                })
         };
         let found = match statement {
             Stmt::LocalAssignment(assignment) => {

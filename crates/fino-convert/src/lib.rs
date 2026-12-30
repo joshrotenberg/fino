@@ -554,6 +554,14 @@ mod tests {
             "string = setmetatable({}, {__index = string})\nfunction string.starts() end",
             "function string() end\nstring.x = 1",
             "local function own() table = {} end\nown()\ntable.unpack = table.unpack or unpack",
+            "local table = table\ntable = {}\ntable.unpack = table.unpack or unpack",
+            // Code that reaches the environment may have rebound any name.
+            "local t = getfenv(); t.table = {}\ntable.unpack = table.unpack or unpack",
+            "setfenv(1, {table = {}})\ntable.unpack = table.unpack or unpack",
+            "rawset(_G, 'table', {})\ntable.unpack = table.unpack or unpack",
+            "local name = 'string'\n_G[name] = {}\nstring.x = 1",
+            "_G.table = {}\ntable.x = 1",
+            "local env = _G\nfunction string.starts() end",
             // Statements that may never run are left to the runtime.
             "if not table.unpack then table.unpack = unpack end",
             "local function patch() string.trim = function() end end",
@@ -603,10 +611,34 @@ mod tests {
                 "local f = print\ntable.unpack = table.unpack or unpack\n;(f)('side')",
                 "local f = print\ndo end                               \n;(f)('side')",
             ),
+            // Assigning a parameter, a nested local or a loop variable of a
+            // library's name leaves the library alone. So does `X = X or …`.
+            (
+                "local function merge(table, other) table = table or {} return table end\n\
+                 table.unpack = table.unpack or unpack",
+                "local function merge(table, other) table = table or {} return table end\n\
+                 do end                               ",
+            ),
+            (
+                "do local os = 1; os = 2 end for math = 1, 2 do math = 3 end\nos.time = os.time",
+                "do local os = 1; os = 2 end for math = 1, 2 do math = 3 end\ndo end           ",
+            ),
+            (
+                "utf8 = utf8 or require('compat')\nutf8.char = utf8.char or error",
+                "utf8 = utf8 or require('compat')\ndo end                        ",
+            ),
+            // Reading or writing another global through `_G` rebinds nothing.
+            (
+                "_G.answer = 42\nprint(_G.answer, _G['x'])\nos.time = os.time",
+                "_G.answer = 42\nprint(_G.answer, _G['x'])\ndo end           ",
+            ),
         ] {
             let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
             assert_eq!(result.luau, luau);
         }
+        let source = "local function f() local string = {}; string = nil end\nstring.x = 1";
+        let error = convert_module("legacy.lua", source, Dialect::Lua51).unwrap_err();
+        assert!(error.message.starts_with("adding string.x"), "{error}");
         // A member Luau lacks is an addition, and a local table is left alone.
         let error = convert_module(
             "legacy.lua",
