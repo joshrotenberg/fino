@@ -1,0 +1,48 @@
+job = "Concurrency and time"
+
+[[case]]
+name = "keeps the input order"
+args = ["2"]
+stdin = "{http}/slow\n\n  {http}/fast\r\n{http}/last"
+stdout = "slow\nfast\nlast\n"
+[[case.http]]
+path = "/slow"
+delay_ms = 200
+body = "slow\n"
+[[case.http]]
+path = "/fast"
+body = "fast\n"
+[[case.http]]
+path = "/last"
+body = "last\n"
+
+[[case]]
+name = "prints the rest when one fails"
+args = ["4"]
+stdin = "{http}/gone\n{http}/fine\n"
+status = 1
+stdout = "fine\n"
+stderr_contains = "{http}/gone: status 404"
+[[case.http]]
+path = "/gone"
+status = 404
+[[case.http]]
+path = "/fine"
+body = "fine\n"
+
+[[case]]
+name = "nothing listening"
+args = ["1"]
+stdin = "http://127.0.0.1:{closed_port}/\n"
+status = 1
+stderr_contains = "1 of 1 URLs failed"
+
+[[case]]
+name = "no URLs"
+args = ["4"]
+
+[[case]]
+name = "too many at once"
+args = ["64"]
+status = 1
+stderr_contains = "with N from 1 to 32"

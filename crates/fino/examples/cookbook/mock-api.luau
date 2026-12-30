@@ -1,0 +1,54 @@
+--!strict
+-- fino: script
+-- Serve canned JSON replies from a file, to test a client without the real API.
+-- The file maps a request to a reply: {"GET /users/1": {"status": 200, "body": {"name": "Ada"}}}.
+-- `status` defaults to 200. A route without a query string matches any query string.
+-- Usage: fino mock-api.luau ROUTES_FILE [PORT]
+-- Replaces: `npx json-server db.json` (Node.js)
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local http = require("@fino/http")
+local io = require("@fino/io")
+local json = require("@fino/json")
+local task = require("@fino/task")
+local ctx, argv = host.arguments(...)
+
+local file = assert(argv[1], "usage: mock-api.luau ROUTES_FILE [PORT]")
+local port = tonumber(argv[2] or "0") or error("PORT must be a number", 0)
+
+type Reply = {status: number, body: string}
+local replies: {[string]: Reply} = {}
+local routes = json.decode(fs.read(ctx, file))
+if type(routes) ~= "table" or json.is_array(routes) then
+    error(file .. " must hold a JSON object", 0)
+end
+for route, reply in routes :: {[string]: any} do
+    if string.find(route, "^%u+ /") == nil then
+        error(`{file}: "{route}" must look like "GET /path"`, 0)
+    elseif type(reply) ~= "table" then
+        error(`{file}: the reply for "{route}" must be an object`, 0)
+    end
+    local status = if reply.status == nil then 200 else reply.status
+    if type(status) ~= "number" or status < 200 or status > 599 or status % 1 ~= 0 then
+        error(`{file}: the status for "{route}" must be a whole number from 200 to 599`, 0)
+    end
+    replies[route] = {status = status, body = if reply.body == nil then "" else json.encode(reply.body)}
+end
+
+task.scope(ctx, function(scope)
+    local server = http.listen(ctx, scope, port)
+    io.write_line(ctx, `serving {file} at {server.url}`)
+    while true do
+        local exchange = server.accept()
+        local route = `{exchange.method} {exchange.target}`
+        local reply = replies[route] or replies[string.match(route, "^[^?]*") :: string]
+            or {status = 404, body = json.encode({error = "no reply for " .. route})}
+        io.write_line(ctx, `{route} {reply.status}`)
+        -- A client that went away must not stop the server.
+        pcall(function()
+            local writer = exchange.respond(reply.status, {{name = "content-type", value = "application/json"}})
+            writer.write(reply.body)
+            writer.close()
+        end)
+    end
+end)

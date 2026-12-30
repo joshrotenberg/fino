@@ -1,0 +1,49 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "three pages, absolute and relative links"
+args = ["{http}/items"]
+stdout_json = '[{"id":1},{"id":2},{"id":3}]'
+[[case.http]]
+path = "/items"
+headers = { link = '<{http}/items?page=2>; rel="next", <{http}/items?page=3>; rel="last"' }
+body = '[{"id":1},{"id":2}]'
+[[case.http]]
+path = "/items?page=2"
+headers = { link = '<{http}/items>; rel="prev", </items?page=3>; rel="next"' }
+body = "[]"
+[[case.http]]
+path = "/items?page=3"
+headers = { link = '<{http}/items?page=2>; rel="prev"' }
+body = '[{"id":3}]'
+
+[[case]]
+name = "no items"
+args = ["{http}/items"]
+http = [{ path = "/items", body = "[]" }]
+stdout = "[]\n"
+
+[[case]]
+name = "page that fails"
+args = ["{http}/items"]
+status = 1
+stderr_contains = "/items?page=2 returned 500"
+[[case.http]]
+path = "/items"
+headers = { link = '<{http}/items?page=2>; rel="next"' }
+body = "[1]"
+[[case.http]]
+path = "/items?page=2"
+status = 500
+
+[[case]]
+name = "object instead of an array"
+args = ["{http}/items"]
+http = [{ path = "/items", body = '{"message":"hi"}' }]
+status = 1
+stderr_contains = "/items is not a JSON array"
+
+[[case]]
+name = "no URL"
+status = 1
+stderr_contains = "usage: api-pages.luau"

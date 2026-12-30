@@ -1,0 +1,34 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "one open and one closed"
+args = ["{closed_port}", "{http_port}"]
+stdout = "{http_port}\n"
+
+[[case]]
+name = "range"
+args = ["{http_port}-{http_port}"]
+stdout = "{http_port}\n"
+
+[[case]]
+name = "nothing open"
+args = ["{closed_port}"]
+status = 1
+stderr_contains = "none of 1 ports are open"
+
+[[case]]
+name = "name instead of a port"
+args = ["{http_port}", "postgres"]
+status = 1
+stderr_contains = '"postgres" is not a port or a range such as 8000-8010'
+
+[[case]]
+name = "range that runs backwards"
+args = ["9000-8000"]
+status = 1
+stderr_contains = '"9000-8000" is not a port or a range'
+
+[[case]]
+name = "no ports"
+status = 1
+stderr_contains = "usage: port-scan.luau"

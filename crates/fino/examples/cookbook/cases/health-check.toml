@@ -1,0 +1,44 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "all healthy, in the order of the arguments"
+args = ["{http}/slow", "{http}/fast"]
+stdout_matches = '''{http}/slow  200 +\d+ ms
+{http}/fast  204 +\d+ ms
+'''
+[[case.http]]
+path = "/slow"
+delay_ms = 100
+[[case.http]]
+path = "/fast"
+status = 204
+
+[[case]]
+name = "error status, closed port and no answer"
+args = ["--timeout", "0.5", "{http}/hangs", "{http}/broken", "http://127.0.0.1:{closed_port}/", "{http}/fine"]
+status = 1
+stdout_matches = '''{http}/hangs  no answer in 0\.5 s
+{http}/broken  500 +\d+ ms
+http://127\.0\.0\.1:{closed_port}/  failed: .*
+{http}/fine  200 +\d+ ms
+'''
+stderr_contains = "3 of 4 URLs are not healthy"
+[[case.http]]
+path = "/hangs"
+delay_ms = 1000
+[[case.http]]
+path = "/broken"
+status = 500
+[[case.http]]
+path = "/fine"
+
+[[case]]
+name = "timeout that is not a number"
+args = ["--timeout", "soon", "{http}/"]
+status = 1
+stderr_contains = "--timeout needs a number of seconds"
+
+[[case]]
+name = "no URL"
+status = 1
+stderr_contains = "usage: health-check.luau"

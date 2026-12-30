@@ -1,0 +1,33 @@
+job = "Concurrency and time"
+
+[[case]]
+name = "across a leap day"
+args = ["2024-02-28T22:00:00Z", "2024-03-01T01:59:59Z"]
+stdout = "1 days 3 hours\n"
+
+[[case]]
+name = "offsets, nanoseconds and the later time first"
+args = ["2026-01-03T12:00:00.123456789Z", "2026-01-02T12:00:00.5+02:00"]
+stdout = "1 days 2 hours\n"
+
+[[case]]
+name = "until now"
+args = ["2026-01-02T03:04:05Z"]
+stdout_matches = '\d+ days \d+ hours'
+
+[[case]]
+name = "date without a time"
+args = ["2026-01-02"]
+status = 1
+stderr_contains = 'cannot read the time "2026-01-02": '
+
+[[case]]
+name = "day that does not exist"
+args = ["2026-01-02T00:00:00Z", "2026-02-30T00:00:00Z"]
+status = 1
+stderr_contains = 'cannot read the time "2026-02-30T00:00:00Z": day was not in range'
+
+[[case]]
+name = "no arguments"
+status = 1
+stderr_contains = "usage: iso-age.luau"

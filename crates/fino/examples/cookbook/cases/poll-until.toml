@@ -1,0 +1,55 @@
+job = "Concurrency and time"
+
+[[case]]
+name = "prints each new status until done"
+args = ["{http}/jobs/1", "30", "0.01"]
+stdout = "queued\nrunning\ndone\n"
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"queued"}'
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"running"}'
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"running"}'
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"done"}'
+
+[[case]]
+name = "job that fails"
+args = ["{http}/jobs/1"]
+http = [{ path = "/jobs/1", body = '{"status":"failed"}' }]
+status = 1
+stdout = "failed\n"
+stderr_contains = "the job at {http}/jobs/1 failed"
+
+[[case]]
+name = "deadline"
+args = ["{http}/jobs/1", "0.5", "0.05"]
+http = [{ path = "/jobs/1", body = '{"status":"running"}' }]
+status = 1
+stdout = "running\n"
+stderr_contains = "/jobs/1 was not done in 0.5 s, last status: running"
+
+[[case]]
+name = "deadline during a request"
+args = ["{http}/jobs/1", "0.2"]
+http = [{ path = "/jobs/1", delay_ms = 1000 }]
+status = 1
+stderr_contains = "/jobs/1 was not done in 0.2 s, last status: unknown"
+
+[[case]]
+name = "no status"
+args = ["{http}/jobs/1"]
+http = [{ path = "/jobs/1", body = "[]" }]
+status = 1
+stderr_contains = '/jobs/1 has no text in the field "status"'
+
+[[case]]
+name = "error status"
+args = ["{http}/jobs/1"]
+http = [{ path = "/jobs/1", status = 404 }]
+status = 1
+stderr_contains = "/jobs/1 returned 404"

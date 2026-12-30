@@ -1,0 +1,52 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "seconds, then a date in the past"
+args = ["{http}/report"]
+stdout = "ready\n"
+stderr_contains = "attempt 1 returned 429, next in 0 s\nattempt 2 returned 503, next in 0 s"
+[[case.http]]
+path = "/report"
+status = 429
+headers = { retry-after = "0" }
+[[case.http]]
+path = "/report"
+status = 503
+headers = { retry-after = "Wed, 21 Oct 2015 07:28:00 GMT" }
+[[case.http]]
+path = "/report"
+body = "ready\n"
+
+[[case]]
+name = "gives up"
+args = ["{http}/report", "2"]
+http = [{ path = "/report", status = 429, headers = { retry-after = "0" } }]
+status = 1
+stderr_contains = "/report returned 429 on attempt 2"
+
+[[case]]
+name = "delay that is too long"
+args = ["{http}/report"]
+http = [{ path = "/report", status = 429, headers = { retry-after = "3600" } }]
+status = 1
+stderr_contains = "/report asks to wait 3600 s, more than 300"
+
+[[case]]
+name = "header that is not a delay"
+args = ["{http}/report"]
+http = [{ path = "/report", status = 503, headers = { retry-after = "soon" } }]
+status = 1
+stderr_contains = "cannot read the header retry-after: soon"
+
+[[case]]
+name = "attempts that are not a whole number"
+args = ["{http}/report", "2.5"]
+status = 1
+stderr_contains = "usage: retry-after.luau"
+
+[[case]]
+name = "other errors are not repeated"
+args = ["{http}/report"]
+http = [{ path = "/report", status = 404 }]
+status = 1
+stderr_contains = "/report returned 404 on attempt 1"
