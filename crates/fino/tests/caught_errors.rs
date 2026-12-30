@@ -121,6 +121,31 @@ fn an_uncaught_error_of_a_task_reports_the_frames_of_the_task() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_scope_cleanup_failure_does_not_read_as_the_cause() {
+    let (status, stdout, stderr) = eval(
+        &[],
+        r#"local ctx = ...
+local fs = require("@fino/fs")
+local path = ""
+local ok, err = pcall(require("@fino/task").scope, ctx, function(scope)
+    path = fs.temp_dir(ctx, scope)
+    fs.rmdir(ctx, path)
+    fs.write(ctx, path, "")
+    error("primary", 0)
+end)
+fs.remove_file(ctx, path)
+print(ok, err)"#,
+    );
+    assert_eq!((status, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(
+        stdout.starts_with("false\ttask scope cleanup failed (fs.temp_dir cleanup: ")
+            && stdout.ends_with(") after this error: primary\n"),
+        "{stdout}"
+    );
+}
+
 #[test]
 fn a_host_reads_the_typed_error_behind_the_short_text() -> TestResult {
     let lua = Lua::new();

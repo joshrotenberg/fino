@@ -720,7 +720,27 @@ fn cli_context(
         input.install(lua, &io)?;
     }
     ctx.raw_set("io", io)?;
-    ctx.raw_set("env", fino::environment(lua, |name| env::var_os(name))?)?;
+    let environment = fino::environment(lua, |name| env::var_os(name))?;
+    environment.raw_set(
+        "names",
+        lua.create_function(|lua, ()| {
+            let mut names = Vec::new();
+            for (name, _) in env::vars_os() {
+                let name = name.into_string().map_err(|_| {
+                    mlua::Error::runtime("env.names: environment contains a non-UTF-8 name")
+                })?;
+                // Windows stores per-drive working directories as entries like =C:.
+                if cfg!(windows)
+                    && matches!(name.as_bytes(), [b'=', b'A'..=b'Z' | b'a'..=b'z', b':'])
+                {
+                    continue;
+                }
+                names.push(name);
+            }
+            lua.create_sequence_from(names)
+        })?,
+    )?;
+    ctx.raw_set("env", environment)?;
     #[cfg(feature = "sqlite")]
     fino::sqlite::install(lua, &ctx)?;
     #[cfg(feature = "mcp")]

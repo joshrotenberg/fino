@@ -102,9 +102,10 @@ pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<Value> {
     let token = lua.create_userdata(owner.0.clone())?;
     let result = run.call::<Value>(token);
     match (result, owner.0.close()) {
-        (Err(error), Err(cleanup)) => {
-            Err(error.context(format!("task scope cleanup: {}", message(&cleanup))))
-        }
+        (Err(error), Err(cleanup)) => Err(error.context(format!(
+            "task scope cleanup failed ({}) after this error",
+            message(&cleanup)
+        ))),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
         (Ok(result), Ok(())) => Ok(result),
     }

@@ -12,7 +12,8 @@ const TRACEBACK: &str = "\nstack traceback:\n";
 /// starts with `runtime error:` and ends with a stack traceback, also when a
 /// script caught the error and handles it. After this call `tostring`,
 /// `print` and string interpolation give the message alone. A message that
-/// itself has several lines keeps them.
+/// itself has several lines keeps them, except lines at its end that have the
+/// form of a traceback.
 ///
 /// Only the text changes. The error value stays the same [`mlua::Error`], so
 /// a host still downcasts it to types such as

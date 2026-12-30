@@ -125,9 +125,9 @@ settings.json: json.decode: EOF while parsing an object at line 1 column 1
 ```
 
 - `error("text")` raises a string and `error(value)` raises that value, as in any Luau. An error from a function that Fino implements in Rust is a value whose `typeof` is `error`. Call `tostring(err)` before you pass one to a string function.
-- A message that has several lines keeps them.
+- A message that has several lines keeps them. Lines at its end that have the form of a stack traceback are removed, also when they come from the output of another program.
 - An uncaught error still prints the prefix and the traceback. So does a caught one that you raise again with `error(err, 0)`.
-- To get the traceback of an error you handle, use `xpcall(f, function(err) return tostring(err) .. "\n" .. debug.traceback() end)`.
+- To get the traceback of an error you handle, use `xpcall(f, function(err) return tostring(err) .. "\n" .. debug.traceback() end)`. For an error inside `task.scope` or `task.with_timeout`, put the `xpcall` inside the body, because the frames of the body are gone when the call returns.
 - A Rust host keeps mlua's full text in its own VMs. Call `fino::shorten_caught_errors(&lua)` to get the text described here. The error value is the same either way, so `downcast_ref` finds the same types.
 
 [CLI and embedding tests](crates/fino/tests/caught_errors.rs)
