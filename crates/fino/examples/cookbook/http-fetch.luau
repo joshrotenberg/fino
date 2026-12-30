@@ -3,6 +3,7 @@
 -- Fetch a URL, check the status and print one field of the JSON body.
 -- A string prints as text. Any other value prints as JSON.
 -- Usage: fino http-fetch.luau URL FIELD
+-- Replaces: `curl -fsS --max-time 10 URL | jq -r .name` (shell)
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
