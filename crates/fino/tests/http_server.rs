@@ -540,6 +540,30 @@ fn would_wait(error: &io::Error) -> bool {
 }
 
 #[test]
+fn a_batch_that_passes_the_output_limit_is_sent_and_nobody_is_closed() {
+    // Forty responses of 60 kB, held for one another, would come to more
+    // than twice what the listener may hold. Each peer has sent its next
+    // request too, which is taken up when the first response has gone,
+    // whether or not the last request of the batch is answered.
+    for last in ["/last", "/hold"] {
+        let service = serve(HttpLimits::default().with_server_output_buffer(1 << 20));
+        let both = "/bytes/6 HTTP/1.1\r\nHost: x\r\n\r\nGET /next";
+        let mut targets = vec![both; 40];
+        targets.push(last);
+        let mut peers = arrive_together(&service, &targets);
+        let asked = Instant::now();
+        for peer in &mut peers[..40] {
+            assert_eq!(reply(peer).body.len(), 60_000);
+            assert_eq!(service.report(), "/bytes/6 true");
+            assert_eq!(reply(peer).text(), "GET /next 0:");
+        }
+        let waited = asked.elapsed();
+        assert!(waited < Duration::from_secs(2), "{last}: took {waited:?}");
+        service.stop();
+    }
+}
+
+#[test]
 fn a_response_keeps_its_length_when_its_task_finishes_another_first() {
     let service = serve(HttpLimits::default());
     let mut peers = arrive_together(&service, &["/pair", "/other"]);

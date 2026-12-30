@@ -589,15 +589,20 @@ impl Server {
         state.output = state.output + unsent - connection.counted;
         connection.counted = unsent;
         #[cfg(test)]
-        MOST_HELD.with(|most| most.set(most.get().max(state.output)));
+        MOST_HELD.with(|most| {
+            // What the buffers hold, whether or not it has been counted.
+            let held = state.connections.iter().flatten();
+            most.set(most.get().max(held.map(|held| held.unsent()).sum()));
+        });
     }
 
     /// Make room within the listener's limit for `more` unsent bytes. No
     /// writer waits for that room: a peer that reads slowly holds up its own
     /// response and nobody else's. Output that waits only for the flush
-    /// before the next poll is offered to its sockets first. What then
-    /// remains is held for peers that are not taking it, and the ones that
-    /// have gone longest without taking anything are closed.
+    /// before the next poll, or for the rest of a batch, is offered to its
+    /// sockets first. What then remains is held for peers that are not
+    /// taking it, and the ones that have gone longest without taking
+    /// anything are closed.
     fn shed(&self, state: &mut State, more: usize) {
         let limit = state.limits.server_output_buffer;
         if state.output.saturating_add(more) <= limit {
@@ -627,10 +632,13 @@ impl Server {
             .enumerate()
             .filter_map(|(slot, connection)| {
                 let connection = connection.as_deref()?;
-                // A connection with no write timeout counts as the latest.
-                connection
-                    .blocked()
-                    .then_some((connection.stall.is_none(), connection.stall, slot))
+                // Only a socket that has refused output marks a slow peer.
+                // One with no write timeout counts as the latest.
+                (connection.blocked() && !connection.writable).then_some((
+                    connection.stall.is_none(),
+                    connection.stall,
+                    slot,
+                ))
             })
             .collect();
         stalled.sort_unstable();
@@ -1246,6 +1254,8 @@ impl Server {
     fn start(&self, state: &mut State, id: u64, status: StatusCode, lines: &Lines) -> bool {
         // A handler that sets its own Date is not given a second one.
         let date = (!lines.dated).then(|| state.date());
+        // The status line and the date take less than two framings.
+        self.shed(state, lines.text.len() + 2 * FRAMING);
         let Some((slot, connection)) = state.exchange(id) else {
             return false;
         };
@@ -1264,6 +1274,7 @@ impl Server {
         connection.chunked = false;
         connection.bodiless = connection.head.is_head
             || matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
+        self.account(state, slot);
         // A handler that waits before closing the writer still sends the head.
         self.request_flush(state, slot);
         true
@@ -1458,12 +1469,16 @@ impl Server {
         } else {
             Phase::Closing
         };
+        // While the response is held it counts toward the listener's limit.
+        self.account(state, slot);
         self.request_flush(state, slot);
         state.finished.push(slot);
     }
 
-    /// Send the finished responses. One that its handler is still writing
-    /// waits for the loop's next turn, by when it may have its length.
+    /// Send the finished responses, and take up the next request of each
+    /// connection, also of those that `shed` has sent already. A response
+    /// that its handler is still writing waits for the loop's next turn, by
+    /// when it may have its length.
     fn flush_finished(&self, state: &mut State) {
         // Nothing here ends another response, so the list stays as it is.
         for index in 0..state.finished.len() {
@@ -1498,7 +1513,6 @@ impl Server {
             }
         }
         state.dirty.clear();
-        state.finished.clear();
     }
 
     /// Send what a connection has ready. A response that has gone makes way
@@ -1759,8 +1773,9 @@ impl Handler for Server {
         }
         self.reap(state);
         state.flush_requested = false;
+        self.flush_finished(state);
         self.flush_dirty(state);
-        // A head that its socket refused is counted only now.
+        // The framing that the flush added is counted only now.
         self.shed(state, 0);
     }
 }
@@ -2043,29 +2058,55 @@ mod tests {
         assert_eq!(small, [1u8; PAGE]);
     }
 
-    #[test]
-    fn unsent_output_stays_within_the_listeners_limit() -> mlua::Result<()> {
-        use std::{io::Read as _, net, sync::mpsc, thread};
+    /// Run `script` with a listener that may hold `limit` response bytes,
+    /// and `peers` against it. Returns what `peers` does, and the most the
+    /// listener held.
+    fn most_held<T: Send + 'static>(
+        limit: usize,
+        script: &str,
+        peers: impl FnOnce(std::net::SocketAddr) -> T + Send + 'static,
+    ) -> mlua::Result<(T, usize)> {
+        use std::{sync::mpsc, thread};
 
         use crate::{InlineLanguage, Interrupted, load_inline, standard_context};
 
-        const LIMIT: usize = 1 << 20;
         let lua = Lua::new();
         let interrupt = InterruptHandle::default();
         interrupt.install_vm_hook(&lua);
         let ctx = standard_context(&lua, interrupt.clone())?;
-        let limits = HttpLimits::default().with_server_output_buffer(LIMIT);
+        let limits = HttpLimits::default().with_server_output_buffer(limit);
         crate::install_http_with_limits(&lua, &ctx, None, limits)?;
         let (tell, told) = mpsc::channel::<String>();
         lua.globals().raw_set(
             "report",
             lua.create_function(move |_, url: String| tell.send(url).map_err(Error::external))?,
         )?;
+        let script = load_inline(&lua, InlineLanguage::Luau, script)?;
+        let stop = interrupt.clone();
+        let peers = thread::spawn(move || {
+            let url = told.recv().unwrap();
+            let result = peers(url.strip_prefix("http://").unwrap().parse().unwrap());
+            stop.request();
+            result
+        });
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let ended = interrupt.run_until(deadline, || script.call::<()>(ctx));
+        assert!(ended.is_err_and(|error| error.downcast_ref::<Interrupted>().is_some()));
+        Ok((peers.join().unwrap(), MOST_HELD.get()))
+    }
+
+    fn ask(addr: std::net::SocketAddr) -> std::net::TcpStream {
+        let mut peer = std::net::TcpStream::connect(addr).unwrap();
+        peer.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        peer
+    }
+
+    #[test]
+    fn unsent_output_stays_within_the_listeners_limit() -> mlua::Result<()> {
+        const LIMIT: usize = 1 << 20;
         // Every request is answered with a megabyte in ten-kilobyte writes.
-        let script = load_inline(
-            &lua,
-            InlineLanguage::Luau,
-            r#"
+        let script = r#"
 local http = require("@fino/http")
 local task = require("@fino/task")
 local ctx = ...
@@ -2086,36 +2127,58 @@ task.scope(ctx, function(scope)
         end)
     end
 end)
-"#,
-        )?;
-        let stop = interrupt.clone();
-        let peers = thread::spawn(move || {
-            let url = told.recv().unwrap();
-            let addr: net::SocketAddr = url.strip_prefix("http://").unwrap().parse().unwrap();
-            let ask = || {
-                let mut peer = net::TcpStream::connect(addr).unwrap();
-                peer.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-                    .unwrap();
-                peer
-            };
+"#;
+        let (taken, most) = most_held(LIMIT, script, |addr| {
             // Sixteen peers read nothing, and then two read all of it.
-            let stalled: Vec<_> = (0..16).map(|_| ask()).collect();
-            thread::sleep(Duration::from_millis(300));
+            let stalled: Vec<_> = (0..16).map(|_| ask(addr)).collect();
+            std::thread::sleep(Duration::from_millis(300));
             let mut taken = 0;
             for _ in 0..2 {
                 let mut response = Vec::new();
-                ask().read_to_end(&mut response).unwrap();
+                ask(addr).read_to_end(&mut response).unwrap();
                 taken += response.iter().filter(|&&byte| byte == b'y').count();
             }
             drop(stalled);
-            stop.request();
             taken
-        });
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let ended = interrupt.run_until(deadline, || script.call::<()>(ctx));
-        assert!(ended.is_err_and(|error| error.downcast_ref::<Interrupted>().is_some()));
-        assert_eq!(peers.join().unwrap(), 2_000_000);
-        let most = MOST_HELD.get();
+        })?;
+        assert_eq!(taken, 2_000_000);
+        assert!(most > LIMIT / 2 && most <= LIMIT, "held {most} bytes");
+        Ok(())
+    }
+
+    #[test]
+    fn responses_held_for_a_batch_stay_within_the_listeners_limit() -> mlua::Result<()> {
+        const LIMIT: usize = 1 << 20;
+        // Each response is all head, which no write has counted. The script
+        // keeps the thread until the requests are all there.
+        let script = r#"
+local http = require("@fino/http")
+local task = require("@fino/task")
+local ctx = ...
+task.scope(ctx, function(scope)
+    local server = http.listen(ctx, scope)
+    report(server.url)
+    local fields = {{name = "x-pad", value = string.rep("y", 60000)}}
+    server.accept().respond(204).close()
+    local stop = os.clock() + 0.5
+    while os.clock() < stop do
+    end
+    while true do
+        server.accept().respond(204, fields).close()
+    end
+end)
+"#;
+        let (taken, most) = most_held(LIMIT, script, |addr| {
+            let read = |mut peer: std::net::TcpStream| {
+                let mut response = Vec::new();
+                peer.read_to_end(&mut response).unwrap();
+                response.iter().filter(|&&byte| byte == b'y').count()
+            };
+            assert_eq!(read(ask(addr)), 0);
+            let peers: Vec<_> = (0..40).map(|_| ask(addr)).collect();
+            peers.into_iter().map(read).collect::<Vec<_>>()
+        })?;
+        assert_eq!(taken, [60_000; 40]);
         assert!(most > LIMIT / 2 && most <= LIMIT, "held {most} bytes");
         Ok(())
     }
