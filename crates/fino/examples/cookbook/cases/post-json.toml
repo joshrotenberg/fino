@@ -36,11 +36,11 @@ args = ["{http}/items"]
 env = { API_TOKEN = "s3cret" }
 stdin = "{name: tea}"
 status = 1
-stderr_contains = "cannot read stdin as JSON: runtime error: json.decode: key must be a string at line 1 column 2"
+stderr_contains = "cannot read stdin as JSON: json.decode: key must be a string at line 1 column 2"
 
 [[case]]
 name = "no token"
 args = ["{http}/items"]
 stdin = "{}"
-status = 1
-stderr_contains = "set API_TOKEN to the bearer token"
+status = 2
+stderr = "set API_TOKEN to the bearer token\n"

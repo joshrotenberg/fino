@@ -34,6 +34,37 @@ status = 403
 response = "forbidden\n"
 
 [[case]]
+name = "does not follow links out of a linked directory"
+platforms = ["linux", "macos"]
+args = ["shared"]
+files = { "site/sub/a.txt" = "one\n", "out/secret.txt" = "no\n" }
+setup = [["ln", "-s", "site", "shared"], ["ln", "-s", "../out", "site/linkdir"], ["ln", "-s", "../out/secret.txt", "site/linkfile"]]
+stop = true
+stdout_matches = 'serving shared at http://127\.0\.0\.1:\d+/'
+[[case.client]]
+path = "/"
+response = "linkdir\nlinkfile\nsub/\n"
+[[case.client]]
+path = "/sub/a.txt"
+response = "one\n"
+[[case.client]]
+path = "/sub/a.txt/more"
+status = 404
+response = "not found\n"
+[[case.client]]
+path = "/linkfile"
+status = 404
+response = "not found\n"
+[[case.client]]
+path = "/linkdir"
+status = 404
+response = "not found\n"
+[[case.client]]
+path = "/linkdir/secret.txt"
+status = 404
+response = "not found\n"
+
+[[case]]
 name = "missing directory"
 args = ["nowhere"]
 status = 1
@@ -57,3 +88,15 @@ response = "forbidden\n"
 [[case.client]]
 path = "/a.txt"
 response = "one\n"
+
+[[case]]
+name = "port that is not a number"
+args = [".", "http"]
+status = 2
+stderr = "PORT must be a whole number from 0 to 65535\n"
+
+[[case]]
+name = "port out of range"
+args = [".", "70000"]
+status = 2
+stderr = "PORT must be a whole number from 0 to 65535\n"

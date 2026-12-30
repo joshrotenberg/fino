@@ -6,10 +6,23 @@ run the default package tests and the selected release-feature tests. macOS
 also verifies the pinned Lune and Lute archives and runs the compatibility
 comparison. [Compatibility pins](../docs/runtime-compatibility.md#release-pins)
 
-Each lane retains its revision, runtime report, and installed runner and
-standalone measurements. After both lanes pass, the workflow verifies their
-archive digests and stores both archives and one `SHA256SUMS` as a workflow
-artifact. Windows has its own compatibility lane in the
+The dispatch chooses the notices. `approved`, the default, requires
+`release/notices` to hold the exact text that the workflow generates for the
+current lock file. `draft` packages the generated text for a rehearsal, and the
+archives then have `-draft` in their names. Neither choice publishes anything:
+the workflow has read access and stores its results as workflow artifacts.
+
+```sh
+gh workflow run release-candidate.yml --ref "$branch" -f notices=draft
+```
+
+Each lane retains its revision, runtime report, link map, native dependencies,
+and installed runner and standalone measurements. It fails when a linked package
+or static archive has no entry in the notices. On Linux the map names only the
+packages with C, C++ or assembly code; the generator requires a text for every
+package in the target graph and every procedural macro. After both lanes pass,
+the workflow verifies their archive digests and stores both archives and one
+`SHA256SUMS` as a workflow artifact. Windows has its own compatibility lane in the
 [runtime qualification workflow](../.github/workflows/runtime-qualification.yml).
 
 ## Local rehearsal
@@ -42,12 +55,14 @@ runner in the place of the `release` one while the tests run:
 ```sh
 cargo +1.100.1 test --locked --release -p fino --features mcp,sqlite --no-run \
   --message-format=json > /path/to/test-artifacts.json
+cargo +1.100.1 build --locked -p fino --features mcp,sqlite --examples
+export CARGO="$(rustup which --toolchain 1.100.1 cargo)" RUSTUP_TOOLCHAIN=1.100.1
 python3 release/runner_tests.py --runner target/dist/fino --artifacts /path/to/test-artifacts.json
 ```
 
 ## Archive inputs
 
-Generate the [target-specific third-party notice drafts](notice-draft/README.md) to trace texts, sources and native evidence.
+Generate the [third-party notices of each target](notice-draft/README.md) to get the text to approve, with its sources and open questions.
 
 Packaging requires the project license choice and both full texts
 ([LICENSE](../LICENSE), [LICENSE-MIT](../LICENSE-MIT) and
@@ -63,6 +78,6 @@ python3 release/candidate.py --runner target/dist/fino --output /path/to/new-can
 
 The helper checks archive paths, file modes, and contents, then runs the installed
 smoke from the extracted directory before writing the archive and its checksum to
-the fresh output directory. For a disposable staging test, add
+the fresh output directory. For a staging test, add
 `--fixture-inputs /path/to/disposable-inputs` with the same relative license and
-notice paths outside the checkout. This option is for local fixtures only.
+notice paths outside the checkout. The archive then has `-draft` in its name.

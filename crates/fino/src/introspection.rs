@@ -1,6 +1,6 @@
 //! Retain the Luau source that was used to create a function.
 use full_moon::{ast::FunctionBody, node::Node, visitors::Visitor};
-use mlua::{Error, Function, Lua, Table};
+use mlua::{Error, Function, IntoLua, Lua, Table, Value};
 
 const SOURCES: &str = "fino::luau_sources";
 
@@ -10,6 +10,16 @@ pub(crate) fn remember(
     chunk: &str,
     source: &str,
 ) -> mlua::Result<()> {
+    record(lua, environment, chunk, source)
+}
+
+/// Note that a chunk was loaded from bytecode that came without its source, so
+/// that a lookup can say why there is none.
+pub(crate) fn remember_bytecode(lua: &Lua, environment: &Table, chunk: &str) -> mlua::Result<()> {
+    record(lua, environment, chunk, false)
+}
+
+fn record(lua: &Lua, environment: &Table, chunk: &str, source: impl IntoLua) -> mlua::Result<()> {
     let registry = match lua.named_registry_value::<Option<Table>>(SOURCES)? {
         Some(table) => table,
         None => {
@@ -63,9 +73,16 @@ pub(crate) fn describe(
     let sources = registry
         .raw_get::<Option<Table>>(environment)?
         .ok_or_else(unavailable)?;
-    let text = sources
-        .raw_get::<Option<String>>(chunk)?
-        .ok_or_else(unavailable)?;
+    let text = match sources.raw_get::<Value>(chunk)? {
+        Value::String(text) => text.to_str()?.to_string(),
+        Value::Boolean(false) => {
+            return Err(Error::runtime(format!(
+                "no Luau source for '{name}' ({location}): a --bytecode build leaves it out. \
+                 Build without --bytecode to keep it."
+            )));
+        }
+        _ => return Err(unavailable()),
+    };
     let mut finder = Definition { line, end: None };
     if let Ok(ast) = full_moon::parse_fallible(&text, full_moon::LuaVersion::luau()).into_result() {
         finder.visit_ast(&ast);

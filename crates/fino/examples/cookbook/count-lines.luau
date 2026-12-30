@@ -2,16 +2,18 @@
 -- fino: script
 -- Count the lines of code below a directory by file extension, without blank lines.
 -- Comments count as lines. Binary files, hidden directories and `node_modules`, `target` and `dist`
--- are skipped. What cannot be read is named on stderr and fails the script at the end.
+-- are skipped. What cannot be read is named on stderr.
+-- Exits with 1 when something could not be read, and 2 for wrong usage.
 -- Usage: fino count-lines.luau [DIRECTORY]
 -- Replaces: `git ls-files '*.rs' | xargs cat | grep -c '[^[:space:]]'` for each extension (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-if #argv > 1 then error("usage: count-lines.luau [DIRECTORY]", 0) end
+if #argv > 1 then process.exit(ctx, 2, "usage: count-lines.luau [DIRECTORY]") end
 type Count = {extension: string, files: number, lines: number}
 
 local skipped = {node_modules = true, target = true, dist = true}
@@ -57,4 +59,4 @@ end)
 for _, row in table.move({total}, 1, 1, #rows + 1, rows) do
     io.write_line(ctx, string.format("%-10s %5d files %8d lines", row.extension, row.files, row.lines))
 end
-if unreadable > 0 then error(`{unreadable} files or directories could not be read`, 0) end
+if unreadable > 0 then process.exit(ctx, 1, `{unreadable} files or directories could not be read`) end

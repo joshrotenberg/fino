@@ -82,22 +82,22 @@ files = { "site/a" = "a", "site/b" = "new", "site/c" = "c", "public/b" = "old" }
 setup = [["chmod", "444", "public/b"]]
 status = 1
 stdout = "new: a\nnew: c\ncopied 2 files\n"
-stderr_contains = "skipped public/b: it is read-only\nruntime error: 1 changed files were not copied"
+stderr = "skipped public/b: it is read-only\n1 changed files were not copied\n"
 after = { "public/a" = "a", "public/c" = "c" }
 
 [[case]]
 name = "destination inside the source"
 args = ["--write", ".", "bak"]
 files = { "x" = "x", "bak/" = "" }
-status = 1
-stderr_contains = "bak overlaps with ."
+status = 2
+stderr = "bak overlaps with ., only one is a full path, or one belongs to Git\n"
 
 [[case]]
 name = "source inside the destination"
 args = ["--write", "a/b", "a"]
 files = { "a/b/x" = "1", "a/b/b/x" = "2" }
-status = 1
-stderr_contains = "a overlaps with a{sep}b"
+status = 2
+stderr = "a overlaps with a{sep}b, only one is a full path, or one belongs to Git\n"
 
 [[case]]
 name = "leaves the data of both repositories alone"
@@ -117,8 +117,8 @@ stderr_contains = "p.git is a bare Git repository, so nothing was copied"
 name = "destination inside a bare repository"
 args = ["--write", "hooks", "p.git/hooks"]
 files = { "hooks/pre-push" = "new", "p.git/hooks/pre-push" = "old", "p.git/HEAD" = "ref: refs/heads/main", "p.git/objects/" = "" }
-status = 1
-stderr_contains = "p.git{sep}hooks overlaps with hooks, only one is a full path, or one belongs to Git"
+status = 2
+stderr = "p.git{sep}hooks overlaps with hooks, only one is a full path, or one belongs to Git\n"
 
 [[case]]
 name = "names that start alike do not overlap"
@@ -133,8 +133,8 @@ platforms = ["linux", "macos"]
 args = ["--write", "a/b", "link"]
 files = { "a/b/x" = "new", "a/b/b/x" = "old" }
 setup = [["ln", "-s", "a", "link"]]
-status = 1
-stderr_contains = "link is a link or outside"
+status = 2
+stderr = "link is a link or outside: use the full path without links\n"
 
 [[case]]
 name = "link on the way to the destination"
@@ -142,23 +142,23 @@ platforms = ["linux", "macos"]
 args = ["--write", "src", "link/new"]
 files = { "src/x" = "x" }
 setup = [["ln", "-s", "src", "link"]]
-status = 1
-stderr_contains = "link is a link or outside"
+status = 2
+stderr = "link is a link or outside: use the full path without links\n"
 
 [[case]]
 name = "destination above the working directory"
 args = ["--write", "src", ".."]
 files = { "src/x" = "x" }
-status = 1
-stderr_contains = ".. is a link or outside"
+status = 2
+stderr = ".. is a link or outside: use the full path without links\n"
 
 [[case]]
 name = "relative path with a full path"
 platforms = ["linux"]
 args = ["--write", "src", "{dir}/src/bak"]
 files = { "src/x" = "x", "src/bak/" = "" }
-status = 1
-stderr_contains = "only one is a full path"
+status = 2
+stderr = "{dir}/src/bak overlaps with src, only one is a full path, or one belongs to Git\n"
 
 [[case]]
 name = "bare repository in the source"
@@ -170,5 +170,5 @@ stderr_contains = "p.git is a bare Git repository, so nothing was copied"
 [[case]]
 name = "usage"
 args = ["--write", "site"]
-status = 1
-stderr_contains = "usage: sync-dir.luau"
+status = 2
+stderr = "usage: sync-dir.luau [--write] SOURCE DESTINATION\n"

@@ -30,7 +30,7 @@ To run both providers in the same CLI or embedded VM, use the Codex checkout for
 
 The verifier copies pinned Git blobs to their original `.lua` paths and declares local package roots and aliases in `fino.modules.toml`. The fixtures import `codex_wrapper` and `claude_wrapper` by name. The checker, CLI and Rust host load the same dependency graph through Fino's ordinary resolver. Each upstream checkout remains untouched. The checker observes the manifest's untyped boundary for the legacy packages, and checks the strict Luau entry and Codex agent adapter.
 
-Both wrappers use `@fino/lua-wrapper-host` for scoped processes, timers, pipes and JSON. The fixture's spawn callback limits execution to its staged peers. The shared host aliases supply `luv`, `dkjson` and both POSIX stdin module names. [Local dependency maps and the host API](../../../../docs/local-lua-dependencies.md)
+Both wrappers use the staged [file-backed host](../../../../lib/lua-wrapper-host/) for scoped processes, timers, pipes and JSON. The fixture's spawn callback limits execution to its staged peers. The shared host aliases supply `luv`, `dkjson` and both POSIX stdin module names. [Local dependency maps and the host API](../../../../docs/local-lua-dependencies.md)
 
 ### Codex
 

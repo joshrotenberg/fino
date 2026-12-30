@@ -2,19 +2,21 @@
 -- fino: script
 -- Request every http link in Markdown files and list the broken ones.
 -- A link ends at the first closing parenthesis. A redirect to another host counts as broken.
+-- Exits with 1 when a link is broken, and 2 for wrong usage.
 -- Usage: fino link-check.luau [--timeout SECONDS] FILE [FILE ...]
 -- Replaces: `grep -ohE 'https?://[^)>" ]+' *.md | sort -u | xargs -n1 curl -fsSIL` (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
-local timeout = if argv[1] == "--timeout" then tonumber(argv[2]) else 10
+local timeout = if argv[1] == "--timeout" then tonumber(argv[2]) or 0 else 10
 local files = if argv[1] == "--timeout" then table.move(argv, 3, #argv, 1, {}) else argv
-if #files == 0 or timeout == nil or not (timeout > 0 and timeout < math.huge) then
-    error("usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]")
+if #files == 0 or not (timeout > 0 and timeout < 2 ^ 53) then
+    process.exit(ctx, 2, "usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]")
 end
 local urls: {string} = {}
 for _, file in files do
@@ -56,5 +58,5 @@ for _, url in urls do
         io.write_line(ctx, `{url}: {result}`)
     end
 end
-assert(broken == 0, `{broken} of {#urls} links are broken`)
+if broken > 0 then process.exit(ctx, 1, `{broken} of {#urls} links are broken`) end
 io.write_line(ctx, `{#urls} links work`)

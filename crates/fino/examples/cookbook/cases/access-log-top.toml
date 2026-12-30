@@ -38,16 +38,16 @@ stderr_contains = "notes.txt: no line looks like an access log entry"
 [[case]]
 name = "count that is not a number"
 args = ["access.log", "all"]
-status = 1
-stderr_contains = "COUNT must be a positive whole number"
+status = 2
+stderr = "COUNT must be a positive whole number\n"
 
 [[case]]
 name = "too many arguments"
 args = ["a", "b", "c"]
-status = 1
-stderr_contains = "usage: access-log-top.luau"
+status = 2
+stderr = "usage: access-log-top.luau FILE [COUNT]\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: access-log-top.luau FILE [COUNT]"
+status = 2
+stderr = "usage: access-log-top.luau FILE [COUNT]\n"

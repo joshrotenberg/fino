@@ -28,6 +28,8 @@ fn lf(stdout: &[u8]) -> Vec<u8> {
 }
 
 const ENTRY: &str = "line-total/main.luau";
+const NO_SOURCE: &str = "no Luau source for 'refresh' (main.luau:5): \
+    a --bytecode build leaves it out. Build without --bytecode to keep it.";
 
 fn run(program: &Path, dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
     let mut child = Command::new(program)
@@ -146,16 +148,18 @@ workspace.total
         b":help refresh\n:source refresh\n",
     );
     assert_success(&lookup);
-    assert!(lookup.stderr.is_empty(), "{lookup:?}");
-    assert_eq!(
-        String::from_utf8(lookup.stdout).unwrap(),
-        concat!(
-            "coffee 18.00\n",
-            "refresh (1 parameter)\nmain.luau:5\n",
+    let mut found = String::from("coffee 18.00\nrefresh (1 parameter)\nmain.luau:5\n");
+    let error = String::from_utf8(lookup.stderr).unwrap();
+    if options.contains(&"--bytecode") {
+        assert!(error.contains(NO_SOURCE), "{error}");
+    } else {
+        found.push_str(concat!(
             "main.luau:5\nlocal function refresh(row: rows.Row): rows.Row\n",
             "    return rows.discount(10, row)\nend\n",
-        ),
-    );
+        ));
+        assert!(error.is_empty(), "{error}");
+    }
+    assert_eq!(String::from_utf8(lookup.stdout).unwrap(), found);
     for (args, expected) in arguments.iter().zip(expected) {
         let actual = run(&relocated, install.path(), args, b"");
         assert_same(&actual, &expected);
@@ -205,6 +209,104 @@ fn relocated_bytecode_app_matches_cli() {
     verify_relocation(&["--bytecode"]);
 }
 
+/// A bytecode app has no text of the script, and its errors are those of a
+/// source app.
+#[test]
+fn bytecode_apps_hold_no_source_and_still_locate_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(
+        dir.join("main.luau"),
+        r#"--!strict
+-- fino: script
+-- private note on the entry
+local _ctx, argv = require("@fino/host").arguments(...)
+local path = require("@fino/path")
+local helper = require("./helper")
+
+local function show(name: string): string
+    return name -- private note on a function
+end
+
+if argv[1] then
+    helper.fail(argv[1])
+end
+return {show = show, join = path.join}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("helper.luau"),
+        r#"--!strict
+-- private note on a module
+local function fail(kind: string)
+    if kind == "raise" then
+        error("raised here")
+    end
+    local row: any = nil
+    print(row.total)
+end
+return {fail = fail}
+"#,
+    )
+    .unwrap();
+    let runner = Path::new(env!("CARGO_BIN_EXE_fino"));
+    let [source, bytecode] = [
+        ("source", &["build"][..]),
+        ("bytecode", &["build", "--bytecode"][..]),
+    ]
+    .map(|(name, command)| {
+        let name = format!("{name}-app{EXE_SUFFIX}");
+        let mut args = command.to_vec();
+        args.extend(["main.luau", "-o", &name]);
+        assert_success(&run(runner, dir, &args, b""));
+        dir.join(name)
+    });
+
+    // Three comments mark the source, one of them inside a function.
+    let marker = regex::bytes::Regex::new("private note on").unwrap();
+    for (app, copies) in [(&source, 3), (&bytecode, 0)] {
+        let bytes = fs::read(app).unwrap();
+        assert_eq!(marker.find_iter(&bytes).count(), copies, "{app:?}");
+    }
+
+    for (kind, message) in [
+        ("raise", "helper.luau:5: raised here"),
+        ("index", "helper.luau:8: attempt to index nil with 'total'"),
+    ] {
+        let expected = run(&source, dir, &[kind], b"");
+        assert_eq!(expected.status.code(), Some(1), "{expected:?}");
+        let error = String::from_utf8_lossy(&expected.stderr);
+        assert!(error.contains(message), "{error}");
+        assert!(error.contains("main.luau:13"), "{error}");
+        assert_same(&run(&bytecode, dir, &[kind], b""), &expected);
+    }
+
+    // Fino's own modules and functions typed at the prompt keep their source.
+    let lookup = run(
+        &bytecode,
+        dir,
+        &["-i"],
+        b":source workspace.show\n\
+          :source workspace.join\n\
+          function twice(n) return n * 2 end\n\
+          :source twice\n",
+    );
+    assert_success(&lookup);
+    let error = String::from_utf8(lookup.stderr).unwrap();
+    assert!(
+        error.contains("no Luau source for 'workspace.show' (main.luau:8): a --bytecode build"),
+        "{error}"
+    );
+    assert_eq!(error.matches("no Luau source").count(), 1, "{error}");
+    let shown = String::from_utf8(lookup.stdout).unwrap();
+    assert!(shown.contains("@fino/path.luau:"), "{shown}");
+    assert!(
+        shown.contains("function twice(n) return n * 2 end"),
+        "{shown}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn relocated_bundles_resolve_external_tools_at_launch() {
@@ -222,7 +324,7 @@ local io = require("@fino/io")
 local process = require("@fino/process")
 
 local ctx, argv = host.arguments(...)
-local child = process.run(ctx, {"fino-standalone-peer", argv[1]}, {timeout_ms = 2000})
+local child = process.run(ctx, {"fino-standalone-peer", argv[1]}, {timeout = 2})
 assert(not child.success and child.status == 7 and child.signal == nil)
 io.write(ctx, assert(child.stdout))
 io.write_error(ctx, assert(child.stderr))

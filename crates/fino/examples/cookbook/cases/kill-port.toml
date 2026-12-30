@@ -28,14 +28,14 @@ kill = 'echo "$*" >> signals'
 name = "nothing listens"
 args = ["--signal", "KILL", "3000"]
 status = 1
-stderr_contains = "no process of yours listens on port 3000"
+stderr = "no process of yours listens on port 3000\n"
 stubs = { lsof = "exit 1", kill = "echo called > signals" }
 
 [[case]]
 name = "lsof fails"
 args = ["3000"]
-status = 1
-stderr_contains = "lsof failed: lsof: no permission"
+status = 2
+stderr = "lsof failed: lsof: no permission\n"
 stubs = { lsof = 'echo "lsof: no permission" >&2; exit 1', kill = "echo called > signals" }
 
 [[case]]
@@ -43,25 +43,25 @@ name = "process that cannot be signalled"
 args = ["--signal", "TERM", "3000"]
 stdout = "node (process 411) listens on port 3000\n"
 status = 1
-stderr_contains = "cannot signal process 411: not permitted"
+stderr = "cannot signal process 411: not permitted\n"
 stubs = { lsof = 'printf "p411\ncnode\n"', kill = 'echo "not permitted" >&2; exit 1' }
 
 [[case]]
 name = "signal without a name"
 args = ["--signal", "3000"]
-status = 1
-stderr_contains = "NAME must be a signal such as TERM or KILL"
+status = 2
+stderr = "NAME must be a signal such as TERM or KILL\n"
 stubs = { lsof = "exit 1", kill = "echo called > signals" }
 
 [[case]]
 name = "port out of range"
 args = ["70000"]
-status = 1
-stderr_contains = "PORT must be a whole number from 1 to 65535"
+status = 2
+stderr = "PORT must be a whole number from 1 to 65535\n"
 stubs = { lsof = "exit 1", kill = "echo called > signals" }
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: kill-port.luau"
+status = 2
+stderr = "usage: kill-port.luau [--signal NAME] PORT\n"
 stubs = { lsof = "exit 1", kill = "echo called > signals" }

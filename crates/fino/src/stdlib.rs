@@ -6,6 +6,51 @@ pub(crate) fn is_standard_path(spec: &str) -> bool {
     spec.starts_with("@fino/") || spec.starts_with("@lune/")
 }
 
+/// Whether a bundled module is a shipped one. A bundled file can have a shipped
+/// module's name, so its text decides.
+pub(crate) fn is_shipped_source(path: &str, source: &str) -> bool {
+    shipped_source(path) == Some(source)
+}
+
+/// The text of the shipped module that a bundle records under `path`.
+pub(crate) fn shipped_source(path: &str) -> Option<&'static str> {
+    path.strip_suffix(".luau")
+        .and_then(Module::named)
+        .filter(|module| module.native().is_none())
+        .map(Module::source)
+}
+
+const ENVIRONMENTS: &str = "fino::standard_environments";
+
+/// Record the environment of a shipped module or the bundle loader. Its
+/// functions are recognized by it, because a file path can produce any chunk name.
+pub(crate) fn mark_environment(lua: &mlua::Lua, environment: &mlua::Table) -> mlua::Result<()> {
+    let marked = match lua.named_registry_value::<Option<mlua::Table>>(ENVIRONMENTS)? {
+        Some(table) => table,
+        None => {
+            let table = lua.create_table()?;
+            table.set_metatable(Some(lua.create_table_from([("__mode", "k")])?))?;
+            lua.set_named_registry_value(ENVIRONMENTS, &table)?;
+            table
+        }
+    };
+    marked.raw_set(environment, true)
+}
+
+/// Whether the running Luau function belongs to a shipped module or the bundle loader.
+/// A script can move its own function into such an environment with `setfenv`. That
+/// function then goes on after an exit, but its caller stops and the status stands.
+pub(crate) fn is_running(lua: &mlua::Lua) -> bool {
+    let environment = lua
+        .inspect_stack(0, |frame| frame.function().environment())
+        .flatten();
+    let marked = lua.named_registry_value::<Option<mlua::Table>>(ENVIRONMENTS);
+    let (Some(environment), Ok(Some(marked))) = (environment, marked) else {
+        return false;
+    };
+    marked.raw_get(environment).unwrap_or(false)
+}
+
 pub(crate) fn unknown_module(spec: &str) -> String {
     format!("unknown standard module {spec:?}")
 }
@@ -108,10 +153,6 @@ pub(crate) enum Module {
     IoTypes,
     Json,
     JsonRpc,
-    LuaWrapperHost,
-    LuaWrapperLuv,
-    LuaWrapperJson,
-    LuaWrapperStdin,
     LuneFs,
     LuneProcess,
     Mcp,
@@ -154,10 +195,6 @@ impl Module {
             "@fino/io-types" => Some(Self::IoTypes),
             "@fino/json" => Some(Self::Json),
             "@fino/jsonrpc" => Some(Self::JsonRpc),
-            "@fino/lua-wrapper-host" => Some(Self::LuaWrapperHost),
-            "@fino/lua-wrapper-host/luv" => Some(Self::LuaWrapperLuv),
-            "@fino/lua-wrapper-host/dkjson" => Some(Self::LuaWrapperJson),
-            "@fino/lua-wrapper-host/posix-stdin" => Some(Self::LuaWrapperStdin),
             "@lune/fs" => Some(Self::LuneFs),
             "@lune/process" => Some(Self::LuneProcess),
             "@fino/mcp" => Some(Self::Mcp),
@@ -201,10 +238,6 @@ impl Module {
             Self::IoTypes => "@fino/io-types.luau",
             Self::Json => "@fino/json.luau",
             Self::JsonRpc => "@fino/jsonrpc.luau",
-            Self::LuaWrapperHost => "@fino/lua-wrapper-host.luau",
-            Self::LuaWrapperLuv => "@fino/lua-wrapper-host/luv.luau",
-            Self::LuaWrapperJson => "@fino/lua-wrapper-host/dkjson.luau",
-            Self::LuaWrapperStdin => "@fino/lua-wrapper-host/posix-stdin.luau",
             Self::LuneFs => "@lune/fs.luau",
             Self::LuneProcess => "@lune/process.luau",
             Self::Mcp => "@fino/mcp.luau",
@@ -289,10 +322,6 @@ impl Module {
             Self::IoTypes => include_str!("../stdlib/io-types.luau"),
             Self::Json => include_str!("../stdlib/json.luau"),
             Self::JsonRpc => include_str!("../stdlib/jsonrpc.luau"),
-            Self::LuaWrapperHost => include_str!("../stdlib/lua-wrapper-host.luau"),
-            Self::LuaWrapperLuv => "return require('@fino/lua-wrapper-host').luv",
-            Self::LuaWrapperJson => "return require('@fino/lua-wrapper-host').dkjson",
-            Self::LuaWrapperStdin => "return require('@fino/lua-wrapper-host').stdin",
             Self::LuneFs => include_str!("../stdlib/lune-fs.luau"),
             Self::LuneProcess => include_str!("../stdlib/lune-process.luau"),
             Self::Mcp => include_str!("../stdlib/mcp.luau"),
@@ -391,14 +420,6 @@ mod tests {
                 "{file}: the build's bytecode differs from the VM's compiler"
             );
         }
-        // These three are a line of Luau each and have no source file.
-        for module in [
-            Module::LuaWrapperLuv,
-            Module::LuaWrapperJson,
-            Module::LuaWrapperStdin,
-        ] {
-            assert_eq!(module.bytecode(), None);
-        }
     }
 
     #[test]
@@ -410,10 +431,6 @@ mod tests {
         assert_eq!(prebuilt(&lua, Module::Fs, source), Module::Fs.bytecode());
         assert!(Module::Fs.bytecode().is_some());
         assert_eq!(prebuilt(&lua, Module::Fs, "return {}"), None);
-        assert_eq!(
-            prebuilt(&lua, Module::LuaWrapperLuv, Module::LuaWrapperLuv.source()),
-            None
-        );
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 #[cfg(unix)]
 mod owned;
+#[cfg(windows)]
+mod private_directory;
 
 use std::{
     str,
@@ -23,18 +25,28 @@ use rusqlite::{
     types::{Value as SqlValue, ValueRef},
 };
 
-use crate::{InterruptHandle, fs::path_string};
+use crate::{InterruptHandle, fs::path_string, seconds};
 
 pub use rusqlite::Connection;
 
 const MAX_EXACT_INTEGER: i64 = (1 << 53) - 1;
-const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const BUSY_STEP_LIMIT: u64 = 25;
 
 /// Options for [`with_connection_with_options`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ConnectionOptions {
     busy_timeout: Option<Duration>,
+    // Private: a Rust host sets this on its connection before handing it over.
+    synchronous: Option<Synchronous>,
+}
+
+/// The `synchronous` levels a script may ask for. `off` is not one of them,
+/// because a power loss can then corrupt the file.
+#[derive(Clone, Copy, Debug)]
+enum Synchronous {
+    Normal,
+    Full,
 }
 
 impl ConnectionOptions {
@@ -104,6 +116,13 @@ impl Database {
                     "SQLite schema {schema:?} requires a rollback journal"
                 )));
             }
+        }
+        // Fixed host SQL. The authorizer that refuses script pragmas is set below.
+        if let Some(level) = options.synchronous {
+            sql_result(connection.execute_batch(match level {
+                Synchronous::Normal => "PRAGMA main.synchronous = NORMAL",
+                Synchronous::Full => "PRAGMA main.synchronous = FULL",
+            }))?;
         }
         connection
             .set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
@@ -362,24 +381,42 @@ fn check_options(options: &Table, operation: &str, known: &[&str]) -> mlua::Resu
     Ok(())
 }
 
-fn busy_timeout(options: Option<Table>, operation: &str) -> mlua::Result<Duration> {
+fn open_options(options: Option<Table>, operation: &str) -> mlua::Result<ConnectionOptions> {
+    let defaults = ConnectionOptions::default().busy_timeout(DEFAULT_BUSY_TIMEOUT);
     let Some(options) = options else {
-        return Ok(DEFAULT_BUSY_TIMEOUT);
+        return Ok(defaults);
     };
-    check_options(&options, operation, &["busy_timeout_ms"])?;
-    let millis = match options.raw_get::<Value>("busy_timeout_ms")? {
-        Value::Nil => return Ok(DEFAULT_BUSY_TIMEOUT),
-        Value::Integer(n) => n as f64,
-        Value::Number(n) => n,
-        _ => f64::NAN,
-    };
-    if !millis.is_finite() || millis < 0.0 {
+    if !options.raw_get::<Value>("busy_timeout_ms")?.is_nil() {
         return Err(Error::runtime(format!(
-            "{operation}: busy_timeout_ms must be a finite number of milliseconds, zero or greater"
+            "{operation}: busy_timeout_ms was replaced by busy_timeout, in seconds"
         )));
     }
-    // The cast saturates. The host deadline still bounds a very long wait.
-    Ok(Duration::from_millis(millis as u64))
+    check_options(&options, operation, &["busy_timeout", "synchronous"])?;
+    let synchronous = match options.raw_get::<Value>("synchronous")? {
+        Value::Nil => None,
+        Value::String(level) if level == "normal" => Some(Synchronous::Normal),
+        Value::String(level) if level == "full" => Some(Synchronous::Full),
+        _ => {
+            return Err(Error::runtime(format!(
+                "{operation}: synchronous must be \"normal\" or \"full\""
+            )));
+        }
+    };
+    let defaults = ConnectionOptions {
+        synchronous,
+        ..defaults
+    };
+    // The host deadline still bounds a very long wait.
+    match options.raw_get::<Value>("busy_timeout")? {
+        Value::Nil => Ok(defaults),
+        value => seconds::zero_or_more(&value)
+            .map(|timeout| defaults.busy_timeout(timeout))
+            .ok_or_else(|| {
+                Error::runtime(format!(
+                    "{operation}: busy_timeout must be a finite number of seconds, zero or greater"
+                ))
+            }),
+    }
 }
 
 fn transaction_mode(options: Option<Table>) -> mlua::Result<Option<TransactionBehavior>> {
@@ -752,7 +789,31 @@ fn snapshot_destination_in(
     ))
 }
 
-fn snapshot_destination() -> std::io::Result<(Connection, tempfile::TempDir)> {
+/// SQLite creates the database and its sidecars in the private directory and they
+/// inherit its access control list.
+#[cfg(windows)]
+fn snapshot_destination_in(
+    parent: &std::path::Path,
+) -> std::io::Result<(Connection, private_directory::PrivateDirectory)> {
+    let workspace = private_directory::PrivateDirectory::create_in(parent)?;
+    let connection = Connection::open_with_flags_and_vfs(
+        workspace.path().join("snapshot.db"),
+        OpenFlags::default(),
+        // The default file system layer limits the path to 1040 bytes.
+        c"win32-longpath",
+    )
+    .map_err(std::io::Error::other)?;
+    // SQLite puts the files for large sorts and temporary tables directly in the
+    // temporary directory, where they inherit its permissions. Keep that data in
+    // memory. Scripts cannot run a PRAGMA to change this.
+    connection
+        .pragma_update(None, "temp_store", "MEMORY")
+        .map_err(std::io::Error::other)?;
+    Ok((connection, workspace))
+}
+
+/// The second value removes the workspace on drop. Drop the connection first.
+fn snapshot_destination() -> std::io::Result<(Connection, impl Sized)> {
     #[cfg(unix)]
     {
         // Match the default Unix SQLite VFS search order while creating a real,
@@ -766,7 +827,11 @@ fn snapshot_destination() -> std::io::Result<(Connection, tempfile::TempDir)> {
         let defaults = ["/var/tmp", "/usr/tmp", "/tmp"].map(PathBuf::from);
         snapshot_destination_in(configured.chain(defaults))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        snapshot_destination_in(&std::env::temp_dir())
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let workspace = tempfile::tempdir()?;
         let connection = Connection::open(workspace.path().join("snapshot.db"))
@@ -855,8 +920,7 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
                     if path.is_empty() || path.starts_with("file:") {
                         return Err(Error::runtime("SQLite opener expects a path or :memory:"));
                     }
-                    let options = ConnectionOptions::default()
-                        .busy_timeout(busy_timeout(options, operation)?);
+                    let options = open_options(options, operation)?;
                     let connection = Connection::open_with_flags(
                         &*path,
                         flags | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -956,6 +1020,110 @@ mod tests {
             Some(shared.canonicalize()?.as_path())
         );
         assert!(snapshot_destination_in([missing].into_iter()).is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn snapshot_accepts_a_parent_beyond_the_usual_path_limit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        // Longer than MAX_PATH and than the limit of SQLite's default layer.
+        let parent = root
+            .path()
+            .canonicalize()?
+            .join(["d".repeat(200).as_str(); 6].join("\\"));
+        std::fs::create_dir_all(&parent)?;
+        for mode in ["DELETE", "WAL"] {
+            let (database, workspace) = snapshot_destination_in(&parent)?;
+            database.query_row(&format!("PRAGMA journal_mode={mode}"), [], |_| Ok(()))?;
+            database.execute_batch("CREATE TABLE data(i); INSERT INTO data VALUES(1)")?;
+            assert!(workspace.path().join("snapshot.db").exists());
+            drop(database);
+            drop(workspace);
+            assert_eq!(std::fs::read_dir(&parent)?.count(), 0, "{mode}");
+        }
+        Ok(())
+    }
+
+    /// Runs a script against the provider with a function that reads the
+    /// setting on the connection the script holds. Script SQL cannot read it.
+    fn with_level_probe(script: &str, path: &std::path::Path) -> mlua::Result<()> {
+        let lua = Lua::new();
+        let ctx = lua.create_table()?;
+        install(&lua, &ctx)?;
+        let level = lua.create_function(|_, db: AnyUserData| {
+            db.borrow_scoped::<Database, _>(|db| {
+                sql_result(
+                    db.connection
+                        .query_row("PRAGMA main.synchronous", [], |row| row.get::<_, i64>(0)),
+                )
+            })?
+        })?;
+        lua.load(script)
+            .call::<()>((ctx, path.to_str().unwrap(), level))
+    }
+
+    #[test]
+    fn synchronous_is_full_by_default_and_follows_the_open_option()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        with_level_probe(
+            r#"
+            local ctx, path, level = ...
+            local NORMAL, FULL = 1, 2
+            local cases = {
+                {nil, FULL}, {{}, FULL}, {{busy_timeout = 0.01}, FULL},
+                {{synchronous = "normal"}, NORMAL}, {{synchronous = "full"}, FULL},
+                {{synchronous = "normal", busy_timeout = 0.01}, NORMAL},
+            }
+            for _, mode in {"delete", "wal"} do
+                for index, case in cases do
+                    ctx.sqlite.with_open(path, function(db)
+                        db:set_journal_mode(mode)
+                        db:transaction(function(tx) tx:set_user_version(index) end)
+                        assert(level(db) == case[2], `{mode} case {index}: {level(db)}`)
+                    end, case[1])
+                end
+            end
+            -- The setting belongs to the connection. The file does not keep it.
+            ctx.sqlite.with_open(path, function(db) assert(level(db) == FULL) end)
+            ctx.sqlite.with_open(":memory:", function(db) assert(level(db) == NORMAL) end, {synchronous = "normal"})
+            ctx.sqlite.with_read_only(path, function(db) assert(db:user_version() == 6) end, {synchronous = "normal"})
+        "#,
+            &root.path().join("level.sqlite3"),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn script_sql_cannot_read_or_change_synchronous() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        with_level_probe(
+            r#"
+            local ctx, path, level = ...
+            local refused = {
+                "PRAGMA synchronous", "PRAGMA synchronous = OFF", "PRAGMA synchronous = 0",
+                "PRAGMA main.synchronous = NORMAL",
+            }
+            ctx.sqlite.with_open(path, function(db)
+                local function check(handle)
+                    for _, sql in refused do
+                        for _, method in {"execute", "query"} do
+                            local ok, err = pcall(function() handle[method](handle, sql) end)
+                            assert(not ok and string.find(tostring(err), "not authorized", 1, true), `{method} {sql}: {err}`)
+                        end
+                    end
+                    local ok, err = pcall(function() handle:query("SELECT * FROM pragma_synchronous") end)
+                    assert(not ok and string.find(tostring(err), "not authorized", 1, true), tostring(err))
+                end
+                check(db)
+                db:transaction(check)
+                assert(level(db) == 2, level(db))
+            end)
+        "#,
+            &root.path().join("refused.sqlite3"),
+        )?;
         Ok(())
     }
 

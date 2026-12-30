@@ -41,5 +41,5 @@ stderr_contains = "no such table: orders"
 [[case]]
 name = "no table"
 args = ["shop.db"]
-status = 1
-stderr_contains = "usage: sqlite-to-csv.luau"
+status = 2
+stderr = "usage: sqlite-to-csv.luau DATABASE TABLE\n"

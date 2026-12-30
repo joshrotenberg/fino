@@ -42,5 +42,5 @@ stdout = "\"a\"\r\n\"1\"\r\n"
 [[case]]
 name = "usage"
 args = ["items.json"]
-status = 1
-stderr_contains = "usage: json-to-csv.luau FILE COLUMN"
+status = 2
+stderr = "usage: json-to-csv.luau FILE COLUMN [COLUMN ...]\n"

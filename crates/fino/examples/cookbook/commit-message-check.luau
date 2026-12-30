@@ -2,14 +2,16 @@
 -- fino: script
 -- Check a commit message against Conventional Commits and list every problem.
 -- As a hook, .git/hooks/commit-msg runs: fino PATH/commit-message-check.luau "$1"
+-- Exits with 1 when the message needs a change, and 2 for wrong usage.
 -- Usage: fino commit-message-check.luau MESSAGE_FILE
 -- Replaces: `head -1 "$1" | grep -qE '^(feat|fix|docs)(\(.+\))?!?: .{1,60}$'` (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local file = assert(argv[1], "usage: commit-message-check.luau MESSAGE_FILE")
+local file = argv[1] or process.exit(ctx, 2, "usage: commit-message-check.luau MESSAGE_FILE")
 local types = {"build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"}
 
 -- Git removes # comment lines and blank lines at the start after this hook, so skip them here.
@@ -23,7 +25,7 @@ for _, line in fs.read_lines(ctx, file) do
         table.insert(lines, line)
     end
 end
-local subject = lines[1] or error("the commit message is empty", 0)
+local subject = lines[1] or process.exit(ctx, 1, "the commit message is empty")
 
 -- Git writes these subjects itself.
 for _, prefix in {"Merge ", "Revert \"", "fixup! ", "squash! ", "amend! "} do
@@ -56,5 +58,5 @@ if string.match(lines[2] or "", "%S") then
 end
 if #problems > 0 then
     io.write_error_line(ctx, `{subject}\n  - {table.concat(problems, "\n  - ")}`)
-    error("the commit message needs a change", 0)
+    process.exit(ctx, 1, "the commit message needs a change")
 end

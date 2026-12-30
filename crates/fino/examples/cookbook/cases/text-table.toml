@@ -44,8 +44,8 @@ stderr_contains = "prices.csv has no header row"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: text-table.luau"
+status = 2
+stderr = "usage: text-table.luau FILE\n"
 
 [[case]]
 name = "other line breaks in a cell"
