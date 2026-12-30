@@ -53,7 +53,8 @@ fn invalid_deadline() -> Error {
 }
 
 /// How often a scope looks for events and interruption when its thread has
-/// no event loop, because the system refused it a poller.
+/// no event loop, or had none when the scope began, because the system
+/// refused it a poller.
 const FALLBACK_POLL: Duration = Duration::from_millis(5);
 
 /// Run the thread's event loop until `deadline` seconds after `origin`, or
@@ -68,19 +69,18 @@ fn wait(
     if deadline.is_some_and(|deadline| !deadline.is_finite() || deadline < 0.0) {
         return Err(invalid_deadline());
     }
-    // Events reach a queue made without a loop only through its list, so
-    // such a scope keeps polling even if a loop exists by now.
-    let event_loop = if queue.is_none_or(WakeQueue::wakes_loop) {
-        EventLoop::current().ok()
-    } else {
-        None
-    };
+    // The thread may have a loop by now even if its scope began without
+    // one, and a provider opened since then is served only when the loop
+    // turns. Events still reach a queue made without a loop through its list
+    // alone, so such a scope turns the loop in short steps and looks.
+    let event_loop = EventLoop::current().ok();
+    let polled = event_loop.is_none() || queue.is_some_and(|queue| !queue.wakes_loop());
     let woken = || queue.is_some_and(|queue| !queue.is_empty());
     let interrupt = &interrupts.handle;
-    let check = if event_loop.is_some() {
-        interrupts.check_interval()
-    } else {
+    let check = if polled {
         FALLBACK_POLL
+    } else {
+        interrupts.check_interval()
     };
     let mut turned = false;
     loop {
@@ -273,6 +273,52 @@ end)
             .call::<()>(ctx)
         };
         // The switch is per thread, so other tests keep their loops.
+        let result = std::thread::spawn(move || run().map_err(|error| error.to_string()))
+            .join()
+            .unwrap();
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn a_scope_begun_without_a_poller_serves_providers_once_there_is_one() {
+        let run = || -> mlua::Result<()> {
+            event_loop::UNAVAILABLE.set(true);
+            let lua = Lua::new();
+            let interrupt = InterruptHandle::default();
+            let ctx = standard_context(&lua, interrupt.clone())?;
+            install_tcp(&lua, &ctx)?;
+            let recover = lua.create_function(|_, ()| {
+                event_loop::UNAVAILABLE.set(false);
+                Ok(())
+            })?;
+            let script = load_inline(
+                &lua,
+                InlineLanguage::Luau,
+                r#"
+local ctx, recover = ...
+local task = require("@fino/task")
+local tcp = require("@fino/tcp")
+task.scope(ctx, function(scope)
+    assert(scope.wait(0.02) >= 0.02)
+    -- The system has a poller to give from here on, so these sockets are
+    -- watched on a loop that this scope has to turn.
+    recover()
+    local listener = tcp.listen(ctx, scope)
+    scope.spawn(function()
+        local peer = listener.accept()
+        peer.write(assert(peer.read()))
+        peer.close()
+    end)
+    local stream = tcp.connect(ctx, scope, "127.0.0.1", listener.address.port)
+    stream.write("ping")
+    assert(stream.read() == "ping")
+    assert(scope.wait(0.02) >= 0.02)
+end)
+"#,
+            )?;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            interrupt.run_until(deadline, || script.call::<()>((ctx, recover)))
+        };
         let result = std::thread::spawn(move || run().map_err(|error| error.to_string()))
             .join()
             .unwrap();

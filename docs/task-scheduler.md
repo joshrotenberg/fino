@@ -46,7 +46,7 @@ A custom clock opts in by supplying `events` next to `now` and `wait_until`. Its
 
 On Linux a child's exit is an event. On other Unix systems `wait()` polls for the exit every 5 ms, and pipes and sockets are events everywhere on Unix. On Unix, `InterruptHandle::request()` from another thread or a signal handler ends a scope's sleep at once, as an operation deadline does. On other systems a sleeping scope notices the request within 50 ms.
 
-The loop holds three descriptors per VM thread, and a watched interrupt handle holds two more plus one per clock. If the system refuses the loop its poller, scopes on that thread still run: timers sleep in 5 ms steps, providers are polled as they were before the loop existed, and `http.listen` reports the error. [Readiness tests](../crates/fino/tests/readiness.rs)
+The loop holds three descriptors per VM thread, and a watched interrupt handle holds two more plus one per clock. If the system refuses the loop its poller, scopes on that thread still run: timers sleep in 5 ms steps, providers are polled as they were before the loop existed, and `http.listen` reports the error. A scope that began that way keeps its 5 ms steps, and turns the loop on each of them once the system grants one, so a provider opened later is still served. [Readiness tests](../crates/fino/tests/readiness.rs)
 
 ## Operation deadlines
 
