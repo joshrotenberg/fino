@@ -246,7 +246,9 @@ impl EventLoop {
             removed
         };
         self.timers.borrow_mut().retain(|timer| timer.0 != index);
-        self.flushes.borrow_mut().retain(|pending| *pending != index);
+        self.flushes
+            .borrow_mut()
+            .retain(|pending| *pending != index);
         drop(removed);
     }
 

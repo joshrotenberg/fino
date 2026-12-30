@@ -1,8 +1,10 @@
 //! Rust-owned cleanup around a Luau task scope.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
-    sync::{Arc, Mutex, Weak},
+    rc::{Rc, Weak},
+    sync::Arc,
 };
 
 use mlua::{Error, ErrorContext, Function, Lua, UserData, Value};
@@ -19,10 +21,10 @@ struct Resources {
 }
 
 #[derive(Clone)]
-pub(crate) struct ResourceOwner(Arc<Mutex<Option<Resources>>>, Arc<WakeQueue>);
+pub(crate) struct ResourceOwner(Rc<RefCell<Option<Resources>>>, Arc<WakeQueue>);
 
 pub(crate) struct Registration {
-    owner: Weak<Mutex<Option<Resources>>>,
+    owner: Weak<RefCell<Option<Resources>>>,
     id: u64,
 }
 
@@ -30,8 +32,7 @@ impl Drop for Registration {
     fn drop(&mut self) {
         if let Some(owner) = self.owner.upgrade() {
             let removed = owner
-                .lock()
-                .unwrap()
+                .borrow_mut()
                 .as_mut()
                 .and_then(|resources| resources.cleanups.remove(&self.id));
             drop(removed);
@@ -45,7 +46,10 @@ impl ResourceOwner {
     fn new() -> mlua::Result<Self> {
         let queue = WakeQueue::new()
             .map_err(|error| Error::runtime(format!("task scope event loop: {error}")))?;
-        Ok(Self(Arc::new(Mutex::new(Some(Resources::default()))), queue))
+        Ok(Self(
+            Rc::new(RefCell::new(Some(Resources::default()))),
+            queue,
+        ))
     }
 
     /// The scope's fired host events, in the order they fired.
@@ -66,13 +70,13 @@ impl ResourceOwner {
     ) -> mlua::Result<Registration> {
         let id = self.add(cleanup)?;
         Ok(Registration {
-            owner: Arc::downgrade(&self.0),
+            owner: Rc::downgrade(&self.0),
             id,
         })
     }
 
     fn add(&self, cleanup: impl FnOnce() -> mlua::Result<()> + 'static) -> mlua::Result<u64> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.borrow_mut();
         let resources = state
             .as_mut()
             .ok_or_else(|| Error::runtime("task resource scope is closed"))?;
@@ -85,7 +89,7 @@ impl ResourceOwner {
     }
 
     fn close(&self) -> mlua::Result<()> {
-        let resources = self.0.lock().unwrap().take().unwrap_or_default();
+        let resources = self.0.borrow_mut().take().unwrap_or_default();
         let mut first_error = None;
         for cleanup in resources.cleanups.into_values().rev() {
             if let Err(error) = cleanup() {
@@ -117,6 +121,8 @@ pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
     #[test]
@@ -136,7 +142,7 @@ mod tests {
             last.lock().unwrap().push(2);
             Ok(())
         })?;
-        assert_eq!(owner.0.lock().unwrap().as_ref().unwrap().cleanups.len(), 2);
+        assert_eq!(owner.0.borrow().as_ref().unwrap().cleanups.len(), 2);
         owner.close()?;
         assert_eq!(&*observed.lock().unwrap(), &[2, 1]);
         Ok(())

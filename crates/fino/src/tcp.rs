@@ -2,6 +2,7 @@ use std::{
     fmt,
     io::{self, Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 
@@ -415,7 +416,7 @@ fn connect(
         drop_ready.lock().unwrap().take();
         stop_worker.close()
     })?;
-    let dial = Arc::new(Dial {
+    let dial = Rc::new(Dial {
         ready,
         worker: worker.clone(),
         registration: Mutex::new(Some(registration)),

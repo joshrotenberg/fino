@@ -68,22 +68,18 @@ fn events(lua: &Lua, interrupt: InterruptHandle, origin: Instant) -> mlua::Resul
     let events = lua.create_table()?;
     events.raw_set(
         "arm",
-        lua.create_function(
-            |_, (owner, event, slot): (AnyUserData, AnyUserData, u64)| {
-                let owner = owner.borrow::<ResourceOwner>()?;
-                Ok(event.borrow::<Signal>()?.arm(owner.wake_queue(), slot))
-            },
-        )?,
+        lua.create_function(|_, (owner, event, slot): (AnyUserData, AnyUserData, u64)| {
+            let owner = owner.borrow::<ResourceOwner>()?;
+            Ok(event.borrow::<Signal>()?.arm(owner.wake_queue(), slot))
+        })?,
     )?;
     events.raw_set(
         "disarm",
-        lua.create_function(
-            |_, (owner, event, slot): (AnyUserData, AnyUserData, u64)| {
-                let owner = owner.borrow::<ResourceOwner>()?;
-                event.borrow::<Signal>()?.disarm(owner.wake_queue(), slot);
-                Ok(())
-            },
-        )?,
+        lua.create_function(|_, (owner, event, slot): (AnyUserData, AnyUserData, u64)| {
+            let owner = owner.borrow::<ResourceOwner>()?;
+            event.borrow::<Signal>()?.disarm(owner.wake_queue(), slot);
+            Ok(())
+        })?,
     )?;
     events.raw_set(
         "pass",
@@ -142,7 +138,9 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
     clock.raw_set("events", events(lua, interrupt.clone(), origin)?)?;
     clock.raw_set(
         "wait_until",
-        lua.create_function(move |_, deadline: f64| wait(&interrupt, origin, Some(deadline), None))?,
+        lua.create_function(move |_, deadline: f64| {
+            wait(&interrupt, origin, Some(deadline), None)
+        })?,
     )?;
     clock.set_readonly(true);
     Ok(clock)
