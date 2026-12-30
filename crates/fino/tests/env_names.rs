@@ -29,6 +29,8 @@ fn cli_lists_sorted_names_with_no_values() -> io::Result<()> {
     }
     #[cfg(not(unix))]
     command.env("FINO_TEST_ZULU", "fake-zulu");
+    #[cfg(windows)]
+    command.env("=C:", r"C:\fino-synthetic");
 
     let output = command.output()?;
     assert!(output.status.success(), "{output:?}");

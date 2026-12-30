@@ -685,13 +685,19 @@ fn cli_context(
     environment.raw_set(
         "names",
         lua.create_function(|lua, ()| {
-            let names = env::vars_os()
-                .map(|(name, _)| {
-                    name.into_string().map_err(|_| {
-                        mlua::Error::runtime("env.names: environment contains a non-UTF-8 name")
-                    })
-                })
-                .collect::<mlua::Result<Vec<_>>>()?;
+            let mut names = Vec::new();
+            for (name, _) in env::vars_os() {
+                let name = name.into_string().map_err(|_| {
+                    mlua::Error::runtime("env.names: environment contains a non-UTF-8 name")
+                })?;
+                // Windows stores per-drive working directories as entries like =C:.
+                if cfg!(windows)
+                    && matches!(name.as_bytes(), [b'=', b'A'..=b'Z' | b'a'..=b'z', b':'])
+                {
+                    continue;
+                }
+                names.push(name);
+            }
             lua.create_sequence_from(names)
         })?,
     )?;
