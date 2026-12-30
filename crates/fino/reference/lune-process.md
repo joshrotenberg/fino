@@ -10,7 +10,7 @@ In new code use `@fino/process`, which has time limits, larger output limits and
 
 Runs a program, waits for it to exit and returns its output. `program` is looked up in `PATH` when it has no slash. `args` is an array of strings. No shell reads them. The program gets empty standard input unless `options.stdio.stdin` is set. A program that exits with a failure is a normal result with `ok` set to `false`.
 
-Raises when the program cannot start or when an argument or option is not supported. The errors from running it start with `ctx.process.run`, and [`process.run`](process.md) describes them.
+Raises when the program cannot start or when an argument or option is not supported. The errors from running it contain `ctx.process.run`, and [`process.run`](process.md) describes them.
 
 These points differ from Lune:
 

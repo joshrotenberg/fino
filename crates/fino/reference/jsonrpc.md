@@ -53,41 +53,56 @@ Parses one message and checks it against the rules listed under `jsonrpc.encode`
 The returned error has one of these codes:
 
 - `-32700`: the text is not valid JSON, or is larger than 16 MiB.
-- `-32600`: it is JSON but not a valid message. A batch gives this code too.
+- `-32600`: it is JSON but not a valid message. A batch gives this code too. So does a response with both `result` and `"error": null`, because `null` counts as present.
 - `-32000`: the message is valid but holds a value that Luau cannot represent, such as a whole number beyond plus or minus 9007199254740991.
 
 `null` becomes `json.null`, so an `id` that was sent as `null` is `json.null` and an absent one is `nil`.
 
-This example is the core of a server: it takes the text of one message and returns the text to send back, or `nil` for a notification.
+This example is the core of a server. It takes the text of one message and returns the text to send back. A notification and a response get no answer. It checks the parameters before it uses them, because an error here would stop the server.
 
 ```luau
 --!strict
 local json = require("@fino/json")
 local jsonrpc = require("@fino/jsonrpc")
 
-local function add(params: unknown): number
-    local numbers = params :: {number}
-    return numbers[1] + numbers[2]
+local function add(params: unknown): number?
+    if type(params) ~= "table" then
+        return nil
+    end
+    local numbers = params :: {[unknown]: unknown}
+    local a, b = numbers[1], numbers[2]
+    return if type(a) == "number" and type(b) == "number" then a + b else nil
 end
 
 local function answer(text: string): string?
     local message, problem = jsonrpc.decode(text)
     if message == nil then
         return jsonrpc.encode({jsonrpc = "2.0", id = json.null, error = problem})
+    elseif message.method == nil then
+        print("response", message.id)
+        return nil
     elseif message.id == nil then
         print("notification", message.method)
         return nil
-    elseif message.method == "add" then
-        return jsonrpc.encode({jsonrpc = "2.0", id = message.id, result = add(message.params)})
     end
-    local missing = {code = -32601, message = "Method not found"}
-    return jsonrpc.encode({jsonrpc = "2.0", id = message.id, error = missing})
+    local reply: jsonrpc.Message = {jsonrpc = "2.0", id = message.id}
+    if message.method == "add" then
+        reply.result = add(message.params)
+        if reply.result == nil then
+            reply.error = {code = -32602, message = "Invalid params"}
+        end
+    else
+        reply.error = {code = -32601, message = "Method not found"}
+    end
+    return jsonrpc.encode(reply)
 end
 
 for _, text in {
     '{"jsonrpc": "2.0", "id": 1, "method": "add", "params": [2, 3]}',
+    '{"jsonrpc": "2.0", "id": 2, "method": "add"}',
     '{"jsonrpc": "2.0", "id": "b", "method": "divide"}',
     '{"jsonrpc": "2.0", "method": "log", "params": {"text": "hi"}}',
+    '{"jsonrpc": "2.0", "id": 9, "result": 5}',
     '{"jsonrpc": ',
 } do
     local reply = answer(text)
@@ -106,8 +121,10 @@ end
 
 ```text
 1	5
+false	-32602	Invalid params
 false	-32601	Method not found
 notification	log
+response	9
 true	-32700	Parse error
 ```
 

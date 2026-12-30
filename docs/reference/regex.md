@@ -18,7 +18,7 @@ Patterns use the syntax of the Rust [`regex`](https://docs.rs/regex/1/regex/#syn
 - Positions: `^` and `$` for the start and end of the text, and `\b` for a word boundary.
 - Flags: `(?i)` ignores case, `(?m)` lets `^` and `$` match at each line, `(?s)` lets `.` match a line break, and `(?x)` ignores spaces and comments in the pattern.
 
-Look-around such as `(?=...)` and backreferences such as `\1` are not supported and raise an error. Classes and case rules cover all of Unicode, so `\d` also matches digits of other scripts. Use `[0-9]` for ASCII digits. Without `(?m)`, `$` does not match before a line break at the end of the text.
+Look-around such as `(?=...)` and backreferences such as `\1` are not supported and raise an error. Classes and case rules cover all of Unicode, so `\d` also matches digits of other scripts. Use `[0-9]` for ASCII digits. Without `(?m)`, `$` does not match before a line break at the end of the text. With it, `$` matches before `\n` and not before `\r\n`. Use `(?mR)` for text with Windows line endings.
 
 Write a pattern as `[[\d+]]`, because a backslash in a quoted Luau string starts an escape. Use `[=[...]=]` when the pattern contains `]]`.
 
@@ -33,7 +33,7 @@ regex.find(pattern: string, text: string): Match?
 
 Returns the first match of `pattern` in `text`, or `nil` when there is none. The match can start anywhere in the text. Put the pattern between `^` and `$` to test the whole text.
 
-A pattern can be up to 4 KiB, and a text up to 1 MiB. Both must be UTF-8. The compiled pattern is limited to 1 MiB, so a large count such as `a{1000000}` is refused. Groups can nest 250 deep. The pattern is compiled on every call.
+A pattern can be up to 4 KiB, and a text up to 1 MiB. Both must be UTF-8. The compiled pattern is limited to 1 MiB. Counts of Unicode classes reach that limit early: `\w{20}` works, and `\w{21}` and `\w{3,32}` raise `Compiled regex exceeds size limit`. Use ASCII classes with counts, as in `[A-Za-z0-9_]{3,32}`. Groups can nest 250 deep. The pattern is compiled on every call.
 
 Raises when an input passes a limit or is not UTF-8, and when the pattern is not valid. The error for a pattern that is not valid has several lines and points at the problem.
 

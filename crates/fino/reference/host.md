@@ -2,7 +2,12 @@ Give a script typed access to its context and command-line arguments.
 
 Fino passes two values to a script: a context and an array of arguments. The context, `ctx`, holds the access to files, processes, the network and everything else outside the script. Functions that need it take it as their first argument. `host.arguments(...)` gives both values their types, so that `fino check` can check their use.
 
-A script file starts with the line `-- fino: script`, after lines such as `--!strict`. Without that line Fino runs the file as a module: `...` is empty, `ctx` is `nil`, and the first function that uses it raises `attempt to index nil`. `fino check` does not report a missing line.
+A script file starts in one of two ways:
+
+- With the line `-- fino: script`. Only blank lines and lines that start with `--!`, such as `--!strict`, may come before it. Any other line above it, a comment included, turns the file into a module.
+- With `#!/usr/bin/env fino`, or another `#!` line, as the very first line. Such a script also prints the first value that it returns, unless that is `nil`. `fino -e CODE` works in the same way.
+
+Fino runs any other file as a module: `...` is empty, `ctx` is `nil`, and the first function that uses it raises `attempt to index nil`. `fino check` does not report a missing or misplaced line.
 
 Files that a script loads with `require` do not get the two values. Pass `ctx` to their functions, with the type `host.Context`.
 
@@ -10,7 +15,7 @@ A file can export functions instead of using the comment. `fino FILE` calls the 
 
 A script ends with one of these exit statuses:
 
-- 0 when it reaches its end or returns. A returned value does not change the status and is not printed.
+- 0 when it reaches its end or returns. A returned value does not change the status, and only a script with a `#!` line prints it.
 - 1 when it raises an error that nothing catches. The message and a stack trace go to standard error. To report a failure, call `error("message", 0)`.
 - 130 when it is interrupted with Ctrl-C on Unix.
 

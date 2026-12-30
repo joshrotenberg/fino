@@ -193,6 +193,8 @@ fn a_block_that_no_test_reads_is_refused() {
         "text args=1",
         "luau stderr",
         "luau platforms=unix",
+        "luau platforms=unix reason=\"\"",
+        "luau reason=\"why\"",
     ] {
         let extra = format!("{script}\n{output}\n```{fence}\nprint(1)\n```\n");
         let (_, problems) = examples_in("fs", &extra);

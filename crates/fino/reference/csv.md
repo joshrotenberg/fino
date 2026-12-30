@@ -40,7 +40,7 @@ false	runtime error: csv.encode: row 2 has no fields
 
 Parses CSV text and returns its rows. Rows may have different lengths, and a missing field is `nil`. An empty document gives an empty array. A header row is returned like any other row.
 
-A row ends with a line feed, a carriage return or both. Empty lines are skipped. Spaces around a field are kept. A field in double quotes can hold commas, line breaks and doubled quotes. A byte order mark at the start of the text is removed.
+A row ends with a line feed, a carriage return or both. Empty lines are skipped. Spaces around a field are kept, and a quote after a space is ordinary text: `a, "b, c"` has three fields and `a,"b, c"` has two. A field in double quotes can hold commas, line breaks and doubled quotes. A byte order mark at the start of the text is removed.
 
 Malformed quoting does not raise an error. A quoted field that is never closed takes the rest of the document, and text after a closing quote is added to the field. Check the number of fields in each row when the input may be damaged.
 

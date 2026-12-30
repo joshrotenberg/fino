@@ -14,7 +14,7 @@ SQLite values and Luau values correspond as follows:
 | TEXT | a string in UTF-8 | a string |
 | BLOB | a buffer | a buffer |
 
-SQLite has no boolean and no date type. Store `1` and `0`, and store dates as text such as `2026-01-02` or as seconds.
+A whole number is always stored as INTEGER, also `2.0`, so `SELECT ? / 2` with `1` gives `0`. Write `? / 2.0` for a fraction. SQLite has no boolean and no date type. Store `1` and `0`, and store dates as text such as `2026-01-02` or as seconds.
 
 Some limits apply to every connection:
 
@@ -23,7 +23,7 @@ Some limits apply to every connection:
 - A statement that changes data cannot return rows, so `RETURNING` does not work. Use `SELECT last_insert_rowid()` for the new id.
 - Foreign keys are enforced.
 - One statement takes at most 32766 parameters, and one string or blob holds at most 1000000000 bytes.
-- When another connection holds a lock, a statement waits up to 5 seconds and then raises `database is locked`. `busy_timeout_ms` in `sqlite.OpenOptions` changes this time. The whole script waits, including other tasks. `sqlite.failure` recognises the error.
+- When another connection holds a lock, a statement waits up to 5 seconds and then raises `database is locked`. SQLite does not always wait: a transaction that has read and then writes, and `set_journal_mode`, can raise it at once. `busy_timeout_ms` in `sqlite.OpenOptions` changes this time. The whole script waits, including other tasks. `sqlite.failure` recognises the error.
 - `task.with_timeout` stops a statement that runs too long and a wait for a lock.
 - `scope.wait` from `task.scope` raises an error inside the callbacks of this module.
 
@@ -357,7 +357,7 @@ A connection that can only read, from `with_read_only` and the `validate` callba
 
 ## type OpenOptions
 
-Options for `sqlite.with_open` and `sqlite.with_read_only`. An unknown key raises an error.
+Options for `sqlite.with_open` and `sqlite.with_read_only`. An unknown key raises an error. `fino check` refuses a plain `{}` here in strict mode, so leave out empty options or write `local options: sqlite.OpenOptions = {}` first.
 
 - `busy_timeout_ms`: how long a statement waits for a lock that another connection holds, in milliseconds. `0` does not wait. Default 5000.
 
@@ -371,7 +371,7 @@ Options for `Connection.transaction`. An unknown key raises an error.
 
 What `sqlite.failure` returns.
 
-- `kind`: `"busy"` when another connection holds the lock and the wait ran out, so trying again can help. `"locked"` for a conflict inside one connection or a shared cache, where waiting does not help.
+- `kind`: `"busy"` when another connection holds the lock. The wait ran out, or SQLite did not wait. Trying again can help. `"locked"` for a conflict inside one connection or a shared cache, where waiting does not help.
 - `message`: the message from SQLite.
 
 ## type Result

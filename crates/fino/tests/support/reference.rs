@@ -2256,7 +2256,7 @@ How to read a signature:
 - `read` before a field or function means scripts can use it but not assign to it.
 - `Child.wait()` is called with a dot on the value you hold, such as `child.wait()`. `Connection:query(...)` is called with a colon, such as `db:query(...)`. `fino doc` accepts both forms: `fino doc sqlite.Connection:query`.
 
-Functions that reach outside the script take `ctx` first. A script gets it from `@fino/host`:
+Functions that reach outside the script take `ctx` first. A script gets it from [`host`](host.md), and that page explains the `-- fino: script` line:
 
 ```luau
 --!strict
@@ -2279,4 +2279,6 @@ A function reports a failure by raising an error. `pcall` catches it. The error 
 Save an example as `example.luau`, check it with `fino check example.luau` and run it with `fino example.luau`.
 
 ## Modules
+
+Start with [host](host.md), [fs](fs.md) and [process](process.md).
 "#;

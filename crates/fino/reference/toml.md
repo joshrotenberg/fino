@@ -45,7 +45,7 @@ false	runtime error: toml.decode: line 1, column 6: integer exceeds the safe Lua
 
 ## encode(document)
 
-Returns `document` as TOML text, one line for each top-level key. Nested tables are written inline, as `{port = 8080}`, and not as `[server]` sections. Strings with line breaks use the multi-line form. An empty document gives an empty string.
+Returns `document` as TOML text. Each top-level key starts a new line. Nested tables are written inline, as `{port = 8080}`, and not as `[server]` sections. Strings with line breaks use the multi-line form. An empty document gives an empty string.
 
 A table with the keys `1` to `n` becomes an array. An empty table becomes `{}` unless it came from `toml.array` or from an array in `toml.decode`. A copy made with `table.clone` loses that mark. A key with the value `nil` is left out. The order of keys is not specified.
 

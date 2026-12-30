@@ -29,7 +29,7 @@ AP8=
 
 Returns the bytes that `text` stands for. An empty string gives an empty string. The result can hold any bytes, so it is not always readable text.
 
-The input must be exactly what an encoder writes. The call raises for a space or line break anywhere, a character outside the alphabet, missing or extra padding, and unused bits in the last character that are not zero. The error names the problem and in most cases its offset, counted from 0. The call also raises when the input is larger than 4 MiB (4194304 bytes) or is not a string.
+The input must be exactly what an encoder writes. The call raises for a space or line break anywhere, a character outside the alphabet, missing or extra padding, and unused bits in the last character that are not zero. The error names the problem. For a wrong character it gives the offset, counted from 0. Missing padding gives `Invalid padding`. The call also raises when the input is larger than 4 MiB (4194304 bytes) or is not a string.
 
 ```luau
 --!strict

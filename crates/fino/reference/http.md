@@ -30,7 +30,7 @@ Sends a request and returns the response when its status and headers have arrive
 
 A status such as 404 or 500 is a normal result, so check `response.status`. The function raises when it gets no response at all.
 
-The URL must be absolute, without a user name, password or `#fragment`. A query string is part of the URL. Fino has no function that encodes one, so escape names and values yourself, as `escape` does here. Characters that are not ASCII raise an error unless they are escaped. Write an international host name in Punycode.
+The URL must be absolute, without a user name, password or `#fragment`. A query string is part of the URL. Fino has no function that encodes one, so escape names and values yourself, as `escape` does here. Fino does not do it for you: characters that are not ASCII are sent as their UTF-8 bytes, which not every server accepts, and they raise an error when `max_redirects` is above 0. Write an international host name in Punycode.
 
 ```luau
 --!strict
@@ -186,7 +186,7 @@ Some details matter when you talk to real servers:
 - Proxy variables such as `HTTPS_PROXY` have no effect.
 - HTTPS uses TLS 1.2 or 1.3 and always checks the certificate, against root certificates that are part of Fino and not those of the system. To trust others, set the environment variable `FINO_HTTP_CA_FILE` to a PEM file. It replaces the built-in ones.
 - `localhost` always means `127.0.0.1`. Write an IPv6 address in brackets, as in `http://[::1]:8080/`.
-- Cancelling a task that waits in `http.request` does not end the request. It counts toward the limit of 32 until the server answers or the scope ends.
+- Cancelling a task that waits in `http.request` does not end the request. It counts toward the limit of 32 until the whole response has arrived. A response body of more than 16 KiB can count until the scope ends.
 
 ## listen
 
@@ -351,6 +351,8 @@ Starts a WebSocket server on `127.0.0.1` and returns it at once. Without `port`,
 
 It is for programs and not for web pages. A browser sends an `Origin` header, and the server refuses such a connection with status 403. The server holds up to 8 connections, and further clients wait. A client has 10 seconds to finish the handshake.
 
+Give each connection its own task, and use `pcall` there. A client that disappears without closing the connection makes `receive` raise, and an error that leaves a task ends the whole scope, and the server with it.
+
 ```luau
 --!strict
 -- fino: script
@@ -359,6 +361,12 @@ local http = require("@fino/http")
 local task = require("@fino/task")
 local ctx = host.arguments(...)
 
+local function shout(peer: http.WebSocket)
+    for message in peer.receive do
+        peer.send(string.upper(message.data), message.type == "binary")
+    end
+end
+
 task.with_timeout(ctx, 10, function()
     task.scope(ctx, function(scope)
         local listener = http.listen_websocket(ctx, scope)
@@ -366,9 +374,8 @@ task.with_timeout(ctx, 10, function()
             while true do
                 local peer = listener.accept()
                 scope.spawn(function()
-                    for message in peer.receive do
-                        peer.send(string.upper(message.data), message.type == "binary")
-                    end
+                    pcall(shout, peer)
+                    peer.close()
                 end)
             end
         end)
@@ -396,7 +403,7 @@ Options for `http.request` and `sse.open`. An unknown key raises an error. There
 - `method`: the request method, sent as you write it, so use capital letters. Default `"GET"`. `"CONNECT"` raises an error.
 - `headers`: the headers to send. See `http.Header` for the names that you may not set. Default: none.
 - `body`: the bytes to send, up to 1 MiB. Default: empty.
-- `max_redirects`: how many redirects to follow, from 0 to 10. Default 0, which returns the redirect response itself. Fino follows a redirect only to the same scheme, host and port, and raises for any other target, so a redirect from `http://` to `https://` raises. It also raises when there are more redirects than the limit. Status 303 turns the request into a `GET` without a body, and so do 301 and 302 for a `POST`. Other headers, `Authorization` included, are sent again.
+- `max_redirects`: how many redirects to follow, from 0 to 10. Default 0, which returns the redirect response itself. Fino follows a redirect only to the same scheme, host and port, and raises for any other target, so a redirect from `http://` to `https://` raises. It also raises when there are more redirects than the limit. Status 303 turns every request except `HEAD` into a `GET` without a body, and so do 301 and 302 for a `POST`. Other headers, `Authorization` included, are sent again.
 
 ## type Response
 
@@ -426,7 +433,7 @@ A server from `http.listen`.
 
 ## type Exchange
 
-One request that a server received, and the way to answer it.
+One request that a server received, and the way to answer it. Answer each one. When the script no longer holds an exchange that it did not answer, the client gets status 503 at some later time.
 
 - `method`: the request method, such as `"GET"`.
 - `target`: the path and query as the client sent them, such as `/search?q=tea`. Escapes such as `%20` are not decoded. A client that sends a full URL in its request line gives a full URL here.

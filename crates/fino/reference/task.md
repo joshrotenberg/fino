@@ -9,8 +9,8 @@ Fino has no clean-up callbacks. What a scope owns, such as a child process, a co
 For clean-up of your own, put `pcall` around `task.scope` and write the clean-up after it. Code inside a task is not a safe place, because a cancelled task stops at its `wait` and never continues, even inside `pcall`. What the clean-up can use depends on what stopped the work:
 
 - After an error or a cancelled scope, everything works.
-- After a deadline, everything works outside the `task.with_timeout` call. Inside it, many functions raise the deadline error again, including `fs.remove_file`, `process.run` and `task.scope`.
-- After Ctrl-C on Unix, `print`, `io.write` and `fs.write` still work. Many other functions raise `evaluation interrupted` each time, including `fs.remove_file`, `fs.rmdir`, `process.run` and `task.scope`. Use `fs.temp_dir` or `fs.temp_file` for files that must not stay behind.
+- After a deadline, everything works outside the `task.with_timeout` call. Inside it, many functions raise the deadline error again, including `fs.remove_file`, `process.run` and a wait in a new `task.scope`.
+- After Ctrl-C on Unix, `print`, `io.write` and `fs.write` still work. Many other functions raise `evaluation interrupted` each time, including `fs.remove_file`, `fs.rmdir`, `process.run` and a wait in a new `task.scope`. Use `fs.temp_dir` or `fs.temp_file` for files that must not stay behind.
 
 A script that is ended by another signal, such as `SIGTERM`, does no clean-up at all. Its temporary files stay.
 

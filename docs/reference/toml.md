@@ -18,7 +18,7 @@ Tables become Luau tables with string keys, and arrays become tables with number
 Decoding and encoding each work on whole documents up to 16 MiB. Values nest up to 64 levels. Comments and layout are not kept when a document is decoded and encoded again.
 
 - [`toml.decode`](#tomldecode): Parses a TOML document and returns it as a table.
-- [`toml.encode`](#tomlencode): Returns `document` as TOML text, one line for each top-level key.
+- [`toml.encode`](#tomlencode): Returns `document` as TOML text.
 - [`toml.array`](#tomlarray): Returns a copy of `values` that always encodes as an array.
 - [`toml.datetime`](#tomldatetime): Returns a value that `toml.encode` writes as a date or time without quotes.
 - Types: [`Document`](#type-document), [`Value`](#type-value), [`Input`](#type-input), [`InputValue`](#type-inputvalue), [`DateTime`](#type-datetime)
@@ -71,7 +71,7 @@ false	runtime error: toml.decode: line 1, column 6: integer exceeds the safe Lua
 toml.encode(document: Input): string
 ```
 
-Returns `document` as TOML text, one line for each top-level key. Nested tables are written inline, as `{port = 8080}`, and not as `[server]` sections. Strings with line breaks use the multi-line form. An empty document gives an empty string.
+Returns `document` as TOML text. Each top-level key starts a new line. Nested tables are written inline, as `{port = 8080}`, and not as `[server]` sections. Strings with line breaks use the multi-line form. An empty document gives an empty string.
 
 A table with the keys `1` to `n` becomes an array. An empty table becomes `{}` unless it came from `toml.array` or from an array in `toml.decode`. A copy made with `table.clone` loses that mark. A key with the value `nil` is left out. The order of keys is not specified.
 
