@@ -39,7 +39,10 @@ local DEADLINE_RANGE = "task deadline exceeds the clock range"
 local DURATION_RANGE = "task duration must be finite and non-negative"
 local SCOPE_CLOSED = "task scope is closed"
 
-local activeScopes: {[thread]: Scope?} = {}
+-- The scope of each live task, by its thread. An entry lasts as long as
+-- its task: writing one for every resume would rehash the table each time a
+-- few threads had passed through it.
+local taskScopes: {[thread]: Scope?} = {}
 -- A task switch stays a handful of calls however many tasks are waiting, so
 -- the scheduler's own steps are branches and upvalue calls.
 local create = coroutine.create
@@ -212,11 +215,10 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         if task.abandon ~= nil then
             task.abandon = nil
         end
-        activeScopes[worker] = scope
         local ok, yielded, detail, abandon = resumeWorker(worker, elapsed)
-        activeScopes[worker] = nil
         if not ok then
             tasks[worker] = nil
+            taskScopes[worker] = nil
             -- Preserve host error values, including the typed interrupt.
             local cause = if driver and type(yielded) == "string" then debug.traceback(worker, yielded) else yielded
             error(cause, 0)
@@ -251,6 +253,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             end
         elseif status(worker) == "dead" then
             tasks[worker] = nil
+            taskScopes[worker] = nil
         elseif not cancelled then
             if yielded == EVENT then
                 -- A provider waits for its host event instead of a duration.
@@ -258,6 +261,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
                 fresh = false
             else
                 tasks[worker] = nil
+                taskScopes[worker] = nil
                 close(worker)
                 error("scheduled tasks must yield through scope.wait", 0)
             end
@@ -289,6 +293,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         task.abandon = nil
         local worker = task.worker
         tasks[worker] = nil
+        taskScopes[worker] = nil
         close(worker)
         if abandon ~= nil then
             abandon()
@@ -312,6 +317,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             abandon = nil,
         }
         tasks[worker] = task
+        taskScopes[worker] = scope
         local handle: Handle = table.freeze({
             cancel = function(): boolean
                 return cancelTask(task)
@@ -397,6 +403,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             abandon = nil,
         }
         tasks[root] = rootTask
+        taskScopes[root] = scope
         resume(rootTask, nil, true)
         local host = events
         local turns = 0
@@ -482,6 +489,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     closed = true
     for worker, task in tasks do
         task.state = IDLE
+        taskScopes[worker] = nil
         if status(worker) == "suspended" then
             close(worker)
         end
@@ -513,7 +521,7 @@ local function withTimeout<R...>(ctx: types.Context, seconds: number, body: () -
 end
 
 local function currentScope(): Scope?
-    return activeScopes[running()]
+    return taskScopes[running()]
 end
 
 return table.freeze({scope = runScope, with_timeout = withTimeout, current_scope = currentScope})
