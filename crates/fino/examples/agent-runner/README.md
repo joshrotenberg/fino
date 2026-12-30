@@ -16,7 +16,7 @@ The request takes these fields.
 | `provider` | Required. Use `claude` or `codex`. |
 | `prompt` | Required. Nonempty text passed to the CLI over stdin. |
 | `cwd` | Optional child working directory, relative to the caller if supplied as a relative path. Defaults to the caller's working directory. |
-| `timeout_ms` | Optional turn deadline. Accepts integer milliseconds from 1 to 1,800,000. Defaults to 60,000. |
+| `timeout` | Optional turn deadline in seconds. Accepts fractions from 0.001 to 1800 seconds, inclusive. Defaults to 60 seconds. |
 | `executable` | Optional executable override, intended for fixture runs or a caller-owned wrapper. Defaults to the provider command on PATH. Use an absolute path for a fixture. |
 
 The script uses the installed CLI's permissions and configuration. A prompt asking for edits needs a working directory where the provider permits edits. The request file limit is 1 MiB. See the [Claude CLI](https://code.claude.com/docs/en/headless) and [Codex CLI](https://developers.openai.com/codex/noninteractive) references for provider behavior.
@@ -37,6 +37,7 @@ A successful fixture run returns these fields. JSON key order is unspecified.
 | Error code | Meaning |
 | --- | --- |
 | `invalid_request` | An argument or request file is missing, unreadable, larger than 1 MiB, or invalid. |
+| `obsolete_timeout_ms` | The request contains `timeout_ms`. Use `timeout` in seconds, even when supplying a fraction. |
 | `spawn_failed` | The provider process could not start. |
 | `process_io` | A process operation or scope cleanup failed. The provider's stderr is drained and discarded. |
 | `deadline_exceeded` | The deadline expired while running or draining the provider. |
@@ -47,7 +48,16 @@ A successful fixture run returns these fields. JSON key order is unspecified.
 | `prompt_incomplete` | The provider closed stdin before the runner transferred the prompt. |
 | `missing_completion` | The provider exited without its completion event. |
 
-The prototype reports ordinary failures in JSON and exits with status zero. Consumers must inspect `status` until [PR #251](https://github.com/joshrotenberg/fino/pull/251) supplies a chosen exit status without a traceback. The deadline covers the provider process and its pipes. Fixture checks verify cleanup of the direct child. [Issue #271](https://github.com/joshrotenberg/fino/issues/271) tracks descendant cleanup when a child has already exited and cleanup on SIGTERM. Treat this as a Unix prototype with no process-tree cleanup guarantee.
+The launcher writes one complete JSON line to stdout and then exits with the status below. The JSON field `exit_code` describes the provider process.
+
+| Launcher status | Meaning |
+| --- | --- |
+| 0 | The turn succeeded. |
+| 2 | The request was invalid or used the obsolete timeout field. |
+| 124 | The deadline expired. |
+| 1 | Another provider or protocol error occurred. |
+
+Anticipated errors are reported through the JSON result with no traceback. The deadline covers the provider process and its pipes. The Unix fixtures verify direct-child cleanup on timeout. Process-tree cleanup remains pending for descendants and for Fino termination. [#271](https://github.com/joshrotenberg/fino/issues/271) · [#310](https://github.com/joshrotenberg/fino/issues/310)
 
 ## Verify with fixtures
 
@@ -61,4 +71,4 @@ target/debug/fino check "$runner/verify.luau"
 target/debug/fino "$runner/verify.luau" "$PWD/target/debug/fino" "$PWD/$runner"
 ```
 
-The last command prints `agent runner fixtures passed for source and standalone`. It compares the shared result fields for both protocols, including errors, malformed or oversized stdout, incomplete output on timeout, and direct child cleanup. Both entry points use deterministic shell fixtures and synthetic input.
+The last command prints `agent runner fixtures passed for source and standalone`. It checks the launcher exit statuses and JSON fields for both protocols, including malformed requests and streams, oversized stdout, partial text retained on fractional deadlines, and direct-child cleanup. Both entry points use deterministic shell fixtures and synthetic input.

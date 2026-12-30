@@ -9,7 +9,7 @@ local process = require("@fino/process")
 local task = require("@fino/task")
 
 type Provider = "claude" | "codex"
-type Request = {provider: Provider, prompt: string, timeout_ms: number, cwd: string?, executable: string}
+type Request = {provider: Provider, prompt: string, timeout: number, cwd: string?, executable: string}
 type Object = {[string]: unknown}
 type Stream = {text: string, completed: boolean, failed: boolean, reportedError: boolean}
 type Result = {provider: unknown, status: "ok" | "timeout" | "error", text: string, exit_code: unknown, error: unknown}
@@ -32,22 +32,25 @@ local function pathField(value: unknown, message: string): string?
     return value
 end
 
-local function readRequest(ctx: host.Context, filename: string): Request
+local function readRequest(ctx: host.Context, filename: string): Request?
     local request = assert(object(json.decode(fs.read_bounded(ctx, filename, MAX_RECORD))), "expected a JSON object")
+    if request.timeout_ms ~= nil then
+        return nil
+    end
     for key in request do
-        assert(key == "provider" or key == "prompt" or key == "cwd" or key == "executable" or key == "timeout_ms",
+        assert(key == "provider" or key == "prompt" or key == "cwd" or key == "executable" or key == "timeout",
             "unknown request field")
     end
-    local provider, prompt, timeout = request.provider, request.prompt, request.timeout_ms
+    local provider, prompt, timeout = request.provider, request.prompt, request.timeout
     assert(provider == "claude" or provider == "codex", "expected claude or codex")
     assert(type(prompt) == "string" and #prompt > 0, "expected a nonempty prompt")
     if timeout == nil then
-        timeout = 60_000
+        timeout = 60
     end
-    assert(type(timeout) == "number" and timeout >= 1 and timeout <= 1_800_000 and timeout % 1 == 0,
-        "expected an integer timeout of 1 to 1800000 milliseconds")
+    assert(type(timeout) == "number" and timeout >= 0.001 and timeout <= 1800,
+        "expected a timeout between 0.001 and 1800 seconds")
     return {
-        provider = provider, prompt = prompt, timeout_ms = timeout,
+        provider = provider, prompt = prompt, timeout = timeout,
         cwd = pathField(request.cwd, "invalid cwd"),
         executable = pathField(request.executable, "invalid executable") or provider,
     }
@@ -167,7 +170,7 @@ local function run(ctx: host.Context, request: Request): Result
     local outputError: string? = nil
     local exit: process.ExitStatus? = nil
 
-    local ok, failure = pcall(task.with_timeout, ctx, request.timeout_ms / 1000, function()
+    local ok, failure = pcall(task.with_timeout, ctx, request.timeout, function()
         task.scope(ctx, function(scope)
             local child = process.spawn(ctx, scope, command, {cwd = request.cwd})
             spawned = true
@@ -226,10 +229,17 @@ end
 
 local ctx, argv = host.arguments(...)
 local result: Result = {provider = json.null, status = "error", text = "", exit_code = json.null, error = "invalid_request"}
+local launcherStatus = 2
 if #argv == 1 then
     local ok, request = pcall(readRequest, ctx, argv[1])
     if ok then
-        result = run(ctx, request)
+        if request then
+            result = run(ctx, request)
+            launcherStatus = if result.status == "ok" then 0 elseif result.status == "timeout" then 124 else 1
+        else
+            result.error = "obsolete_timeout_ms"
+        end
     end
 end
 io.write_line(ctx, json.encode(result))
+process.exit(ctx, launcherStatus)
