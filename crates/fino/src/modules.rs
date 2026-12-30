@@ -136,7 +136,7 @@ pub(crate) struct ModuleSource {
     pub original: String,
     script: Option<ScriptStyle>,
     #[cfg(feature = "lua-conversion")]
-    converted: Option<String>,
+    converted: Option<fino_convert::ConvertedModule>,
 }
 
 #[derive(Clone, Copy)]
@@ -211,17 +211,32 @@ impl ModuleSource {
         })
     }
 
+    /// Report a problem at a span of [`Self::luau`].
     pub fn diagnostic(&self, path: &Path, span: Range<usize>, message: &str) -> String {
-        source_diagnostic(path, &self.original, span, message)
+        source_diagnostic(path, &self.original, self.original_span(span), message)
             .unwrap_or_else(|| format!("{}: {message}", path.display()))
     }
 
     pub fn luau(&self) -> &str {
         #[cfg(feature = "lua-conversion")]
         if let Some(converted) = &self.converted {
-            return converted;
+            return &converted.luau;
         }
         &self.original
+    }
+
+    /// The place in `original` that an offset in [`Self::luau`] stands for.
+    /// Conversion from Lua can add text, which moves what follows it.
+    pub fn original_offset(&self, offset: usize) -> usize {
+        #[cfg(feature = "lua-conversion")]
+        if let Some(converted) = &self.converted {
+            return converted.source_offset(offset);
+        }
+        offset
+    }
+
+    pub fn original_span(&self, span: Range<usize>) -> Range<usize> {
+        self.original_offset(span.start)..self.original_offset(span.end)
     }
 
     pub fn is_script(&self) -> bool {
@@ -241,11 +256,8 @@ impl ModuleSource {
             _ => None,
         };
         let function = stdlib::load_prebuilt(prebuilt, self.luau(), |code, mode: ChunkMode| {
-            lua.load(code)
-                .set_environment(environment.clone())
-                .set_mode(mode)
-                .set_name(&chunk_name)
-                .into_function()
+            let chunk = lua.load(code).set_mode(mode).set_name(&chunk_name);
+            load_chunk(lua, chunk, &environment)
         })?;
         introspection::remember(lua, &environment, &chunk_name, self.luau())?;
         if let ModuleId::File(path) = id {
@@ -275,13 +287,11 @@ fn convert_for_loading(
     path: &Path,
     source: &str,
     dialect: fino_convert::Dialect,
-) -> Result<String, String> {
-    fino_convert::convert_module(&path.to_string_lossy(), source, dialect)
-        .map(|converted| converted.luau)
-        .map_err(|error| {
-            source_diagnostic(path, source, error.span, &error.message)
-                .unwrap_or_else(|| format!("{}: {}", path.display(), error.message))
-        })
+) -> Result<fino_convert::ConvertedModule, String> {
+    fino_convert::convert_module(&path.to_string_lossy(), source, dialect).map_err(|error| {
+        source_diagnostic(path, source, error.span, &error.message)
+            .unwrap_or_else(|| format!("{}: {}", path.display(), error.message))
+    })
 }
 
 pub(crate) fn source_diagnostic(
@@ -700,7 +710,183 @@ pub(crate) fn environment_with_require(lua: &Lua, require: Function) -> mlua::Re
     meta.raw_set("__index", &globals)?;
     env.set_metatable(Some(meta))?;
     env.raw_set("require", require)?;
+    // `load_chunk` decides whether the chunk may use Luau's builtin fast paths.
     Ok(env)
+}
+
+const FROZEN_BUILTINS: &str = "fino::frozen_builtins";
+
+// The global libraries and functions that Luau's compiler and VM may bind by name.
+const BUILTIN_LIBRARIES: [&str; 10] = [
+    "bit32",
+    "buffer",
+    "coroutine",
+    "debug",
+    "math",
+    "os",
+    "string",
+    "table",
+    "utf8",
+    "vector",
+];
+const BUILTIN_FUNCTIONS: [&str; 23] = [
+    "assert",
+    "error",
+    "gcinfo",
+    "getfenv",
+    "getmetatable",
+    "ipairs",
+    "newproxy",
+    "next",
+    "pairs",
+    "pcall",
+    "rawequal",
+    "rawget",
+    "rawlen",
+    "rawset",
+    "select",
+    "setfenv",
+    "setmetatable",
+    "tonumber",
+    "tostring",
+    "type",
+    "typeof",
+    "unpack",
+    "xpcall",
+];
+
+fn frozen_builtins(lua: &Lua) -> mlua::Result<Option<Table>> {
+    lua.named_registry_value(FROZEN_BUILTINS)
+}
+
+/// The frozen builtins, while each of their names in the global table still
+/// refers to them.
+fn intact_builtins(lua: &Lua) -> mlua::Result<Option<Table>> {
+    let Some(builtins) = frozen_builtins(lua)? else {
+        return Ok(None);
+    };
+    let globals = lua.globals();
+    for name in BUILTIN_LIBRARIES.into_iter().chain(BUILTIN_FUNCTIONS) {
+        if globals.raw_get::<Value>(name)? != builtins.raw_get::<Value>(name)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(builtins))
+}
+
+/// Make this VM's builtin library tables read-only, so that modules loaded
+/// afterwards run with Luau's builtin fast calls, constant imports and native
+/// loops. The `fino` command does this for the VMs it creates.
+///
+/// From then on, assigning to a field of a builtin library such as
+/// `math.floor`, or of the metatable that strings share, raises Luau's
+/// read-only table error. The global table itself
+/// is left as it is: it keeps its builtins, its metatable and its other
+/// globals, and all of them stay readable and writable through `_G` and
+/// `Lua::globals`. A module can still assign any global name in its own
+/// environment, and replacing `print`, `require` or a host global keeps
+/// taking effect.
+///
+/// A module is compiled against the builtins as they are when it loads.
+/// Assigning a builtin's name in the global table afterwards, as in
+/// `_G.math = t`, changes what `_G.math` and run-time lookups find, while
+/// that module's own `math` stays the builtin. A module that loads while
+/// such a name is replaced looks every builtin up at run time, and so sees
+/// the replacement.
+///
+/// Call this before the host puts anything else under a builtin's name. A
+/// replacement that is already there when the builtins are frozen is taken
+/// for the builtin, while Luau's fast calls run the original.
+///
+/// A metatable the host gave a library stays in place. If its `__index`
+/// supplies a member, a module reads that member once, when it loads, and
+/// keeps the value. Change such a member before the modules that use it load.
+///
+/// Modules in a VM that is in mlua's sandbox mode keep looking builtins up
+/// as they run.
+///
+/// Without this call a VM keeps fully dynamic builtins at their slower speed.
+pub fn freeze_builtins(lua: &Lua) -> mlua::Result<()> {
+    if frozen_builtins(lua)?.is_some() {
+        return Ok(());
+    }
+    let globals = lua.globals();
+    let builtins = lua.create_table()?;
+    for name in BUILTIN_LIBRARIES {
+        if let Value::Table(library) = globals.raw_get(name)? {
+            library.set_readonly(true);
+            builtins.raw_set(name, library)?;
+        }
+    }
+    for name in BUILTIN_FUNCTIONS {
+        if let Value::Function(function) = globals.raw_get(name)? {
+            builtins.raw_set(name, function)?;
+        }
+    }
+    // Strings reach their methods through this metatable.
+    if let Some(strings) = lua.type_metatable::<mlua::LuaString>() {
+        strings.set_readonly(true);
+    }
+    builtins.set_readonly(true);
+    // Lets the loader bind imports to this table. See `load_chunk`.
+    builtins.set_safeenv(true);
+    lua.set_named_registry_value(FROZEN_BUILTINS, builtins)
+}
+
+/// Put the frozen builtins back under their names in the global table, where
+/// a script has assigned or removed one. Modules that load afterwards run on
+/// Luau's fast paths again.
+///
+/// A host that runs separate requests in one VM can call this between them,
+/// so that one request cannot replace a builtin for the next. It does nothing
+/// in a VM whose builtins are not frozen.
+pub fn restore_builtins(lua: &Lua) -> mlua::Result<()> {
+    let Some(builtins) = frozen_builtins(lua)? else {
+        return Ok(());
+    };
+    let globals = lua.globals();
+    let readonly = globals.is_readonly();
+    for name in BUILTIN_LIBRARIES.into_iter().chain(BUILTIN_FUNCTIONS) {
+        let builtin: Value = builtins.raw_get(name)?;
+        if globals.raw_get::<Value>(name)? != builtin {
+            // A script may have frozen the global table after its change.
+            globals.set_readonly(false);
+            globals.raw_set(name, builtin)?;
+        }
+    }
+    globals.set_readonly(readonly);
+    Ok(())
+}
+
+/// Compile a chunk that will run in a module environment.
+pub(crate) fn load_chunk(
+    lua: &Lua,
+    chunk: mlua::chunk::Chunk<'_>,
+    environment: &Table,
+) -> mlua::Result<Function> {
+    // Luau resolves a chunk's imports once, as it loads the chunk, against
+    // the loading thread's global table, and only if that table is marked
+    // safe. Show it the frozen builtins alone for the length of the load.
+    // Those become constants, so the value a module reads for `math.floor`
+    // is always the function its fast call runs. `require`, `print`, host
+    // globals and script globals are not there and stay live lookups.
+    //
+    // Luau's builtin fast paths trust a safe environment without checking
+    // what a builtin's name currently refers to. That holds for a chunk
+    // bound this way. If the global table now has something else under a
+    // builtin's name, or the VM is sandboxed and mlua keeps its global table
+    // in place, the chunk looks every name up as it runs instead.
+    let globals = lua.globals();
+    let bound = match intact_builtins(lua)? {
+        Some(builtins) => lua.set_globals(builtins).is_ok(),
+        None => false,
+    };
+    environment.set_safeenv(bound);
+    let function = chunk.set_environment(environment.clone()).into_function();
+    if bound {
+        lua.set_globals(globals)?;
+    }
+    function
 }
 
 #[cfg(test)]

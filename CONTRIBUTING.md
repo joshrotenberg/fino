@@ -21,7 +21,7 @@ The build script also compiles each `crates/fino/stdlib/*.luau` file to bytecode
 - [crates/fino](crates/fino) contains the active Luau CLI and Rust library. A downstream Rust project should point its Cargo path dependency at this member. Keep the checkout layout intact. Fino’s [build script](crates/fino/build.rs) reads the repository’s Cargo.lock to identify its bytecode ABI and compiles the [vendored Luau analyzer](vendor/luau-analysis).
 - For a built-in module, start with its typed API in [stdlib](crates/fino/stdlib). For example, [trace `@fino/toml`](docs/runtime-namespaces.md#trace-a-built-in-module) from its [Luau declaration](crates/fino/stdlib/toml.luau) to its [Rust implementation](crates/fino/src/toml.rs). The [module registry](crates/fino/src/stdlib.rs) supplies identities and source to the checker, loader and bundler. For modules that use host capabilities, follow the [namespace and provider contract](docs/runtime-namespaces.md).
 - [Integration tests](crates/fino/tests) exercise the CLI and Rust host. They share runnable [examples](crates/fino/examples), including the pinned [runtime compatibility fixtures](crates/fino/examples/runtime-compat). Repository tools such as the [PR queue](scripts/pr-review-queue.luau) live under `scripts/`.
-- The top-level `src/`, `lua/`, `examples/` and `tests/` trees document the earlier Fennel runtime. The optional [fino-convert crate](crates/fino-convert) handles Lua source conversion for the current runtime. [Language history](docs/runtime-plan.md#language-boundary)
+- The optional [fino-convert crate](crates/fino-convert) handles Lua source conversion.
 
 ## Propose a namespace
 
@@ -29,7 +29,7 @@ Describe the workload and the closest existing API or package. You can open a pr
 
 ## Check your change
 
-Check changes locally while hosted CI and public release work are deferred. Run the integration target for the behavior you changed. For the TOML example above, the target checks the strict Luau API and runs the same fixture through the CLI and an embedded VM.
+Check changes locally before you push. [CI](.github/workflows/ci.yml) runs the formatter and clippy on Linux for every pull request. It runs the test suite and checks the cookbook scripts on Linux and macOS, and on Windows without blocking. Run the integration target for the behavior you changed. For the TOML example above, the target checks the strict Luau API and runs the same fixture through the CLI and an embedded VM.
 
 ```sh
 cargo test --locked -p fino --test toml
@@ -37,7 +37,7 @@ cargo fmt --all -- --check
 cargo clippy --locked -p fino --all-targets -- -D warnings
 ```
 
-For changes shared across the runtime, run the wider `cargo test --locked -p fino` suite. The optional runtime features are `mcp` for MCP, `sqlite` for SQLite, and `lua-conversion` for the converter integration. For example, use `cargo test --locked -p fino --features sqlite --test sqlite` for the SQLite provider. [Cargo features](crates/fino/Cargo.toml)
+Those commands are for quick iteration. Before every push, run the full set in [AGENTS.md](AGENTS.md#checks-before-every-push), which enables the `mcp` and `sqlite` features for clippy and the test suite. The optional runtime features are `mcp` for MCP, `sqlite` for SQLite, and `lua-conversion` for the converter integration. For example, use `cargo test --locked -p fino --features sqlite --test sqlite` for the SQLite provider. [Cargo features](crates/fino/Cargo.toml)
 
 A change to `@fino/json` has two decoders and two encoders to keep in step. The unit tests compare them on generated documents and on every `.json` file in the checkout. To compare them on documents of your own as well, name the files or directories in `FINO_JSON_CORPUS`, separated the way `PATH` is. Each `.json` file under them is decoded both ways, and each value that decodes is encoded both ways.
 
@@ -47,15 +47,15 @@ FINO_JSON_CORPUS=/path/to/corpus:/path/to/another cargo test --locked -p fino --
 
 ## Commits and pull request titles
 
-Use a lowercase type, an optional scope and a short description for each commit subject and PR title. For example, `docs: add contributor and agent guides`. Mark a breaking change with `!` before the colon or a `BREAKING CHANGE:` footer describing the change. When merging, use the PR title as the merge commit subject. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
+Use a lowercase type, a scope and a short description for each commit subject, PR title and issue title. For example, `docs(agents): add contributor and agent guides`. Name a branch `type/short-description`. [Types and scopes](AGENTS.md#commit-style) Mark a breaking change with `!` before the colon. A `BREAKING CHANGE:` footer can describe the change but does not replace the `!`. Pull requests are squash merged, and the PR title becomes the commit subject. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
 
 ## Hand off an assigned implementation issue
 
-The coordinator assigns one owner to an issue before dispatch. The owner records the agreed scope on the issue. The dispatching parent runs the shipped Fino launcher from trusted `main`, passing the operator’s scoped prompt and a fresh, reserved Git worktree. The worker implements that prompt in one turn and returns its result to the parent. [Launcher command and prerequisites](crates/fino/examples/codex-implementation/README.md)
+The coordinator assigns one owner to an issue before dispatch. The owner records the agreed scope on the issue and claims it with a draft PR from an empty commit, as described in [AGENTS.md](AGENTS.md#issues-branches-and-pull-requests). The dispatching parent runs the shipped Fino launcher from trusted `main`, passing the operator’s scoped prompt and a fresh, reserved Git worktree. The worker implements that prompt in one turn and returns its result to the parent. [Launcher command and prerequisites](crates/fino/examples/codex-implementation/README.md)
 
 Before launch, verify the provider-owned named profile for that exact worktree. It must limit writes to the checkout, protect its `.git` file and shared Git metadata, exclude extra temporary write grants, restrict network access and use approval policy `never`. Before accepting the changes, verify the native thread ID, its single completed turn ID and both retained policy records. [Receipt verification](crates/fino/examples/codex-implementation/README.md#verify-the-retained-turn-and-policy)
 
-The parent runs the checks, publishes the focused PR and records the verified IDs and PR link on the issue. An independent read-only Fino reviewer checks the pinned PR head. The coordinator decides how to resolve findings and when to merge. For a recoverable review, use a SQLite-enabled Fino and pass `--journal` with a new database path outside the subject worktree on the initial invocation. [Recovery commands](docs/agent-tooling-spec.md#resume-a-review-from-sqlite) · [Staged queue and recovery rehearsal in #130](https://github.com/joshrotenberg/fino/issues/130#issuecomment-7682187275)
+The parent runs the checks, pushes the commits to the claimed draft PR, marks it ready and records the verified IDs and PR link on the issue. An independent read-only Fino reviewer checks the pinned PR head. The coordinator decides how to resolve findings and when to merge. For a recoverable review, use a SQLite-enabled Fino and pass `--journal` with a new database path outside the subject worktree on the initial invocation. [Recovery commands](docs/agent-tooling-spec.md#resume-a-review-from-sqlite) · [Staged queue and recovery rehearsal in #130](https://github.com/joshrotenberg/fino/issues/130#issuecomment-7682187275)
 
 ## Request review
 
