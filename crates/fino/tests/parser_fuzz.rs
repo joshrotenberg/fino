@@ -55,14 +55,18 @@ impl Random {
     }
 }
 
+/// The document in hand and when it started.
+type Current = Arc<Mutex<Option<(Instant, Vec<u8>)>>>;
+
 /// Runs one test's documents, and stops the process when one takes too long.
 struct Run {
     name: &'static str,
     seed: u64,
     until: Option<Instant>,
     keep: Option<PathBuf>,
-    current: Arc<Mutex<Option<(Instant, Vec<u8>)>>>,
+    current: Current,
     documents: usize,
+    decoded: usize,
 }
 
 impl Run {
@@ -94,6 +98,7 @@ impl Run {
             keep,
             current: Arc::default(),
             documents: 0,
+            decoded: 0,
         };
         let current = Arc::clone(&run.current);
         thread::spawn(move || {
@@ -121,7 +126,8 @@ impl Run {
         }
     }
 
-    fn document(&mut self, document: &[u8], check: impl FnOnce() -> Result<(), String>) {
+    /// Check one document. The check returns whether the document decoded.
+    fn document(&mut self, document: &[u8], check: impl FnOnce() -> Result<bool, String>) {
         self.documents += 1;
         if let Some(keep) = &self.keep {
             fs::write(keep, document).unwrap();
@@ -129,20 +135,24 @@ impl Run {
         *self.current.lock().unwrap() = Some((Instant::now(), document.to_vec()));
         let outcome = check();
         *self.current.lock().unwrap() = None;
-        if let Err(why) = outcome {
-            panic!(
+        match outcome {
+            Ok(decoded) => self.decoded += usize::from(decoded),
+            Err(why) => panic!(
                 "{}: seed {}: {why}\ndocument: {}",
                 self.name,
                 self.seed,
                 document.escape_ascii()
-            );
+            ),
         }
     }
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
-        println!("{}: {} documents", self.name, self.documents);
+        println!(
+            "{}: {} documents, {} decoded",
+            self.name, self.documents, self.decoded
+        );
         if let Some(keep) = &self.keep
             && !thread::panicking()
         {
@@ -206,9 +216,9 @@ fn same(left: &Value, right: &Value, nulls: &[Value]) -> bool {
 
 /// Decode a document, encode the value and decode that. The value must not
 /// change.
-fn round_trip(module: &Module, document: &[u8], nulls: &[Value]) -> Result<(), String> {
+fn round_trip(module: &Module, document: &[u8], nulls: &[Value]) -> Result<bool, String> {
     let Ok(value) = module.decode(document) else {
-        return Ok(());
+        return Ok(false);
     };
     let text = module
         .encode(&value)
@@ -218,7 +228,7 @@ fn round_trip(module: &Module, document: &[u8], nulls: &[Value]) -> Result<(), S
         format!("decoded, encoded as {text}, then failed to decode: {error}")
     })?;
     if same(&value, &again, nulls) {
-        Ok(())
+        Ok(true)
     } else {
         Err(format!("changed when encoded as {}", text.escape_ascii()))
     }
@@ -253,10 +263,11 @@ fn corpus(built_in: &[&str], suite: &str, extension: &str) -> Vec<Vec<u8>> {
     found
 }
 
-/// Change a document in one to eight places.
+/// Change a document in one to eight places, most often in few.
 fn mutate(random: &mut Random, corpus: &[Vec<u8>], tokens: &[&str]) -> Vec<u8> {
     let mut document = random.pick(corpus).clone();
-    for _ in 0..=random.below(8) {
+    let most = 1 + random.below(8);
+    for _ in 0..=random.below(most) {
         let at = random.below(document.len() + 1);
         let end = at + random.below((document.len() - at).min(32) + 1);
         match random.below(8) {
@@ -466,14 +477,11 @@ fn json_survives_mutated_documents() {
     while run.more() {
         let document = mutate(&mut random, &corpus, JSON_TOKENS);
         run.document(&document, || {
-            // The value may be null, which has no other spelling here.
-            round_trip(&json, &document, &[Value::NULL])?;
+            let decoded = round_trip(&json, &document, &[Value::NULL])?;
             // serde_json reads the same grammar and has no limits on numbers.
             match serde_json::from_slice::<serde_json::Value>(&document) {
-                Err(error) if json.decode(&document).is_ok() => {
-                    Err(format!("accepted, and serde_json says: {error}"))
-                }
-                _ => Ok(()),
+                Err(error) if decoded => Err(format!("accepted, and serde_json says: {error}")),
+                _ => Ok(decoded),
             }
         });
     }
@@ -497,20 +505,21 @@ fn yaml_survives_mutated_documents() {
     let yaml = Module::load(&lua, "yaml");
     let json = Module::load(&lua, "json");
     let nulls = [Value::NULL, yaml.exports.raw_get("null").unwrap()];
-    let corpus = corpus(YAML, "yaml", "yaml");
+    let mut corpus = corpus(YAML, "yaml", "yaml");
+    corpus.extend(JSON.iter().map(|text| text.as_bytes().to_vec()));
     let (mut run, mut random) = Run::new("yaml");
     while run.more() {
         let document = mutate(&mut random, &corpus, YAML_TOKENS);
         run.document(&document, || {
             let Ok(value) = yaml.decode(&document) else {
-                return Ok(());
+                return Ok(false);
             };
             // A document that is also JSON means the same.
             match json.decode(&document) {
                 Ok(other) if !same(&value, &other, &nulls) => {
                     Err(format!("{value:?} is {other:?} as JSON"))
                 }
-                _ => Ok(()),
+                _ => Ok(true),
             }
         });
     }
@@ -615,7 +624,7 @@ fn encoded_json_reads_back_as_json_and_yaml() {
                     return Err(format!("{value:?} decoded as {again:?}"));
                 }
             }
-            Ok(())
+            Ok(true)
         });
     }
 }
@@ -632,7 +641,7 @@ fn encoded_toml_reads_back() {
         run.document(&encoded, || {
             let again = toml.decode(&encoded)?;
             if same(&value, &again, &[]) {
-                Ok(())
+                Ok(true)
             } else {
                 Err(format!("{value:?} decoded as {again:?}"))
             }
@@ -660,7 +669,7 @@ fn encoded_csv_reads_back() {
         run.document(&encoded, || {
             let again = csv.decode(&encoded)?;
             if same(&rows, &again, &[]) {
-                Ok(())
+                Ok(true)
             } else {
                 Err(format!("decoded as {again:?}"))
             }

@@ -18,29 +18,69 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use fino::mlua::{self, Function, Lua, LuaString, Table, Value};
+use fino::mlua::{self, Function, IntoLua, Lua, LuaString, Table, Value};
 use serde_json::{Map, Value as Json};
 
 const MAX_SAFE_INTEGER: i128 = (1 << 53) - 1;
 
 type Known = &'static [(&'static str, &'static str)];
 
-/// A valid document that the decoder rejects, or the reverse.
-const KNOWN_JSON: Known = &[];
+const WHOLE: &str = "a whole number beyond 2^53 - 1 is rejected, also with an exponent";
+
+const KNOWN_JSON: Known = &[
+    ("y_number.json", WHOLE),
+    ("y_number_real_capital_e.json", WHOLE),
+    ("y_number_real_exponent.json", WHOLE),
+    ("y_number_real_fraction_exponent.json", WHOLE),
+    ("y_object_extreme_numbers.json", WHOLE),
+];
 
 /// JSONTestSuite leaves these to the implementation. Fino accepts them and
 /// rejects every other `i_` file.
-const ACCEPTED_JSON: &[&str] = &[];
+const ACCEPTED_JSON: &[&str] = &[
+    "i_number_double_huge_neg_exp.json",
+    "i_number_real_underflow.json",
+];
 
 /// JSONTestSuite's `test_transform` files and what they encode as after
-/// decoding. `None` is a rejected document.
-const TRANSFORMED_JSON: &[(&str, Option<&str>)] = &[];
+/// decoding. `None` is a rejected document. The order of keys is unspecified.
+const TRANSFORMED_JSON: &[(&str, Option<&str>)] = &[
+    ("number_-9223372036854775808.json", None),
+    ("number_-9223372036854775809.json", None),
+    ("number_1.0.json", Some("[1]")),
+    ("number_1.000000000000000005.json", Some("[1]")),
+    ("number_1000000000000000.json", Some("[1000000000000000]")),
+    ("number_10000000000000000999.json", None),
+    ("number_1e-999.json", Some("[0]")),
+    ("number_1e6.json", Some("[1000000]")),
+    ("number_9223372036854775807.json", None),
+    ("number_9223372036854775808.json", None),
+    ("object_key_nfc_nfd.json", Some(NFC_AND_NFD)),
+    ("object_key_nfd_nfc.json", Some(NFC_AND_NFD)),
+    ("object_same_key_different_values.json", Some(r#"{"a":2}"#)),
+    ("object_same_key_same_value.json", Some(r#"{"a":1}"#)),
+    ("object_same_key_unclear_values.json", Some(r#"{"a":0}"#)),
+    ("string_1_escaped_invalid_codepoint.json", None),
+    ("string_1_invalid_codepoint.json", None),
+    ("string_2_escaped_invalid_codepoints.json", None),
+    ("string_2_invalid_codepoints.json", None),
+    ("string_3_escaped_invalid_codepoints.json", None),
+    ("string_3_invalid_codepoints.json", None),
+    ("string_with_escaped_NULL.json", Some(r#"["A\u0000B"]"#)),
+];
+const NFC_AND_NFD: &str = r#"{"\u00e9":"NFC","e\u0301":"NFD"}"#;
 
 const KNOWN_TOML: Known = &[];
 
-const KNOWN_YAML: Known = &[];
+const KNOWN_YAML: Known = &[(
+    "2JQS",
+    "two empty keys in one mapping, and duplicate keys are rejected",
+)];
 
-const KNOWN_CSV: Known = &[];
+const KNOWN_CSV: Known = &[(
+    "location_coordinates.csv",
+    "the suite's JSON has another phone number than its CSV",
+)];
 
 struct Module {
     lua: Lua,
@@ -178,6 +218,11 @@ fn same(expected: &Json, actual: &Value, null: &dyn Fn(&Value) -> bool) -> Resul
         (Json::Number(expected), Value::Number(actual)) if expected.as_f64() == Some(*actual) => {
             Ok(())
         }
+        (Json::Number(expected), Value::Integer(actual))
+            if expected.as_f64() == Some(*actual as f64) =>
+        {
+            Ok(())
+        }
         (Json::String(expected), Value::String(actual))
             if actual.as_bytes().as_ref() == expected.as_bytes() =>
         {
@@ -188,7 +233,7 @@ fn same(expected: &Json, actual: &Value, null: &dyn Fn(&Value) -> bool) -> Resul
                 return differs();
             }
             for (index, item) in items.iter().enumerate() {
-                same(item, &table.raw_get(index + 1).unwrap(), null)
+                same(item, &field(table, index + 1), null)
                     .map_err(|why| format!("[{}]: {why}", index + 1))?;
             }
             Ok(())
@@ -198,12 +243,21 @@ fn same(expected: &Json, actual: &Value, null: &dyn Fn(&Value) -> bool) -> Resul
                 return differs();
             }
             for (key, item) in items {
-                same(item, &table.raw_get(key.as_str()).unwrap(), null)
+                same(item, &field(table, key.as_str()), null)
                     .map_err(|why| format!("{key:?}: {why}"))?;
             }
             Ok(())
         }
         _ => differs(),
+    }
+}
+
+/// The field as Luau holds it. mlua turns a number with a whole value into an
+/// integer, which loses the sign of a zero.
+fn field(table: &Table, key: impl IntoLua + Clone) -> Value {
+    match table.raw_get(key.clone()).unwrap() {
+        Value::Integer(_) => Value::Number(table.raw_get(key).unwrap()),
+        value => value,
     }
 }
 
@@ -265,22 +319,21 @@ fn as_f64(value: &Json) -> Json {
 fn json_transformations() {
     let root = suite("json/test_transform");
     let json = Module::load("json");
-    let actual = files(&root, "json")
-        .into_iter()
-        .map(|name| {
-            let source = fs::read(root.join(&name)).unwrap();
-            let encoded = json.decode(&source).ok().map(|value| {
-                let text = json.encode(value).unwrap();
-                String::from_utf8(text.as_bytes().to_vec()).unwrap()
-            });
-            (name, encoded)
-        })
-        .collect::<Vec<_>>();
-    let actual = actual
+    let parse = |text: &[u8]| serde_json::from_slice::<Json>(text).unwrap();
+    let actual = files(&root, "json").into_iter().map(|name| {
+        let source = fs::read(root.join(&name)).unwrap();
+        let value = json.decode(&source).ok();
+        let encoded = value.map(|value| parse(&json.encode(value).unwrap().as_bytes()));
+        (name, encoded)
+    });
+    let expected = TRANSFORMED_JSON
         .iter()
-        .map(|(name, encoded)| (name.as_str(), encoded.as_deref()))
-        .collect::<Vec<_>>();
-    assert_eq!(actual, TRANSFORMED_JSON);
+        .map(|(name, text)| (name.to_string(), text.map(|text| parse(text.as_bytes()))));
+    assert_eq!(
+        actual.collect::<Vec<_>>(),
+        expected.collect::<Vec<_>>(),
+        "left is what Fino produced"
+    );
 }
 
 #[test]
@@ -367,7 +420,7 @@ fn same_toml(expected: &Json, actual: &Value) -> Result<(), String> {
                 return differs();
             }
             for (index, item) in items.iter().enumerate() {
-                same_toml(item, &table.raw_get(index + 1).unwrap())
+                same_toml(item, &field(table, index + 1))
                     .map_err(|why| format!("[{}]: {why}", index + 1))?;
             }
             true
@@ -377,7 +430,7 @@ fn same_toml(expected: &Json, actual: &Value) -> Result<(), String> {
                 return differs();
             }
             for (key, item) in items {
-                same_toml(item, &table.raw_get(key.as_str()).unwrap())
+                same_toml(item, &field(table, key.as_str()))
                     .map_err(|why| format!("{key:?}: {why}"))?;
             }
             true
@@ -443,7 +496,7 @@ fn yaml_test_suite() {
     let null: Table = yaml.exports.raw_get("null").unwrap();
     let is_null = |value: &Value| *value == Value::Table(null.clone());
     let mut report = Report::default();
-    let mut unchecked = 0;
+    let (mut unchecked, mut limits) = (0, 0);
     for name in files(&root, "yaml") {
         let Some(case) = name.strip_suffix("/in.yaml") else {
             continue;
@@ -451,6 +504,10 @@ fn yaml_test_suite() {
         let dir = root.join(case);
         let result = yaml.decode(&fs::read(dir.join("in.yaml")).unwrap());
         if dir.join("error").exists() {
+            if let Err(error) = &result {
+                let error = error.to_string();
+                limits += usize::from(LIMITS.iter().any(|limit| error.contains(limit)));
+            }
             report.record(case, rejected(result));
             continue;
         }
@@ -482,14 +539,20 @@ fn yaml_test_suite() {
         });
         report.record(case, outcome);
     }
-    println!("yaml-test-suite: {unchecked} accepted cases have no expected value");
+    println!(
+        "yaml-test-suite: {unchecked} accepted cases have no expected value, \
+         {limits} invalid cases reach something the README excludes first"
+    );
     report.finish("yaml-test-suite", KNOWN_YAML);
 }
 
+const NODE: &str = "anchors, aliases and explicit tags are unsupported";
+const KEY: &str = "mapping keys must be untagged scalar text without anchors";
+const DOCUMENTS: &str = "multiple YAML documents are unsupported";
+const LIMITS: &[&str] = &[NODE, KEY, DOCUMENTS];
+
 /// The error for a valid document that uses something the README excludes.
 fn outside_the_profile(events: &str) -> Option<&'static str> {
-    const NODE: &str = "anchors, aliases and explicit tags are unsupported";
-    const KEY: &str = "mapping keys must be untagged scalar text without anchors";
     let mut documents = 0;
     // Whether each open collection is a mapping, and how many nodes it has.
     let mut open: Vec<(bool, usize)> = Vec::new();
@@ -499,7 +562,7 @@ fn outside_the_profile(events: &str) -> Option<&'static str> {
             "+DOC" => {
                 documents += 1;
                 if documents > 1 {
-                    return Some("multiple YAML documents are unsupported");
+                    return Some(DOCUMENTS);
                 }
                 continue;
             }
@@ -538,7 +601,10 @@ fn csv_spectrum() {
     for name in files(&root.join("csvs"), "csv") {
         let source = fs::read(root.join("csvs").join(&name)).unwrap();
         let expected = fs::read(root.join("json").join(&name).with_extension("json")).unwrap();
-        let expected: Vec<Map<String, Json>> = serde_json::from_slice(&expected).unwrap();
+        let expected = match serde_json::from_slice(&expected).unwrap() {
+            Json::Array(records) => records,
+            record => vec![record],
+        };
         let outcome = decode_csv(&csv, &source).and_then(|rows| {
             let records = records(&rows)?;
             if records != expected {
@@ -581,7 +647,7 @@ fn csv_rows(csv: &Module, rows: &Rows) -> Value {
 }
 
 /// Name the fields of each row after the first row, as the suite does.
-fn records(rows: &Rows) -> Result<Vec<Map<String, Json>>, String> {
+fn records(rows: &Rows) -> Result<Vec<Json>, String> {
     let text = |field: &Vec<u8>| String::from_utf8_lossy(field).into_owned();
     let (header, rows) = rows.split_first().ok_or("no header row")?;
     rows.iter()
@@ -593,7 +659,8 @@ fn records(rows: &Rows) -> Result<Vec<Map<String, Json>>, String> {
                 .iter()
                 .zip(row)
                 .map(|(name, field)| (text(name), text(field).into()))
-                .collect())
+                .collect::<Map<_, _>>()
+                .into())
         })
         .collect()
 }

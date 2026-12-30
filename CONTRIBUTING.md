@@ -39,6 +39,19 @@ cargo clippy --locked -p fino --all-targets -- -D warnings
 
 Those commands are for quick iteration. Before every push, run the full set in [AGENTS.md](AGENTS.md#checks-before-every-push), which enables the `mcp` and `sqlite` features for clippy and the test suite. The optional runtime features are `mcp` for MCP, `sqlite` for SQLite, and `lua-conversion` for the converter integration. For example, use `cargo test --locked -p fino --features sqlite --test sqlite` for the SQLite provider. [Cargo features](crates/fino/Cargo.toml)
 
+The JSON, TOML, YAML and CSV modules are run against public conformance suites, which stay outside the repository. The first command fetches them at their pinned commits. [The test](crates/fino/tests/conformance.rs) lists each known failure with a reason, and it fails when the list and the results differ.
+
+```sh
+target/debug/fino scripts/parser-suites.luau target/parser-suites
+FINO_PARSER_SUITES="$PWD/target/parser-suites" cargo test --locked -p fino --test conformance -- --include-ignored --nocapture
+```
+
+The test suite also decodes mutated documents for about a second. For a longer run with a new seed, set the seconds for each test. [Settings](crates/fino/tests/parser_fuzz.rs)
+
+```sh
+FINO_FUZZ_SECONDS=60 FINO_PARSER_SUITES="$PWD/target/parser-suites" cargo test --release --locked -p fino --test parser_fuzz -- --nocapture
+```
+
 A change to `@fino/json` has two decoders and two encoders to keep in step. The unit tests compare them on generated documents and on every `.json` file in the checkout. To compare them on documents of your own as well, name the files or directories in `FINO_JSON_CORPUS`, separated the way `PATH` is. Each `.json` file under them is decoded both ways, and each value that decodes is encoded both ways.
 
 ```sh
