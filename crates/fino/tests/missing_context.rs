@@ -1,0 +1,101 @@
+use std::{
+    fs,
+    process::{Command, Output},
+};
+
+fn run(source: &str) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("entry.luau"), source).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(dir.path())
+        .arg("entry.luau")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_call_without_the_context_names_the_function_at_the_callers_line() {
+    for (call, expected) in [
+        (
+            r#"require("@fino/process").run({"git", "--version"})"#,
+            "entry.luau:2: process.run: the first argument must be the script context (ctx), got a table without 'process'",
+        ),
+        (
+            r#"require("@fino/fs").read("notes.txt")"#,
+            "entry.luau:2: fs.read: the first argument must be the script context (ctx), got string",
+        ),
+        (
+            r#"require("@fino/task").scope(function() end)"#,
+            "entry.luau:2: task.scope: the first argument must be the script context (ctx), got function",
+        ),
+        (
+            r#"require("@fino/io").write_line()"#,
+            "entry.luau:2: io.write_line: the first argument must be the script context (ctx), got nil",
+        ),
+        (
+            r#"local ctx = ...; require("@fino/task").scope(ctx, function(scope) require("@fino/http").request(scope, "http://127.0.0.1") end)"#,
+            "entry.luau:2: http.request: the first argument must be the script context (ctx), got a task scope",
+        ),
+    ] {
+        let output = run(&format!("-- fino: script\n{call}\n"));
+        assert_eq!(output.status.code(), Some(1), "{call}: {output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(expected), "{call}: {error}");
+    }
+}
+
+/// Calls every exported function, so a new wrapper cannot leave the check out.
+const EVERY_FUNCTION: &str = r#"-- fino: script
+local takes_no_context = {["sqlite.integer"] = true, ["task.current_scope"] = true}
+local modules = {
+    agent = require("@fino/agent"), env = require("@fino/env"), fs = require("@fino/fs"),
+    http = require("@fino/http"), io = require("@fino/io"), path = require("@fino/path"),
+    process = require("@fino/process"), sqlite = require("@fino/sqlite"), sse = require("@fino/sse"),
+    task = require("@fino/task"), tcp = require("@fino/tcp"),
+}
+local checked = 0
+for name, module in modules do
+    for key, member in module do
+        local path = name .. "." .. key
+        if type(member) == "function" and not takes_no_context[path] then
+            local ok, failure = pcall(member, nil)
+            local expected = path .. ": the first argument must be the script context (ctx), got nil"
+            assert(not ok and string.find(failure, expected, 1, true), path .. " reported " .. tostring(failure))
+            checked += 1
+        end
+    end
+end
+assert(checked >= 49, checked)
+"#;
+
+#[test]
+fn every_context_function_reports_a_missing_context() {
+    let output = run(EVERY_FUNCTION);
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[cfg(feature = "mcp")]
+#[test]
+fn mcp_functions_report_a_missing_context() {
+    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .args([
+            "--mcp",
+            "-e",
+            r#"for name, member in require("@fino/mcp") do
+                local ok, failure = pcall(member, nil)
+                assert(not ok and string.find(failure, "mcp." .. name .. ": the first argument must be the script context (ctx), got nil", 1, true), failure)
+            end"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn a_host_that_leaves_out_an_optional_capability_keeps_its_own_message() {
+    let output = run(r#"-- fino: script
+local ok, failure = pcall(require("@fino/http").request, {}, nil, "http://127.0.0.1")
+assert(not ok and string.find(failure, "host does not provide HTTP", 1, true), failure)
+"#);
+    assert!(output.status.success(), "{output:?}");
+}

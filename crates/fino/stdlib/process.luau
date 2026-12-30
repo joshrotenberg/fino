@@ -1,5 +1,6 @@
 --!strict
 local task = require("@fino/task-types")
+local check = require("@fino/context-check").check
 
 export type Args = {string}
 export type StreamMode = "capture" | "inherit"
@@ -94,6 +95,7 @@ export type PtyContext = {
 local POLL_INTERVAL = 0.005
 
 local function run(ctx: Context, argv: Args, options: RunOptions?): RunResult
+    check(ctx, "process", "process.run")
     return ctx.process.run(argv, options)
 end
 
@@ -119,6 +121,7 @@ local function shellArgv(source: string, args: Args?): Args
 end
 
 local function shell(ctx: Context, source: string, args: Args?, options: RunOptions?): RunResult
+    check(ctx, "process", "process.shell")
     return run(ctx, shellArgv(source, args), options)
 end
 
@@ -188,14 +191,17 @@ local function childHandle(scope: task.Scope, pipes: LivePipes): Child
 end
 
 local function spawn(ctx: SpawnContext, scope: task.Scope, argv: Args, options: SpawnOptions?): Child
+    check(ctx, "process", "process.spawn")
     return childHandle(scope, ctx.process.spawn(scope.resource_owner(), argv, options))
 end
 
 local function spawnShell(ctx: SpawnContext, scope: task.Scope, source: string, args: Args?, options: SpawnOptions?): Child
+    check(ctx, "process", "process.spawn_shell")
     return spawn(ctx, scope, shellArgv(source, args), options)
 end
 
 local function pipeline(ctx: PipelineContext, scope: task.Scope, stages: {Args}, options: SpawnOptions?): Pipeline
+    check(ctx, "process", "process.pipeline")
     local children: {Child} = {}
     local pids: {number} = {}
     for index, pipes in ctx.process.pipeline(scope.resource_owner(), stages, options) do
@@ -231,6 +237,7 @@ local function pipeline(ctx: PipelineContext, scope: task.Scope, stages: {Args},
 end
 
 local function spawnPty(ctx: PtyContext, scope: task.Scope, argv: Args, options: PtyOptions?): Pty
+    check(ctx, "process", "process.spawn_pty")
     local open = assert(ctx.process.spawn_pty, "process provider does not support pseudoterminals")
     local terminal = open(scope.resource_owner(), argv, options)
     return table.freeze({
