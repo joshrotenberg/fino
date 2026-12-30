@@ -828,6 +828,26 @@ fn slow_steady_readers_finish_and_only_a_peer_that_takes_nothing_is_closed() {
 }
 
 #[test]
+fn a_peer_that_goes_away_with_a_response_unsent_frees_its_place_at_once() {
+    let service = serve(HttpLimits::default().with_server_connections(1));
+    let mut first = service.connect();
+    send(&mut first, b"GET /bytes/45 HTTP/1.1\r\nHost: x\r\n\r\n");
+    // The handler is done, and part of its response still waits for a peer
+    // that then goes away without reading.
+    assert_eq!(service.report(), "/bytes/45 true");
+    drop(first);
+    // The one connection the listener keeps is free again long before the
+    // write timeout would have closed it.
+    let asked = Instant::now();
+    let mut second = service.connect();
+    send(&mut second, b"GET /next HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut second).text(), "GET /next 0:");
+    let waited = asked.elapsed();
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    service.stop();
+}
+
+#[test]
 fn the_wait_for_the_next_request_starts_when_the_response_has_gone() {
     // Reading this response takes several idle and read timeouts.
     let service = serve(

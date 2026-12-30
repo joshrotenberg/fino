@@ -618,7 +618,9 @@ impl Server {
         state.output -= connection.counted;
         state.free.push(slot);
         state.live -= 1;
-        if connection.throttled {
+        // A writer may wait on this connection, for its own output or for
+        // the listener's. It finds the connection gone.
+        if connection.throttled || state.capped {
             self.drained.notify_all();
         }
         drop(connection);
@@ -1329,7 +1331,9 @@ impl Handler for Server {
             return self.close_connection(state, slot);
         }
         connection.half_closed |= readiness.closed;
-        if readiness.writable {
+        // A socket that reports an end or an error says nothing further
+        // about room, so a write finds out what became of it.
+        if readiness.writable || readiness.closed {
             connection.writable = true;
             if !self.send(state, slot) {
                 return;
@@ -1395,7 +1399,7 @@ impl Handler for Server {
         let finished = self.lua.try_upgrade().map(|lua| collect_slice(&lua));
         let mut state = self.state.borrow_mut();
         match finished {
-            Some(Ok(finished)) => state.cycles -= u8::from(finished),
+            Some(Ok(finished)) => state.cycles = state.cycles.saturating_sub(finished.into()),
             // Without the collector there is nothing more to try.
             Some(Err(_)) | None => state.cycles = 0,
         }
