@@ -37,6 +37,7 @@ TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknow
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NOTICE = re.compile(r"^(?:licen[cs]es?|notices?|copyrights?|copying|unlicense|authors)(?:$|[._-])", re.I)
 PACKAGE_LICENSE = re.compile(r"^(?:licen[cs]es?|copying|unlicense)(?:$|[._-])", re.I)
+SHIPPED = {"target-normal", "native-input", "generated-output", "host-proc-macro", "runtime-inventory"}
 NON_RUNTIME = {"test", "tests", "testing", "testdata", "test_data", "fixtures", "benches",
                "bench", "examples", "fuzz", "fuzzing", "test_vectors", "wycheproof_testvectors",
                ".github"}
@@ -277,7 +278,7 @@ def collect_package(draft, package, role, scopes, curated, packages, texts, targ
         repository=manifest.get("repository"), published_vcs=package.vcs,
         context=curated.get("context", []), source_references=curated.get("sources", []),
         reader_note=curated.get("reader_note"))
-    include = role in {"target-normal", "native-input", "generated-output", "host-proc-macro"}
+    include = role in SHIPPED
     component["gaps"].extend(curated.get("gaps", []))
     declared_file = manifest.get("license-file")
     published_source = curated.get("published_source")
@@ -467,6 +468,8 @@ def proposed_notices(stem, draft):
     for key, row in sorted(draft.components.items()):
         included = sorted({n["notice_sha256"] for n in row["notices"] if n["in_notice"]})
         if not included:
+            if row["role"] in SHIPPED:
+                raise ValueError(f"no notice text for {key} on {stem}")
             continue
         numbers = [order.setdefault(sha256, len(order) + 1) for sha256 in included]
         name = key.removesuffix(f"-{row['version']}")
@@ -644,11 +647,11 @@ def main():
             collect_rust(draft, toolchain, target, host_triple, inputs["rust_report_sha256"],
                          curated_texts["rust-standard-library"])
             results[stem] = (target, draft, queries)
-        unmapped = curated_texts.keys() - {
+        unmapped = (curated_texts.keys() | inputs["packages"].keys()) - {
             key for _, draft, _ in results.values() for key in draft.components
         }
         if unmapped:
-            raise ValueError(f"curated notice components absent from both targets: {sorted(unmapped)}")
+            raise ValueError(f"curated components absent from both targets: {sorted(unmapped)}")
         with tempfile.TemporaryDirectory(prefix="fino-notices-", dir=out.parent) as scratch:
             staged = Path(scratch) / "draft"
             staged.mkdir()

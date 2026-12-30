@@ -1,6 +1,6 @@
 # Native notice evidence
 
-The observations come from a rehearsal of Fino `1baf864b748154f34475f287b2e5d98dc124983f` with locked default features plus `mcp,sqlite`, Rust 1.100.1 (`20ddd01716a87c0fcf06ae4752d85a4abc15bcdf`) and Cargo.lock SHA-256 `76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1`. The [candidate workflow](../../.github/workflows/release-candidate.yml) records the same evidence for every candidate in its `qualification-*` artifacts: the Cargo JSON, link map, object summary and dynamic dependencies. Both links gave the same executable with and without the map option.
+The observations come from a rehearsal of Fino `1baf864b748154f34475f287b2e5d98dc124983f` with locked default features plus `mcp,sqlite`, Rust 1.100.1 (`20ddd01716a87c0fcf06ae4752d85a4abc15bcdf`) and Cargo.lock SHA-256 `76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1`. The [candidate workflow](../../.github/workflows/release-candidate.yml) records the same evidence for every candidate in its `qualification-*` artifacts: the Cargo JSON, link map, object summary and dynamic dependencies. Both links gave the same executable with and without the map option. The macOS runner was built on a hosted macOS 15 machine and the Linux runner on a separate Ubuntu 24.04 machine. A digest depends on the build path, so another machine gives another one.
 
 `link-objects.py` summarizes a map from Apple's linker or LLD and compares it with a notice file:
 
@@ -9,7 +9,7 @@ python3 release/notice-draft/link-objects.py "$evidence/link.map" "$evidence/bui
   --notices "$new_draft_dir/linux-x86_64.txt" > "$evidence/objects.tsv"
 ```
 
-It fails when a linked Cargo package or static archive has no entry in the notices. It cannot see inlined code, constants or generated data that reach the executable through the object of another crate, so the notices keep every package in the target graph.
+It fails when a linked Cargo package or static archive has no entry in the notices, or when an object has no known origin. The Linux map does not name Rust crates, because the `dist` profile merges them. The summary cannot see inlined code, constants or generated data that reach the executable through the object of another crate, so the notices keep every package in the target graph.
 
 ## Both targets
 

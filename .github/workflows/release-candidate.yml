@@ -42,7 +42,7 @@ jobs:
           overwrite: true
           if-no-files-found: error
       - name: Compare the approved notices
-        if: inputs.notices == 'approved'
+        if: inputs.notices != 'draft'
         run: |
           for target in macos-arm64 linux-x86_64; do
             cmp "release/notices/$target.txt" "$RUNNER_TEMP/notices/$target.txt"
@@ -169,6 +169,8 @@ jobs:
             { sw_vers; otool -L "target/$PROFILE/fino"
               otool -l "target/$PROFILE/fino" | grep -A 5 LC_BUILD_VERSION; } > "$evidence/system.txt"
           else
+            # The notices name the GCC release that the static archives come from.
+            grep -Fx "gcc-runtime-libraries $(c++ -dumpfullversion)" "$RUNNER_TEMP/notices/$ARCHIVE.txt"
             { dpkg-query -W gcc-13-base libstdc++-13-dev libgcc-13-dev libc6-dev
               readelf -dW "target/$PROFILE/fino"
               readelf --version-info "target/$PROFILE/fino"; } > "$evidence/system.txt"

@@ -94,17 +94,21 @@ def owner(name, cargo):
 
 
 def check_notices(path, linked):
-    """Require a notice entry for each linked package and archive."""
+    """Require a notice entry for each linked package and archive, and no object of unknown origin."""
     listed = set(path.read_text(encoding="utf-8").partition("\n" + "=" * 80)[0].splitlines())
     # libgcc_s.a is the build script's name for its copy of libgcc_eh.a.
     archives = {"libstdc++.a": "gcc-runtime-libraries 13.3.0", "libgcc_s.a": "gcc-runtime-libraries 13.3.0",
                 "libgcc_eh.a": "gcc-runtime-libraries 13.3.0", "libgcc.a": "gcc-runtime-libraries 13.3.0"}
+    # Startup files of the C library and GCC, with the terms in native-evidence.md.
+    startup = {"Scrt1.o", "crti.o", "crtn.o", "crtbeginS.o", "crtendS.o"}
     missing = []
     for origin, component in linked:
         if origin == "cargo" and not component.startswith("fino@"):
             entry = component.replace("@", " ")
         elif origin == "native-archive":
             entry = archives.get(component)
+        elif origin == "other-native" and component not in startup:
+            entry = None
         else:
             continue
         if entry not in listed:
