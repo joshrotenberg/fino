@@ -35,7 +35,7 @@ fn errors(source: &str) -> Vec<(u64, u64, String)> {
 const PRELUDE: &str = r#"local host = require("@fino/host")
 local ctx, argv = host.arguments(...)
 local fs, http, process, sse, task, tcp = require("@fino/fs"), require("@fino/http"), require("@fino/process"), require("@fino/sse"), require("@fino/task"), require("@fino/tcp")
-local lune = require("@lune/process")
+local lune, sqlite = require("@lune/process"), require("@fino/sqlite")
 local scope: any = nil
 "#;
 
@@ -136,6 +136,18 @@ fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
             "ssl",
             " Did you mean 'tls'?",
             "tls, ttl",
+        ),
+        (
+            "sqlite.with_open(ctx, 'a.db', function(_db) end, {busy_timeout = 1})",
+            "busy_timeout",
+            " Did you mean 'busy_timeout_ms'?",
+            "busy_timeout_ms",
+        ),
+        (
+            "sqlite.with_open(ctx, 'a.db', function(db) db:transaction(function(_tx) end, {modes = 'immediate'}) end)",
+            "modes",
+            " Did you mean 'mode'?",
+            "mode",
         ),
         (
             "lune.exec('a', {}, {shell = true})",

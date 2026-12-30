@@ -145,8 +145,11 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
             continue;
         }
 
+        const auto& unknownOptions = findings[name];
         for (const auto& error : result->errors)
         {
+            if (error.moduleName == name && fino::coveredByFinding(error, unknownOptions))
+                continue;
             if (auto* syntax = Luau::get_if<Luau::SyntaxError>(&error.data))
                 report.diagnostic(error.moduleName, error.location, "SyntaxError", syntax->message);
             else if (auto message = fino::missingExport(frontend, error, standard))
@@ -154,9 +157,9 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
             else
                 report.diagnostic(error.moduleName, error.location, "TypeError", Luau::toString(error, {&files}));
         }
-        for (const auto& finding : findings[name])
+        for (const auto& finding : unknownOptions)
         {
-            report.diagnostic(name, finding.location, "TypeError", finding.message);
+            report.diagnostic(name, finding.key, "TypeError", finding.message);
             passed = false;
         }
 

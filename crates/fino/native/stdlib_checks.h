@@ -21,7 +21,8 @@ using StandardModules = std::map<Luau::ModuleName, std::string>;
 
 struct Finding
 {
-    Luau::Location location;
+    Luau::Location literal;
+    Luau::Location key;
     std::string message;
 };
 
@@ -131,11 +132,20 @@ struct OptionLiterals : Luau::AstVisitor
             std::string message = "Unknown option '" + name + "'." + suggestion(name, accepted) + " Accepted options: ";
             for (size_t i = 0; i < accepted.size(); ++i)
                 message += (i ? ", " : "") + accepted[i];
-            findings.push_back({key->location, std::move(message)});
+            findings.push_back({literal->location, key->location, std::move(message)});
         }
         return true;
     }
 };
+
+// The analyzer can also report the whole literal as a mismatch, without naming
+// the key. The finding says what to change, so it stands alone.
+inline bool coveredByFinding(const Luau::TypeError& error, const std::vector<Finding>& findings)
+{
+    return Luau::get_if<Luau::TypeMismatch>(&error.data) && std::any_of(findings.begin(), findings.end(), [&](const Finding& finding) {
+        return finding.literal == error.location;
+    });
+}
 
 // The analyzer prints a standard module's whole type when a key is missing
 // from it. Name the module instead.
