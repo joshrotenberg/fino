@@ -1,8 +1,0 @@
-version = 1
-paths = ["."]
-
-[tasks.decode]
-module = "json_tools"
-function = "run"
-description = "Decode one JSON document and return a live workspace without printing."
-args = ["JSON"]
