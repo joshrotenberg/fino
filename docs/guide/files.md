@@ -171,7 +171,7 @@ local process = require("@fino/process")
 local ctx = host.arguments(...)
 
 local function chmod(mode: string, file: string)
-    local result = process.run(ctx, {"chmod", mode, file})
+    local result = process.run(ctx, {"chmod", "--", mode, file})
     if not result.success then
         error(`cannot change the permissions of {file}: {result.stderr}`, 0)
     end
@@ -193,7 +193,7 @@ hello
 755
 ```
 
-`fs.write` keeps the permissions of a file that it replaces. For a secret, create the file with [`fs.write_new`](#read-and-write-a-file). With `fs.write` and then `chmod`, others may be able to read the file before the change.
+The `--` lets the name of the file start with a dash. `fs.write` keeps the permissions of a file that it replaces. For a secret, create the file with [`fs.write_new`](#read-and-write-a-file). With `fs.write` and then `chmod`, others may be able to read the file before the change.
 
 ## List and search a directory
 

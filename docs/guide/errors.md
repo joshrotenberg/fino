@@ -131,10 +131,7 @@ local host = require("@fino/host")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-if #argv == 0 then
-    return
-end
-local label = argv[2] or process.exit(ctx, 2, `no label for {argv[1]}`)
+local label = argv[2] or process.exit(ctx, 2, "usage: fino bars.luau COUNT LABEL")
 local count = tonumber(argv[1])
 if count == nil or count < 1 then
     process.exit(ctx, 2, `{argv[1]} is not a count`)
@@ -146,6 +143,7 @@ print(label, string.rep("#", count))
 ```sh
 fino bars.luau 3 tea
 fino bars.luau x tea || echo "status $?"
+fino bars.luau || echo "status $?"
 ```
 
 <!-- sample: output -->
@@ -153,15 +151,20 @@ fino bars.luau x tea || echo "status $?"
 ```text
 tea	###
 status 2
+status 2
 ```
 
 <!-- sample: stderr -->
 
 ```text
 x is not a count
+usage: fino bars.luau COUNT LABEL
 ```
 
-`return process.exit(...)` works when the script runs, but the check can reject it with `Expected this to be '()', but got 'never'`. That happens in the main body of a script and in a function that returns nothing. In a function that returns a value, it passes. [#337](https://github.com/joshrotenberg/fino/issues/337)
+`return process.exit(...)` works when the script runs, and it passes the check in a function whose written return type is one value, such as `: number`. In the main body of a script and in other functions, the check can reject it. The message is one of these:
+
+- `Expected this to be '()', but got 'never'`, or the same with other types in place of `()`.
+- `Expected this to be unreachable, but got 'string'`, with the type of a later `return`. It points at that `return`, not at the exit.
 
 ## Raise an error
 

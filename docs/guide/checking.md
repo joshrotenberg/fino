@@ -39,7 +39,7 @@ The exit status is 1 for an error and 0 otherwise. A warning, for example about 
 
 Start every script with `--!strict`. Then the checker infers types everywhere and reports each use that does not fit. `--!nocheck` turns the check off for a file.
 
-Without either line the checker still reports an unknown global name and an [unknown option](#find-a-wrong-option). It can miss a missing argument, a value of the wrong type and a field that a table does not have. This file leaves out the second argument.
+Without either line the checker still reports an unknown global name and an [unknown option](#find-a-wrong-option). It can miss a misspelled function of a module, such as `fs.read_line` above, a missing argument, a value of the wrong type and a field that a table does not have. This file leaves out the second argument.
 
 <!-- sample: file=order.luau -->
 

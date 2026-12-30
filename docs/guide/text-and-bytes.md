@@ -97,7 +97,7 @@ n
 nil	4
 ```
 
-For text that is not valid UTF-8, `utf8.len` returns `nil` and the position of the first wrong byte. An accent that is stored separately from its letter counts as one more, and so does each part of a combined emoji. `string.upper` and `string.lower` change only the letters A to Z. The cookbook script [text-table](../../crates/fino/examples/cookbook/text-table.luau) uses `utf8.len` to align columns.
+For text that is not valid UTF-8, `utf8.len` returns `nil` and the position of the first wrong byte. `utf8.codes` raises an error for such text, and `utf8.offset` can. Test text from outside with `utf8.len` first. An accent that is stored separately from its letter counts as one more, and so does each part of a combined emoji. `string.upper` and `string.lower` change only the letters A to Z. The cookbook script [text-table](../../crates/fino/examples/cookbook/text-table.luau) uses `utf8.len` to align columns. [Sort text](arrays.md#sort-text)
 
 ## Convert timestamps
 

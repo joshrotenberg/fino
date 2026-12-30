@@ -173,7 +173,7 @@ with input:	tea
 
 ```
 
-`input` can have up to 16 MiB. The program starts after the input has ended, so this does not suit a program that asks questions at the terminal. The cookbook script [load-env](../../crates/fino/examples/cookbook/load-env.luau) reads the input only when `--stdin` asks for it. [#281](https://github.com/joshrotenberg/fino/issues/281)
+`input` can have up to 16 MiB. Captured output stops at 1 MiB unless you [allow more](#allow-more-output). The program starts after the input has ended, so this does not suit a program that asks questions at the terminal. The cookbook script [load-env](../../crates/fino/examples/cookbook/load-env.luau) reads the input only when `--stdin` asks for it.
 
 ## Set a directory, variables or a time limit
 
