@@ -3,6 +3,7 @@
 -- Keep state between runs: count how often each name has been seen.
 -- The file carries a schema version, so the script can migrate it later.
 -- Usage: fino sqlite-counter.luau DATABASE NAME
+-- Replaces: `sqlite3 visits.db "INSERT ... ON CONFLICT DO UPDATE ..."` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
 local sqlite = require("@fino/sqlite")

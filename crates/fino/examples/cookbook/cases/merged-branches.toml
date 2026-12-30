@@ -1,0 +1,162 @@
+job = "Git"
+commands = ["git"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "lists merged branches"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "fix/typo"],
+    ["git", "checkout", "--quiet", "-b", "unmerged"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "wip"],
+    ["git", "checkout", "--quiet", "main"],
+]
+stdout = "fix/typo (2026-01-02)\n"
+
+[[case]]
+name = "deletes them"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "fix/typo"],
+]
+args = ["--delete", "main"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\n" }
+
+[[case]]
+name = "detached HEAD"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "fix/typo"],
+    ["git", "checkout", "--quiet", "--detach"],
+]
+args = ["--delete"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "for-each-ref", "--format=%(refname)"], stdout = "refs/heads/main\n" }
+
+[[case]]
+name = "keeps the local branch of a remote base"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "trunk"],
+    ["git", "branch", "fix/typo"],
+    ["git", "update-ref", "refs/remotes/origin/trunk", "HEAD"],
+    ["git", "checkout", "--quiet", "-b", "work"],
+]
+args = ["--delete", "origin/trunk"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\ntrunk\nwork\n" }
+
+[[case]]
+name = "keeps main when the base is HEAD"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "checkout", "--quiet", "-b", "work"],
+]
+args = ["--delete", "HEAD"]
+stdout = "no merged branches to delete\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\nwork\n" }
+
+# git itself would delete trunk in each run: it is merged into the branch that is checked out.
+[[case]]
+name = "keeps the base"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "trunk"],
+    ["git", "update-ref", "refs/remotes/origin/trunk", "HEAD"],
+    ["git", "branch", "fix/typo"],
+]
+args = ["--delete", "trunk"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\ntrunk\n" }
+
+[[case]]
+name = "keeps a base given as a full name"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "trunk"],
+    ["git", "update-ref", "refs/remotes/origin/trunk", "HEAD"],
+    ["git", "branch", "fix/typo"],
+]
+args = ["--delete", "refs/heads/trunk"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\ntrunk\n" }
+
+[[case]]
+name = "keeps the local branch of a full remote name"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "trunk"],
+    ["git", "update-ref", "refs/remotes/origin/trunk", "HEAD"],
+    ["git", "branch", "fix/typo"],
+]
+args = ["--delete", "refs/remotes/origin/trunk"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\ntrunk\n" }
+
+[[case]]
+name = "keeps a base given with a suffix"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "trunk"],
+    ["git", "update-ref", "refs/remotes/origin/trunk", "HEAD"],
+    ["git", "branch", "fix/typo"],
+]
+args = ["--delete", "trunk~0"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\ntrunk\n" }
+
+[[case]]
+name = "branch and tag with the same name"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "v1"],
+    ["git", "tag", "v1"],
+]
+args = ["--delete"]
+stdout = "deleted v1 (2026-01-02)\n"
+verify = { run = ["git", "for-each-ref", "--format=%(refname)"], stdout = "refs/heads/main\nrefs/tags/v1\n" }
+
+# "done" is merged into release but not into the branch that is checked out.
+[[case]]
+name = "keeps a branch that git does not want to delete"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "also-done"],
+    ["git", "checkout", "--quiet", "-b", "done"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "second"],
+    ["git", "branch", "release"],
+    ["git", "branch", "early", "main"],
+    ["git", "checkout", "--quiet", "main"],
+]
+args = ["--delete", "release"]
+stdout = "deleted also-done (2026-01-02)\ndeleted early (2026-01-02)\n"
+status = 1
+stderr_contains = "git kept done: "
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "done\nmain\nrelease\n" }
+
+[[case]]
+name = "nothing to list"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+]
+stdout = "no merged branches to delete\n"
+
+[[case]]
+name = "unknown base"
+setup = [["git", "init", "--quiet"]]
+args = ["trunk"]
+status = 1
+stderr_contains = "trunk"

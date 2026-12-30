@@ -2,6 +2,7 @@
 -- fino: script
 -- Walk a directory and total file sizes by extension.
 -- Usage: fino dir-summary.luau [DIRECTORY]
+-- Replaces: a Python `os.walk` loop with a `Counter` keyed by `os.path.splitext`
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
