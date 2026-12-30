@@ -29,7 +29,7 @@ Describe the workload and the closest existing API or package. You can open a pr
 
 ## Describe a module
 
-The pages in [docs/reference](docs/reference/README.md) and the text of `fino doc` are generated. Signatures come from the declarations in `crates/fino/stdlib`, and the text comes from `crates/fino/reference/<module>.md`. Edit those files, then regenerate and test:
+The pages in [docs/reference](docs/reference/README.md) and the output of `fino doc`, with or without `--json`, are generated. Signatures come from the declarations in `crates/fino/stdlib`, and the text comes from `crates/fino/reference/<module>.md`. Edit those files, then regenerate and test:
 
 ```sh
 cargo run --locked -p fino --example reference
