@@ -42,3 +42,16 @@ name = "no input"
 stdin = ""
 status = 1
 stderr_contains = "no finished package on standard input"
+
+[[case]]
+name = "run that was cut off"
+stdin = """
+{"Action":"start","Package":"shop/cart"}
+{"Action":"pass","Package":"shop/cart","Test":"TestAdd","Elapsed":0.5}
+{"Action":"pass","Package":"shop/cart","Elapsed":0.75}
+{"Action":"start","Package":"shop/tax"}
+{"Action":"start","Package":"shop/pay"}
+{"Action":"run","Package":"shop/pay","Test":"TestCard"}
+"""
+status = 1
+stderr_contains = "the test run was cut off, no result for shop/pay, shop/tax"

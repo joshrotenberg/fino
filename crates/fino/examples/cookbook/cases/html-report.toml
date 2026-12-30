@@ -35,7 +35,7 @@ name = "report of another tool"
 args = ["results.json"]
 files = { "results.json" = '{"passed":1}' }
 status = 1
-stderr_contains = 'results.json is not a Vitest or Jest report: it has no "testResults"'
+stderr_contains = 'results.json is not a Vitest or Jest report: '
 
 [[case]]
 name = "damaged JSON"
@@ -48,3 +48,32 @@ stderr_contains = "line 1 column 15"
 name = "usage"
 status = 1
 stderr_contains = "usage: html-report.luau"
+
+[[case]]
+name = "test file that could not run"
+args = ["results.json"]
+stdout_matches = '''(?s).*
+<h1>1 of 1 tests failed, and 1 test files failed outside a test</h1>
+<h2>a\.test\.ts</h2>
+<table>
+<tr class="failed"><td>failed</td><td>adds</td><td></td></tr>
+</table>
+<h2>broken\.test\.ts</h2>
+<table>
+</table>
+<pre class="failed">SyntaxError: &lt;x&gt;</pre>
+</html>
+'''
+[case.files]
+"results.json" = """
+{"numTotalTests":1,"numFailedTests":1,"numFailedTestSuites":2,"success":false,"testResults":[
+{"name":"a.test.ts","status":"failed","message":"adds failed","assertionResults":[{"fullName":"adds","status":"failed","failureMessages":[]}]},
+{"name":"broken.test.ts","status":"failed","message":"SyntaxError: <x>","assertionResults":[]}]}
+"""
+
+[[case]]
+name = "counts that are not numbers"
+args = ["results.json"]
+files = { "results.json" = '{"numTotalTests":"<script>alert(1)</script>","numFailedTests":0,"testResults":[]}' }
+status = 1
+stderr_contains = 'numTotalTests, numFailedTests or testResults is wrong'

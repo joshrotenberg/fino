@@ -9,24 +9,20 @@ local json = require("@fino/json")
 local ctx = host.arguments(...)
 
 type Event = {Action: string, Package: string?, Test: string?, Elapsed: number?}
-
 local counts: {[string]: number} = {pass = 0, fail = 0, skip = 0}
-local failedPackages: {[string]: boolean} = {}
-local seconds, problems, finished = 0, 0, 0
-local number = 0
+local failedPackages: {[string]: boolean}, running: {[string]: boolean} = {}, {}
+local seconds, problems, finished, number = 0, 0, 0, 0
 for line in function() return io.read_line(ctx) end do
     number += 1
-    if line == "" then
-        continue
-    end
-    local ok, decoded = pcall(json.decode, line)
+    local ok, decoded = pcall(json.decode, if line == "" then "{}" else line)
     if not ok or type(decoded) ~= "table" then
         error(`line {number} is not a JSON event: {line}`)
     end
     local event = decoded :: Event
-    local name, test = event.Package, event.Test
+    local name, test = event.Package or "", event.Test
+    running[name] = name ~= "" and (test ~= nil or counts[event.Action] == nil)
     -- Other actions, such as "run" and "output", do not end a test.
-    if name == nil or counts[event.Action] == nil then
+    if name == "" or counts[event.Action] == nil then
         continue
     end
     if test ~= nil then
@@ -45,13 +41,20 @@ for line in function() return io.read_line(ctx) end do
         end
     end
 end
-
-if finished == 0 then
+local unfinished: {string} = {}
+for name, active in running do
+    if active then
+        table.insert(unfinished, name)
+    end
+end
+table.sort(unfinished)
+if #unfinished > 0 then
+    error(`the test run was cut off, no result for {table.concat(unfinished, ", ")}`)
+elseif finished == 0 then
     error("no finished package on standard input, expected the output of go test -json")
 end
-io.write_line(ctx, string.format(
-    "%d passed, %d failed, %d skipped in %.2fs", counts.pass, counts.fail, counts.skip, seconds
-))
+local totals = "%d passed, %d failed, %d skipped in %.2fs"
+io.write_line(ctx, string.format(totals, counts.pass, counts.fail, counts.skip, seconds))
 if counts.fail + problems > 0 then
     error(`{counts.fail} tests and {problems} packages failed`)
 end
