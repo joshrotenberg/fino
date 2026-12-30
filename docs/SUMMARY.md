@@ -33,6 +33,7 @@
 
 # In detail
 
+- [Builtins are read-only](guide/builtins.md)
 - [Filesystem operations](filesystem-operations.md)
 - [Live child handles](live-child.md)
 - [Scoped tasks](task-scheduler.md)

@@ -32,6 +32,10 @@ The example creates a table in its own Luau VM, loads the Fino module once with 
 
 On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](../../crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
 
+## Freeze the builtins
+
+A host VM keeps Luau's writable builtins, and modules in it look every builtin up at run time. Call `fino::freeze_builtins(&lua)` to run modules at the speed of the `fino` command under [the same rules](builtins.md). Add your own members to a builtin library before the call. Do not replace an existing builtin before it, because Luau's direct calls would still run the original. The global table keeps its contents and any metatable you gave it, and your later changes to it still reach loaded modules, except for the builtins' names as described there. `fino::restore_builtins(&lua)` puts the builtins back under their names, for a host that runs separate requests in one VM. If a metatable you gave a library supplies a member through `__index`, a module reads that member once, when it loads. Modules in a VM that is in mlua's sandbox mode keep looking builtins up at run time.
+
 ## Measure native codegen throughput
 
 The release benchmark uses the typed line-total transform and its strict Luau discount helper. Rust either calls the exported transform once per row or passes a batch to a Luau loop that calls the same transform. Run on a host with Luau native codegen support. [Benchmark](../../crates/fino/examples/bench_line_total.rs) · [Luau batch loop](../../crates/fino/examples/line-total/batch.luau)
@@ -59,4 +63,4 @@ cargo run --locked --example embed_interrupt
 ...count=42...
 ```
 
-The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io.write_line`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. [Rust example](../../crates/fino/examples/embed_interrupt.rs) · [Luau script](../../crates/fino/examples/embed-interrupt.luau)
+The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io.write_line`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. An installed handle leaves the VM's interrupt callback unset until a request or an expired deadline is due, so busy Luau does not pay for it. To take the callback back while requests may still arrive, call `interrupt.remove_vm_hook(&lua)` rather than mlua's `remove_interrupt`. [Rust example](../../crates/fino/examples/embed_interrupt.rs) · [Luau script](../../crates/fino/examples/embed-interrupt.luau)
