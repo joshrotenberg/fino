@@ -55,7 +55,7 @@ fn the_cli_rejects_assignments_to_builtins() {
         // Luau does not name the table, so the command says how to extend a library.
         assert_eq!(
             stderr.contains("hint: if the table is a builtin library")
-                && stderr.contains("local text = table.clone(string)"),
+                && stderr.contains("local text = setmetatable({}, {__index = string})"),
             message == "attempt to modify a readonly table",
             "{source}: {stderr}"
         );
@@ -138,6 +138,30 @@ print(
         String::from_utf8_lossy(&output.stdout),
         "nil\tnil\tnil\ttrue\ttrue\tfalse\tx\tcopy\tabab\tA\tX\t2\t6\n"
     );
+}
+
+#[test]
+fn the_table_the_hint_recommends_checks_in_strict_mode_and_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = run(
+        temp.path(),
+        r#"--!strict
+local text = setmetatable({}, {__index = string})
+function text.trim(value: string): string
+    return (value:gsub("^%s+", ""))
+end
+print(text.trim("  x") .. text.upper("a") .. text.rep("b", 2), getmetatable(string))
+"#,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "xAbb\tnil\n");
+    let check = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .arg("check")
+        .arg(temp.path().join("main.luau"))
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+    assert!(check.stderr.is_empty(), "{check:?}");
 }
 
 #[test]

@@ -63,7 +63,8 @@ const TASKS_WATCH_USAGE: &str = "Usage: fino tasks watch NAME [ARG ...]
        fino tasks -- watch {--help|-h} [ARG ...]";
 
 const READONLY_HINT: &str = "hint: if the table is a builtin library such as string or table, \
-    it is read-only in Fino. Extend a copy instead: local text = table.clone(string)";
+    it is read-only in Fino. Extend a table that falls back to it instead: \
+    local text = setmetatable({}, {__index = string})";
 
 fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
