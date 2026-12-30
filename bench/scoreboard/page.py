@@ -110,7 +110,7 @@ def cell_alerts(cell: dict) -> list[str]:
         alerts.append(cell["note"])
     load = cell.get("load", {})
     if load.get("busy"):
-        alerts.append(f"busy machine: other processes used {load['others_cores']:.1f} cores meanwhile")
+        alerts.append(f"busy machine: others used {load['others_cores']:.1f} cores")
     if "stale_expectation" in cell:
         alerts.append("listed as a known failure, but it did not happen")
     return alerts

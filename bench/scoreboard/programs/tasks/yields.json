@@ -10,7 +10,7 @@
   "lune": {
     "chosen": "wait",
     "zero_delay": false,
-    "note": "task.wait() sleeps about 1 ms: Lune has no faster yield",
+    "note": "not zero-delay: task.wait() sleeps about 1 ms",
     "candidates": {
       "wait": "task.wait()",
       "wait0": "task.wait(0)",

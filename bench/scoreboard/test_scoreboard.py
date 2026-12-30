@@ -882,7 +882,7 @@ class PageTest(unittest.TestCase):
         self.assertIn("Busy machine.", busy)
         self.assertIn("1 cell was measured while other processes used more than 1 core, up to 2.1", busy)
         self.assertIn("the 1-minute load average reached 9.50 on 4 cores", busy)
-        self.assertIn("busy machine: other processes used 2.1 cores", self.cell(self.table(busy), "Spawn 16,000", "lune")[1])
+        self.assertIn("busy machine: others used 2.1 cores", self.cell(self.table(busy), "Spawn 16,000", "lune")[1])
         self.assertNotIn("busy machine", self.cell(self.table(busy), "Spawn 16,000", "zune")[1])
 
     def test_text_table(self):
