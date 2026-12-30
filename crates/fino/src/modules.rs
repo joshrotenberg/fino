@@ -688,10 +688,7 @@ pub(crate) fn environment_with_require(lua: &Lua, require: Function) -> mlua::Re
     meta.raw_set("__index", &globals)?;
     env.set_metatable(Some(meta))?;
     env.raw_set("require", require)?;
-    // Luau's builtin fast paths trust a safe environment without checking
-    // what a builtin's name currently refers to. That only holds once the
-    // builtins can no longer be replaced.
-    env.set_safeenv(frozen_builtins(lua)?.is_some());
+    // `load_chunk` decides whether the chunk may use Luau's builtin fast paths.
     Ok(env)
 }
 
@@ -740,19 +737,46 @@ fn frozen_builtins(lua: &Lua) -> mlua::Result<Option<Table>> {
     lua.named_registry_value(FROZEN_BUILTINS)
 }
 
-/// Make this VM's builtin libraries and functions read-only, so that modules
-/// loaded afterwards run with Luau's builtin fast calls, constant imports and
-/// native loops. The `fino` command does this for the VMs it creates.
+/// The frozen builtins, while each of their names in the global table still
+/// refers to them.
+fn intact_builtins(lua: &Lua) -> mlua::Result<Option<Table>> {
+    let Some(builtins) = frozen_builtins(lua)? else {
+        return Ok(None);
+    };
+    let globals = lua.globals();
+    for name in BUILTIN_LIBRARIES.into_iter().chain(BUILTIN_FUNCTIONS) {
+        if globals.raw_get::<Value>(name)? != builtins.raw_get::<Value>(name)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(builtins))
+}
+
+/// Make this VM's builtin library tables read-only, so that modules loaded
+/// afterwards run with Luau's builtin fast calls, constant imports and native
+/// loops. The `fino` command does this for the VMs it creates.
 ///
-/// Call it after the host has made its own changes to the builtins. From then
-/// on, assigning to a field of a builtin library such as `math.floor` raises
-/// Luau's read-only table error, and assigning a builtin's name through the
-/// global table (`_G.math`, or `Lua::globals` in Rust) raises an error that
-/// names it. The builtins move to a read-only table behind the global table:
-/// reads still find them, while raw access to the global table and iteration
-/// over it see only the other globals, which stay writable. A module can
-/// still assign any global name in its own environment, and replacing `print`,
-/// `require` or a host global keeps taking effect.
+/// From then on, assigning to a field of a builtin library such as
+/// `math.floor` raises Luau's read-only table error. The global table itself
+/// is left as it is: it keeps its builtins, its metatable and its other
+/// globals, and all of them stay readable and writable through `_G` and
+/// `Lua::globals`. A module can still assign any global name in its own
+/// environment, and replacing `print`, `require` or a host global keeps
+/// taking effect.
+///
+/// A module is compiled against the builtins as they are when it loads.
+/// Assigning a builtin's name in the global table afterwards, as in
+/// `_G.math = t`, changes what `_G.math` and run-time lookups find, while
+/// that module's own `math` stays the builtin. A module that loads while
+/// such a name is replaced looks every builtin up at run time, and so sees
+/// the replacement.
+///
+/// Call this before the host puts anything else under a builtin's name. A
+/// replacement that is already there when the builtins are frozen is taken
+/// for the builtin, while Luau's fast calls run the original.
+///
+/// Modules in a VM that is in mlua's sandbox mode keep looking builtins up
+/// as they run.
 ///
 /// Without this call a VM keeps fully dynamic builtins at their slower speed.
 pub fn freeze_builtins(lua: &Lua) -> mlua::Result<()> {
@@ -760,11 +784,6 @@ pub fn freeze_builtins(lua: &Lua) -> mlua::Result<()> {
         return Ok(());
     }
     let globals = lua.globals();
-    if globals.metatable().is_some() {
-        return Err(Error::runtime(
-            "cannot freeze builtins: the global table already has a metatable",
-        ));
-    }
     let builtins = lua.create_table()?;
     for name in BUILTIN_LIBRARIES {
         if let Value::Table(library) = globals.raw_get(name)? {
@@ -777,26 +796,8 @@ pub fn freeze_builtins(lua: &Lua) -> mlua::Result<()> {
             builtins.raw_set(name, function)?;
         }
     }
-    let reserved = builtins.clone();
-    let assign = lua.create_function(move |_, (globals, key, value): (Table, Value, Value)| {
-        if !reserved.raw_get::<Value>(&key)?.is_nil() {
-            let name = key.to_string()?;
-            return Err(Error::runtime(format!(
-                "cannot assign to the builtin global '{name}': Fino's builtins are read-only"
-            )));
-        }
-        globals.raw_set(key, value)
-    })?;
-    let meta = lua.create_table()?;
-    meta.raw_set("__index", &builtins)?;
-    meta.raw_set("__newindex", assign)?;
-    meta.raw_set("__metatable", "The metatable is locked")?;
-    meta.set_readonly(true);
-    for name in BUILTIN_LIBRARIES.into_iter().chain(BUILTIN_FUNCTIONS) {
-        globals.raw_set(name, Value::Nil)?;
-    }
-    globals.set_metatable(Some(meta))?;
     builtins.set_readonly(true);
+    // Lets the loader bind imports to this table. See `load_chunk`.
     builtins.set_safeenv(true);
     lua.set_named_registry_value(FROZEN_BUILTINS, builtins)
 }
@@ -807,29 +808,27 @@ pub(crate) fn load_chunk(
     chunk: mlua::chunk::Chunk<'_>,
     environment: &Table,
 ) -> mlua::Result<Function> {
-    let Some(builtins) = frozen_builtins(lua)? else {
-        return chunk.set_environment(environment.clone()).into_function();
+    // Luau resolves a chunk's imports once, as it loads the chunk, against
+    // the loading thread's global table, and only if that table is marked
+    // safe. Show it the frozen builtins alone for the length of the load.
+    // Those become constants, so the value a module reads for `math.floor`
+    // is always the function its fast call runs. `require`, `print`, host
+    // globals and script globals are not there and stay live lookups.
+    //
+    // Luau's builtin fast paths trust a safe environment without checking
+    // what a builtin's name currently refers to. That holds for a chunk
+    // bound this way. If the global table now has something else under a
+    // builtin's name, or the VM is sandboxed and mlua keeps its global table
+    // in place, the chunk looks every name up as it runs instead.
+    let globals = lua.globals();
+    let bound = match intact_builtins(lua)? {
+        Some(builtins) => lua.set_globals(builtins).is_ok(),
+        None => false,
     };
-    // Luau resolves a chunk's imports once, against the environment it loads
-    // the chunk into, and it reuses the closure of a function literal only
-    // within that environment. So load into the module's own environment,
-    // and show the loader nothing but the frozen builtins meanwhile. Those
-    // become constants. `require`, `print`, host globals and script globals
-    // stay live lookups.
-    let loading = lua.create_table()?;
-    loading.raw_set("__index", builtins)?;
-    let fields = environment
-        .pairs::<Value, Value>()
-        .collect::<mlua::Result<Vec<_>>>()?;
-    for (key, _) in &fields {
-        environment.raw_set(key, Value::Nil)?;
-    }
-    let metatable = environment.metatable();
-    environment.set_metatable(Some(loading))?;
+    environment.set_safeenv(bound);
     let function = chunk.set_environment(environment.clone()).into_function();
-    environment.set_metatable(metatable)?;
-    for (key, value) in fields {
-        environment.raw_set(key, value)?;
+    if bound {
+        lua.set_globals(globals)?;
     }
     function
 }
