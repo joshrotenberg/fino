@@ -363,7 +363,7 @@ fn required(expression: &Expression) -> Option<String> {
 
 enum Local {
     Function(Box<FunctionBody>),
-    Value(Option<TypeInfo>, Expression),
+    Value(Option<Box<TypeInfo>>, Box<Expression>),
 }
 
 /// The names in `Module::named` and the source each one loads.
@@ -543,8 +543,8 @@ fn parse_module(declarations: &Declarations, spec: &str, source: &str) -> Option
                         locals.insert(
                             name(token),
                             Local::Value(
-                                specifier.map(|specifier| specifier.type_info().clone()),
-                                value.clone(),
+                                specifier.map(|specifier| Box::new(specifier.type_info().clone())),
+                                Box::new(value.clone()),
                             ),
                         );
                     }
