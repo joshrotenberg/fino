@@ -394,9 +394,11 @@ fn sigterm_ends_a_repl_with_or_without_an_evaluation() -> io::Result<()> {
 /// A program with a helper in another process group, which only the program
 /// itself can stop. It does so on SIGTERM, after writing more than a pipe holds.
 /// A program in a terminal gets SIGHUP too when Fino is killed.
+/// It reports `r` once the helper has left the group.
 const HELPED: &str = r#"exec 3>"$1"
 perl -e 'setpgrp(0, 0); exec "/bin/sleep", "60"' & helper=$!
 trap 'head -c 200000 /dev/zero; kill $helper; printf c >&3; exit 0' TERM HUP
+until kill -0 -$helper 2>/dev/null; do :; done
 printf r >&3
 while :; do wait; done"#;
 
