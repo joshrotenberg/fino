@@ -42,6 +42,8 @@ stdout = """
 [case.files]
 "disk/a.img" = { repeat = "ab", times = 8388609 }
 "disk/b.img" = { repeat = "ab", times = 8388609 }
+"disk/other-end.img" = [{ repeat = "ab", times = 8388608 }, "xy"]
+"disk/other-start.img" = ["xy", { repeat = "ab", times = 8388608 }]
 
 [[case]]
 name = "missing directory"

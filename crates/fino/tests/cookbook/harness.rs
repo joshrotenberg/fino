@@ -104,13 +104,14 @@ fn default_timeout() -> u64 {
     60
 }
 
-/// Text with placeholders, exact bytes, or a repeated string.
+/// Text with placeholders, exact bytes, a repeated string, or a list of these.
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Content {
     Text(String),
     Base64 { base64: String },
     Repeat { repeat: String, times: usize },
+    Parts(Vec<Content>),
 }
 
 impl Default for Content {
@@ -127,6 +128,11 @@ impl Content {
                 .decode(base64)
                 .map_err(|error| format!("invalid base64 in the manifest: {error}")),
             Self::Repeat { repeat, times } => Ok(expand(repeat).repeat(*times).into_bytes()),
+            Self::Parts(parts) => {
+                let parts: Result<Vec<_>, _> =
+                    parts.iter().map(|part| part.bytes(expand)).collect();
+                Ok(parts?.concat())
+            }
         }
     }
 }
@@ -480,8 +486,7 @@ struct Place {
     home: PathBuf,
     stubs: PathBuf,
     http: String,
-    /// Bound but not listening, so no other program can take the port.
-    closed: Socket,
+    closed: OnceCell<u16>,
     stalled: OnceCell<Stalled>,
 }
 
@@ -493,7 +498,8 @@ struct Stalled {
 
 impl Stalled {
     fn new() -> std::io::Result<Self> {
-        let listener = bound_socket()?;
+        let listener = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+        listener.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())?;
         listener.listen(1)?;
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port_of(&listener)));
         let mut queue = Vec::new();
@@ -510,10 +516,21 @@ impl Stalled {
     }
 }
 
-fn bound_socket() -> std::io::Result<Socket> {
-    let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
-    socket.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())?;
-    Ok(socket)
+/// The first of `ports` on this machine that refuses a connection.
+///
+/// The ports from 1 are safe to use without holding them. No system hands out a port
+/// below 1024 by itself, a program needs special rights to listen on one on Linux and
+/// macOS, and the services registered for the first few are long out of use. A socket
+/// that is bound but does not listen would hold a port, but macOS does not answer a
+/// connection to it. An unused port from the system can go to another program at once.
+pub fn closed_port(ports: impl IntoIterator<Item = u16>) -> Option<u16> {
+    // Windows tries a refused connection again for about two seconds.
+    const LIMIT: Duration = Duration::from_secs(5);
+    ports.into_iter().find(|&port| {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        TcpStream::connect_timeout(&address, LIMIT)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused)
+    })
 }
 
 fn port_of(socket: &Socket) -> u16 {
@@ -531,6 +548,12 @@ impl Place {
                 .get_or_init(|| Stalled::new().expect("a local port"));
             text = text.replace("{stalled_port}", &port_of(&stalled.listener).to_string());
         }
+        if text.contains("{closed_port}") {
+            let port = self
+                .closed
+                .get_or_init(|| closed_port(1..=6).expect("a port that refuses connections"));
+            text = text.replace("{closed_port}", &port.to_string());
+        }
         text.replace("{dir}", &self.work.to_string_lossy())
             .replace("{script}", &self.script.to_string_lossy())
             .replace("{cookbook}", &self.root.to_string_lossy())
@@ -538,7 +561,6 @@ impl Place {
             .replace("{sep}", std::path::MAIN_SEPARATOR_STR)
             .replace("{http}", &format!("http://{}", self.http))
             .replace("{http_port}", port)
-            .replace("{closed_port}", &port_of(&self.closed).to_string())
     }
 
     /// A command that cannot see the user's Git configuration, home or locale.
@@ -698,7 +720,7 @@ fn run_case(root: &Path, script: &Script, case: &Case) -> Result<(), String> {
         home: base.join("home"),
         stubs: base.join("stubs"),
         http: server.address(),
-        closed: bound_socket().map_err(text)?,
+        closed: OnceCell::new(),
         stalled: OnceCell::new(),
     };
     for dir in [&place.work, &place.home, &place.stubs] {

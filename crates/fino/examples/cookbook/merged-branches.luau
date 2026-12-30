@@ -2,6 +2,7 @@
 -- fino: script
 -- List local branches already merged into a base branch, and delete them on request.
 -- It keeps main, master, the base itself, the local branch of a remote base, and what is checked out.
+-- A base given as a commit id names no branch, so no other branch is kept for it.
 -- Usage: fino merged-branches.luau [--delete] [BASE]
 -- Replaces: `git branch --merged main | grep -vE '^[*+]|main' | xargs git branch -d` (shell)
 local host = require("@fino/host")
@@ -21,9 +22,13 @@ local function git(...: string): string
     return result.stdout or ""
 end
 
-local keep = {main = true, master = true, [base] = true, [string.gsub(base, "^[^/]+/", "")] = true}
+-- Git accepts many spellings of a base: trunk, refs/heads/trunk, origin/trunk, @{upstream}, trunk~0.
+local named = string.gsub(string.gsub(base, "[~^].*$", ""), "@{%d.*}$", "")
+local ref = string.gsub(git("rev-parse", "--symbolic-full-name", named), "%s+$", "")
+local branch = string.match(ref, "^refs/heads/(.+)$") or string.match(ref, "^refs/remotes/[^/]+/(.+)$")
+local keep = {main = true, master = true, [named] = true, [branch or named] = true}
 -- worktreepath is set for a branch that is checked out here or in another worktree.
-local format = "--format=%(refname:short)%09%(committerdate:short)%09%(worktreepath)"
+local format = "--format=%(refname:lstrip=2)%09%(committerdate:short)%09%(worktreepath)"
 local count = 0
 local refused: {string} = {}
 for _, line in string.split(git("for-each-ref", `--merged={base}`, format, "refs/heads"), "\n") do

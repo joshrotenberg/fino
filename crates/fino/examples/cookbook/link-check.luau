@@ -20,7 +20,7 @@ local urls: {string} = {}
 for _, file in files do
     for found in string.gmatch(fs.read(ctx, file), "https?://[^%s%)>|\"'`]+") do
         -- The part after # names a place in the page and is not sent to the server.
-        local url = string.gsub(string.gsub(string.gsub(found, "&amp;", "&"), "[.,;:*]+$", ""), "#.*$", "")
+        local url = string.gsub(string.gsub(string.gsub(found, "&amp;", "&"), "[].,;:*}\\]+$", ""), "#.*$", "")
         if table.find(urls, url) == nil then
             table.insert(urls, url)
         end
