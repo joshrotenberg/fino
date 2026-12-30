@@ -9,6 +9,7 @@ use crate::{InterruptHandle, ScriptExit, seconds};
 
 const DEFAULT_OUTPUT: usize = 1024 * 1024;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_GRACE: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Operation {
@@ -87,6 +88,7 @@ struct Request {
     input: Vec<u8>,
     limit: usize,
     timeout: Option<Duration>,
+    grace: Duration,
     stdout: OutputMode,
     stderr: OutputMode,
     rows: u16,
@@ -126,6 +128,7 @@ impl Request {
             input: Vec::new(),
             limit: DEFAULT_OUTPUT,
             timeout: None,
+            grace: Duration::ZERO,
             stdout: OutputMode::Capture,
             stderr: OutputMode::Capture,
             rows: 24,
@@ -189,6 +192,15 @@ impl Request {
                 }
                 "timeout_ms" if op == Operation::Run => {
                     return Err(op.invalid(seconds::REPLACED));
+                }
+                "grace" => {
+                    request.grace = seconds::positive(&value)
+                        .filter(|grace| *grace <= MAX_GRACE)
+                        .ok_or_else(|| {
+                            op.invalid(
+                                "grace must be a number of seconds greater than 0 and at most 3600",
+                            )
+                        })?;
                 }
                 "stdout" if op == Operation::Run => {
                     request.stdout = OutputMode::parse(value, "stdout")?
@@ -579,6 +591,8 @@ mod unix {
     const PIPE_CHUNK: usize = 8192;
     const DRAIN: Duration = Duration::from_millis(250);
     const TICK: Duration = Duration::from_millis(10);
+    const DRAIN_CHUNKS: usize = 64;
+    const GRACE_TICK: Duration = Duration::from_millis(5);
     const KILL_PAUSE: Duration = Duration::from_millis(1);
     const KILL_ROUNDS: u32 = 250;
     const EXIT_ROUNDS: u32 = 100;
@@ -618,13 +632,15 @@ mod unix {
     struct OwnedChild {
         child: Child,
         reaped: bool,
+        grace: Duration,
     }
 
     impl OwnedChild {
-        fn new(child: Child) -> Self {
+        fn new(child: Child, grace: Duration) -> Self {
             Self {
                 child,
                 reaped: false,
+                grace,
             }
         }
 
@@ -667,6 +683,22 @@ mod unix {
                 std::thread::sleep(KILL_PAUSE);
             }
             matches!(self.has_exited(), Ok(true))
+        }
+
+        /// Stop the whole group. With a grace period, SIGTERM comes first and
+        /// the direct child has that long to end. `drain` keeps its output
+        /// moving meanwhile, so that a full pipe does not hold it up.
+        fn stop(&mut self, mut drain: impl FnMut(&mut Child)) -> io::Result<()> {
+            if !self.grace.is_zero() && matches!(self.signal_group(Signal::TERM), Ok(true)) {
+                // A stopped process handles SIGTERM once it goes on.
+                let _ = self.signal_group(Signal::CONT);
+                let started = Instant::now();
+                while started.elapsed() < self.grace && matches!(self.has_exited(), Ok(false)) {
+                    drain(&mut self.child);
+                    std::thread::sleep(GRACE_TICK);
+                }
+            }
+            self.kill()
         }
 
         /// Kill the whole group. Call this before the direct child is reaped,
@@ -764,6 +796,23 @@ mod unix {
         Ok(())
     }
 
+    /// Read what is available. Keep what fits beside the `other` stream's bytes
+    /// and drop the rest.
+    fn drain<R: Read>(pipe: &mut Option<R>, bytes: &mut Vec<u8>, other: usize, limit: usize) {
+        let mut buffer = [0; PIPE_CHUNK];
+        // A child that never stops writing must not hold up the caller.
+        for _ in 0..DRAIN_CHUNKS {
+            let Some(Ok(count)) = pipe.as_mut().map(|reader| reader.read(&mut buffer)) else {
+                return;
+            };
+            if count == 0 {
+                *pipe = None;
+            }
+            let room = limit.saturating_sub(bytes.len() + other);
+            bytes.extend_from_slice(&buffer[..count.min(room)]);
+        }
+    }
+
     fn command(request: &Request) -> Result<Command, ProcessError> {
         let executable = std::path::Path::new(&request.argv[0]);
         let mut command = if request.argv[0].contains('/') && !executable.is_absolute() {
@@ -815,14 +864,14 @@ mod unix {
         };
         let streams = [stdin, stdio(request.stdout), stdio(request.stderr)];
         interrupt.check()?;
-        let child = match launch::spawn(&command, streams, Group::Own) {
+        let child = match launch::spawn(&command, streams, Group::Own, request.grace) {
             Ok(child) => child,
             Err(error) => {
                 return Ok(Err(ProcessError::launch(&command, &request.argv[0], error)));
             }
         };
         let started = Instant::now();
-        let mut owned = OwnedChild::new(child);
+        let mut owned = OwnedChild::new(child, request.grace);
         let mut stdin = owned.child.stdin.take();
         let mut stdout = owned.child.stdout.take();
         let mut stderr = owned.child.stderr.take();
@@ -942,7 +991,21 @@ mod unix {
         drop(stdin);
         let mut cleanup = Vec::new();
         if !owned.reaped {
-            if let Err(error) = owned.kill() {
+            let stopped = owned.stop(|_| {
+                drain(
+                    &mut stdout,
+                    &mut capture.stdout,
+                    capture.stderr.len(),
+                    request.limit,
+                );
+                drain(
+                    &mut stderr,
+                    &mut capture.stderr,
+                    capture.stdout.len(),
+                    request.limit,
+                );
+            });
+            if let Err(error) = stopped {
                 cleanup.push(error.to_string());
             }
             match owned.wait() {

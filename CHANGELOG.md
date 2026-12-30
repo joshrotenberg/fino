@@ -17,6 +17,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - A [cookbook](crates/fino/examples/cookbook) of a hundred everyday scripts.
 - `process.exit(ctx, status, message?)` ends a script with a status from 0 to 255 and an optional line on stderr. [Exit with a status](README.md#exit-with-a-status)
 - On macOS and Linux, child processes stop when Fino is killed with SIGKILL. [When Fino is killed](docs/live-child.md#when-fino-is-killed)
+- `grace`, an option of the `process` functions that start a program, gives the program that many seconds between SIGTERM and SIGKILL when Fino stops it. [`process.run`](docs/reference/process.md#processrun)
 - `fino check` errors for an unknown key in a standard module's option table, and for a missing module function by module name.
 - `fino help` prints the usage text, like `fino --help`.
 - A run-time error that names the function when a standard module function is called without the script context.

@@ -34,6 +34,8 @@ On Unix, `wait()` reaps the direct child and ends the scope's ability to signal 
 
 On macOS and Linux, children also stop when Fino is killed with SIGKILL and cannot clean up. This covers `run`, `shell`, `spawn`, `spawn_shell`, `pipeline` and `spawn_pty`. With the first child, Fino starts one guard process, which `ps` lists as `child-guard`. When Fino is gone, the guard kills the process groups of the children that Fino had not reaped, and ends.
 
+A program started with the `grace` option gets SIGTERM first, also from the guard. Use it for a program that has to stop programs of its own, such as an agent CLI whose tools run in other process groups.
+
 Fino does not stop these programs:
 
 - A program that left the child's process group or session, for example through `setsid`.

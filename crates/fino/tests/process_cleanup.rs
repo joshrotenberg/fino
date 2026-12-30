@@ -390,3 +390,118 @@ fn sigterm_ends_a_repl_with_or_without_an_evaluation() -> io::Result<()> {
     }
     Ok(())
 }
+
+/// A program with a helper in another process group, which only the program
+/// itself can stop. It does so on SIGTERM, after writing more than a pipe holds.
+/// A program in a terminal gets SIGHUP too when Fino is killed.
+const HELPED: &str = r#"exec 3>"$1"
+perl -e 'setpgrp(0, 0); exec "/bin/sleep", "60"' & helper=$!
+trap 'head -c 200000 /dev/zero; kill $helper; printf c >&3; exit 0' TERM HUP
+printf r >&3
+while :; do wait; done"#;
+
+fn with_grace(start: &str) -> String {
+    format!(
+        "local options = {{grace = 5}}\nlocal source = [==[{HELPED}]==]\n\
+         local argv = {{\"/bin/sh\", \"-c\", source, \"sh\", fifo}}\n{start}"
+    )
+}
+
+const GRACEFUL: [(&str, &str); 4] = [
+    ("shell", "process.shell(ctx, source, {fifo}, options)"),
+    (
+        "spawn",
+        "task.scope(ctx, function(scope) process.spawn(ctx, scope, argv, options).wait() end)",
+    ),
+    (
+        "pipeline",
+        "task.scope(ctx, function(scope) process.pipeline(ctx, scope, {argv}, options).wait() end)",
+    ),
+    (
+        "spawn_pty",
+        "task.scope(ctx, function(scope) process.spawn_pty(ctx, scope, argv, options).wait() end)",
+    ),
+];
+
+#[test]
+fn a_grace_period_lets_children_clean_up_when_fino_ends() -> io::Result<()> {
+    for (name, start) in GRACEFUL {
+        for sent in [Signal::TERM, Signal::KILL] {
+            let case = format!("{name} {sent:?}");
+            let mut fixture = Fixture::new()?;
+            let mut fino = fixture.command(&with_grace(start))?.spawn()?;
+            fixture.wait_for(b"r");
+            signal(&fino, sent);
+            fino.wait()?;
+            // Nobody reads the output of a killed Fino, so head fails there.
+            fixture.wait_for(b"c");
+            fixture.assert_no_child_left(&case);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_grace_period_applies_to_a_deadline_and_a_cancelled_scope() -> io::Result<()> {
+    for (name, start) in [
+        (
+            "timeout",
+            "options.timeout = 0.5\n\
+             local ok, failure = pcall(process.shell, ctx, source, {fifo}, options)\n\
+             assert(not ok and string.find(tostring(failure), \"timeout\", 1, true))",
+        ),
+        (
+            "cancel",
+            "task.scope(ctx, function(scope)\n\
+             process.spawn(ctx, scope, argv, options)\n\
+             scope.wait(0.5)\nscope.cancel()\nend)",
+        ),
+    ] {
+        let mut fixture = Fixture::new()?;
+        let output = fixture.command(&with_grace(start))?.output()?;
+        assert!(output.status.success(), "{name}: {output:?}");
+        fixture.wait_for(b"rc");
+        fixture.assert_no_child_left(name);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_child_that_ignores_sigterm_is_killed_after_the_grace_period() -> io::Result<()> {
+    let source = "trap \\\"\\\" TERM; exec 3>$1; printf r >&3; while :; do sleep 0.1; done";
+    let run = format!("process.shell(ctx, \"{source}\", {{fifo}}, {{timeout = 0.3, grace = 0.5}})");
+
+    let mut fixture = Fixture::new()?;
+    let body = format!("assert(not pcall(function() {run} end))");
+    let started = Instant::now();
+    let output = fixture.command(&body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert!(started.elapsed() >= Duration::from_millis(800));
+    fixture.wait_for(b"r");
+    fixture.assert_no_child_left("deadline");
+
+    // The guard keeps to the same period.
+    let mut fixture = Fixture::new()?;
+    let mut fino = fixture
+        .command(&run.replace("timeout = 0.3, ", ""))?
+        .spawn()?;
+    fixture.wait_for(b"r");
+    let started = Instant::now();
+    signal(&fino, Signal::KILL);
+    fino.wait()?;
+    fixture.assert_no_child_left("guard");
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    Ok(())
+}
+
+#[test]
+fn an_invalid_grace_period_is_rejected() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let body = r#"for _, grace in {0, -1, 0 / 0, 3601, "1"} :: {any} do
+    local ok, failure = pcall(process.run, ctx, {"true"}, {grace = grace})
+    assert(not ok and string.find(tostring(failure), "grace must be", 1, true), tostring(failure))
+end"#;
+    let output = fixture.command(body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    Ok(())
+}

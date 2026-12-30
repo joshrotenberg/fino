@@ -482,6 +482,7 @@ Type name in a script: `process.RunOptions`.
 
 - `cwd: string?`: the working directory of the program. Default: the directory of the script's own process.
 - `env: {[string]: string | false}?`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
+- `grace: number?`: how long the program has to clean up, in seconds, a number above 0 and at most 3600. When Fino stops the program, it sends SIGTERM to the program's group first, and SIGKILL once the program has exited or the time is up. The script waits meanwhile, so a call with a `timeout` can take that much longer. It also applies when Fino itself ends. Default: none, which kills the group at once.
 - `input: string?`: the bytes to send to standard input, up to 16 MiB. Default: empty.
 - `max_output: number?`: the most bytes to capture from both streams together, from 1 to 16777216. Default 1048576, which is 1 MiB.
 - `timeout: number?`: the time limit in seconds, a number above 0. Fractions are allowed. Default: none.
@@ -510,6 +511,7 @@ Type name in a script: `process.SpawnOptions`.
 
 - `cwd: string?`: the working directory of the program. Default: the directory of the script's own process.
 - `env: {[string]: string | false}?`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
+- `grace: number?`: how long the program has to clean up when its scope ends or Fino does, in seconds, a number above 0 and at most 3600. SIGTERM comes first, and SIGKILL once the program has exited or the time is up. The whole script waits meanwhile, and children stop one after the other. Default: none, which kills the group at once.
 
 ### type Child
 
@@ -576,6 +578,7 @@ Type name in a script: `process.PtyOptions`.
 
 - `cwd: string?`: the working directory of the program. Default: the directory of the script's own process.
 - `env: {[string]: string | false}?`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
+- `grace: number?`: how long the program has to clean up, as in `SpawnOptions`. A program also gets the hangup signal `HUP` when Fino is killed, because its terminal closes. Default: none.
 - `rows: number?`: the height of the terminal, from 1 to 65535. Default 24.
 - `columns: number?`: the width of the terminal, from 1 to 65535. Default 80.
 

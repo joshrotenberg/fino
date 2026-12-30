@@ -153,8 +153,10 @@ pub(in crate::process) fn spawn_pty(
         Stdio::File(slave.try_clone().map_err(terminal_error)?.into()),
         Stdio::File(slave.into()),
     ];
-    let program = &request.argv[0];
-    let child = start(&launch, program, streams, Group::Session, OP, interrupt)?;
+    if !request.grace.is_zero() {
+        handle.drain_terminal(file.try_clone().map_err(terminal_error)?);
+    }
+    let child = start(&launch, &request, streams, Group::Session, OP, interrupt)?;
     let result = handle.control_table(lua, child.child.id())?;
     master.install(lua, &result)?;
     result.set_readonly(true);

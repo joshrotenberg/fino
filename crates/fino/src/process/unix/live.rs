@@ -1,5 +1,5 @@
 use super::{
-    OwnedChild, PIPE_CHUNK, command,
+    OwnedChild, PIPE_CHUNK, command, drain,
     launch::{self, Child, Group, Stdio},
     nonblocking,
 };
@@ -9,6 +9,7 @@ use crate::{
     task_resources::ResourceOwner,
 };
 use std::{
+    fs::File,
     io::{self, Read, Write},
     os::{fd::AsFd, unix::process::ExitStatusExt},
     process::{ChildStdout, Command},
@@ -21,6 +22,8 @@ use rustix::process::Signal;
 #[derive(Clone)]
 pub(super) struct LiveChild {
     child: Arc<Mutex<Option<OwnedChild>>>,
+    /// A child's terminal, to read from while the child has time to end.
+    terminal: Arc<Mutex<Option<File>>>,
     operation: Operation,
 }
 
@@ -39,6 +42,7 @@ impl LiveChild {
     pub(super) fn register(owner: &ResourceOwner, operation: Operation) -> mlua::Result<Self> {
         let handle = Self {
             child: Arc::default(),
+            terminal: Arc::default(),
             operation,
         };
         let cleanup = handle.clone();
@@ -58,6 +62,10 @@ impl LiveChild {
             nonblocking(&fd).map_err(|error| io_error(self.operation, error))?;
         }
         self.table(lua, child.child.id())
+    }
+
+    pub(super) fn drain_terminal(&self, terminal: File) {
+        *self.terminal.lock().unwrap() = Some(terminal);
     }
 
     pub(super) fn attach(self, child: OwnedChild) {
@@ -80,19 +88,22 @@ impl LiveChild {
             return Ok(());
         };
         child.child.stdin.take();
-        child.child.stdout.take();
-        child.child.stderr.take();
         if child.reaped {
             return Ok(());
         }
-        let killed = child
-            .kill()
+        let mut terminal = self.terminal.lock().unwrap().take();
+        let stopped = child
+            .stop(|child| {
+                drain(&mut child.stdout, &mut Vec::new(), 0, 0);
+                drain(&mut child.stderr, &mut Vec::new(), 0, 0);
+                drain(&mut terminal, &mut Vec::new(), 0, 0);
+            })
             .map_err(|error| io_error(self.operation, error));
         let waited = child
             .wait()
             .map(|_| ())
             .map_err(|error| io_error(self.operation, error));
-        match (killed, waited) {
+        match (stopped, waited) {
             (Err(error), Err(reap)) => Err(error.context(format!("reap: {reap}"))),
             (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
             (Ok(()), Ok(())) => Ok(()),
@@ -248,8 +259,14 @@ pub(in crate::process) fn spawn(
         command(&request).map_err(|error| Error::external(error.for_operation(operation)))?;
     let handle = LiveChild::register(&owner, operation)?;
     let streams = [Stdio::Piped, Stdio::Piped, Stdio::Piped];
-    let program = &request.argv[0];
-    let child = start(&command, program, streams, Group::Own, operation, interrupt)?;
+    let child = start(
+        &command,
+        &request,
+        streams,
+        Group::Own,
+        operation,
+        interrupt,
+    )?;
     let result = handle.prepare(lua, &child)?;
     handle.attach(child);
     Ok(result)
@@ -257,17 +274,19 @@ pub(in crate::process) fn spawn(
 
 pub(super) fn start(
     command: &Command,
-    program: &str,
+    request: &Request,
     streams: [Stdio; 3],
     group: Group,
     operation: Operation,
     interrupt: &InterruptHandle,
 ) -> mlua::Result<OwnedChild> {
     interrupt.check()?;
-    launch::spawn(command, streams, group)
-        .map(OwnedChild::new)
+    launch::spawn(command, streams, group, request.grace)
+        .map(|child| OwnedChild::new(child, request.grace))
         .map_err(|error| {
-            Error::external(ProcessError::launch(command, program, error).for_operation(operation))
+            Error::external(
+                ProcessError::launch(command, &request.argv[0], error).for_operation(operation),
+            )
         })
 }
 
@@ -291,8 +310,7 @@ pub(in crate::process) fn spawn_pipeline(
         });
         let streams = [stdin, Stdio::Piped, Stdio::Piped];
         let handle = LiveChild::register(&owner, operation)?;
-        let program = &request.argv[0];
-        let mut child = start(&command, program, streams, Group::Own, operation, interrupt)
+        let mut child = start(&command, request, streams, Group::Own, operation, interrupt)
             .map_err(|error| error.context(format!("pipeline stage {}", index + 1)))?;
         if index + 1 < requests.len() {
             // Hand off the blocking pipe before configuring the host-facing ends.

@@ -23,8 +23,9 @@ use std::{
     ptr,
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicI32, AtomicU32, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use libc::c_int;
@@ -48,7 +49,15 @@ const KILL_PAUSE_US: u32 = 2_000;
 /// `pkill -f script.luau` do not kill the guard along with Fino.
 const NAME: &std::ffi::CStr = c"child-guard";
 
-type Table = [AtomicI32; ENTRIES];
+type Table = [Slot; ENTRIES];
+
+#[derive(Default)]
+#[repr(C)]
+struct Slot {
+    group: AtomicI32,
+    /// How long the group has between SIGTERM and SIGKILL. Zero skips SIGTERM.
+    grace_ms: AtomicU32,
+}
 
 struct Guard {
     process: Pid,
@@ -100,7 +109,7 @@ pub fn finish() {
     let Some(registry) = REGISTRY.lock().unwrap().take() else {
         return;
     };
-    let idle = |entry: &AtomicI32| entry.load(Ordering::SeqCst) == FREE;
+    let idle = |slot: &Slot| slot.group.load(Ordering::SeqCst) == FREE;
     if registry.owner == std::process::id() && registry.table[..registry.used].iter().all(idle) {
         let guard = registry.guard.process;
         let _ = kill_process(guard, Signal::KILL);
@@ -114,11 +123,11 @@ fn guard_name() -> &'static OsStr {
 }
 
 /// A place in the table for one child. Dropping it takes the child out.
-pub(super) struct Entry(&'static AtomicI32);
+pub(super) struct Entry(&'static Slot);
 
 impl Entry {
     /// Reserve a place, and start the guard if it is not running.
-    pub(super) fn reserve() -> io::Result<Self> {
+    pub(super) fn reserve(grace: Duration) -> io::Result<Self> {
         let mut registry = REGISTRY.lock().unwrap();
         let registry = match &mut *registry {
             Some(current) if current.owner == std::process::id() => {
@@ -139,27 +148,29 @@ impl Entry {
                 })
             }
         };
-        let free = |entry: &&AtomicI32| entry.load(Ordering::Relaxed) == FREE;
+        let free = |slot: &&Slot| slot.group.load(Ordering::Relaxed) == FREE;
         let (index, entry) = registry
             .table
             .iter()
             .enumerate()
             .find(|(_, entry)| free(entry))
             .ok_or_else(|| io::Error::other(format!("more than {ENTRIES} live children")))?;
-        entry.store(RESERVED, Ordering::Relaxed);
+        let grace = u32::try_from(grace.as_nanos().div_ceil(1_000_000)).unwrap_or(u32::MAX);
+        entry.grace_ms.store(grace, Ordering::Relaxed);
+        entry.group.store(RESERVED, Ordering::SeqCst);
         registry.used = registry.used.max(index + 1);
         Ok(Self(entry))
     }
 
     /// The child stores its own ID here before exec, or the kernel does.
     pub(super) fn group(&self) -> &'static AtomicI32 {
-        self.0
+        &self.0.group
     }
 }
 
 impl Drop for Entry {
     fn drop(&mut self) {
-        self.0.store(FREE, Ordering::SeqCst);
+        self.0.group.store(FREE, Ordering::SeqCst);
     }
 }
 
@@ -290,26 +301,43 @@ unsafe fn watch(ended: RawFd, table: &Table) -> ! {
 }
 
 fn kill_groups(table: &Table) {
-    for _ in 0..KILL_ROUNDS {
-        let mut remain = false;
-        for entry in table {
-            let group = entry.load(Ordering::SeqCst);
+    let started = Instant::now();
+    let mut killed_for = 0;
+    let mut first = true;
+    while killed_for < KILL_ROUNDS {
+        let elapsed = started.elapsed().as_millis();
+        let (mut remain, mut waiting) = (false, false);
+        for slot in table {
+            let group = slot.group.load(Ordering::SeqCst);
             if group <= 0 {
                 continue;
             }
-            // Repeat until the group is gone. On macOS a process that is
-            // being forked can miss a signal sent to its group (#305), and
-            // EPERM means that only zombies are left.
-            // SAFETY: only sends a signal.
-            if unsafe { libc::kill(-group, libc::SIGKILL) } == 0 {
+            let in_grace = elapsed < slot.grace_ms.load(Ordering::Relaxed).into();
+            let signal = match (in_grace, first) {
+                // Repeat this until the group is gone. On macOS a process that
+                // is being forked can miss a signal sent to its group (#305),
+                // and EPERM means that only zombies are left.
+                (false, _) => libc::SIGKILL,
+                (true, true) => libc::SIGTERM,
+                (true, false) => 0,
+            };
+            // SAFETY: only sends signals.
+            if unsafe { libc::kill(-group, signal) } == 0 {
                 remain = true;
+                waiting |= in_grace;
+                if signal == libc::SIGTERM {
+                    // A stopped process handles SIGTERM once it goes on.
+                    unsafe { libc::kill(-group, libc::SIGCONT) };
+                }
             } else {
-                entry.store(FREE, Ordering::SeqCst);
+                slot.group.store(FREE, Ordering::SeqCst);
             }
         }
         if !remain {
             return;
         }
+        first = false;
+        killed_for += u32::from(!waiting);
         // SAFETY: only sleeps.
         unsafe { libc::usleep(KILL_PAUSE_US) };
     }
@@ -342,15 +370,15 @@ mod tests {
 
     #[test]
     fn a_guard_that_was_killed_is_replaced_and_keeps_the_table() -> io::Result<()> {
-        let first = Entry::reserve()?;
+        let first = Entry::reserve(Duration::ZERO)?;
         first.group().store(i32::MAX, Ordering::SeqCst);
         let killed = guard();
         kill_process(killed, Signal::KILL)?;
         // Another test's child may notice the end of the guard first.
         while guard() == killed {
-            drop(Entry::reserve()?);
+            drop(Entry::reserve(Duration::ZERO)?);
         }
-        let second = Entry::reserve()?;
+        let second = Entry::reserve(Duration::ZERO)?;
         assert_eq!(first.group().load(Ordering::SeqCst), i32::MAX);
         assert!(!std::ptr::eq(first.group(), second.group()));
         first.group().store(RESERVED, Ordering::SeqCst);
