@@ -10,6 +10,45 @@ pub(crate) fn unknown_module(spec: &str) -> String {
     format!("unknown standard module {spec:?}")
 }
 
+/// Set on a VM by [`interpret_standard_modules`].
+struct Interpreted;
+
+/// Load the Luau source of Fino's standard modules into `lua` without native
+/// code from now on.
+///
+/// A VM with native code generation compiles each chunk in full as it loads.
+/// For the standard modules that costs a script about 2 ms for each of
+/// `@fino/fs`, `@fino/process` and `@fino/task` before it runs, and most of
+/// that code only passes its arguments on to the host. A module that starts
+/// with `--!native` keeps its native code.
+///
+/// Call this only on a VM that has native code generation enabled, and leave
+/// it enabled: Fino turns it off around each of these loads and on again
+/// afterwards, and mlua cannot say which state it was in.
+pub fn interpret_standard_modules(lua: &mlua::Lua) {
+    lua.set_app_data(Interpreted);
+}
+
+/// Keeps native code generation off until dropped.
+pub(crate) struct Interpreting<'lua>(&'lua mlua::Lua);
+
+impl Drop for Interpreting<'_> {
+    fn drop(&mut self) {
+        self.0.enable_jit(true);
+    }
+}
+
+/// Start loading a standard module from `source` the way its VM asked for.
+pub(crate) fn interpreting<'lua>(lua: &'lua mlua::Lua, source: &str) -> Option<Interpreting<'lua>> {
+    lua.app_data_ref::<Interpreted>()?;
+    let mut directives = source.lines().take_while(|line| line.starts_with("--!"));
+    if directives.any(|line| line.trim_end() == "--!native") {
+        return None;
+    }
+    lua.enable_jit(false);
+    Some(Interpreting(lua))
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Module {
     Agent,
@@ -261,5 +300,26 @@ impl NativeModule {
             Self::Gzip => crate::gzip::module(lua),
             Self::Hash => crate::hash::module(lua),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_opted_in_vm_interprets_modules_that_do_not_ask_for_native_code() {
+        let lua = mlua::Lua::new();
+        assert!(interpreting(&lua, "--!strict\nreturn 1").is_none());
+        interpret_standard_modules(&lua);
+        assert!(interpreting(&lua, "--!strict\nreturn 1").is_some());
+        assert!(interpreting(&lua, "return 1").is_some());
+        assert!(interpreting(&lua, "--!strict\n--!native\nreturn 1").is_none());
+        assert!(interpreting(&lua, "--!native\r\nreturn 1").is_none());
+        // Luau reads directives only from the lines that open the file.
+        assert!(interpreting(&lua, "return 1\n--!native").is_some());
+        // Each guard turns native code back on, so loads may follow one another.
+        let function = lua.load("return 1 + 1").into_function().unwrap();
+        assert_eq!(function.call::<i32>(()).unwrap(), 2);
     }
 }

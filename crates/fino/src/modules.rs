@@ -635,7 +635,13 @@ fn eval_module(
         if source.is_script() {
             return Err(Error::runtime(script_import_error(path)));
         }
-        let mut values: MultiValue = source.function(lua, id, files)?.call(())?;
+        let function = {
+            let _interpreted = matches!(id, ModuleId::Standard(_))
+                .then(|| stdlib::interpreting(lua, source.luau()))
+                .flatten();
+            source.function(lua, id, files)?
+        };
+        let mut values: MultiValue = function.call(())?;
         if values.len() > 1 {
             return Err(Error::runtime(format!(
                 "{}: module must return a single export",
