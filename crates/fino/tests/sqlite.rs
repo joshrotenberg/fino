@@ -1390,6 +1390,10 @@ fn open_and_transaction_options_reject_unknown_keys_and_invalid_values()
             reject(open, {busy_timeout_ms = math.huge}, invalid)
             reject(open, {busy_timeout_ms = "5000"}, invalid)
             reject(open, {busy_timeout_ms = true}, invalid)
+            local level = `sqlite.{name}: synchronous must be "normal" or "full"`
+            for _, value in {"off", "OFF", "extra", "FULL", 0, 1, true} :: {any} do
+                reject(open, {synchronous = value}, level)
+            end
             reject(open, {busy_timeout = 5000}, `sqlite.{name}: unknown option busy_timeout`)
             reject(open, {5000}, `sqlite.{name}: unknown option of type`)
             assert(not pcall(open, path, function() ran += 1 end, 5000))
@@ -1615,10 +1619,22 @@ fn strict_mode_keeps_multiple_returns_with_and_without_options_and_rejects_wrong
         local n: number, s: string = db:transaction(pair, {mode = "immediate"})
         local m: number, t: string = db:transaction(pair, {mode = "deferred"})
         return n + m, s .. t
-    end, {busy_timeout_ms = 250})
+    end, {busy_timeout_ms = 250, synchronous = "normal"})
     local g: number, h: string = sqlite.with_read_only(ctx, path, function(db)
         return #db:query("SELECT 1").rows, "read"
     end, {busy_timeout_ms = 0})
+    -- One option without the other, in both openers.
+    sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = 250})
+    sqlite.with_open(ctx, path, function(db) end, {synchronous = "normal"})
+    sqlite.with_read_only(ctx, path, function(db) end, {synchronous = "full"})
+    -- Optional values, alone and together.
+    local wait: number? = tonumber("250")
+    local level: ("normal" | "full")? = if wait then "normal" else nil
+    sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = wait})
+    sqlite.with_open(ctx, path, function(db) end, {synchronous = level})
+    sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = wait, synchronous = level})
+    sqlite.with_read_only(ctx, path, function(db) end, {busy_timeout_ms = wait})
+    sqlite.with_read_only(ctx, path, function(db) end, {synchronous = level})
     -- An empty options literal in a generic call needs the annotation.
     local defaults: sqlite.OpenOptions = {}
     local ok, err = pcall(sqlite.with_open, ctx, path, function(db) return 1, "x" end, defaults)
@@ -1640,6 +1656,10 @@ fn strict_mode_keeps_multiple_returns_with_and_without_options_and_rejects_wrong
         (
             "timeout.luau",
             r#"sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = "250"})"#,
+        ),
+        (
+            "synchronous.luau",
+            r#"sqlite.with_open(ctx, path, function(db) end, {synchronous = "off"})"#,
         ),
         (
             "kind.luau",

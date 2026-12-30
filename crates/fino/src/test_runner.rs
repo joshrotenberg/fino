@@ -300,7 +300,11 @@ fn run_suite(
             {
                 continue;
             }
-            let result = fino::scoped_call::call::<()>(lua, &case, ctx.clone());
+            let mut result = fino::scoped_call::call::<()>(lua, &case, ctx.clone());
+            // An exit ends the case that asked for it, whatever its status, and fails it.
+            if let Some(exit) = interrupt.take_exit() {
+                result = Err(mlua::Error::external(exit));
+            }
             interrupt.check()?;
             let outcome = match result {
                 Ok(()) => {
