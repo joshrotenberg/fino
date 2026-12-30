@@ -86,7 +86,7 @@ task.with_timeout(ctx, 10, function()
                 print(event.id, event.data)
             end
             headers = {{name = "Last-Event-ID", value = stream.last_event_id()}}
-            scope.wait((stream.retry_ms() or 3000) / 1000)
+            scope.wait(stream.retry() or 3)
         end
         scope.cancel()
     end)
@@ -106,7 +106,7 @@ An open event stream, from `sse.open`.
 - `next`: waits for the next event, or returns `nil` when the stream has ended or was closed. An event that the server did not finish with an empty line is dropped. Raises when the connection breaks, when a line or the data of one event is larger than 1 MiB, and when another task is already waiting in `next`. An error from the connection or a limit closes the stream.
 - `close`: closes the connection and drops events that you have not read. You can call it more than once.
 - `last_event_id`: returns the last ID that the server sent, or an empty string. It works after the stream has ended.
-- `retry_ms`: returns how many milliseconds the server asks you to wait before you reconnect, or `nil` when it did not say. It works after the stream has ended.
+- `retry`: returns how many seconds the server asks you to wait before you reconnect, or `nil` when it did not say. It works after the stream has ended.
 
 ## type Event
 
