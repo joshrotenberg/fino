@@ -1,5 +1,5 @@
 --!nonstrict
-local wrapperHost = require("@fino/lua-wrapper-host")
+local wrapperHost = require("wrapper_host")
 local function await(controls, ready)
     while not ready() do
         controls.wait(0.002)

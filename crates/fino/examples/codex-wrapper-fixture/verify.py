@@ -11,6 +11,7 @@ import tempfile
 
 
 FIXTURE = Path(__file__).resolve().parent
+WRAPPER_HOST = FIXTURE.parents[3] / "lib" / "lua-wrapper-host"
 REVISIONS = {
     "codex": "4ccf7ad938a636dbbfb4fe2e25c0604e6b06ad89",
     "claude": "f8bc1df520cf20b0f9c9d67174bd0ba6850a31cd",
@@ -52,6 +53,7 @@ def stage(checkout, destination, provider):
 
 
 def prepare(work, checkouts):
+    shutil.copytree(WRAPPER_HOST, work / "lua-wrapper-host")
     for provider, checkout in checkouts.items():
         stage(checkout, work / provider, provider)
     manifest = [
@@ -59,12 +61,11 @@ def prepare(work, checkouts):
         *(f'{provider}_wrapper = {{ root = "{provider}/lua", untyped = true }}' for provider in checkouts),
         "",
         "[aliases]",
-        'luv = "@fino/lua-wrapper-host/luv"',
-        'dkjson = "@fino/lua-wrapper-host/dkjson"',
-        *(
-            f'"{provider}_wrapper.posix_stdin" = "@fino/lua-wrapper-host/posix-stdin"'
-            for provider in checkouts
-        ),
+        'wrapper_host = "./lua-wrapper-host/host.luau"',
+        'luv = "./lua-wrapper-host/luv.luau"',
+        'dkjson = "./lua-wrapper-host/dkjson.luau"',
+        '"codex_wrapper.posix_stdin" = "./lua-wrapper-host/posix-stdin.luau"',
+        '"claude_wrapper.posix_stdin" = "./lua-wrapper-host/posix-stdin.luau"',
     ]
     (work / "fino.modules.toml").write_text("\n".join(manifest) + "\n")
     shutil.copyfile(FIXTURE / "support.luau", work / "support.luau")

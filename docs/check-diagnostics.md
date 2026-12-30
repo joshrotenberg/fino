@@ -82,7 +82,7 @@ Fino now exits `0` and writes this report to stdout.
 
 Luau accepts a table with extra fields where a table type is expected. Fino's checker is stricter about the option tables of its standard modules, because an unknown key there is a mistake. It is an error in strict and nonstrict files, including files with no mode line.
 
-Most providers also reject the key when the script runs. `tcp.connect` and the settings of `@fino/lua-wrapper-host` ignore it, so for them this check is the only warning. `tcp.connect(ctx, scope, host, port, {ssl = true})` connects without TLS, because the option is `tls`.
+Most providers also reject the key when the script runs. `tcp.connect` ignores it, so this check is the only warning. `tcp.connect(ctx, scope, host, port, {ssl = true})` connects without TLS, because the option is `tls`.
 
 <!-- before
 --!strict

@@ -147,10 +147,6 @@ pub(crate) enum Module {
     IoTypes,
     Json,
     JsonRpc,
-    LuaWrapperHost,
-    LuaWrapperLuv,
-    LuaWrapperJson,
-    LuaWrapperStdin,
     LuneFs,
     LuneProcess,
     Mcp,
@@ -193,10 +189,6 @@ impl Module {
             "@fino/io-types" => Some(Self::IoTypes),
             "@fino/json" => Some(Self::Json),
             "@fino/jsonrpc" => Some(Self::JsonRpc),
-            "@fino/lua-wrapper-host" => Some(Self::LuaWrapperHost),
-            "@fino/lua-wrapper-host/luv" => Some(Self::LuaWrapperLuv),
-            "@fino/lua-wrapper-host/dkjson" => Some(Self::LuaWrapperJson),
-            "@fino/lua-wrapper-host/posix-stdin" => Some(Self::LuaWrapperStdin),
             "@lune/fs" => Some(Self::LuneFs),
             "@lune/process" => Some(Self::LuneProcess),
             "@fino/mcp" => Some(Self::Mcp),
@@ -240,10 +232,6 @@ impl Module {
             Self::IoTypes => "@fino/io-types.luau",
             Self::Json => "@fino/json.luau",
             Self::JsonRpc => "@fino/jsonrpc.luau",
-            Self::LuaWrapperHost => "@fino/lua-wrapper-host.luau",
-            Self::LuaWrapperLuv => "@fino/lua-wrapper-host/luv.luau",
-            Self::LuaWrapperJson => "@fino/lua-wrapper-host/dkjson.luau",
-            Self::LuaWrapperStdin => "@fino/lua-wrapper-host/posix-stdin.luau",
             Self::LuneFs => "@lune/fs.luau",
             Self::LuneProcess => "@lune/process.luau",
             Self::Mcp => "@fino/mcp.luau",
@@ -328,10 +316,6 @@ impl Module {
             Self::IoTypes => include_str!("../stdlib/io-types.luau"),
             Self::Json => include_str!("../stdlib/json.luau"),
             Self::JsonRpc => include_str!("../stdlib/jsonrpc.luau"),
-            Self::LuaWrapperHost => include_str!("../stdlib/lua-wrapper-host.luau"),
-            Self::LuaWrapperLuv => "return require('@fino/lua-wrapper-host').luv",
-            Self::LuaWrapperJson => "return require('@fino/lua-wrapper-host').dkjson",
-            Self::LuaWrapperStdin => "return require('@fino/lua-wrapper-host').stdin",
             Self::LuneFs => include_str!("../stdlib/lune-fs.luau"),
             Self::LuneProcess => include_str!("../stdlib/lune-process.luau"),
             Self::Mcp => include_str!("../stdlib/mcp.luau"),
@@ -430,14 +414,6 @@ mod tests {
                 "{file}: the build's bytecode differs from the VM's compiler"
             );
         }
-        // These three are a line of Luau each and have no source file.
-        for module in [
-            Module::LuaWrapperLuv,
-            Module::LuaWrapperJson,
-            Module::LuaWrapperStdin,
-        ] {
-            assert_eq!(module.bytecode(), None);
-        }
     }
 
     #[test]
@@ -449,10 +425,6 @@ mod tests {
         assert_eq!(prebuilt(&lua, Module::Fs, source), Module::Fs.bytecode());
         assert!(Module::Fs.bytecode().is_some());
         assert_eq!(prebuilt(&lua, Module::Fs, "return {}"), None);
-        assert_eq!(
-            prebuilt(&lua, Module::LuaWrapperLuv, Module::LuaWrapperLuv.source()),
-            None
-        );
     }
 
     #[test]
