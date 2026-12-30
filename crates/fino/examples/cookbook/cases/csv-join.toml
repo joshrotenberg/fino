@@ -31,6 +31,20 @@ status = 1
 stderr_contains = "a.csv: row 2 has 1 fields, the header has 2"
 
 [[case]]
+name = "quote that is never closed"
+args = ["a.csv", "a.csv", "k"]
+files = { "a.csv" = "k,x\n1,\"a\n2,b\n3,c\n" }
+status = 1
+stderr_contains = "a.csv: a quote opened in row 2 is never closed"
+
+[[case]]
+name = "column name that would be there twice"
+args = ["a.csv", "b.csv", "k"]
+files = { "a.csv" = "k,x,x_right\n1,a,b\n", "b.csv" = "k,x\n1,c\n" }
+status = 1
+stderr_contains = 'the result would have the column "x_right" twice'
+
+[[case]]
 name = "usage"
 args = ["a.csv", "b.csv"]
 status = 1

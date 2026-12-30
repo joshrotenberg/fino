@@ -34,6 +34,26 @@ status = 1
 stderr_contains = "items.csv: no header row"
 
 [[case]]
+name = "quote that is never closed"
+args = ["a.csv"]
+files = { "a.csv" = "k,x\n1,\"a\n2,b\n3,c\n" }
+status = 1
+stderr_contains = "a.csv: a quote opened in row 2 is never closed"
+
+[[case]]
+name = "text that is not UTF-8"
+args = ["a.csv"]
+files = { "a.csv" = { base64 = "awpjYWbpCg==" } }
+status = 1
+stderr_contains = "a.csv: runtime error: json.encode"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 1
+stderr_contains = "usage: csv-to-json.luau"
+
+[[case]]
 name = "usage"
 status = 1
 stderr_contains = "usage: csv-to-json.luau FILE"

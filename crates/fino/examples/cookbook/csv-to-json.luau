@@ -11,8 +11,17 @@ local io = require("@fino/io")
 local json = require("@fino/json")
 local ctx, argv = host.arguments(...)
 
-local file = argv[1] or error("usage: csv-to-json.luau FILE", 0)
-local rows = csv.decode(fs.read(ctx, file))
+if #argv ~= 1 then error("usage: csv-to-json.luau FILE", 0) end
+local file = argv[1]
+-- Reads the rows, and fails when a quoted field is never closed and swallows the rest of the file.
+local function read_rows(file: string): {{string}}
+    local rows = csv.decode(fs.read(ctx, file) .. "\nEND\n")
+    if table.concat(table.remove(rows) or {}) ~= "END" then
+        error(`{file}: a quote opened in row {#rows + 1} is never closed`, 0)
+    end
+    return rows
+end
+local rows = read_rows(file)
 local header = table.remove(rows, 1) or error(`{file}: no header row`, 0)
 for index, column in header do
     if table.find(header, column) ~= index then
@@ -31,4 +40,8 @@ for index, row in rows do
     end
     table.insert(records, record)
 end
-io.write_line(ctx, json.encode(records))
+local ok, text = pcall(json.encode, records)
+if not ok then
+    error(`{file}: {string.match(tostring(text), "[^\n]+")}`, 0)
+end
+io.write_line(ctx, text)
