@@ -81,15 +81,15 @@ In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for
 
 | Statement | Result |
 | --- | --- |
-| `math.floor = f` or `rawset(string, "trim", f)` | `attempt to modify a readonly table` |
-| `string.trim = f` or `function string.trim() end` | `cannot add 'trim' to the builtin library 'string': Fino's builtins are read-only` |
+| `math.floor = f`, `function string.trim() end` or `rawset(string, "trim", f)` | `attempt to modify a readonly table`, followed by a hint that names the libraries |
+| `local text = table.clone(string)` then `function text.trim() end` | Extends the module's own copy |
 | `_G.math = t` or `_G.type = f` | `cannot assign to the builtin global 'math': Fino's builtins are read-only` |
 | `x = 5`, `math = t` or `print = f` in a module | Sets that module's own global |
 | `_G.x = 5` or `_G.print = f` | Sets a global that every module reads |
 
-The frozen names are the libraries `bit32`, `buffer`, `coroutine`, `debug`, `math`, `os`, `string`, `table`, `utf8` and `vector`, and the functions `assert`, `error`, `gcinfo`, `getfenv`, `getmetatable`, `ipairs`, `newproxy`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `typeof`, `unpack` and `xpcall`. They live in a read-only table behind `_G`. `_G.math` still reads the library, while `pairs(_G)` and `rawget(_G, name)` see only the other globals. To change what a builtin does, wrap it in a module.
+The frozen names are the libraries `bit32`, `buffer`, `coroutine`, `debug`, `math`, `os`, `string`, `table`, `utf8` and `vector`, and the functions `assert`, `error`, `gcinfo`, `getfenv`, `getmetatable`, `ipairs`, `newproxy`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `typeof`, `unpack` and `xpcall`. They live in a read-only table behind `_G`. `_G.math` still reads the library, while `pairs(_G)` and `rawget(_G, name)` see only the other globals. Each library is a plain frozen table with no metatable, so `table.isfrozen(string)` is true and `table.clone(string)` returns an ordinary writable copy. To change what a builtin does, wrap it in a module and import the wrapper.
 
-`rawset(_G, name, value)` on a frozen name is not reported, and it leaves two values behind that name. Code that Luau compiled against the builtins keeps the builtin, so a bare `math.floor` in a loaded module still calls the real function. Lookups made at run time find the new value: `_G.math`, a `loadstring` chunk, and any module that has called `getfenv` or `setfenv`. Do not use it to replace a builtin. and import the wrapper. [CLI and embedding tests](crates/fino/tests/builtins.rs)
+`rawset(_G, name, value)` on a frozen name is not reported, and it leaves two values behind that name. Code that Luau compiled against the builtins keeps the builtin, so a bare `math.floor` in a loaded module still calls the real function. Lookups made at run time find the new value: `_G.math`, a `loadstring` chunk, and any module that has called `getfenv` or `setfenv`. Do not use it to replace a builtin. [CLI and embedding tests](crates/fino/tests/builtins.rs)
 
 ### Evaluate inline and save a script
 
@@ -122,12 +122,13 @@ A Lua module cannot add to `string`, `table` or another builtin library, because
 
 | Lua statement | Conversion |
 | --- | --- |
-| `table.unpack = table.unpack or unpack` | Dropped. Luau has the member, so the statement assigns it to itself |
+| `table.unpack = table.unpack or unpack`, also parenthesized or with more fallbacks | Replaced by `do end`. Luau has the member, so the statement assigns it to itself and evaluates no fallback |
 | `function string.starts(s, p) … end` or `string.trim2 = f` | `legacy.lua:3:10: adding string.starts to a builtin library is unsupported` |
-| `table.insert = f` | `legacy.lua:3:1: replacing the builtin table.insert is unsupported` |
+| `table.insert = f` or `table.unpack = unpack or table.unpack` | `legacy.lua:3:1: assigning to the builtin table.insert is unsupported` |
 | The same statements inside a function or branch | Converted unchanged, because they may never run |
+| The same statements after the module assigns the library's name, as in `local string = {}` or `table = {}` | Converted unchanged, because they write to the module's own table |
 
-A statement of the last kind that does run raises `cannot add 'starts' to the builtin library 'string'` or `attempt to modify a readonly table` at its line. Keep such helpers in a local or module table. A local that reuses a library's name, as in `local string = {}`, is the module's own table and is not checked.
+A statement of the fourth kind that does run raises `attempt to modify a readonly table` at its line. Keep such helpers in a local or module table, or extend a copy made with `table.clone(string)`.
 
 ### Convert an in-memory Lua graph from Rust
 
