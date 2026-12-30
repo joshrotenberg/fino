@@ -40,5 +40,4 @@ Use the manifest above and change direct imports as follows.
 
 Both POSIX stdin names point to the same shim. All shims require the same host
 file, so the caller and both wrappers share its active scope within one VM.
-Fino reports `unknown standard module` for the former names during checking
-and execution.
+Direct imports of the former names report `unknown standard module` during checking and execution. If your manifest still maps an alias to one of those names, Fino rejects the manifest first. For example, the old `luv` mapping reports `alias "luv" requires a dotted name and a relative path or Fino namespace`. Update the manifest even if your script already imports `luv` by alias.
