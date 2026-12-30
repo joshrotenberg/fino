@@ -388,7 +388,7 @@
         {"path": "src/retained/forwarding_impls.rs", "kind": "published copy of shared forwarding source"}
       ],
       "gaps": [
-        "Verify contributor attribution completeness and any Apple SDK permission or notice required for compiled bindings. The pinned workspace statement documents scope and the SDK caveat."
+        "Upstream leaves two points open: whether its contributor attribution is complete, and whether Apple's SDK terms ask for more for compiled bindings. The archive ships the crates' license texts and the pinned workspace statement, which has the SDK caveat (issue 144)."
       ]
     },
     "objc2-core-services-0.3.2": {
@@ -441,7 +441,7 @@
         }
       ],
       "gaps": [
-        "Verify contributor attribution completeness and any Apple SDK permission or notice required for compiled bindings. The pinned workspace statement documents scope and the SDK caveat."
+        "Upstream leaves two points open: whether its contributor attribution is complete, and whether Apple's SDK terms ask for more for compiled bindings. The archive ships the crates' license texts and the pinned workspace statement, which has the SDK caveat (issue 144)."
       ]
     },
     "uuid-simd-0.8.0": {
