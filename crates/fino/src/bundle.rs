@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Entry, LoadedFile, PreparedEntry, introspection,
     modules::{self, ModuleId, SourceFiles, imports::bundle_imports},
-    stdlib::NativeModule,
+    stdlib::{self, NativeModule},
 };
 
 /// Versioned header followed by a little-endian manifest length, the JSON
@@ -22,7 +22,6 @@ const MAGIC: &[u8; 8] = b"FINOAPP\x01";
 
 // Records, environments and cache references all belong to the VM's garbage
 // collector. A failed initializer remains retryable and nil is cacheable.
-pub(crate) const LOADER_NAME: &str = "=Fino bundle loader";
 const LOADER: &str = r#"
 local pack, concat, pcall, error, tostring = table.pack, table.concat, pcall, error, tostring
 local stack = {}
@@ -434,10 +433,13 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
     }
     let loader = take(&mut bytes, manifest.loader_size)?;
     let (mode, support) = loader_chunk(manifest.bytecode_abi.as_deref(), loader)?;
+    let support_environment = modules::empty_environment(lua)?;
+    stdlib::mark_environment(lua, &support_environment)?;
     let (make_require, load_module): (Function, Function) = lua
         .load(support)
         .set_mode(mode)
-        .set_name(LOADER_NAME)
+        .set_name("=Fino bundle loader")
+        .set_environment(support_environment)
         .call(())?;
 
     let records: Vec<Table> = (0..manifest.modules.len())
@@ -468,6 +470,9 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
                     .flatten()
             }) {
                 introspection::remember(lua, &environment, &chunk_name, source)?;
+                if stdlib::is_shipped_source(&module.name, source) {
+                    stdlib::mark_environment(lua, &environment)?;
+                }
             }
             lua.load(content)
                 .set_mode(mode)

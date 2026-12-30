@@ -166,11 +166,93 @@ end}"#,
     }
 }
 
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[test]
+fn files_in_a_directory_named_like_a_shipped_module_cannot_stop_an_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    // The bundle names these files as it names the shipped modules.
+    let modules = ["@fino/m", "@fino/task", "@lune/m"];
+    for module in modules {
+        let path = dir.join(format!("{module}.luau"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            r#"local fs, process = require("@fino/fs"), require("@fino/process")
+return {
+    go = function(ctx)
+        pcall(process.exit, ctx, 7, "left")
+        for _ = 1, 2 do end
+        fs.write(ctx, "after", "x")
+    end,
+    spin = function(ctx)
+        while true do pcall(process.exit, ctx, 7, "left") end
+    end,
+    fail = function() error("located") end,
+}"#,
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("main.luau"),
+        r#"-- fino: script
+local ctx, argv = ...
+-- A shipped module and the bundle loader are in use as well.
+local task = require("@fino/task")
+local modules = {
+    ["@fino/m"] = require("./@fino/m"),
+    ["@fino/task"] = require("./@fino/task"),
+    ["@lune/m"] = require("./@lune/m"),
+}
+task.scope(ctx, function() modules[argv[1]][argv[2]](ctx) end)"#,
+    )
+    .unwrap();
+    for options in [&["build"][..], &["build", "--bytecode"]] {
+        let app = dir.join(format!("app{EXE_SUFFIX}"));
+        let built = Command::new(FINO)
+            .current_dir(dir)
+            .args(options)
+            .args(["main.luau", "-o"])
+            .arg(&app)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        for module in modules {
+            let run = |function| {
+                Command::new(&app)
+                    .current_dir(dir)
+                    .args([module, function])
+                    .output()
+                    .unwrap()
+            };
+            for function in ["go", "spin"] {
+                assert_exit(&run(function), 7, "", "left\n");
+                assert!(!dir.join("after").exists(), "{module} {function}");
+            }
+            // The location is the module's path relative to the entry.
+            let failed = run("fail");
+            assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+            let stderr = String::from_utf8_lossy(&failed.stderr);
+            let location = Path::new(module).with_extension("luau");
+            let location = format!("runtime error: {}:11: located", location.display());
+            assert!(stderr.starts_with(&location), "{stderr}");
+            assert!(stderr.contains("@fino/task.luau:"), "{stderr}");
+        }
+        fs::remove_file(app).unwrap();
+    }
+}
+
 #[test]
 fn the_message_is_one_line_and_every_status_reaches_the_shell() {
     let dir = tempfile::tempdir().unwrap();
     for (call, status, stderr) in [
         ("process.exit(ctx, 0)", 0, ""),
+        ("process.exit(ctx, -0)", 0, ""),
+        ("process.exit(ctx, 2.0)", 2, ""),
         ("process.exit(ctx, 255)", 255, ""),
         ("process.exit(ctx, 1, 'plain')", 1, "plain\n"),
         ("process.exit(ctx, 1, 'ends\\n')", 1, "ends\n"),

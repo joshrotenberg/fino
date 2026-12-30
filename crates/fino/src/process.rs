@@ -386,6 +386,8 @@ fn script_exit(status: Value, message: Value) -> mlua::Result<ScriptExit> {
     let op = Operation::Exit;
     let status = match status {
         Value::Integer(status) => u8::try_from(status).ok(),
+        // Negative zero arrives as a float.
+        Value::Number(0.0) => Some(0),
         _ => None,
     }
     .ok_or_else(|| op.invalid("status must be an integer between 0 and 255"))?;

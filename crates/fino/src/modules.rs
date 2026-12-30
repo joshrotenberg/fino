@@ -679,16 +679,25 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
             .map_err(|e| Error::runtime(format!("{}: {e}", importer.as_ref().display())))?;
         eval_with_sources(lua, &id, &files)
     })?;
-    environment_with_require(lua, require)
+    let environment = environment_with_require(lua, require)?;
+    if matches!(id, ModuleId::Standard(_)) {
+        stdlib::mark_environment(lua, &environment)?;
+    }
+    Ok(environment)
 }
 
 pub(crate) fn environment_with_require(lua: &Lua, require: Function) -> mlua::Result<Table> {
-    let env = lua.create_table()?;
-    let globals = lua.globals();
-    let meta = lua.create_table()?;
-    meta.raw_set("__index", &globals)?;
-    env.set_metatable(Some(meta))?;
+    let env = empty_environment(lua)?;
     env.raw_set("require", require)?;
+    Ok(env)
+}
+
+/// An environment of its own that reads the VM's globals.
+pub(crate) fn empty_environment(lua: &Lua) -> mlua::Result<Table> {
+    let env = lua.create_table()?;
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", lua.globals())?;
+    env.set_metatable(Some(meta))?;
     Ok(env)
 }
 

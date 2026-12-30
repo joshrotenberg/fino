@@ -6,9 +6,41 @@ pub(crate) fn is_standard_path(spec: &str) -> bool {
     spec.starts_with("@fino/") || spec.starts_with("@lune/")
 }
 
-/// Whether a chunk name belongs to a shipped module or the bundle loader.
-pub(crate) fn is_standard_chunk(name: &str) -> bool {
-    name.strip_prefix('@').is_some_and(is_standard_path) || name == crate::bundle::LOADER_NAME
+/// Whether a bundled module is a shipped one. A bundled file can have a shipped
+/// module's name, so its text decides.
+pub(crate) fn is_shipped_source(path: &str, source: &str) -> bool {
+    path.strip_suffix(".luau")
+        .and_then(Module::named)
+        .is_some_and(|module| module.native().is_none() && module.source() == source)
+}
+
+const ENVIRONMENTS: &str = "fino::standard_environments";
+
+/// Record the environment of a shipped module or the bundle loader. Its
+/// functions are recognized by it, because a file path can produce any chunk name.
+pub(crate) fn mark_environment(lua: &mlua::Lua, environment: &mlua::Table) -> mlua::Result<()> {
+    let marked = match lua.named_registry_value::<Option<mlua::Table>>(ENVIRONMENTS)? {
+        Some(table) => table,
+        None => {
+            let table = lua.create_table()?;
+            table.set_metatable(Some(lua.create_table_from([("__mode", "k")])?))?;
+            lua.set_named_registry_value(ENVIRONMENTS, &table)?;
+            table
+        }
+    };
+    marked.raw_set(environment, true)
+}
+
+/// Whether the running Luau function belongs to a shipped module or the bundle loader.
+pub(crate) fn is_running(lua: &mlua::Lua) -> bool {
+    let environment = lua
+        .inspect_stack(0, |frame| frame.function().environment())
+        .flatten();
+    let marked = lua.named_registry_value::<Option<mlua::Table>>(ENVIRONMENTS);
+    let (Some(environment), Ok(Some(marked))) = (environment, marked) else {
+        return false;
+    };
+    marked.raw_get(environment).unwrap_or(false)
 }
 
 pub(crate) fn unknown_module(spec: &str) -> String {

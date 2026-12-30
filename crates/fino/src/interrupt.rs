@@ -192,9 +192,13 @@ impl InterruptHandle {
 
     /// Take the exit a script asked for in the current operation. The
     /// operation can then run more code. A host that calls several scripts in
-    /// one [`Self::run`] uses this to end only the script that asked.
+    /// one [`Self::run`] uses this to end only the script that asked. Returns
+    /// nothing on a thread that does not run the operation.
     pub fn take_exit(&self) -> Option<ScriptExit> {
         let mut owner = self.0.owner.lock().unwrap();
+        if owner.thread != Some(thread::current().id()) {
+            return None;
+        }
         self.0.active.fetch_and(!EXITING, Ordering::AcqRel);
         owner.exit.take()
     }
@@ -220,10 +224,10 @@ impl InterruptHandle {
 
     fn hook(&self, lua: &mlua::Lua) -> mlua::Result<mlua::VmState> {
         // Raise a script's exit again at every safepoint, so a function that
-        // caught it stops at its next call, loop step or return. The shipped
-        // modules catch an error only to restore their own state and pass it
-        // on, so they are left to finish that.
-        if self.0.active.load(Ordering::Acquire) & EXITING != 0 && !in_standard_chunk(lua) {
+        // caught it stops at its next call, loop step or return. A shipped
+        // module that catches an error is left to restore its own state. It
+        // may handle the error, so this check applies again in its caller.
+        if self.0.active.load(Ordering::Acquire) & EXITING != 0 && !stdlib::is_running(lua) {
             self.check_exit()?;
         }
         if self.take_pending(self.0.active.load(Ordering::Acquire)) {
@@ -325,16 +329,6 @@ impl InterruptHandle {
             owns,
         })
     }
-}
-
-fn in_standard_chunk(lua: &mlua::Lua) -> bool {
-    lua.inspect_stack(0, |frame| {
-        frame
-            .source()
-            .source
-            .is_some_and(|name| stdlib::is_standard_chunk(&name))
-    })
-    .unwrap_or(false)
 }
 
 struct Operation {
@@ -509,6 +503,9 @@ mod tests {
             let first = handle.exit(exit(3));
             assert!(handle.request());
             handle.exit(exit(4));
+            thread::scope(|scope| {
+                assert_eq!(scope.spawn(|| handle.take_exit()).join().unwrap(), None);
+            });
             assert_eq!(ScriptExit::from_error(&first), Some(&exit(3)));
             Err(mlua::Error::runtime("later failure"))
         });
