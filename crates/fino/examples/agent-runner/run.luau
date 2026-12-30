@@ -203,7 +203,7 @@ local function run(ctx: host.Context, request: Request): Result
         result.exit_code = exit.status
     end
     if not ok then
-        if tostring(failure):find("evaluation deadline exceeded", 1, true) then
+        if tostring(failure):match("^[^\n]+") == "evaluation deadline exceeded" then
             result.status, result.error = "timeout", "deadline_exceeded"
         else
             result.error = if spawned then "process_io" else "spawn_failed"

@@ -40,7 +40,7 @@ local function verify(command: {string}, dir: string)
 
     local invalid = call({provider = "codex", prompt = "unused", timeout_ms = 0})
     assert(invalid.provider == json.null and invalid.status == "error" and invalid.error == "invalid_request")
-    local missing = call({provider = "codex", prompt = "unused", executable = path.join(ctx, dir, "missing")})
+    local missing = call({provider = "codex", prompt = "unused", executable = path.join(ctx, dir, "evaluation deadline exceeded")})
     assert(missing.provider == "codex" and missing.status == "error" and missing.error == "spawn_failed")
 
     for _, provider in {"claude", "codex"} do
