@@ -8,10 +8,12 @@ local csv = require("@fino/csv")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local usage = "usage: csv-group.luau FILE GROUP_COLUMN SUM_COLUMN"
-local file, groupColumn, sumColumn = assert(argv[1], usage), assert(argv[2], usage), assert(argv[3], usage)
+if #argv < 3 then process.exit(ctx, 2, usage) end
+local file, groupColumn, sumColumn = argv[1], argv[2], argv[3]
 
 local rows = csv.decode(fs.read(ctx, file))
 local header = table.remove(rows, 1) or error("the file has no header row")

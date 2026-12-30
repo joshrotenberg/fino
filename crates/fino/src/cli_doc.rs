@@ -1,14 +1,19 @@
 //! `fino doc`: the module reference from `docs/reference`, embedded in the
-//! binary and printed as plain text.
+//! binary and printed as plain text or JSON.
 use std::{error::Error, ffi::OsString, fmt::Write as _, io, io::Write as _};
 
-const USAGE: &str = "Usage: fino doc [MODULE | MODULE.NAME]
+use serde_json::{Value, json};
+
+const USAGE: &str = "Usage: fino doc [--json] [MODULE | MODULE.NAME]
        fino doc              List the modules
        fino doc fs           Print the page of @fino/fs
-       fino doc fs.read      Print one entry";
+       fino doc fs.read      Print one entry
+       fino doc --json       Print the functions as JSON, one on each line";
 const WIDTH: usize = 80;
 
 const INDEX: &str = include_str!("../../../docs/reference/README.md");
+/// One JSON object on each line for every function, value and type.
+const RECORDS: &str = include_str!("../../../docs/reference/reference.jsonl");
 
 macro_rules! pages {
     ($($name:literal),* $(,)?) => {
@@ -60,13 +65,19 @@ const PAGES: &[(&str, &str)] = pages![
 
 pub(crate) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let text = match args {
+        [flag] if flag == "--json" => json(None)?,
+        [flag, name] if flag == "--json" && !is_flag(name) => json(Some(&name.to_string_lossy()))?,
         [] => list(),
         [flag] if flag == "--help" || flag == "-h" => format!("{USAGE}\n"),
-        [name] if !name.as_encoded_bytes().starts_with(b"-") => find(&name.to_string_lossy())?,
+        [name] if !is_flag(name) => find(&name.to_string_lossy())?,
         _ => return Err(USAGE.into()),
     };
     io::stdout().lock().write_all(text.as_bytes())?;
     Ok(())
+}
+
+fn is_flag(argument: &OsString) -> bool {
+    argument.as_encoded_bytes().starts_with(b"-")
 }
 
 /// The name and page file of each module in the index, with its summary.
@@ -102,12 +113,18 @@ fn list() -> String {
     out.push_str("\nInternal and type-only modules:\n\n");
     wrap(&mut out, &internal.join(", "), "  ", "  ");
     out.push_str("\nRun `fino doc fs` for a module and `fino doc fs.read` for one entry.\n");
+    out.push_str("`fino doc --json` prints the functions for a program to read.\n");
     out
 }
 
-fn page(module: &str) -> Option<&'static str> {
-    let module = module.strip_prefix("@fino/").unwrap_or(module);
-    let (_, page, _) = modules().find(|(name, page, _)| *name == module || *page == module)?;
+/// The name and page file of the module that a query names.
+fn module(query: &str) -> Option<(&'static str, &'static str)> {
+    let query = query.strip_prefix("@fino/").unwrap_or(query);
+    modules().find_map(|(name, page, _)| (name == query || page == query).then_some((name, page)))
+}
+
+fn page(query: &str) -> Option<&'static str> {
+    let (_, page) = module(query)?;
     PAGES
         .iter()
         .find_map(|(name, text)| (*name == page).then_some(*text))
@@ -193,30 +210,111 @@ fn find(query: &str) -> Result<String, String> {
     if let Some(page) = page(query) {
         return Ok(plain(page.lines()));
     }
-    // `Connection:query` is how a page writes a method.
-    let name = query
-        .strip_prefix("@fino/")
-        .unwrap_or(query)
-        .replace(':', ".");
-    let split = name.split_once('.');
-    if let Some((module, entry)) = split
+    let name = entry_name(query);
+    if let Some((module, entry)) = name.split_once('.')
         && let Some(page) = page(module)
         && let Some(lines) = lookup(page, entry)
     {
         return Ok(plain(lines.iter().map(String::as_str)));
     }
+    Err(unknown(query))
+}
+
+/// `Connection:query` is how a page writes a method.
+fn entry_name(query: &str) -> String {
+    query
+        .strip_prefix("@fino/")
+        .unwrap_or(query)
+        .replace(':', ".")
+}
+
+fn unknown(query: &str) -> String {
+    let name = entry_name(query);
     let mut message = format!("no documentation for {query:?}");
     let closest = suggestions(&name);
     if !closest.is_empty() {
         let _ = write!(message, ", closest: {}", closest.join(", "));
     }
-    match split.filter(|(module, _)| page(module).is_some()) {
+    match name
+        .split_once('.')
+        .filter(|(module, _)| page(module).is_some())
+    {
         Some((module, _)) => {
             let _ = write!(message, "\nRun `fino doc {module}` to see its names.");
         }
         None => message.push_str("\nRun `fino doc` to list the modules."),
     }
-    Err(message)
+    message
+}
+
+/// The names and summaries of all functions and values or those of one module,
+/// or everything about one entry.
+fn json(query: Option<&str>) -> Result<String, Box<dyn Error>> {
+    let records = RECORDS
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<Value>, _>>()?;
+    let summaries = |prefix: &str| {
+        let mut out = String::new();
+        for record in &records {
+            if record["kind"] != "type" && text(record, "name").starts_with(prefix) {
+                let line = json!({"name": record["name"], "summary": record["summary"]});
+                let _ = writeln!(out, "{line}");
+            }
+        }
+        out
+    };
+    let Some(query) = query else {
+        return Ok(summaries(""));
+    };
+    let name = entry_name(query);
+    let (start, entry) = match name.split_once('.') {
+        Some((module, entry)) => (module, Some(entry)),
+        None => (name.as_str(), None),
+    };
+    let Some((module, _)) = module(start) else {
+        return Err(unknown(query).into());
+    };
+    let lines = summaries(&format!("{module}."));
+    if lines.is_empty() {
+        return Err(format!(
+            "{module} is an internal module without JSON, run `fino doc {module}` to read its page"
+        )
+        .into());
+    }
+    let Some(entry) = entry else {
+        return Ok(lines);
+    };
+    match record(&records, &format!("{module}.{entry}")) {
+        Some(record) => Ok(format!("{record}\n")),
+        None => Err(unknown(query).into()),
+    }
+}
+
+fn text<'a>(record: &'a Value, key: &str) -> &'a str {
+    record[key].as_str().unwrap_or_default()
+}
+
+/// The record with this name, or the member of a type under its full name.
+fn record(records: &[Value], name: &str) -> Option<Value> {
+    let named = |name: &str| records.iter().find(|record| text(record, "name") == name);
+    if let Some(record) = named(name) {
+        return Some(record.clone());
+    }
+    let (ty, member) = name.rsplit_once('.')?;
+    let ty = named(ty)?;
+    let own = ty["members"]
+        .as_array()
+        .and_then(|members| members.iter().find(|record| text(record, "name") == member));
+    if let Some(record) = own {
+        let mut record = record.clone();
+        record["name"] = json!(name);
+        return Some(record);
+    }
+    ty["includes"]
+        .as_array()?
+        .iter()
+        .find_map(|included| self::record(records, &format!("{}.{member}", included.as_str()?)))
 }
 
 /// Names within a few edits of `query`, or with the same last part.

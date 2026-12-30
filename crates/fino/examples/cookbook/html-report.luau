@@ -7,12 +7,13 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 type Test = {fullName: string, status: string, duration: number?, failureMessages: {string}?}
 type Suite = {name: string, status: string?, message: string?, assertionResults: {Test}}
 type Report = {numTotalTests: number, numFailedTests: number, testResults: {Suite}}
 
-local file = argv[1] or error("usage: html-report.luau RESULTS.json")
+local file = argv[1] or process.exit(ctx, 2, "usage: html-report.luau RESULTS.json")
 local report = json.decode(fs.read(ctx, file)) :: Report
 if type(report) ~= "table" or type(report.testResults) ~= "table"
     or type(report.numTotalTests) ~= "number" or type(report.numFailedTests) ~= "number" then

@@ -101,8 +101,8 @@ stderr_contains = "users.sql does not start with a number"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: sqlite-migrate.luau"
+status = 2
+stderr = "usage: sqlite-migrate.luau DATABASE DIRECTORY\n"
 
 [[case]]
 name = "semicolons in quoted names"

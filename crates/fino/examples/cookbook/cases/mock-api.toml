@@ -73,3 +73,15 @@ name = "missing file"
 args = ["routes.json"]
 status = 1
 stderr_contains = "routes.json"
+
+[[case]]
+name = "port that is not a number"
+args = ["routes.json", "http"]
+status = 2
+stderr = "PORT must be a whole number from 0 to 65535\n"
+
+[[case]]
+name = "port out of range"
+args = ["routes.json", "70000"]
+status = 2
+stderr = "PORT must be a whole number from 0 to 65535\n"

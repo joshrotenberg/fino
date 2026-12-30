@@ -1,11 +1,13 @@
 --!strict
 -- fino: script
 -- List failed tests and the total time from `go test -json`, and fail when any failed.
+-- Exits with 1 when a test or package failed or has no result, and 2 for input in another format.
 -- Usage: go test -json ./... | fino junit-summary.luau
 -- Replaces: `jq -r 'select(.Action == "fail" and .Test) | .Package + " " + .Test'` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local ctx = host.arguments(...)
 
 type Event = {Action: string, Package: string?, Test: string?, Elapsed: number?}
@@ -16,7 +18,7 @@ for line in function() return io.read_line(ctx) end do
     number += 1
     local ok, decoded = pcall(json.decode, if line == "" then "{}" else line)
     if not ok or type(decoded) ~= "table" then
-        error(`line {number} is not a JSON event: {line}`)
+        process.exit(ctx, 2, `line {number} is not a JSON event: {line}`)
     end
     local event = decoded :: Event
     local name, test = event.Package or "", event.Test
@@ -49,12 +51,12 @@ for name, active in running do
 end
 table.sort(unfinished)
 if #unfinished > 0 then
-    error(`the test run was cut off, no result for {table.concat(unfinished, ", ")}`)
+    process.exit(ctx, 1, `the test run was cut off, no result for {table.concat(unfinished, ", ")}`)
 elseif finished == 0 then
-    error("no finished package on standard input, expected the output of go test -json")
+    process.exit(ctx, 2, "no finished package on standard input, expected the output of go test -json")
 end
 local totals = "%d passed, %d failed, %d skipped in %.2fs"
 io.write_line(ctx, string.format(totals, counts.pass, counts.fail, counts.skip, seconds))
 if counts.fail + problems > 0 then
-    error(`{counts.fail} tests and {problems} packages failed`)
+    process.exit(ctx, 1, `{counts.fail} tests and {problems} packages failed`)
 end

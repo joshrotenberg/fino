@@ -2,11 +2,13 @@
 -- fino: script
 -- Keep a list of tasks: add one, list the open ones and finish one by number.
 -- The tasks are in todo.db, or in the file that TODO_DB names.
+-- Exits with 1 when there is no open task with NUMBER, and 2 for wrong usage.
 -- Usage: fino todo.luau add TEXT | list | done NUMBER
 -- Replaces: `todo.sh add`, `todo.sh ls` and `todo.sh do` from todo.txt (shell)
 local env = require("@fino/env")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local sqlite = require("@fino/sqlite")
 local ctx, argv = host.arguments(...)
 
@@ -17,7 +19,7 @@ local rest = string.gsub(table.concat(argv, " ", 2), "%s+", " ")
 local needsRest = command == "add" or command == "done"
 if (not needsRest and command ~= "list") or needsRest ~= (string.find(rest, "%S") ~= nil)
     or (command == "done" and string.find(rest, "^%d+$") == nil) then
-    error(usage)
+    process.exit(ctx, 2, usage)
 end
 
 sqlite.with_open(ctx, env.get(ctx, "TODO_DB") or "todo.db", function(db)
@@ -28,7 +30,7 @@ sqlite.with_open(ctx, env.get(ctx, "TODO_DB") or "todo.db", function(db)
         io.write_line(ctx, `added {id}: {rest}`)
     elseif command == "done" then
         if db:execute("UPDATE tasks SET done = 1 WHERE id = ? AND done = 0", {rest}) == 0 then
-            error(`there is no open task {rest}`)
+            process.exit(ctx, 1, `there is no open task {rest}`)
         end
         io.write_line(ctx, `finished {rest}`)
     else
