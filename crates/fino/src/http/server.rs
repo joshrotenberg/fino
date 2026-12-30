@@ -68,6 +68,8 @@ const STAGE_LIMIT: usize = 64 * 1024;
 // Writers wait while a connection holds this much unsent output.
 const HIGH_WATER: usize = 256 * 1024;
 const LOW_WATER: usize = 64 * 1024;
+/// The default for the unsent response bytes one listener holds.
+pub(crate) const OUTPUT_BUFFER: usize = 256 * 1024 * 1024;
 // A body write shorter than this joins the writes around it in one chunk.
 const COALESCE: usize = 4096;
 const SCRATCH: usize = 16 * 1024;
@@ -119,6 +121,8 @@ struct Connection {
     stage: Vec<u8>,
     /// The connection is in the list of those to flush before the next poll.
     dirty: bool,
+    /// The unsent bytes counted in the listener's total.
+    counted: usize,
     keep_alive: bool,
     chunked: bool,
     /// The response has no body: a HEAD request or a 204 or 304 status.
@@ -155,6 +159,7 @@ impl Connection {
             sent: 0,
             stage: Vec::new(),
             dirty: false,
+            counted: 0,
             keep_alive: true,
             chunked: false,
             bodiless: false,
@@ -176,6 +181,16 @@ impl Connection {
     /// that sends requests without reading responses holds one response.
     fn blocked(&self) -> bool {
         self.sent < self.out.len()
+    }
+
+    /// Before `more` bytes join the output, drop the bytes already sent if
+    /// the buffer would otherwise grow. A response that the peer never quite
+    /// catches up with then stays within what a writer may leave unsent.
+    fn reclaim(&mut self, more: usize) {
+        if self.sent > 0 && self.out.len() + more > self.out.capacity() {
+            self.out.drain(..self.sent);
+            self.sent = 0;
+        }
     }
 
     /// Frame the body bytes that waited to share a chunk.
@@ -205,6 +220,10 @@ struct State {
     /// connection is listed once, whatever number of writes it took.
     dirty: Vec<usize>,
     flush_requested: bool,
+    /// Response bytes held unsent across all connections.
+    output: usize,
+    /// A writer waits because `output` reached the listener's limit.
+    capped: bool,
     /// The listener stopped accepting at the connection limit.
     full: bool,
     failure: Option<HttpError>,
@@ -479,6 +498,25 @@ impl Server {
         }
     }
 
+    /// Bring the listener's count of unsent bytes up to date with `slot`.
+    fn account(&self, state: &mut State, slot: usize) {
+        let Some(connection) = state.connections[slot].as_mut() else {
+            return;
+        };
+        let unsent = connection.unsent();
+        state.output = state.output + unsent - connection.counted;
+        connection.counted = unsent;
+        self.uncap(state);
+    }
+
+    /// Let writers go on once the listener holds clearly less than its limit.
+    fn uncap(&self, state: &mut State) {
+        if state.capped && state.output <= state.limits.server_output_buffer / 4 * 3 {
+            state.capped = false;
+            self.drained.notify_all();
+        }
+    }
+
     fn arm_timer(&self, state: &State) {
         let next = [state.sweep, state.accept_retry, state.collect]
             .into_iter()
@@ -565,12 +603,14 @@ impl Server {
             .registry()
             .deregister(&mut connection.socket);
         state.buffered -= connection.input.len() + connection.body.len();
+        state.output -= connection.counted;
         state.free.push(slot);
         state.live -= 1;
         if connection.throttled {
             self.drained.notify_all();
         }
         drop(connection);
+        self.uncap(state);
         self.resume(state);
     }
 
@@ -779,50 +819,38 @@ impl Server {
                 let stall = connection.stall;
                 self.watch(state, stall);
             }
-            let Some(connection) = state.connections[slot].as_mut() else {
-                return false;
-            };
-            // Drop the bytes already sent once they outweigh the rest, so a
-            // response that is never quite caught up with stays small.
-            let sent = connection.sent;
-            if sent >= RETAINED_BUFFER && sent >= connection.out.len() - sent {
-                connection.out.drain(..sent);
-                connection.sent = 0;
+        } else {
+            connection.stall = None;
+            connection.out.clear();
+            connection.sent = 0;
+            if connection.out.capacity() > RETAINED_BUFFER {
+                connection.out = Vec::new();
             }
-            if connection.throttled && connection.unsent() <= LOW_WATER {
-                connection.throttled = false;
-                self.drained.notify_all();
+            if connection.phase == Phase::Closing {
+                // Let the peer read the response before the socket goes away.
+                let _ = connection.socket.shutdown(Shutdown::Write);
+                connection.phase = Phase::Lingering;
+                let deadline = Instant::now() + LINGER_TIMEOUT;
+                connection.deadline = Some(deadline);
+                self.watch(state, Some(deadline));
+                self.account(state, slot);
+                self.read(state, slot);
+                return state.connections[slot].is_some();
             }
-            return true;
+            if connection.phase == Phase::Head && connection.deadline.is_none() {
+                // The response has gone, so the wait for the next request
+                // starts: for the rest of one that has begun to arrive, or
+                // for the first bytes of another.
+                let deadline = after(if connection.input.len() > connection.start {
+                    state.limits.server_read_timeout
+                } else {
+                    state.limits.server_idle_timeout
+                });
+                connection.deadline = deadline;
+                self.watch(state, deadline);
+            }
         }
-        connection.stall = None;
-        connection.out.clear();
-        connection.sent = 0;
-        if connection.out.capacity() > RETAINED_BUFFER {
-            connection.out = Vec::new();
-        }
-        if connection.phase == Phase::Closing {
-            // Let the peer read the response before the socket goes away.
-            let _ = connection.socket.shutdown(Shutdown::Write);
-            connection.phase = Phase::Lingering;
-            let deadline = Instant::now() + LINGER_TIMEOUT;
-            connection.deadline = Some(deadline);
-            self.watch(state, Some(deadline));
-            self.read(state, slot);
-            return state.connections[slot].is_some();
-        }
-        if connection.phase == Phase::Head && connection.deadline.is_none() {
-            // The response has gone, so the wait for the next request
-            // starts: for the rest of one that has begun to arrive, or for
-            // the first bytes of another.
-            let deadline = after(if connection.input.len() > connection.start {
-                state.limits.server_read_timeout
-            } else {
-                state.limits.server_idle_timeout
-            });
-            connection.deadline = deadline;
-            self.watch(state, deadline);
-        }
+        self.account(state, slot);
         let Some(connection) = state.connections[slot].as_mut() else {
             return false;
         };
@@ -1058,6 +1086,7 @@ impl Server {
     fn write(&self, id: u64, data: &[u8]) -> Written {
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
+        let full = state.output >= state.limits.server_output_buffer;
         let Some((slot, connection)) = state.exchange(id) else {
             return Written::Closed;
         };
@@ -1072,10 +1101,18 @@ impl Server {
             connection.throttled = true;
             return Written::Full;
         }
+        if full {
+            // The listener holds all it may. `uncap` wakes the writer.
+            state.capped = true;
+            return Written::Full;
+        }
         let data = &data[..data.len().min(HIGH_WATER - unsent)];
+        // Room for the data, what is staged, and the framing of both.
+        connection.reclaim(connection.stage.len() + data.len() + 64);
         if connection.phase == Phase::Staged {
             connection.stage.extend_from_slice(data);
             if connection.stage.len() <= STAGE_LIMIT {
+                self.account(state, slot);
                 return Written::Accepted(data.len());
             }
             self.commit(connection);
@@ -1099,6 +1136,7 @@ impl Server {
                 return Written::Closed;
             }
         } else {
+            self.account(state, slot);
             self.request_flush(state, slot);
         }
         Written::Accepted(data.len())
@@ -1192,6 +1230,7 @@ impl Server {
         }
         state.queue.clear();
         state.live = 0;
+        state.output = 0;
         drop(state);
         self.event_loop.remove(self.index.get());
         self.accept.notify_all();
@@ -1478,6 +1517,8 @@ pub(super) fn listen(
             stalled: Vec::new(),
             dirty: Vec::new(),
             flush_requested: false,
+            output: 0,
+            capped: false,
             full: false,
             failure: None,
             closed: false,

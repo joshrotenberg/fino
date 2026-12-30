@@ -845,6 +845,41 @@ fn short_writes_share_chunks() {
 }
 
 #[test]
+fn writers_wait_while_the_listener_holds_all_the_output_it_may() {
+    // Less than one peer's response may wait in the listener.
+    let service = serve(HttpLimits::default().with_server_output_buffer(100_000));
+    let mut stalled = service.connect();
+    send(&mut stalled, b"GET /bytes/100 HTTP/1.1\r\nHost: x\r\n\r\n");
+    // The sockets fill, and then the listener's allowance.
+    thread::sleep(Duration::from_millis(500));
+
+    // While that peer reads nothing, another response body has nowhere to
+    // go. Its head is not counted, and may arrive.
+    let mut other = service.connect();
+    let pause = Duration::from_millis(500);
+    other.get_ref().set_read_timeout(Some(pause)).unwrap();
+    send(&mut other, b"GET /waits HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut received = Vec::new();
+    let _ = other.read_to_end(&mut received);
+    let text = String::from_utf8_lossy(&received).into_owned();
+    assert!(
+        !text.contains("GET /waits 0:"),
+        "written over the limit: {text}"
+    );
+
+    // Once the first peer takes its response, the other is written.
+    assert_eq!(reply(&mut stalled).body.len(), 1_000_000);
+    other.get_ref().set_read_timeout(Some(TIMEOUT)).unwrap();
+    while !String::from_utf8_lossy(&received).contains("GET /waits 0:") {
+        let mut more = [0; 256];
+        let count = other.read(&mut more).unwrap();
+        assert_ne!(count, 0, "closed before the response");
+        received.extend_from_slice(&more[..count]);
+    }
+    service.stop();
+}
+
+#[test]
 fn the_head_the_body_and_an_idle_connection_each_have_their_own_time() {
     let service = serve(brisk());
     let pause = Duration::from_millis(250);

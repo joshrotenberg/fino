@@ -214,6 +214,9 @@ pub struct HttpLimits {
     /// How long a listener keeps a peer that takes no response bytes,
     /// counted from the last bytes it took.
     pub server_write_timeout: Duration,
+    /// Response bytes one listener holds for peers that have not taken them
+    /// yet, across all its connections. Writers wait while it is reached.
+    pub server_output_buffer: usize,
 }
 
 impl Default for HttpLimits {
@@ -223,6 +226,7 @@ impl Default for HttpLimits {
             server_read_timeout: http::server::READ_TIMEOUT,
             server_idle_timeout: http::server::IDLE_TIMEOUT,
             server_write_timeout: http::server::WRITE_TIMEOUT,
+            server_output_buffer: http::server::OUTPUT_BUFFER,
         }
     }
 }
@@ -246,9 +250,15 @@ impl HttpLimits {
         self
     }
 
-    /// Replace the time a listener keeps a peer that accepts no response bytes.
+    /// Replace the time a listener keeps a peer that takes no response bytes.
     pub fn with_server_write_timeout(mut self, timeout: Duration) -> Self {
         self.server_write_timeout = timeout;
+        self
+    }
+
+    /// Replace the unsent response bytes one listener holds.
+    pub fn with_server_output_buffer(mut self, bytes: usize) -> Self {
+        self.server_output_buffer = bytes;
         self
     }
 }
