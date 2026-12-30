@@ -36,11 +36,11 @@ The same strict Luau fixture runs against in-memory and file-backed databases fr
 
 Another connection can hold a lock the script needs. Three parts of the API cover that case.
 
-**Wait for the lock.** `with_open` and `with_read_only` take an optional fourth argument, `{busy_timeout_ms = N}`. It is the longest time one lock wait may take, in milliseconds. The default is 5000. Zero fails at once. The value must be a finite number, zero or greater, and its fraction is dropped. The wait also ends at the active Fino deadline and on an interrupt, and then the script sees the deadline or interrupt error instead of a lock failure.
+**Wait for the lock.** `with_open` and `with_read_only` take an optional fourth argument, `{busy_timeout = N}`. It is the longest time one lock wait may take, in seconds, with fractions. The default is 5. Zero fails at once. The value must be a finite number, zero or greater. The wait also ends at the active Fino deadline and on an interrupt, and then the script sees the deadline or interrupt error instead of a lock failure.
 
 The timeout applies only where SQLite calls its busy handler. SQLite skips the handler when waiting could deadlock, and the call then fails with `busy` at once, before the timeout expires. The common case is a deferred transaction that has read and then writes while another connection holds the write lock. [SQLite busy handler](https://www.sqlite.org/c3ref/busy_handler.html)
 
-In strict mode, `with_open`, `with_read_only` and `db:transaction` reject an empty options literal (`{}`) passed directly. Leave the options out, or annotate the table first: `local options: sqlite.OpenOptions = {}` for the two openers and `local options: sqlite.TransactionOptions = {}` for `db:transaction`. A literal with a field in it needs no annotation. In a literal that sets both `busy_timeout_ms` and `synchronous`, the checker accepts a wrong type for one of them, such as `synchronous = "off"`, and the call raises an error when it runs. Annotate the table with `sqlite.OpenOptions` to have both checked. [Checker limit #302](https://github.com/joshrotenberg/fino/issues/302)
+In strict mode, `with_open`, `with_read_only` and `db:transaction` reject an empty options literal (`{}`) passed directly. Leave the options out, or annotate the table first: `local options: sqlite.OpenOptions = {}` for the two openers and `local options: sqlite.TransactionOptions = {}` for `db:transaction`. A literal with a field in it needs no annotation. In a literal that sets both `busy_timeout` and `synchronous`, the checker accepts a wrong type for one of them, such as `synchronous = "off"`, and the call raises an error when it runs. Annotate the table with `sqlite.OpenOptions` to have both checked. [Checker limit #302](https://github.com/joshrotenberg/fino/issues/302)
 
 **Take the write lock first.** `db:transaction(callback, {mode = "immediate"})` starts the transaction with the write lock, waiting up to the busy timeout for it. Use it for any transaction that reads and then writes. A deferred transaction takes the write lock at its first write. If it has already read and another connection holds the write lock, SQLite fails that write at once without waiting, and no busy timeout changes that. An immediate transaction avoids this upgrade failure. Its commit can still meet contention, for example from a reader in rollback-journal mode, and waits up to the busy timeout. `mode = "deferred"` asks for a deferred transaction. Without `mode`, a connection opened by Fino is deferred, and a connection supplied by a Rust host uses the default that host configured. [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions)
 
@@ -73,7 +73,7 @@ local function visit(db: sqlite.Connection): number
     end, {mode = "immediate"})
 end
 
-local ok, count = pcall(sqlite.with_open, ctx, database, visit, {busy_timeout_ms = 10000})
+local ok, count = pcall(sqlite.with_open, ctx, database, visit, {busy_timeout = 10})
 local failure = if ok then nil else sqlite.failure(ctx, count)
 if failure and failure.kind == "busy" then
     -- Retry the call, or report the run as retryable.

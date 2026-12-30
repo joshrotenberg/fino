@@ -111,7 +111,7 @@ usage: fino stars.luau COUNT
 Things to know:
 
 - `pcall` does not stop an exit. The function that caught it ends at its next call, loop step or return, so code that cleans up after a `pcall` does not run.
-- Task scopes close first. Their programs, connections and temporary files are released, and open SQLite transactions roll back. Put resources in a [task scope](concurrency.md) to release them on every path.
+- Task scopes close first. Their programs, connections and temporary files are released, and open SQLite transactions roll back. Put resources in a [task scope](concurrency.md) to release them on every path. A clean-up that fails during an exit is not reported.
 - A message gets a newline if it does not end in one. A status that is not an integer from 0 to 255, or a message that is not a string, raises an ordinary error.
 - `fino check` does not treat a bare call as the end of a branch. Write `return process.exit(...)` or `value or process.exit(...)` when the code after it depends on that.
 - In the `-i` prompt, an exit ends Fino. `fino repl --stdio` reports it as an error and keeps the session. A tool that `fino mcp serve` runs cannot exit. The call fails and the server continues.
