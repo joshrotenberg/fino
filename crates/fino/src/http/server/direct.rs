@@ -21,7 +21,7 @@ use std::{
 use hyper::StatusCode;
 use mlua::{Function, Lua, ffi};
 
-use super::{Guard, Server, Written, push_field};
+use super::{Guard, Lines, Server, Written};
 
 // The upvalues of every function here, after the server. Luau interns a
 // string each time it is given as text, which costs more than the table
@@ -166,7 +166,7 @@ pub(super) unsafe extern "C-unwind" fn take(state: *mut ffi::lua_State) -> c_int
 
 /// Append the handler's fields from the table at `index`. Returns false for
 /// anything the checked path should judge.
-unsafe fn fields(state: *mut ffi::lua_State, index: c_int, out: &mut Vec<u8>) -> bool {
+unsafe fn fields(state: *mut ffi::lua_State, index: c_int, out: &mut Lines) -> bool {
     // SAFETY: `index` is an absolute stack index. Each iteration pushes a key,
     // a row and one field at a time, and pops them before the next.
     unsafe {
@@ -193,7 +193,7 @@ unsafe fn fields(state: *mut ffi::lua_State, index: c_int, out: &mut Vec<u8>) ->
                 ffi::lua_pushvalue(state, VALUE);
                 ffi::lua_rawget(state, -3);
                 complete = match (string(state, -2), string(state, -1)) {
-                    (Some(name), Some(value)) => push_field(out, name, value),
+                    (Some(name), Some(value)) => out.push(name, value),
                     _ => false,
                 };
                 ffi::lua_pop(state, 2);

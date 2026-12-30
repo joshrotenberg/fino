@@ -266,7 +266,7 @@ struct Server {
     /// Exchanges whose Luau handles were collected. See [`Guard`].
     abandoned: RefCell<Vec<u64>>,
     /// A reused buffer for the field lines of a response head.
-    lines: Cell<Vec<u8>>,
+    lines: Cell<Lines>,
 }
 
 /// Ends an exchange when Luau drops its handle without finishing it: an
@@ -370,58 +370,94 @@ fn push_chunk(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(b"\r\n");
 }
 
-fn header_name_byte(byte: u8) -> Option<u8> {
-    match byte {
-        b'A'..=b'Z' => Some(byte | 0x20),
-        b'a'..=b'z' | b'0'..=b'9' => Some(byte),
-        b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_'
-        | b'`' | b'|' | b'~' => Some(byte),
-        _ => None,
+/// The lower-case form of each byte a field name may hold, and zero for
+/// every other byte.
+const NAME_BYTES: [u8; 256] = {
+    let mut lower = [0; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        lower[byte] = match byte as u8 {
+            upper @ b'A'..=b'Z' => upper | 0x20,
+            other @ (b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'!'
+            | b'#'
+            | b'$'
+            | b'%'
+            | b'&'
+            | b'\''
+            | b'*'
+            | b'+'
+            | b'-'
+            | b'.'
+            | b'^'
+            | b'_'
+            | b'`'
+            | b'|'
+            | b'~') => other,
+            _ => 0,
+        };
+        byte += 1;
     }
+    lower
+};
+
+/// The field lines of a response head, in the order the handler gave them.
+#[derive(Default)]
+struct Lines {
+    text: Vec<u8>,
+    /// One of the lines is a `date` field.
+    dated: bool,
 }
 
-/// Append one `name: value` line. Returns false, with nothing appended, for a
-/// field the provider rejects.
-fn push_field(out: &mut Vec<u8>, name: &[u8], value: &[u8]) -> bool {
-    let line = out.len();
-    for &byte in name {
-        let Some(byte) = header_name_byte(byte) else {
+impl Lines {
+    fn clear(&mut self) {
+        self.text.clear();
+        self.dated = false;
+    }
+
+    /// Append one `name: value` line. Returns false, with nothing appended,
+    /// for a field the provider rejects.
+    fn push(&mut self, name: &[u8], value: &[u8]) -> bool {
+        let out = &mut self.text;
+        let line = out.len();
+        out.extend(name.iter().map(|&byte| NAME_BYTES[usize::from(byte)]));
+        let lower = &out[line..];
+        if lower.contains(&0)
+            || matches!(
+                lower,
+                b"" | b"host"
+                    | b"connection"
+                    | b"content-length"
+                    | b"transfer-encoding"
+                    | b"upgrade"
+                    | b"trailer"
+            )
+            || !value
+                .iter()
+                .all(|&byte| byte == b'\t' || (byte >= b' ' && byte != 0x7f))
+        {
             out.truncate(line);
             return false;
-        };
-        out.push(byte);
+        }
+        self.dated |= lower == b"date";
+        out.extend_from_slice(b": ");
+        out.extend_from_slice(value);
+        out.extend_from_slice(b"\r\n");
+        true
     }
-    if matches!(
-        &out[line..],
-        b"" | b"host"
-            | b"connection"
-            | b"content-length"
-            | b"transfer-encoding"
-            | b"upgrade"
-            | b"trailer"
-    ) || !value
-        .iter()
-        .all(|&byte| byte == b'\t' || (byte >= b' ' && byte != 0x7f))
-    {
-        out.truncate(line);
-        return false;
-    }
-    out.extend_from_slice(b": ");
-    out.extend_from_slice(value);
-    out.extend_from_slice(b"\r\n");
-    true
 }
 
 /// Validate a handler's fields and return their lines in the given order.
-fn response_fields(fields: Value) -> mlua::Result<Vec<u8>> {
+fn response_fields(fields: Value) -> mlua::Result<Lines> {
     headers(fields.clone())?;
-    let mut lines = Vec::new();
+    let mut lines = Lines::default();
     if let Value::Table(rows) = fields {
         for row in rows.sequence_values::<Table>() {
             let row = row?;
             let name: LuaString = row.raw_get("name")?;
             let value: LuaString = row.raw_get("value")?;
-            push_field(&mut lines, &name.as_bytes(), &value.as_bytes());
+            lines.push(&name.as_bytes(), &value.as_bytes());
         }
     }
     Ok(lines)
@@ -1047,12 +1083,9 @@ impl Server {
 
     /// Start the response to a pending exchange. `lines` holds the handler's
     /// field lines, already checked, so nothing here can fail half way.
-    fn start(&self, state: &mut State, id: u64, status: StatusCode, lines: &[u8]) -> bool {
+    fn start(&self, state: &mut State, id: u64, status: StatusCode, lines: &Lines) -> bool {
         // A handler that sets its own Date is not given a second one.
-        let dated = lines
-            .split(|&byte| byte == b'\n')
-            .any(|line| line.starts_with(b"date:"));
-        let date = (!dated).then(|| state.date());
+        let date = (!lines.dated).then(|| state.date());
         let Some((slot, connection)) = state.exchange(id) else {
             return false;
         };
@@ -1065,7 +1098,7 @@ impl Server {
             connection.out.extend_from_slice(&date);
             connection.out.extend_from_slice(b"\r\n");
         }
-        connection.out.extend_from_slice(lines);
+        connection.out.extend_from_slice(&lines.text);
         connection.phase = Phase::Staged;
         connection.chunked = false;
         connection.bodiless = connection.head.is_head
@@ -1636,6 +1669,41 @@ mod tests {
         assert_eq!(&http_date(784_111_777), b"Sun, 06 Nov 1994 08:49:37 GMT");
         assert_eq!(&http_date(1_709_210_096), b"Thu, 29 Feb 2024 12:34:56 GMT");
         assert_eq!(&http_date(4_102_444_799), b"Thu, 31 Dec 2099 23:59:59 GMT");
+    }
+
+    #[test]
+    fn field_lines_are_lower_case_and_refuse_what_the_listener_sets() {
+        let mut lines = Lines::default();
+        assert!(lines.push(b"X-Mixed_Case.1", b"Kept Case\t!"));
+        assert!(!lines.dated);
+        assert!(lines.push(b"DATE", b"today"));
+        assert!(lines.dated);
+        for (name, value) in [
+            (b"".as_slice(), b"x".as_slice()),
+            (b"Host", b"x"),
+            (b"connection", b"close"),
+            (b"Content-Length", b"1"),
+            (b"Transfer-Encoding", b"chunked"),
+            (b"upgrade", b"x"),
+            (b"Trailer", b"x"),
+            (b"bad name", b"x"),
+            (b"bad:name", b"x"),
+            (b"bad\0name", b"x"),
+            (b"caf\xc3\xa9", b"x"),
+            (b"x", b"line\nbreak"),
+            (b"x", b"carriage\rreturn"),
+            (b"x", b"delete\x7f"),
+        ] {
+            assert!(!lines.push(name, value), "{name:?}: {value:?}");
+        }
+        assert_eq!(
+            lines.text,
+            b"x-mixed_case.1: Kept Case\t!\r\ndate: today\r\n"
+        );
+        lines.clear();
+        assert!(lines.text.is_empty() && !lines.dated);
+        assert!(lines.push(b"dated", b"no"));
+        assert!(!lines.dated);
     }
 
     #[test]
