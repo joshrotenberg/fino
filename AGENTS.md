@@ -31,7 +31,7 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
 - Update the pull request body when the plan changes. Mark it ready only when the checks below pass.
 - Pull requests are squash merged. The pull request title becomes the commit subject on `main`.
 - The maintainer decides when to merge. Do not merge your own pull request unless the maintainer asks or the next rule allows it.
-- Until the 0.1.0 release, a pull request can merge without a separate go-ahead when it has passed the [checks](#checks-before-every-push) and [review](#review). A breaking one also needs the `!` marker in its title and a body that says what to use instead. A contributor's pull request, an open API decision and everything under [Ask first](#ask-first) still wait for the maintainer.
+- Until the 0.1.0 release, a pull request can merge without a separate go-ahead when it has passed the [checks](#checks-before-every-push), the required CI jobs and [review](#review). A breaking one also needs the `!` marker in its title and a body that says what to use instead. A pull request from an outside contributor, an open API decision and everything under [Ask first](#ask-first) still wait for the maintainer.
 
 ## Commit style
 
