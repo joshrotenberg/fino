@@ -31,9 +31,14 @@ You need Linux on x86-64, Python 3.10 or later (standard library only), [hyperfi
 - `--render results.json` rebuilds the page without measuring.
 - `scoreboard.py --help` lists the run counts and durations you can override, such as `--http-seconds` and `--reps`.
 
-Use a quiet machine for numbers you intend to quote. The page records the load average at the start and at the end of the run and says so when the machine was busy.
+Use a quiet machine for numbers you intend to quote. The scoreboard watches the machine around every measurement, for the whole run:
 
-The ranking, the suite summary, the expected-failure matching and the fetch filter have self-tests that need no runtime and no network:
+- It samples the 1-minute load average before and after each measurement and records the highest value, for the run and for each cell.
+- It takes the CPU time of the whole machine during each measurement from `/proc/stat` and subtracts the CPU time of the processes it measured. The rest is what other processes used, and it is added up per cell.
+- A cell is marked `busy machine` when other processes used more than a quarter of the machine's cores while it was measured, which is 1 core of 4. Cells measured for less than 0.2 s in total are not judged.
+- The page has a `Busy machine` banner when any cell is marked, or when the load average went above the number of cores. The benchmarks alone do not cause that: the busiest row is HTTP, with the server and wrk's two threads.
+
+The ranking, the suite rules, the expected-failure matching, the exit status, the page and the fetch filter have self-tests that need no runtime and no network:
 
 ```sh
 python3 -m unittest discover -s bench/scoreboard
@@ -90,7 +95,7 @@ Three mechanical changes are applied to the staged copies for all runtimes alike
 - The leader of a row is the best median among Fino and the contenders. Reference columns are compared with the leader and cannot lead. Columns with equal best medians share first place.
 - `vs_first` is how many times worse than the leader a cell is. `within_5pct` is `vs_first <= 1.05`.
 - Two cells are within noise of each other when their spreads overlap. A row is marked within noise when the leader's spread overlaps another contender's.
-- `results.json` records the CPU model, core count, kernel, memory and load averages.
+- `results.json` records the CPU model, core count, kernel, memory, the load averages and, for each cell, the load and the cores other processes used while it was measured.
 
 All of this is computed in `scoreboard.py` and stored in `results.json`. The page only displays it.
 

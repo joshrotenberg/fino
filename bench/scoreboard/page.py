@@ -599,9 +599,22 @@ def method(results: dict) -> str:
     load = ", ".join(f"{value:.2f}" for value in machine["load_average_at_start"])
     load_end = ", ".join(f"{value:.2f}" for value in machine["load_average_at_end"])
     memory = f', {machine["memory_bytes"] / 2**30:.0f} GiB memory' if "memory_bytes" in machine else ""
+    others = machine["others_cores_max"]
+    cores = lambda count: f"{count:g} core" + ("" if count == 1 else "s")
+    busy = (f'The 1-minute load average was sampled before and after every measurement ({machine["load_samples"]:,}'
+            f' samples); its highest value was {machine["load_average_max"]:.2f}. ')
+    if others is None:
+        busy += ('What other processes used is not known: no cell was measured for 0.2 s or more, or this system has'
+                 ' no /proc/stat.')
+    else:
+        busy += (f'For each cell, the CPU time of the whole machine during its measurements, less that of the measured'
+                 f' processes, is what other processes used: at most {others:.2f} cores for any cell. A cell is marked'
+                 f' as measured on a busy machine above {cores(machine["busy_share"] * machine["cores"])}'
+                 f' ({machine["busy_share"]:.0%} of the machine); {machine["busy_cells"]} cells are.')
     items = [
         f'Machine: {escape(machine.get("cpu", "unknown CPU"))}, {machine["cores"]} cores{memory}, Linux'
         f' {escape(machine["kernel"])}. Load average at start {load}; at end {load_end}.',
+        busy,
         f'Tools: {escape(machine.get("hyperfine", "hyperfine not found"))}; {escape(machine.get("wrk", "wrk not found"))}.',
         'Within a row the runtimes take turns: every repetition runs each runtime once before the next repetition'
         ' starts, and the starting runtime rotates.',
@@ -636,10 +649,20 @@ def render(results: dict) -> str:
     if results["mode"] == "quick":
         banners.append('<div class="banner"><b>Smoke test.</b> This page comes from <code>--quick</code>: one short run per'
                        ' cell. It shows that every program works; the numbers are not measurements to quote.</div>')
-    load = results["machine"]["load_average_at_start"][0]
-    if load > 0.5 * (results["machine"]["cores"] or 1):
-        banners.append(f'<div class="banner"><b>Busy machine.</b> The load average was {load:.2f} on'
-                       f' {results["machine"]["cores"]} cores when the run started; treat every number as noisy.</div>')
+    machine = results["machine"]
+    if machine["busy"]:
+        cores = lambda count: f"{count:g} core" + ("" if count == 1 else "s")
+        parts = []
+        if machine["busy_cells"]:
+            cells = "1 cell was" if machine["busy_cells"] == 1 else f'{machine["busy_cells"]} cells were'
+            parts.append(f'{cells} measured while other processes used more than'
+                         f' {cores(machine["busy_share"] * machine["cores"])}, up to'
+                         f' {machine["others_cores_max"]:.1f}; those cells are marked')
+        if machine["load_average_max"] > machine["cores"]:
+            parts.append(f'the 1-minute load average reached {machine["load_average_max"]:.2f} on'
+                         f' {machine["cores"]} cores')
+        banners.append(f'<div class="banner"><b>Busy machine.</b> During this run {" and ".join(parts)}.'
+                       ' Treat the numbers as noisy.</div>')
     if results["unexpected_failures"]:
         items = "".join(f"<li>{escape(text[:400])}</li>" for text in results["unexpected_failures"])
         count = len(results["unexpected_failures"])

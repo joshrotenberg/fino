@@ -11,6 +11,7 @@ See README.md next to this file for how rows are defined.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import fnmatch
 import hashlib
@@ -52,6 +53,12 @@ KEY_VALUE = re.compile(r"(?<!\S)([a-z_]+)=(\S+)")
 # its runs together ended in a socket error (failed connect, read or write, or a
 # timeout). Its throughput is still shown.
 HTTP_ERROR_LIMIT = 0.01
+
+# A cell is marked as measured on a busy machine when, while it was measured,
+# other processes used more than this share of the machine's cores, and the
+# page says so at the top. It also says so when the 1-minute load average
+# went above the number of cores, which the benchmarks alone never cause.
+BUSY_SHARE = 0.25
 
 GROUPS = [
     ("start", "Start", "A script that prints one line, started cold 200 times."),
@@ -373,6 +380,10 @@ class Row:
             self.cells[runtime_id] = cell
         for runtime in runtimes:
             cell = self.cells.setdefault(runtime.id, {"status": "unsupported", "reason": "not measured"})
+            if runtime.id in self.notes and cell["status"] != "unsupported":
+                cell["note"] = self.notes[runtime.id]
+            if runtime.id in self.load and "median" in cell:
+                cell["load"] = load_summary(self.load[runtime.id])
             judge_expectation(cell, expectation_for(expectations, self.id, runtime))
         result = {"id": self.id, "group": self.group, "title": self.title, "unit": self.unit, "better": self.better,
                   "detail": self.detail, "cells": self.cells}
@@ -530,6 +541,77 @@ def rank(row: dict, runtimes: list[Runtime]) -> None:
 # Context shared by the row groups
 
 
+def cpu_seconds_busy() -> float | None:
+    """CPU seconds the whole machine has spent not idle, or None where
+    /proc/stat is not available."""
+    try:
+        with open("/proc/stat") as stat:
+            fields = [int(value) for value in stat.readline().split()[1:9]]
+    except (OSError, ValueError):
+        return None
+    if len(fields) < 8:
+        return None
+    return (sum(fields) - fields[3] - fields[4]) / os.sysconf("SC_CLK_TCK")  # all but idle and iowait
+
+
+def cpu_seconds_own() -> float:
+    """CPU seconds of the child processes this process has waited for."""
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def load_summary(seen: dict[str, float]) -> dict:
+    """Turn what Load.watch added up for a cell into the cell's `load` entry:
+    the highest 1-minute load average sampled around its measurements, and
+    the cores other processes used during them on average (None when that is
+    unknown, or the cell was measured for too short a time to tell)."""
+    cores = os.cpu_count() or 1
+    others = None
+    if "busy" in seen and seen["elapsed"] >= 0.2:
+        others = max(0.0, seen["busy"] - seen["own"]) / seen["elapsed"]
+    return {"load_average_max": seen["load_average_max"], "others_cores": others,
+            "busy": others is not None and others > BUSY_SHARE * cores}
+
+
+class Load:
+    """Watches the machine while cells are measured.
+
+    `watch(rows, runtime_id)` wraps one measurement: a block that starts the
+    processes it measures and waits for all of them. The 1-minute load
+    average is sampled before and after. The CPU time of the whole machine
+    during the block, less that of the block's own processes, is what other
+    processes used; it is added up per cell."""
+
+    def __init__(self) -> None:
+        self.load_average_max = os.getloadavg()[0]
+        self.samples = 1
+
+    def sample(self) -> float:
+        load = os.getloadavg()[0]
+        self.load_average_max = max(self.load_average_max, load)
+        self.samples += 1
+        return load
+
+    @contextlib.contextmanager
+    def watch(self, rows: list[Row], runtime_id: str):
+        load = self.sample()
+        busy, own, began = cpu_seconds_busy(), cpu_seconds_own(), time.monotonic()
+        try:
+            yield
+        finally:
+            elapsed = time.monotonic() - began
+            load = max(load, self.sample())
+            if busy is not None:
+                busy, own = cpu_seconds_busy() - busy, cpu_seconds_own() - own
+            for row in rows:
+                seen = row.load.setdefault(runtime_id, {"load_average_max": 0.0, "elapsed": 0.0})
+                seen["load_average_max"] = max(seen["load_average_max"], load)
+                seen["elapsed"] += elapsed
+                if busy is not None:
+                    seen["busy"] = seen.get("busy", 0.0) + busy
+                    seen["own"] = seen.get("own", 0.0) + own
+
+
 @dataclass
 class Context:
     settings: Settings
@@ -542,7 +624,7 @@ class Context:
     rows: list[Row] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
-    unexpected_passes: list[str] = field(default_factory=list)
+    load: Load = field(default_factory=Load)
     unsupported: dict = field(default_factory=dict)
     upstream: dict | None = None
     upstream_filter: str | None = None
@@ -596,7 +678,8 @@ def measure_program(ctx: Context, program: str, args_for, metrics: list[Metric],
             if runtime.id not in scripts or metrics[0].row.stopped(runtime.id):
                 continue
             args = args_for(runtime) if callable(args_for) else args_for
-            outcome = run_program(runtime, scripts[runtime.id], args, timeout, ctx.stage)
+            with ctx.load.watch([metric.row for metric in metrics], runtime.id):
+                outcome = run_program(runtime, scripts[runtime.id], args, timeout, ctx.stage)
             if outcome.status == "ok":
                 for key, wanted in expect.items():
                     if outcome.values.get(key) != wanted:
@@ -666,10 +749,11 @@ def group_start(ctx: Context) -> None:
             for runtime in rotated(ctx.runtimes, round_index):
                 if runtime.id not in commands or start.stopped(runtime.id):
                     continue
-                run = subprocess.run(
-                    [hyperfine, "-N", "--warmup", str(settings.start_warmup), "--runs", str(settings.start_runs),
-                     "--export-json", str(export), shlex.join(commands[runtime.id])],
-                    cwd=ctx.stage, env=child_env(runtime), capture_output=True, text=True)
+                with ctx.load.watch([start], runtime.id):
+                    run = subprocess.run(
+                        [hyperfine, "-N", "--warmup", str(settings.start_warmup), "--runs", str(settings.start_runs),
+                         "--export-json", str(export), shlex.join(commands[runtime.id])],
+                        cwd=ctx.stage, env=child_env(runtime), capture_output=True, text=True)
                 if run.returncode != 0:
                     start.mark(runtime.id, "failed", f"hyperfine: {tail(run.stderr)}")
                     continue
@@ -691,8 +775,9 @@ def group_start(ctx: Context) -> None:
             if runtime.id not in commands or rss.stopped(runtime.id):
                 continue
             report = ctx.work / "time.txt"
-            run = subprocess.run([gnu_time, "-f", "%M", "-o", str(report)] + commands[runtime.id], cwd=ctx.stage,
-                                 env=child_env(runtime), capture_output=True)
+            with ctx.load.watch([rss], runtime.id):
+                run = subprocess.run([gnu_time, "-f", "%M", "-o", str(report)] + commands[runtime.id], cwd=ctx.stage,
+                                     env=child_env(runtime), capture_output=True)
             if run.returncode != 0:
                 rss.mark(runtime.id, "failed", f"exit {run.returncode}")
                 continue
@@ -853,7 +938,8 @@ def group_http(ctx: Context) -> None:
             for runtime in rotated(ctx.runtimes, rep):
                 if runtime.id not in scripts or row.stopped(runtime.id):
                     continue
-                problem = http_once(ctx, wrk, runtime, scripts[runtime.id], test, connections, row)
+                with ctx.load.watch([row], runtime.id):  # the server is started and reaped inside
+                    problem = http_once(ctx, wrk, runtime, scripts[runtime.id], test, connections, row)
                 if problem:
                     log(f"  {row.id} {runtime.id}: failed: {problem}")
                     row.mark(runtime.id, "failed", problem)
@@ -1103,7 +1189,8 @@ def group_upstream(ctx: Context) -> None:
             for runtime in rotated(suite_runtimes, number + launch):
                 if runtime.id in failures[path]:
                     continue
-                outcome = run_program(runtime, script, [], settings.bench_timeout, root)
+                with ctx.load.watch([row], runtime.id):
+                    outcome = run_program(runtime, script, [], settings.bench_timeout, root)
                 found = BENCH_LINE.findall(outcome.output) if outcome.status == "ok" else []
                 if outcome.status == "ok" and not found:
                     outcome = Outcome("failed", f"no benchmark result in the output ({tail(outcome.output, 120)})")
@@ -1476,6 +1563,12 @@ def main(argv: list[str]) -> int:
             if load.get("others_cores") is not None:
                 others_max = max(others_max or 0.0, load["others_cores"])
     failures.extend(ctx.problems)
+    ctx.load.sample()
+    cores = os.cpu_count() or 1
+    machine.update(load_average_at_end=list(os.getloadavg()), load_average_max=ctx.load.load_average_max,
+                   load_samples=ctx.load.samples, others_cores_max=others_max, busy_cells=busy_cells,
+                   busy_share=BUSY_SHARE,
+                   busy=busy_cells > 0 or ctx.load.load_average_max > cores)
     finished = datetime.datetime.now(datetime.timezone.utc)
     results = {
         "schema": RESULTS_SCHEMA,
@@ -1484,7 +1577,7 @@ def main(argv: list[str]) -> int:
         "mode": "quick" if settings.quick else "full",
         "settings": vars(settings),
         "groups_run": selected,
-        "machine": {**machine, "load_average_at_end": list(os.getloadavg())},
+        "machine": machine,
         "runtimes": described,
         "groups": [{"id": group_id, "title": title, "about": about} for group_id, title, about in GROUPS
                    if group_id in selected],

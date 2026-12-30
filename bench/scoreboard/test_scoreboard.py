@@ -13,6 +13,7 @@ import math
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import scoreboard
 from scoreboard import Row, Runtime, rank, suite_summary
@@ -537,6 +538,58 @@ class SuiteRulesTest(unittest.TestCase):
         self.assertEqual([cause["runtime"] for cause in removed["bench/tests/c.lua"]], ["lune"])
         self.assertEqual(scoreboard.removed_programs(entries, [self.MAIN], SUITE, failures), {})
         self.assertEqual(scoreboard.removed_programs(entries, [self.MAIN, self.LUNE], SUITE, {}), {})
+
+
+class LoadTest(unittest.TestCase):
+    def test_summary(self):
+        cores = scoreboard.os.cpu_count() or 1
+        quiet = scoreboard.load_summary({"load_average_max": 0.5, "elapsed": 10.0, "busy": 10.4, "own": 10.0})
+        self.assertAlmostEqual(quiet["others_cores"], 0.04)
+        self.assertFalse(quiet["busy"])
+        loud = scoreboard.load_summary({"load_average_max": 3.0, "elapsed": 10.0,
+                                        "busy": 10.0 + 10.0 * cores * 0.5, "own": 10.0})
+        self.assertAlmostEqual(loud["others_cores"], cores * 0.5)
+        self.assertTrue(loud["busy"])
+        short = scoreboard.load_summary({"load_average_max": 3.0, "elapsed": 0.05, "busy": 0.4, "own": 0.0})
+        self.assertEqual((short["others_cores"], short["busy"]), (None, False))  # too short to tell
+        unknown = scoreboard.load_summary({"load_average_max": 3.0, "elapsed": 10.0})  # no /proc/stat
+        self.assertEqual((unknown["others_cores"], unknown["busy"], unknown["load_average_max"]), (None, False, 3.0))
+        own_more = scoreboard.load_summary({"load_average_max": 1.0, "elapsed": 1.0, "busy": 1.0, "own": 1.02})
+        self.assertEqual(own_more["others_cores"], 0.0)
+
+    def test_watch_samples_before_and_after_and_adds_up_per_cell(self):
+        loads = iter([0.3, 0.4, 8.4, 2.0, 1.0])
+        busy, own, clock = iter([100.0, 103.0, 200.0, 209.0]), iter([10.0, 12.0, 20.0, 21.0]), iter([0.0, 2.0, 5.0, 7.0])
+        row, other = Row("a", "tasks", "A", "s", "lower"), Row("b", "tasks", "B", "s", "lower")
+        with mock.patch.object(scoreboard.os, "getloadavg", lambda: (next(loads), 0.0, 0.0)), \
+                mock.patch.object(scoreboard, "cpu_seconds_busy", lambda: next(busy)), \
+                mock.patch.object(scoreboard, "cpu_seconds_own", lambda: next(own)), \
+                mock.patch.object(scoreboard.time, "monotonic", lambda: next(clock)):
+            load = scoreboard.Load()  # samples 0.3
+            with load.watch([row, other], "lune"):  # 0.4 before, 8.4 after: 3 s busy, 2 s own, in 2 s
+                pass
+            with load.watch([row], "lune"):  # 2.0 before, 1.0 after: 9 s busy, 1 s own, in 2 s
+                pass
+        self.assertEqual((load.load_average_max, load.samples), (8.4, 5))
+        self.assertEqual(row.load["lune"], {"load_average_max": 8.4, "elapsed": 4.0, "busy": 12.0, "own": 3.0})
+        self.assertEqual(other.load["lune"], {"load_average_max": 8.4, "elapsed": 2.0, "busy": 3.0, "own": 2.0})
+        self.assertAlmostEqual(scoreboard.load_summary(row.load["lune"])["others_cores"], 2.25)
+
+    def test_a_cell_carries_its_load_and_a_failed_cell_none(self):
+        row = Row("a", "tasks", "A", "s", "lower")
+        row.add("lune", 1.0)
+        row.mark("zune", "failed", "exit 1")
+        seen = {"load_average_max": 8.4, "elapsed": 4.0, "busy": 12.0, "own": 3.0}
+        row.load = {"lune": dict(seen), "zune": dict(seen)}
+        cells = row.finish(RUNTIMES, [])["cells"]
+        self.assertEqual(cells["lune"]["load"]["load_average_max"], 8.4)
+        self.assertAlmostEqual(cells["lune"]["load"]["others_cores"], 2.25)
+        self.assertNotIn("load", cells["zune"])
+
+    def test_this_machine_can_be_read(self):
+        busy = scoreboard.cpu_seconds_busy()
+        self.assertTrue(busy is None or busy > 0)
+        self.assertGreaterEqual(scoreboard.cpu_seconds_own(), 0.0)
 
 
 class WordsTest(unittest.TestCase):
