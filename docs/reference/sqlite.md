@@ -17,12 +17,12 @@ SQLite values and Luau values correspond as follows:
 | SQLite | As a parameter | In a result |
 | --- | --- | --- |
 | NULL | `sqlite.null` | a table with `kind = "null"` |
-| INTEGER | a whole number, or `sqlite.integer` | a number, or a `sqlite.Integer` beyond plus or minus 9007199254740991 |
-| REAL | a number with a fraction, or beyond plus or minus 9007199254740991 | a number |
+| INTEGER | a whole number from -2^63 to below 2^63, or `sqlite.integer` | a number, or a `sqlite.Integer` beyond plus or minus 9007199254740991 |
+| REAL | a number with a fraction, or a whole number outside that range | a number |
 | TEXT | a string in UTF-8 | a string |
 | BLOB | a buffer | a buffer |
 
-A whole number is always stored as INTEGER, also `2.0`, so `SELECT ? / 2` with `1` gives `0`. Write `? / 2.0` for a fraction. SQLite has no boolean and no date type. Store `1` and `0`, and store dates as text such as `2026-01-02` or as seconds.
+A whole number in that range is always stored as INTEGER, also `2.0`, so `SELECT ? / 2` with `1` gives `0`. Write `? / 2.0` for a fraction. SQLite has no boolean and no date type. Store `1` and `0`, and store dates as text such as `2026-01-02` or as seconds.
 
 Some limits apply to every connection:
 

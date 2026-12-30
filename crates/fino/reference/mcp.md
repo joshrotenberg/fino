@@ -169,7 +169,7 @@ The program that `mcp.with_stdio` starts. An unknown key raises an error.
 
 Optional settings for one connection. An unknown key raises an error.
 
-- `timeout`: the time limit for each request in seconds. It is above 0 and can have a fraction. It applies to the first exchange with the server, to each call of `list_tools` and to each call of `call_tool`, and not to the connection as a whole. Default 10000.
+- `timeout`: the time limit for each request in seconds. It is above 0 and can have a fraction. It applies to the first exchange with the server, to each call of `list_tools` and to each call of `call_tool`, and not to the connection as a whole. Default 10.
 - `on_progress`: a function that Fino calls when the server reports progress on the current `call_tool`. Updates that arrive close together can be merged, so that you see only the latest. An error in the function ends the call with that error. The function cannot use the same client: that raises an error of the kind `"busy"`.
 
 ## type Progress

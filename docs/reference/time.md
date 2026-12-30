@@ -30,7 +30,7 @@ This module only converts. Luau's own `os` functions cover the rest, and they co
 time.parse_rfc3339(timestamp: string): number
 ```
 
-Returns the Unix time of a timestamp in milliseconds. It needs a date, a `T`, a time with seconds, and `Z` or an offset such as `+02:00`. The offset is applied and not kept.
+Returns the Unix time of a timestamp in milliseconds. It needs a date, a `T`, a time with seconds, and `Z` or an offset such as `+02:00`. The two letters can be lowercase. The offset is applied and not kept.
 
 Raises for anything else: a date alone, a space instead of the `T`, a missing offset, a date that does not exist, a leap second, a year outside 0000 to 9999 in UTC, or a fraction with more than three digits.
 
