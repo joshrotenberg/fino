@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod wake;
+
 const REQUESTED: u64 = 1;
 const PENDING: u64 = 2;
 const GENERATION_STEP: u64 = 4;
@@ -22,6 +24,8 @@ struct State {
     // Zero when idle. The upper bits identify the operation, the lower bits
     // record sticky cancellation and a request still to be delivered.
     active: AtomicU64,
+    // Wakes an event loop that sleeps while the operation waits.
+    loop_wake: wake::LoopWake,
 }
 
 #[derive(Default)]
@@ -101,7 +105,8 @@ impl InterruptHandle {
     }
 
     /// Returns whether an active operation was observed, not proof it has stopped.
-    /// This method uses only atomics and is safe to call from a signal handler.
+    /// This method uses only atomics and one `write` to a descriptor the
+    /// handle owns, and is safe to call from a signal handler.
     pub fn request(&self) -> bool {
         let start = self.0.active.load(Ordering::Acquire);
         if start == 0 {
@@ -117,11 +122,19 @@ impl InterruptHandle {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
-                Ok(_) => return true,
+                Ok(_) => {
+                    self.0.loop_wake.signal();
+                    return true;
+                }
                 Err(current) => state = current,
             }
         }
         false
+    }
+
+    /// What an event loop watches to learn of a request while it sleeps.
+    pub(crate) fn loop_wake(&self) -> &wake::LoopWake {
+        &self.0.loop_wake
     }
 
     pub fn is_requested(&self) -> bool {
