@@ -42,6 +42,17 @@ return {
         test.equal(row.cells.zune.within_5pct, true)
     end,
 
+    ["within 5% is at most 1.05 times worse"] = function()
+        local runtimes = {support.column("lune"), support.column("zune"), support.column("seal"), support.column("lute")}
+        local row: any = {id = "r", better = "lower", cells = {
+            lune = support.ok(1), zune = support.ok(1.05), seal = support.ok(1.0501), lute = support.ok(1.02),
+        }}
+        rows.rank(row, runtimes)
+        test.equal(row.cells.zune.within_5pct, true)
+        test.equal(row.cells.lute.within_5pct, true)
+        test.equal(row.cells.seal.within_5pct, false)
+    end,
+
     ["higher is better"] = function()
         local row = ranked("higher", {["fino-main"] = ok(1000), lune = ok(4000), zune = ok(3900)})
         test.equal(row.leader, "lune")
