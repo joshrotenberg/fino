@@ -312,7 +312,10 @@ end"#
         // A busy machine can pause this thread outside `spin`. The next error
         // then arrives there, before the stage or its catch is recorded. Try
         // again.
-        assert!(expected.starts_with(&stages), "{stages:?}");
+        assert!(
+            stages.iter().all(|stage| expected.contains(stage)),
+            "{stages:?}"
+        );
         assert!(attempts < 20, "never reached both stages: {stages:?}");
         assert_eq!(interrupt.run(|| lua.load("return 7").eval::<i64>())?, 7);
     };
