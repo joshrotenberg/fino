@@ -1355,18 +1355,28 @@ fn short_writes_share_chunks() {
 #[test]
 fn peers_that_take_nothing_are_closed_for_room_and_delay_nobody() {
     let service = serve(HttpLimits::default().with_server_output_buffer(1 << 20));
-    // More peers ask for 20 MB and read none of it than the listener may
-    // hold responses for, even at the little it keeps for each by then. The
-    // size is beyond what a system buffers for a peer, which is over a
-    // megabyte on macOS.
-    let stalled: Vec<_> = (0..16)
-        .map(|_| {
-            let mut peer = service.connect();
-            send(&mut peer, b"GET /bytes/2001 HTTP/1.1\r\nHost: x\r\n\r\n");
-            peer
-        })
-        .collect();
-    thread::sleep(Duration::from_millis(300));
+    // Peers ask for 20 MB and read none of it, until the listener holds as
+    // much as it may and closes one of them. How many that takes depends on
+    // the system: macOS takes over a megabyte for a peer, in steps, and each
+    // step makes room for the others. The peer closed is one whose handler
+    // saw its write fail. No write timeout has passed, so nothing else
+    // closed it.
+    let mut stalled = Vec::new();
+    let mut shed = 0;
+    while shed == 0 {
+        assert!(stalled.len() < 128, "no peer was closed for room");
+        let mut peer = service.connect();
+        send(&mut peer, b"GET /bytes/2001 HTTP/1.1\r\nHost: x\r\n\r\n");
+        stalled.push(peer);
+        match service.reports.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => {
+                assert_eq!(line, "/bytes/2001 false");
+                shed += 1;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(error) => panic!("{error}"),
+        }
+    }
 
     // A peer that reads is answered at once, whatever the size, and does not
     // wait for the write timeout that would close the others in a minute.
@@ -1377,18 +1387,15 @@ fn peers_that_take_nothing_are_closed_for_room_and_delay_nobody() {
     send(&mut large, b"GET /bytes/100 HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(reply(&mut large).body.len(), 1_000_000);
 
-    // Room for it came from the peers that had gone longest without taking
-    // anything. Their handlers saw their writes fail. No write timeout has
-    // passed, so nothing else closed them.
-    let mut shed = 0;
-    let mut served = false;
-    while shed == 0 || !served {
+    // What else was closed meanwhile was one of the peers that take nothing.
+    loop {
         match service.report().as_str() {
             "/bytes/2001 false" => shed += 1,
-            "/bytes/100 true" => served = true,
+            "/bytes/100 true" => break,
             other => panic!("{other}"),
         }
     }
+    assert!(shed < stalled.len(), "every peer that waited was closed");
     drop(stalled);
     service.stop();
 }
