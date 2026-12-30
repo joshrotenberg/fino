@@ -335,7 +335,8 @@ process.run(ctx, {"sh", "-c", argv[1]}, {stdout = "inherit", stderr = "inherit"}
         assert_eq!(harness::closed_port([busy, 1]), Some(1));
     }
 
-    #[cfg(feature = "mcp")]
+    /// The MCP server commands need Unix, so the harness skips mcp-tool on Windows.
+    #[cfg(all(feature = "mcp", unix))]
     #[test]
     fn an_mcp_reply_after_the_expected_one() {
         let extra = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"word_count","arguments":{}}}"#;
