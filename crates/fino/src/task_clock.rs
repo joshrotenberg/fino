@@ -158,9 +158,59 @@ fn events(lua: &Lua, interrupts: Rc<Interrupts>, origin: Instant) -> mlua::Resul
 }
 
 /// What the clock's `now` reads.
-struct Reading {
+pub(crate) struct Reading {
     interrupt: InterruptHandle,
     origin: Instant,
+}
+
+impl Reading {
+    /// The clock's reading while no interrupt is requested and no deadline
+    /// runs. Otherwise `None`, and the caller calls `now`, which raises the
+    /// typed error.
+    #[inline]
+    pub(crate) fn quiet(&self) -> Option<f64> {
+        self.interrupt
+            .is_quiet()
+            .then(|| self.origin.elapsed().as_secs_f64())
+    }
+}
+
+/// Marks the standard clock's `now`. Only this module can make a light
+/// userdata of this address, so a function that carries one is that `now`.
+static STANDARD_NOW: u8 = 0;
+
+/// The reading behind the function at `index`, or null when that value is
+/// not the standard clock's `now`. The pointer is valid while the function is
+/// alive.
+///
+/// # Safety
+///
+/// `state` must be a live Luau state with a value at `index` and room for one
+/// more.
+pub(crate) unsafe fn reading(state: *mut ffi::lua_State, index: c_int) -> *const Reading {
+    // SAFETY: the calls below only read the value at `index` and its
+    // upvalues. `now_function` gives a closure of `now` a `Reading` as its
+    // first upvalue and the marker as its third, and nothing else can make a
+    // light userdata with the marker's address.
+    unsafe {
+        let Some(function) = ffi::lua_tocfunction(state, index) else {
+            return std::ptr::null();
+        };
+        if !std::ptr::fn_addr_eq(function, now as ffi::lua_CFunction)
+            || ffi::lua_getupvalue(state, index, 3).is_null()
+        {
+            return std::ptr::null();
+        }
+        let marked =
+            ffi::lua_tolightuserdata(state, -1) == (&raw const STANDARD_NOW).cast_mut().cast();
+        ffi::lua_pop(state, 1);
+        if !marked || ffi::lua_getupvalue(state, index, 1).is_null() {
+            return std::ptr::null();
+        }
+        let reading = ffi::lua_touserdata(state, -1).cast::<Reading>();
+        ffi::lua_pop(state, 1);
+        reading
+    }
 }
 
 /// `now() -> seconds`, as a plain Luau C function.
@@ -196,13 +246,14 @@ fn now_function(lua: &Lua, interrupt: InterruptHandle, origin: Instant) -> mlua:
         Ok(origin.elapsed().as_secs_f64())
     })?;
     // SAFETY: mlua gives the closure a stack that holds `checked` and has
-    // room for two more values. It leaves one value, the new function. The
+    // room for three more values. It leaves one value, the new function. The
     // userdata owns the `Reading` and drops it when the function is collected.
     unsafe {
         lua.exec_raw(checked, |state| {
             ffi::lua_newuserdata_t(state, reading);
             ffi::lua_insert(state, -2);
-            ffi::lua_pushcclosurek(state, now, c"now".as_ptr(), 2, None);
+            ffi::lua_pushlightuserdata(state, (&raw const STANDARD_NOW).cast_mut().cast());
+            ffi::lua_pushcclosurek(state, now, c"now".as_ptr(), 3, None);
         })
     }
 }
