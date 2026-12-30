@@ -5,6 +5,14 @@ use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
 use fino::mlua::{Function, Lua, LuaString, Value};
 
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[path = "support/relocation.rs"]
+mod relocation;
+
 const SCRIPT: &str = r#"--!strict
 local env = require("@fino/env")
 local io = require("@fino/io")
@@ -184,7 +192,7 @@ fn relocated_bundles_resolve_environment_at_launch() -> std::io::Result<()> {
     let build = tempfile::tempdir()?;
     let install = tempfile::tempdir()?;
     let runner = build.path().join(format!("fino{EXE_SUFFIX}"));
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner)?;
+    relocation::copy_runner(&runner)?;
     fs::write(build.path().join("entry.luau"), SCRIPT)?;
     let mut apps = Vec::new();
     for (name, flags) in [("source", &[][..]), ("bytecode", &["--bytecode"][..])] {

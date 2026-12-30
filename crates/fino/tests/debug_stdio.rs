@@ -12,6 +12,9 @@ use std::{
 
 use serde_json::{Value, json};
 
+#[path = "support/relocation.rs"]
+mod relocation;
+
 const WAIT: Duration = Duration::from_secs(15);
 
 fn fino() -> &'static Path {
@@ -157,7 +160,7 @@ fn assert_skip(notice: Value, path: &Path, line: u32, reason: &str) {
 fn relocated_runner_debugs_the_original_reference_project() {
     let install = tempfile::tempdir().unwrap();
     let runner = install.path().join("fino");
-    fs::copy(fino(), &runner).unwrap();
+    relocation::copy_runner(&runner).unwrap();
     let project = tempfile::tempdir().unwrap();
     let root = project.path().canonicalize().unwrap();
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/reference-project");

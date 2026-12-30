@@ -7,6 +7,14 @@ use std::{
 
 use fino::mlua::{Function, Lua, LuaString};
 
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[path = "support/relocation.rs"]
+mod relocation;
+
 const SCRIPT: &str = r#"--!strict
 local io = require("@fino/io")
 local types = require("@fino/io-types")
@@ -184,7 +192,7 @@ fn relocated_bundles_read_stdin() -> io::Result<()> {
     let runner = build
         .path()
         .join(format!("fino{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner)?;
+    relocation::copy_runner(&runner)?;
     fs::write(build.path().join("entry.luau"), SCRIPT)?;
     let mut apps = Vec::new();
     for (name, flags) in [("source", &[][..]), ("bytecode", &["--bytecode"][..])] {
