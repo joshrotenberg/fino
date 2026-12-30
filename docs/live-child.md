@@ -132,6 +132,12 @@ local output = terminal.read(4096)
 
 `@fino/process` looks up process ids without starting a child.
 
+<!-- before
+local process = require("@fino/process")
+local recorded = process.id(ctx)
+-->
+<!-- sample: wrap=ctx -->
+
 ```luau
 print(process.id(ctx), process.parent_id(ctx))
 if not process.alive(ctx, recorded) then
