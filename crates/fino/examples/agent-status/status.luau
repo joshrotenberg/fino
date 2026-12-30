@@ -21,7 +21,6 @@ export type Event = Report | {read type: "status_query"} | {read type: "attribut
 local INTRO = "\27]7501;"
 -- The longest sequence that the protocol allows, with its introducer and terminator.
 local MAX_SEQUENCE = 4096
-local MAX_BODY = MAX_SEQUENCE - #INTRO - 1
 
 local STATES: {[string]: State} = {
     idle = "idle", working = "working", done = "done", blocked = "blocked", error = "error", clear = "clear",
@@ -45,14 +44,11 @@ local function validId(id: string): boolean
     return #segments <= 8
 end
 
--- Returns nil for text that a terminal has to refuse.
+-- Returns nil for text that a terminal has to refuse. The limit is in decoded bytes.
 local function decodeText(encoded: string, limit: number): string?
     local bare = encoded:gsub("=+$", "")
-    if #encoded > limit then
-        return nil
-    end
     local ok, text = pcall(base64.decode, bare .. string.rep("=", -#bare % 4))
-    if not ok or not utf8.len(text) or text:find("%c") or text:find("\194[\128-\159]") then
+    if not ok or #text > limit or not utf8.len(text) or text:find("%c") or text:find("\194[\128-\159]") then
         return nil
     end
     return text
@@ -64,9 +60,12 @@ local function parse(body: string): Event?
     end
     local fields: {[string]: string} = {}
     for _, pair in body:split(":") do
-        local key, value = pair:match("^%s*(%l+)%s*=%s*([%w_.,+/=-]*)%s*$")
-        if key and value then
+        local key, value = pair:match("^%s*(%l+)%s*=%s*(.-)%s*$")
+        if key and value and not value:find("[^%w_.,+/=-]") then
             fields[key] = value
+        elseif key == "id" then
+            -- Without its id, a report about a subtask would look like one about the program.
+            return nil
         end
     end
     local state = STATES[fields.state or ""]
@@ -75,13 +74,13 @@ local function parse(body: string): Event?
     end
     local title, msg = fields.title, fields.msg
     if title then
-        title = decodeText(title, 256)
+        title = decodeText(title, 192)
         if not title then
             return nil
         end
     end
     if msg then
-        msg = decodeText(msg, 2732)
+        msg = decodeText(msg, 2048)
         if not msg then
             return nil
         end
@@ -123,13 +122,13 @@ local function decoder(): (chunk: string) -> {Event}
                 local stop = data:find("[\7\24\26\27]", first)
                 local byte = if stop then data:byte(stop) else nil
                 if not stop or (byte == 27 and stop == #data) then
-                    local length = (stop or #data + 1) - first
-                    oversized = oversized or length > MAX_BODY
+                    oversized = oversized or (stop or #data + 1) - start >= MAX_SEQUENCE
                     pending = if oversized then INTRO .. data:sub(stop or #data + 1) else data:sub(start)
                     break
                 end
-                local terminated = byte == 7 or data:sub(stop, stop + 1) == "\27\\"
-                if terminated and not oversized and stop - first <= MAX_BODY then
+                local last = if data:sub(stop, stop + 1) == "\27\\" then stop + 1 else stop
+                local terminated = byte == 7 or last > stop
+                if terminated and not oversized and last - start < MAX_SEQUENCE then
                     local event = parse(data:sub(first, stop - 1))
                     if event then
                         table.insert(events, event)

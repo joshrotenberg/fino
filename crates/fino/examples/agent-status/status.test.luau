@@ -52,11 +52,26 @@ return {
     ["ignores a report that breaks the protocol"] = function()
         for _, body in {
             "", "state=ready", "msg=TGludXg=", "state=done:id=", "state=done:id=a//b", "state=done:id=" .. string.rep("a", 33),
-            "state=done:id=1/2/3/4/5/6/7/8/9", "state=done:msg=A", "state=done:msg=" .. base64.encode("two\nlines"),
+            "state=done:id=1/2/3/4/5/6/7/8/9", "state=done:id=a b", "state=done:msg=A", "state=done:msg=" .. base64.encode("two\nlines"),
             "state=done:title=" .. base64.encode("\194\155"), "state=done:msg=" .. base64.encode("\255"),
             "state=done:title=" .. string.rep("A", 260),
         } do
             test.equal(read(osc(body)), {})
+        end
+    end,
+    ["accepts the longest text and sequence, and nothing longer"] = function()
+        local longest = string.rep("m", 2048)
+        local kept = report("state=done:msg=" .. base64.encode(longest))
+        test.equal(kept and kept.msg, longest)
+        test.equal(report("state=done:msg=" .. base64.encode(longest .. "m")), nil)
+        for _, ending in {ST, "\7"} do
+            local head = "\27]7501;state=done:x="
+            local fill = 4096 - #head - #ending
+            local exact = head .. string.rep("x", fill)
+            test.equal(#read(exact .. ending), 1)
+            test.equal(#read(exact, ending), 1)
+            test.equal(#read(exact .. "x" .. ending), 0)
+            test.equal(#read(exact .. "x", ending), 0)
         end
     end,
     ["drops an oversized sequence and reads the next one"] = function()

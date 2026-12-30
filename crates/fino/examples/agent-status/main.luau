@@ -17,6 +17,11 @@ local function show(...: string)
     io.write_line(ctx, table.concat({...}, "\t"))
 end
 
+-- The program can exit right after a question. Its exit is what counts then.
+local function answer(terminal: process.Pty, reply: string)
+    pcall(terminal.write, reply)
+end
+
 local SETTLED = {done = true, error = true, blocked = true}
 
 task.scope(ctx, function(scope)
@@ -30,9 +35,9 @@ task.scope(ctx, function(scope)
     for chunk in terminal.read do
         for _, event in decode(chunk) do
             if event.type == "status_query" then
-                terminal.write(status.STATUS_REPLY)
+                answer(terminal, status.STATUS_REPLY)
             elseif event.type == "attributes_query" then
-                terminal.write(status.ATTRIBUTES_REPLY)
+                answer(terminal, status.ATTRIBUTES_REPLY)
             elseif event.type == "report" then
                 reported = true
                 show(event.state, event.id, event.kind or "", event.msg or "")
