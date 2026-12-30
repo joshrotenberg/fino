@@ -118,15 +118,15 @@ return 0
 
 #[test]
 fn child_pipes_do_not_wait_for_a_poll_interval() -> mlua::Result<()> {
-    // The child starts another program before each reply, which gives the
-    // script the time to go to sleep first.
+    // The shell counts before each reply, which gives the script the time to
+    // go to sleep first. Starting a program instead can take milliseconds.
     let quick = run(r#"
 local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx = ...
 local trips = {}
 task.scope(ctx, function(scope)
-    local echo = "while read -r line; do sleep 0; echo \"$line\"; done"
+    local echo = "while read -r line; do i=0; while [ $i -lt 500 ]; do i=$((i + 1)); done; echo \"$line\"; done"
     local child = process.spawn(ctx, scope, {"sh", "-c", echo})
     for index = 1, 300 do
         local message = `line {index}\n`

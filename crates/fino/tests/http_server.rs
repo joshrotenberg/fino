@@ -1355,12 +1355,14 @@ fn short_writes_share_chunks() {
 #[test]
 fn peers_that_take_nothing_are_closed_for_room_and_delay_nobody() {
     let service = serve(HttpLimits::default().with_server_output_buffer(1 << 20));
-    // More peers ask for a megabyte and read none of it than the listener
-    // may hold responses for, even at the little it keeps for each by then.
+    // More peers ask for 20 MB and read none of it than the listener may
+    // hold responses for, even at the little it keeps for each by then. The
+    // size is beyond what a system buffers for a peer, which is over a
+    // megabyte on macOS.
     let stalled: Vec<_> = (0..16)
         .map(|_| {
             let mut peer = service.connect();
-            send(&mut peer, b"GET /bytes/101 HTTP/1.1\r\nHost: x\r\n\r\n");
+            send(&mut peer, b"GET /bytes/2001 HTTP/1.1\r\nHost: x\r\n\r\n");
             peer
         })
         .collect();
@@ -1382,7 +1384,7 @@ fn peers_that_take_nothing_are_closed_for_room_and_delay_nobody() {
     let mut served = false;
     while shed == 0 || !served {
         match service.report().as_str() {
-            "/bytes/101 false" => shed += 1,
+            "/bytes/2001 false" => shed += 1,
             "/bytes/100 true" => served = true,
             other => panic!("{other}"),
         }
