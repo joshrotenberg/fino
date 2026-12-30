@@ -225,7 +225,7 @@ impl Same<'_> {
     }
 
     fn tables(&self, left: &Table, right: &Table) -> bool {
-        // mlua turns a whole number into an integer, which has no negative zero.
+        // mlua gives 0 as an integer and -0 as a number, and has them equal.
         let field = |table: &Table, key: &Value| match table.raw_get(key).unwrap() {
             Value::Integer(_) => Value::Number(table.raw_get(key).unwrap()),
             value => value,
@@ -558,7 +558,8 @@ fn yaml_survives_mutated_documents() {
     let nulls = [Value::NULL, yaml.exports.raw_get("null").unwrap()];
     let same = Same {
         nulls: &nulls,
-        sign: true,
+        // YAML reads -0 as an integer, and JSON keeps its sign.
+        sign: false,
         array: None,
     };
     let mut corpus = corpus(YAML, "yaml", "yaml");
@@ -573,7 +574,7 @@ fn yaml_survives_mutated_documents() {
             // A document that is also JSON means the same.
             match json.decode(&document) {
                 Ok(other) if !same.values(&value, &other) => {
-                    Err(format!("{value:?} is {other:?} as JSON"))
+                    Err(format!("{value:#?} is {other:#?} as JSON"))
                 }
                 _ => Ok(true),
             }
@@ -684,7 +685,7 @@ fn encoded_json_reads_back_as_json_and_yaml() {
                 };
                 let again = module.decode(&encoded)?;
                 if !same.values(&value, &again) {
-                    return Err(format!("{value:?} decoded as {again:?}"));
+                    return Err(format!("{value:#?} decoded as {again:#?}"));
                 }
             }
             Ok(true)
@@ -711,7 +712,7 @@ fn encoded_toml_reads_back() {
             if same.values(&value, &again) {
                 Ok(true)
             } else {
-                Err(format!("{value:?} decoded as {again:?}"))
+                Err(format!("{value:#?} decoded as {again:#?}"))
             }
         });
     }
@@ -738,7 +739,7 @@ fn encoded_csv_reads_back() {
             if PLAIN.values(&rows, &again) {
                 Ok(true)
             } else {
-                Err(format!("decoded as {again:?}"))
+                Err(format!("decoded as {again:#?}"))
             }
         });
     }

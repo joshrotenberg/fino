@@ -264,8 +264,8 @@ fn same(expected: &Json, actual: &Value, null: &dyn Fn(&Value) -> bool) -> Resul
     }
 }
 
-/// The field as Luau holds it. mlua turns a number with a whole value into an
-/// integer, which loses the sign of a zero.
+/// The field, with a number always as a number. mlua gives 0 as an integer and
+/// -0 as a number, and has the two equal.
 fn field(table: &Table, key: impl IntoLua + Clone) -> Value {
     match table.raw_get(key.clone()).unwrap() {
         Value::Integer(_) => Value::Number(table.raw_get(key).unwrap()),
