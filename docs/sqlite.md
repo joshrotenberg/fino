@@ -37,13 +37,17 @@ Another connection can hold a lock the script needs. Three parts of the API cove
 
 **Wait for the lock.** `with_open` and `with_read_only` take an optional fourth argument, `{busy_timeout_ms = N}`. It is the longest time one lock wait may take, in milliseconds. The default is 5000. Zero fails at once. The value must be a finite number, zero or greater, and its fraction is dropped. The wait also ends at the active Fino deadline and on an interrupt, and then the script sees the deadline or interrupt error instead of a lock failure.
 
+The timeout applies only where SQLite calls its busy handler. SQLite skips the handler when waiting could deadlock, and the call then fails with `busy` at once, before the timeout expires. The common case is a deferred transaction that has read and then writes while another connection holds the write lock. [SQLite busy handler](https://www.sqlite.org/c3ref/busy_handler.html)
+
+In strict mode, `with_open`, `with_read_only` and `db:transaction` reject an empty options literal (`{}`) passed directly. Leave the options out, or annotate the table first: `local options: sqlite.OpenOptions = {}` for the two openers and `local options: sqlite.TransactionOptions = {}` for `db:transaction`. A literal with a field in it needs no annotation. In a literal that sets both `busy_timeout_ms` and `synchronous`, the checker accepts a wrong type for one of them, such as `synchronous = "off"`, and the call raises an error when it runs. Annotate the table with `sqlite.OpenOptions` to have both checked. [Checker limit #302](https://github.com/joshrotenberg/fino/issues/302)
+
 **Take the write lock first.** `db:transaction(callback, {mode = "immediate"})` starts the transaction with the write lock, waiting up to the busy timeout for it. Use it for any transaction that reads and then writes. A deferred transaction takes the write lock at its first write. If it has already read and another connection holds the write lock, SQLite fails that write at once without waiting, and no busy timeout changes that. An immediate transaction avoids this upgrade failure. Its commit can still meet contention, for example from a reader in rollback-journal mode, and waits up to the busy timeout. `mode = "deferred"` asks for a deferred transaction. Without `mode`, a connection opened by Fino is deferred, and a connection supplied by a Rust host uses the default that host configured. [SQLite transaction modes](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions)
 
 **Tell a lock failure apart.** `sqlite.failure(ctx, err)` takes a value caught by `pcall` and returns `{kind, message}` for a lock failure and `nil` for anything else. It classifies by the primary SQLite result code, through any number of callbacks the error passed.
 
 | `kind` | SQLite code | Meaning |
 | --- | --- | --- |
-| `"busy"` | `SQLITE_BUSY` | Another connection holds the lock and the wait ran out. Retrying is reasonable. |
+| `"busy"` | `SQLITE_BUSY` | Another connection holds the lock. The wait ran out, or SQLite did not wait. Retrying is reasonable. |
 | `"locked"` | `SQLITE_LOCKED` | A conflict inside one connection or between shared-cache connections. Waiting does not help. |
 
 A failure that leaves `db:transaction` has rolled the transaction back, so retry the whole `db:transaction` or `with_open` call and not the single statement.
@@ -68,7 +72,7 @@ end
 
 Script SQL still cannot set these. `PRAGMA busy_timeout`, `BEGIN IMMEDIATE` and every other `PRAGMA` and transaction statement are refused with `not authorized`. One authorizer action covers every pragma, so allowing it would also allow `journal_mode = OFF` and `writable_schema`. A script-issued `BEGIN` or `COMMIT` would break the commit and rollback that `db:transaction` owns. The host sets the wait through SQLite's busy handler API and issues `BEGIN IMMEDIATE` itself.
 
-The bounded wait holds for connections Fino opens and for host connections that opt in. `fino::sqlite::with_connection` leaves the host connection's busy handler in place, so its lock waits follow the host's setting and are not cut short by the Fino deadline. `fino::sqlite::with_connection_with_options` with `ConnectionOptions::default().busy_timeout(duration)` replaces the handler with the bounded one. `with_owned_file` and `with_snapshot` keep their own lock handling. A typed call that passes an empty options literal to these generic functions needs an annotation, such as `local options: sqlite.OpenOptions = {}`.
+The bounded wait holds for connections Fino opens and for host connections that opt in. `fino::sqlite::with_connection` leaves the host connection's busy handler in place, so its lock waits follow the host's setting and are not cut short by the Fino deadline. `fino::sqlite::with_connection_with_options` with `ConnectionOptions::default().busy_timeout(duration)` replaces the handler with the bounded one. `with_owned_file` and `with_snapshot` keep their own lock handling.
 
 ```sh
 cargo run --locked --features sqlite -- crates/fino/examples/sqlite-busy.luau visits.db ada
@@ -117,7 +121,18 @@ A script can set `"delete"` and `"wal"`. Both keep rollback and crash recovery. 
 
 Changing the journal mode needs the file to itself. When another connection has the file open or holds a lock, the switch can fail at once with `database is locked`. SQLite's busy timeout applies only where SQLite invokes the busy handler, and a journal-mode switch is not always such a place. Set the mode when the file is created, before other processes use it.
 
-`with_owned_file` handles refuse `set_journal_mode`, because the owner's locking is built for the mode the file has. They support the schema version methods. On a `with_snapshot` connection every change, including the journal mode and the schema version, applies to the private copy and never to the source. `synchronous` and the other connection settings stay with the host.
+`with_owned_file` handles refuse `set_journal_mode`, because the owner's locking is built for the mode the file has. They support the schema version methods. On a `with_snapshot` connection every change, including the journal mode and the schema version, applies to the private copy and never to the source. The remaining connection settings stay with the host.
+
+**Synchronous level.** Pass `{synchronous = "normal"}` as the options of `with_open` to sync the file to disk less often than the default, `"full"`. The setting belongs to the connection, so pass it at each open. In WAL mode, `"normal"` keeps the file consistent, and a power loss or an operating system crash can undo the most recent commits. In `"delete"` mode, `"normal"` also leaves a small chance that a power loss at the wrong moment corrupts the file on an older filesystem, so use it with WAL. A crash of the Fino process alone loses no commit at either level. `"off"` and every other value raise an error, and script SQL cannot run `PRAGMA synchronous`. `with_read_only` accepts the option, but a connection that never writes has nothing to sync. [SQLite synchronous levels](https://www.sqlite.org/pragma.html#pragma_synchronous)
+
+```luau
+sqlite.with_open(ctx, path, function(db)
+    db:set_journal_mode("wal")
+    db:transaction(function(tx)
+        tx:execute("INSERT INTO visits VALUES (?1, 1)", {name})
+    end)
+end, {synchronous = "normal"})
+```
 
 Use `sqlite.with_read_only(ctx, path, callback, options)` to open the main database file read-only. The callback receives a scoped reader with `query`, `user_version` and `journal_mode`. An embedding host can omit this capability, in which case the wrapper fails before opening the file.
 

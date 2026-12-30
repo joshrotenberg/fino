@@ -1,0 +1,54 @@
+job = "Concurrency and time"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "runs each line in order"
+args = ["20", "echo", "item"]
+stdin = "one\ntwo words\n\n$HOME"
+stdout = "item one\nitem two words\nitem $HOME\n"
+
+[[case]]
+name = "goes on after a failure"
+args = ["50", "sync"]
+stdin = "one\nbad\ntwo\n"
+status = 1
+stdout = "one\ntwo\n"
+stderr_contains = "bad: status 3"
+stubs = { sync = '[ "$1" != bad ] || exit 3; echo "$1"' }
+
+[[case]]
+name = "no input"
+args = ["5", "echo"]
+
+[[case]]
+name = "no command"
+args = ["5"]
+status = 1
+stderr_contains = "usage: rate-limit.luau"
+
+[[case]]
+name = "rate of zero"
+args = ["0", "echo"]
+status = 1
+stderr_contains = "usage: rate-limit.luau"
+
+[[case]]
+name = "waits between two starts"
+args = ["2.5", "{fino}", "gap.luau"]
+stdin = "first\nsecond\n"
+stdout = "first\nsecond\n"
+after = { "first" = "", "second" = "" }
+[case.files]
+# The starts are 0.4 s apart. Half of that leaves room for a slow start of the first run.
+"gap.luau" = """
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local ctx, argv = host.arguments(...)
+fs.write(ctx, argv[1], "")
+local first = assert(fs.metadata(ctx, "first"))
+local this = assert(fs.metadata(ctx, argv[1]))
+local gap = assert(this.modified) - assert(first.modified)
+print(if argv[1] == "first" or gap >= 0.2 then argv[1] else "too early")
+"""

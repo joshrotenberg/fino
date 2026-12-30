@@ -1,0 +1,60 @@
+--!strict
+-- fino: script
+-- Create a project from a template directory, with `{{name}}` filled in.
+-- The name is the last part of DESTINATION. It replaces `{{name}}` in file contents, file
+-- names and directory names. `.git` is not copied. The template is checked before the first write.
+-- Usage: fino new-project.luau TEMPLATE DESTINATION
+-- Replaces: `cp -r template app && grep -rl '{{name}}' app | xargs sed -i 's/{{name}}/app/g'` (shell) or Cookiecutter (Python)
+local fs = require("@fino/fs")
+local fs_walk = require("@fino/fs-walk")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local path = require("@fino/path")
+local ctx, argv = host.arguments(...)
+
+if #argv ~= 2 then
+    error("usage: new-project.luau TEMPLATE DESTINATION", 0)
+end
+local template, destination = argv[1], argv[2]
+local name = path.basename(ctx, destination)
+-- The name ends up in file names and package files, so keep it plain.
+if name == nil or string.match(name, "^%w[%w_-]*$") == nil then
+    error(`the project name must be letters, digits, - and _, not "{name or destination}"`, 0)
+end
+local function fill(text: string): string
+    return (string.gsub(text, "{{name}}", name))
+end
+
+-- Listed and checked before the first write, also because DESTINATION can be inside the template.
+local plan: {{entry: fs_walk.Entry, target: string, text: string?}} = {}
+local sources: {[string]: string} = {}
+for entry in fs.walk(ctx, template) do
+    local relative = string.sub(entry.path, #path.join(ctx, template, "") + 1)
+    if string.find(`/{relative}/`, "[/\\]%.git[/\\]") then continue end
+    local target = path.join(ctx, destination, fill(relative))
+    local text = if entry.kind == "file" then fs.read(ctx, entry.path) else ""
+    if entry.kind ~= "file" and entry.kind ~= "directory" then
+        error(`{entry.path} is a {entry.kind}, and a template can hold only files and directories`, 0)
+    elseif sources[target] ~= nil then
+        error(`{sources[target]} and {entry.path} would both become {target}`, 0)
+    elseif fill(text) ~= text and assert(fs.metadata(ctx, entry.path)).readonly then
+        error(`{entry.path} is read-only, so the name cannot be filled in`, 0)
+    end
+    sources[target] = entry.path
+    table.insert(plan, {entry = entry, target = target, text = if fill(text) ~= text then fill(text) else nil})
+end
+fs.mkdir(ctx, destination)
+local files = 0
+for _, step in plan do
+    if step.entry.kind == "directory" then
+        fs.mkdir(ctx, step.target)
+    else
+        -- Copy first, because fs.write to a new file would lose the executable bit.
+        fs.copy_file(ctx, step.entry.path, step.target)
+        if step.text ~= nil then
+            fs.write(ctx, step.target, step.text)
+        end
+        files += 1
+    end
+end
+io.write_line(ctx, `created {destination} with {files} files`)

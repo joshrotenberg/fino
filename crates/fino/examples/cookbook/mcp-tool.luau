@@ -1,6 +1,7 @@
 --!strict
 -- One MCP tool: count the words in a string.
--- Serve: fino --mcp mcp serve --root . mcp-tool.luau
+-- Usage: fino --mcp mcp serve --root . mcp-tool.luau
+-- Replaces: a FastMCP server with one `@mcp.tool()` function (Python)
 type Args = {text: string}
 
 return {

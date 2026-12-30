@@ -21,7 +21,7 @@ local function readPullRequest(value: unknown): PullRequest
 end
 
 local function fetch(ctx: process.Context, command: process.Args, missingNode: string?): string
-    local result = process.run(ctx, command, {timeout_ms = 30_000, env = {GH_PROMPT_DISABLED = "1"}})
+    local result = process.run(ctx, command, {timeout = 30, env = {GH_PROMPT_DISABLED = "1"}})
     if not result.success then
         local diagnostic = (result.stderr or ""):gsub("%s+$", "")
         if missingNode and diagnostic == "gh: Could not resolve to a node with the global id of '" .. missingNode .. "'" then

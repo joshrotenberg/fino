@@ -1,11 +1,12 @@
 --!strict
 local json = require("@fino/json")
+local check = require("@fino/context-check").check
 
 export type Args = {string}
 export type Progress = {progressToken: string | number, progress: number, total: number?, message: string?}
 export type Options = {command: string, args: Args}
 export type Settings = {
-    read timeout_ms: number?,
+    read timeout: number?,
     read on_progress: ((Progress) -> ())?,
 }
 export type Failure = {
@@ -44,18 +45,21 @@ local function wrap<T>(raw: RawSession, use: (Client) -> T): T
 end
 
 local function with_stdio<T>(ctx: Context, options: Options, use: (Client) -> T, settings: Settings?): T
+    check(ctx, "mcp", "mcp.with_stdio")
     return ctx.mcp.with_stdio(options, function(raw: RawSession): T
         return wrap(raw, use)
     end, settings)
 end
 
 local function with_http<T>(ctx: HttpContext, url: string, use: (Client) -> T, settings: Settings?): T
+    check(ctx, "mcp", "mcp.with_http")
     return ctx.mcp.with_http(url, function(raw: RawSession): T
         return wrap(raw, use)
     end, settings)
 end
 
 local function failure(ctx: ErrorContext, err: unknown): Failure?
+    check(ctx, "mcp", "mcp.failure")
     local classify = ctx.mcp.failure
     return if classify then classify(err) else nil
 end

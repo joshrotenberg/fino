@@ -261,6 +261,7 @@ fn run_suite(
     report: &mut Report,
 ) -> Result<(), Box<dyn Error>> {
     super::with_vm(false, interrupt, |lua| {
+        fino::use_prebuilt_standard_modules(lua);
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = super::cli_context(lua, interrupt, Some(&input), mcp)?;
         #[cfg(not(unix))]
@@ -299,7 +300,11 @@ fn run_suite(
             {
                 continue;
             }
-            let result = case.call::<()>(ctx.clone());
+            let mut result = case.call::<()>(ctx.clone());
+            // An exit ends the case that asked for it, whatever its status, and fails it.
+            if let Some(exit) = interrupt.take_exit() {
+                result = Err(mlua::Error::external(exit));
+            }
             interrupt.check()?;
             let outcome = match result {
                 Ok(()) => {

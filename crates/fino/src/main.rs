@@ -24,7 +24,7 @@ use std::{
 };
 
 use fino::{
-    Entry, InlineLanguage, InterruptHandle, Interrupted, LoadedFile,
+    Entry, InlineLanguage, InterruptHandle, Interrupted, LoadedFile, ScriptExit,
     mlua::{self, ErrorContext, Function, Lua, Table, Value},
 };
 
@@ -70,6 +70,11 @@ fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
         Ok(status) => status,
         Err(e) => {
+            let error = e.downcast_ref::<mlua::Error>();
+            if let Some(exit) = error.and_then(ScriptExit::from_error) {
+                report_exit(exit);
+                return ExitCode::from(exit.status());
+            }
             let message = e.to_string();
             let mut stderr = io::stderr().lock();
             let _ = writeln!(stderr, "{message}");
@@ -78,7 +83,7 @@ fn main() -> ExitCode {
             if message.contains("attempt to modify a readonly table") {
                 let _ = writeln!(stderr, "{READONLY_HINT}");
             }
-            if e.downcast_ref::<mlua::Error>()
+            if error
                 .and_then(mlua::Error::downcast_ref::<Interrupted>)
                 .is_some()
             {
@@ -88,6 +93,23 @@ fn main() -> ExitCode {
             }
         }
     }
+}
+
+/// Report a script's exit. Output errors do not change the status it chose.
+fn report_exit(exit: &ScriptExit) {
+    let _ = io::stdout().lock().flush();
+    if let Some(line) = exit_line(exit) {
+        let _ = io::stderr().lock().write_all(&line);
+    }
+}
+
+/// A script's exit message, ending in a newline.
+fn exit_line(exit: &ScriptExit) -> Option<Vec<u8>> {
+    let mut line = exit.message()?.to_vec();
+    if !line.ends_with(b"\n") {
+        line.push(b'\n');
+    }
+    Some(line)
 }
 
 fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
@@ -119,7 +141,9 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         .with_lune_fs()
         .with_lune_process();
     match first.to_str() {
-        Some("--help" | "-h") if rest.is_empty() => writeln!(io::stdout().lock(), "{USAGE}")?,
+        Some("--help" | "-h" | "help") if rest.is_empty() => {
+            writeln!(io::stdout().lock(), "{USAGE}")?
+        }
         Some("--version" | "-V") if rest.is_empty() => {
             writeln!(io::stdout().lock(), "fino {}", env!("CARGO_PKG_VERSION"))?
         }
@@ -368,8 +392,9 @@ fn run(
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
     with_runtime(interactive, |lua, interrupt| {
+        fino::use_prebuilt_standard_modules(lua);
         if !interactive && !matches!(program, Program::Inline(..)) {
-            cli_repl::install_batch_print(lua)?;
+            install_batch_print(lua)?;
         }
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
@@ -382,6 +407,16 @@ fn run(
             ctx,
         )
     })
+}
+
+/// Installs the batch printer in a VM that compiles to native code.
+fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
+    // The printer is a few lines of Luau around a host call. Compiling them
+    // to native code costs each start about 0.2 ms and returns nothing.
+    lua.enable_jit(false);
+    let installed = cli_repl::install_batch_print(lua);
+    lua.enable_jit(true);
+    installed
 }
 
 fn with_runtime(
@@ -398,7 +433,7 @@ fn with_vm<T>(
     execute: impl FnOnce(&Lua) -> Result<T, Box<dyn Error>>,
 ) -> Result<T, Box<dyn Error>> {
     let lua = Lua::new();
-    lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
+    lua.set_compiler(fino::standard_module_compiler());
     fino::freeze_builtins(&lua)?;
     if interactive {
         cli_repl::install_print(&lua)?;
@@ -584,7 +619,15 @@ fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
             });
             interrupt.check()?;
             if let Err(error) = result {
-                writeln!(io::stderr().lock(), "{error}")?;
+                match error
+                    .downcast_ref::<mlua::Error>()
+                    .and_then(ScriptExit::from_error)
+                {
+                    Some(exit) => {
+                        report_exit(exit);
+                    }
+                    None => writeln!(io::stderr().lock(), "{error}")?,
+                }
             }
             watcher.wait(&interrupt)?;
         }
@@ -612,7 +655,8 @@ fn run_project_plan(
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
     with_vm(false, interrupt, |lua| {
-        cli_repl::install_batch_print(lua)?;
+        fino::use_prebuilt_standard_modules(lua);
+        install_batch_print(lua)?;
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
         interrupt.run(|| {
@@ -626,7 +670,15 @@ fn run_project_plan(
                     let (function, _) = entry_function(lua, file, entry, select)?;
                     function.call::<()>((&ctx, arguments(lua, args)?))
                 };
-                execute().with_context(|_| format!("project task {name:?}"))?;
+                let result = execute();
+                match interrupt.take_exit() {
+                    // Status 0 completes this task. The tasks that depend on it still run.
+                    Some(exit) if exit.status() == 0 => {
+                        report_exit(&exit);
+                    }
+                    Some(exit) => return Err(mlua::Error::external(exit)),
+                    None => result.with_context(|_| format!("project task {name:?}"))?,
+                }
             }
             Ok(())
         })?;
@@ -667,7 +719,27 @@ fn cli_context(
         input.install(lua, &io)?;
     }
     ctx.raw_set("io", io)?;
-    ctx.raw_set("env", fino::environment(lua, |name| env::var_os(name))?)?;
+    let environment = fino::environment(lua, |name| env::var_os(name))?;
+    environment.raw_set(
+        "names",
+        lua.create_function(|lua, ()| {
+            let mut names = Vec::new();
+            for (name, _) in env::vars_os() {
+                let name = name.into_string().map_err(|_| {
+                    mlua::Error::runtime("env.names: environment contains a non-UTF-8 name")
+                })?;
+                // Windows stores per-drive working directories as entries like =C:.
+                if cfg!(windows)
+                    && matches!(name.as_bytes(), [b'=', b'A'..=b'Z' | b'a'..=b'z', b':'])
+                {
+                    continue;
+                }
+                names.push(name);
+            }
+            lua.create_sequence_from(names)
+        })?,
+    )?;
+    ctx.raw_set("env", environment)?;
     #[cfg(feature = "sqlite")]
     fino::sqlite::install(lua, &ctx)?;
     #[cfg(feature = "mcp")]

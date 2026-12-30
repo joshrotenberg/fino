@@ -1,0 +1,57 @@
+job = "Testing, MCP and small tools"
+
+[[case]]
+name = "all passed"
+stdin = """
+{"Time":"2026-01-02T03:04:05Z","Action":"start","Package":"shop/cart"}
+{"Action":"run","Package":"shop/cart","Test":"TestAdd"}
+{"Action":"output","Package":"shop/cart","Test":"TestAdd","Output":"=== RUN   TestAdd\\n"}
+{"Action":"pass","Package":"shop/cart","Test":"TestAdd","Elapsed":0.5}
+{"Action":"skip","Package":"shop/cart","Test":"TestSlow","Elapsed":0}
+{"Action":"pass","Package":"shop/cart","Elapsed":0.75}
+{"Action":"skip","Package":"shop/docs","Elapsed":0}
+"""
+stdout = "1 passed, 0 failed, 1 skipped in 0.75s\n"
+
+[[case]]
+name = "failed tests and a package that does not build"
+stdin = """
+{"Action":"fail","Package":"shop/cart","Test":"TestAdd/two items","Elapsed":0.02}
+{"Action":"fail","Package":"shop/cart","Test":"TestAdd","Elapsed":0.02}
+{"Action":"pass","Package":"shop/cart","Test":"TestTotal","Elapsed":0}
+{"Action":"fail","Package":"shop/cart","Elapsed":1.25}
+{"Action":"fail","Package":"shop/pay","Elapsed":0}
+"""
+stdout = """
+FAIL shop/cart TestAdd/two items (0.02s)
+FAIL shop/cart TestAdd (0.02s)
+FAIL shop/pay (no test result)
+1 passed, 2 failed, 0 skipped in 1.25s
+"""
+status = 1
+stderr_contains = "2 tests and 1 packages failed"
+
+[[case]]
+name = "line that is not JSON"
+stdin = "ok  \tshop/cart\t0.75s\n"
+status = 1
+stderr_contains = "line 1 is not a JSON event: ok"
+
+[[case]]
+name = "no input"
+stdin = ""
+status = 1
+stderr_contains = "no finished package on standard input"
+
+[[case]]
+name = "run that was cut off"
+stdin = """
+{"Action":"start","Package":"shop/cart"}
+{"Action":"pass","Package":"shop/cart","Test":"TestAdd","Elapsed":0.5}
+{"Action":"pass","Package":"shop/cart","Elapsed":0.75}
+{"Action":"start","Package":"shop/tax"}
+{"Action":"start","Package":"shop/pay"}
+{"Action":"run","Package":"shop/pay","Test":"TestCard"}
+"""
+status = 1
+stderr_contains = "the test run was cut off, no result for shop/pay, shop/tax"

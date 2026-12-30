@@ -1,0 +1,34 @@
+job = "Processes and pipelines"
+platforms = ["linux", "macos"]
+
+# The commands change the watched file themselves, so no case depends on timing.
+[[case]]
+name = "runs again after a change and ends when the file is removed"
+args = ["notes.md", "build", "html"]
+files = { "notes.md" = "x\n" }
+stdout = "html 1\nhtml 2\nhtml 3\nnotes.md was removed\n"
+gone = ["notes.md"]
+timeout_s = 20
+stubs = { build = 'n=$(($(wc -l < notes.md))); echo "$1 $n"; if [ "$n" -lt 3 ]; then echo x >> notes.md; else rm notes.md; fi' }
+
+[[case]]
+name = "goes on after a failure, in another directory"
+args = ["my docs/a.md", "build"]
+files = { "my docs/a.md" = "x\n" }
+stdout = "run 1\nrun 2\nmy docs/a.md was removed\n"
+stderr_contains = "build failed with status 2"
+gone = ["my docs/a.md"]
+timeout_s = 20
+stubs = { build = 'f="my docs/a.md"; n=$(($(wc -l < "$f"))); echo "run $n"; if [ "$n" -lt 2 ]; then echo x >> "$f"; exit 2; else rm "$f"; fi' }
+
+[[case]]
+name = "file that does not exist"
+args = ["notes.md", "true"]
+status = 1
+stderr_contains = "notes.md does not exist"
+
+[[case]]
+name = "no command"
+args = ["notes.md"]
+status = 1
+stderr_contains = "usage: watch-run.luau"
