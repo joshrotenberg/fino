@@ -1,50 +1,60 @@
 --!strict
 -- fino: script
 -- Rebuild the table of contents between two markers in a Markdown file.
--- The markers are the lines <!-- toc --> and <!-- /toc -->.
+-- The markers are the lines <!-- toc --> and <!-- /toc --> or <!-- tocstop -->. Headings start with #.
+-- Anchors follow GitHub, but Fino lowercases only A to Z, so the anchor of "Über" differs.
 -- Usage: fino markdown-toc.luau FILE
 -- Replaces: `npx markdown-toc -i README.md` (Node.js)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local regex = require("@fino/regex")
 local ctx, argv = host.arguments(...)
-
 local file = argv[1] or error("usage: markdown-toc.luau FILE")
-local before: {string}, after: {string} = {}, {}
-local links: {string} = {}
-local used: {[string]: number} = {}
-local fenced = false
-local place = "before"
-
-for _, line in fs.read_lines(ctx, file) do
-    if place == "inside" and line ~= "<!-- /toc -->" then
+local out: {string}, links: {string}, used: {[string]: number} = {}, {}, {}
+local fence: string?, place, first, ending = nil, "before", 0, ""
+local function anchor(title: string): string
+    local slug = string.gsub(string.lower(title), utf8.charpattern, function(char)
+        local word = string.match(char, "[%w_-]") or (#char > 1 and regex.find("\\w", char))
+        return if char == " " then "-" elseif word then char else ""
+    end)
+    local unique = slug
+    while used[unique] ~= nil do
+        used[slug] += 1
+        unique = `{slug}-{used[slug]}`
+    end
+    used[unique] = 0
+    return unique
+end
+for _, raw in string.split(fs.read(ctx, file), "\n") do
+    local line = string.gsub(raw, "\r$", "")
+    if place == "inside" and line ~= "<!-- /toc -->" and line ~= "<!-- tocstop -->" then
         continue
     end
-    if line == "<!-- toc -->" and not fenced then
-        place = "inside"
-        table.insert(before, line)
-        continue
-    elseif place == "inside" then
-        place = "after"
+    place = if place == "inside" then "after" else place
+    table.insert(out, raw)
+    if line == "<!-- toc -->" and place == "before" and fence == nil then
+        place, first, ending = "inside", #out + 1, string.sub(raw, #line + 1)
     end
-    table.insert(if place == "before" then before else after, line)
-
-    if string.sub(line, 1, 3) == "```" then
-        fenced = not fenced
+    -- A fence ends with the same characters, at least as many, and nothing after them.
+    local mark, info = string.match(line, "^%s*([`~][`~][`~]+)%s*(.*)$")
+    if mark ~= nil and fence ~= nil and string.sub(mark, 1, #fence) == fence and info == "" then
+        fence = nil
+    elseif mark ~= nil and fence == nil and not string.find(info or "", "`", 1, true) then
+        fence = mark
     end
-    local marks, title = string.match(line, "^(##+) +(.-) *#*$")
-    if not fenced and marks ~= nil and title ~= nil then
-        -- GitHub drops punctuation, joins words with dashes and numbers repeats.
-        local slug = string.gsub(string.gsub(string.lower(title), "[^%w%s_\128-\255-]", ""), "%s", "-")
-        local count = used[slug] or 0
-        used[slug] = count + 1
-        local anchor = if count > 0 then `{slug}-{count}` else slug
-        table.insert(links, `{string.rep("  ", #marks - 2)}- [{title}](#{anchor})`)
+    local marks, heading = string.match(line, "^(#+)%s+(.-)%s*$")
+    if fence == nil and marks ~= nil and heading ~= nil then
+        -- Drop closing marks and images, and keep only the text of links.
+        local title = string.gsub(string.gsub(heading, "%s+#+$", ""), "!%[[^%]]*%]%([^)]*%)%s*", "")
+        title = string.gsub(title, "%[([^%]]*)%]%([^)]*%)", "%1")
+        local target = anchor(title)
+        if #marks > 1 then
+            table.insert(links, `{string.rep("  ", #marks - 2)}- [{title}](#{target}){ending}`)
+        end
     end
 end
-if place ~= "after" then
-    error(`{file} needs the lines <!-- toc --> and <!-- /toc -->`)
-end
-
-fs.write(ctx, file, `{table.concat(before, "\n")}\n{table.concat(links, "\n")}\n{table.concat(after, "\n")}\n`)
+assert(place == "after", `{file} needs the lines <!-- toc --> and <!-- /toc -->`)
+table.move(out, first, #out, first + #links)
+fs.write(ctx, file, table.concat(table.move(links, 1, #links, first, out), "\n"))
 io.write_line(ctx, `{file}: {#links} headings`)
