@@ -775,6 +775,10 @@ fn intact_builtins(lua: &Lua) -> mlua::Result<Option<Table>> {
 /// replacement that is already there when the builtins are frozen is taken
 /// for the builtin, while Luau's fast calls run the original.
 ///
+/// A metatable the host gave a library stays in place. If its `__index`
+/// supplies a member, a module reads that member once, when it loads, and
+/// keeps the value. Change such a member before the modules that use it load.
+///
 /// Modules in a VM that is in mlua's sandbox mode keep looking builtins up
 /// as they run.
 ///
@@ -800,6 +804,31 @@ pub fn freeze_builtins(lua: &Lua) -> mlua::Result<()> {
     // Lets the loader bind imports to this table. See `load_chunk`.
     builtins.set_safeenv(true);
     lua.set_named_registry_value(FROZEN_BUILTINS, builtins)
+}
+
+/// Put the frozen builtins back under their names in the global table, where
+/// a script has assigned or removed one. Modules that load afterwards run on
+/// Luau's fast paths again.
+///
+/// A host that runs separate requests in one VM can call this between them,
+/// so that one request cannot replace a builtin for the next. It does nothing
+/// in a VM whose builtins are not frozen.
+pub fn restore_builtins(lua: &Lua) -> mlua::Result<()> {
+    let Some(builtins) = frozen_builtins(lua)? else {
+        return Ok(());
+    };
+    let globals = lua.globals();
+    let readonly = globals.is_readonly();
+    for name in BUILTIN_LIBRARIES.into_iter().chain(BUILTIN_FUNCTIONS) {
+        let builtin: Value = builtins.raw_get(name)?;
+        if globals.raw_get::<Value>(name)? != builtin {
+            // A script may have frozen the global table after its change.
+            globals.set_readonly(false);
+            globals.raw_set(name, builtin)?;
+        }
+    }
+    globals.set_readonly(readonly);
+    Ok(())
 }
 
 /// Compile a chunk that will run in a module environment.

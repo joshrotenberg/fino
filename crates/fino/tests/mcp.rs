@@ -269,19 +269,38 @@ end)
 return {
     tool = {
         name = "patch",
-        description = "Try to replace string.upper.",
-        input = {type = "object", additionalProperties = false},
+        description = "Try to replace string.upper, and replace builtin names in _G.",
+        input = {
+            type = "object",
+            properties = {fail = {type = "boolean"}},
+            additionalProperties = false,
+        },
         output = {
             type = "object",
-            properties = {replaced = {type = "boolean"}, upper = {type = "string"}},
-            required = {"replaced", "upper"},
+            properties = {
+                replaced = {type = "boolean"},
+                upper = {type = "string"},
+                found = {type = "string"},
+                left = {type = "string"},
+            },
+            required = {"replaced", "upper", "found", "left"},
         },
     },
-    run = function()
+    run = function(args)
         local replaced = pcall(function()
             string.upper = function() return "patched" end
         end)
-        return {replaced = replaced, upper = string.upper("a") .. ("b"):upper()}
+        -- What an earlier call left under the builtins' names.
+        local found = rawget(_G, "type")(1) .. " " .. tostring(rawget(_G, "string") == string)
+        _G.type = function() return "patched" end
+        _G.string = {}
+        if args.fail then error("failed after replacing builtins") end
+        return {
+            replaced = replaced,
+            upper = string.upper("a") .. ("b"):upper(),
+            found = found,
+            left = _G.type(1) .. " " .. tostring(rawget(_G, "string") == string),
+        }
     end,
 }
 "#,
@@ -296,9 +315,15 @@ local ctx, argv = ...
 local serve = {"--mcp", "mcp", "serve", "--root", argv[2], argv[3]}
 return mcp.with_stdio(ctx, {command = argv[1], args = serve}, function(client)
     local calls = 0
-    for _ = 1, 2 do
-        local result = assert(client.call_tool("patch", {}).structuredContent)
-        assert(result.replaced == false and result.upper == "AB")
+    for call = 1, 4 do
+        if call == 3 then
+            assert(client.call_tool("patch", {fail = true}).isError)
+        else
+            local result = assert(client.call_tool("patch", {}).structuredContent)
+            assert(result.replaced == false and result.upper == "AB")
+            assert(result.found == "number true", result.found)
+            assert(result.left == "patched false", result.left)
+        end
         calls += 1
     end
     return calls
