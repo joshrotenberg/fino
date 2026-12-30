@@ -13,18 +13,21 @@ local READY = 1 -- due now, in arrival order
 local TIMER = 2 -- in the deadline heap
 local PARKED = 3 -- waiting for a host event
 
+-- A field that can be empty holds false, never nil. The collector retires
+-- the key of a nil field, and the next write then has to rebuild the table.
 type Task = {
     worker: thread,
     state: number,
     deadline: number,
     order: number,
-    started: number?,
+    -- When the task began its timed wait.
+    started: number | false,
     -- Heap position of a timer, or the slot of a parked task.
     index: number,
     -- The host event that parked or woke the task.
     event: any,
     -- Runs when the task is cancelled while it waits for a host event.
-    abandon: (() -> ())?,
+    abandon: (() -> ()) | false,
 }
 
 local WAIT = {}
@@ -149,7 +152,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     -- Queue a task for `now + seconds`. The clock never runs backwards, so
     -- tasks due at the current reading already arrive in (deadline, order)
     -- sequence and skip the heap.
-    local function schedule(task: Task, now: number, seconds: number, started: number?)
+    local function schedule(task: Task, now: number, seconds: number, started: number | false)
         local deadline = now + seconds
         if not (deadline < math.huge) then
             error(DEADLINE_RANGE)
@@ -173,11 +176,11 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         assert(abandon == nil or type(abandon) == "function", "task event cleanup must be a function")
         local host = events
         if host == nil then
-            schedule(task, readClock(), EVENT_POLL, nil)
+            schedule(task, readClock(), EVENT_POLL, false)
         else
             slots += 1
             if host.arm(owner, event, slots) then
-                schedule(task, readClock(), 0, nil)
+                schedule(task, readClock(), 0, false)
             else
                 task.state = PARKED
                 task.index = slots
@@ -186,7 +189,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             end
             task.event = event
         end
-        task.abandon = abandon
+        task.abandon = abandon or false
     end
 
     local function wake(woken: number)
@@ -201,7 +204,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             if task ~= nil then
                 parked[slot] = nil
                 parkedCount -= 1
-                schedule(task, now, 0, nil)
+                schedule(task, now, 0, false)
             end
         end
     end
@@ -209,11 +212,11 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     local function resume(task: Task, elapsed: number?, driver: boolean)
         local worker = task.worker
         task.state = IDLE
-        if task.event ~= nil then
-            task.event = nil
+        if task.event then
+            task.event = false
         end
-        if task.abandon ~= nil then
-            task.abandon = nil
+        if task.abandon then
+            task.abandon = false
         end
         local ok, yielded, detail, abandon = resumeWorker(worker, elapsed)
         if not ok then
@@ -282,20 +285,20 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             if host ~= nil then
                 host.disarm(owner, task.event, task.index)
             end
-        elseif task.event ~= nil and host ~= nil then
+        elseif task.event and host ~= nil then
             -- The event already chose this task. Offer it to another waiter.
             host.pass(task.event)
         end
         -- A ready task leaves its queue when the driver reaches it.
         task.state = IDLE
         local abandon = task.abandon
-        task.event = nil
-        task.abandon = nil
+        task.event = false
+        task.abandon = false
         local worker = task.worker
         tasks[worker] = nil
         taskScopes[worker] = nil
         close(worker)
-        if abandon ~= nil then
+        if abandon then
             abandon()
         end
         return true
@@ -311,10 +314,10 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             state = IDLE,
             deadline = 0,
             order = 0,
-            started = nil,
+            started = false,
             index = 0,
-            event = nil,
-            abandon = nil,
+            event = false,
+            abandon = false,
         }
         tasks[worker] = task
         taskScopes[worker] = scope
@@ -337,7 +340,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             error(DURATION_RANGE)
         end
         local task, handle = makeTask(callback)
-        schedule(task, readClock(), seconds, nil)
+        schedule(task, readClock(), seconds, false)
         return handle
     end
 
@@ -397,10 +400,10 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             state = IDLE,
             deadline = 0,
             order = 0,
-            started = nil,
+            started = false,
             index = 0,
-            event = nil,
-            abandon = nil,
+            event = false,
+            abandon = false,
         }
         tasks[root] = rootTask
         taskScopes[root] = scope
@@ -481,7 +484,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
                 removeTimer(job)
             end
             local started = job.started
-            resume(job, if started ~= nil then now - started else nil, true)
+            resume(job, if started then now - started else nil, true)
         end
     end
 
