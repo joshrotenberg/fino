@@ -11,9 +11,9 @@ Fino embeds upstream Luau, including its compiler and native codegen, through `m
 - **Bun** is the workflow reference for one installed command that manages a project, runs tasks and tests, watches changes, installs dependencies, and produces an executable. Fino applies those workflows to Luau.
 - **Agent tools** extend those workflows with machine-readable diagnostics and schemas, tool discovery and serving, sessions and event streams, independent review, and isolated execution.
 
-The milestone covers the runtime libraries of the pinned releases, with the globals, module resolution, embedding, CLI commands and executable build output that scripts for them rely on. The starting references are Lune 0.11.2 and Lute 1.0.0.
+The milestone covers the runtime libraries of the pinned releases, including Lute's syntax and VM libraries. It also covers their globals, module resolution, supported embedding, CLI commands and flags, and executable build output. The starting references are Lune 0.11.2 and Lute 1.0.0.
 
-Lune's Roblox asset tools, linting, source transforms and formatting are out of scope until a script needs one of them. Existing tools already work next to Fino for [lint and transforms](lint-transforms.md) and for [formatting](formatting.md).
+Lune's Roblox asset tools, linting, source transforms and formatting are left out until a script needs one of them. Existing tools already work next to Fino for [lint and transforms](lint-transforms.md) and for [formatting](formatting.md).
 
 Record new upstream releases and their capability changes before moving the reference pins. [Release pins and compatibility fixtures](runtime-compatibility.md) · [Lune API reference](https://lune-org.github.io/docs/api-reference/fs/) · [Lute standard library](https://lute.luau.org/std/) · [Lute CLI](https://lute.luau.org/cli/)
 

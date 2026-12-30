@@ -1,6 +1,6 @@
 # Lune and Lute compatibility inventory
 
-This is the starting inventory for coverage of the runtime libraries in the pinned releases. The library table records families. Individual commands, APIs, supported platforms, and migration paths are tracked as their fixtures are added. The current fixtures compare filesystem and path operations, subprocesses, scheduling, and loopback HTTP in plain Luau. They run on macOS arm64 and use disposable files, a Python child process, and loopback-only listeners. Fino provides the read-only `@lune/fs` adapter. [Milestone criteria](runtime-plan.md#lune-and-lute-coverage) · [Tracking issue #8](https://github.com/joshrotenberg/fino/issues/8)
+This is the starting inventory for coverage of the runtime libraries in the pinned releases. The library table records families. Individual commands, APIs, supported platforms, and migration paths are tracked as their fixtures are added. The current fixtures compare filesystem and path operations, subprocesses, scheduling, and loopback HTTP in plain Luau. They run on macOS arm64 and use disposable files, a Python child process, and loopback-only listeners. Fino provides the read-only `@lune/fs` adapter and `exec` from `@lune/process`. [Milestone criteria](runtime-plan.md#lune-and-lute-coverage) · [Tracking issue #8](https://github.com/joshrotenberg/fino/issues/8)
 
 ## Release pins
 
