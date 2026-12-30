@@ -247,7 +247,31 @@ fn a_single_published_artifact_keeps_the_configured_deadline() -> io::Result<()>
     assert_eq!(result["structuredContent"]["calls"], 3);
 
     server.start_busy_call(5);
-    server.stop_within(Duration::from_secs(8))
+    server.stop_within(Duration::from_secs(8))?;
+
+    // Before timeout_ms was reserved, an artifact could bundle an extra tool
+    // field that the publisher omitted from its version-one manifest.
+    let bytes = fs::read(&artifact)?;
+    let header_len = 12;
+    let length = u32::from_le_bytes(bytes[8..header_len].try_into().unwrap()) as usize;
+    let source_offset = header_len + length;
+    let mut legacy: Value = serde_json::from_slice(&bytes[header_len..source_offset]).unwrap();
+    legacy["tool"].as_object_mut().unwrap().remove("timeout_ms");
+    let legacy = serde_json::to_vec(&legacy).unwrap();
+    let mut legacy_bytes = bytes[..8].to_vec();
+    legacy_bytes.extend(u32::try_from(legacy.len()).unwrap().to_le_bytes());
+    legacy_bytes.extend(legacy);
+    legacy_bytes.extend(&bytes[source_offset..]);
+    fs::write(&artifact, legacy_bytes)?;
+    let mut server = Server::start(
+        Command::new(FINO)
+            .args(["--mcp", "mcp", "serve", "--artifact"])
+            .arg(&artifact),
+    )?;
+    server.initialize();
+    let result = server.request(2, "tools/call", json!({"name":"slow", "arguments":{}}));
+    assert_eq!(result["structuredContent"]["calls"], 1);
+    server.stop()
 }
 
 #[test]

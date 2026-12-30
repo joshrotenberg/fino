@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     error::Error,
     fs::File,
     io::{self, Write},
@@ -150,7 +151,23 @@ fn execute(lua: &Lua, ctx: &Table, handler: &Function, call: Call, deadline: Dur
         cancelled,
         interrupt,
     } = call;
-    interrupt.install_vm_hook(lua);
+    let check = interrupt.clone();
+    let last_delivery = Cell::new(None::<Instant>);
+    // Keep checking a sticky cancellation if the tool catches the first error.
+    // Leave Luau time to unwind before raising the same error again.
+    lua.set_interrupt(move |_| {
+        if last_delivery
+            .get()
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(5))
+        {
+            return Ok(mlua::VmState::Continue);
+        }
+        if let Err(error) = check.check() {
+            last_delivery.set(Some(Instant::now()));
+            return Err(error);
+        }
+        Ok(mlua::VmState::Continue)
+    });
     let result = interrupt.run_until(Instant::now() + deadline, || {
         if cancelled.is_cancelled() || peer.is_cancelled() {
             return Err(mlua::Error::external(Interrupted));
@@ -164,7 +181,7 @@ fn execute(lua: &Lua, ctx: &Table, handler: &Function, call: Call, deadline: Dur
         }
         Ok(output)
     });
-    interrupt.remove_vm_hook(lua);
+    lua.remove_interrupt();
     let result = match fino::restore_builtins(lua).and(result) {
         Ok(value) => CallToolResult::json(value),
         Err(error) if error.downcast_ref::<DeadlineExceeded>().is_some() => {

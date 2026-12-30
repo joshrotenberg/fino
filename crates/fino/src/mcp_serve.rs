@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use fino::mlua::{Function, Lua, LuaSerdeExt, Table};
+use fino::mlua::{Function, Lua, LuaSerdeExt, Table, Value};
 use rustix::fs::{self, CWD, FileType, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -55,7 +55,24 @@ struct Definition {
 
 impl Definition {
     fn read(lua: &Lua, module: &Table) -> Result<(Self, Function), Box<dyn Error>> {
-        let definition: Self = lua.from_value(module.raw_get("tool")?)?;
+        Self::read_with_timeout(lua, module, true)
+    }
+
+    fn read_with_timeout(
+        lua: &Lua,
+        module: &Table,
+        honor_timeout: bool,
+    ) -> Result<(Self, Function), Box<dyn Error>> {
+        let mut tool: Table = module.raw_get("tool")?;
+        if !honor_timeout {
+            // Earlier version-one manifests did not record timeout metadata.
+            let legacy = lua.create_table()?;
+            for field in ["name", "description", "input", "output"] {
+                legacy.raw_set(field, tool.raw_get::<Value>(field)?)?;
+            }
+            tool = legacy;
+        }
+        let definition: Self = lua.from_value(Value::Table(tool))?;
         let handler = module.raw_get("run")?;
         if definition
             .timeout_ms

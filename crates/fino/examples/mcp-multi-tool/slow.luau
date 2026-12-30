@@ -1,6 +1,11 @@
 --!strict
 local calls = 0
 
+local function spin()
+    while true do
+    end
+end
+
 return {
     tool = {
         name = "slow",
@@ -13,8 +18,9 @@ return {
         calls += 1
         if args.busy then
             print("slow tool started")
-            while true do
-            end
+            -- Catch the first interrupt to exercise repeated delivery.
+            pcall(spin)
+            spin()
         end
         return {calls = calls}
     end,
