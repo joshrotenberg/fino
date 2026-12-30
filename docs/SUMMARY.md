@@ -10,9 +10,10 @@
 
 # Everyday tasks
 
-- [Arguments, input and output](guide/arguments.md)
+- [Arguments, environment, input and output](guide/arguments.md)
 - [Files and directories](guide/files.md)
 - [Run commands](guide/commands.md)
+- [Run things at the same time, wait and set time limits](guide/concurrency.md)
 - [JSON](guide/json.md)
 - [CSV](guide/csv.md)
 - [TOML and YAML](guide/toml-yaml.md)
@@ -34,6 +35,8 @@
 # In detail
 
 - [Builtins are read-only](guide/builtins.md)
+- [Environment, input and output in detail](guide/input-output-details.md)
+- [Example programs in the repository](guide/repository-examples.md)
 - [Filesystem operations](filesystem-operations.md)
 - [Live child handles](live-child.md)
 - [Scoped tasks](task-scheduler.md)

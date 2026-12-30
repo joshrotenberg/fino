@@ -14,7 +14,7 @@ local host = require("@fino/host")
 local ctx = host.arguments(...)
 
 print("starting")
-fs.copy_file(ctx, "data.db", "data.bak")
+fs.copy_file(ctx, "notes.txt", "notes.bak", {overwrite = true})
 print("copied")
 ```
 
@@ -37,7 +37,7 @@ The error goes to standard error with a stack traceback, and the exit status is 
 <!-- sample: stderr -->
 
 ```text
-runtime error: fs.copy_file "data.db" to "data.bak": No such file or directory (os error 2)
+runtime error: fs.copy_file "notes.txt" to "notes.bak": No such file or directory (os error 2)
 stack traceback:
 ...
 ```
@@ -124,6 +124,8 @@ end
 ```text
 using the defaults: runtime error: fs.read "settings.txt": No such file or directory (os error 2)
 ```
+
+`fino check` can reject `pcall(f, ...)` when `f` has optional parameters that you leave out. Put the call in a function instead: `pcall(function() return process.run(ctx, argv) end)`.
 
 When you only want to know whether a file exists, `fs.metadata(ctx, path)` returns `nil` for a missing path and needs no `pcall`.
 

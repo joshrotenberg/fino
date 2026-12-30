@@ -41,11 +41,31 @@ Start every script with `--!strict`. Then the checker infers types everywhere an
 
 `fino FILE` does not run the checker. A script with a type error still starts, and fails only when it reaches the mistake. Run `fino check` first, for example in CI.
 
+`fino check` takes one file. To check several, loop over them and remember a failure. Without `status`, the loop would report only the result of the last file. Save this as `check-all.sh`.
+
+<!-- sample: file=check-all.sh -->
+
 ```sh
-printf -- '--!strict\nprint("ok")\n' > tidy.luau
-for script in tidy.luau; do
-    fino check "$script"
+status=0
+for script in *.luau; do
+    fino check "$script" || status=1
 done
+exit "$status"
+```
+
+The directory has the faulty `total.luau` and a correct script that is checked after it.
+
+<!-- sample: fails=1 -->
+
+```sh
+printf -- '--!strict\nprint("ok")\n' > zebra.luau
+sh check-all.sh
+```
+
+<!-- sample: stderr -->
+
+```text
+total.luau:7:15: TypeError: Key 'read_line' not found in table ...
 ```
 
 ## Say what a value is

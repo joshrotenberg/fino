@@ -65,7 +65,7 @@ hello, Ada
 What the first lines do:
 
 - `--!strict` turns on full type checking for `fino check`.
-- `-- fino: script` marks the file as a script that receives values from Fino. Without the marker the script still runs, but `...` is empty.
+- `-- fino: script` marks the file as a script that receives values from Fino. Without the marker the script still runs, but `...` is empty. Keep it above other comments, or it has no effect. [Scripts and modules](scripts.md) has the exact rule.
 - `require` loads a module. Names that start with `@fino/` are part of the binary.
 - `host.arguments(...)` returns two values. `argv` is the list of arguments, and `argv[1]` is the first one, because Luau counts from 1. `ctx` is the context: the script's access to files, processes, the network and the terminal.
 
@@ -114,6 +114,8 @@ Grace
 ```
 
 The last line uses string interpolation: in a string between backticks, `{...}` is replaced by the value of the expression.
+
+This script reads the whole file and writes it back, which is fine while one person runs it. If two runs overlap, one name can be lost. [Add to a file from several runs](files.md#add-to-a-file-from-several-runs)
 
 ## See what a failure looks like
 

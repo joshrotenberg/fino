@@ -11,7 +11,9 @@ rustup toolchain install 1.100.1
 cargo +1.100.1 build --release --locked -p fino --bin fino --features mcp,sqlite
 ```
 
-The binary is `target/release/fino`. Copy it to a directory on your `PATH`, for example `~/.local/bin`. It needs no other files. The rest of this book calls it `fino`.
+The binary is `target/release/fino`. Copy it to a directory on your `PATH`, for example `~/.local/bin`. The rest of this book calls it `fino`.
+
+The binary needs no other files from the checkout. On Linux it uses the C and C++ libraries of the system: glibc, `libstdc++` and `libgcc_s`. It needs a glibc at least as new as the symbols it was linked against, so build on the oldest distribution you want to support. A debug build made on Ubuntu 24.04 needs glibc 2.39. Alpine Linux has no glibc, so such a build does not run there. Run `ldd` on the binary to list the libraries.
 
 ```sh
 fino --version

@@ -28,7 +28,32 @@ Each call compiles a Rust regex and searches one UTF-8 string. Unicode classes, 
 
 ## Convert timestamps
 
-`os.time()` returns the current time in seconds and `os.date` formats it. `@fino/time` converts RFC 3339 timestamps.
+`os.time()` returns the current time in seconds and `os.date` formats it. `os.date` uses the local time zone. A `!` at the start of the format selects UTC.
+
+```luau
+--!strict
+local time = require("@fino/time")
+
+local today = os.date("%Y-%m-%d")
+local file = `backup-{today}.txt`
+print(file)
+
+local day = 24 * 60 * 60
+local noon = 1798632000
+print(os.date("!%Y-%m-%d %H:%M", noon), os.date("!%Y-%m-%d", noon - day))
+print(time.format_rfc3339(noon * 1000))
+assert(time.format_rfc3339(os.time() * 1000) ~= "")
+```
+
+<!-- sample: output -->
+
+```text
+backup-...-...-....txt
+2026-12-30 12:00	2026-12-29
+2026-12-30T12:00:00Z
+```
+
+`os.time() - day` is the same time yesterday. `@fino/time` converts RFC 3339 timestamps, which many APIs use. It counts milliseconds, so multiply seconds by 1000.
 
 `require("@fino/time").parse_rfc3339(text)` returns signed Unix milliseconds. `format_rfc3339(millis)` returns a UTC timestamp with uppercase `T` and `Z`, omitting zero fractional seconds and trimming trailing fractional zeros. Both operations are deterministic in the CLI and a caller-owned VM.
 

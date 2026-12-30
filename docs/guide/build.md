@@ -35,62 +35,14 @@ rm greet.luau greeting.luau
 hello, Ada
 ```
 
-The file contains the whole runtime, so even a small script gives a file of many megabytes. It runs on the operating system and processor type of the `fino` that built it. Check the script before you build, because `fino build` does not report type errors.
+The file contains the whole runtime, so even a small script gives a file of many megabytes. It runs on the operating system and processor type of the `fino` that built it. On Linux it also needs the same [system libraries](install.md) as that `fino`, so an older distribution can refuse to start it. Check the script before you build, because `fino build` does not report type errors.
 
 With `fino` on `PATH`, [build and relocate a two-file program](../standalone.md) shows the same steps with more detail on what to send.
+
+The file also carries the Luau source, and anyone who has it can read that. Do not put a password or token in a script. Read it with [`env.get`](arguments.md#read-environment-variables) when the program runs.
 
 ## Source and bytecode
 
 A prebuilt Fino runner can package a script for its own platform. Give the builder the entry file and its local modules. It follows literal relative imports and stores the Luau and compatible Lua files in a copy of the runner. The optional `--bytecode` flag compiles those modules to Luau bytecode before packaging. Both formats use the embedded VM.
 
-With `fino` on `PATH`, [build and relocate a two-file Luau program](../standalone.md) without a checkout.
-
-From a release build, try line-total with the runner and inputs copied outside the checkout.
-
-<!-- sample: checkout -->
-
-```sh
-cargo build --release --locked --features mcp,sqlite
-demo=$(mktemp -d)
-cp target/release/fino "$demo/fino"
-cp -R crates/fino/examples/line-total "$demo/source"
-cd "$demo"
-./fino build source/main.luau -o line-total
-./fino build --bytecode source/main.luau -o line-total-bytecode
-mkdir apps
-mv line-total line-total-bytecode apps/
-mv source source.saved
-cd apps
-./line-total coffee
-./line-total-bytecode coffee
-```
-
-<!-- sample: output -->
-
-```text
-coffee 18.00
-coffee 18.00
-```
-
-The recipient needs only the executable for line-total. Scripts that invoke external programs still need those programs at runtime. The standalone app passes arguments such as `--help` and `task` to the script. A leading `-i` enters the live REPL after the script runs. Rebuild after saving changes to the source files.
-
-## Look inside an executable
-
-Start either executable with `-i` in the same directory. Both formats carry the original Luau source even after the build directory is removed.
-
-<!-- sample: transcript same-directory -->
-
-```text
-$ ./line-total-bytecode -i coffee
-coffee 18.00
-fino=> :help refresh
-refresh (1 parameter)
-main.luau:5
-fino=> :source refresh
-main.luau:5
-local function refresh(row: rows.Row): rows.Row
-    return rows.discount(10, row)
-end
-```
-
-Use `fino check FILE` for static type diagnostics before building. Packaging runs in the installed Fino runner. [Local install and relocation rehearsal](../runtime-qualification.md#installed-runner-and-relocated-apps)
+The recipient still needs every external program that the script runs. The executable passes arguments such as `--help` to the script. A leading `-i` opens the [prompt](repl.md) after the script runs. [Build and inspect a larger example](repository-examples.md#build-and-move-line-total)

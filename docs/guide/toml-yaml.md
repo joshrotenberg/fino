@@ -1,6 +1,6 @@
 # TOML and YAML
 
-Use TOML for configuration that a script reads and writes. YAML files can be read but not written.
+Use TOML for configuration that people write and scripts read. Fino can also write a new TOML file, but it cannot change one and keep its comments. YAML files can be read but not written.
 
 ## Read a configuration file
 
@@ -70,6 +70,44 @@ print(toml.encode(config))
 `toml.datetime(text)` validates a local date, time, date-time or offset date-time and retains its spelling in a read-only `.text` field. The encoder emits this value as a TOML literal. Ordinary strings always encode as strings. To retain a decoded field’s TOML date type when writing it again, pass its string through `toml.datetime`.
 
 Integral Luau numbers within the safe integer range encode as TOML integers. Other numbers, including negative zero, infinities and NaN, encode as floats. The encoder accepts 64 levels from the root and writes at most 16 MiB. Cycles, mixed keys, sparse arrays, invalid UTF-8 and unsupported value types raise errors. Repeated references to an acyclic table encode its contents at each occurrence. Key order is unspecified. [Strict encoding fixture](../../crates/fino/examples/runtime-compat/fino-toml-encode.luau)
+
+## Change one value in a file
+
+Do not decode a file that people edit, change it and encode it again. The new text has no comments and no `[table]` headers, the order of the keys can change, and dates become strings.
+
+```luau
+--!strict
+local toml = require("@fino/toml")
+print((toml.encode(toml.decode("# the live database\n[database]\npath = \"data.db\"\n"))))
+```
+
+<!-- sample: output -->
+
+```text
+database = {path = "data.db"}
+
+```
+
+Change the text of the one line instead, and decode the result to test it before you write it. A script in the [cookbook](../cookbook.md) does this for a number. From a checkout, try it on a small file.
+
+<!-- sample: checkout -->
+
+```sh
+printf '# raised by each release\nbuild = 41\n\n[database]\npath = "data.db"\n' > app.toml
+fino crates/fino/examples/cookbook/config-edit.luau app.toml
+cat app.toml
+```
+
+<!-- sample: output -->
+
+```text
+app.toml: build 42
+# raised by each release
+build = 42
+
+[database]
+path = "data.db"
+```
 
 ## Read YAML configuration
 

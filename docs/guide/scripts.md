@@ -1,10 +1,10 @@
 # Scripts and modules
 
-A Fino file is one of three things: a plain script, a script with the `-- fino: script` marker, or a module that other files load.
+A Fino file is one of three things: a plain script, a script that receives `ctx` and `argv`, or a module that other files load.
 
 ## Plain scripts
 
-An unmarked `.luau` file that finishes with no return value or a single `nil` runs directly with `fino FILE`. It gets no context and no arguments, so it suits calculations and quick tests.
+A `.luau` file with neither a `-- fino: script` marker nor a `#!` line runs directly with `fino FILE` when it returns nothing or a single `nil`. It gets no context and no arguments, so it suits calculations and quick tests.
 
 ```luau
 print(os.date("!%Y-%m-%d", 0))
@@ -18,7 +18,7 @@ print(os.date("!%Y-%m-%d", 0))
 
 ## Scripts with ctx and argv
 
-Put `-- fino: script` at the top of a `.luau` file, after any leading Luau directives such as `--!strict` and `--!native`. The runner calls the file with the host context and a 1-based array of script arguments. Pass the `...` of the file to `host.arguments` from `@fino/host` to bind both values with their types. Use the marker when the script needs `ctx` and `argv`, returns a value for the [interactive workspace](repl.md), or runs as a [project task](tasks.md).
+Put `-- fino: script` at the top of a `.luau` file. Only a `#!` line and Luau directives such as `--!strict` and `--!native` can come before it. After any other comment or code, the marker has no effect and `...` is empty. The runner calls the file with the host context and a 1-based array of script arguments. Pass the `...` of the file to `host.arguments` from `@fino/host` to bind both values with their types. Use the marker when the script needs `ctx` and `argv`, returns a value for the [interactive workspace](repl.md), or runs as a [project task](tasks.md).
 
 ```luau
 --!strict
@@ -141,7 +141,7 @@ fino double.luau 21
 
 ## Evaluate a line
 
-`fino -e` runs Luau text and prints its first non-nil result. A script file whose first line is `#!/usr/bin/env fino` runs the same code, and it can return a value. You can make it executable on Unix.
+`fino -e` runs Luau text and prints its first non-nil result. A script file whose first line is `#!/usr/bin/env fino` can run the same code and prints the result in the same way.
 
 ```sh
 fino -e 'return 2 * 21'
@@ -157,10 +157,39 @@ chmod +x answer.luau
 42
 ```
 
+## Make a script a command
+
+On Unix, a script can run by its own name. Put `#!/usr/bin/env fino` on the first line, before `--!strict` and the marker. Save this as `greet.luau`.
+
+<!-- sample: file=greet.luau -->
+
+```luau
+#!/usr/bin/env fino
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local _ctx, argv = host.arguments(...)
+
+for _, name in argv do
+    print("hello, " .. name)
+end
+```
+
+```sh
+chmod +x greet.luau
+./greet.luau Ada --help
+fino check greet.luau
+```
+
+<!-- sample: output -->
+
+```text
+hello, Ada
+hello, --help
+```
+
+Every argument reaches the script, also `--help`. The file name must end in `.luau` or `.lua`. To call the script by a shorter name, [build an executable](build.md). A file with a `#!` line gets `ctx` and `argv` even without the marker. Write the marker too, because [project tasks](tasks.md) need it.
+
 ## Names that start with a dash
 
 Use `fino ./-name.luau` to run a script whose name starts with a dash. On a direct run, Fino handles built-in options first. Another name that starts with a dash runs as a local file if there is one, and is an unknown option otherwise. Arguments after the script path or task name are passed through literally.
-
-## Run a script from Rust
-
-In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the script without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](../../crates/fino/tests/script.rs) · [Embed Fino](embedding.md)

@@ -36,4 +36,4 @@ mdbook build site
 mdbook-lint lint README.md docs crates/fino/examples/cookbook/README.md
 ```
 
-The build runs `fino` as a preprocessor, so put a Fino built from this checkout on `PATH`. Every sample is tested. [How to mark a sample](../../crates/fino/tests/docs/README.md)
+The build runs `fino` as a preprocessor, so put a Fino built from this checkout on `PATH`. A test runs or checks every sample that does not state a reason to skip it. [How to mark a sample](../../crates/fino/tests/docs/README.md)

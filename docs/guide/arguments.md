@@ -1,4 +1,4 @@
-# Arguments, input and output
+# Arguments, environment, input and output
 
 A script gets its arguments, environment variables and input through `ctx` and `argv`. [Your first script](first-script.md) explains the lines at the top of each example.
 
@@ -168,6 +168,35 @@ printf 'first\nsecond\n' | fino number.luau
 2	second
 ```
 
+To ask the person at the terminal a question, write it without a newline and read one line.
+
+<!-- sample: file=ask.luau -->
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx = host.arguments(...)
+
+io.write(ctx, "Delete the drafts? [y/N] ")
+if io.read_line(ctx) == "y" then
+    print("deleting")
+else
+    print("keeping them")
+end
+```
+
+```sh
+echo y | fino ask.luau
+```
+
+<!-- sample: output -->
+
+```text
+Delete the drafts? [y/N] deleting
+```
+
 `io.read(ctx, 16384)` returns the next piece of input as raw bytes. Use it when you want all input at once, for example for a JSON document.
 
 <!-- sample: file=stdin-size.luau -->
@@ -233,36 +262,4 @@ ab
 working...
 ```
 
-## Environment and output in detail
-
-`@fino/env` looks up a variable through `ctx.env`. An absent variable returns `nil` and a defined empty variable returns `""`. Names must be UTF-8. On Unix, values preserve the original bytes. On Windows, values use Rust’s OS-string encoding, and a console stream requires valid UTF-8.
-
-```luau
-local env = require("@fino/env")
-local io = require("@fino/io")
-
-return {main = function(ctx)
-    io.write_line(ctx, env.get(ctx, "FINO_GREETING") or "hello")
-end}
-```
-
-`io.write_line` and `io.write_error_line` write to stdout and stderr respectively and append a newline. `io.write` writes exactly the supplied bytes to stdout. The CLI provider flushes the stream and reports failures to the script. Embedders can supply matching tables or opt in to `fino::environment` and `fino::standard_io`. The contracts live in `@fino/env-types` and `@fino/io-types`. [Provider contract](../../crates/fino/stdlib/io-types.luau) · [Embedded checks](../../crates/fino/tests/environment_io.rs)
-
-## Input in detail
-
-`io.read_line` returns the next input line as bytes in a Luau string. It removes LF or CRLF, preserves an empty line as `""`, and returns `nil` at EOF. The last line can end without a newline.
-
-```luau
-local io = require("@fino/io")
-
-return {main = function(ctx)
-    local line = io.read_line(ctx)
-    if line ~= nil then
-        io.write_line(ctx, line)
-    end
-end}
-```
-
-For a binary pipe, `io.read(ctx, maxBytes)` returns a nonempty string of at most `maxBytes` or `nil` on EOF. Pass an integer from 1 through 16,384. A short read can return as soon as bytes arrive, while the writer is still open. CR, LF, NUL and invalid UTF-8 are preserved. A terminal's configured line discipline still applies. Byte reads, line reads and piped REPL commands consume the same buffered input. An embedding host that grants binary input supplies `ctx.io.read(maxBytes)` with these semantics. [Binary copy example](../../crates/fino/examples/stdio-bytes.luau) · [Runtime comparison](../runtime-compatibility.md#terminal-input)
-
-A piped REPL and its scripts take turns reading the same stream. In a terminal, the script reads from stdin during evaluation, and the editor handles commands when control returns to the prompt. On Unix, Ctrl-C interrupts a waiting read and leaves a live REPL usable. On Unix, a script read from a terminal reopens the stdin device for interruptible reads, so the device must be accessible to the runner. An embedded host supplies `ctx.io.read_line` to choose the input source. [Input contract](../../crates/fino/stdlib/io-types.luau) · [CLI and embedding tests](../../crates/fino/tests/input.rs)
+[Environment, input and output in detail](input-output-details.md)

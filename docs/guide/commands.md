@@ -26,7 +26,30 @@ two words $HOME
 true	0
 ```
 
-`result.stdout` and `result.stderr` hold the captured text, including the last newline. Remove it with `string.gsub(text, "%s+$", "")` or split the output into lines.
+`result.stdout` and `result.stderr` hold the captured text, including the last newline. Remove it with `string.gsub`, or split the output into lines. `string.gsub` also returns a count, so put parentheses around the call to keep only the text.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+local function trim(text: string): string
+    return (string.gsub(text, "^%s*(.-)%s*$", "%1"))
+end
+
+local name = trim(assert(process.run(ctx, {"echo", "tea"}).stdout))
+print(`<{name}>`)
+```
+
+<!-- sample: output -->
+
+```text
+<tea>
+```
+
+The next script gives the program its input and reads the output line by line.
 
 ```luau
 --!strict
@@ -118,7 +141,39 @@ hello
 false	ctx.process.run: timeout: exceeded 100 ms deadline
 ```
 
+`task.with_timeout` limits [several commands together](concurrency.md#limit-the-time-of-a-whole-job).
+
 Set `stdout = "inherit"` or `stderr = "inherit"` to show the output while the program runs instead of capturing it.
+
+## Allow more output
+
+Fino keeps at most 1 MiB of output, counting standard output and standard error together. A command that prints more is stopped and raises an error. Commands such as `git log` and `find` reach this quickly. Raise the limit with `max_output`, in bytes, up to 16 MiB.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+local command = {"head", "-c", "2000000", "/dev/zero"}
+local ok, reason = pcall(function()
+    return process.run(ctx, command)
+end)
+print(ok, string.split(tostring(reason), "\n")[1])
+
+local result = process.run(ctx, command, {max_output = 4 * 1024 * 1024})
+print(#assert(result.stdout))
+```
+
+<!-- sample: output -->
+
+```text
+false	ctx.process.run: output-limit: combined output exceeded max_output
+2000000
+```
+
+For more than 16 MiB, let the program write to a file, or read its output in pieces with [`process.spawn`](../live-child.md).
 
 ## Use a shell pipeline
 
@@ -141,44 +196,50 @@ print(result.stdout)
 IT'S SAFE; REALLY
 ```
 
-To talk to a program while it runs, connect programs without a shell or use a terminal, see [Live child processes](../live-child.md).
+The status of a shell pipeline is the status of its last command. If an earlier command fails, `success` is still `true`. When that matters, use `process.pipeline`, which starts the programs without a shell and reports each one.
 
-## Example: report Git status
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
 
-The Git status example uses `@fino/process`, parses Git porcelain, and groups entries by directory. The workspace holds raw paths, and the report percent-escapes bytes such as spaces, newlines, and literal `%` characters so each row occupies one line. [Luau entry](../../crates/fino/examples/git-status/report.luau) · [Git porcelain v2 format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
+print("shell", process.shell(ctx, "false | cat").success)
 
-On Unix with Git on `PATH`, pass a repository directory to the default entry or the `status` task. With no directory argument, the report uses the current working directory.
+local function run_pipeline(stages: {{string}}): string
+    local parts: {string} = {}
+    task.scope(ctx, function(scope)
+        local pipeline = process.pipeline(ctx, scope, stages)
+        pipeline.close_stdin()
+        for chunk in pipeline.read_stdout do
+            table.insert(parts, chunk)
+        end
+        for index, exit in pipeline.wait() do
+            if not exit.success then
+                error(`{stages[index][1]} failed`, 0)
+            end
+        end
+    end)
+    return table.concat(parts)
+end
 
-<!-- before
-git init --quiet .
--->
-<!-- sample: checkout -->
-
-```sh
-script=crates/fino/examples/git-status/report.luau
-fino check "$script"
-fino task "$script" status .
-fino -i "$script" .
+print(run_pipeline({{"printf", "b\\na\\n"}, {"sort"}}))
+local ok, reason = pcall(run_pipeline, {{"false"}, {"cat"}})
+print(ok, string.split(tostring(reason), "\n")[1])
 ```
 
-`run(ctx, argv, options)` from `@fino/process` delegates to the process provider in `ctx`. Its options include working directory, environment overrides, byte input, stream modes, a capture limit, and a deadline. Captured output is a byte string. An inherited stream has no output field in the result. A nonzero child exit is a result with an exit status. Failures such as inability to start the child raise an error. The standard process provider runs on Unix. [Process module and types](../../crates/fino/stdlib/process.luau)
+<!-- sample: output -->
 
-In the REPL, `workspace.format()` formats the current rows. `workspace.refresh()` reruns Git and updates the same workspace table after the command and parser succeed. A Rust host can load the same entry into its own VM and supply `ctx.process.run` and `ctx.io.write_line`. The integration tests exercise the standard process provider and a replay of its recorded response. [CLI and embedding tests](../../crates/fino/tests/git_status.rs)
+```text
+shell	true
+a
+b
 
-If Git is still running when you press **Ctrl-C**, the REPL cancels the command and returns to the prompt. You can format the previous report or call `workspace.refresh()` again. The interrupted refresh test checks that Git has exited, the previous groups and user-added fields survive, and a later refresh picks up a new file. [REPL integration test](../../crates/fino/tests/git_status.rs)
-
-## Example: stream a command with a deadline
-
-Set `stdout` or `stderr` to `"inherit"` to send that stream directly to the host's OS descriptor as the child writes. Each stream defaults to `"capture"`. The Luau task runs a shell command with a deadline, then the dependent task reports completion. [Luau script](../../crates/fino/examples/process-deadline/stream.luau)
-
-<!-- sample: checkout fails=1 -->
-
-```sh
-cd crates/fino/examples/process-deadline
-fino tasks run stream
-FINO_DEMO_TIMEOUT_MS=200 fino tasks run stream
+false	runtime error: false failed
 ```
 
-In the first run, the child prints its start lines, waits a second, and prints its finish line before the next task. In the second, the child's start lines still arrive live. The deadline stops that task and the command exits with status 1 before the completion task runs.
+[Live child handles](../live-child.md) explains pipelines, how to talk to a program while it runs, and terminals.
 
-`timeout_ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](../../crates/fino/tests/unix_process.rs)
+The repository has two longer examples: a [Git status report](repository-examples.md#report-git-status) and a [command with a deadline](repository-examples.md#stream-a-command-with-a-deadline).

@@ -26,7 +26,7 @@ local price = table.find(header, "price") or error("no price column", 0)
 
 local total = 0
 for number, row in rows do
-    total += tonumber(row[price]) or error(`row {number}: the price is not a number`, 0)
+    total += tonumber(row[price]) or error(`row {number + 1}: the price is not a number`, 0)
 end
 print(#rows, total)
 ```
@@ -36,6 +36,8 @@ print(#rows, total)
 ```text
 2	11.5
 ```
+
+The header was row 1 and is no longer in `rows`, so the message adds 1.
 
 ## Write a file
 
@@ -76,18 +78,4 @@ The writer quotes every field, doubles embedded quotes, and ends records with CR
 
 If a quoted field remains open at the end of input, the reader accepts the field through EOF. It keeps line breaks and commas inside the field, even when the next line looks like another record. For example, `csv.decode('a,"b\nc,d\n')` returns `{{"a", "b\nc,d\n"}}`. Closing the quote in `'a,"b"\nc,d\n'` yields two records. Validate input separately when your workflow must reject malformed CSV.
 
-## Example: write the file summary as CSV
-
-<!-- sample: checkout -->
-
-```sh
-data=$(mktemp -d)
-mkdir "$data/notes"
-printf 'one two\n' > "$data/first, draft.txt"
-printf 'three' > "$data/notes/more.txt"
-fino task crates/fino/examples/file-summary/main.luau csv "$data" '**/*.txt' > "$data/task.csv"
-fino crates/fino/examples/file-summary/report.luau --csv "$data" '**/*.txt' > "$data/script.csv"
-cmp "$data/task.csv" "$data/script.csv"
-```
-
-Both entries write `file, bytes, lines, words` columns, the sorted file rows, and a final `TOTAL` row. They use `io.write` to send the complete CSV document to stdout. A Rust host can supply a `ctx.io.write` callback to capture the same bytes. [Named task](../../crates/fino/examples/file-summary/main.luau) · [Luau script](../../crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](../../crates/fino/tests/file_summary.rs)
+[A larger example writes a file summary as CSV](repository-examples.md#write-the-file-summary-as-csv)

@@ -31,14 +31,17 @@ local function fetch(url: string, options: http.RequestOptions?): (number, strin
 end
 
 local url = argv[1] or error("usage: fino fetch.luau URL", 0)
-local status, body = fetch(url, {headers = {{name = "User-Agent", value = "fetch.luau"}}})
+local status, body = fetch(url, {
+    headers = {{name = "User-Agent", value = "fetch.luau"}},
+    max_redirects = 5,
+})
 if status ~= 200 then
     error(`{url} returned status {status}`, 0)
 end
 print(body)
 ```
 
-To try it without the internet, use the server from the end of this page. Start it in one terminal.
+To try it without the internet, use this small server. Start it in one terminal.
 
 <!-- sample: file=server.luau -->
 
@@ -57,6 +60,8 @@ local function answer(exchange: http.Exchange)
         local writer = exchange.respond(200, {{name = "Content-Type", value = "application/json"}})
         writer.write(json.encode({name = "green tea", price = 4.5}))
         writer.close()
+    elseif path == "/old-tea" then
+        exchange.respond(302, {{name = "Location", value = "/tea"}}).close()
     elseif exchange.method == "POST" and path == "/orders" then
         local order = json.decode(exchange.body) :: {item: string}
         local writer = exchange.respond(201)
@@ -109,15 +114,32 @@ A status such as 404 is a normal result, so the script checks it.
 fino fetch.luau "$url/coffee" 2> error.txt
 ```
 
+## Follow redirects
+
+Without `max_redirects`, a redirect is a normal result with a status such as 302, and the body is not the page you want. The `fetch` call above follows up to five.
+
+```sh
+fino fetch.luau "$url/old-tea"
+```
+
+<!-- sample: output -->
+
+```text
+{"name":"green tea","price":4.5}
+```
+
+Fino follows a redirect only to the same scheme, host and port. A redirect from `http://` to `https://`, or from `example.com` to `www.example.com`, raises `redirect crosses the request origin`. Request the final address instead.
+
 ## Send JSON and read JSON
 
-Encode the body and set the `Content-Type` header. Fino does not set it for you.
+Encode the body and set the `Content-Type` header. Fino does not set it for you. Read a password or token from the environment, so that it is not in the script.
 
 <!-- sample: file=order.luau -->
 
 ```luau
 --!strict
 -- fino: script
+local env = require("@fino/env")
 local host = require("@fino/host")
 local http = require("@fino/http")
 local json = require("@fino/json")
@@ -125,6 +147,7 @@ local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
 local base = argv[1] or error("usage: fino order.luau URL", 0)
+local token = env.get(ctx, "API_TOKEN") or error("set API_TOKEN", 0)
 
 task.with_timeout(ctx, 10, function()
     task.scope(ctx, function(scope)
@@ -141,7 +164,7 @@ task.with_timeout(ctx, 10, function()
             method = "POST",
             headers = {
                 {name = "Content-Type", value = "application/json"},
-                {name = "Authorization", value = "Bearer secret"},
+                {name = "Authorization", value = "Bearer " .. token},
             },
             body = json.encode({item = tea.name}),
         })
@@ -151,7 +174,7 @@ end)
 ```
 
 ```sh
-fino order.luau "$url"
+API_TOKEN=secret fino order.luau "$url"
 ```
 
 <!-- sample: output -->
@@ -166,6 +189,7 @@ fino order.luau "$url"
 - A query string is part of the URL. Fino has no function to encode one, so escape special characters yourself.
 - `http.request` raises when it gets no response, for example because the host name is unknown. Use `pcall` to handle that. [Errors](errors.md)
 - The server listens on `127.0.0.1` only, so other machines cannot reach it.
+- Fino does not use the `HTTP_PROXY` and `HTTPS_PROXY` variables.
 - HTTPS certificates are checked against roots that are part of Fino. `FINO_HTTP_CA_FILE` replaces them.
 
 [HTTP in detail](../http.md) covers limits, redirects, WebSockets and server-sent events. The cookbook has a [finished fetch script](../../crates/fino/examples/cookbook/http-fetch.luau) with a size limit.

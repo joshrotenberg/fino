@@ -22,7 +22,7 @@ for number, line in fs.read_lines(ctx, "todo.txt") do
     print(number, line)
 end
 
--- There is no append mode: read, add and write back.
+-- There is no append mode. For a file that only this script changes, read, add and write back.
 fs.write(ctx, "todo.txt", text .. "write the report\n")
 print(#fs.read_lines(ctx, "todo.txt"))
 ```
@@ -35,6 +35,50 @@ print(#fs.read_lines(ctx, "todo.txt"))
 2	call Ada
 3
 ```
+
+`fs.read_lines` removes LF and CRLF line endings and keeps blank lines.
+
+## Add to a file from several runs
+
+Reading, adding and writing back loses lines when two runs overlap, for example in a log that a scheduled job writes. Both read the same old text, and the last one to write wins. No error is raised. Let the shell append instead. It adds the line at the end without reading the file.
+
+<!-- sample: file=log.luau -->
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+
+local function append_line(file: string, line: string)
+    local result = process.shell(ctx, [[printf '%s\n' "$1" >> "$2"]], {line, file})
+    if not result.success then
+        error(`cannot append to {file}: {result.stderr}`, 0)
+    end
+end
+
+append_line("visits.log", argv[1] or error("usage: fino log.luau LINE", 0))
+```
+
+```sh
+for name in Ada Grace Lin Mei; do
+    fino log.luau "$name" &
+done
+wait
+sort visits.log
+```
+
+<!-- sample: output -->
+
+```text
+Ada
+Grace
+Lin
+Mei
+```
+
+This suits short lines on a local disk, on macOS and Linux. When several runs change the same records, use [SQLite](sqlite.md).
 
 ## Test whether a path exists
 
@@ -87,11 +131,11 @@ print(#fs.read_lines(ctx, "archive/2026/todo.txt"))
 3
 ```
 
-The destination of a copy or move is the full new path, not a directory to put the file in. Without `overwrite = true`, an existing destination raises an error. [Every operation and option](../filesystem-operations.md)
+The destination of a copy or move is the full new path, not a directory to put the file in. Without `overwrite = true`, an existing destination raises an error. `fs.move_file` moves files, not directories. To move a directory, run `mv` with [`process.run`](commands.md). `fs.write` refuses a path that is a symbolic link, which many configuration files in a home directory are. Write to the file that the link points to. [Every operation and option](../filesystem-operations.md)
 
 ## List and search a directory
 
-`fs.list` returns the entries directly inside a directory. `fs.walk` visits everything below it. `fs.glob` returns the files that match a pattern, where `**` stands for any number of directories.
+`fs.list` returns the entries directly inside a directory. `fs.walk` visits everything below it. `fs.glob` returns the files that match a pattern, where `**` stands for any number of directories. Matching is case-sensitive and includes names that start with a dot.
 
 ```luau
 --!strict
@@ -136,7 +180,7 @@ logo.svg	site/images
 
 ## Use a temporary directory
 
-A temporary directory belongs to a task scope and is deleted when the scope ends, also after an error.
+A temporary directory belongs to a task scope and is deleted when the scope ends, also after an error or Ctrl-C. It stays behind when another program ends Fino with a signal such as `SIGTERM`.
 
 ```luau
 --!strict
@@ -161,90 +205,8 @@ print(fs.metadata(ctx, kept) == nil)
 true
 ```
 
-## Lines in detail
-
-Import `@fino/fs` and call `fs.read(ctx, path)` for the whole file as one byte string, or `fs.read_lines(ctx, path)` for its lines. `read_lines` returns a dense Luau array of strings. It preserves blank lines and file bytes, treats LF and CRLF as line endings, and returns an empty array for an empty file. It reads the whole file through `ctx.fs.read`. The CLI supplies a disk provider. An embedder can construct a provider with `fino::filesystem` or supply its own table with the same shape. The `@fino/fs-types` import provides the Luau types used to check this contract. Both import names are reserved for Fino's shipped modules. [Fino implementation](../../crates/fino/stdlib/fs.luau) · [Luau types](../../crates/fino/stdlib/fs-types.luau) · [Rust example](../../crates/fino/examples/embed_read_lines.rs)
-
-<!-- sample: checkout -->
-
-```sh
-script=crates/fino/examples/read-lines/main.luau
-notes=$(mktemp)
-printf 'alpha\r\n\nbeta\n' > "$notes"
-fino check "$script"
-fino "$script" "$notes"
-cargo run --locked --example embed_read_lines
-```
-
-<!-- sample: output -->
-
-```text
-alpha||beta
-alpha||beta
-```
-
-The two lines come from the CLI and from Rust. The Rust example serves the bytes from memory. The checker follows the imports and checks the call without reading the input file. The provider accepts UTF-8 paths and reports read failures with the path.
-
-Build a standalone executable with `fino build "$script" -o read-lines` or add `--bytecode`. The runner ships the standard-library sources and includes the example's imported modules in either bundle format. The relocated executable needs the input file at runtime. Start it with `-i "$notes"` and use `:source module.read_lines` to see the shipped Luau definition.
-
-## Example: summarize a directory
-
-The file-summary task imports `@fino/fs` to list entries and `@fino/path` to join a directory with each filename. It reports bytes, LF-delimited lines, and ASCII-whitespace-separated words. Directory mode takes one directory and summarizes its immediate regular files in filename order. It skips entries listed as subdirectories or symlinks. It opens the selected paths after listing them. For explicit files in argument order, use the named `report` task. [Luau script](../../crates/fino/examples/file-summary/main.luau)
-
-<!-- sample: checkout -->
-
-```sh
-data=$(mktemp -d)
-printf 'one two\n' > "$data/notes.txt"
-printf 'three' > "$data/more.txt"
-script=crates/fino/examples/file-summary/main.luau
-fino check "$script"
-fino "$script" "$data"
-cargo run --quiet --locked --example embed_file_summary -- "$data"
-fino task "$script" report "$data/notes.txt"
-```
-
-<!-- sample: output -->
-
-```text
-...
-TOTAL: 13 bytes, 2 lines, 3 words
-...
-TOTAL: 13 bytes, 2 lines, 3 words
-...
-```
-
-Both directory runs print the same rows and the same total. The Rust host supplies `ctx.fs`, `ctx.path`, and a checked `ctx.io.write_line` callback. `fs.list` returns a sorted array of tables with `name` and `kind` fields. `path.join` follows the host OS's path rules, including replacing the base when the second path is absolute. Paths and directory entry names must be UTF-8. [Rust host](../../crates/fino/examples/embed_file_summary.rs)
-
-Start with `-i` to inspect the returned report. After editing a row, call `workspace.refresh()` to recompute totals from the same in-memory rows. `workspace.format()` returns the current text report.
-
-## Example: summarize files recursively
-
-`fs.glob(ctx, directory, pattern)` returns matching regular file paths in lexical order. Match against paths relative to `directory` using `/` between components. `*`, `?`, and character classes match within a component. A whole `**` component spans any number of directories. Matching is case-sensitive and includes dotfiles. The disk provider skips non-UTF-8 names and entries reported as symlinks below the starting directory. It returns paths joined to the supplied directory in the host OS's format. An unmatched pattern produces an empty array. [Filesystem types](../../crates/fino/stdlib/fs-types.luau)
-
-<!-- sample: checkout -->
-
-```sh
-data=$(mktemp -d)
-mkdir -p "$data/notes/drafts"
-printf 'one two\n' > "$data/notes.txt"
-printf 'three' > "$data/notes/drafts/more.txt"
-printf 'ignored' > "$data/notes/drafts/skip.csv"
-fino task crates/fino/examples/file-summary/main.luau glob "$data" '**/*.txt'
-fino crates/fino/examples/file-summary/report.luau "$data" '**/*.txt'
-```
-
-<!-- sample: output -->
-
-```text
-...
-TOTAL: 13 bytes, 2 lines, 3 words
-...
-TOTAL: 13 bytes, 2 lines, 3 words
-```
-
-Both entries use the same report code and print the same two file rows and the same total. A Rust host can run either entry with `fino::disk_filesystem` or supply a `ctx.fs.glob` provider that returns file paths. [Named task](../../crates/fino/examples/file-summary/main.luau) · [Luau script](../../crates/fino/examples/file-summary/report.luau) · [CLI and embedding tests](../../crates/fino/tests/file_summary.rs)
-
 ## Limits
 
 The strict checker can accept unknown keys in inline filesystem option tables. The disk provider rejects them at runtime before changing any files or directories. [Filesystem options](../filesystem-operations.md#option-tables)
+
+[Example programs that read and summarize files](repository-examples.md)
