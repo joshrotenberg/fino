@@ -40,3 +40,11 @@ name = "missing file"
 args = ["nowhere.txt", "2"]
 status = 1
 stderr_contains = "nowhere.txt"
+
+[[case]]
+name = "more than 999 parts have wider numbers"
+args = ["a.txt", "1"]
+files = { "a.txt" = { repeat = "x\n", times = 1000 } }
+setup = [["{fino}", "{script}", "a.txt", "1"]]
+status = 1
+stderr_contains = "a.txt.0001 exists"

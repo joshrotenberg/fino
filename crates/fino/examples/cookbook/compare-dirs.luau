@@ -10,8 +10,8 @@ local io = require("@fino/io")
 local path = require("@fino/path")
 local ctx, argv = host.arguments(...)
 
+if #argv ~= 2 then error("usage: compare-dirs.luau LEFT RIGHT", 0) end
 local left, right = argv[1], argv[2]
-assert(left ~= nil and right ~= nil and #argv == 2, "usage: compare-dirs.luau LEFT RIGHT")
 -- The kind of everything below a directory that is not a directory, by relative path.
 local function kindsBelow(root: string): {[string]: string}
     local skip = #path.join(ctx, root, "")

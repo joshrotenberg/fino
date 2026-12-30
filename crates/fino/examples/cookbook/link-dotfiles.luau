@@ -1,7 +1,7 @@
 --!strict
 -- fino: script
 -- Link the dotfiles of a directory into a home directory, and leave everything that exists alone.
--- Every name that starts with a dot is linked, except `.git`, `.gitignore` and `.gitmodules`.
+-- Every name that starts with a dot is linked, except `.git`, `.gitignore`, `.gitmodules` and `.DS_Store`.
 -- DOTFILES must be an absolute path, because the links store it. HOME is `$HOME` unless given.
 -- Usage: fino link-dotfiles.luau DOTFILES [HOME]
 -- Replaces: `for f in ~/dotfiles/.[!.]*; do ln -s "$f" ~/; done` (shell) or GNU Stow
@@ -24,7 +24,7 @@ if home == nil or home == "" then
     error("HOME is not set, so give the home directory as the second argument", 0)
 end
 
-local ignored = {[".git"] = true, [".gitignore"] = true, [".gitmodules"] = true}
+local ignored = {[".git"] = true, [".gitignore"] = true, [".gitmodules"] = true, [".DS_Store"] = true}
 local kept = 0
 for _, entry in fs.list(ctx, dotfiles) do
     if string.sub(entry.name, 1, 1) == "." and not ignored[entry.name] then
@@ -44,5 +44,5 @@ for _, entry in fs.list(ctx, dotfiles) do
     end
 end
 if kept > 0 then
-    io.write_line(ctx, `{kept} not linked: move them away and run this again`)
+    error(`{kept} not linked: move them away and run this again`, 0)
 end

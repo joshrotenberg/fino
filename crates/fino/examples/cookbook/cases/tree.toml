@@ -52,3 +52,9 @@ args = ["nowhere"]
 status = 1
 stdout = "nowhere\n"
 stderr_contains = "nowhere"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 1
+stderr_contains = "usage: tree.luau"

@@ -35,6 +35,12 @@ status = 1
 stderr_contains = "notes.txt: no line has a level"
 
 [[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 1
+stderr_contains = "usage: log-levels.luau"
+
+[[case]]
 name = "usage"
 status = 1
 stderr_contains = "usage: log-levels.luau FILE"

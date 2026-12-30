@@ -1,14 +1,15 @@
 --!strict
 -- fino: script
 -- Print a directory as an indented tree, down to a depth limit.
--- Links are shown with their target and not entered.
+-- Links are shown with their target and not entered. They count as files.
 -- Usage: fino tree.luau [DIRECTORY] [DEPTH]
--- Replaces: `tree -L 2 src`, or `find src -maxdepth 2` where `tree` is not installed (shell)
+-- Replaces: `tree -a -L 2 src`, or `find src -maxdepth 2` where `tree` is not installed (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local ctx, argv = host.arguments(...)
 
+if #argv > 2 then error("usage: tree.luau [DIRECTORY] [DEPTH]", 0) end
 local root = argv[1] or "."
 local depth: number? = nil
 if argv[2] ~= nil then

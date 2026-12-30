@@ -2,6 +2,7 @@
 -- fino: script
 -- Convert a YAML file to JSON, and name the line of a syntax error.
 -- An empty YAML list decodes to the same table as an empty map, so it is written as {} with a warning.
+-- `yes`, `no`, `on` and `off` stay text and 010 is 10, where PyYAML gives booleans and 8.
 -- Usage: fino yaml-to-json.luau FILE
 -- Replaces: `python3 -c 'import json,sys,yaml; print(json.dumps(yaml.safe_load(sys.stdin)))' < ci.yml` (Python with PyYAML)
 local fs = require("@fino/fs")
@@ -11,7 +12,8 @@ local json = require("@fino/json")
 local yaml = require("@fino/yaml")
 local ctx, argv = host.arguments(...)
 
-local file = argv[1] or error("usage: yaml-to-json.luau FILE", 0)
+if #argv ~= 1 then error("usage: yaml-to-json.luau FILE", 0) end
+local file = argv[1]
 local ok, document = pcall(yaml.decode, fs.read(ctx, file))
 if not ok then
     local line, column, problem = string.match(tostring(document), "line (%d+), column (%d+): ([^\n]+)")

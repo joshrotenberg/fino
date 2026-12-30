@@ -9,7 +9,8 @@ local host = require("@fino/host")
 local io = require("@fino/io")
 local ctx, argv = host.arguments(...)
 
-local file = argv[1] or error("usage: access-log-top.luau FILE [COUNT]", 0)
+if #argv < 1 or #argv > 2 then error("usage: access-log-top.luau FILE [COUNT]", 0) end
+local file = argv[1]
 local limit = tonumber(argv[2] or "10")
 if limit == nil or limit < 1 or limit % 1 ~= 0 then
     error("COUNT must be a positive whole number", 0)

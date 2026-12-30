@@ -2,12 +2,13 @@
 -- fino: script
 -- Print the largest files below a directory, with their size in bytes.
 -- Usage: fino largest-files.luau [DIRECTORY] [COUNT]
--- Replaces: `find . -type f -exec du -k {} + | sort -rn | head -n 10` (shell)
+-- Replaces: `find . -type f -printf '%s  %p\n' | sort -rn | head -n 10` (shell, with GNU find)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local ctx, argv = host.arguments(...)
 
+if #argv > 2 then error("usage: largest-files.luau [DIRECTORY] [COUNT]", 0) end
 local root = argv[1] or "."
 local count = tonumber(argv[2] or "10")
 if count == nil or count < 1 or count % 1 ~= 0 then

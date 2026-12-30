@@ -2,6 +2,7 @@
 -- fino: script
 -- Count the lines of a log by level and show the last error.
 -- The level of a line is its first word in capitals that names one, such as WARN in "12:30 WARN disk".
+-- The grep below counts every level word, so it counts a line with two of them twice.
 -- Usage: fino log-levels.luau FILE
 -- Replaces: `grep -oE '\b(DEBUG|INFO|WARN|ERROR)\b' app.log | sort | uniq -c; grep ERROR app.log | tail -1` (shell)
 local fs = require("@fino/fs")
@@ -9,7 +10,8 @@ local host = require("@fino/host")
 local io = require("@fino/io")
 local ctx, argv = host.arguments(...)
 
-local file = argv[1] or error("usage: log-levels.luau FILE", 0)
+if #argv ~= 1 then error("usage: log-levels.luau FILE", 0) end
+local file = argv[1]
 local LEVELS = {"FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE"}
 
 local counts: {[string]: number} = {}

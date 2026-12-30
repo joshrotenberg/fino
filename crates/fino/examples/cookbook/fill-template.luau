@@ -10,15 +10,17 @@ local host = require("@fino/host")
 local io = require("@fino/io")
 local ctx, argv = host.arguments(...)
 
-local file = argv[1] or error("usage: fill-template.luau TEMPLATE > OUTPUT", 0)
+if #argv ~= 1 then error("usage: fill-template.luau TEMPLATE > OUTPUT", 0) end
+local file = argv[1]
 local problems: {string} = {}
 -- Split at \n only, so \r\n line endings and the end of the file stay as written.
 local lines = string.split(fs.read(ctx, file), "\n")
 for number, line in lines do
     lines[number] = string.gsub(line, "%${([%a_][%w_]*)}", function(name: string): string
         local value = env.get(ctx, name)
-        if value == nil then
-            table.insert(problems, `{file}:{number}: {name} is not set`)
+        local problem = `{file}:{number}: {name} is not set`
+        if value == nil and not table.find(problems, problem) then
+            table.insert(problems, problem)
         end
         return value or ""
     end)

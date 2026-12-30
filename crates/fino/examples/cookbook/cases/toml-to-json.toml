@@ -38,6 +38,19 @@ status = 1
 stderr_contains = "app.toml:2:"
 
 [[case]]
+name = "number that JSON does not have"
+args = ["app.toml"]
+files = { "app.toml" = "a = inf\n" }
+status = 1
+stderr_contains = "app.toml: runtime error: json.encode"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 1
+stderr_contains = "usage: toml-to-json.luau"
+
+[[case]]
 name = "usage"
 status = 1
 stderr_contains = "usage: toml-to-json.luau FILE"

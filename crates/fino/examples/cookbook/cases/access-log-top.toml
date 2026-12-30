@@ -42,6 +42,12 @@ status = 1
 stderr_contains = "COUNT must be a positive whole number"
 
 [[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 1
+stderr_contains = "usage: access-log-top.luau"
+
+[[case]]
 name = "usage"
 status = 1
 stderr_contains = "usage: access-log-top.luau FILE [COUNT]"

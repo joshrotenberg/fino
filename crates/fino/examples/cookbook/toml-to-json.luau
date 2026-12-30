@@ -11,7 +11,8 @@ local json = require("@fino/json")
 local toml = require("@fino/toml")
 local ctx, argv = host.arguments(...)
 
-local file = argv[1] or error("usage: toml-to-json.luau FILE", 0)
+if #argv ~= 1 then error("usage: toml-to-json.luau FILE", 0) end
+local file = argv[1]
 local ok, document = pcall(toml.decode, fs.read(ctx, file))
 if not ok then
     local line, column, problem = string.match(tostring(document), "line (%d+), column (%d+): ([^\n]+)")
@@ -37,4 +38,8 @@ for _, path in empty do
         io.write_error_line(ctx, `warning: {path} is empty and is written as \{}, also when it is a list`)
     end
 end
-io.write_line(ctx, json.encode(document))
+local encoded, text = pcall(json.encode, document)
+if not encoded then
+    error(`{file}: {string.match(tostring(text), "[^\n]+")}`, 0)
+end
+io.write_line(ctx, text)

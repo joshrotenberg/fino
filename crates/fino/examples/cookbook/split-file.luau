@@ -1,7 +1,7 @@
 --!strict
 -- fino: script
 -- Split a file into numbered parts of at most LINES lines: big.csv.001, big.csv.002 and so on.
--- `cat big.csv.*` gives the file back. The whole file is read into memory.
+-- `cat big.csv.[0-9]*` gives the file back. The whole file is read into memory.
 -- Usage: fino split-file.luau FILE LINES
 -- Replaces: `split -l 1000 big.csv big.csv.` (shell)
 local fs = require("@fino/fs")
