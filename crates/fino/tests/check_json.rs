@@ -477,3 +477,42 @@ local t = {["%error-id%"] = 1, ["%error-id%"] = 2}
     assert_eq!(payload["ok"], true);
     assert_eq!(payload["diagnostics"], json!(lints));
 }
+
+#[test]
+fn only_real_function_names_get_named_return_lints_during_recovery() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = r#"--!nonstrict
+local function real() if math.random() > 0.5 then return 1 end end
+local function () g = 1; print(g); if math.random() > 0.5 then return 1 end end
+return real
+"#;
+    let payload = report(check(root, &["check", "--json", "-e", source]), 1);
+    let diagnostics = payload["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 3, "{payload}");
+    assert_eq!(diagnostics[0]["code"], "SyntaxError");
+    assert_eq!(
+        diagnostics[0]["range"]["start"],
+        json!({"line":3, "column":16})
+    );
+    let lint = &diagnostics[1];
+    assert_eq!(lint["code"], "ImplicitReturn");
+    assert_eq!(lint["severity"], "warning");
+    assert!(
+        lint["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Function 'real' can implicitly return no values"),
+        "{lint}"
+    );
+    let global = &diagnostics[2];
+    assert_eq!(global["code"], "GlobalUsedAsLocal");
+    assert_eq!(global["severity"], "warning");
+    assert!(
+        global["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Global 'g' "),
+        "{global}"
+    );
+}

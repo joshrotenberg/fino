@@ -118,6 +118,7 @@ bool isRecoveryNameLint(const Luau::LintWarning& lint)
     case Luau::LintWarning::Code_LocalUnused:
     case Luau::LintWarning::Code_FunctionUnused:
     case Luau::LintWarning::Code_ImportUnused:
+    case Luau::LintWarning::Code_ImplicitReturn:
     case Luau::LintWarning::Code_DuplicateLocal:
     case Luau::LintWarning::Code_DuplicateFunction:
         break;
