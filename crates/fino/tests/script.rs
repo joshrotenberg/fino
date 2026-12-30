@@ -74,7 +74,7 @@ const PLAIN_SESSION: &[u8] = b"42\ntrue\n42\n\"literal\"\n";
 
 fn run_plain(program: &Path, dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
     let mut output = run(program, dir, args, stdin);
-    // Luau's native print uses C stdout, which can translate newlines on Windows.
+    // `print` in a file run writes CRLF on Windows. Runs with -i write LF.
     output.stdout = String::from_utf8(output.stdout)
         .unwrap()
         .replace("\r\n", "\n")
@@ -91,7 +91,7 @@ fn plain_luau_finishes_once_and_can_open_an_interactive_workspace() {
     assert_output(&run(fino(), dir, &["check", "plain.luau"], b""), b"");
     assert_output(&run_plain(fino(), dir, &["plain.luau"], b""), b"42\n");
     assert_output(
-        &run_plain(fino(), dir, &["-i", "plain.luau", "literal"], PLAIN_REPL),
+        &run(fino(), dir, &["-i", "plain.luau", "literal"], PLAIN_REPL),
         PLAIN_SESSION,
     );
 
@@ -471,7 +471,7 @@ fn relocated_plain_luau_bundles_finish_once_with_nil_workspace() {
             .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         assert_output(&run_plain(&app, install.path(), &[], b""), b"42\n");
         assert_output(
-            &run_plain(&app, install.path(), &["-i", "literal"], PLAIN_REPL),
+            &run(&app, install.path(), &["-i", "literal"], PLAIN_REPL),
             PLAIN_SESSION,
         );
     }

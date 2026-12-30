@@ -93,6 +93,8 @@ fn inline_and_saved_scripts_forward_arguments_and_print_the_first_value() -> io:
         "local _, argv = ...\nprint('first')\nreturn require('@fino/json').encode(argv), 'ignored'";
     let path = temp.path().join(format!("args.{extension}"));
     fs::write(&path, format!("{SHEBANG}{expression}"))?;
+    // A run that prints its result writes both lines through Rust stdout, so
+    // the line ending is LF on every platform.
     let expected = "first\n[\"--\",\"-e\",\"\",\"two words\",\"café\"]\n";
     assert_success(
         cli(temp.path())
