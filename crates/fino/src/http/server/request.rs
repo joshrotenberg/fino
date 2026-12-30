@@ -76,17 +76,61 @@ fn decimal(value: &[u8]) -> Option<usize> {
     )
 }
 
+/// Bytes the URI parser accepts both in a path and in a query: letters,
+/// digits and the punctuation of an ordinary target.
+const PLAIN_TARGET: [bool; 256] = {
+    let mut plain = [false; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        plain[byte] = (byte as u8).is_ascii_alphanumeric()
+            || matches!(
+                byte as u8,
+                b'/' | b'?'
+                    | b'-'
+                    | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'%'
+                    | b'!'
+                    | b'$'
+                    | b'&'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b'='
+                    | b':'
+                    | b'@'
+            );
+        byte += 1;
+    }
+    plain
+};
+
+/// Whether `target` is a path, with or without a query, that the URI parser
+/// is known to accept. Any other target is given to the parser to judge.
+fn plain_target(target: &[u8]) -> bool {
+    target.first() == Some(&b'/') && target.iter().all(|&byte| PLAIN_TARGET[byte as usize])
+}
+
 impl Head {
     /// Parse the head at the start of `buffer`. `scanned` remembers how far
     /// earlier calls searched for the blank line that ends it, so a peer that
     /// sends a byte at a time costs one pass over its head.
     pub(super) fn parse(&mut self, buffer: &mut [u8], scanned: &mut usize) -> Progress {
         let from = scanned.saturating_sub(2);
-        let ends = buffer[from..].windows(2).enumerate().any(|(at, pair)| {
-            pair[0] == b'\n'
-                && (pair[1] == b'\n'
-                    || (pair[1] == b'\r' && buffer.get(from + at + 2) == Some(&b'\n')))
-        });
+        // A request without a body ends with its blank line, which is the
+        // usual case and needs no search.
+        let ends = buffer.ends_with(b"\n\r\n")
+            || buffer.ends_with(b"\n\n")
+            || buffer[from..].windows(2).enumerate().any(|(at, pair)| {
+                pair[0] == b'\n'
+                    && (pair[1] == b'\n'
+                        || (pair[1] == b'\r' && buffer.get(from + at + 2) == Some(&b'\n')))
+            });
         *scanned = buffer.len();
         if !ends {
             return Progress::Partial;
@@ -113,7 +157,7 @@ impl Head {
         if target.len() > TARGET_LIMIT {
             return Progress::Invalid(StatusCode::URI_TOO_LONG);
         }
-        if hyper::Uri::try_from(target.as_bytes()).is_err() {
+        if !plain_target(target.as_bytes()) && hyper::Uri::try_from(target.as_bytes()).is_err() {
             return Progress::Invalid(StatusCode::BAD_REQUEST);
         }
         self.method = span(buffer, method.as_bytes());
@@ -448,6 +492,56 @@ mod tests {
             "x: y\r\n".repeat(MAX_FIELDS + 1)
         );
         assert_eq!(rejected(&many), StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE);
+    }
+
+    #[test]
+    fn a_plain_target_is_one_the_uri_parser_accepts() {
+        // The parser judges a path byte by byte, and a query likewise, so a
+        // byte it accepts in both places is accepted wherever it stands.
+        for byte in 0..=255u8 {
+            if !PLAIN_TARGET[byte as usize] {
+                continue;
+            }
+            for target in [vec![b'/', byte], vec![b'/', b'?', byte, b'?']] {
+                assert!(
+                    hyper::Uri::try_from(target.as_slice()).is_ok(),
+                    "{:?} is counted as plain",
+                    char::from(byte)
+                );
+            }
+        }
+        for target in ["/", "/plaintext", "/a/b.c?d=e&f=%20+g", "/~u/(x)*;:@!$',_-"] {
+            assert!(plain_target(target.as_bytes()), "{target}");
+        }
+        // Everything else is still the parser's to accept or refuse.
+        for target in [
+            "*",
+            "",
+            "a",
+            "http://example/a",
+            "/a#b",
+            "/a\"b\"",
+            "/a<b",
+            "/\u{e9}",
+        ] {
+            assert!(!plain_target(target.as_bytes()), "{target}");
+        }
+        for target in [
+            "*",
+            "http://example/a",
+            "/a#b",
+            "/a\"b\"",
+            "/%C3%A9",
+            "/\u{e9}",
+        ] {
+            let (head, progress, buffer) = parse(&format!("GET {target} HTTP/1.1\r\n\r\n"));
+            assert!(matches!(progress, Progress::Complete), "{target}");
+            assert_eq!(head.target(&buffer), target.as_bytes());
+        }
+        assert_eq!(
+            rejected("GET /a<b HTTP/1.1\r\n\r\n"),
+            StatusCode::BAD_REQUEST
+        );
     }
 
     fn decode(parts: &[&[u8]]) -> (Result<bool, StatusCode>, Vec<u8>, Vec<u8>) {
