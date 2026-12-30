@@ -31,7 +31,7 @@ Use a clean Cargo registry source directory. Extra files, including profiling ou
 
 ### Native evidence and remaining gates
 
-The Luau checkout fingerprint covers every file under `vendor/luau-analysis` and `crates/fino/native`, plus `crates/fino/build.rs`. For each repository-relative path in lexical order, the fingerprint hashes the UTF-8 path, a NUL byte and the 32-byte SHA-256 digest of its contents with CRLF normalized to LF. Changes to these inputs require a fresh comparison with the upstream archive and the native build before updating the fingerprint.
+The Luau checkout fingerprint covers every file under `vendor/luau-analysis`. For each repository-relative path in lexical order, the fingerprint hashes the UTF-8 path, a NUL byte and the 32-byte SHA-256 digest of its contents with CRLF normalized to LF. A change to the vendored tree requires a fresh comparison with the upstream archive before updating the fingerprint. Fino's own native bridge and build script are outside it, because the linked archives are checked separately.
 
 Both release targets were linked with a map, compared with the notices and packaged in a rehearsal. The source maps include the object tables. The workflow repeats the comparison for each candidate. [Native evidence and commands](native-evidence.md)
 

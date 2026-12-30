@@ -491,11 +491,11 @@
       "source_url": "https://codeload.github.com/luau-lang/luau/tar.gz/refs/tags/0.748",
       "source_sha256": "810b13d1480a7a2efa66fe356d7e551d2ba3548823a69a4df5a6597f2beb35e5",
       "checkout_inputs": {
-        "paths": ["vendor/luau-analysis", "crates/fino/build.rs", "crates/fino/native"],
-        "sha256": "6edd4bbf007e1bd40ac23ac47be3a2edfc15a5232fd3a8facc0d7c43a8a28bd8"
+        "paths": ["vendor/luau-analysis"],
+        "sha256": "047a4f253d99524eac1912ab76538dc5a2f14b169bb741f67362d8eacb3ceda4"
       },
       "context": [
-        "Fino compiles the modified vendored analyzer and parser. See vendor/luau-analysis/README.md for the modifications. The archive digest identifies the upstream provenance recorded there. The vendored checkout, native bridge and build script are separately checked against the audited tree."
+        "Fino compiles the modified vendored analyzer and parser. See vendor/luau-analysis/README.md for the modifications. The archive digest identifies the upstream provenance recorded there. The vendored checkout is separately checked against the audited tree."
       ],
       "notices": {
         "vendor/luau-analysis/LICENSE.txt": {"sha256": "c7c6f287cc2594eec205aac1a5561d2a9d12c375483aff6b32f379da99544f84"},
