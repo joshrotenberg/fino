@@ -75,6 +75,36 @@ Use `fino ./-name.luau` to run a dash-named script explicitly. On a direct run, 
 
 In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the chunk without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](crates/fino/tests/script.rs)
 
+### Exit with a status
+
+A script that finishes exits with status 0. A script that raises an uncaught error exits with status 1 and prints the error with a stack traceback. Ctrl-C exits with 130. To choose another status, or to report an expected failure without a traceback, call `process.exit(ctx, status, message?)` from `@fino/process`.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+
+local function count(text: string?): number
+    return tonumber(text) or process.exit(ctx, 2, "usage: repeat.luau COUNT")
+end
+print(string.rep("fino ", count(argv[1])))
+```
+
+With no argument, the script prints `usage: repeat.luau COUNT` on stderr and exits with status 2.
+
+- `status` is an integer from 0 to 255. `message` is a string, written to stderr as given, with a newline added unless it ends in one. Any other argument raises an ordinary error.
+- Enclosing task scopes close first, so their children, connections and temporary files are released. Open SQLite transactions roll back. Buffered output is flushed before the message. A clean-up that fails during an exit is not reported.
+- `pcall`, `xpcall` and coroutines do not stop an exit. The function that caught it ends at its next call, loop step or return, so clean-up code after a `pcall` does not run. Put resources in a [task scope](docs/task-scheduler.md) to release them on every path.
+- The function has the return type `never`. The checker does not treat a bare call as the end of a branch. Write `return process.exit(...)` or `value or process.exit(...)` when the code after it depends on that.
+- Under `fino test`, an exit with any status fails the test that called it, and the next test runs. To test code that exits, pass it a context with your own `process.exit` function that raises an error.
+- In `fino tasks run`, status 0 completes that task and the run continues. Another status ends the run with that status. `fino tasks watch` prints the message and waits for the next edit.
+- In the `-i` prompt, an exit ends Fino with that status. `fino repl --stdio` reports it as an evaluation error and keeps the session. An MCP tool run by `fino mcp serve` has no process capability, so the call fails and the server continues.
+- A Rust host gets a `fino::ScriptExit` error value with the status and message. Its process never ends. Call the script inside `InterruptHandle::run`, which returns the exit even when the script caught it. To stop the script at its next call after it catches one, install the handle's VM hook.
+
+[CLI and embedding tests](crates/fino/tests/script_exit.rs)
+
 ### Builtins are read-only
 
 `fino` freezes Luau's builtin libraries before it loads a script, and each module binds the builtins' names when it loads. Luau can then call a builtin such as `math.floor` directly, keep its imports as constants and run top-level loops as native code. A script that tries to change a library gets an error at the assignment.
@@ -270,7 +300,7 @@ Each mode loads the same code in a fresh VM and reuses 4,096 Rust-created row ta
 cargo run --locked --example embed_interrupt
 ```
 
-The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io.write_line`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. An installed handle leaves the VM's interrupt callback unset until a request or an expired deadline is due, so busy Luau does not pay for it. To take the callback back while requests may still arrive, call `interrupt.remove_vm_hook(&lua)` rather than mlua's `remove_interrupt`. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Luau script](crates/fino/examples/embed-interrupt.luau)
+The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io.write_line`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. An installed handle leaves the VM's interrupt callback unset until a request, an expired deadline or a script's exit is due, so busy Luau does not pay for it. To take the callback back while requests may still arrive, call `interrupt.remove_vm_hook(&lua)` rather than mlua's `remove_interrupt`. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Luau script](crates/fino/examples/embed-interrupt.luau)
 
 ## Read lines from the standard library
 
