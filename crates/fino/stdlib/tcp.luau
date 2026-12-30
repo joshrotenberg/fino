@@ -159,6 +159,14 @@ local function connect(ctx: Context, scope: task.Scope, host: string, port: numb
     local provider = assert(ctx.tcp, "host does not provide TCP")
     local dial = assert(provider.connect, "host does not provide TCP connections")
     assert(options == nil or type(options) == "table", "TCP connect options must be a table")
+    if options ~= nil then
+        -- A misspelled `tls` must not connect without encryption.
+        for key in next, options :: {[unknown]: unknown} do
+            if key ~= "tls" and key ~= "ttl" then
+                error(`tcp.connect: unknown option {tostring(key)}, expected tls or ttl`, 2)
+            end
+        end
+    end
     local tls = if options ~= nil then options.tls else nil
     local ttl = if options ~= nil then options.ttl else nil
     local pending = dial(scope.resource_owner(), host, port, tls, ttl)
