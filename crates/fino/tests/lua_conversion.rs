@@ -157,6 +157,104 @@ mod enabled {
     }
 
     #[test]
+    fn library_fill_ins_run_and_library_writes_are_reported_at_their_source() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        // Luau already has both members, so neither statement does anything.
+        fs::write(
+            root.join("legacy.lua"),
+            "-- fino: lua51\n\
+             table.unpack = table.unpack or unpack\n\
+             table.getn = table.getn or function(t) return #t end\n\
+             return {amount = table.getn({table.unpack({4, 5, 6})})}\n",
+        )
+        .unwrap();
+        fs::write(root.join("main.luau"), ENTRY).unwrap();
+        assert_success(&run(root, &["check", "main.luau"]));
+        let output = run(root, &["main.luau"]);
+        assert_success(&output);
+        assert_eq!(output.stdout, b"3\n");
+        let converted = run(root, &["convert", "--from", "lua51", "legacy.lua"]);
+        assert_success(&converted);
+        fs::write(root.join("converted.luau"), converted.stdout).unwrap();
+        let output = run(root, &["-e", "return require('./converted').amount"]);
+        assert_success(&output);
+        assert_eq!(output.stdout, b"3\n");
+
+        // A new or replaced member cannot work. Every route says where it is.
+        for (statement, message) in [
+            (
+                "function string.starts(s, p) return s:sub(1, #p) == p end",
+                "legacy.lua:3:10: adding string.starts to a builtin library is unsupported",
+            ),
+            (
+                "string.trim2 = function(s) return s end",
+                "legacy.lua:3:1: adding string.trim2 to a builtin library is unsupported",
+            ),
+            (
+                "table.insert = function() end",
+                "legacy.lua:3:1: replacing the builtin table.insert is unsupported",
+            ),
+        ] {
+            fs::write(
+                root.join("legacy.lua"),
+                format!(
+                    "-- fino: lua51\nlocal amount = 42\n{statement}\nreturn {{amount = amount}}\n"
+                ),
+            )
+            .unwrap();
+            for args in [
+                &["convert", "--from", "lua51", "legacy.lua"][..],
+                &["main.luau"][..],
+                &["check", "main.luau"][..],
+            ] {
+                let output = run(root, args);
+                assert!(!output.status.success(), "{args:?}: {output:?}");
+                let error = String::from_utf8_lossy(&output.stderr);
+                assert!(error.contains(message), "{args:?}: {error}");
+                assert!(error.contains("Fino's builtins are read-only"), "{error}");
+            }
+        }
+
+        // A write that only runs later converts, and fails by name when it runs.
+        fs::write(
+            root.join("legacy.lua"),
+            "-- fino: lua51\n\
+             local function install()\n\
+             \x20   string.starts = function() end\n\
+             end\n\
+             return {amount = 42, install = install}\n",
+        )
+        .unwrap();
+        assert_success(&run(root, &["main.luau"]));
+        let output = run(root, &["-e", "require('./legacy.lua').install()"]);
+        assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("cannot add 'starts' to the builtin library 'string'"),
+            "{error}"
+        );
+        assert!(error.contains("legacy.lua:3"), "{error}");
+    }
+
+    #[test]
+    fn the_converter_knows_the_members_of_the_frozen_libraries() -> fino::mlua::Result<()> {
+        let lua = Lua::new();
+        fino::freeze_builtins(&lua)?;
+        for (name, members) in lua_conversion::BUILTIN_LIBRARIES {
+            let library: fino::mlua::Table = lua.globals().get(name)?;
+            assert!(library.is_readonly(), "{name} is not frozen");
+            let mut found = library
+                .pairs::<String, fino::mlua::Value>()
+                .map(|pair| pair.map(|(key, _)| key))
+                .collect::<fino::mlua::Result<Vec<_>>>()?;
+            found.sort();
+            assert_eq!(found, members, "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn mixed_graph_keeps_its_typed_caller_and_original_runtime_locations() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();

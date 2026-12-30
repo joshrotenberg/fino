@@ -12,8 +12,10 @@ use full_moon::{
 use serde::Serialize;
 
 mod graph;
+mod libraries;
 
 pub use graph::{ConvertedGraph, GraphError, GraphModule, GraphSource, convert_graph};
+pub use libraries::BUILTIN_LIBRARIES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Dialect {
@@ -112,12 +114,32 @@ pub fn convert_module(
         diagnostic: None,
     };
     lowering.visit_ast(&ast);
-    if let Some(diagnostic) = lowering.diagnostic {
+    let (dropped, library_write) = libraries::check(&ast);
+    // Report whichever problem comes first in the source.
+    let diagnostic = match (lowering.diagnostic, library_write) {
+        (Some(first), Some(second)) if second.span.start < first.span.start => Some(second),
+        (first, second) => first.or(second),
+    };
+    if let Some(diagnostic) = diagnostic {
         return Err(diagnostic);
     }
     let mut luau = source.to_owned();
     for (span, replacement) in lowering.edits {
         luau.replace_range(span, &replacement);
+    }
+    for span in dropped {
+        // Keep the statement's extent so later lines and offsets do not move.
+        let blank: String = luau[span.clone()]
+            .bytes()
+            .map(|byte| {
+                if matches!(byte, b'\r' | b'\n') {
+                    byte as char
+                } else {
+                    ' '
+                }
+            })
+            .collect();
+        luau.replace_range(span, &blank);
     }
     if let Some(end) = shebang_end(source) {
         // Keep source offsets and avoid turning emitted .luau modules into scripts.
@@ -162,7 +184,7 @@ struct Lowering {
     diagnostic: Option<Diagnostic>,
 }
 
-fn token_span(token: &Token) -> Range<usize> {
+pub(crate) fn token_span(token: &Token) -> Range<usize> {
     token.start_position().bytes()..token.end_position().bytes()
 }
 
@@ -444,5 +466,107 @@ mod tests {
         assert!(convert_module("legacy.lua", "local _ENV = nil; return 1", Dialect::Lua51).is_ok());
         assert!(convert_module("legacy.lua", "return '__pairs'", Dialect::Lua54).is_ok());
         assert!(convert_module("legacy.lua", "return 1 ~= 2, '&|~'", Dialect::Lua54).is_ok());
+    }
+
+    #[test]
+    fn reports_writes_to_builtin_libraries_that_run_when_the_module_loads() {
+        for (source, at, message) in [
+            (
+                "function string.starts(s, p) end",
+                "string.",
+                "adding string.starts",
+            ),
+            (
+                "function string:trim() end",
+                "string:",
+                "adding string.trim",
+            ),
+            (
+                "local n = 1\nstring.trim2 = function() end",
+                "string.",
+                "adding string.trim2",
+            ),
+            (
+                "math['tointeger'] = math.floor",
+                "math[",
+                "adding math.tointeger",
+            ),
+            (
+                "table.insert = function() end",
+                "table.",
+                "replacing the builtin table.insert",
+            ),
+            (
+                "local t = {}\nt.x, os.exit = 1, error",
+                "os.",
+                "adding os.exit",
+            ),
+            (
+                "local table = table\ntable.pack2 = table.pack",
+                "table.",
+                "adding table.pack2",
+            ),
+            (
+                "table.unpack = unpack or table.unpack",
+                "table.",
+                "replacing the builtin table.unpack",
+            ),
+        ] {
+            let error = convert_module("legacy.lua", source, Dialect::Lua51).unwrap_err();
+            assert!(error.message.starts_with(message), "{source}: {error}");
+            assert!(
+                error.message.contains("Fino's builtins are read-only"),
+                "{error}"
+            );
+            let start = source.find(at).unwrap();
+            assert_eq!(error.span, start..start + at.len() - 1, "{source}");
+        }
+        // The earlier problem is the one reported.
+        let source = "string.x = 1\nreturn 5 & 3";
+        let error = convert_module("legacy.lua", source, Dialect::Lua54).unwrap_err();
+        assert_eq!(error.span, 0..6);
+        for source in [
+            // A local of the same name is the module's own table.
+            "local string = {}\nfunction string.starts() end\nstring.trim = 1",
+            "local function table() end\ntable.x = 1",
+            // Statements that may never run are left to the runtime.
+            "if not table.unpack then table.unpack = unpack end",
+            "local function patch() string.trim = function() end end",
+            // Members of other tables, and of tables inside a library.
+            "local M = {}\nfunction M.starts() end\nM.string = 1\npackage.loaded.x = 1",
+        ] {
+            let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
+            assert_eq!(result.luau, source);
+        }
+    }
+
+    #[test]
+    fn drops_assignments_that_fill_in_a_member_luau_already_has() {
+        let source = "table.unpack = table.unpack or unpack -- 5.1\n\
+                      table.getn = table.getn or function(t)\r\n  return #t\nend\n\
+                      math[\"pow\"] = math[\"pow\"] or function(a, b) return a ^ b end;\n\
+                      return table.unpack";
+        let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
+        assert_eq!(result.luau.len(), source.len());
+        assert_eq!(result.luau.find("-- 5.1"), source.find("-- 5.1"));
+        assert_eq!(result.luau.find("return"), source.rfind("return"));
+        assert_eq!(
+            result.luau.matches('\n').count(),
+            source.matches('\n').count()
+        );
+        assert!(result.luau.contains("\r\n"));
+        let code: String = result.luau.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(code, "-- 5.1 return table.unpack");
+        // A member Luau lacks is an addition, and a local table is left alone.
+        let error = convert_module(
+            "legacy.lua",
+            "table.pack2 = table.pack2 or table.pack",
+            Dialect::Lua51,
+        )
+        .unwrap_err();
+        assert!(error.message.starts_with("adding table.pack2"), "{error}");
+        let local = "local table = {}\ntable.unpack = table.unpack or 1";
+        let result = convert_module("legacy.lua", local, Dialect::Lua51).unwrap();
+        assert_eq!(result.luau, local);
     }
 }
