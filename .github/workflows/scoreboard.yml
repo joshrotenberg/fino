@@ -1,6 +1,8 @@
 name: Scoreboard
 
 # Builds Fino and measures it against the pinned Luau runtimes every night.
+# The job fails when the run shows a problem that bench/scoreboard/known-main.json
+# does not list for main, or when a listed one is gone.
 # The job only uploads an artifact: nothing is deployed and no token is used.
 # Hosted runners are shared machines, so read the numbers with the spreads
 # and the load average recorded in results.json.
@@ -32,11 +34,24 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal
       - run: cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite
       # The build is a column under test: no --baseline, so nothing Fino fails is
-      # excused and the job fails until main passes every row.
+      # excused and scoreboard.py exits 1 for as long as main fails any row. The
+      # next step decides the job: it passes when the only problems are the ones
+      # bench/scoreboard/known-main.json lists for main, and fails on a new
+      # problem or on a listed one that no longer happens.
       - name: Run the scoreboard
+        id: run
         env:
           QUICK: ${{ inputs.quick && '--quick' || '' }}
-        run: python3 bench/scoreboard/scoreboard.py --fino "${GITHUB_SHA::7}=target/release/fino" --out scoreboard-out $QUICK
+        run: |
+          status=0
+          python3 bench/scoreboard/scoreboard.py --fino "${GITHUB_SHA::7}=target/release/fino" --out scoreboard-out $QUICK || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Compare the problems with known-main.json
+        env:
+          STATUS: ${{ steps.run.outputs.status }}
+        run: |
+          set -o pipefail # the status is known_main.py's, not tee's
+          python3 bench/scoreboard/known_main.py scoreboard-out/results.json --fino "${GITHUB_SHA::7}" --exit-status "$STATUS" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

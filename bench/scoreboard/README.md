@@ -201,6 +201,23 @@ What an entry does is limited to this:
 
 A Fino column that is not the baseline has no row in this table: whatever it fails is unexpected.
 
+### The nightly run of main
+
+The nightly workflow measures the tip of `main` as a column under test, with no `--baseline`, so `scoreboard.py` exits with status 1 for as long as `main` fails any row. A job that is red every night for a known reason cannot show a new one. [known_main.py](known_main.py) therefore decides the job, after the run, from `results.json` and [known-main.json](known-main.json):
+
+```sh
+python3 bench/scoreboard/known_main.py out/results.json --fino LABEL --exit-status STATUS
+```
+
+- It exits 0 when every problem of the run is a failure of the `main` column that `known-main.json` lists, and every listed failure happened.
+- It exits 1 on any other problem, in any column: a new failure or timeout, a rival's unlisted failure, an unranked Fino cell, a stale manifest entry, a group that stopped early.
+- It exits 1 when a listed failure no longer happens, or happens another way. The entry has to be removed, so the list can only shrink.
+- It prints the list with what happened to each entry, and the workflow puts that in the job summary.
+
+Each entry names a `row`, the expected failure (`status`, and `match`, a text the recorded message must contain) and `removed_by`, the issue or pull request that will remove it. The list has one entry: `tasks-1000000` times out.
+
+`known-main.json` is not the manifest. Only `known_main.py` reads it, after the scoreboard has finished. It changes no cell, no ranking and no exit status of `scoreboard.py`, and it says nothing about any other `--fino` column: a candidate build that times out at 1,000,000 tasks still makes the scoreboard exit with status 1.
+
 ## The held-back rule
 
 Some upstream bench files are reserved for a separate checker. A file is held back when the first byte of `sha256("fino-held-back-v1:" + path)` is below `0x33`, where `path` is relative to the luau repository root, in the form `bench/tests/base64.lua`.
@@ -234,4 +251,5 @@ To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable
 - The harness keeps the first 4 MiB of a program's output and drops the rest.
 - What other processes used is measured from `/proc/stat`. On a system without it, only the load average is recorded and no cell is marked.
 - Without the stock `luau` column (`--runtimes` without `luau`), the suite takes the standalone programs to be those at least one runtime did not fail.
-- The nightly workflow in `.github/workflows/scoreboard.yml` has not been run yet. Hosted runners are shared machines and will produce noisier numbers than a dedicated one. It measures the tip of `main` as a build under test, with no baseline, so it fails until Fino finishes 1,000,000 tasks within the limit and decodes `twitter.json`.
+- The nightly workflow in `.github/workflows/scoreboard.yml` has not been run yet. Hosted runners are shared machines and will produce noisier numbers than a dedicated one. [The nightly run of main](#the-nightly-run-of-main) says when the job passes.
+- `known-main.json` names no issue or pull request for its one entry yet, because none exists for the time Fino takes to spawn many tasks. Its `removed_by` says so.

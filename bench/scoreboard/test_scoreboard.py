@@ -21,6 +21,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
 
+import known_main
 import page
 import scoreboard
 import yield_candidates
@@ -1258,6 +1259,118 @@ class SafeIntegerTest(unittest.TestCase):
                           if entry["runtime"] == scoreboard.BASELINE], [("tasks-1000000", "timeout")])
 
 
+class KnownMainTest(unittest.TestCase):
+    """The nightly job's verdict: known_main.py against a results.json."""
+
+    KNOWN = [{"row": "tasks-1000000", "status": "timeout", "match": "no result within", "removed_by": "#1"}]
+    TIMEOUT = {"row": "tasks-1000000", "runtime": "fino-main", "status": "timeout",
+               "problem": "timeout: no result within 120 s"}
+
+    def results(self, *cells: dict, others: tuple[str, ...] = (), baseline: bool = False, rows=None) -> dict:
+        texts = [f"{cell['row']} / {cell['runtime']}: {cell['problem']}" for cell in cells]
+        return {"runtimes": [{"id": "fino-main", "baseline": baseline}, {"id": "lune"}],
+                "rows": rows if rows is not None else [{"id": "tasks-1000000", "cells": {"fino-main": {}, "lune": {}}},
+                                                       {"id": "tasks-16000", "cells": {"fino-main": {}, "lune": {}}}],
+                "problem_cells": list(cells), "unexpected_failures": texts + list(others)}
+
+    def test_the_committed_list_is_valid_and_is_one_entry(self):
+        document = json.loads(known_main.KNOWN.read_text())
+        self.assertEqual(known_main.known_problems(document), [])
+        self.assertEqual([(entry["row"], entry["status"]) for entry in document["known"]],
+                         [("tasks-1000000", "timeout")])
+
+    def test_only_listed_failures_pass(self):
+        report, wrong = known_main.judge(self.results(self.TIMEOUT), self.KNOWN, "main", 1)
+        self.assertEqual(wrong, [])
+        self.assertEqual([(entry["row"], entry["tonight"], entry["fine"]) for entry in report],
+                         [("tasks-1000000", "fails as listed", True)])
+        self.assertIn("**Passed.**", known_main.summary(report, wrong, "main"))
+        self.assertIn("| `tasks-1000000` | timeout: “no result within” | #1 | fails as listed |",
+                      known_main.summary(report, wrong, "main"))
+
+    def test_a_new_failure_fails_in_any_column(self):
+        for cell in ({"row": "tasks-16000", "runtime": "fino-main", "status": "failed", "problem": "failed: exit 1"},
+                     {"row": "tasks-16000", "runtime": "lune", "status": "timeout", "problem": "timeout: 120 s"}):
+            _, wrong = known_main.judge(self.results(self.TIMEOUT, cell), self.KNOWN, "main", 1)
+            self.assertEqual(wrong, [f"new: tasks-16000 / {cell['runtime']}: {cell['problem']}"])
+        # The same row failing for a rival is not main's known failure.
+        rival = {**self.TIMEOUT, "runtime": "lune"}
+        _, wrong = known_main.judge(self.results(self.TIMEOUT, rival), self.KNOWN, "main", 1)
+        self.assertEqual(wrong, ["new: tasks-1000000 / lune: timeout: no result within 120 s"])
+        # A rival failing main's listed row does not stand in for main failing it.
+        _, wrong = known_main.judge(self.results(rival), self.KNOWN, "main", 1)
+        self.assertEqual(wrong, ["tasks-1000000: no longer fails: remove this entry from known-main.json",
+                                 "new: tasks-1000000 / lune: timeout: no result within 120 s"])
+        _, wrong = known_main.judge(self.results(self.TIMEOUT, others=("group vm stopped early: KeyError",)),
+                                    self.KNOWN, "main", 1)
+        self.assertEqual(wrong, ["new: group vm stopped early: KeyError"])
+
+    def test_a_listed_failure_that_is_gone_fails_so_the_list_shrinks(self):
+        report, wrong = known_main.judge(self.results(), self.KNOWN, "main", 0)
+        self.assertEqual(wrong, ["tasks-1000000: no longer fails: remove this entry from known-main.json"])
+        self.assertFalse(report[0]["fine"])
+        self.assertIn("**Failed.**", known_main.summary(report, wrong, "main"))
+        self.assertEqual(known_main.judge(self.results(), [], "main", 0), ([], []))
+
+    def test_a_listed_failure_that_fails_another_way_fails(self):
+        crash = {**self.TIMEOUT, "status": "failed", "problem": "failed: exit 139"}
+        _, wrong = known_main.judge(self.results(crash), self.KNOWN, "main", 1)
+        self.assertEqual(wrong, ["tasks-1000000: fails another way: failed: exit 139"])
+        other = {**self.TIMEOUT, "problem": "timeout: the server did not start"}
+        self.assertEqual(len(known_main.judge(self.results(other), self.KNOWN, "main", 1)[1]), 1)
+
+    def test_a_run_that_cannot_show_the_list_fails(self):
+        _, wrong = known_main.judge(self.results(rows=[]), self.KNOWN, "main", 0)
+        self.assertEqual(wrong, ["tasks-1000000: the row was not measured"])
+        self.assertEqual(known_main.judge(self.results(self.TIMEOUT), self.KNOWN, "nightly", 1)[1],
+                         ["the run has no Fino column labelled nightly"])
+        self.assertIn("--baseline", known_main.judge(self.results(baseline=True), [], "main", 0)[1][0])
+        self.assertIn("exited 2", known_main.judge(self.results(), [], "main", 2)[1][0])
+        self.assertIn("exited 0, but", known_main.judge(self.results(self.TIMEOUT), self.KNOWN, "main", 0)[1][0])
+        self.assertIn("exited 1, but", known_main.judge(self.results(), [], "main", 1)[1][0])
+
+    def test_the_list_must_name_what_removes_each_entry(self):
+        problems = known_main.known_problems
+        self.assertEqual(problems({"known": self.KNOWN}), [])
+        self.assertEqual(problems({"known": []}), [])
+        self.assertTrue(problems([]))
+        self.assertTrue(problems({"known": [{**self.KNOWN[0], "removed_by": " "}]}))
+        self.assertTrue(problems({"known": [{key: value for key, value in self.KNOWN[0].items() if key != "removed_by"}]}))
+        self.assertTrue(problems({"known": [{**self.KNOWN[0], "runtime": "lune"}]}))
+        self.assertTrue(problems({"known": [{**self.KNOWN[0], "status": "unranked"}]}))
+        self.assertTrue(problems({"known": self.KNOWN * 2}))
+
+    def run_script(self, results: dict | None, status: int) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "results.json"
+            if results is not None:
+                path.write_text(json.dumps(results))
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+                code = known_main.main([str(path), "--fino", "main", "--exit-status", str(status)])
+            return code, printed.getvalue()
+
+    def test_the_command_exits_with_the_verdict_and_prints_the_list(self):
+        code, printed = self.run_script(self.results(self.TIMEOUT), 1)
+        self.assertEqual(code, 0)
+        self.assertIn("Known failures of main (1):", printed)
+        self.assertIn("| `tasks-1000000` |", printed)
+        code, printed = self.run_script(self.results(), 0)
+        self.assertEqual(code, 1)
+        self.assertIn("no longer fails", printed)
+        code, printed = self.run_script(None, 1)  # the scoreboard left nothing behind
+        self.assertEqual(code, 1)
+        self.assertIn("left no readable results.json", printed)
+        self.assertIn("| `tasks-1000000` |", printed)
+
+    def test_the_list_changes_nothing_about_a_scoreboard_run(self):
+        """known-main.json is read by known_main.py alone."""
+        for file in ("scoreboard.py", "page.py", "yield_candidates.py", "fetch.py"):
+            source = (scoreboard.HERE / file).read_text()
+            self.assertNotIn("known-main.json", source, file)
+            self.assertNotIn("import known_main", source, file)
+
+
 class SourceTest(unittest.TestCase):
     def test_every_global_name_a_function_reads_is_defined(self):
         """A function that names something its module does not define fails
@@ -1271,7 +1384,7 @@ class SourceTest(unittest.TestCase):
                     missing |= unknown(module, constant)
             return missing
 
-        for module in (scoreboard, page, yield_candidates, scoreboard.fetch):
+        for module in (scoreboard, page, yield_candidates, known_main, scoreboard.fetch):
             source = Path(module.__file__).read_text()
             self.assertEqual(unknown(module, compile(source, module.__file__, "exec")), set(), module.__name__)
 

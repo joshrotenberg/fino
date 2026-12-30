@@ -1745,6 +1745,7 @@ def main(argv: list[str]) -> int:
     rows = [row.finish(runtimes, expectations) for row in ctx.rows]
     by_id = {runtime.id: runtime for runtime in runtimes}
     failures = []
+    problem_cells = []  # the problems that are one cell, for known_main.py
     busy_cells = 0
     others_max = None
     for row in rows:
@@ -1752,6 +1753,8 @@ def main(argv: list[str]) -> int:
             problem = cell_problem(cell, by_id.get(runtime_id))
             if problem:
                 failures.append(f"{row['id']} / {runtime_id}: {problem}")
+                problem_cells.append({"row": row["id"], "runtime": runtime_id, "status": cell["status"],
+                                      "problem": problem})
             load = cell.get("load", {})
             busy_cells += bool(load.get("busy"))
             if load.get("others_cores") is not None:
@@ -1786,6 +1789,7 @@ def main(argv: list[str]) -> int:
         "json_strictness": ctx.json_strictness,
         "http_error_limit": HTTP_ERROR_LIMIT,
         "unexpected_failures": failures,
+        "problem_cells": problem_cells,
     }
     (args.out / "results.json").write_text(json.dumps(results, indent=1, default=str) + "\n")
     (args.out / "index.html").write_text(page.render(results))
