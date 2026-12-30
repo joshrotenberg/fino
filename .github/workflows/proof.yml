@@ -1,0 +1,20 @@
+name: process cleanup proof
+on:
+  push:
+    branches: [proof/process-cleanup]
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustc --edition 2024 -O research/process-cleanup/proof.rs -o proof
+      - run: ./proof 200
