@@ -35,6 +35,16 @@ It builds the bundled example in source and bytecode formats, removes the staged
 runner and author source, then launches each relocated app four times. Reports
 show the first launch and the next three separately with normal OS caches.
 
+The integration tests start the `release` runner, which Cargo builds with them.
+The Linux lane also runs them against the runner it ships. The helper puts that
+runner in the place of the `release` one while the tests run:
+
+```sh
+cargo +1.100.1 test --locked --release -p fino --features mcp,sqlite --no-run \
+  --message-format=json > /path/to/test-artifacts.json
+python3 release/runner_tests.py --runner target/dist/fino --artifacts /path/to/test-artifacts.json
+```
+
 ## Archive inputs
 
 Generate the [target-specific third-party notice drafts](notice-draft/README.md) to trace texts, sources and native evidence.

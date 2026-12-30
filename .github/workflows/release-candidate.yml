@@ -25,7 +25,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
-      # The profile of the runner that goes into the archive. Tests use `release`.
+      # The profile of the runner that goes into the archive. Tests are built
+      # with `release`; a lane that ships another profile also runs the
+      # command's tests against the runner it ships.
       PROFILE: ${{ matrix.profile }}
     defaults:
       run:
@@ -68,6 +70,13 @@ jobs:
             --test cli_usage --test script --test project_tasks -- --nocapture
           cargo +1.100.1 run --locked --release -p fino --features mcp,sqlite --example embed
           cargo +1.100.1 build --locked --profile "$PROFILE" -p fino --bin fino --features mcp,sqlite
+      - name: Test the runner that ships
+        if: matrix.profile != 'release'
+        run: |
+          cargo +1.100.1 test --locked --release -p fino --features mcp,sqlite --no-run \
+            --message-format=json > "$RUNNER_TEMP/test-artifacts.json"
+          python3 release/runner_tests.py --runner "target/$PROFILE/fino" \
+            --artifacts "$RUNNER_TEMP/test-artifacts.json" 2>&1 | tee "$RUNNER_TEMP/reports/runner-tests.log"
       - name: Compare pinned macOS runtimes
         if: runner.os == 'macOS'
         run: |
