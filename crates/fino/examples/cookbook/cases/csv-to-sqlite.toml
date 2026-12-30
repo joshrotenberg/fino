@@ -1,0 +1,29 @@
+job = "SQLite"
+features = ["sqlite"]
+
+[[case]]
+name = "loads every row"
+args = ["items.csv", "shop.db", "items"]
+files = { "items.csv" = "name,\"unit price\"\ntea,2.50\n\"coffee, dark\",4\n" }
+stdout = "items: 2 rows\n"
+changed = ["shop.db"]
+
+[[case]]
+name = "table that already exists"
+args = ["items.csv", "shop.db", "items"]
+files = { "items.csv" = "name\ntea\n" }
+setup = [["{fino}", "{script}", "items.csv", "shop.db", "items"]]
+status = 1
+stderr_contains = "already exists"
+
+[[case]]
+name = "short row"
+args = ["items.csv", "shop.db", "items"]
+files = { "items.csv" = "name,price\ntea\n" }
+status = 1
+stderr_contains = "items.csv: row 2 has 1 fields, the header has 2"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: csv-to-sqlite.luau"

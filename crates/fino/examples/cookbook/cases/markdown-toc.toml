@@ -1,0 +1,49 @@
+job = "Text and data formats"
+
+[[case]]
+name = "replaces the old table"
+args = ["README.md"]
+stdout = "README.md: 4 headings\n"
+[case.files]
+"README.md" = """
+# Tool
+<!-- toc -->
+- [Old](#old)
+<!-- /toc -->
+## Install it!
+```sh
+## not a heading
+```
+### On macOS
+## Usage
+## Usage
+"""
+[case.after]
+"README.md" = """
+# Tool
+<!-- toc -->
+- [Install it!](#install-it)
+  - [On macOS](#on-macos)
+- [Usage](#usage)
+- [Usage](#usage-1)
+<!-- /toc -->
+## Install it!
+```sh
+## not a heading
+```
+### On macOS
+## Usage
+## Usage
+"""
+
+[[case]]
+name = "no closing marker"
+args = ["README.md"]
+files = { "README.md" = "<!-- toc -->\n## A\n" }
+status = 1
+stderr_contains = "README.md needs the lines"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: markdown-toc.luau FILE"

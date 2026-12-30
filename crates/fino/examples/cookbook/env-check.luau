@@ -1,0 +1,40 @@
+--!strict
+-- fino: script
+-- Compare a .env file with its example and name the missing and extra keys.
+-- Usage: fino env-check.luau [ENV_FILE] [EXAMPLE_FILE]
+-- Replaces: `diff <(cut -d= -f1 .env | sort) <(cut -d= -f1 .env.example | sort)` (Bash)
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx, argv = host.arguments(...)
+
+local actualFile, exampleFile = argv[1] or ".env", argv[2] or ".env.example"
+
+local function keys(file: string): {string}
+    local found: {string} = {}
+    for number, line in fs.read_lines(ctx, file) do
+        local text = string.gsub(line, "^%s*export%s+", "")
+        if string.match(text, "^%s*$") == nil and string.match(text, "^%s*#") == nil then
+            local key = string.match(text, "^%s*([%w_]+)%s*=")
+            table.insert(found, key or error(`{file}:{number}: expected KEY=VALUE`))
+        end
+    end
+    return found
+end
+
+local actual, example = keys(actualFile), keys(exampleFile)
+local missing: {string} = {}
+for _, key in example do
+    if table.find(actual, key) == nil then
+        table.insert(missing, key)
+    end
+end
+for _, key in actual do
+    if table.find(example, key) == nil then
+        io.write_line(ctx, `extra: {key} is not in {exampleFile}`)
+    end
+end
+if #missing > 0 then
+    error(`{actualFile} is missing {table.concat(missing, ", ")}`)
+end
+io.write_line(ctx, `{actualFile} has all {#example} keys`)

@@ -1,0 +1,36 @@
+job = "Files and directories"
+
+[[case]]
+name = "groups equal files"
+args = ["photos"]
+stdout = """
+3 bytes
+  photos{sep}a.txt
+  photos{sep}old{sep}copy.txt
+1 sets of duplicates, 3 bytes to save
+"""
+[case.files]
+"photos/a.txt" = "one"
+"photos/same-size.txt" = "two"
+"photos/old/copy.txt" = "one"
+"photos/empty.txt" = ""
+"photos/old/empty.txt" = ""
+
+[[case]]
+name = "bytes that are not text"
+args = ["photos"]
+stdout = """
+3 bytes
+  photos{sep}a.bin
+  photos{sep}b.bin
+1 sets of duplicates, 3 bytes to save
+"""
+[case.files]
+"photos/a.bin" = { base64 = "AP8K" }
+"photos/b.bin" = { base64 = "AP8K" }
+
+[[case]]
+name = "missing directory"
+args = ["nowhere"]
+status = 1
+stderr_contains = "nowhere"

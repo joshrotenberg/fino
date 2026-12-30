@@ -1,0 +1,40 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "serves files and an index"
+args = ["site"]
+stop = true
+stdout_matches = 'serving site at http://127\.0\.0\.1:\d+/'
+[case.files]
+"site/index.html" = "<h1>hi</h1>\n"
+"site/two words.txt" = "two\n"
+"site/img/dot.bin" = { base64 = "AP8K" }
+"secret.txt" = "no\n"
+[[case.client]]
+path = "/"
+response = "img/\nindex.html\ntwo words.txt\n"
+[[case.client]]
+path = "/index.html?v=1"
+response = "<h1>hi</h1>\n"
+response_headers = { content-type = "text/html" }
+[[case.client]]
+path = "/two%20words.txt"
+response = "two\n"
+[[case.client]]
+path = "/img/dot.bin"
+response = { base64 = "AP8K" }
+response_headers = { content-type = "application/octet-stream" }
+[[case.client]]
+path = "/nope"
+status = 404
+response = "not found\n"
+[[case.client]]
+path = "/%2e%2e/secret.txt"
+status = 403
+response = "forbidden\n"
+
+[[case]]
+name = "missing directory"
+args = ["nowhere"]
+status = 1
+stderr_contains = "nowhere"

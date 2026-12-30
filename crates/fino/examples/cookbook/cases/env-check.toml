@@ -1,0 +1,32 @@
+job = "Text and data formats"
+
+[[case]]
+name = "all keys present, one extra"
+stdout = "extra: DEBUG is not in .env.example\n.env has all 2 keys\n"
+[case.files]
+".env" = """
+# local settings
+export HOST=localhost
+PORT = 8080
+
+DEBUG=1
+"""
+".env.example" = "HOST=\nPORT=\n"
+
+[[case]]
+name = "missing keys"
+args = ["prod.env"]
+files = { "prod.env" = "HOST=a\n", ".env.example" = "HOST=\nPORT=\nTOKEN=\n" }
+status = 1
+stderr_contains = "prod.env is missing PORT, TOKEN"
+
+[[case]]
+name = "line without a value"
+files = { ".env" = "HOST=a\nPORT\n", ".env.example" = "" }
+status = 1
+stderr_contains = ".env:2: expected KEY=VALUE"
+
+[[case]]
+name = "no file"
+status = 1
+stderr_contains = ".env"

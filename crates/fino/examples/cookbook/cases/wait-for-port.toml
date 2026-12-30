@@ -1,0 +1,18 @@
+job = "Concurrency and time"
+
+[[case]]
+name = "port that is open"
+args = ["127.0.0.1", "{http_port}"]
+stdout = "127.0.0.1:{http_port} is ready\n"
+
+[[case]]
+name = "port that stays closed"
+args = ["127.0.0.1", "{closed_port}", "0.3"]
+status = 1
+stderr_contains = "127.0.0.1:{closed_port} did not accept a connection in 0.3 s"
+
+[[case]]
+name = "no port"
+args = ["127.0.0.1"]
+status = 1
+stderr_contains = "usage: wait-for-port.luau"

@@ -1,0 +1,43 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "every link works"
+args = ["a.md", "b.md"]
+stdout = "3 links work\n"
+[case.files]
+"a.md" = "See [one]({http}/one), <{http}/two> and {http}/one.\n"
+"b.md" = "`{http}/moved`\n"
+[[case.http]]
+path = "/one"
+[[case.http]]
+path = "/two"
+[[case.http]]
+path = "/moved"
+status = 301
+headers = { location = "{http}/new" }
+[[case.http]]
+path = "/new"
+
+[[case]]
+name = "broken links in file order"
+args = ["a.md"]
+files = { "a.md" = "{http}/slow {http}/gone {http}/fine http://127.0.0.1:{closed_port}/x" }
+status = 1
+stdout_matches = '''{http}/slow: status 500
+{http}/gone: status 404
+http://127.0.0.1:{closed_port}/x: .*refused.*'''
+stderr_contains = "3 of 4 links are broken"
+[[case.http]]
+path = "/slow"
+status = 500
+delay_ms = 200
+[[case.http]]
+path = "/gone"
+status = 404
+[[case.http]]
+path = "/fine"
+
+[[case]]
+name = "no files"
+status = 1
+stderr_contains = "usage: link-check.luau"

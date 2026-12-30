@@ -1,0 +1,40 @@
+job = "Git"
+commands = ["git"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "lists merged branches"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "fix/typo"],
+    ["git", "checkout", "--quiet", "-b", "unmerged"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "wip"],
+    ["git", "checkout", "--quiet", "main"],
+]
+stdout = "fix/typo (2026-01-02)\n"
+
+[[case]]
+name = "deletes them"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "fix/typo"],
+]
+args = ["--delete", "main"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+
+[[case]]
+name = "nothing to list"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+]
+stdout = "no merged branches to delete\n"
+
+[[case]]
+name = "unknown base"
+setup = [["git", "init", "--quiet"]]
+args = ["trunk"]
+status = 1
+stderr_contains = "trunk"

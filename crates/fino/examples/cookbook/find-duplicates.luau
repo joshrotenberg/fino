@@ -1,0 +1,47 @@
+--!strict
+-- fino: script
+-- List files with the same content, and the space the extra copies use.
+-- Usage: fino find-duplicates.luau [DIRECTORY]
+-- Replaces: `find . -type f -exec sha256sum {} + | sort | uniq -w64 -D` (shell)
+local array = require("@fino/array")
+local fs = require("@fino/fs")
+local hash = require("@fino/hash")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx, argv = host.arguments(...)
+
+type File = {path: string, size: number}
+
+local files: {File} = {}
+for entry in fs.walk(ctx, argv[1] or ".") do
+    local metadata = if entry.kind == "file" then fs.metadata(ctx, entry.path) else nil
+    if metadata ~= nil then
+        table.insert(files, {path = entry.path, size = metadata.size or 0})
+    end
+end
+
+-- Only files of equal size can match, so most files are never read.
+local sets: {{File}} = {}
+for size, sameSize in array.group_by(function(file: File) return file.size end, files) do
+    if size > 0 and #sameSize > 1 then
+        local byHash = array.group_by(function(file: File)
+            return hash.sha256(fs.read(ctx, file.path))
+        end, sameSize)
+        for _, set in byHash do
+            if #set > 1 then
+                table.insert(sets, set)
+            end
+        end
+    end
+end
+table.sort(sets, function(a: {File}, b: {File}) return a[1].path < b[1].path end)
+
+local wasted = 0
+for _, set in sets do
+    io.write_line(ctx, `{set[1].size} bytes`)
+    for _, file in set do
+        io.write_line(ctx, "  " .. file.path)
+    end
+    wasted += set[1].size * (#set - 1)
+end
+io.write_line(ctx, `{#sets} sets of duplicates, {wasted} bytes to save`)

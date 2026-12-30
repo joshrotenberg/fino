@@ -1,0 +1,23 @@
+job = "Processes and pipelines"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "succeeds on the third attempt"
+args = ["5", "0.01", "deploy", "--now"]
+stdout = "--now\n--now\n--now\n"
+stderr_contains = "attempt 2 failed with status 3, next in 0.02 s"
+changed = ["log"]
+stubs = { deploy = 'echo "$1"; echo x >> log; [ "$(wc -l < log)" -eq 3 ] || exit 3' }
+
+[[case]]
+name = "gives up"
+args = ["2", "0", "deploy"]
+status = 1
+stderr_contains = "deploy failed 2 times, last with status 1"
+stubs = { deploy = "exit 1" }
+
+[[case]]
+name = "no command"
+args = ["2", "0"]
+status = 1
+stderr_contains = "usage: retry.luau"
