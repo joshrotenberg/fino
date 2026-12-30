@@ -270,6 +270,7 @@ end
 
 -- The process id of the program running this script. In an embedded VM, that is the host.
 local function id(ctx: IdentityContext): number
+    check(ctx, "process", "process.id")
     local lookup = assert(ctx.process.id, "process provider does not support process id lookup")
     return lookup()
 end
@@ -277,6 +278,7 @@ end
 -- The process id of the parent. It is nil when the parent is outside this process's PID namespace.
 -- After the parent exits, the system assigns another one. Raises an unsupported error on Windows.
 local function parentId(ctx: IdentityContext): number?
+    check(ctx, "process", "process.parent_id")
     local lookup = assert(ctx.process.parent_id, "process provider does not support parent process lookup")
     return lookup()
 end
@@ -286,6 +288,7 @@ end
 -- until its parent reaps it. A pid that is not a positive whole number in the system's range raises
 -- an error. Raises an unsupported error on Windows.
 local function alive(ctx: IdentityContext, pid: number): boolean
+    check(ctx, "process", "process.alive")
     local lookup = assert(ctx.process.alive, "process provider does not support process liveness lookup")
     return lookup(pid)
 end
