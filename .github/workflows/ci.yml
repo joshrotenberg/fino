@@ -56,6 +56,8 @@ jobs:
           - runner: windows-2025
             target: windows-x86_64
             required: false
+            # Not required yet, so one run reports every failing test binary.
+            test_flags: --no-fail-fast
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ !matrix.required }}
     timeout-minutes: 60
@@ -72,11 +74,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The Windows suite stops at its first failing test binary, before this one.
-      - name: Check Windows snapshot permissions
-        if: runner.os == 'Windows'
-        run: cargo test --locked -p fino --features mcp,sqlite --test sqlite_snapshot_windows -- --nocapture
-      - run: cargo test --locked -p fino --features mcp,sqlite
+      - run: cargo test --locked -p fino --features mcp,sqlite ${{ matrix.test_flags }}
       - name: Check the cookbook scripts
         run: |
           cargo build --locked -p fino --bin fino --features mcp,sqlite
