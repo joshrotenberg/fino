@@ -179,3 +179,147 @@ fn checked_cli_script_runs_both_scopes_with_the_standard_clock() -> std::io::Res
     );
     Ok(())
 }
+
+fn fake_clock(lua: &Lua) -> mlua::Result<(Table, Rc<RefCell<Clock>>)> {
+    let clock = lua.create_table()?;
+    let state = Rc::new(RefCell::new(Clock::default()));
+    let reader = state.clone();
+    clock.raw_set(
+        "now",
+        lua.create_function(move |_, ()| Ok(reader.borrow().now))?,
+    )?;
+    let writer = state.clone();
+    clock.raw_set(
+        "wait_until",
+        lua.create_function(move |_, deadline: f64| {
+            let mut time = writer.borrow_mut();
+            assert!(deadline > time.now, "the clock only moves forward");
+            time.waits.push(deadline);
+            time.now = deadline;
+            Ok(())
+        })?,
+    )?;
+    Ok((clock, state))
+}
+
+#[test]
+fn equal_deadlines_keep_insertion_order_among_many_timers_and_cancellations() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let ctx = lua.create_table()?;
+    let (clock, state) = fake_clock(&lua)?;
+    ctx.raw_set("task", clock)?;
+    let script = fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local task = require("@fino/task")
+local ctx = ...
+local ran = {}
+local expected = {}
+local handles = {}
+assert(task.scope(ctx, function(scope)
+    -- Scrambled deadlines with many ties. Every fifth timer is cancelled.
+    for id = 1, 400 do
+        local deadline = (id * 7919) % 13
+        handles[id] = scope.delay(deadline, function()
+            table.insert(ran, id)
+            if id % 7 == 0 then
+                -- A deferred callback joins the queue behind every timer
+                -- that is already due at this reading of the clock.
+                scope.defer(function() table.insert(ran, id + 1000) end)
+            end
+            if id % 11 == 0 then
+                assert(scope.wait(2) == 2)
+                table.insert(ran, id + 2000)
+            end
+        end)
+    end
+    for id = 5, 400, 5 do
+        assert(handles[id].cancel() and not handles[id].cancel())
+    end
+end) == "completed")
+
+-- Model the documented order: deadline first, then arrival.
+local queue = {}
+local arrival = 0
+local function push(deadline, id)
+    arrival += 1
+    table.insert(queue, {deadline = deadline, arrival = arrival, id = id})
+end
+for id = 1, 400 do
+    if id % 5 ~= 0 then push((id * 7919) % 13, id) else arrival += 1 end
+end
+while #queue > 0 do
+    local best = 1
+    for index = 2, #queue do
+        local left, right = queue[index], queue[best]
+        if left.deadline < right.deadline or (left.deadline == right.deadline and left.arrival < right.arrival) then
+            best = index
+        end
+    end
+    local job = table.remove(queue, best)
+    table.insert(expected, job.id)
+    if job.id <= 400 then
+        if job.id % 7 == 0 then push(job.deadline, job.id + 1000) end
+        if job.id % 11 == 0 then push(job.deadline + 2, job.id + 2000) end
+    end
+end
+assert(#ran == #expected, `ran {#ran} callbacks, expected {#expected}`)
+for index, id in expected do
+    assert(ran[index] == id, `callback {index} was {ran[index]}, expected {id}`)
+end
+return #ran
+"#,
+    )?;
+    assert!(script.call::<usize>(&ctx)? > 320);
+    // The clock jumps straight to each distinct deadline that still has work.
+    let waits = state.borrow().waits.clone();
+    assert_eq!(
+        waits,
+        (1..=14).map(f64::from).collect::<Vec<_>>(),
+        "visited deadlines"
+    );
+    Ok(())
+}
+
+#[test]
+fn sixteen_thousand_waiting_tasks_resume_without_rescanning_the_queue() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    let script = fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local task = require("@fino/task")
+local ctx = ...
+local order = {}
+local finished = 0
+assert(task.scope(ctx, function(scope)
+    for id = 1, 16000 do
+        scope.spawn(function()
+            scope.wait(0)
+            table.insert(order, id)
+            scope.wait(0)
+            finished += 1
+        end)
+    end
+    -- A later timer still runs while thousands of tasks take turns.
+    scope.delay(0.001, function() finished += 1 end)
+end) == "completed")
+for index, id in order do
+    assert(index == id, "tasks that wait for the next turn resume in arrival order")
+end
+return finished
+"#,
+    )?;
+    let started = std::time::Instant::now();
+    assert_eq!(script.call::<usize>(&ctx)?, 16001);
+    // Scanning every pending task on each resume took about a minute here.
+    // The bound leaves room for a loaded machine and an unoptimized build.
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "16,000 tasks took {elapsed:?}"
+    );
+    Ok(())
+}
