@@ -9,7 +9,7 @@ export type RunOptions = {
     env: {[string]: string | false}?,
     input: string?,
     max_output: number?,
-    timeout_ms: number?,
+    timeout: number?,
     stdout: StreamMode?,
     stderr: StreamMode?,
 }
