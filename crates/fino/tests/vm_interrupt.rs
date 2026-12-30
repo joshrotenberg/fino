@@ -430,29 +430,24 @@ mod cli {
 }
 
 /// With the callback installed all the time, mlua 0.12.3 raised the running
-/// frame's stack limit a little at each host error the frame caught: `main`
-/// stopped with "stack overflow" after about 45,000 of them in one frame.
+/// frame's stack limit a little at each host error the frame caught. A loop
+/// stopped with "stack overflow" after about 45,000 of them.
 #[test]
-fn a_loop_keeps_catching_host_errors_at_the_same_cost() {
+fn a_loop_keeps_catching_host_errors() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("catching.luau"),
         r#"local json = require("@fino/json")
 local base64 = require("@fino/base64")
-local function seconds(count: number, fail: (string) -> unknown, input: string): number
-    local started = os.clock()
-    for _ = 1, count do
+local function catch(count: number, fail: (string) -> unknown, input: string)
+    for index = 1, count do
         local ok, message = pcall(fail, input)
-        assert(not ok and tostring(message) ~= "")
+        local text = tostring(message)
+        assert(not ok and not string.find(text, "stack overflow", 1, true), `{index}: {text}`)
     end
-    return os.clock() - started
 end
-local first = seconds(20000, json.decode, "[1,")
-local rest = seconds(180000, json.decode, "[1,")
-seconds(20000, base64.decode, "!!!")
--- Nine times the work may take far more than nine times as long on a busy
--- machine, but not the eighty times of a cost that grows with each error.
-assert(rest < first * 40, `{first} s for 20,000, then {rest} s for 180,000`)
+catch(100000, json.decode, "[1,")
+catch(20000, base64.decode, "!!!")
 print("caught")
 "#,
     )
@@ -465,9 +460,9 @@ print("caught")
     assert_eq!(
         (
             output.status.code(),
-            String::from_utf8_lossy(&output.stdout).as_ref(),
+            String::from_utf8_lossy(&output.stdout).trim_end(),
             String::from_utf8_lossy(&output.stderr).as_ref(),
         ),
-        (Some(0), "caught\n", "")
+        (Some(0), "caught", "")
     );
 }

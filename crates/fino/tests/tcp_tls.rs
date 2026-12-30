@@ -21,6 +21,19 @@ mod loopback;
 
 use certificates::Certificates;
 
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/tcp-tls.luau")
 }
@@ -123,7 +136,7 @@ fn cli_tls_checks_dns_identity_and_recovers_after_a_handshake_deadline() -> io::
     let peer = peer.join();
     assert!(result.status.success(), "{result:?}");
     assert_eq!(
-        result.stdout,
+        lf(&result.stdout),
         b"TCP TLS handshake deadline settled\nTCP TLS echoed binary data after write half-close\n"
     );
     blocked.unwrap()?;

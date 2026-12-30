@@ -11,6 +11,19 @@ use fino::{
     mlua::{self, Lua, LuaString, Table},
 };
 
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const EXPECTED: &[u8] = &[0, 255, 10];
 
 fn example() -> PathBuf {
@@ -38,7 +51,7 @@ fn checked_cli_and_rust_host_write_the_same_bytes() -> mlua::Result<()> {
         .arg(&cli_destination)
         .output()?;
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"file 3 bytes\n");
+    assert_eq!(lf(&output.stdout), b"file 3 bytes\n");
     assert_eq!(fs::read(cli_destination)?, EXPECTED);
 
     let lua = Lua::new();

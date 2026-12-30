@@ -2,6 +2,19 @@ use std::{cell::Cell, fs, io, process::Command, rc::Rc};
 
 use fino::mlua::{Error, Function, Lua, Table, Value};
 
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const SCRIPT: &str = r#"--!strict
 local array = require("@fino/array")
 local function price(row: {price: number}): number
@@ -40,7 +53,7 @@ fn checker_infers_callback_and_result_types_and_cli_uses_the_shipped_module() ->
 
     let cli = run(&["entry.luau"])?;
     assert!(cli.status.success(), "{cli:?}");
-    assert_eq!(cli.stdout, b"32\n");
+    assert_eq!(lf(&cli.stdout), b"32\n");
     for (original, bad, evidence) in [
         (
             "array.map(price, selected)",
@@ -213,7 +226,7 @@ fn checker_infers_group_keys_and_sort_element_types() -> io::Result<()> {
     assert!(checked.stderr.is_empty(), "{checked:?}");
     let cli = run(&["entry.luau"])?;
     assert!(cli.status.success(), "{cli:?}");
-    assert_eq!(cli.stdout, b"9\n");
+    assert_eq!(lf(&cli.stdout), b"9\n");
 
     for (original, bad, evidence) in [
         (

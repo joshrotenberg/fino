@@ -10,6 +10,19 @@ use fino::{
     mlua::{self, Lua, Table},
 };
 
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const EXPECTED: &str =
     "spawn\nbody\ndefer\ntimer\ncancel scope\nsecond timer\nsecond timer again\nsecond done";
 
@@ -174,7 +187,7 @@ fn checked_cli_script_runs_both_scopes_with_the_standard_clock() -> std::io::Res
         .output()?;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap().trim_end(),
+        String::from_utf8(lf(&output.stdout)).unwrap().trim_end(),
         EXPECTED
     );
     Ok(())

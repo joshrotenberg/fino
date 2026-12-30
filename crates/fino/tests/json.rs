@@ -2,6 +2,27 @@ use std::{fs, io, path::Path, process::Command};
 
 use fino::mlua::{Function, Lua, Table, Value};
 
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[path = "support/relocation.rs"]
+mod relocation;
+
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const SCRIPT: &str = r#"--!strict
 local json = require("@fino/json")
 return {
@@ -33,7 +54,7 @@ fn the_checker_and_cli_resolve_json() -> io::Result<()> {
     assert!(checked.stderr.is_empty(), "{checked:?}");
     let output = app(dir.path(), &["entry.luau"])?;
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, STDOUT);
+    assert_eq!(lf(&output.stdout), STDOUT);
 
     fs::write(
         &entry,
@@ -257,7 +278,7 @@ fn relocated_bundles_load_json_without_a_companion_module() -> io::Result<()> {
     let install = tempfile::tempdir()?;
     let suffix = std::env::consts::EXE_SUFFIX;
     let runner = build.path().join(format!("fino{suffix}"));
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner)?;
+    relocation::copy_runner(&runner)?;
     fs::write(build.path().join("entry.luau"), SCRIPT)?;
     let mut apps = Vec::new();
     for (name, options) in [("source", &[][..]), ("bytecode", &["--bytecode"][..])] {
@@ -282,7 +303,7 @@ fn relocated_bundles_load_json_without_a_companion_module() -> io::Result<()> {
             .output()?;
         assert!(output.status.success(), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
-        assert_eq!(output.stdout, STDOUT);
+        assert_eq!(lf(&output.stdout), STDOUT);
     }
     Ok(())
 }
