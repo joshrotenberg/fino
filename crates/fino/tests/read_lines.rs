@@ -5,6 +5,14 @@ use std::{
 
 use fino::mlua::{Function, Lua, LuaString, Table, Value};
 
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[path = "support/relocation.rs"]
+mod relocation;
+
 /// Luau's native print and the piped REPL write through text-mode stdout,
 /// which ends lines with CRLF on Windows (#213). Compare against LF there.
 fn lf(stdout: &[u8]) -> Vec<u8> {
@@ -130,7 +138,7 @@ fn both_bundle_formats_carry_the_standard_library() -> io::Result<()> {
     let runner = project
         .path()
         .join(format!("fino{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner)?;
+    relocation::copy_runner(&runner)?;
     fs::write(project.path().join("main.luau"), SCRIPT)?;
     let build = |filename: &str, flags: &[&str]| -> io::Result<_> {
         let bin = project.path().join(filename);
