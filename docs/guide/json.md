@@ -100,6 +100,8 @@ true	3
 
 ## Empty arrays and null
 
+A JSON `null` decodes to the value `json.null`, not to `nil`. Test for it with `value == json.null`.
+
 `@fino/json` works in the CLI, in an embedded Fino module, and in standalone executables. An empty table encodes as `{}`. Use `json.array()` to create an empty array or `json.array(values)` to make a shallow array copy. Decoded arrays retain their array shape when emptied. `json.null` preserves null fields and array positions. Luau `nil` means absence.
 
 ```luau

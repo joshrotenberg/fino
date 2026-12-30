@@ -1,6 +1,6 @@
 # Check a script
 
-`fino check FILE` reads a script and the modules it loads, and reports mistakes without running anything. It ships inside `fino`, so there is nothing to install.
+`fino check FILE` reads a script and the modules it loads, and reports mistakes without running anything. It follows every `require` with a literal path. It ships inside `fino`, so there is nothing to install.
 
 ## Find a mistake before the script runs
 

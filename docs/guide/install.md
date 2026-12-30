@@ -39,7 +39,7 @@ The planned 0.1.0 archives target macOS 15 arm64 and Ubuntu 24.04 Linux x86-64 w
 
 ## Platforms
 
-Fino runs on macOS, Linux and Windows. The parts that start other programs, `@fino/process` and the MCP launcher, need macOS or Linux. The test suite is not yet required to pass on Windows.
+Every change is tested on macOS and Linux. The tests also run on Windows, where they are not yet required to pass. The parts that start other programs, `@fino/process` and the MCP launcher, need macOS or Linux.
 
 ## Try it from the checkout
 

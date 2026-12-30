@@ -61,7 +61,7 @@ file	34
 true
 ```
 
-`info.kind` is `"file"`, `"directory"`, `"symlink"` or another kind. `info.modified` is the time of the last change in seconds, which `os.date` can format.
+`info.kind` is `"file"`, `"directory"`, `"symlink"` or `"other"`. `info.modified` is the time of the last change in seconds, which `os.date` can format.
 
 ## Create, copy, move and delete
 
