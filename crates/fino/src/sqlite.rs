@@ -2,6 +2,8 @@
 
 #[cfg(unix)]
 mod owned;
+#[cfg(windows)]
+mod private_directory;
 
 use std::{
     str,
@@ -494,7 +496,8 @@ fn snapshot_destination_in(
     ))
 }
 
-fn snapshot_destination() -> std::io::Result<(Connection, tempfile::TempDir)> {
+/// The second value removes the workspace on drop. Drop the connection first.
+fn snapshot_destination() -> std::io::Result<(Connection, impl Sized)> {
     #[cfg(unix)]
     {
         // Match the default Unix SQLite VFS search order while creating a real,
@@ -508,7 +511,19 @@ fn snapshot_destination() -> std::io::Result<(Connection, tempfile::TempDir)> {
         let defaults = ["/var/tmp", "/usr/tmp", "/tmp"].map(PathBuf::from);
         snapshot_destination_in(configured.chain(defaults))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let workspace = tempfile::tempdir()?;
+        // The workspace has the permissions of its parent. SQLite creates the
+        // database and its sidecars in this directory and they inherit from it.
+        let directory = workspace.path().join("private");
+        let held = private_directory::create(&directory)?;
+        let connection =
+            Connection::open(directory.join("snapshot.db")).map_err(std::io::Error::other)?;
+        // The held handle has to close before the workspace can be removed.
+        Ok((connection, (held, workspace)))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let workspace = tempfile::tempdir()?;
         let connection = Connection::open(workspace.path().join("snapshot.db"))
