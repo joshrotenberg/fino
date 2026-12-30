@@ -15,6 +15,7 @@ local timeout = 5
 local urls = table.clone(argv)
 if urls[1] == "--timeout" then
     timeout = tonumber(urls[2]) or error("--timeout needs a number of seconds", 0)
+    assert(timeout > 0 and timeout < math.huge, "--timeout must be more than 0")
     urls = table.move(urls, 3, #urls, 1, {})
 end
 assert(#urls > 0, usage)

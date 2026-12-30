@@ -14,15 +14,14 @@ path = "/fast"
 status = 204
 
 [[case]]
-name = "error status, closed port and no answer"
-args = ["--timeout", "0.5", "{http}/hangs", "{http}/broken", "http://127.0.0.1:{closed_port}/", "{http}/fine"]
+name = "error status and no answer"
+args = ["--timeout", "0.5", "{http}/hangs", "{http}/broken", "{http}/fine"]
 status = 1
 stdout_matches = '''{http}/hangs  no answer in 0\.5 s
 {http}/broken  500 +\d+ ms
-http://127\.0\.0\.1:{closed_port}/  failed: .*
 {http}/fine  200 +\d+ ms
 '''
-stderr_contains = "3 of 4 URLs are not healthy"
+stderr_contains = "2 of 3 URLs are not healthy"
 [[case.http]]
 path = "/hangs"
 delay_ms = 1000
@@ -42,3 +41,20 @@ stderr_contains = "--timeout needs a number of seconds"
 name = "no URL"
 status = 1
 stderr_contains = "usage: health-check.luau"
+
+# Windows takes about 2 s to refuse a connection to a closed port.
+[[case]]
+name = "closed port"
+args = ["--timeout", "10", "http://127.0.0.1:{closed_port}/", "{http}/fine"]
+http = [{ path = "/fine" }]
+status = 1
+stdout_matches = '''http://127\.0\.0\.1:{closed_port}/  failed: @fino/http: connect: .*
+{http}/fine  200 +\d+ ms
+'''
+stderr_contains = "1 of 2 URLs are not healthy"
+
+[[case]]
+name = "timeout below zero"
+args = ["--timeout", "-1", "{http}/"]
+status = 1
+stderr_contains = "--timeout must be more than 0"
