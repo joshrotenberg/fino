@@ -1,4 +1,5 @@
-//! Relative links and heading anchors in every tracked Markdown file resolve.
+//! Relative links, links to this repository on `main`, and heading anchors in
+//! every tracked Markdown file resolve.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -210,6 +211,15 @@ fn resolve(source: &str, path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// `/PATH` for a GitHub link to a file or directory of this repository on `main`.
+fn on_main(link: &str) -> Option<String> {
+    let rest = link.strip_prefix("https://github.com/joshrotenberg/fino/")?;
+    ["blob/main/", "tree/main/", "raw/main/"]
+        .iter()
+        .find_map(|prefix| rest.strip_prefix(prefix))
+        .map(|path| format!("/{path}"))
+}
+
 fn external(link: &str) -> bool {
     link.starts_with("//")
         || link.split_once(':').is_some_and(|(scheme, _)| {
@@ -235,10 +245,11 @@ fn dead_links(files: &[String], documents: &BTreeMap<String, String>) -> Vec<Str
     for (source, text) in documents {
         for (number, line) in prose(text) {
             for link in destinations(line) {
-                if external(&link) {
+                let local = on_main(&link).unwrap_or_else(|| link.clone());
+                if external(&local) {
                     continue;
                 }
-                let (path, fragment) = link.split_once('#').unwrap_or((&link, ""));
+                let (path, fragment) = local.split_once('#').unwrap_or((&local, ""));
                 let target = if path.is_empty() {
                     Some(source.clone())
                 } else {
@@ -294,7 +305,9 @@ fn dead_links_are_reported() {
         ```md\n[code](gone.md)\n# Hidden\n```\n[web](https://example.com/gone.md)\n\
         [file](docs/gone.md) [case](docs/A.md) [hidden](#hidden)\n\
         [heading](docs/a.md#gone) ![image](gone.png)\n[ref]: gone-ref.md\n\
-        <img src=\"gone.svg\">\n[outside](../gone.md)\n";
+        <img src=\"gone.svg\">\n[outside](../gone.md)\n\
+        [ok](https://github.com/joshrotenberg/fino/blob/main/docs/a.md#twice)\n\
+        [main](https://github.com/joshrotenberg/fino/blob/main/docs/gone.md)\n";
     let page = "## `fs.read` & [Write](x) it\n## Twice\n## Twice\n\
         [ok](#fsread--write-it) [ok](#twice-1) [ok](../README.md#top)\n[dead](#twice-2)\n";
     let documents = BTreeMap::from([
@@ -313,6 +326,9 @@ fn dead_links_are_reported() {
             format!("README.md:11: gone-ref.md: {missing}"),
             format!("README.md:12: gone.svg: {missing}"),
             format!("README.md:13: ../gone.md: {missing}"),
+            format!(
+                "README.md:15: https://github.com/joshrotenberg/fino/blob/main/docs/gone.md: {missing}"
+            ),
             format!("docs/a.md:1: x: {missing}"),
             "docs/a.md:5: #twice-2: no such heading".to_owned(),
         ]
