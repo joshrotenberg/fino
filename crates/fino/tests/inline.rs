@@ -37,11 +37,7 @@ fn inline_and_shebang_scripts_run_the_same_file_summary() -> io::Result<()> {
         ("summary.luau", [].as_slice()),
         ("summary.luau", &["--lang", "luau"][..]),
     ] {
-        let mut document = fs::read_to_string(examples.join(name))?;
-        if cfg!(windows) {
-            // Git for Windows can check the example out with CRLF line endings.
-            document = document.replace("\r\n", "\n");
-        }
+        let document = fs::read_to_string(examples.join(name))?;
         let body = document.strip_prefix(SHEBANG).expect("example shebang");
         let saved = sources.join(name);
         fs::write(&saved, format!("{SHEBANG}{body}"))?;
