@@ -13,7 +13,10 @@ use full_moon::{
 };
 use serde::Serialize;
 
-use crate::modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites};
+use crate::{
+    modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites},
+    stdlib,
+};
 
 mod cycles;
 mod native;
@@ -250,11 +253,18 @@ impl Analyzer {
                     format!("cannot parse module: {}", error.error_message()),
                 )
             })?;
+        // `@fino/task` as a file can import what only that module may. The
+        // runner and the bundler still refuse it there.
+        let importer = if text == stdlib::Module::Task.source() {
+            &ModuleId::Standard(stdlib::Module::Task)
+        } else {
+            module_id
+        };
         for site in imports {
             let site = site.map_err(|(span, message)| diagnostic("ImportError", span, message))?;
             let child = self
                 .sources
-                .resolve(module_id, &site.spec)
+                .resolve(importer, &site.spec)
                 .map_err(|message| diagnostic("ImportError", site.literal.clone(), message))?;
             let child_id = self.module(&child, child.as_ref())?;
             dependencies.push(Dependency {

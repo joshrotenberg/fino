@@ -37,6 +37,7 @@ pub mod sqlite;
 mod stdlib;
 mod task_clock;
 mod task_resources;
+mod task_scheduler;
 mod task_worker;
 mod tcp;
 mod time;
