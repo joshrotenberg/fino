@@ -189,7 +189,7 @@ second
 fs.write_new(ctx: WriteNewContext, path: string, contents: string, mode: number): ()
 ```
 
-Creates a file with the given permissions and contents. Use it for a file that others must not read, because `fs.write` cannot set permissions. It works on Linux and macOS and raises on other systems.
+Creates a file with the given permissions and contents. Use it for a file that others must not read, because `fs.write` cannot set permissions. No function changes the permissions of an existing file. On Linux and macOS, run `chmod` with `process.run`. `fs.write_new` works on Linux and macOS and raises on other systems.
 
 `mode` is a whole number from 0 to 511 with the permission bits of Unix. They are usually written in base 8, which `tonumber` reads: `tonumber("600", 8)` lets only the owner read and write. The process can have a `umask` that removes some of the bits, but the file never gets more than `mode` allows.
 

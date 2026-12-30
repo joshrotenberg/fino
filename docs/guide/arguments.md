@@ -234,6 +234,8 @@ printf '{"a":1}' | fino stdin-size.luau
 7
 ```
 
+A program that the script starts does not get this input by itself. [Pass standard input on](commands.md#pass-standard-input-on)
+
 ## Write output
 
 `print` writes its arguments to standard output with tabs between them. `io.write_line` writes one string and a newline, `io.write` writes a string without a newline, and `io.write_error_line` writes to standard error. Send progress and warnings to standard error, so that a pipe receives only the result.

@@ -1,0 +1,32 @@
+{
+  "tasks": {
+    "seal": "no cooperative task scheduler (seal offers OS threads instead)",
+    "luau": "no task scheduler",
+    "luau-codegen": "no task scheduler",
+    "luajit": "no task scheduler"
+  },
+  "http": {
+    "luau": "no network API",
+    "luau-codegen": "no network API",
+    "luajit": "no network API"
+  },
+  "json": {
+    "luau": "no built-in JSON",
+    "luau-codegen": "no built-in JSON",
+    "luajit": "no built-in JSON"
+  },
+  "fileio": {
+    "luau": "no file API",
+    "luau-codegen": "no file API"
+  },
+  "listdir": {
+    "luau": "no file API",
+    "luau-codegen": "no file API",
+    "luajit": "no directory API"
+  },
+  "spawn": {
+    "luau": "no process API",
+    "luau-codegen": "no process API",
+    "luajit": "os.execute goes through /bin/sh, which is not the same work"
+  }
+}
