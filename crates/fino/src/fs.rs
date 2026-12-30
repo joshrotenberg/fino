@@ -250,6 +250,7 @@ fn metadata(lua: &Lua, path: &str) -> mlua::Result<Option<Table>> {
     {
         use std::os::unix::fs::MetadataExt;
         result.raw_set("links", metadata.nlink())?;
+        result.raw_set("mode", metadata.mode() & 0o777)?;
     }
     result.raw_set("readonly", metadata.permissions().readonly())?;
     let modified = metadata.modified().ok().map(|time| {
@@ -298,6 +299,29 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
             };
             write::replace(&path, &contents.as_bytes())
                 .map_err(|error| path_error("fs.write", &path, error))
+        })?,
+    )?;
+    provider.raw_set(
+        "write_new",
+        lua.create_function(|_, (path, contents, mode): (Value, Value, Value)| {
+            let path = path_string(&path, "fs.write_new")?;
+            let Value::String(contents) = contents else {
+                return Err(Error::runtime("fs.write_new expects a byte string"));
+            };
+            let mode = match mode {
+                Value::Integer(mode) if (0..=0o777).contains(&mode) => mode as u32,
+                Value::Number(mode) if mode.fract() == 0.0 && (0.0..=511.0).contains(&mode) => {
+                    mode as u32
+                }
+                _ => {
+                    return Err(Error::runtime(
+                        "fs.write_new expects an integer mode from 0 through 511",
+                    ));
+                }
+            };
+            crate::InterruptHandle::check_active()?;
+            write::create_new(&path, &contents.as_bytes(), mode)
+                .map_err(|error| path_error("fs.write_new", &path, error))
         })?,
     )?;
     provider.raw_set("mkdir", lua.create_function(mkdir)?)?;

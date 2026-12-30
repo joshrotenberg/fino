@@ -2,6 +2,7 @@
 export type Context = {read fs: {read: (string) -> string}}
 export type BoundedReadContext = {read fs: {read read_bounded: (path: string, maxBytes: number) -> string}}
 export type WriteContext = {read fs: {read write: (path: string, contents: string) -> ()}}
+export type WriteNewContext = {read fs: {read write_new: (path: string, contents: string, mode: number) -> ()}}
 export type RemoveFileContext = {read fs: {read remove_file: (path: string) -> ()}}
 export type SymlinkKind = "file" | "directory"
 export type SymlinkContext = {
@@ -33,6 +34,7 @@ export type Metadata = {
     size: number?,
     readonly: boolean,
     links: number?,
+    mode: number?,
     modified: number?,
 }
 export type MetadataContext = {read fs: {read metadata: (path: string) -> Metadata?}}
