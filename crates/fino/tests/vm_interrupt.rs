@@ -4,7 +4,11 @@
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -258,6 +262,47 @@ fn a_replaced_or_closed_vm_is_no_longer_woken() -> mlua::Result<()> {
         .unwrap_err();
     assert!(!callback_is_set(&first));
     assert_eq!(first.load("return 7").eval::<i64>()?, 7);
+    Ok(())
+}
+
+#[test]
+fn requests_race_with_vms_that_open_and_close() -> mlua::Result<()> {
+    let interrupt = InterruptHandle::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let requesters: Vec<_> = (0..2)
+        .map(|_| {
+            let (interrupt, stop) = (interrupt.clone(), stop.clone());
+            thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    interrupt.request();
+                    thread::yield_now();
+                }
+            })
+        })
+        .collect();
+    let mut interrupted = 0;
+    for _ in 0..500 {
+        let lua = Lua::new();
+        interrupt.install_vm_hook(&lua);
+        // A deadline keeps the timer waking this VM as well.
+        let sum = interrupt.run_until(Instant::now() + Duration::from_millis(1), || {
+            lua.load("local n = 0 for i = 1, 20000 do n += i end return n")
+                .eval::<f64>()
+        });
+        match sum {
+            Ok(sum) => assert_eq!(sum, 200_010_000.0),
+            Err(error) if error.downcast_ref::<Interrupted>().is_some() => interrupted += 1,
+            Err(error) => assert!(
+                error.downcast_ref::<DeadlineExceeded>().is_some(),
+                "{error}"
+            ),
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for requester in requesters {
+        requester.join().unwrap();
+    }
+    assert!(interrupted > 0, "no request reached a running VM");
     Ok(())
 }
 
