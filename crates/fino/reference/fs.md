@@ -537,9 +537,9 @@ Options for `fs.copy_dir`. Any other key raises an error.
 
 ## type Metadata
 
-What `fs.metadata` returns.
+What `fs.metadata` returns. It has only the members below. The owner, the group, the exact permissions, the creation time and the target of a link are not reported. `fs.read_link` gives the target of a link.
 
-- `kind`: what the path is.
+- `kind`: what the path is: `"file"`, `"directory"`, `"symlink"` or `"other"`.
 - `size`: the size in bytes of a regular file, and `nil` for anything else.
 - `readonly`: `true` when the file is marked read-only. On Unix this means that nobody has write permission. A `false` value does not promise that you may write.
 - `links`: the number of hard links on Unix, and `nil` on Windows.
@@ -547,14 +547,14 @@ What `fs.metadata` returns.
 
 ## type Kind
 
-What an entry is. `"other"` covers sockets, pipes and devices.
+What an entry is. These four values are the only ones. `"other"` covers sockets, pipes and devices.
 
 ## type Entry
 
 One item from `fs.list`.
 
 - `name`: the name without its directory.
-- `kind`: what the entry is. A symbolic link is `"symlink"`, whatever it points to.
+- `kind`: `"file"`, `"directory"`, `"symlink"` or `"other"`. A symbolic link is `"symlink"`, whatever it points to.
 
 ## type fs-walk.Entry
 
@@ -562,7 +562,7 @@ One item from `fs.walk`.
 
 - `path`: the path of the entry, starting with the directory you passed to `fs.walk`. Pass it to other `fs` functions.
 - `name`: the last part of the path.
-- `kind`: what the entry is. A symbolic link is `"symlink"`, whatever it points to.
+- `kind`: `"file"`, `"directory"`, `"symlink"` or `"other"`. A symbolic link is `"symlink"`, whatever it points to.
 - `depth`: 1 for direct children, 2 for their children and so on.
 
 ## type Watch

@@ -10,7 +10,14 @@ A program is given as an array of its name and arguments. No shell reads them, s
 
 Runs a program, waits for it to exit and returns the result. By default it captures standard output and standard error as strings, gives the program empty standard input and sets no time limit.
 
-Raises when the program cannot be found or started, when the captured output passes `max_output`, and when `timeout_ms` runs out. In the last two cases Fino kills the program and every process in its group first. It also raises when a background process that the program started keeps the output open for a quarter of a second after the program exits.
+Raises when the program cannot be started, passes a limit or runs out of time. The first line of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
+
+- `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
+- `timeout`: `timeout_ms` ran out. Fino killed the program and every process in its group.
+- `output-limit`: the captured output passed `max_output`. Fino killed the program and every process in its group. The output captured so far is lost.
+- `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited.
+
+A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
 ```luau platforms=unix
 --!strict
@@ -29,6 +36,12 @@ local ok, message = pcall(function()
     return process.run(ctx, {"sleep", "5"}, {timeout_ms = 50})
 end)
 print(ok, string.split(tostring(message), "\n")[1])
+print(string.find(tostring(message), ": timeout: ", 1, true) ~= nil)
+
+local started, reason = pcall(function()
+    return process.run(ctx, {"no-such-program"})
+end)
+print(started, string.split(tostring(reason), "\n")[1])
 ```
 
 ```text
@@ -37,6 +50,8 @@ pear
 
 false	true	true
 false	ctx.process.run: timeout: exceeded 50 ms deadline
+true
+false	ctx.process.run: spawn: "no-such-program": No such file or directory (os error 2)
 ```
 
 ## shell

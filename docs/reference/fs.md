@@ -781,11 +781,11 @@ Type name in a script: `fs.CopyDirOptions`.
 
 ### type Metadata
 
-What `fs.metadata` returns.
+What `fs.metadata` returns. It has only the members below. The owner, the group, the exact permissions, the creation time and the target of a link are not reported. `fs.read_link` gives the target of a link.
 
 Type name in a script: `types.Metadata`, after `local types = require("@fino/fs-types")`.
 
-- `kind: Kind`: what the path is.
+- `kind: Kind`: what the path is: `"file"`, `"directory"`, `"symlink"` or `"other"`.
 - `size: number?`: the size in bytes of a regular file, and `nil` for anything else.
 - `readonly: boolean`: `true` when the file is marked read-only. On Unix this means that nobody has write permission. A `false` value does not promise that you may write.
 - `links: number?`: the number of hard links on Unix, and `nil` on Windows.
@@ -797,7 +797,7 @@ Type name in a script: `types.Metadata`, after `local types = require("@fino/fs-
 type Kind = "file" | "directory" | "symlink" | "other"
 ```
 
-What an entry is. `"other"` covers sockets, pipes and devices.
+What an entry is. These four values are the only ones. `"other"` covers sockets, pipes and devices.
 
 Type name in a script: `types.Kind`, after `local types = require("@fino/fs-types")`.
 
@@ -808,7 +808,7 @@ One item from `fs.list`.
 Type name in a script: `types.Entry`, after `local types = require("@fino/fs-types")`.
 
 - `name: string`: the name without its directory.
-- `kind: Kind`: what the entry is. A symbolic link is `"symlink"`, whatever it points to.
+- `kind: Kind`: `"file"`, `"directory"`, `"symlink"` or `"other"`. A symbolic link is `"symlink"`, whatever it points to.
 
 ### type fs-walk.Entry
 
@@ -818,7 +818,7 @@ Type name in a script: `types.Entry`, after `local types = require("@fino/fs-wal
 
 - `path: string`: the path of the entry, starting with the directory you passed to `fs.walk`. Pass it to other `fs` functions.
 - `name: string`: the last part of the path.
-- `kind: Kind`: what the entry is. A symbolic link is `"symlink"`, whatever it points to.
+- `kind: Kind`: `"file"`, `"directory"`, `"symlink"` or `"other"`. A symbolic link is `"symlink"`, whatever it points to.
 - `depth: number`: 1 for direct children, 2 for their children and so on.
 
 ### type Watch

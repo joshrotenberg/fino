@@ -1486,7 +1486,8 @@ impl Builder<'_> {
                     params: params.clone(),
                     result: Box::new(self.parse_stated(&text)),
                 },
-                format!("({}) -> ({text})", vec!["any"; params.len()].join(", ")),
+                // An `any` parameter would silence a mismatch in the result.
+                format!("({}) -> ({text})", vec!["never"; params.len()].join(", ")),
             ),
             _ => (self.parse_stated(&text), text),
         };
