@@ -2,13 +2,13 @@
 -- fino: script
 -- Share a database file with other processes: wait for a held lock, take the
 -- write lock before reading, and retry when the lock stays busy.
--- Usage: fino sqlite-busy.luau DATABASE NAME [BUSY_TIMEOUT] [deferred]
+-- Usage: fino sqlite-busy.luau DATABASE NAME [BUSY_TIMEOUT_SECONDS] [deferred]
 local host = require("@fino/host")
 local io = require("@fino/io")
 local sqlite = require("@fino/sqlite")
 local ctx, argv = host.arguments(...)
 
-local usage = "usage: sqlite-busy.luau DATABASE NAME [BUSY_TIMEOUT] [deferred]"
+local usage = "usage: sqlite-busy.luau DATABASE NAME [BUSY_TIMEOUT_SECONDS] [deferred]"
 local database, name = assert(argv[1], usage), assert(argv[2], usage)
 local options: sqlite.OpenOptions = {busy_timeout = if argv[3] then assert(tonumber(argv[3]), usage) else nil}
 local mode: sqlite.TransactionOptions = {mode = if argv[4] == "deferred" then "deferred" else "immediate"}
