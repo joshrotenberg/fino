@@ -44,7 +44,7 @@ The first command also lists every name that has no text yet. The variable limit
 - Write `## decode(text)` or ``- `signal(name)`: text`` when the declaration leaves out parameter names. Write `<!-- returns: string -->` under the heading when it leaves out the result type, or `<!-- type: T -->` for a value. State the exact type. The test refuses `any`, `unknown` and a type that is wider or narrower than what the checker infers.
 - An example is a complete strict script in a `luau` block, followed by its exact output in a `text` block. The test runs `fino check` and `fino` on each one in an empty directory. Other block languages and indented blocks are refused, because nothing would test them.
 - Before the script, a block such as `text file=data/names.txt` creates an input file and `text stdin` supplies standard input. After the output, `text stderr` states the expected standard error.
-- The `luau` line accepts `args="--count 2"`, `features=sqlite`, `features=mcp` and `platforms=unix` (or `linux`, `macos`, `windows`, separated by commas). `no-run="reason"` limits the test to `fino check`. The page shows each of these to the reader.
+- The `luau` line accepts `args="--count 2"`, `status=2` for a script that must end with that exit status, `features=sqlite`, `features=mcp` and `platforms=unix` (or `linux`, `macos`, `windows`, separated by commas). `no-run="reason"` limits the test to `fino check`. The page shows each of these to the reader.
 - `<!-- internal -->` on the first line marks a module that scripts do not call. Its page needs only the summary.
 
 `PENDING` in [tests/support/reference.rs](crates/fino/tests/support/reference.rs) names the modules whose text is not finished. Remove a module from it when its text is complete.

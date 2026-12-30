@@ -978,6 +978,8 @@ pub struct Example {
     pub module: String,
     pub source: String,
     pub args: Vec<String>,
+    /// The exit status that the script must end with.
+    pub status: u8,
     pub files: Vec<(String, String)>,
     pub stdin: String,
     pub stdout: String,
@@ -1022,6 +1024,7 @@ fn attributes(info: &str, file: &str) -> BTreeMap<String, String> {
             "stdin",
             "stderr",
             "args",
+            "status",
             "features",
             "platforms",
             "no-run",
@@ -1186,7 +1189,7 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
         };
         // Anything else would be shown to the reader without a test.
         let allowed: &[&str] = match fence.language.as_str() {
-            "luau" => &["args", "features", "platforms", "no-run"],
+            "luau" => &["args", "status", "features", "platforms", "no-run"],
             "text" => &["file", "stdin", "stderr"],
             other => {
                 problems.push(format!(
@@ -1220,12 +1223,21 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
             if not_run.as_deref() == Some("") {
                 problems.push(format!("{place}: no-run needs a reason"));
             }
+            let status = match fence.get("status").map(str::parse) {
+                None => 0,
+                Some(Ok(status)) if status != 0 => status,
+                _ => {
+                    problems.push(format!("{place}: status must be from 1 to 255"));
+                    0
+                }
+            };
             open = not_run.is_none();
             examples.push(Example {
                 name: place.clone(),
                 module: module.to_owned(),
                 source: fence.text.clone(),
                 args: fence.list("args", ' '),
+                status,
                 files: std::mem::take(&mut files),
                 stdin: std::mem::take(&mut stdin),
                 stdout: String::new(),
@@ -1415,6 +1427,9 @@ fn caption(fence: &Fence) -> String {
     }
     if let Some(args) = fence.get("args") {
         notes.push(format!("run with the arguments `{args}`"));
+    }
+    if let Some(status) = fence.get("status") {
+        notes.push(format!("ends with exit status {status}"));
     }
     if let Some(reason) = fence.get("no-run") {
         notes.push(format!("not run by the test suite: {reason}"));

@@ -42,7 +42,7 @@ sqlite.with_open<R...>(
     ctx: Context,
     path: string,
     use: (Connection) -> R...,
-    options: OpenOptions?,
+    options: (OpenOptions | {read busy_timeout_ms: number?} | {read synchronous: ("normal" | "full")?})?,
 ): R...
 ```
 
@@ -63,7 +63,7 @@ sqlite.with_read_only<R...>(
     ctx: Context,
     path: string,
     use: (Reader) -> R...,
-    options: OpenOptions?,
+    options: (OpenOptions | {read busy_timeout_ms: number?} | {read synchronous: ("normal" | "full")?})?,
 ): R...
 ```
 
@@ -129,6 +129,7 @@ Not described yet.
 Type name in a script: `sqlite.OpenOptions`.
 
 - `read busy_timeout_ms: number?`
+- `read synchronous: ("normal" | "full")?`
 
 ### type Statements
 
