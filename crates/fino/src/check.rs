@@ -232,11 +232,12 @@ impl Analyzer {
         } else {
             CycleMode::Checked
         };
+        // Spans below are in the Luau text, which conversion can make longer.
         let diagnostic = |code, span, message| {
             CheckDiagnostic::error(code, message, None).with_span(
                 path,
                 &module.original,
-                span,
+                module.original_span(span),
                 Underline::Span,
             )
         };
@@ -394,6 +395,7 @@ impl SourceMap {
             Some((staged, original)) if end && offset > staged.start => original.end,
             Some((_, original)) => original.start,
         };
+        let emitted = self.source.original_offset(emitted);
         self.source
             .original
             .is_char_boundary(emitted)
@@ -464,9 +466,18 @@ fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> CheckReport 
     if let Some(diagnostic) = analyzer.import_cycle() {
         return CheckReport::failed(diagnostic);
     }
-    let sources: Vec<_> = (0..analyzer.files.len())
-        .map(|id| analyzer.files[&id].staged.as_str())
+    let mut sources: Vec<_> = (0..analyzer.files.len())
+        .map(|id| native::Input {
+            text: analyzer.files[&id].staged.as_str(),
+            standard_name: None,
+        })
         .collect();
+    for (module, &id) in &analyzer.ids {
+        if let ModuleId::Standard(module) = module {
+            let path = module.path();
+            sources[id].standard_name = Some(path.strip_suffix(".luau").unwrap_or(path));
+        }
+    }
     let (ok, native) = native::analyze(&sources, &[root]);
     let mut seen = HashSet::new();
     let diagnostics: Vec<_> = native

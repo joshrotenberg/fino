@@ -115,7 +115,11 @@ impl Artifact {
 
     pub fn load(&self, lua: &Lua) -> Result<(Definition, Function), Box<dyn Error>> {
         let entry = SourceBundle::parse(&self.bytes[self.source_offset..])?.load_module(lua)?;
-        let (definition, handler) = Definition::read(lua, &entry.exports)?;
+        let (definition, handler) = Definition::read_with_timeout(
+            lua,
+            &entry.exports,
+            self.manifest.tool.timeout_ms.is_some(),
+        )?;
         if definition != self.manifest.tool {
             return Err("MCP artifact tool definition does not match its manifest".into());
         }
@@ -183,6 +187,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let source = SourceBundle::parse(&compiled.payload)?;
     let modules = source.module_names().map(str::to_owned).collect();
     let lua = Lua::new();
+    fino::freeze_builtins(&lua)?;
     let interrupt = super::super::cli_interrupt()?;
     interrupt.install_vm_hook(&lua);
     let entry = interrupt.run_until(Instant::now() + TOOL_DEADLINE, || source.load_module(&lua))?;

@@ -1,0 +1,45 @@
+job = "Text and data formats"
+
+[[case]]
+name = "added, removed and changed keys"
+args = ["old.json", "new.json"]
+stdout = """
+- debug: true
+~ hosts.1: "b" -> "c"
++ hosts.2: "d"
+~ server.port: 80 -> 8080
++ server.tls: {...}
+~ tags: [...] -> null
+"""
+[case.files]
+"old.json" = '{"server":{"port":80,"host":"x"},"debug":true,"hosts":["a","b"],"tags":[]}'
+"new.json" = '{"tags":null,"hosts":["a","c","d"],"server":{"host":"x","port":8080,"tls":{"cert":"a","key":"b"}}}'
+
+[[case]]
+name = "same data in another order and layout"
+args = ["old.json", "new.json"]
+files = { "old.json" = '{"a":1,"b":[]}', "new.json" = "{\n  \"b\": [],\n  \"a\": 1.0\n}\n" }
+
+[[case]]
+name = "list against object"
+args = ["old.json", "new.json"]
+files = { "old.json" = "[]", "new.json" = "{}" }
+stdout = "~ document: [...] -> {...}\n"
+
+[[case]]
+name = "invalid JSON in the second file"
+args = ["old.json", "new.json"]
+files = { "old.json" = "{}", "new.json" = "{\n\"a\" 1}" }
+status = 1
+stderr_contains = "new.json: runtime error: json.decode: expected `:` at line 2 column 5"
+
+[[case]]
+name = "byte order mark"
+args = ["a.json", "a.json"]
+files = { "a.json" = "\uFEFF{\"a\":1}" }
+
+[[case]]
+name = "usage"
+args = ["old.json"]
+status = 1
+stderr_contains = "usage: json-diff.luau OLD NEW"

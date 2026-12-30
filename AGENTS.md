@@ -11,7 +11,6 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
 - Active code is in `crates/fino` (CLI, REPL, Rust library, standard library) and `crates/fino-convert` (optional Lua source conversion).
 - A namespace has a typed Luau module in `crates/fino/stdlib` and an entry in `crates/fino/src/stdlib.rs`. A namespace that needs the operating system also has a Rust provider in `crates/fino/src`. Change the parts a namespace has together.
 - Runnable examples are in `crates/fino/examples`. Start with the [cookbook](crates/fino/examples/cookbook). Integration tests are in `crates/fino/tests`.
-- The top-level `src/`, `lua/`, `examples/`, `tests/`, `dev/` and `ROADMAP.md` belong to the earlier Fennel runtime. Do not edit them.
 - The live roadmap is [docs/runtime-plan.md](docs/runtime-plan.md).
 
 ## Issues, branches and pull requests
@@ -31,7 +30,8 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
 - Keep each branch and pull request to its issue. File a new issue for anything else you find.
 - Update the pull request body when the plan changes. Mark it ready only when the checks below pass.
 - Pull requests are squash merged. The pull request title becomes the commit subject on `main`.
-- The maintainer decides when to merge. Do not merge your own pull request unless the maintainer asks.
+- The maintainer decides when to merge. Do not merge your own pull request unless the maintainer asks or the next rule allows it.
+- Until the 0.1.0 release, a pull request can merge without a separate go-ahead when it has passed the [checks](#checks-before-every-push), the required CI jobs and [review](#review). A breaking one also needs the `!` marker in its title and a body that says what to use instead. A pull request from an outside contributor, an open API decision and everything under [Ask first](#ask-first) still wait for the maintainer.
 
 ## Commit style
 
@@ -93,7 +93,7 @@ These apply to commits, pull requests, issues, the README, docs and code comment
 
 ## Roles
 
-- **Maintainer.** Sets direction, approves releases and repository settings, and merges.
+- **Maintainer.** Sets direction, approves releases and repository settings, and decides merges, apart from those [allowed until the 0.1.0 release](#issues-branches-and-pull-requests).
 - **Owner.** Scopes issues, assigns work, resolves review findings and recommends merges.
 - **Builder.** Implements one scoped issue on its branch and returns the result to the owner. [Handoff procedure](CONTRIBUTING.md#hand-off-an-assigned-implementation-issue)
 - **Reviewer.** Reviews a pinned head read-only and reports findings or a clearance.
@@ -103,6 +103,5 @@ These apply to commits, pull requests, issues, the README, docs and code comment
 Get the maintainer's explicit approval before any of these:
 
 - Deleting a branch you did not create, closing another person's issue, or force-pushing.
-- Removing files from the historical Fennel trees.
 - Changing repository settings, branch protection, secrets or workflow permissions.
 - Publishing a release, a tag or a package.

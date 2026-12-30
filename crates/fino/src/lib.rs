@@ -54,12 +54,13 @@ pub use interrupt::{DeadlineExceeded, InterruptHandle, Interrupted};
 pub use json::{encode_json, json_to_luau};
 pub use mlua;
 use mlua::{Function, Lua, Table, Value};
-pub use modules::{FileChunkHook, set_file_chunk_hook};
+pub use modules::{FileChunkHook, freeze_builtins, restore_builtins, set_file_chunk_hook};
 pub use namespaces::{Namespaces, install_lune_fs, install_lune_process};
 pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
 pub use process::ProcessError;
 pub use repl::{Repl, ReplInput};
+pub use stdlib::{standard_module_compiler, use_prebuilt_standard_modules};
 pub use tcp::TcpError;
 
 /// A runnable file. A top-level script is a callable chunk that takes
