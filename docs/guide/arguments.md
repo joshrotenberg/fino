@@ -2,6 +2,8 @@
 
 A script gets its arguments, environment variables and input through `ctx` and `argv`. [Your first script](first-script.md) explains the lines at the top of each example.
 
+Every function, option and limit: [`host`](../reference/host.md), [`env`](../reference/env.md) and [`io`](../reference/io.md) in the module reference.
+
 ## Read positional arguments
 
 `argv` is an array of strings. A missing argument is `nil`. Check the arguments first. When they are wrong, `process.exit` prints a usage line and ends the script with status 2.

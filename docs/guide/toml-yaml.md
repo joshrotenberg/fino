@@ -2,6 +2,8 @@
 
 Use TOML for configuration that people write and scripts read. Fino can also write a new TOML file, but it cannot change one and keep its comments. YAML files can be read but not written.
 
+Every function, option and limit: [`toml`](../reference/toml.md) and [`yaml`](../reference/yaml.md) in the module reference.
+
 ## Read a configuration file
 
 <!-- sample: file=app.toml -->

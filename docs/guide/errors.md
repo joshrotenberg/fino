@@ -73,7 +73,7 @@ backup failed
 
 ## Exit with a status
 
-`process.exit(ctx, status, message)` ends the script with a status from 0 to 255. It writes the message to standard error without a traceback. Use it for a failure that you expect, such as a wrong argument. The message is optional.
+`process.exit(ctx, status, message)` ends the script with a status from 0 to 255. It writes the message to standard error without a traceback. Use it for a failure that you expect, such as a wrong argument. The message is optional. [Reference](../reference/process.md#processexit)
 
 <!-- sample: file=stars.luau -->
 
