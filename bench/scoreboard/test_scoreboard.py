@@ -1,4 +1,4 @@
-"""Self-tests for the scoreboard's ranking, expected failures and suite summary.
+"""Self-tests for the scoreboard's ranking, expected failures, suite summary, exit status and page.
 
     cd bench/scoreboard && python3 -m unittest
     python3 -m unittest discover -s bench/scoreboard      # from the repository root
@@ -8,13 +8,20 @@ They need no runtime and no network. test_fetch.py covers the downloads.
 
 from __future__ import annotations
 
+import builtins
+import contextlib
+import dis
+import io
 import json
 import math
 import re
+import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
 
+import page
 import scoreboard
 import yield_candidates
 from scoreboard import Row, Runtime, rank, suite_summary
@@ -541,6 +548,356 @@ class SuiteRulesTest(unittest.TestCase):
         self.assertEqual(scoreboard.removed_programs(entries, [self.MAIN, self.LUNE], SUITE, {}), {})
 
 
+def stub_group(cells: dict[str, dict], row_id: str = "tasks-1000000", judge=None):
+    """A stand-in for a group: one row with the given outcome per runtime.
+    A list is samples; a (status, reason) pair is a failure."""
+    def group(ctx: scoreboard.Context) -> None:
+        row = ctx.row(row_id, "tasks", "Spawn 1,000,000 tasks", "s", "lower", "stub")
+        row.judge = judge
+        for runtime_id, outcome in cells.items():
+            if isinstance(outcome, tuple):
+                row.mark(runtime_id, *outcome)
+            else:
+                for sample in outcome:
+                    row.add(runtime_id, *sample) if isinstance(sample, tuple) else row.add(runtime_id, sample)
+    return group
+
+
+class MainExitTest(unittest.TestCase):
+    """The exit status of the whole command, with the runtimes and the measuring stubbed out."""
+
+    ENTRIES = [
+        {"row": "tasks-1000000", "runtime": "baseline-fino", "status": "timeout", "match": "no result within",
+         "reason": "quadratic scheduler"},
+        {"row": "tasks-1000000", "runtime": "lune", "status": "failed", "match": "out of Lua stack",
+         "reason": "Lune runs out of stack"},
+    ]
+    TIMEOUT = ("timeout", "no result within 120 s")
+    STACK = ("failed", "out of Lua stack")
+    GOOD = {"fino-main": TIMEOUT, "fino-candidate": [1.5, 1.6], "lune": STACK, "zune": [1.4, 1.5]}
+
+    def run_main(self, cells: dict | None, *extra: str, entries: list[dict] | None = None, judge=None, group=None):
+        """Returns (exit status, results.json or None, everything logged)."""
+        with tempfile.TemporaryDirectory() as scratch:
+            scratch = Path(scratch)
+            manifest = json.loads(scoreboard.MANIFEST.read_text())
+            manifest["expected_failures"] = self.ENTRIES if entries is None else entries
+            (scratch / "manifest.json").write_text(json.dumps(manifest))
+
+            def resolve(manifest, args, cache):
+                runtimes = [runtime(f"fino-{label}", "fino", baseline=label == args.baseline) for label, _ in args.fino]
+                runtimes += [runtime("lune"), runtime("zune")]
+                described = [{"id": who.id, "name": who.name, "label": who.id.removeprefix("fino-"), "role": who.role,
+                              "family": "luau", "version": "1", "status": "present", "baseline": who.baseline,
+                              "source": {"path": "/nonexistent"}} for who in runtimes]
+                return runtimes, described
+
+            logged = []
+            argv = ["--fino", "main=/nonexistent/a", "--fino", "candidate=/nonexistent/b", "--only", "tasks",
+                    "--out", str(scratch / "out"), "--cache", str(scratch / "cache"), *extra]
+            with mock.patch.object(scoreboard, "MANIFEST", scratch / "manifest.json"), \
+                    mock.patch.object(scoreboard, "resolve_runtimes", resolve), \
+                    mock.patch.object(scoreboard, "group_tasks", group or stub_group(cells or {}, judge=judge)), \
+                    mock.patch.object(scoreboard, "log", logged.append), \
+                    mock.patch.object(scoreboard.signal, "signal"), \
+                    mock.patch.object(scoreboard.resource, "setrlimit"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                status = scoreboard.main(argv)
+            results = scratch / "out" / "results.json"
+            written = json.loads(results.read_text()) if results.exists() else None
+            if written is not None:
+                self.assertIn("<title>Luau runtime scoreboard</title>", (scratch / "out" / "index.html").read_text())
+                self.assertEqual(list((scratch / "out").glob("work-*")), [])
+            return status, written, "\n".join(logged)
+
+    def test_known_failures_of_the_baseline_and_a_rival_exit_zero(self):
+        status, results, _ = self.run_main(self.GOOD, "--baseline", "main")
+        self.assertEqual(status, 0)
+        self.assertEqual(results["unexpected_failures"], [])
+        cells = results["rows"][0]["cells"]
+        self.assertEqual(cells["fino-main"]["expected"], "quadratic scheduler")
+        self.assertEqual(results["rows"][0]["leaders"], ["zune"])
+
+    def test_without_a_baseline_every_fino_column_is_under_test(self):
+        status, results, logged = self.run_main(self.GOOD)
+        self.assertEqual(status, 1)
+        self.assertEqual(results["unexpected_failures"], ["tasks-1000000 / fino-main: timeout: no result within 120 s"])
+        self.assertIn("1 problem", logged)
+
+    def test_a_candidate_is_never_excused(self):
+        cells = {**self.GOOD, "fino-candidate": self.TIMEOUT}
+        status, results, _ = self.run_main(cells, "--baseline", "main")
+        self.assertEqual(status, 1)
+        self.assertEqual(results["unexpected_failures"],
+                         ["tasks-1000000 / fino-candidate: timeout: no result within 120 s"])
+        # ... whatever the manifest says: an entry that names a Fino column under test stops the run.
+        entry = {"row": "tasks-1000000", "runtime": "fino", "status": "timeout", "reason": "x"}
+        status, results, logged = self.run_main(cells, "--baseline", "main", entries=self.ENTRIES + [entry])
+        self.assertEqual((status, results), (2, None))
+        self.assertIn("never excused", logged)
+
+    def test_an_unlisted_failure_of_a_rival_exits_one(self):
+        status, results, _ = self.run_main({**self.GOOD, "zune": ("failed", "exit 1")}, "--baseline", "main")
+        self.assertEqual(status, 1)
+        self.assertEqual(results["unexpected_failures"], ["tasks-1000000 / zune: failed: exit 1"])
+
+    def test_a_listed_failure_with_another_outcome_exits_one(self):
+        status, _, _ = self.run_main({**self.GOOD, "lune": self.TIMEOUT}, "--baseline", "main")
+        self.assertEqual(status, 1)
+
+    def test_a_stale_entry_exits_one(self):
+        for cells in ({**self.GOOD, "lune": [2.0, 2.1]}, {**self.GOOD, "fino-main": [9.0, 9.1]}):
+            status, results, _ = self.run_main(cells, "--baseline", "main")
+            self.assertEqual(status, 1)
+            self.assertEqual(len(results["unexpected_failures"]), 1)
+            self.assertIn("but it did not happen; remove the entry", results["unexpected_failures"][0])
+
+    def test_socket_errors_over_the_limit(self):
+        clean, noisy = [(1000.0, {"socket_errors": 0, "responses": 1000})], [(1000.0, {"socket_errors": 50, "responses": 950})]
+        judge = scoreboard.judge_socket_errors
+        status, results, _ = self.run_main({"fino-candidate": clean, "lune": noisy}, entries=[], judge=judge)
+        self.assertEqual(status, 0)  # a rival's errors cost it the rank, not the run
+        self.assertEqual(results["rows"][0]["cells"]["lune"]["status"], "unranked")
+        status, results, _ = self.run_main({"fino-candidate": noisy, "lune": clean}, entries=[], judge=judge)
+        self.assertEqual(status, 1)
+        self.assertIn("tasks-1000000 / fino-candidate: not ranked: 50 socket errors", results["unexpected_failures"][0])
+
+    def test_a_group_that_raises_exits_one(self):
+        def broken(ctx):
+            raise RuntimeError("wrk went away")
+        with mock.patch.object(scoreboard.traceback, "print_exc"):
+            status, results, _ = self.run_main(None, entries=[], group=broken)
+        self.assertEqual(status, 1)
+        self.assertEqual(results["unexpected_failures"], ["group tasks stopped early: RuntimeError: wrk went away"])
+
+    def test_usage_errors_exit_two_and_write_nothing(self):
+        for extra in (("--baseline", "elsewhere"), ("--only", "nonsense"), ("--runtimes", "nonsense")):
+            status, results, _ = self.run_main(self.GOOD, *extra)
+            self.assertEqual((status, results), (2, None))
+
+    def test_render_refuses_another_schema(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            old = Path(scratch) / "results.json"
+            old.write_text(json.dumps({"schema": scoreboard.RESULTS_SCHEMA - 1}))
+            with mock.patch.object(scoreboard, "log", lambda *_: None):
+                self.assertEqual(scoreboard.main(["--render", str(old), "--out", str(Path(scratch) / "out")]), 2)
+            self.assertFalse((Path(scratch) / "out" / "index.html").exists())
+
+
+class Table(HTMLParser):
+    """Collects the scoreboard table of a page: per row, per cell, (classes, text)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tables: list[list[list[tuple[set[str], str]]]] = []
+        self.cell: list | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            self.tables.append([])
+        elif tag == "tr" and self.tables:
+            self.tables[-1].append([])
+        elif tag in ("td", "th") and self.tables and self.tables[-1]:
+            self.cell = [set((dict(attrs).get("class") or "").split()), ""]
+            self.tables[-1][-1].append(self.cell)
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th"):
+            self.cell[1] = " ".join(self.cell[1].split())
+            self.cell = None
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell[1] += data + " "
+
+
+class PageTest(unittest.TestCase):
+    """The page and the text table for a synthetic results.json: who is marked
+    first, and how a cell without a rank looks. No snapshot is compared."""
+
+    IDS = ["fino-main", "fino-candidate", "lune", "zune", "luau"]
+
+    def results(self, busy: bool = False) -> dict:
+        runtimes = [runtime("fino-main", "fino", baseline=True), runtime("fino-candidate", "fino"), runtime("lune"),
+                    runtime("zune"), runtime("luau", "reference")]
+        entries = [{"row": "tasks-1000000", "runtime": "baseline-fino", "status": "timeout", "reason": "quadratic scheduler"},
+                   {"row": "tasks-16000", "runtime": "zune", "status": "failed", "reason": "zune used to fail this"}]
+        rows = []
+
+        def add(row_id, title, unit, better, cells, judge=None, notes=None, load=None):
+            row = Row(row_id, "tasks", title, unit, better)
+            row.judge = judge
+            row.notes = notes or {}
+            row.load = load or {}
+            for runtime_id, outcome in cells.items():
+                if isinstance(outcome, tuple):
+                    row.mark(runtime_id, *outcome)
+                else:
+                    for sample in outcome:
+                        row.add(runtime_id, *sample) if isinstance(sample, tuple) else row.add(runtime_id, sample)
+            rows.append(row.finish(runtimes, entries))
+
+        seen = {"load_average_max": 9.5, "elapsed": 10.0, "busy": 30.0, "own": 9.0}  # others used 2.1 cores
+        add("tasks-16000", "Spawn 16,000 tasks", "s", "lower",
+            {"fino-main": [50.0, 51.0], "fino-candidate": [0.030, 0.031], "lune": [0.070, 0.072],
+             "zune": [0.020, 0.021], "luau": [0.010, 0.011]},
+            notes={"lune": "task.wait() sleeps about 1 ms"}, load={"lune": seen} if busy else None)
+        add("tasks-1000000", "Spawn 1,000,000 tasks", "s", "lower",
+            {"fino-main": ("timeout", "no result within 120 s"), "fino-candidate": ("timeout", "no result within 120 s"),
+             "lune": ("failed", "out of Lua stack"), "zune": [1.5, 1.6]})
+        add("vm-fib", "fib(32)", "s", "lower",
+            {"fino-main": [0.5, 0.5], "fino-candidate": [0.4, 0.4], "lune": [0.4, 0.4], "zune": [0.6, 0.6]})
+        hits = lambda rate, errors: [(rate, {"socket_errors": errors, "responses": 10_000 - errors})]
+        add("http-plaintext-1024", "Plaintext, 1,024 connections", "req/s", "higher",
+            {"fino-main": hits(1500.0, 0), "fino-candidate": hits(9000.0, 0), "lune": hits(32_000.0, 104),
+             "zune": hits(30_000.0, 26)}, judge=scoreboard.judge_socket_errors)
+        described = [{"id": who.id, "name": "Fino" if who.role == "fino" else who.id.capitalize(),
+                      "label": who.id.removeprefix("fino-"), "role": who.role, "family": "luau", "version": "1",
+                      "status": "present", "baseline": who.baseline, "source": {"path": "/nonexistent"}}
+                     for who in runtimes]
+        by_id = {who.id: who for who in runtimes}
+        problems = [f"{row['id']} / {rid}: {problem}" for row in rows for rid, cell in row["cells"].items()
+                    if (problem := scoreboard.cell_problem(cell, by_id[rid]))]
+        return {
+            "schema": scoreboard.RESULTS_SCHEMA, "generated_at": "2026-01-01T00:00:00Z", "duration_seconds": 61,
+            "mode": "full", "settings": vars(scoreboard.Settings.full()), "groups_run": ["tasks"],
+            "machine": {"kernel": "6", "cores": 4, "load_average_at_start": [0.3, 0.2, 0.1],
+                        "load_average_at_end": [0.4, 0.3, 0.2], "load_average_max": 9.5 if busy else 1.2,
+                        "load_samples": 40, "others_cores_max": 2.1 if busy else 0.05, "busy_cells": int(busy),
+                        "busy_share": scoreboard.BUSY_SHARE, "busy": busy},
+            "runtimes": described, "groups": [{"id": "tasks", "title": "Tasks", "about": "about"}], "rows": rows,
+            "luau_bench": None, "references": json.loads(scoreboard.MANIFEST.read_text())["references"],
+            "held_back_rule": {}, "notes": [], "http_error_limit": scoreboard.HTTP_ERROR_LIMIT,
+            "task_yields": {"lune": {"name": "wait", "code": "task.wait()", "zero_delay": False,
+                                     "note": "task.wait() sleeps about 1 ms"}},
+            "unexpected_failures": problems,
+        }
+
+    def table(self, html: str) -> dict[str, dict[str, tuple[set[str], str]]]:
+        parser = Table()
+        parser.feed(html)
+        rows = {}
+        for cells in parser.tables[0]:
+            if len(cells) == len(self.IDS) + 1:
+                rows[cells[0][1]] = dict(zip(self.IDS, cells[1:]))
+        return rows
+
+    def cell(self, table: dict, title: str, runtime_id: str) -> tuple[set[str], str]:
+        return next(cells for name, cells in table.items() if name.startswith(title))[runtime_id]
+
+    def test_leader_marks(self):
+        results = self.results()
+        table = self.table(page.render(results))
+        for title, leaders in (("Spawn 16,000 tasks", ["zune"]), ("Spawn 1,000,000 tasks", ["zune"]),
+                               ("fib(32)", ["fino-candidate", "lune"]), ("Plaintext", ["zune"])):
+            for runtime_id in self.IDS:
+                classes, text = self.cell(table, title, runtime_id)
+                self.assertEqual("first" in classes, runtime_id in leaders, (title, runtime_id))
+                badge = re.search(r"(?<!than )1st", text) is not None  # not the "faster than 1st" of a reference
+                self.assertEqual(badge, runtime_id in leaders, (title, runtime_id, text))
+        self.assertIn("1st (tie)", self.cell(table, "fib(32)", "lune")[1])
+        self.assertIn("1st (tie)", self.cell(table, "fib(32)", "fino-candidate")[1])
+        # The reference is faster than the leader and is compared, but is not first.
+        self.assertIn("faster than 1st", self.cell(table, "Spawn 16,000", "luau")[1])
+        self.assertIn("1.49× slower", self.cell(table, "Spawn 16,000", "fino-candidate")[1])
+
+    def test_failure_cells(self):
+        table = self.table(page.render(self.results()))
+        classes, text = self.cell(table, "Spawn 1,000,000", "fino-candidate")
+        self.assertIn("problem", classes)
+        self.assertIn("timeout", text)
+        self.assertIn("unexpected", text)
+        classes, text = self.cell(table, "Spawn 1,000,000", "fino-main")  # the baseline's known timeout
+        self.assertIn("known", classes)
+        self.assertNotIn("problem", classes)
+        self.assertIn("known", text)
+        classes, text = self.cell(table, "Spawn 1,000,000", "lune")  # no entry in this test: unexpected
+        self.assertIn("problem", classes)
+        self.assertIn("failed", text)
+        self.assertEqual(self.cell(table, "Spawn 1,000,000", "luau")[1], "n/a")
+        for runtime_id in ("fino-main", "fino-candidate", "lune"):
+            self.assertNotRegex(self.cell(table, "Spawn 1,000,000", runtime_id)[1], r"\d s\b|slower|1st")
+
+    def test_socket_errors_are_always_shown_and_an_unranked_cell_keeps_its_number(self):
+        table = self.table(page.render(self.results()))
+        classes, text = self.cell(table, "Plaintext", "lune")  # 1.04%: over the limit
+        self.assertIn("unranked", classes)
+        self.assertNotIn("first", classes)
+        self.assertIn("32,000 req/s", text)
+        self.assertIn("not ranked: socket errors 1.04%, above the 1% limit", text)
+        self.assertNotRegex(text, r"1st|slower|lower than")
+        classes, text = self.cell(table, "Plaintext", "zune")  # 0.26%: ranked, and first
+        self.assertIn("first", classes)
+        self.assertIn("socket errors 0.26%", text)
+        self.assertIn("socket errors 0%", self.cell(table, "Plaintext", "fino-candidate")[1])
+
+    def test_stale_entry_note_and_banner(self):
+        results = self.results()
+        html = page.render(results)
+        self.assertIn("listed as a known failure, but it did not happen", self.cell(self.table(html), "Spawn 16,000", "zune")[1])
+        self.assertEqual(len(results["unexpected_failures"]), 3)  # candidate timeout, Lune's failure, the stale entry
+        self.assertIn("3 problems.", html)
+        self.assertIn("tasks-16000 / zune: manifest.json lists a known failure here", html)
+
+    def test_baseline_column_and_yield_note(self):
+        html = page.render(self.results())
+        table = self.table(html)
+        parser = Table()
+        parser.feed(html)
+        head = [text for _, text in parser.tables[0][0]]
+        self.assertIn("Fino (main, baseline)", head[1])
+        self.assertIn("not under test", head[1])
+        self.assertNotIn("baseline", head[2])
+        self.assertIn("task.wait() sleeps about 1 ms", self.cell(table, "Spawn 16,000", "lune")[1])
+        self.assertNotIn("sleeps", self.cell(table, "Spawn 16,000", "zune")[1])
+        self.assertIn("Lune <code>task.wait()</code> (task.wait() sleeps about 1 ms)", html)
+
+    def test_busy_machine(self):
+        quiet = page.render(self.results())
+        self.assertNotIn("Busy machine.", quiet)
+        busy = page.render(self.results(busy=True))
+        self.assertIn("Busy machine.", busy)
+        self.assertIn("1 cell was measured while other processes used more than 1 core, up to 2.1", busy)
+        self.assertIn("the 1-minute load average reached 9.50 on 4 cores", busy)
+        self.assertIn("busy machine: other processes used 2.1 cores", self.cell(self.table(busy), "Spawn 16,000", "lune")[1])
+        self.assertNotIn("busy machine", self.cell(self.table(busy), "Spawn 16,000", "zune")[1])
+
+    def test_text_table(self):
+        lines = page.text_table(self.results()).splitlines()
+        fib = next(line for line in lines if line.startswith("fib(32)"))
+        self.assertEqual(fib.count("*"), 2)
+        plaintext = next(line for line in lines if line.startswith("Plaintext"))
+        self.assertIn("(32,000 req/s, not ranked)", plaintext)
+        self.assertRegex(plaintext, r"30,000 req/s \*")
+        million = next(line for line in lines if line.startswith("Spawn 1,000,000"))
+        self.assertIn("timeout (known)", million)
+        self.assertIn("timeout (unexpected)", million)
+        self.assertIn("Fino (main, baseline)", lines[0])
+
+    def test_removed_programs_are_listed_with_runtime_and_reason(self):
+        results = self.results()
+        cell = {"n": 3, "median": 1.0, "low": 1.0, "high": 1.0, "min": 1.0, "max": 1.0}
+        results["luau_bench"] = {
+            "tag": "0.748", "source": "https://example.invalid", "directories": [], "held_back_files": 64,
+            "programs_found": 3, "programs_standalone": 2, "programs_compared": 1,
+            "not_compared": [{"program": "bench/tests/c.lua", "causes": [
+                {"runtime": "lune", "known": "Lune has no getfenv", "reason": "c.luau:7: attempt to call a nil value"}]}],
+            "benchmarks": 2, "benchmarks_in_mean": 1, "launches": 3, "inner_runs": 5, "reference": "luau",
+            "runtimes": ["fino-candidate", "lune", "luau"], "not_standalone": {"bench/tests/b.lua": "needs a harness"},
+            "failed": {"fino-candidate": {}, "luau": {}, "lune": {"bench/tests/c.lua": {
+                "status": "failed", "reason": "c.luau:7: attempt to call a nil value", "expected": "Lune has no getfenv"}}},
+            "results": [{"program": "bench/tests/a.lua", "name": "run", "compared": True,
+                         "cells": {"fino-candidate": cell, "lune": cell, "luau": cell}},
+                        {"program": "bench/tests/c.lua", "name": "run", "compared": False,
+                         "cells": {"fino-candidate": cell, "luau": cell}}],
+        }
+        parser = Table()
+        parser.feed(page.render(results))
+        removed = next(table for table in parser.tables if table[0][1][1] == "Runtime that cannot run it")
+        self.assertEqual([[text for _, text in cells] for cells in removed[1:]],
+                         [["bench/tests/c.lua", "Lune", "Lune has no getfenv c.luau:7: attempt to call a nil value"]])
+
+
 class LoadTest(unittest.TestCase):
     def test_summary(self):
         cores = scoreboard.os.cpu_count() or 1
@@ -656,6 +1013,24 @@ class TaskYieldTest(unittest.TestCase):
         # One 55 s launch each on a shared machine: 9% apart is not evidence.
         self.assertFalse(beaten({"low": 57.14, "n": 1}, {"low": 52.29, "n": 1}))
         self.assertFalse(beaten({"low": None, "n": 0}, {"low": None, "n": 0}))  # neither finished
+
+
+class SourceTest(unittest.TestCase):
+    def test_every_global_name_a_function_reads_is_defined(self):
+        """A function that names something its module does not define fails
+        only when it runs, and most of the harness runs only with real runtimes."""
+        def unknown(module, code):
+            names = {instruction.argval for instruction in dis.get_instructions(code)
+                     if instruction.opname in ("LOAD_GLOBAL", "LOAD_NAME")}
+            missing = {name for name in names if not hasattr(module, name) and not hasattr(builtins, name)}
+            for constant in code.co_consts:
+                if isinstance(constant, type(code)):
+                    missing |= unknown(module, constant)
+            return missing
+
+        for module in (scoreboard, page, yield_candidates, scoreboard.fetch):
+            source = Path(module.__file__).read_text()
+            self.assertEqual(unknown(module, compile(source, module.__file__, "exec")), set(), module.__name__)
 
 
 class WordsTest(unittest.TestCase):
