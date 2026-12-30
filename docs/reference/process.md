@@ -34,7 +34,7 @@ process.run(ctx: Context, argv: {string}, options: RunOptions?): RunResult
 
 Runs a program, waits for it to exit and returns the result. By default it captures standard output and standard error as strings, gives the program empty standard input and sets no time limit.
 
-Raises when the program cannot be started, passes a limit or runs out of time. The first line of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
+Raises when the program cannot be started, passes a limit or runs out of time. The text of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
 
 - `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
 - `timeout`: the `timeout` option ran out. If the program was still running, Fino killed it and every process in its group.
@@ -63,13 +63,13 @@ print(missing.success, missing.status ~= 0, #assert(missing.stderr) > 0)
 local ok, message = pcall(function()
     return process.run(ctx, {"sleep", "5"}, {timeout = 0.05})
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 print(string.find(tostring(message), ": timeout: ", 1, true) ~= nil)
 
 local started, reason = pcall(function()
     return process.run(ctx, {"no-such-program"})
 end)
-print(started, string.split(tostring(reason), "\n")[1])
+print(started, reason)
 ```
 
 Output:

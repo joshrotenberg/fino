@@ -57,8 +57,13 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         if not ok then
             live[worker] = nil
             -- Preserve host error values, including the typed interrupt.
-            local cause = if driver and type(yielded) == "string" then debug.traceback(worker, yielded) else yielded
-            error(cause, 0)
+            if driver and type(yielded) == "string" then
+                -- In the form that `src/errors.rs` removes when a script catches the error.
+                local frames = string.gsub(debug.traceback(worker), "[^\n]+", "\t%0")
+                frames = string.gsub(frames, "\n+$", "")
+                error(`{yielded}\nstack traceback:\n{frames}`, 0)
+            end
+            error(yielded, 0)
         end
         if coroutine.status(worker) == "dead" then
             live[worker] = nil

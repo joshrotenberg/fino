@@ -251,7 +251,7 @@ local ok, message = pcall(function()
         return db:query("SELECT 1")
     end)
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:

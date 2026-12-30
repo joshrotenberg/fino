@@ -62,7 +62,7 @@ print(read_port('{"port": 8080}'))
 print(pcall(read_port, '{"port": "high"}'))
 
 local ok, message = pcall(json.decode, "{oops}")
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 <!-- sample: output -->
@@ -70,7 +70,7 @@ print(ok, string.split(tostring(message), "\n")[1])
 ```text
 8080
 false	/home/ada/demo/read-port.luau:8: port must be a number
-false	runtime error: json.decode: key must be a string at line 1 column 2
+false	json.decode: key must be a string at line 1 column 2
 ```
 
 ## Change a JSON file

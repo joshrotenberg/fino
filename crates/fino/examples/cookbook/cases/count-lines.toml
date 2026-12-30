@@ -43,7 +43,7 @@ files = { "d/bad/" = "", "d/z.txt" = "key\n" }
 setup = [["sh", "-c", "touch \"$(printf 'd/bad/\\377')\""]]
 status = 1
 stdout = ".txt           1 files        1 lines\ntotal          1 files        1 lines\n"
-stderr = "runtime error: fs.list \"d/bad\": entry \"\\xFF\" has a non-UTF-8 name\n1 files or directories could not be read\n"
+stderr = "fs.list \"d/bad\": entry \"\\xFF\" has a non-UTF-8 name\n1 files or directories could not be read\n"
 
 [[case]]
 name = "missing directory"

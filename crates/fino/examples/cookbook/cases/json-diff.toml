@@ -35,7 +35,7 @@ name = "invalid JSON in the second file"
 args = ["old.json", "new.json"]
 files = { "old.json" = "{}", "new.json" = "{\n\"a\" 1}" }
 status = 2
-stderr = "new.json: runtime error: json.decode: expected `:` at line 2 column 5\n"
+stderr = "new.json: json.decode: expected `:` at line 2 column 5\n"
 
 [[case]]
 name = "byte order mark"

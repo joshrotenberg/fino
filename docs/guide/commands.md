@@ -97,7 +97,7 @@ print(run({"printf", "ok"}))
 print(pcall(run, {"sh", "-c", "echo broken >&2; exit 3"}))
 
 local started, reason = pcall(run, {"no-such-program"})
-print(started, string.split(tostring(reason), "\n")[1])
+print(started, reason)
 ```
 
 <!-- sample: output -->
@@ -196,7 +196,7 @@ print(greeting.stdout)
 local ok, message = pcall(function()
     return process.run(ctx, {"sleep", "10"}, {timeout = 0.1})
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 <!-- sample: output -->
@@ -228,7 +228,7 @@ local command = {"head", "-c", "2000000", "/dev/zero"}
 local ok, reason = pcall(function()
     return process.run(ctx, command)
 end)
-print(ok, string.split(tostring(reason), "\n")[1])
+print(ok, reason)
 
 local result = process.run(ctx, command, {max_output = 4 * 1024 * 1024})
 print(#assert(result.stdout))
