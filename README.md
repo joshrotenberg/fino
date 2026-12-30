@@ -247,7 +247,7 @@ Each mode loads the same code in a fresh VM and reuses 4,096 Rust-created row ta
 cargo run --locked --example embed_interrupt
 ```
 
-The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io.write_line`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Luau script](crates/fino/examples/embed-interrupt.luau)
+The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io.write_line`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. An installed handle leaves the VM's interrupt callback unset until a request or an expired deadline is due, so busy Luau does not pay for it. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Luau script](crates/fino/examples/embed-interrupt.luau)
 
 ## Read lines from the standard library
 

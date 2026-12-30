@@ -25,7 +25,7 @@ The embedded host ran the **same table fixture** in all six cases. Each call ran
 
 On the native row, installing a no-op callback added 4.650 ms. Switching from that callback to the Fino hook added a further 3.276 ms. The corresponding interpreter increases were 4.505 and 3.448 ms. These differences are per million iterations on this machine and include all work along the selected callback path.
 
-Keep the runtime hook for the measured baseline. An on-demand hook is worth investigating separately. The locked mlua one-shot handle takes a mutex to arm, whereas Fino's signal handler calls an atomics-only request path. A candidate also needs to deliver an active deadline while Luau is busy and allow a caught deadline to be delivered again. The two control hooks in this experiment cannot provide Fino's cancellation semantics. [Fino interruption](../../crates/fino/src/interrupt.rs) · [mlua one-shot handle](https://docs.rs/mlua/0.12.3/src/mlua/luau/interrupt.rs.html)
+These measurements kept the polling hook as their baseline. The [on-demand hook](#on-demand-hook) has since replaced it. The locked mlua one-shot handle takes a mutex to arm, whereas Fino's signal handler calls an atomics-only request path. A candidate also needs to deliver an active deadline while Luau is busy and allow a caught deadline to be delivered again. The two control hooks in this experiment cannot provide Fino's cancellation semantics. [Fino interruption](../../crates/fino/src/interrupt.rs) · [mlua one-shot handle](https://docs.rs/mlua/0.12.3/src/mlua/luau/interrupt.rs.html)
 
 ## Reproduce
 
@@ -79,3 +79,54 @@ CARGO_TARGET_DIR="$run/after" cargo build --locked --release -p fino --bin fino 
 python3 -B research/native-loop/compare.py --before "$run/before/release" \
   --after "$run/after/release" --out "$run/results"
 ```
+
+## On-demand hook
+
+`InterruptHandle::install_vm_hook` now registers its callback with mlua and then clears `lua_callbacks(L)->interrupt`. Luau tests that pointer at every loop back-edge, call and return, in the interpreter and in native code, and calls nothing while it is null. Two things set it:
+
+- `InterruptHandle::request` stores the callback pointer for each VM connected to that handle. It walks a lock-free list and uses only atomics, so the SIGINT handler still makes no locking call. Upstream's own CLI sets the same field from its signal handler, and generated native code reloads it at each check.
+- A timer thread wakes at the earliest registered deadline and stores the pointer for every connected VM. While a deadline stays expired it does so again every 5 ms, so an expiry that Luau caught is raised again once 25 ms have passed since its last delivery, as before.
+
+The callback clears the pointer before it reads the pending request and the thread's deadline, so a request that arrives during the callback is seen at the next safepoint. A VM detaches when it closes or when its interrupt is replaced through mlua. The detach waits for a store in progress, so no thread writes into a freed VM. [Fino interruption](../../crates/fino/src/interrupt.rs) · [Delivery tests](../../crates/fino/tests/vm_interrupt.rs)
+
+The table shows the best of seven interleaved runs of each script in fresh processes, in milliseconds of `os.clock()` time around the kernel. The host was a shared four-core Intel Xeon at 2.10 GHz running Linux 6.18 x86-64, with Rust 1.100.1 and default features plus `mcp`, `sqlite` and `lua-conversion`. "Polling hook" is Fino at `f9ac92e`. "On-demand hook" also includes the [frozen builtins](../../README.md#builtins-are-read-only) that let top-level loops run natively. Each kernel ran with and without `--!native` on its first line.
+
+| Kernel | Polling hook | On-demand hook | Lune 0.11.0 | Lute 1.0.0 |
+| --- | ---: | ---: | ---: | ---: |
+| `fib(32)` | 280 | 80 | 81 | 114 |
+| `fib(32)`, `--!native` | 278 | 80 | 78 | 116 |
+| 30 million loop turns | 663 | 79 | 78 | 229 |
+| 30 million loop turns, `--!native` | 664 | 76 | 77 | 228 |
+| 10 million `math.floor` calls | 733 | 26 | 26 | 88 |
+| 10 million `math.floor` calls, `--!native` | 677 | 25 | 26 | 87 |
+
+```luau
+local function fib(n: number): number
+    if n < 2 then return n end
+    return fib(n - 1) + fib(n - 2)
+end
+local r = fib(32)
+
+local s = 0
+for i = 1, 30000000 do s += (i % 7) * 0.5 end
+
+local s = 0
+for i = 1, 10000000 do s += math.floor(i * 0.5) end
+```
+
+On the same host the 30-million-turn loop inside `task.with_timeout(ctx, 5, ...)` took 77 ms, down from 1,468 ms, because an unexpired deadline is no longer polled. Entering and leaving 200,000 empty deadline scopes took 85 to 134 ms against 108 to 129 ms before.
+
+A driver sent SIGINT to 1,000 fresh CLI processes at a random moment 5 to 30 ms after each printed a ready marker, and timed from the signal until `waitpid` returned. The four scripts were a native loop, an interpreted loop that calls a function on each turn, a loop that catches the first interrupt with `pcall` and is timed from a second signal, and a 60-second `ctx.task.wait_until`. Every process exited with status 130 and `evaluation interrupted`.
+
+| Script, 250 processes each | Hook | Median (ms) | 90th percentile (ms) | 99th percentile (ms) | Maximum (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Native loop | Polling | 1.30 | 4.17 | 6.12 | 6.66 |
+| Native loop | On demand | 1.19 | 3.13 | 4.34 | 5.54 |
+| Interpreted loop | Polling | 1.24 | 4.15 | 7.70 | 8.22 |
+| Interpreted loop | On demand | 1.13 | 3.12 | 4.76 | 5.32 |
+| `pcall` loop, second signal | Polling | 1.06 | 4.16 | 5.23 | 5.48 |
+| `pcall` loop, second signal | On demand | 1.01 | 3.24 | 5.33 | 7.66 |
+| Idle wait | Polling | 5.70 | 9.98 | 12.79 | 15.67 |
+| Idle wait | On demand | 5.44 | 9.94 | 11.68 | 12.90 |
+
+The times include process exit. The idle wait is bounded by the task clock's 10 ms sleep slice, which this change leaves alone. In the release qualification on this host, a request from another thread returned as a typed `Interrupted` after 0.10 to 0.13 ms in the interpreter and 0.05 to 0.07 ms in native code across three runs. [Qualification harness](../../crates/fino/tests/runtime_qualification.rs)
