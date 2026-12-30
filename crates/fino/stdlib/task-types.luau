@@ -14,11 +14,24 @@ export type Scope = {
     read resource_owner: () -> unknown,
 }
 
+-- Optional host wake-ups for tasks that wait on a provider. `arm` registers a
+-- waiting slot and reports whether the event has already fired. `wait` returns
+-- at the deadline, or sooner with the number of fired slots it stored in `fired`.
+-- An omitted deadline waits for an event, and a past one takes a single turn.
+-- `pass` offers an event to another waiter when its chosen task was cancelled.
+export type Events = {
+    read arm: (owner: unknown, event: unknown, slot: number) -> boolean,
+    read disarm: (owner: unknown, event: unknown, slot: number) -> (),
+    read pass: (event: unknown) -> (),
+    read wait: (owner: unknown, deadline: number?, fired: {number}) -> number,
+}
+
 export type Clock = {
     read now: () -> number,
     read wait_until: (deadline: number) -> (),
     read with_resources: (((unknown) -> Status) -> Status)?,
     read with_timeout: WithTimeout?,
+    read events: Events?,
 }
 
 export type Context = {read task: Clock}
