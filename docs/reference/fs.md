@@ -195,7 +195,7 @@ Creates a file with the given permissions and contents. Use it for a file that o
 
 The file appears with all its contents at once. Raises when anything exists at the path, a symbolic link included, and when the directory does not exist.
 
-Example (Unix only):
+Example (Unix only, because `fs.write_new` raises on Windows):
 
 ```luau
 --!strict

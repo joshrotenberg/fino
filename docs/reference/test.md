@@ -70,7 +70,7 @@ PASS tests/slug.test.luau::rejects a number
 
 **`--json`** prints one JSON object instead of the lines above, after the last test. `passed` and `failed` are counts. `tests` has a `file`, `name` and `status` for each test, and an `error` when the status is `"failed"`. `suite_errors` has a `file` and `error` for each file that could not be loaded. What the tests print goes to standard error, so standard output holds only the report. On Windows this covers `print` and the functions in `io`.
 
-- [`test.equal`](#testequal): Raises unless `actual == expected`.
+- [`test.equal`](#testequal): Raises when `actual` and `expected` differ, and returns nothing when they are equal.
 - [`test.throws`](#testthrows): Calls `callback` and raises unless it raises an error.
 
 ## test.equal
@@ -79,11 +79,13 @@ PASS tests/slug.test.luau::rejects a number
 test.equal(actual: unknown, expected: unknown): ()
 ```
 
-Raises unless `actual == expected`. The error shows both values and their types and points at the line that called `test.equal`. It returns nothing when the values are equal.
+Raises when `actual` and `expected` differ, and returns nothing when they are equal. The error points at the line that called `test.equal`.
 
-This is the `==` of Luau. Strings are equal when their bytes are. `1` and `"1"` differ. `0/0` is not equal to itself.
+- Tables are equal when they have the same keys and equal values, at every level. The error names the first difference with its path, as in `.rows[2].name: expected "b" (string), got "c" (string)`. A table with a metatable compares with `==`.
+- Buffers are equal when their bytes are.
+- Every other value compares with `==`. `1` and `"1"` differ, and `0/0` is not equal to itself.
 
-Two tables are equal only when they are the same table, or when a metatable with `__eq` says so. Tables with the same contents are not equal, and the error shows only their addresses. Compare the fields, or turn an array of strings into one string with `table.concat`, as the example does.
+A field that holds `json.null` differs from a missing field. To check that two values are the same table, use `assert(rawequal(a, b))`.
 
 Example:
 
@@ -93,15 +95,12 @@ local test = require("@fino/test")
 
 local function main()
     local words = string.split("tea,coffee", ",")
-    test.equal(#words, 2)
-    test.equal(table.concat(words, " "), "tea coffee")
+    test.equal(words, {"tea", "coffee"})
 
-    print((pcall(test.equal, {1, 2}, {1, 2})))
-
-    local ok, message = pcall(function()
-        test.equal(#words, "2")
+    local _, message = pcall(function()
+        test.equal({size = 2, words = words}, {size = 2, words = {"tea", "milk"}})
     end)
-    print(ok, string.match(tostring(message), "expected .*"))
+    print(string.match(tostring(message), "%.words.*"))
 end
 
 return {main = main}
@@ -110,8 +109,7 @@ return {main = main}
 Output:
 
 ```text
-false
-false	expected "2" (string), got 2 (number)
+.words[2]: expected "milk" (string), got "coffee" (string)
 ```
 
 ## test.throws

@@ -14,7 +14,7 @@ The module needs a `fino` that was built with the `mcp` feature, and the `--mcp`
 
 While a request waits for the server, the whole script waits. Other tasks do not run.
 
-On Unix, `fino --mcp mcp serve --root DIRECTORY TOOL` turns a Luau file into a server with one tool, as the examples show. The file returns a `tool` table with the name, description and JSON Schema of the input, and a `run` function. `run` must return a table with string keys, and has five seconds for each call. The server reads standard input, or listens on a loopback address with `--http 127.0.0.1:0` after `serve`. The examples start `/proc/self/exe`, which on Linux is the `fino` that runs the script. Write `"fino"` instead when it is on your `PATH`.
+On Unix, `fino --mcp mcp serve --root DIRECTORY TOOL...` turns Luau files into a server with one tool for each file, as the examples show. A file returns a `tool` table with the name, description and JSON Schema of the input, and a `run` function. `run` must return a table with string keys. It has five seconds for each call, or the number of milliseconds in the `timeout_ms` field of the `tool` table. A call that takes longer gives the client a result with `isError` set to `true`. The server reads standard input, or listens on a loopback address with `--http 127.0.0.1:0` after `serve`. The examples start `/proc/self/exe`, which on Linux is the `fino` that runs the script. Write `"fino"` instead when it is on your `PATH`.
 
 - [`mcp.with_stdio`](#mcpwith_stdio): Starts `options.command`, connects to it and calls `use` with a `Client`.
 - [`mcp.with_http`](#mcpwith_http): Connects to the server at `url` and calls `use` with a `Client`, as `mcp.with_stdio` does.

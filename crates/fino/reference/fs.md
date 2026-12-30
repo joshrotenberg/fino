@@ -122,7 +122,7 @@ Creates a file with the given permissions and contents. Use it for a file that o
 
 The file appears with all its contents at once. Raises when anything exists at the path, a symbolic link included, and when the directory does not exist.
 
-```luau platforms=unix
+```luau platforms=unix reason="`fs.write_new` raises on Windows"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
