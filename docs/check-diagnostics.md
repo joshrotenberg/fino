@@ -62,7 +62,9 @@ Fino now exits `0` and writes this report to stdout.
 
 ## Option keys and module functions
 
-Luau accepts a table with extra fields where a table type is expected. Fino's checker is stricter about the option tables of its standard modules, because the providers behind them do not accept other keys. An unknown key is an error in strict and nonstrict files, including files with no mode line.
+Luau accepts a table with extra fields where a table type is expected. Fino's checker is stricter about the option tables of its standard modules, because an unknown key there is a mistake. It is an error in strict and nonstrict files, including files with no mode line.
+
+Most providers also reject the key when the script runs. `tcp.connect`, the `mcp` functions and the settings of `@fino/lua-wrapper-host` ignore it, so for them this check is the only warning. `tcp.connect(ctx, scope, host, port, {ssl = true})` connects without TLS, because the option is `tls`.
 
 ```luau
 process.run(ctx, argv, {timeout = 1000})
@@ -74,7 +76,7 @@ main.luau:6:25: TypeError: Unknown option 'timeout'. Did you mean 'timeout_ms'? 
 
 The check covers a table literal with a known option type: a call argument, a nested option table, an annotated local such as `local options: process.RunOptions = {...}`, a return value with an annotated type, and either branch of an `if` expression. The check does not cover:
 
-- A table that is stored in an unannotated variable first, or passed through `pcall`, `table.freeze` or another function. A strict file still gets the analyzer's general type error for most of these. In a nonstrict file the provider reports the key at run time.
+- A table that is stored in an unannotated variable first, passed through `pcall`, `table.freeze` or another function, or written as `given or {timeout = 1}` in an argument. A strict file still gets the analyzer's general type error for some of these. In a nonstrict file only the provider can report the key.
 - Computed keys such as `{[name] = 1}`.
 - A context or module value typed as `any`.
 - Files with `--!nocheck`.

@@ -26,6 +26,15 @@ struct Finding
     std::string message;
 };
 
+// The longest part of a key that a message shows. No accepted name is as long.
+constexpr size_t MAX_KEY = 64;
+
+// A key can hold any bytes, such as a newline or a terminal escape.
+inline std::string shown(std::string_view key)
+{
+    return Luau::escape(key.substr(0, MAX_KEY)) + (key.size() > MAX_KEY ? "..." : "");
+}
+
 inline bool extendsAtUnderscore(std::string_view text, std::string_view prefix)
 {
     return text.size() > prefix.size() && text[prefix.size()] == '_' && text.substr(0, prefix.size()) == prefix;
@@ -33,6 +42,8 @@ inline bool extendsAtUnderscore(std::string_view text, std::string_view prefix)
 
 inline std::optional<std::string> closest(std::string_view key, const std::vector<std::string>& names)
 {
+    if (key.size() > MAX_KEY)
+        return std::nullopt;
     const size_t typos = std::max<size_t>(1, key.size() / 3);
     std::optional<std::string> best;
     size_t bestDistance = 0;
@@ -129,7 +140,7 @@ struct OptionLiterals : Luau::AstVisitor
             if (options->props.count(name))
                 continue;
             auto accepted = propertyNames(*options);
-            std::string message = "Unknown option '" + name + "'." + suggestion(name, accepted) + " Accepted options: ";
+            std::string message = "Unknown option '" + shown(name) + "'." + suggestion(name, accepted) + " Accepted options: ";
             for (size_t i = 0; i < accepted.size(); ++i)
                 message += (i ? ", " : "") + accepted[i];
             findings.push_back({literal->location, key->location, std::move(message)});
@@ -171,7 +182,7 @@ inline std::optional<std::string> missingExport(const Luau::Frontend& frontend, 
     // The error holds a copy of the export, with the same origin.
     if (exportedTable && exportedTable->definitionModuleName == table->definitionModuleName &&
         exportedTable->definitionLocation == table->definitionLocation)
-        return "Module '" + origin->second + "' has no '" + key + "'." + suggestion(key, propertyNames(*table));
+        return "Module '" + origin->second + "' has no '" + shown(key) + "'." + suggestion(key, propertyNames(*table));
     return std::nullopt;
 }
 

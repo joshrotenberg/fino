@@ -173,6 +173,22 @@ fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
 }
 
 #[test]
+fn a_long_key_or_one_with_control_characters_stays_readable() {
+    let found = script_errors("", r#"process.run(ctx, argv, {["a\n\27[31m"] = 1})"#);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0]
+            .2
+            .starts_with(r"Unknown option 'a\n\027[31m'. Accepted"),
+        "{found:?}"
+    );
+    let long = "k".repeat(1_000_000);
+    let found = script_errors("", &format!("process.run(ctx, argv, {{{long} = 1}})"));
+    assert_eq!(found.len(), 1, "{:?}", found.len());
+    assert!(found[0].2.len() < 300, "{}", found[0].2.len());
+}
+
+#[test]
 fn literals_with_a_known_option_type_are_checked_where_they_are_written() {
     for body in [
         "local options: process.RunOptions = {timeout = 1}",
