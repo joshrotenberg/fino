@@ -359,6 +359,29 @@ impl EventLoop {
     }
 }
 
+struct NotifyOnDrop(Signal);
+
+impl Drop for NotifyOnDrop {
+    fn drop(&mut self) {
+        self.0.notify_all();
+    }
+}
+
+impl Signal {
+    /// Run a worker's task and wake every waiter once it has gone, whether
+    /// it finished or its worker was stopped. The task owns the channels its
+    /// waiters read, so they close before the wake-up and a waiter that looks
+    /// again sees that the worker has ended.
+    pub(crate) async fn notify_after(self, task: impl Future<Output = ()>) {
+        let _ended = NotifyOnDrop(self);
+        {
+            // The inner scope drops a stopped task before the wake-up.
+            let task = task;
+            task.await;
+        }
+    }
+}
+
 /// The signals of one watched descriptor.
 #[derive(Default)]
 struct Notices {

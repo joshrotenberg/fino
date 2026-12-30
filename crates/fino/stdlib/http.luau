@@ -285,12 +285,13 @@ end
 local function websocketHandle(scope: task.Scope, socket: PendingSocket): WebSocket
     local closed = false
     local function write(data: string?, binary: boolean)
+        local ready = socket.ready
         local finish = await(scope, function()
             return socket.try_send(data, binary)
-        end, nil)
+        end, ready)
         await(scope, function()
             return if finish() then true else nil
-        end, nil)
+        end, ready)
     end
     return table.freeze({
         send = function(data: string, binary: boolean?)
@@ -305,7 +306,7 @@ local function websocketHandle(scope: task.Scope, socket: PendingSocket): WebSoc
                 if message ~= nil or eof then
                     return message
                 end
-                scope.wait(POLL)
+                park(scope, socket.ready)
             end
             return nil
         end,
