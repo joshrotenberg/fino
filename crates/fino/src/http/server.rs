@@ -1564,6 +1564,7 @@ fn direct_table(lua: &Lua, server: &Rc<Server>) -> mlua::Result<Table> {
         "finish",
         direct::function(lua, server, direct::finish, c"finish")?,
     )?;
+    table.raw_set("seal", direct::sealer(lua)?)?;
     // The checked form of `begin`. It reports what `begin` declined.
     let respond = server.clone();
     table.raw_set(

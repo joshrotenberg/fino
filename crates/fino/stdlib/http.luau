@@ -74,6 +74,9 @@ type Direct = {
     read respond: (id: number, status: number, headers: Headers?) -> (),
     read write: (id: number, data: string, offset: number) -> number?,
     read finish: (id: number, guard: unknown) -> (),
+    -- Freezes a table this module has just built, for less than
+    -- `table.freeze` costs.
+    read seal: <T>(T) -> T,
 }
 type Listener = {
     read url: string,
@@ -202,12 +205,13 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
     local wait = scope.wait
     local drained = listener.drained
     local take, begin, send, finish = direct.take, direct.begin, direct.write, direct.finish
+    local seal = direct.seal
     return function(): Exchange
         owner()
         while true do
             local id, method, target, headers, body, guard = take()
             if id then
-                return table.freeze({
+                return seal({
                     method = method,
                     target = target,
                     headers = headers,
@@ -217,7 +221,7 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
                         if not begin(id, status, fields) then
                             direct.respond(id, status, fields)
                         end
-                        return table.freeze({
+                        return seal({
                             write = function(data: string): boolean
                                 owner()
                                 local offset = 0

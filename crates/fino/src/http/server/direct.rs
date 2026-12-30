@@ -16,6 +16,7 @@ use std::{
     ffi::{CStr, c_int},
     rc::Rc,
     slice,
+    sync::atomic::{AtomicU8, Ordering},
 };
 
 use hyper::StatusCode;
@@ -30,6 +31,90 @@ use super::{Guard, Lines, Server, Written};
 const NAME: c_int = ffi::lua_upvalueindex(2);
 const VALUE: c_int = ffi::lua_upvalueindex(3);
 const ROW: c_int = ffi::lua_upvalueindex(4);
+
+// Luau keeps a table's read-only flag in this byte of the table's header:
+// three bytes that every collected object starts with, then `tmcache`, then
+// `readonly`. [`flag_is_ours`] checks that against the running VM.
+const READONLY_BYTE: usize = 4;
+const UNTESTED: u8 = 0;
+const USABLE: u8 = 1;
+const UNUSABLE: u8 = 2;
+static READONLY_FLAG: AtomicU8 = AtomicU8::new(UNTESTED);
+
+/// Whether a table's read-only flag is where [`READONLY_BYTE`] says.
+///
+/// One table is frozen through Luau and its byte read back, and another has
+/// the byte set and is then asked through Luau whether it is frozen. A VM
+/// that lays tables out differently fails one of the two, and `seal` then
+/// freezes through Luau.
+fn flag_is_ours(lua: &Lua) -> bool {
+    match READONLY_FLAG.load(Ordering::Relaxed) {
+        UNTESTED => {}
+        known => return known == USABLE,
+    }
+    // SAFETY: the closure leaves the stack as it found it and uses three
+    // slots. A table's address is that of its header, which is longer than
+    // five bytes in every Luau, so the reads and the write stay inside it.
+    let usable = unsafe {
+        lua.exec_raw::<()>((), |state| {
+            let table = |state| {
+                ffi::lua_createtable(state, 0, 1);
+                ffi::lua_pushboolean(state, 1);
+                ffi::lua_rawsetfield(state, -2, c"field".as_ptr());
+                ffi::lua_topointer(state, -1).cast::<u8>().cast_mut()
+            };
+            let frozen = table(state);
+            let before = *frozen.add(READONLY_BYTE);
+            ffi::lua_setreadonly(state, -1, 1);
+            let after = *frozen.add(READONLY_BYTE);
+            let marked = table(state);
+            let unmarked = ffi::lua_getreadonly(state, -1);
+            *marked.add(READONLY_BYTE) |= 1;
+            let reported = ffi::lua_getreadonly(state, -1);
+            ffi::lua_pop(state, 2);
+            let usable = before == 0 && after == 1 && unmarked == 0 && reported == 1;
+            READONLY_FLAG.store(if usable { USABLE } else { UNUSABLE }, Ordering::Relaxed);
+        })
+        .is_ok()
+    };
+    usable && READONLY_FLAG.load(Ordering::Relaxed) == USABLE
+}
+
+/// `seal(table) -> table` freezes a table that `@fino/http` has just built.
+///
+/// `table.freeze` also looks the table up under each of Luau's metamethod
+/// names, so that a frozen metatable answers faster. For the two small
+/// tables of an exchange that costs more than building them, and they are
+/// not metatables. `seal` sets the flag and nothing else.
+unsafe extern "C-unwind" fn seal(state: *mut ffi::lua_State) -> c_int {
+    // SAFETY: Luau calls this with its arguments on the stack. The flag byte
+    // is written only after `flag_is_ours` found it in this VM's tables.
+    unsafe {
+        // A table with a metatable is not one of ours. `table.freeze`
+        // refuses a protected one, so that case is left to it.
+        if ffi::lua_type(state, 1) != ffi::LUA_TTABLE || ffi::lua_getmetatable(state, 1) != 0 {
+            push_bytes(state, b"@fino/http: invalid: seal needs a plain table");
+            ffi::lua_error(state);
+        }
+        if READONLY_FLAG.load(Ordering::Relaxed) == USABLE {
+            *ffi::lua_topointer(state, 1)
+                .cast::<u8>()
+                .cast_mut()
+                .add(READONLY_BYTE) |= 1;
+        } else {
+            ffi::lua_setreadonly(state, 1, 1);
+        }
+        ffi::lua_settop(state, 1);
+        1
+    }
+}
+
+/// The `seal` function for a listener's direct table.
+pub(super) fn sealer(lua: &Lua) -> mlua::Result<Function> {
+    flag_is_ours(lua);
+    // SAFETY: `seal` follows the Luau C function protocol.
+    unsafe { lua.create_c_function(seal) }
+}
 
 /// Wrap `entry` in a closure that keeps `server` alive.
 pub(super) fn function(
@@ -276,5 +361,50 @@ pub(super) unsafe extern "C-unwind" fn finish(state: *mut ffi::lua_State) -> c_i
             server(state).finish(id);
         }
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seal_freezes_a_plain_table_through_the_flag() -> mlua::Result<()> {
+        let lua = Lua::new();
+        let seal = sealer(&lua)?;
+        // If this fails after a Luau upgrade, tables are laid out differently
+        // and every exchange pays for `table.freeze` again.
+        assert_eq!(READONLY_FLAG.load(Ordering::Relaxed), USABLE);
+        lua.load(
+            r#"
+local seal = ...
+local exchange = {method = "GET", target = "/", respond = function() end}
+assert(seal(exchange) == exchange and table.isfrozen(exchange))
+assert(exchange.method == "GET" and exchange.target == "/")
+local ok, reason = pcall(function()
+    exchange.method = "PUT"
+end)
+assert(not ok and string.find(tostring(reason), "readonly", 1, true), reason)
+ok = pcall(rawset, exchange, "more", 1)
+assert(not ok and exchange.more == nil)
+ok = pcall(table.clear, exchange)
+assert(not ok and exchange.method == "GET")
+-- A frozen table stays frozen, and a copy of it is an ordinary table.
+assert(seal(exchange) == exchange)
+local copy = table.clone(exchange)
+copy.method = "PUT"
+assert(not table.isfrozen(copy) and exchange.method == "GET")
+-- A frozen table still works as a metatable.
+local object = setmetatable({}, seal({__index = {answer = 42}}))
+assert(object.answer == 42)
+
+for _, value in {setmetatable({}, {}), setmetatable({}, {__metatable = "locked"}), 1, "text"} :: {any} do
+    local sealed, why = pcall(seal, value)
+    assert(not sealed and string.find(tostring(why), "seal needs a plain table", 1, true), why)
+    assert(type(value) ~= "table" or not table.isfrozen(value))
+end
+"#,
+        )
+        .call::<()>(seal)
     }
 }
