@@ -62,14 +62,14 @@ The verifier reaps the local Smol client process and confirms deletion of the gu
 
 `fino --mcp mcp serve-offline` is an opt-in stdio server command for normal MCP clients. It starts one offline guest per server session and runs Fino's existing artifact server in it. The client receives discovery and `tools/call` results on stdout, including the existing `structuredContent` field. Tool diagnostics go to stderr.
 
-Build both Fino binaries with `mcp` enabled. Use the host binary on the machine running the MCP client and the Linux binary matching the pack's architecture in the guest. The launcher is qualified on macOS arm64 with an arm64 Linux musl guest, SmolVM 1.37.5, and the prepared local pack identified above.
+Both Fino binaries need the `mcp` feature, which is on by default. Use the host binary on the machine running the MCP client and the Linux binary matching the pack's architecture in the guest. The launcher is qualified on macOS arm64 with an arm64 Linux musl guest, SmolVM 1.37.5, and the prepared local pack identified above.
 
 On arm64 Alpine Linux, use the native Rust toolchain and GCC/G++ to build the release guest runner from the checkout root.
 
 <!-- sample: skip="it needs an arm64 Alpine system with a native toolchain" -->
 
 ```sh
-cargo build --locked --release -p fino --bin fino --target aarch64-unknown-linux-musl --features mcp
+cargo build --locked --release -p fino --bin fino --target aarch64-unknown-linux-musl
 ```
 
 Copy `target/aarch64-unknown-linux-musl/release/fino` from Linux to the checkout root on the MCP host as `fino-linux-arm64`. From that directory, pass the copy to `--guest-runner`.
