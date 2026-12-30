@@ -1,4 +1,4 @@
-Notices in the GCC 13.3.0 libstdc++ headers that come from the Hewlett-Packard and
+Notices in the GCC 11.4.0 libstdc++ headers that come from the Hewlett-Packard and
 Silicon Graphics Standard Template Library. Each distinct notice appears once, under
 the header it was copied from.
 

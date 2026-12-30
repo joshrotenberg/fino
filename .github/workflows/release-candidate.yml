@@ -113,7 +113,13 @@ jobs:
             --test build --test mcp --test mcp_publish --test sqlite \
             --test cli_usage --test script --test project_tasks -- --nocapture
           cargo +1.100.1 run --locked --release -p fino --features mcp,sqlite --example embed
-          cargo +1.100.1 build --locked --profile "$PROFILE" -p fino --bin fino --features mcp,sqlite
+          build=(build --locked --profile "$PROFILE" -p fino --bin fino --features mcp,sqlite)
+          if test "$RUNNER_OS" = Linux; then
+            # An older system than this one, so that the archive runs on more of them.
+            release/linux-builder/run.sh cargo "${build[@]}"
+          else
+            cargo +1.100.1 "${build[@]}"
+          fi
       - name: Test the runner that ships
         if: matrix.profile != 'release'
         run: |
@@ -158,24 +164,36 @@ jobs:
           evidence="$RUNNER_TEMP/reports/native"
           mkdir "$evidence"
           cp "target/$PROFILE/fino" "$RUNNER_TEMP/shipped"
+          cargo=(cargo +1.100.1)
+          if test "$RUNNER_OS" = Linux; then
+            cargo=(release/linux-builder/run.sh cargo)
+          fi
           build=(--locked --profile "$PROFILE" -p fino --bin fino --features mcp,sqlite
             --message-format=json-render-diagnostics)
-          cargo +1.100.1 build "${build[@]}" > "$evidence/build.jsonl"
+          "${cargo[@]}" build "${build[@]}" > "$evidence/build.jsonl"
           if test "$RUNNER_OS" = macOS; then
-            map=(-C link-arg=-Xlinker -C link-arg=-map -C link-arg=-Xlinker -C "link-arg=$evidence/link.map")
+            map=(-C link-arg=-Xlinker -C link-arg=-map -C link-arg=-Xlinker -C "link-arg=$PWD/target/link.map")
           else
-            map=(-C "link-arg=-Wl,-Map=$evidence/link.map")
+            map=(-C "link-arg=-Wl,-Map=$PWD/target/link.map")
           fi
           # The same link with a map must give the same executable.
-          cargo +1.100.1 rustc "${build[@]}" -- "${map[@]}" > "$evidence/link.jsonl"
+          "${cargo[@]}" rustc "${build[@]}" -- "${map[@]}" > "$evidence/link.jsonl"
+          mv target/link.map "$evidence/link.map"
           cmp "$RUNNER_TEMP/shipped" "target/$PROFILE/fino"
           if test "$RUNNER_OS" = macOS; then
             { sw_vers; otool -L "target/$PROFILE/fino"
               otool -l "target/$PROFILE/fino" | grep -A 5 LC_BUILD_VERSION; } > "$evidence/system.txt"
           else
             # The notices name the GCC release that the static archives come from.
-            grep -Fx "gcc-runtime-libraries $(c++ -dumpfullversion)" "$RUNNER_TEMP/notices/$ARCHIVE.txt"
-            { dpkg-query -W gcc-13-base libstdc++-13-dev libgcc-13-dev libc6-dev
+            gcc=$(release/linux-builder/run.sh c++ -dumpfullversion)
+            grep -Fx "gcc-runtime-libraries $gcc" "$RUNNER_TEMP/notices/$ARCHIVE.txt"
+            # QUICKSTART.md states this version.
+            newest=$(readelf --dyn-syms --wide "target/$PROFILE/fino" |
+              grep -oE '@GLIBC_[0-9.]+' | sort -Vu | tail -n 1)
+            test "$newest" = @GLIBC_2.34
+            release/linux-builder/run.sh "target/$PROFILE/fino" --version
+            { release/linux-builder/run.sh dpkg-query -W \
+                gcc-11-base libstdc++-11-dev libgcc-11-dev libc6-dev
               readelf -dW "target/$PROFILE/fino"
               readelf --version-info "target/$PROFILE/fino"; } > "$evidence/system.txt"
           fi
