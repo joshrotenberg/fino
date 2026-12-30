@@ -15,21 +15,17 @@ local database, name = assert(argv[1], usage), assert(argv[2], usage)
 local SCHEMA = 2
 
 local visits = sqlite.with_open(ctx, database, function(db)
-    db:execute("CREATE TABLE IF NOT EXISTS visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL)")
-    -- Migrate in one transaction: the tables and the version change together or not at all.
+    -- Migrate in one immediate transaction. It takes the write lock first and waits for another run
+    -- that holds it. The tables and the version change together or not at all.
     db:transaction(function(tx)
-        -- Write before reading the version. The write takes the write lock and waits for another
-        -- run that holds it. A transaction that reads first fails at once when it then has to write.
-        tx:execute("DELETE FROM visits WHERE 0")
         local version = tx:user_version()
         assert(version <= SCHEMA, `{database} has schema version {version}, newer than this script`)
-        if version < 2 then
-            tx:execute("CREATE TABLE runs (at TEXT NOT NULL)")
-        end
         if version < SCHEMA then
+            tx:execute("CREATE TABLE IF NOT EXISTS visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL)")
+            tx:execute("CREATE TABLE runs (at TEXT NOT NULL)")
             tx:set_user_version(SCHEMA)
         end
-    end)
+    end, {mode = "immediate"})
     -- One transaction, so the count read back is the one this run wrote.
     -- "immediate" takes the write lock first, waiting if another process holds it.
     return db:transaction(function(tx)
