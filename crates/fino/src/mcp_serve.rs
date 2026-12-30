@@ -39,6 +39,7 @@ const SERVE_USAGE: &str =
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT";
 const TOOL_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_TIMEOUT_MS: u64 = 1_800_000;
+const STDIO_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -226,6 +227,7 @@ fn serve(
             }
         } else {
             StdioTransport::new(router)
+                .drain_timeout(STDIO_DRAIN_TIMEOUT)
                 .run_with_streams(tokio::io::stdin(), tokio::fs::File::from_std(protocol_out))
                 .await?;
         }

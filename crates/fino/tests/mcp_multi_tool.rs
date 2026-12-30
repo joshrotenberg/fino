@@ -101,8 +101,12 @@ impl Server {
     }
 
     fn stop(&mut self) -> io::Result<()> {
+        self.stop_within(IO_TIMEOUT)
+    }
+
+    fn stop_within(&mut self, limit: Duration) -> io::Result<()> {
         self.input.take();
-        let end = Instant::now() + IO_TIMEOUT;
+        let end = Instant::now() + limit;
         loop {
             if let Some(status) = self.child.try_wait()? {
                 assert!(status.success(), "{status}");
@@ -241,7 +245,9 @@ fn a_single_published_artifact_keeps_the_configured_deadline() -> io::Result<()>
     }));
     let result = server.request(4, "tools/call", json!({"name":"slow", "arguments":{}}));
     assert_eq!(result["structuredContent"]["calls"], 3);
-    server.stop()
+
+    server.start_busy_call(5);
+    server.stop_within(Duration::from_secs(8))
 }
 
 #[test]
