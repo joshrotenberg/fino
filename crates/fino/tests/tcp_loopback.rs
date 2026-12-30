@@ -292,6 +292,42 @@ end)
 }
 
 #[test]
+fn unknown_connect_options_fail_before_starting_a_connection() -> mlua::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_tcp(&lua, &ctx)?;
+    fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local ctx, port = ...
+local task = require("@fino/task")
+local tcp = require("@fino/tcp")
+task.with_timeout(ctx, 2, function()
+    task.scope(ctx, function(scope)
+        for key, shown in {ssl = "ssl", TLS = "TLS", timeout = "timeout", [1] = "1"} :: {[any]: string} do
+            for _, options in {{[key] = true}, {tls = false, ttl = 64, [key] = true}} do
+                local ok, err = pcall(tcp.connect, ctx, scope, "127.0.0.1", port, options)
+                local expected = `tcp.connect: unknown option {shown}, expected tls or ttl`
+                assert(not ok and string.find(tostring(err), expected, 1, true), tostring(err))
+            end
+        end
+    end)
+end)
+"#,
+    )?
+    .call::<()>((&ctx, port))?;
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[test]
 fn invalid_ttl_values_fail_before_starting_a_connection() -> mlua::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
