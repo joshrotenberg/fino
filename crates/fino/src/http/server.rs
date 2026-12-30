@@ -80,6 +80,8 @@ const LOW_WATER: usize = 64 * 1024;
 pub(crate) const OUTPUT_BUFFER: usize = 256 * 1024 * 1024;
 // A body write shorter than this joins the writes around it in one chunk.
 const COALESCE: usize = 4096;
+// More than the bytes that frame one write as a chunk, or that end a response.
+const FRAMING: usize = 64;
 const SCRATCH: usize = 16 * 1024;
 const RETAINED_BUFFER: usize = 16 * 1024;
 const LISTENER: usize = 0;
@@ -230,8 +232,6 @@ struct State {
     flush_requested: bool,
     /// Response bytes held unsent across all connections.
     output: usize,
-    /// A writer waits because `output` reached the listener's limit.
-    capped: bool,
     /// The listener stopped accepting at the connection limit.
     full: bool,
     failure: Option<HttpError>,
@@ -518,14 +518,62 @@ impl Server {
         let unsent = connection.unsent();
         state.output = state.output + unsent - connection.counted;
         connection.counted = unsent;
-        self.uncap(state);
+        #[cfg(test)]
+        MOST_HELD.with(|most| most.set(most.get().max(state.output)));
     }
 
-    /// Let writers go on once the listener holds clearly less than its limit.
-    fn uncap(&self, state: &mut State) {
-        if state.capped && state.output <= state.limits.server_output_buffer / 4 * 3 {
-            state.capped = false;
-            self.drained.notify_all();
+    /// Make room within the listener's limit for `more` unsent bytes. No
+    /// writer waits for that room: a peer that reads slowly holds up its own
+    /// response and nobody else's. Output that waits only for the flush
+    /// before the next poll is offered to its sockets first. What then
+    /// remains is held for peers that are not taking it, and the ones that
+    /// have gone longest without taking anything are closed.
+    fn shed(&self, state: &mut State, more: usize) {
+        let limit = state.limits.server_output_buffer;
+        if state.output.saturating_add(more) <= limit {
+            return;
+        }
+        for index in 0..state.dirty.len() {
+            let slot = state.dirty[index];
+            let Some(connection) = state.connections[slot].as_deref_mut() else {
+                continue;
+            };
+            if !connection.dirty {
+                continue;
+            }
+            match connection.phase {
+                Phase::Staged => self.commit(connection),
+                Phase::Streaming => connection.frame(),
+                _ => {}
+            }
+            self.send(state, slot);
+        }
+        if state.output.saturating_add(more) <= limit {
+            return;
+        }
+        let mut stalled: Vec<_> = state
+            .connections
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, connection)| {
+                let connection = connection.as_deref()?;
+                // A connection with no write timeout counts as the latest.
+                connection
+                    .blocked()
+                    .then_some((connection.stall.is_none(), connection.stall, slot))
+            })
+            .collect();
+        stalled.sort_unstable();
+        // Some room is left over, so that a listener at its limit does not
+        // search its connections for every write.
+        let goal = limit
+            .saturating_sub(more)
+            .saturating_sub(HIGH_WATER.min(limit / 8));
+        for (_, _, slot) in stalled {
+            if state.output <= goal {
+                break;
+            }
+            self.close_connection(state, slot);
         }
     }
 
@@ -618,13 +666,11 @@ impl Server {
         state.output -= connection.counted;
         state.free.push(slot);
         state.live -= 1;
-        // A writer may wait on this connection, for its own output or for
-        // the listener's. It finds the connection gone.
-        if connection.throttled || state.capped {
+        // A writer may wait on this connection. It finds the connection gone.
+        if connection.throttled {
             self.drained.notify_all();
         }
         drop(connection);
-        self.uncap(state);
         self.resume(state);
     }
 
@@ -1111,8 +1157,9 @@ impl Server {
     fn write(&self, id: u64, data: &[u8]) -> Written {
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
-        let full = state.output >= state.limits.server_output_buffer;
-        let Some((slot, connection)) = state.exchange(id) else {
+        let limit = state.limits.server_output_buffer;
+        let room = limit.saturating_sub(state.output);
+        let Some((mut slot, mut connection)) = state.exchange(id) else {
             return Written::Closed;
         };
         if !matches!(connection.phase, Phase::Staged | Phase::Streaming) {
@@ -1122,16 +1169,32 @@ impl Server {
             return Written::Accepted(data.len());
         }
         let unsent = connection.unsent();
-        if unsent >= HIGH_WATER {
+        // A writer waits for its own peer and for no other. While the socket
+        // takes what it is offered, that is never. Once it has refused, the
+        // connection may hold the high-water mark scaled by the share of the
+        // listener's limit that is free, so peers that read slowly, however
+        // many, leave room between them for those that read.
+        let most = if connection.writable || !connection.blocked() {
+            HIGH_WATER
+        } else {
+            HIGH_WATER.min(room / (limit / HIGH_WATER).max(1))
+        };
+        if unsent >= most {
             connection.throttled = true;
             return Written::Full;
         }
-        if full {
-            // The listener holds all it may. `uncap` wakes the writer.
-            state.capped = true;
-            return Written::Full;
+        let data = &data[..data.len().min(most - unsent)];
+        // What the listener's count grows by: the data and its framing, and
+        // a response head that has not been offered to the socket yet.
+        let more = (unsent + data.len() + FRAMING).saturating_sub(connection.counted);
+        if more > room {
+            self.shed(state, more);
+            // This connection may be among those closed.
+            match state.exchange(id) {
+                Some(found) => (slot, connection) = found,
+                None => return Written::Closed,
+            }
         }
-        let data = &data[..data.len().min(HIGH_WATER - unsent)];
         // Room for the data, what is staged, and the framing of both.
         connection.reclaim(connection.stage.len() + data.len() + 64);
         if connection.phase == Phase::Staged {
@@ -1187,6 +1250,13 @@ impl Server {
     }
 
     fn complete(&self, state: &mut State, id: u64) {
+        // The end of a response needs room like the rest of it.
+        let more = state.exchange(id).map(|(_, connection)| {
+            (connection.unsent() + FRAMING).saturating_sub(connection.counted)
+        });
+        if let Some(more) = more {
+            self.shed(state, more);
+        }
         let Some((slot, connection)) = state.exchange(id) else {
             return;
         };
@@ -1472,6 +1542,8 @@ impl Handler for Server {
         if state.dirty.is_empty() {
             state.dirty = dirty;
         }
+        // A head that its socket refused is counted only now.
+        self.shed(state, 0);
     }
 }
 
@@ -1602,7 +1674,6 @@ pub(super) fn listen(
             dirty: Vec::new(),
             flush_requested: false,
             output: 0,
-            capped: false,
             full: false,
             failure: None,
             closed: false,
@@ -1662,6 +1733,12 @@ pub(super) fn listen(
 }
 
 #[cfg(test)]
+thread_local! {
+    /// The most unsent response bytes a listener on this thread has held.
+    static MOST_HELD: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1683,5 +1760,82 @@ mod tests {
         push_decimal(&mut out, 0);
         push_decimal(&mut out, 1_048_576);
         assert_eq!(out, b"01048576");
+    }
+
+    #[test]
+    fn unsent_output_stays_within_the_listeners_limit() -> mlua::Result<()> {
+        use std::{io::Read as _, net, sync::mpsc, thread};
+
+        use crate::{InlineLanguage, Interrupted, load_inline, standard_context};
+
+        const LIMIT: usize = 1 << 20;
+        let lua = Lua::new();
+        let interrupt = InterruptHandle::default();
+        interrupt.install_vm_hook(&lua);
+        let ctx = standard_context(&lua, interrupt.clone())?;
+        let limits = HttpLimits::default().with_server_output_buffer(LIMIT);
+        crate::install_http_with_limits(&lua, &ctx, None, limits)?;
+        let (tell, told) = mpsc::channel::<String>();
+        lua.globals().raw_set(
+            "report",
+            lua.create_function(move |_, url: String| tell.send(url).map_err(Error::external))?,
+        )?;
+        // Every request is answered with a megabyte in ten-kilobyte writes.
+        let script = load_inline(
+            &lua,
+            InlineLanguage::Luau,
+            r#"
+local http = require("@fino/http")
+local task = require("@fino/task")
+local ctx = ...
+task.scope(ctx, function(scope)
+    local server = http.listen(ctx, scope)
+    report(server.url)
+    local block = string.rep("y", 10000)
+    while true do
+        local exchange = server.accept()
+        scope.spawn(function()
+            local writer = exchange.respond(200)
+            for _ = 1, 100 do
+                if not writer.write(block) then
+                    break
+                end
+            end
+            writer.close()
+        end)
+    end
+end)
+"#,
+        )?;
+        let stop = interrupt.clone();
+        let peers = thread::spawn(move || {
+            let url = told.recv().unwrap();
+            let addr: net::SocketAddr = url.strip_prefix("http://").unwrap().parse().unwrap();
+            let ask = || {
+                let mut peer = net::TcpStream::connect(addr).unwrap();
+                peer.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+                peer
+            };
+            // Sixteen peers read nothing, and then two read all of it.
+            let stalled: Vec<_> = (0..16).map(|_| ask()).collect();
+            thread::sleep(Duration::from_millis(300));
+            let mut taken = 0;
+            for _ in 0..2 {
+                let mut response = Vec::new();
+                ask().read_to_end(&mut response).unwrap();
+                taken += response.iter().filter(|&&byte| byte == b'y').count();
+            }
+            drop(stalled);
+            stop.request();
+            taken
+        });
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let ended = interrupt.run_until(deadline, || script.call::<()>(ctx));
+        assert!(ended.is_err_and(|error| error.downcast_ref::<Interrupted>().is_some()));
+        assert_eq!(peers.join().unwrap(), 2_000_000);
+        let most = MOST_HELD.get();
+        assert!(most > LIMIT / 2 && most <= LIMIT, "held {most} bytes");
+        Ok(())
     }
 }

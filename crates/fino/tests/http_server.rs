@@ -923,36 +923,77 @@ fn short_writes_share_chunks() {
 }
 
 #[test]
-fn writers_wait_while_the_listener_holds_all_the_output_it_may() {
-    // Less than one peer's response may wait in the listener.
-    let service = serve(HttpLimits::default().with_server_output_buffer(100_000));
-    let mut stalled = service.connect();
-    send(&mut stalled, b"GET /bytes/100 HTTP/1.1\r\nHost: x\r\n\r\n");
-    // The sockets fill, and then the listener's allowance.
-    thread::sleep(Duration::from_millis(500));
+fn peers_that_take_nothing_are_closed_for_room_and_delay_nobody() {
+    let service = serve(HttpLimits::default().with_server_output_buffer(1 << 20));
+    // More peers ask for a megabyte and read none of it than the listener
+    // may hold responses for, even at the little it keeps for each by then.
+    let stalled: Vec<_> = (0..16)
+        .map(|_| {
+            let mut peer = service.connect();
+            send(&mut peer, b"GET /bytes/101 HTTP/1.1\r\nHost: x\r\n\r\n");
+            peer
+        })
+        .collect();
+    thread::sleep(Duration::from_millis(300));
 
-    // While that peer reads nothing, another response body has nowhere to
-    // go. Its head is not counted, and may arrive.
-    let mut other = service.connect();
-    let pause = Duration::from_millis(500);
-    other.get_ref().set_read_timeout(Some(pause)).unwrap();
-    send(&mut other, b"GET /waits HTTP/1.1\r\nHost: x\r\n\r\n");
-    let mut received = Vec::new();
-    let _ = other.read_to_end(&mut received);
-    let text = String::from_utf8_lossy(&received).into_owned();
+    // A peer that reads is answered at once, whatever the size.
+    let prompt = Duration::from_secs(1);
+    let asked = Instant::now();
+    let mut small = service.connect();
+    send(&mut small, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut small).text(), "GET /fair 0:");
+    let waited = asked.elapsed();
+    assert!(waited < prompt, "a short response took {waited:?}");
+    let asked = Instant::now();
+    let mut large = service.connect();
+    send(&mut large, b"GET /bytes/100 HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut large).body.len(), 1_000_000);
+    let waited = asked.elapsed();
+    assert!(waited < prompt, "a megabyte took {waited:?}");
+
+    // Room for it came from the peers that had gone longest without taking
+    // anything. Their handlers saw their writes fail. No write timeout has
+    // passed, so nothing else closed them.
+    let mut shed = 0;
+    let mut served = false;
+    while shed == 0 || !served {
+        match service.report().as_str() {
+            "/bytes/101 false" => shed += 1,
+            "/bytes/100 true" => served = true,
+            other => panic!("{other}"),
+        }
+    }
+    drop(stalled);
+    service.stop();
+}
+
+#[test]
+fn slow_readers_share_the_room_and_all_finish() {
+    // Twelve peers that each fall a quarter of a megabyte behind would
+    // need more than the listener may hold.
+    let service = serve(HttpLimits::default().with_server_output_buffer(2 << 20));
+    let addr = service.addr;
+    let readers: Vec<_> = (0..12)
+        .map(|_| thread::spawn(move || trickle(addr, 150, 500_000)))
+        .collect();
+    // Meanwhile nobody else waits for them.
+    let mut peer = service.connect();
+    let mut slowest = Duration::ZERO;
+    while !readers.iter().all(|reader| reader.is_finished()) {
+        let asked = Instant::now();
+        send(&mut peer, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
+        slowest = slowest.max(asked.elapsed());
+        thread::sleep(Duration::from_millis(20));
+    }
     assert!(
-        !text.contains("GET /waits 0:"),
-        "written over the limit: {text}"
+        slowest < Duration::from_secs(1),
+        "a peer waited {slowest:?}"
     );
-
-    // Once the first peer takes its response, the other is written.
-    assert_eq!(reply(&mut stalled).body.len(), 1_000_000);
-    other.get_ref().set_read_timeout(Some(TIMEOUT)).unwrap();
-    while !String::from_utf8_lossy(&received).contains("GET /waits 0:") {
-        let mut more = [0; 256];
-        let count = other.read(&mut more).unwrap();
-        assert_ne!(count, 0, "closed before the response");
-        received.extend_from_slice(&more[..count]);
+    for reader in readers {
+        let (body, took) = reader.join().unwrap();
+        assert_eq!(body, 1_500_000, "after {took:?}");
+        assert_eq!(service.report(), "/bytes/150 true");
     }
     service.stop();
 }
