@@ -827,6 +827,26 @@ fn slow_steady_readers_finish_and_only_a_peer_that_takes_nothing_is_closed() {
     service.stop();
 }
 
+// The system goes on sending for a moment after the listener's last write,
+// into room the peer already had. Linux says when it last sent anything.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_peer_that_takes_nothing_is_closed_after_one_write_timeout() {
+    let timeout = Duration::from_secs(1);
+    let service = serve(HttpLimits::default().with_server_write_timeout(timeout));
+    let mut stalled = service.connect();
+    let asked = Instant::now();
+    send(&mut stalled, b"GET /bytes/221 HTTP/1.1\r\nHost: x\r\n\r\n");
+    // The handler's write fails when the listener closes the connection.
+    assert_eq!(service.report(), "/bytes/221 false");
+    let waited = asked.elapsed();
+    assert!(
+        waited >= timeout && waited < timeout * 7 / 4,
+        "closed after {waited:?}"
+    );
+    service.stop();
+}
+
 #[test]
 fn a_peer_that_goes_away_with_a_response_unsent_frees_its_place_at_once() {
     let service = serve(HttpLimits::default().with_server_connections(1));

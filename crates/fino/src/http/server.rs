@@ -878,7 +878,10 @@ impl Server {
     /// Whether the peer of a connection whose write timeout has passed took
     /// anything in that time. The socket reports room only now and then, so
     /// where the system can say how much it still holds for the peer, a
-    /// smaller amount than before is progress and the timeout starts again.
+    /// smaller amount than before is progress. The timeout then runs from
+    /// the last bytes the system sent: a peer that reads nothing still has
+    /// room for a little of what the listener's last write left queued, and
+    /// that is not a reason to give it the whole time again.
     fn taking(&self, state: &mut State, slot: usize, now: Instant) -> Option<Instant> {
         let timeout = state.limits.server_write_timeout;
         let connection = state.connections[slot].as_deref_mut()?;
@@ -887,7 +890,11 @@ impl Server {
             return None;
         }
         connection.held = Some(held);
-        connection.stall = now.checked_add(timeout);
+        let idle = since_sent(&connection.socket).unwrap_or_default();
+        connection.stall = now
+            .checked_sub(idle)
+            .and_then(|sent| sent.checked_add(timeout))
+            .filter(|stall| *stall > now);
         connection.stall
     }
 
@@ -1292,6 +1299,34 @@ fn send_queue(socket: &TcpStream) -> Option<usize> {
 
 #[cfg(not(target_os = "linux"))]
 fn send_queue(_: &TcpStream) -> Option<usize> {
+    None
+}
+
+/// How long ago the system last sent the peer response bytes. A probe of a
+/// peer that has no room carries none, so it does not count.
+#[cfg(target_os = "linux")]
+fn since_sent(socket: &TcpStream) -> Option<Duration> {
+    use std::os::fd::AsRawFd;
+    let mut info = std::mem::MaybeUninit::<libc::tcp_info>::zeroed();
+    let mut size = size_of::<libc::tcp_info>() as libc::socklen_t;
+    // SAFETY: the descriptor is open for as long as `socket` is borrowed, and
+    // `TCP_INFO` writes at most `size` bytes of plain integers through the
+    // pointer, over a value that is valid when zeroed.
+    let info = unsafe {
+        let result = libc::getsockopt(
+            socket.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            libc::TCP_INFO,
+            info.as_mut_ptr().cast(),
+            &mut size,
+        );
+        (result == 0).then(|| info.assume_init())
+    };
+    info.map(|info| Duration::from_millis(info.tcpi_last_data_sent.into()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn since_sent(_: &TcpStream) -> Option<Duration> {
     None
 }
 
