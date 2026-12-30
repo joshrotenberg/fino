@@ -87,10 +87,10 @@ impl Server {
         self.send(json!({"jsonrpc":"2.0", "method":"notifications/initialized"}));
     }
 
-    fn start_busy_call(&mut self, id: u64) {
+    fn start_busy_call(&mut self, id: u64, replace_error: bool) {
         self.send(json!({
             "jsonrpc":"2.0", "id":id, "method":"tools/call",
-            "params":{"name":"slow", "arguments":{"busy":true}}
+            "params":{"name":"slow", "arguments":{"busy":true,"replace_error":replace_error}}
         }));
         assert_eq!(
             self.stderr
@@ -146,7 +146,7 @@ fn stdio_deadline_and_peer_cancellation_leave_siblings_and_later_calls_healthy()
     names.sort_unstable();
     assert_eq!(names, ["echo", "slow"]);
 
-    server.start_busy_call(3);
+    server.start_busy_call(3, true);
     let echo = json!({"name":"echo", "arguments":{"text":"sibling"}});
     let result = server.request(4, "tools/call", echo.clone());
     assert_eq!(result["structuredContent"]["text"], "sibling");
@@ -162,7 +162,7 @@ fn stdio_deadline_and_peer_cancellation_leave_siblings_and_later_calls_healthy()
     let result = server.request(5, "tools/call", slow.clone());
     assert_eq!(result["structuredContent"]["calls"], 2);
 
-    server.start_busy_call(6);
+    server.start_busy_call(6, false);
     server.send(json!({
         "jsonrpc":"2.0", "method":"notifications/cancelled", "params":{"requestId":6}
     }));
@@ -234,7 +234,7 @@ fn a_single_published_artifact_keeps_the_configured_deadline() -> io::Result<()>
     let result = server.request(2, "tools/call", json!({"name":"slow", "arguments":{}}));
     assert_eq!(result["structuredContent"]["calls"], 1);
 
-    server.start_busy_call(3);
+    server.start_busy_call(3, false);
     assert_eq!(
         server.output.recv_timeout(Duration::from_millis(5200)),
         Err(mpsc::RecvTimeoutError::Timeout),
@@ -246,7 +246,7 @@ fn a_single_published_artifact_keeps_the_configured_deadline() -> io::Result<()>
     let result = server.request(4, "tools/call", json!({"name":"slow", "arguments":{}}));
     assert_eq!(result["structuredContent"]["calls"], 3);
 
-    server.start_busy_call(5);
+    server.start_busy_call(5, false);
     server.stop_within(Duration::from_secs(8))?;
 
     // Before timeout_ms was reserved, an artifact could bundle an extra tool

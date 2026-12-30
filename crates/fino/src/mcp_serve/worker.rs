@@ -172,14 +172,18 @@ fn execute(lua: &Lua, ctx: &Table, handler: &Function, call: Call, deadline: Dur
         if cancelled.is_cancelled() || peer.is_cancelled() {
             return Err(mlua::Error::external(Interrupted));
         }
-        let args = fino::json_to_luau(lua, args)?;
-        let output: Value = handler.call((args, ctx))?;
-        let output: Json = serde_json::from_slice(&fino::encode_json(lua, output)?)
-            .map_err(mlua::Error::external)?;
-        if !output.is_object() {
-            return Err(mlua::Error::runtime("tool result must be an object"));
-        }
-        Ok(output)
+        let result = (|| {
+            let args = fino::json_to_luau(lua, args)?;
+            let output: Value = handler.call((args, ctx))?;
+            let output: Json = serde_json::from_slice(&fino::encode_json(lua, output)?)
+                .map_err(mlua::Error::external)?;
+            if !output.is_object() {
+                return Err(mlua::Error::runtime("tool result must be an object"));
+            }
+            Ok(output)
+        })();
+        interrupt.check()?;
+        result
     });
     lua.remove_interrupt();
     let result = match fino::restore_builtins(lua).and(result) {
