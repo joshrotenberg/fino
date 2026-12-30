@@ -50,7 +50,7 @@ inline std::optional<std::string> closest(std::string_view key, const std::vecto
     for (const auto& name : names)
     {
         size_t distance = Luau::editDistance(key, name);
-        // A dropped or added word, as in `timeout` for `timeout_ms`, counts as two typos.
+        // A dropped or added word, as in `timeout_ms` for `timeout`, counts as two typos.
         if (extendsAtUnderscore(name, key) || extendsAtUnderscore(key, name))
             distance = std::min<size_t>(distance, 2);
         else if (distance > typos || distance >= name.size())

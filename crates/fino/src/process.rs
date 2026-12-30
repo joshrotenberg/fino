@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use mlua::{AnyUserData, Lua, MultiValue, Table, Value};
 
-use crate::{InterruptHandle, ScriptExit};
+use crate::{InterruptHandle, ScriptExit, seconds};
 
 const DEFAULT_OUTPUT: usize = 1024 * 1024;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -181,12 +181,15 @@ impl Request {
                     }
                     request.limit = limit as usize;
                 }
-                "timeout_ms" if op == Operation::Run => match value {
-                    Value::Integer(ms) if ms > 0 => {
-                        request.timeout = Some(Duration::from_millis(ms as u64));
-                    }
-                    _ => return Err(op.invalid("timeout_ms must be a positive integer")),
-                },
+                "timeout" if op == Operation::Run => {
+                    let timeout = seconds::positive(&value).ok_or_else(|| {
+                        op.invalid("timeout must be a finite number of seconds greater than 0")
+                    })?;
+                    request.timeout = Some(timeout);
+                }
+                "timeout_ms" if op == Operation::Run => {
+                    return Err(op.invalid(seconds::REPLACED));
+                }
                 "stdout" if op == Operation::Run => {
                     request.stdout = OutputMode::parse(value, "stdout")?
                 }
@@ -582,7 +585,7 @@ mod unix {
         if remaining.is_zero() {
             return Err(ProcessError::new(
                 "timeout",
-                format!("exceeded {} ms deadline", timeout.as_millis()),
+                format!("exceeded {} s deadline", timeout.as_secs_f64()),
             ));
         }
         Ok(Some(TICK.min(remaining)))
