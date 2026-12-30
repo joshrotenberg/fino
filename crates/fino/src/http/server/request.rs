@@ -7,6 +7,8 @@ use hyper::StatusCode;
 use super::REQUEST_LIMIT;
 
 const MAX_FIELDS: usize = 100;
+// The longest request target, as in the earlier hyper-based listener.
+const TARGET_LIMIT: usize = u16::MAX as usize - 1;
 const LINE_LIMIT: usize = 4096;
 const TRAILER_LIMIT: usize = 16 * 1024;
 
@@ -106,6 +108,14 @@ impl Head {
         else {
             return Progress::Invalid(StatusCode::BAD_REQUEST);
         };
+        // The earlier listener parsed the target as a URI and refused one
+        // it could not hold or could not parse.
+        if target.len() > TARGET_LIMIT {
+            return Progress::Invalid(StatusCode::URI_TOO_LONG);
+        }
+        if hyper::Uri::try_from(target.as_bytes()).is_err() {
+            return Progress::Invalid(StatusCode::BAD_REQUEST);
+        }
         self.method = span(buffer, method.as_bytes());
         self.target = span(buffer, target.as_bytes());
         self.version = version;
@@ -203,12 +213,14 @@ pub(super) struct Body {
     decoded: Vec<u8>,
 }
 
+/// The next line of chunk framing, without its CRLF. A bare line feed or a
+/// stray carriage return is refused, as the earlier listener did.
 fn line(input: &[u8]) -> Result<Option<(&[u8], usize)>, StatusCode> {
     match input.iter().position(|&byte| byte == b'\n') {
-        Some(end) => {
-            let line = &input[..end];
-            Ok(Some((line.strip_suffix(b"\r").unwrap_or(line), end + 1)))
-        }
+        Some(end) => match input[..end].split_last() {
+            Some((b'\r', line)) if !line.contains(&b'\r') => Ok(Some((line, end + 1))),
+            _ => Err(StatusCode::BAD_REQUEST),
+        },
         None if input.len() > LINE_LIMIT => Err(StatusCode::BAD_REQUEST),
         None => Ok(None),
     }
@@ -219,7 +231,11 @@ fn chunk_size(line: &[u8]) -> Option<usize> {
         .iter()
         .position(|byte| !byte.is_ascii_hexdigit())
         .unwrap_or(line.len());
-    let extension = line[digits..].trim_ascii_start();
+    let blank = line[digits..]
+        .iter()
+        .take_while(|&&byte| byte == b' ' || byte == b'\t')
+        .count();
+    let extension = &line[digits + blank..];
     if digits == 0 || digits > 15 || !(extension.is_empty() || extension[0] == b';') {
         return None;
     }
@@ -324,10 +340,6 @@ impl Body {
                 Chunk::End => match rest {
                     [b'\r', b'\n', ..] => {
                         *at += 2;
-                        self.chunk = Chunk::Size;
-                    }
-                    [b'\n', ..] => {
-                        *at += 1;
                         self.chunk = Chunk::Size;
                     }
                     [] | [b'\r'] => return Progress::Partial,
@@ -456,7 +468,17 @@ mod tests {
 
     #[test]
     fn chunked_bodies_decode_across_arbitrary_reads() {
-        let wire = b"5\r\nhello\r\n1;note=1\r\n \r\n6\nworld!\n0\r\nx-trailer: 1\r\n\r\nNEXT";
+        // A line of chunk framing ends with CRLF and holds no other CR.
+        for wire in [
+            b"3\nabc\r\n0\r\n\r\n".as_slice(),
+            b"3\r\nabc\n0\r\n\r\n",
+            b"3\r\r\nabc\r\n0\r\n\r\n",
+            b"3\r\nabc\r\n0\r\nx: 1\n\r\n",
+        ] {
+            assert_eq!(decode(&[wire]).0, Err(StatusCode::BAD_REQUEST));
+        }
+
+        let wire = b"5\r\nhello\r\n1 ;note=1\r\n \r\n6\r\nworld!\r\n0\r\nx-trailer: 1\r\n\r\nNEXT";
         let (complete, body, input) = decode(&[wire]);
         assert_eq!(complete, Ok(true));
         assert_eq!(body, b"hello world!");
