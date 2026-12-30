@@ -169,6 +169,60 @@ fn an_interrupt_and_a_deadline_keep_their_types() -> mlua::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "sqlite")]
+#[test]
+fn a_busy_callback_stops_for_a_deadline_and_a_request_and_rolls_back() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let interrupt = InterruptHandle::default();
+    interrupt.install_vm_hook(&lua);
+    let ctx = fino::standard_context(&lua, interrupt.clone())?;
+    fino::sqlite::install(&lua, &ctx)?;
+    let run: Function = lua
+        .load(
+            r#"
+            local ctx, seconds, started = ...
+            ctx.sqlite.with_open(":memory:", function(db)
+                db:execute("CREATE TABLE data(i)")
+                local ok, err = pcall(db.transaction, db, function(tx)
+                    tx:execute("INSERT INTO data VALUES(1)")
+                    ctx.task.with_timeout(seconds, function()
+                        started()
+                        while true do end
+                    end)
+                end)
+                assert(not ok)
+                assert(db:query("SELECT count(*) FROM data").rows[1][1] == 0, "rolled back")
+                error(err)
+            end)
+            "#,
+        )
+        .into_function()?;
+    let nothing = lua.create_function(|_, ()| Ok(()))?;
+    let error = interrupt
+        .run(|| fino::scoped_call::call::<()>(&lua, &run, (&ctx, 0.05, nothing)))
+        .unwrap_err();
+    assert!(
+        error.downcast_ref::<fino::DeadlineExceeded>().is_some(),
+        "{error}"
+    );
+
+    let (started, start) = std::sync::mpsc::channel();
+    let requester = interrupt.clone();
+    let thread = std::thread::spawn(move || {
+        start.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        requester.request()
+    });
+    let started =
+        lua.create_function(move |_, ()| started.send(()).map_err(mlua::Error::external))?;
+    let error = interrupt
+        .run(|| fino::scoped_call::call::<()>(&lua, &run, (&ctx, 60, started)))
+        .unwrap_err();
+    assert!(thread.join().unwrap());
+    assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+    Ok(())
+}
+
 fn stderr(source: &str) -> std::io::Result<String> {
     let root = tempfile::tempdir()?;
     let script = root.path().join("main.luau");
@@ -233,4 +287,108 @@ fn raising_a_caught_value_again_reports_both_places() -> std::io::Result<()> {
     assert!(latest.contains("main.luau:7: in function"), "{error}");
     assert!(earlier.contains("main.luau:5: in function"), "{error}");
     Ok(())
+}
+
+#[test]
+fn raising_one_value_many_times_keeps_its_error_text_short() -> mlua::Result<()> {
+    for body in [
+        "task.scope(ctx, function() error(refused) end)",
+        "task.scope(ctx, function() task.with_timeout(ctx, 60, function() error(refused) end) end)",
+    ] {
+        let text = |count: usize| -> mlua::Result<String> {
+            let lua = Lua::new();
+            let ctx = context(&lua)?;
+            let source = format!(
+                "local ctx, count = ...\n\
+                 local task = require('@fino/task')\n\
+                 local refused = table.freeze({{code = 'refused'}})\n\
+                 for _ = 1, count do pcall(function() {body} end) end\n\
+                 {body}"
+            );
+            let main = fino::load_inline(&lua, fino::InlineLanguage::Luau, &source)?;
+            let error = fino::scoped_call::call::<()>(&lua, &main, (ctx, count)).unwrap_err();
+            Ok(error.to_string())
+        };
+        let (few, many) = (text(2)?, text(200)?);
+        assert_eq!(few.len(), many.len(), "{many}");
+        assert_eq!(many.matches("earlier error").count(), 1, "{many}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_panic_in_a_callback_reaches_the_host_as_a_panic() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let ctx = context(&lua)?;
+    let boom = lua.create_function(|_, ()| -> mlua::Result<()> { panic!("host panic") })?;
+    let run: Function = lua
+        .load("local ctx, boom = ...; ctx.task.with_timeout(60, function() ctx.task.with_resources(function() boom() end) end)")
+        .into_function()?;
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fino::scoped_call::call::<()>(&lua, &run, (&ctx, boom))
+    }));
+    let payload = caught.expect_err("the panic became an error");
+    assert_eq!(payload.downcast_ref::<&str>(), Some(&"host panic"));
+    // The VM and the next scoped call still work.
+    let sum: i64 = fino::scoped_call::call(
+        &lua,
+        &lua.load("local ctx = ...; return ctx.task.with_timeout(60, function() return 1 + 1 end)")
+            .into_function()?,
+        &ctx,
+    )?;
+    assert_eq!(sum, 2);
+    Ok(())
+}
+
+#[test]
+fn a_value_with_a_failing_tostring_keeps_its_identity() -> mlua::Result<()> {
+    check(
+        r#"
+local task = require("@fino/task")
+for name, describe in {
+    raises = function(value) return "code: " .. value.code end,
+    yields = function() coroutine.yield() return "text" end,
+    returns = function() return 5 end,
+    nests = function() pcall(task.with_timeout, ctx, 60, function() error({}) end) return "ok" end,
+} do
+    local value = setmetatable({}, {__tostring = describe})
+    local ok, err = pcall(task.with_timeout, ctx, 60, function() error(value) end)
+    assert(not ok and rawequal(err, value), name .. " changed the value to " .. type(err))
+end
+"#,
+        None,
+    )
+}
+
+#[test]
+fn nested_callbacks_use_no_more_c_calls_than_plain_ones() {
+    // Luau stops at 200 nested C calls. A deadline takes one and a scope three.
+    // An unoptimized build needs more stack here than a test thread has.
+    let run = || {
+        check(
+            r#"
+local task = require("@fino/task")
+local function deadlines(count)
+    if count == 0 then return 0 end
+    return 1 + task.with_timeout(ctx, 60, function() return deadlines(count - 1) end)
+end
+assert(deadlines(190) == 190)
+local function scopes(count)
+    if count > 0 then task.scope(ctx, function() scopes(count - 1) end) end
+end
+scopes(60)
+assert(not pcall(deadlines, 250))
+assert(deadlines(190) == 190)
+local results = table.pack(task.with_timeout(ctx, 60, function()
+    return table.unpack(table.create(5000, "x"))
+end))
+assert(results.n == 5000 and results[5000] == "x")
+"#,
+            None,
+        )
+        .map_err(|error| error.to_string())
+    };
+    let thread = std::thread::Builder::new().stack_size(32 << 20);
+    let result = thread.spawn(run).unwrap().join().unwrap();
+    assert_eq!(result, Ok(()));
 }
