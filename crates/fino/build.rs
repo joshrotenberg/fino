@@ -191,7 +191,24 @@ fn build_analyzer() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "cpp"))
         .collect::<Vec<_>>();
     sources.sort();
-    build.files(sources).compile("fino_luau_analysis");
+    build.files(sources);
+    // This script also runs when a standard module changes, and the compile
+    // takes minutes. An archive that an earlier run made from the same files
+    // with the same commands is linked as it is.
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let archive = out.join("libfino_luau_analysis.a");
+    let stamp = out.join("fino_luau_analysis.stamp");
+    let inputs = analyzer_inputs(&build, &[upstream, Path::new("native")]);
+    if inputs.is_some() && archive.is_file() && fs::read_to_string(&stamp).ok() == inputs {
+        cc::emit_link_directives(&build, &archive);
+    } else {
+        // A compile that stops halfway must not leave the stamp of the last one.
+        let _ = fs::remove_file(&stamp);
+        build.compile("fino_luau_analysis");
+        if let Some(inputs) = inputs {
+            fs::write(&stamp, inputs).expect("write the analyzer stamp");
+        }
+    }
     let target = env::var("TARGET");
     if target.as_deref() == Ok("aarch64-unknown-linux-musl")
         && env::var("HOST") == target
@@ -200,5 +217,56 @@ fn build_analyzer() {
         // Luau's CodeAllocator needs libgcc's __clear_cache. Add libgcc at the
         // final link so it follows the dependency archive that references it.
         println!("cargo::rustc-link-arg=-lgcc");
+    }
+}
+
+/// Identifies what the analyzer archive is made from: this script, the
+/// commands that compile and archive, and each file under `trees`.
+///
+/// Returns `None` where headers from outside `trees` take part, because the
+/// script does not know which of them the sources include.
+fn analyzer_inputs(build: &cc::Build, trees: &[&Path]) -> Option<String> {
+    if env::var_os("LUAU_INCLUDE_DIRS").is_some() {
+        return None;
+    }
+    let mut inputs = Sha256::new();
+    inputs.update(include_bytes!("build.rs"));
+    let compiler = build.get_compiler();
+    let archiver = build.get_archiver();
+    // The archiver command also holds the whole environment of this process.
+    // Leave that out: it differs from one run to the next.
+    let commands = (
+        compiler.path(),
+        compiler.args(),
+        compiler.get_envs().collect::<Vec<_>>(),
+        archiver.get_program(),
+        archiver.get_args().collect::<Vec<_>>(),
+    );
+    inputs.update(format!("{commands:?}"));
+    for tree in trees {
+        hash_tree(&mut inputs, tree);
+    }
+    Some(format!("{:x}", inputs.finalize()))
+}
+
+fn hash_tree(inputs: &mut Sha256, tree: &Path) {
+    let mut entries = fs::read_dir(tree)
+        .unwrap_or_else(|error| panic!("{}: {error}", tree.display()))
+        .map(|entry| entry.expect("analyzer source entry").path())
+        .collect::<Vec<_>>();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            hash_tree(inputs, &path);
+            continue;
+        }
+        let contents =
+            fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        // The name ends at the zero byte and the length bounds the contents,
+        // so no two trees give the same bytes.
+        inputs.update(path.as_os_str().as_encoded_bytes());
+        inputs.update([0]);
+        inputs.update((contents.len() as u64).to_le_bytes());
+        inputs.update(contents);
     }
 }
