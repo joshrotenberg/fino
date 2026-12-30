@@ -73,7 +73,7 @@ The second command prints `--help|--`. With `-i`, the first returned value becom
 
 Use `fino ./-name.luau` to run a dash-named script explicitly. On a direct run, Fino handles built-in options first. A remaining dash-prefixed name runs as a local source entry if it resolves to one, or produces an unknown-option error. Arguments after the script path or task name are passed through literally.
 
-In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the chunk without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](crates/fino/tests/script.rs)
+In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the chunk without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. For an error message that always names the line that raised it, use `fino::scoped_call::call::<mlua::Value>(&lua, &function, (&ctx, &argv))`, as the CLI does. With `function.call`, the traceback of an uncaught table that was raised inside a Fino callback such as `db:transaction` or `task.with_timeout` starts where that callback ended and leaves out the lines inside it. Strings and native errors keep their full traceback either way. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](crates/fino/tests/script.rs)
 
 ### Exit with a status
 

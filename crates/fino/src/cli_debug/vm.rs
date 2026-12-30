@@ -1,6 +1,9 @@
 use std::{cell::Cell, collections::BTreeSet, ffi::CStr, ptr};
 
-use fino::mlua::{self, Function, IntoLuaMulti, Lua, Thread, Value, ffi};
+use fino::{
+    mlua::{self, Function, IntoLuaMulti, Lua, Thread, Value, ffi},
+    scoped_call,
+};
 use serde::Serialize;
 
 pub(super) const MAX_SKIPPED_SITES: usize = 128;
@@ -235,6 +238,9 @@ pub(super) fn resume(
         _ => Outcome::Failed(match value {
             Value::String(text) => text.to_string_lossy(),
             Value::Error(error) => error.to_string(),
+            value if status == ffi::LUA_ERRRUN => {
+                scoped_call::uncaught_in_thread(lua, thread, value)?.to_string()
+            }
             _ => format!("Luau exited with status {status}"),
         }),
     })

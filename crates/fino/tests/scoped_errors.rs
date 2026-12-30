@@ -3,7 +3,7 @@
 use std::{fs, process::Command};
 
 use fino::{
-    InterruptHandle, Interrupted,
+    InterruptHandle, Interrupted, ScriptExit,
     mlua::{self, Function, Lua, Table, Value},
 };
 
@@ -391,4 +391,86 @@ assert(results.n == 5000 and results[5000] == "x")
     let thread = std::thread::Builder::new().stack_size(32 << 20);
     let result = thread.spawn(run).unwrap().join().unwrap();
     assert_eq!(result, Ok(()));
+}
+
+/// Run a chunk with `scoped_call::call`, as a host runs a script.
+fn uncaught(source: &str) -> mlua::Result<mlua::Error> {
+    let lua = Lua::new();
+    let interrupt = InterruptHandle::default();
+    interrupt.install_vm_hook(&lua);
+    let ctx = fino::standard_context(&lua, interrupt.clone())?;
+    #[cfg(feature = "sqlite")]
+    fino::sqlite::install(&lua, &ctx)?;
+    let main = lua.load(source).set_name("=main").into_function()?;
+    // Without `InterruptHandle::run`, only the error can carry an exit.
+    Ok(fino::scoped_call::call::<()>(&lua, &main, ctx).unwrap_err())
+}
+
+#[test]
+fn a_host_gets_the_line_that_raised_an_uncaught_table() -> mlua::Result<()> {
+    let error = uncaught(
+        "local ctx = ...\n\
+         local function deep() error({}) end\n\
+         ctx.task.with_timeout(60, function()\n\
+         deep()\n\
+         end)\n",
+    )?
+    .to_string();
+    for line in ["main:2: in function 'deep'", "main:4: in function"] {
+        assert!(error.contains(line), "{line:?} in\n{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn text_that_is_not_utf8_is_reported_with_replacement_characters() -> mlua::Result<()> {
+    let error = uncaught(
+        r#"error(setmetatable({}, {__tostring = function() return "caf\xe9 refused" end}))"#,
+    )?
+    .to_string();
+    assert!(
+        error.starts_with("runtime error: caf\u{fffd} refused\n"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_deadline_that_expires_in_tostring_stays_a_deadline() -> mlua::Result<()> {
+    let error = uncaught(
+        "local ctx = ...\n\
+         ctx.task.with_timeout(0.05, function()\n\
+         ctx.task.with_resources(function()\n\
+         error(setmetatable({}, {__tostring = function() while true do end end}))\n\
+         end)\n\
+         end)\n",
+    )?;
+    assert!(
+        error.downcast_ref::<fino::DeadlineExceeded>().is_some(),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
+fn an_exit_passes_through_a_transaction_and_a_deadline_with_its_status() -> mlua::Result<()> {
+    for body in [
+        "ctx.sqlite.with_open(':memory:', function(db) db:transaction(function() leave() end) end)",
+        "ctx.task.with_timeout(60, function() leave() end)",
+        "ctx.sqlite.with_open(':memory:', function(db)\n\
+         db:transaction(function() ctx.task.with_timeout(60, leave) end)\n\
+         end)",
+        "ctx.task.with_timeout(60, function()\n\
+         ctx.sqlite.with_open(':memory:', function(db) db:transaction(leave) end)\n\
+         end)",
+    ] {
+        let error = uncaught(&format!(
+            "local ctx = ...\nlocal function leave() ctx.process.exit(7, 'stop') end\n{body}"
+        ))?;
+        let exit = ScriptExit::from_error(&error).unwrap_or_else(|| panic!("{body}: {error}"));
+        assert_eq!(exit.status(), 7, "{body}");
+        assert_eq!(exit.message(), Some(&b"stop"[..]), "{body}");
+    }
+    Ok(())
 }

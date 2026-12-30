@@ -1,12 +1,31 @@
-//! Carry a Luau error value through a native function that runs a script callback.
+//! Run Luau callbacks without losing the error values they raise.
 //!
-//! mlua turns an error that is neither a string nor one of its own error
-//! objects into text before Rust sees it. A provider that opens a resource,
-//! runs a callback and cleans up would therefore replace a raised table with
-//! its address. [`function`] and [`call`] work as a pair. `call` runs the
-//! callback and keeps the raised value beside the usual text. `function` raises
-//! that same value again once the provider has cleaned up. Strings and native
-//! errors take the path they take in mlua, with the same text and traceback.
+//! A Rust host runs a script with [`call`] to get the message and traceback of
+//! any uncaught value. `mlua::Function::call` works too, but when a table was
+//! raised inside a Fino callback such as `db:transaction` or
+//! `task.with_timeout`, its traceback starts where that callback ended.
+//!
+//! ```
+//! # fn main() -> fino::mlua::Result<()> {
+//! let lua = fino::mlua::Lua::new();
+//! let ctx = fino::standard_context(&lua, fino::InterruptHandle::default())?;
+//! let script = lua
+//!     .load("local ctx = ...\nctx.task.with_timeout(60, function()\nerror({})\nend)")
+//!     .set_name("=main")
+//!     .into_function()?;
+//! let error = fino::scoped_call::call::<()>(&lua, &script, ctx).unwrap_err();
+//! assert!(error.to_string().contains("main:3: in function"));
+//! # Ok(())
+//! # }
+//! ```
+
+// mlua turns an error that is neither a string nor one of its own error
+// objects into text before Rust sees it. A provider that opens a resource,
+// runs a callback and cleans up would therefore replace a raised table with
+// its address. `function` and `call` work as a pair. `call` runs the callback
+// and keeps the raised value beside the usual text. `function` raises that same
+// value again once the provider has cleaned up. Strings and native errors take
+// the path they take in mlua, with the same text and traceback.
 
 use std::{
     ffi::{CStr, c_int},
@@ -18,6 +37,8 @@ use mlua::{
     Error, FromLuaMulti, Function, IntoLuaMulti, Lua, LuaString, MultiValue, RegistryKey, Table,
     Thread, Value, ffi,
 };
+
+use crate::{DeadlineExceeded, Interrupted, ScriptExit};
 
 const SUPPORT: &str = "fino.scoped_call";
 /// The debug name of the C function that raises, and its line in a traceback.
@@ -59,18 +80,18 @@ impl fmt::Display for Raised {
 
 impl std::error::Error for Raised {}
 
-/// Run a script callback inside a native function made by [`function`].
+/// Call a function and report an uncaught value with its message and the
+/// traceback of the line that raised it.
+///
+/// This is `Function::call` with a different message handler. Errors that are
+/// strings or native errors are the same as with `Function::call`.
 pub fn call<R: FromLuaMulti>(
     lua: &Lua,
     callback: &Function,
     args: impl IntoLuaMulti,
 ) -> mlua::Result<R> {
     let support = support(lua)?;
-    let mut values = args.into_lua_multi(lua)?;
-    values.push_front(Value::Function(callback.clone()));
-    values.push_front(support.raw_get("handler")?);
-    values.push_front(support.raw_get("store")?);
-    let (status, mut results) = protected_call(lua, &support.raw_get("buffer")?, values)?;
+    let (status, mut results) = protected_call(lua, support.raw_get("handler")?, callback, args)?;
     if status == ffi::LUA_OK {
         return R::from_lua_multi(results, lua);
     }
@@ -91,66 +112,62 @@ pub fn call<R: FromLuaMulti>(
     })
 }
 
-/// Call the third value with the values after it. The first one is `store` and
-/// the second one the message handler. Return the status and the results.
+/// `Function::call` with our message handler. Return the status and the results.
 ///
-/// `Function::call` would run the callback one C call deeper than mlua does,
-/// because the message handler has to be ours. A panic in the callback resumes
-/// here, when mlua reads the results.
+/// It uses functions that mlua exports but leaves out of its documentation, so
+/// check it when the pinned mlua version changes. A handler installed any other
+/// way would run the callback one C call deeper and halve the nesting limit.
 fn protected_call(
     lua: &Lua,
-    buffer: &Thread,
-    mut values: MultiValue,
+    handler: Function,
+    callback: &Function,
+    args: impl IntoLuaMulti,
 ) -> mlua::Result<(c_int, MultiValue)> {
-    let count = c_int::try_from(values.len()).map_err(|_| Error::StackError)?;
-    values.push_front(Value::Thread(buffer.clone()));
-    let mut state = ptr::null_mut();
-    let mut stack = ptr::null_mut();
-    // SAFETY: `buffer` is a thread that never runs. It holds values only while
-    // they move between mlua and the running stack, and no script runs then.
-    // The state that `exec_raw` passes is the running one, and it stays so until
-    // this function returns. The stack is back at `top` on every path. The two
-    // calls are protected, and `lua_checkstack` reports a failure as zero.
-    unsafe {
-        lua.exec_raw::<()>(values, |current| {
-            let buffer = ffi::lua_tothread(current, 1);
-            ffi::lua_settop(buffer, 0);
-            if ffi::lua_checkstack(buffer, count) != 0 {
-                ffi::lua_xmove(current, buffer, count);
-                (state, stack) = (current, buffer);
-            }
-            ffi::lua_settop(current, 0);
-        })?;
-        if state.is_null() {
-            return Err(Error::StackError);
+    lua.exec_raw_lua(|raw| {
+        // SAFETY: this is the sequence of `Function::call`. The state is the
+        // running one until this closure returns. `push_into_stack_multi`
+        // reserves the slots it uses and one more, and `lua_pcall` the slots of
+        // the results. The callback runs protected. `Top` restores the stack on
+        // every path, also when reading the results resumes a panic.
+        unsafe {
+            let state = raw.state();
+            let top = ffi::lua_gettop(state);
+            let _restore = Top(state, top);
+            let count = (handler, callback, args).push_into_stack_multi(raw)?;
+            let status = ffi::lua_pcall(state, count - 2, ffi::LUA_MULTRET, top + 1);
+            let results = ffi::lua_gettop(state) - top - 1;
+            Ok((status, MultiValue::from_stack_multi(results, raw)?))
         }
-        let top = ffi::lua_gettop(state);
-        if ffi::lua_checkstack(state, count) == 0 {
-            ffi::lua_settop(stack, 0);
-            return Err(Error::StackError);
-        }
-        ffi::lua_xmove(stack, state, count);
-        let status = ffi::lua_pcall(state, count - 3, ffi::LUA_MULTRET, top + 2);
-        ffi::lua_remove(state, top + 2);
-        let results = ffi::lua_gettop(state) - top - 1;
-        let stored = ffi::lua_pcall(state, results, 0, 0);
-        if stored != ffi::LUA_OK {
-            ffi::lua_settop(state, top);
-            return Err(if stored == ffi::LUA_ERRMEM {
-                Error::MemoryError("not enough memory".to_owned())
-            } else {
-                Error::StackError
-            });
-        }
-        let results = lua.exec_raw(buffer, |current| {
-            let buffer = ffi::lua_tothread(current, 1);
-            let count = ffi::lua_gettop(buffer);
-            ffi::luaL_checkstack(current, count, c"too many callback results".as_ptr());
-            ffi::lua_xmove(buffer, current, count);
-            ffi::lua_remove(current, 1);
-        })?;
-        Ok((status, results))
+    })
+}
+
+/// Restores the height of a Luau stack.
+struct Top(*mut ffi::lua_State, c_int);
+
+impl Drop for Top {
+    fn drop(&mut self) {
+        // SAFETY: `protected_call` only adds to the stack above this height.
+        unsafe { ffi::lua_settop(self.0, self.1) }
     }
+}
+
+/// Describe a value that is neither a string nor a native error and that ended
+/// a coroutine resumed through the C API. The coroutine still has its stack.
+#[doc(hidden)]
+pub fn uncaught_in_thread(lua: &Lua, thread: &Thread, value: Value) -> mlua::Result<Error> {
+    let support = support(lua)?;
+    let finish: Function = support.raw_get("finish")?;
+    // SAFETY: the thread and `finish` stay on the stack while `report` runs.
+    let failure: Table = unsafe {
+        lua.exec_raw((value, finish, thread.clone()), |state| {
+            let thread = ffi::lua_tothread(state, 3);
+            // No message handler runs here, so level 0 raised the value.
+            report(state, thread, 0, 2);
+            ffi::lua_replace(state, 1);
+            ffi::lua_settop(state, 1);
+        })?
+    };
+    raised(lua, &support, &failure)
 }
 
 /// Build the error for a value that [`describe`] stored in a table.
@@ -167,10 +184,15 @@ fn raised(lua: &Lua, support: &Table, failure: &Table) -> mlua::Result<Error> {
         // The value passes through a second native function on its way out.
         Some(origin) if failure.raw_get(3)? => origin,
         origin => {
-            // A failing `__tostring` must not replace the value.
-            let text = value
-                .to_string()
-                .unwrap_or_else(|_| format!("{} value", value.type_name()));
+            let text = match support
+                .raw_get::<Function>("text")?
+                .call::<LuaString>(&value)
+            {
+                Ok(text) => text.to_string_lossy(),
+                Err(error) if stops_script(&error) => return Err(error),
+                // Any other failing `__tostring` must not replace the value.
+                Err(_) => format!("{} value", value.type_name()),
+            };
             let traceback: LuaString = failure.raw_get(2)?;
             let traceback = without_frame_lines(&traceback.to_string_lossy());
             let in_stdlib: bool = failure.raw_get(4)?;
@@ -267,7 +289,7 @@ fn support(lua: &Lua) -> mlua::Result<Table> {
     let sample = Value::Error(Box::new(Error::runtime("sample")));
     // SAFETY: the C functions own their upvalues and follow the stack contract
     // of a Lua C function. Every value stays on the stack until it is returned.
-    let (finish, handler, store, buffer): (Function, Function, Function, Thread) = unsafe {
+    let (finish, handler, text): (Function, Function, Function) = unsafe {
         lua.exec_raw(sample, |state| {
             ffi::lua_getmetatable(state, 1);
             ffi::lua_replace(state, 1);
@@ -275,19 +297,22 @@ fn support(lua: &Lua) -> mlua::Result<Table> {
             ffi::lua_pushvalue(state, 1);
             ffi::lua_pushvalue(state, 2);
             ffi::lua_pushcclosure(state, describe, 2);
-            ffi::lua_newthread(state);
-            ffi::lua_pushvalue(state, 4);
-            ffi::lua_pushcclosure(state, store, 1);
-            ffi::lua_insert(state, 4);
+            ffi::lua_pushcfunction(state, text);
             ffi::lua_remove(state, 1);
         })?
     };
     support.raw_set("finish", finish)?;
     support.raw_set("handler", handler)?;
-    support.raw_set("store", store)?;
-    support.raw_set("buffer", buffer)?;
+    support.raw_set("text", text)?;
     lua.set_named_registry_value(SUPPORT, &support)?;
     Ok(support)
+}
+
+/// Whether an error ends the script rather than belonging to it.
+fn stops_script(error: &Error) -> bool {
+    error.downcast_ref::<Interrupted>().is_some()
+        || error.downcast_ref::<DeadlineExceeded>().is_some()
+        || ScriptExit::from_error(error).is_some()
 }
 
 fn origins(support: &Table) -> mlua::Result<Table> {
@@ -361,44 +386,62 @@ unsafe extern "C-unwind" fn describe(state: *mut ffi::lua_State) -> c_int {
             }
             return 1;
         }
-        ffi::lua_createtable(state, 4, 0);
-        ffi::lua_pushvalue(state, 1);
-        ffi::lua_rawseti(state, 2, 1);
-        if ffi::lua_checkstack(state, ffi::LUA_TRACEBACK_STACK) != 0 {
-            ffi::luaL_traceback(state, state, ptr::null(), 0);
-        } else {
-            ffi::lua_pushstring(state, c"stack traceback: not available".as_ptr());
-        }
-        ffi::lua_rawseti(state, 2, 2);
         // Level 0 is this function. Level 1 is `finish`, or `error`.
-        let mut frame: ffi::lua_Debug = std::mem::zeroed();
-        let finished = ffi::lua_getinfo(state, 1, c"f".as_ptr(), &mut frame) != 0
-            && ffi::lua_rawequal(state, -1, ffi::lua_upvalueindex(2)) != 0;
-        ffi::lua_pushboolean(state, finished.into());
-        ffi::lua_rawseti(state, 2, 3);
-        let in_stdlib = ffi::lua_getinfo(state, 2, c"s".as_ptr(), &mut frame) != 0
-            && CStr::from_ptr(frame.short_src)
-                .to_bytes()
-                .starts_with(b"@fino/");
-        ffi::lua_pushboolean(state, in_stdlib.into());
-        ffi::lua_rawseti(state, 2, 4);
-        ffi::lua_settop(state, 2);
+        report(state, state, 1, ffi::lua_upvalueindex(2));
         1
     }
 }
 
-/// Move the arguments to the thread in the upvalue.
-unsafe extern "C-unwind" fn store(state: *mut ffi::lua_State) -> c_int {
-    // SAFETY: `support` stores the thread, which never runs.
+/// Push the table that [`raised`] reads, for the value at index 1 of `state`.
+/// The value was raised at `level` of `from`. `finish` is an index in `state`.
+///
+/// # Safety
+/// `state` is the running stack of a protected C call. `from` is `state` or a
+/// coroutine of the same VM that ended with an error.
+unsafe fn report(
+    state: *mut ffi::lua_State,
+    from: *mut ffi::lua_State,
+    level: c_int,
+    finish: c_int,
+) {
+    // SAFETY: the caller's contract. The slots used are within the ones Luau
+    // reserves for a C function, or are checked.
     unsafe {
-        let count = ffi::lua_gettop(state);
-        let buffer = ffi::lua_tothread(state, ffi::lua_upvalueindex(1));
-        if ffi::lua_checkstack(buffer, count) == 0 {
-            ffi::luaL_checkstack(state, c_int::MAX, c"too many callback results".as_ptr());
+        ffi::lua_createtable(state, 4, 0);
+        let table = ffi::lua_gettop(state);
+        ffi::lua_pushvalue(state, 1);
+        ffi::lua_rawseti(state, table, 1);
+        if ffi::lua_checkstack(state, ffi::LUA_TRACEBACK_STACK) != 0 {
+            ffi::luaL_traceback(state, from, ptr::null(), 0);
+        } else {
+            ffi::lua_pushstring(state, c"stack traceback: not available".as_ptr());
         }
-        ffi::lua_xmove(state, buffer, count);
-        0
+        ffi::lua_rawseti(state, table, 2);
+        let mut frame: ffi::lua_Debug = std::mem::zeroed();
+        let mut finished = false;
+        if ffi::lua_checkstack(from, 1) != 0
+            && ffi::lua_getinfo(from, level, c"f".as_ptr(), &mut frame) != 0
+        {
+            ffi::lua_xmove(from, state, 1);
+            finished = ffi::lua_rawequal(state, -1, finish) != 0;
+        }
+        ffi::lua_pushboolean(state, finished.into());
+        ffi::lua_rawseti(state, table, 3);
+        let in_stdlib = ffi::lua_getinfo(from, level + 1, c"s".as_ptr(), &mut frame) != 0
+            && CStr::from_ptr(frame.short_src)
+                .to_bytes()
+                .starts_with(b"@fino/");
+        ffi::lua_pushboolean(state, in_stdlib.into());
+        ffi::lua_rawseti(state, table, 4);
+        ffi::lua_settop(state, table);
     }
+}
+
+/// Luau's `tostring`, taken from C because a script can replace the global.
+unsafe extern "C-unwind" fn text(state: *mut ffi::lua_State) -> c_int {
+    // SAFETY: called with one value.
+    unsafe { ffi::luaL_tolstring(state, 1, ptr::null_mut()) };
+    1
 }
 
 /// Return the values after a true one, or raise the value after a false one.
