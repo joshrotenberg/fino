@@ -78,8 +78,10 @@ struct Module {
     size: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     native: Option<NativeModule>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    source: Option<String>,
+    /// Set in a bytecode payload for a module that ships with the runner. The
+    /// name alone does not show it: a script can have a directory `@fino`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    shipped: bool,
 }
 
 pub struct BuiltBundle {
@@ -230,8 +232,9 @@ impl Collector {
             imports: BTreeMap::new(),
             size: bytes.len(),
             native,
-            source: (self.manifest.bytecode_abi.is_some() && native.is_none())
-                .then(|| luau.to_owned()),
+            shipped: self.manifest.bytecode_abi.is_some()
+                && native.is_none()
+                && matches!(module_id, ModuleId::Standard(_)),
         });
         if native.is_some() {
             return Ok(id);
@@ -255,6 +258,11 @@ impl Collector {
 
 /// Expand and compile the entry and all of its statically imported runtime
 /// modules. Macros and their private helpers run only in the build phase.
+///
+/// With `bytecode`, the payload holds no source text. It keeps string constants,
+/// line numbers and the names of modules, functions and fields, so errors and
+/// tracebacks still name the file and line. A [`Repl`](crate::Repl) reports
+/// that `:source` has none.
 pub fn build(entry: &Path, bytecode: bool) -> Result<BuiltBundle, String> {
     build_with_namespaces(entry, bytecode, crate::Namespaces::default())
 }
@@ -315,7 +323,7 @@ pub fn pack_lua_graph(graph: &crate::lua_conversion::ConvertedGraph) -> Result<V
                 imports: module.imports.clone(),
                 size: luau.len(),
                 native: None,
-                source: None,
+                shipped: false,
             }
         })
         .collect();
@@ -474,15 +482,27 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
         } else {
             let environment = modules::environment_with_require(lua, require.clone())?;
             let chunk_name = format!("@{}", module.name);
-            if let Some(source) = module.source.as_deref().or_else(|| {
-                (mode == ChunkMode::Text)
-                    .then(|| std::str::from_utf8(content).ok())
-                    .flatten()
-            }) {
-                introspection::remember(lua, &environment, &chunk_name, source)?;
-                if stdlib::is_shipped_source(&module.name, source) {
-                    stdlib::mark_environment(lua, &environment)?;
+            // A source payload may come from anywhere, so its text decides
+            // whether a module is a shipped one. Bytecode is trusted, and the
+            // runner that made it holds the text of its shipped modules.
+            let source = if mode == ChunkMode::Text {
+                std::str::from_utf8(content).ok()
+            } else if module.shipped {
+                stdlib::shipped_source(&module.name)
+            } else {
+                None
+            };
+            match source {
+                Some(source) => {
+                    introspection::remember(lua, &environment, &chunk_name, source)?;
+                    if stdlib::is_shipped_source(&module.name, source) {
+                        stdlib::mark_environment(lua, &environment)?;
+                    }
                 }
+                None if mode == ChunkMode::Binary => {
+                    introspection::remember_bytecode(lua, &environment, &chunk_name)?;
+                }
+                None => {}
             }
             if id == 0 {
                 // The entry runs next. The loader compiles every other
@@ -573,18 +593,19 @@ mod tests {
             "local function twice(value: number): number\n    return value * 2\nend",
             "local function twice(value: number): number\n    return value + value\nend",
         ];
-        let bundles: Vec<_> = definitions
-            .iter()
-            .zip([false, true])
-            .map(|(definition, bytecode)| {
-                fs::write(
-                    dir.path().join(&helper),
-                    format!("{definition}\nreturn {{double = twice}}"),
-                )
-                .unwrap();
-                build(&entry, bytecode).unwrap()
-            })
-            .collect();
+        let bundle = |definition: &str, bytecode| {
+            fs::write(
+                dir.path().join(&helper),
+                format!("{definition}\nreturn {{double = twice}}"),
+            )
+            .unwrap();
+            build(&entry, bytecode).unwrap()
+        };
+        let bundles = [
+            bundle(definitions[0], false),
+            bundle(definitions[1], false),
+            bundle(definitions[1], true),
+        ];
         dir.close()?;
 
         let lua = Lua::new();
@@ -603,11 +624,60 @@ mod tests {
             repl.eval("saved = module.later()")?;
             prompts.push(repl);
         }
+        // The bytecode bundle has no text, although a source bundle in the
+        // same VM has a module with the same name.
+        let mut without_source = prompts.pop().unwrap();
+        let error = without_source.eval(":source saved").err().unwrap();
+        assert!(
+            error.to_string().contains(&format!(
+                "no Luau source for 'saved' ({}:1): a --bytecode build leaves it out",
+                helper.display()
+            )),
+            "{error}"
+        );
         for (mut repl, definition) in prompts.into_iter().zip(definitions) {
             let crate::ReplInput::Display(output) = repl.eval(":source saved")? else {
                 panic!("source lookup should render verbatim");
             };
             assert_eq!(output, format!("{}:1\n{definition}", helper.display()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bytecode_payloads_hold_no_source_and_mark_only_shipped_modules() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let entry = dir.path().join("main.luau");
+        fs::create_dir(dir.path().join("@fino"))?;
+        let own =
+            "-- text of the script\nlocal function one(): number return 1 end\nreturn {join = one}";
+        fs::write(dir.path().join("@fino").join("path.luau"), own)?;
+        fs::write(
+            &entry,
+            "-- text of the script\n\
+             return {shipped = require('@fino/path').join, own = require('./@fino/path').join}",
+        )?;
+        let holds = |payload: &[u8], text: &str| {
+            payload
+                .windows(text.len())
+                .any(|part| part == text.as_bytes())
+        };
+        let source = build(&entry, false).unwrap().payload;
+        let bytecode = build(&entry, true).unwrap().payload;
+        // The shipped text is in every runner, so the payload omits it too.
+        for text in ["-- text of the script", "one(): number", "--!strict"] {
+            assert!(holds(&source, text), "{text}");
+            assert!(!holds(&bytecode, text), "{text}");
+        }
+
+        let lua = Lua::new();
+        // SAFETY: The matching compiler above produced this payload.
+        let app = unsafe { load(&lua, &bytecode)? };
+        let marked: Table = lua.named_registry_value("fino::standard_environments")?;
+        for (name, expected) in [("shipped", true), ("own", false)] {
+            let environment = app.exports.get::<Function>(name)?.environment();
+            let mark: Option<bool> = marked.raw_get(environment)?;
+            assert_eq!(mark.unwrap_or(false), expected, "{name}");
         }
         Ok(())
     }

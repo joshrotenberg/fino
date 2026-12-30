@@ -39,10 +39,10 @@ The file contains the whole runtime, so even a small script gives a file of many
 
 With `fino` on `PATH`, [build and relocate a two-file program](../standalone.md) shows the same steps with more detail on what to send.
 
-The file also carries the Luau source, and anyone who has it can read that. Do not put a password or token in a script. Read it with [`env.get`](arguments.md#read-environment-variables) when the program runs.
+The file also carries the Luau source, and anyone who has it can read that. A `--bytecode` build leaves the source out but keeps string constants and names. Do not put a password or token in a script. Read it with [`env.get`](arguments.md#read-environment-variables) when the program runs.
 
 ## Source and bytecode
 
-A prebuilt Fino runner can package a script for its own platform. Give the builder the entry file and its local modules. It follows literal relative imports and stores the Luau and compatible Lua files in a copy of the runner. The optional `--bytecode` flag compiles those modules to Luau bytecode before packaging. Both formats use the embedded VM.
+A prebuilt Fino runner can package a script for its own platform. Give the builder the entry file and its local modules. It follows literal relative imports and stores the Luau and compatible Lua files in a copy of the runner. The optional `--bytecode` flag compiles those modules to Luau bytecode and leaves their source out. An error in either format names the file and line. With `-i`, `:source` cannot show the functions of a bytecode app. Both formats use the embedded VM.
 
 The recipient still needs every external program that the script runs. The executable passes arguments such as `--help` to the script. A leading `-i` opens the [prompt](repl.md) after the script runs. [Build and inspect a larger example](repository-examples.md#build-and-move-line-total)

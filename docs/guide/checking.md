@@ -37,7 +37,58 @@ The exit status is 1 for an error and 0 otherwise. A warning, for example about 
 
 ## Choose how strict the check is
 
-Start every script with `--!strict`. Then the checker infers types everywhere and reports each use that does not fit. Without the line it reports less. `--!nocheck` turns the check off for a file.
+Start every script with `--!strict`. Then the checker infers types everywhere and reports each use that does not fit. `--!nocheck` turns the check off for a file.
+
+Without either line the checker still reports an unknown global name and an [unknown option](#find-a-wrong-option). It can miss a misspelled function of a module, such as `fs.read_line` above, a missing argument, a value of the wrong type and a field that a table does not have. This file leaves out the second argument.
+
+<!-- sample: file=order.luau -->
+
+```luau
+local function total(cents: number, count: number): number
+    return cents * count
+end
+
+print(total(450))
+```
+
+The check passes, and the script then fails.
+
+```sh
+fino check order.luau
+```
+
+<!-- sample: fails=1 -->
+
+```sh
+fino order.luau
+```
+
+<!-- sample: stderr -->
+
+```text
+runtime error: /home/ada/demo/order.luau:2: attempt to perform arithmetic (mul) on number and nil
+...
+```
+
+With `--!strict` on the first line, the checker finds the mistake.
+
+```sh
+mkdir strict
+printf -- '--!strict\n' | cat - order.luau > strict/order.luau
+```
+
+<!-- sample: fails=1 -->
+
+```sh
+fino check strict/order.luau
+```
+
+<!-- sample: stderr -->
+
+```text
+strict/order.luau:6:7: TypeError: Argument count mismatch. Function expects 2 arguments, but only 1 is specified
+...
+```
 
 `fino FILE` does not run the checker. A script with a type error still starts, and fails only when it reaches the mistake. Run `fino check` first, for example in CI.
 
