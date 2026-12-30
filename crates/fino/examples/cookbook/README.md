@@ -68,7 +68,7 @@ A failed script exits with status 1 and prints the error with a stack traceback.
 | [prefix-output](prefix-output.luau) | Run programs together and put the name of each in front of its lines. | `fino prefix-output.luau NAME=COMMAND_LINE ...` | `npm run dev 2>&1 \| sed 's/^/web: /' & cargo run 2>&1 \| sed 's/^/api: /' & wait` (shell) |
 | [retry](retry.luau) | Run a command until it succeeds, waiting twice as long after each failure. | `fino retry.luau ATTEMPTS FIRST_DELAY_SECONDS COMMAND [ARG ...]` | `for i in 1 2 4 8; do make deploy && break; sleep $i; done` (shell) |
 | [run-parallel](run-parallel.luau) | Run a command once for each line of standard input, N at a time, and report the failures. | `fino run-parallel.luau N COMMAND [ARG ...] < LINES` | `xargs -P 4 -I{} gzip -k {} < files.txt` (shell) |
-| [tee-log](tee-log.luau) | Run a command, show its output and also save it to a file, and fail when the command fails. | `fino tee-log.luau LOG_FILE COMMAND [ARG ...]` | `set -o pipefail; make 2>&1 \| tee build.log` (Bash) |
+| [tee-log](tee-log.luau) | Run a command, show its output and also save it to a file, and fail when the command fails. | `fino tee-log.luau LOG_FILE COMMAND [ARG ...] < /dev/null` | `set -o pipefail; make 2>&1 \| tee build.log` (Bash) |
 | [watch-run](watch-run.luau) | Run a command now and again each time a file changes, until Ctrl-C or until the file is removed. | `fino watch-run.luau FILE COMMAND [ARG ...]` | `echo notes.md \| entr make html` (entr) |
 | [with-timeout](with-timeout.luau) | Run a command and stop it, with the processes it started, when it takes more than SECONDS. | `fino with-timeout.luau SECONDS COMMAND [ARG ...]` | `timeout -s KILL 30 make test` (shell with GNU coreutils) |
 

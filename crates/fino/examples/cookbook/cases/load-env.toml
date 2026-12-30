@@ -81,10 +81,17 @@ args = [".env", "touch", "ran"]
 files = { ".env" = "HOST=a\n" }
 stdin = "drop table a;\n"
 status = 1
-stderr_contains = "there is standard input for touch: add --stdin to pass it on"
+stderr_contains = "standard input is not empty: add --stdin to pass it on to touch, or < /dev/null for none"
 
+[[case]]
+name = "standard input that comes late"
+args = ["--stdin", ".env", "cat"]
+files = { ".env" = "HOST=a\n" }
+setup = [["sh", "-c", "(sleep 0.4; echo late) | \"$0\" \"$1\" --stdin .env cat | grep -qx late", "{fino}", "{script}"]]
+
+# A pipe that stays open can bring data later, so the script must not run the command.
 [[case]]
 name = "standard input that stays open, like a terminal"
 args = [".env", "true"]
 files = { ".env" = "HOST=a\n" }
-setup = [["sh", "-c", "mkfifo in; exec 3<>in; rm in; \"$0\" \"$1\" .env sh -c 'echo $HOST' <&3 > out 2>&1 && grep -q '^a$' out && grep -q 'sh gets empty standard input' out", "{fino}", "{script}"]]
+setup = [["sh", "-c", "mkfifo in; exec 3<>in; rm in; ! \"$0\" \"$1\" .env touch ran <&3 2> out && test ! -e ran && grep -q 'standard input is not empty' out", "{fino}", "{script}"]]

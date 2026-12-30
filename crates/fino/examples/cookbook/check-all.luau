@@ -2,6 +2,7 @@
 -- fino: script
 -- Run several checks, keep going after a failure, and end with a pass or fail table.
 -- Each argument is one line of shell code. The checks get empty standard input.
+-- Add `< /dev/null` in a `while read` loop, because the script takes some of the input that it finds.
 -- Usage: fino check-all.luau COMMAND_LINE ...
 -- Replaces: `for c in "make lint" "make test"; do sh -c "$c" || bad=1; done; test -z "$bad"` (shell)
 local host = require("@fino/host")

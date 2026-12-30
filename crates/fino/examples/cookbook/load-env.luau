@@ -2,7 +2,8 @@
 -- fino: script
 -- Run a command with the variables of a .env file.
 -- Values can stand in single or double quotes, on one line. $NAME and \n in a value are kept as they are.
--- Add --stdin to pass standard input on. It is read to its end first and can have up to 16 MiB.
+-- Add --stdin to pass standard input on. It is read to its end first and can have up to 16 MiB. Without it,
+-- input has to be empty: Fino cannot tell a terminal from a pipe, so on a terminal add `< /dev/null`.
 -- Usage: fino load-env.luau [--stdin] ENV_FILE COMMAND [ARG ...]
 -- Replaces: `set -a; . ./.env; set +a; npm start` (shell)
 local fs = require("@fino/fs")
@@ -45,12 +46,10 @@ if pass then
         table.insert(input, part)
     end
 else
-    -- A program cannot share the script's input. Refuse waiting input, so that none gets lost unseen.
+    -- A program cannot share the script's input. Input that is still open can bring data later, so refuse it too.
     local ended, first = pcall(task.with_timeout, ctx, 0.2, function() return io.read(ctx, 1) end)
-    if not ended then
-        io.write_error_line(ctx, `{command[1]} gets empty standard input (add --stdin to pass it on)`)
-    elseif first ~= nil then
-        error(`there is standard input for {command[1]}: add --stdin to pass it on`, 0)
+    if not ended or first ~= nil then
+        error(`standard input is not empty: add --stdin to pass it on to {command[1]}, or < /dev/null for none`, 0)
     end
 end
 local result = process.run(ctx, command, {env = variables, input = table.concat(input),

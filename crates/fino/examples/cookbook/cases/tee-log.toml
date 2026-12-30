@@ -46,10 +46,11 @@ args = ["build.log", "cat"]
 stdin = "in\n"
 files = { "build.log" = "old\n" }
 status = 1
-stderr_contains = "there is standard input, and tee-log does not pass it on to cat"
+stderr_contains = "standard input is not empty, and cat would not get it: add < /dev/null to run without it"
 
+# A pipe that stays open can bring data later, so the script must not run the command.
 [[case]]
 name = "standard input that stays open, like a terminal"
 args = ["build.log", "true"]
 after = { "build.log" = "" }
-setup = [["sh", "-c", "mkfifo in; exec 3<>in; rm in; \"$0\" \"$1\" old.log echo hi <&3 2>&1 | grep -q 'echo gets empty standard input'", "{fino}", "{script}"]]
+setup = [["sh", "-c", "mkfifo in; exec 3<>in; rm in; ! \"$0\" \"$1\" old.log touch ran <&3 2> out && test ! -e ran && test ! -e old.log && grep -q 'standard input is not empty' out", "{fino}", "{script}"]]
