@@ -52,6 +52,7 @@ The traceback lists the calls that led to the error, innermost first. The last l
 | 1 | An error was not caught, the script could not start, or `fino check` found an error. |
 | 2 | `fino test` selected no test, or its arguments are wrong. Scripts also use 2 for wrong arguments. |
 | 130 | You pressed Ctrl-C (Unix). |
+| 141 | The program that reads standard output [stopped first](#output-into-a-program-that-stops-early). |
 | Another number | The script chose it with [`process.exit`](#exit-with-a-status). |
 
 Return early to end with 0, and raise an error to end with 1. A shell sees the difference.
@@ -286,6 +287,30 @@ a b: the name has a space
 d e: the name has a space
 2 of 3 names are not valid
 ```
+
+## Output into a program that stops early
+
+`head` and some other programs end before they have read everything. The next `io.write` or `io.write_line` in the script then raises an error. If nothing catches it, the script ends without a message and with status 141, which is what a shell reports for a Unix tool in the same place. Fino uses this status on every system. The shell gives the status of `head` for the whole pipeline, unless `pipefail` is set.
+
+<!-- sample: fails=141 -->
+
+```sh
+fino -e 'for n = 1, 100000 do print("line", n) end' | head -n 2
+```
+
+<!-- sample: output -->
+
+```text
+line	1
+line	2
+```
+
+- Scopes end as they do after any other error, so child processes and temporary directories are cleaned up.
+- `pcall` catches the error. Raise the same value again with `error(err, 0)` to end quietly after your own clean-up. An error with a new text is an ordinary failure with status 1.
+- `print` in a script file, a project task or an executable ignores a closed output, and the script goes on. With `fino -e`, with `-i` and in a file with a `#!` line that is not a project task, `print` raises the error too.
+- The output of Fino's own commands ends in the same way, as in `fino doc | head`.
+
+An error from any other closed pipe, such as the input of a child process, is an ordinary error.
 
 ## Failed commands and HTTP statuses are not errors
 

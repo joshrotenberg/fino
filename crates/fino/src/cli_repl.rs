@@ -29,7 +29,7 @@ use fino::{
 // Luau's print buffers C stdout when piped. Use the same stream as the prompt
 // and result printer so a caller can read each response before sending the next.
 pub(super) fn install_print(lua: &Lua) -> mlua::Result<()> {
-    install_print_to(lua, || io::stdout().lock())
+    install_print_to(lua, crate::cli_stdout::stdout)
 }
 
 pub(super) fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
@@ -145,7 +145,7 @@ pub(super) fn run(repl: &mut Repl, input: &Input, interrupt: &InterruptHandle) -
         return run_terminal(repl, interrupt);
     }
 
-    let mut output = io::stdout().lock();
+    let mut output = crate::cli_stdout::stdout();
     let mut source = Vec::new();
     loop {
         if terminal {
@@ -307,7 +307,7 @@ fn run_terminal(repl: &mut Repl, interrupt: &InterruptHandle) -> mlua::Result<()
                     terminal.repl,
                     &terminal.prefix,
                     interrupt,
-                    &mut io::stdout().lock(),
+                    &mut crate::cli_stdout::stdout(),
                 )? {
                     prompt = "...=> ";
                     continue;

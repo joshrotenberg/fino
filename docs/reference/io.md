@@ -114,7 +114,7 @@ Output:
 io.write(ctx: WriteContext, text: string): ()
 ```
 
-Writes `text` to standard output as it is, without a line ending. The text is sent at once and not held back until the next line. Raises when `text` is not a string, so use `tostring` for numbers. Raises when the output is closed, for example when the script writes into `head` and `head` has stopped.
+Writes `text` to standard output as it is, without a line ending. The text is sent at once and not held back until the next line. Raises when `text` is not a string, so use `tostring` for numbers. Raises when the output is closed, for example when the script writes into `head` and `head` has stopped. If nothing catches that error, the script ends with status 141 and without a message.
 
 Example:
 
