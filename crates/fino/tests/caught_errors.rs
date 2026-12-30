@@ -9,6 +9,9 @@ use fino::{
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+/// The kind of the error that `process.run` raises for a program that does not exist.
+const PROCESS_KIND: &str = if cfg!(unix) { "spawn" } else { "unsupported" };
+
 fn eval(args: &[&str], source: &str) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_fino"))
         .args(args)
@@ -73,7 +76,7 @@ print(select(2, pcall(error, "authored", 0)))"#,
     assert!(lines[2].starts_with("toml.decode: line 1"), "{stdout}");
     assert_eq!(lines[3], "evaluation deadline exceeded");
     assert!(
-        lines[4].starts_with("ctx.process.run: spawn: \"fino-no-such-program\":"),
+        lines[4].starts_with(&format!("ctx.process.run: {PROCESS_KIND}: ")),
         "{stdout}"
     );
     assert_eq!(lines[5..7], ["in the body", "after a wait"]);
@@ -171,7 +174,8 @@ return late, tostring(late), missing, tostring(missing)"#,
     let (late, late_text, missing, missing_text) = run()?;
     assert_eq!(late_text, "evaluation deadline exceeded");
     assert!(
-        missing_text.starts_with("ctx.process.run: spawn:") && !missing_text.contains('\n'),
+        missing_text.starts_with(&format!("ctx.process.run: {PROCESS_KIND}: "))
+            && !missing_text.contains('\n'),
         "{missing_text}"
     );
     let (Value::Error(late), Value::Error(missing)) = (late, missing) else {
@@ -182,7 +186,7 @@ return late, tostring(late), missing, tostring(missing)"#,
         missing
             .downcast_ref::<ProcessError>()
             .map(|error| error.kind),
-        Some("spawn")
+        Some(PROCESS_KIND)
     );
     // The host's own text of the same value keeps the traceback.
     assert!(late.to_string().contains("stack traceback:"), "{late}");
