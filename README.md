@@ -81,18 +81,18 @@ In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for
 
 | Statement | Result |
 | --- | --- |
-| `math.floor = f`, `function string.trim() end` or `rawset(string, "trim", f)` | `attempt to modify a readonly table`, followed by a hint that names the libraries |
+| `math.floor = f`, `function string.trim() end`, `rawset(string, "trim", f)` or `getmetatable("").__index = t` | `attempt to modify a readonly table`, followed by a hint that names the libraries |
 | `local text = setmetatable({}, {__index = string})` then `function text.trim() end` | Extends the module's own table, which falls back to the library |
 | `x = 5`, `math = t` or `print = f` in a module | Sets that module's own global |
 | `_G.x = 5`, `rawset(_G, "x", 5)` or `_G.print = f` | Sets a global that every module reads |
 | `rawget(_G, "bit32")`, `pairs(_G)` or `setmetatable(_G, mt)` | Work as in any Luau. `_G` is an ordinary table that holds the builtins, and Fino gives it no metatable |
 | `_G.math = t`, `_G.type = f` or `rawset(_G, "math", t)` | Sets the name in `_G`. Modules that are already loaded keep the builtin |
 
-Each library is a plain frozen table with no metatable, so `table.isfrozen(string)` is true and `table.clone(string)` returns an ordinary writable copy. `fino check` in strict mode gives that copy the library's type and rejects a new member on it, so extend a table that falls back to the library, as in the second row.
+Each library is a plain frozen table with no metatable, so `table.isfrozen(string)` is true and `table.clone(string)` returns an ordinary writable copy. The metatable that strings share is frozen as well, so a method call such as `("x"):upper()` always reaches the builtin. `fino check` in strict mode gives that copy the library's type and rejects a new member on it, so extend a table that falls back to the library, as in the second row.
 
 A module binds the libraries `bit32`, `buffer`, `coroutine`, `debug`, `math`, `os`, `string`, `table`, `utf8` and `vector`, and the functions `assert`, `error`, `gcinfo`, `getfenv`, `getmetatable`, `ipairs`, `newproxy`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `typeof`, `unpack` and `xpcall` to the builtins when it loads. Its `math` and `type` then always mean the functions its direct calls run. Assigning one of these names in `_G` does not reach a module that is already loaded, including the module that makes the assignment: after `_G.math = t`, a `math.floor(1.5)` in the same file still calls the builtin. The new value is what `_G.math`, `rawget(_G, "math")` and `loadstring` chunks find. A loaded module finds it once the module calls `getfenv` or `setfenv`, or one of its functions is passed to them. A module that loads while any of these names is replaced or removed finds builtins by name as it runs, as every module did before builtins were frozen. It sees the new value, and it keeps running at that slower speed after the name is put back. Luau still evaluates a builtin call with constant arguments, such as `math.floor(1.5)`, when it compiles a module marked `--!optimize 2` or `--!native`, as it always has. To change what a builtin does, wrap it in a module and import the wrapper.
 
-A module loads when it is first required. That holds for `fino FILE`, `fino -e`, `fino test`, an app from `fino build` with or without `--bytecode`, and a published MCP tool, so a replacement made before the first `require` of a module reaches it in each of them. A tool served by `fino mcp serve` keeps one VM for all its calls. The server puts the builtins back under their names in `_G` after each call, so one call cannot replace a builtin for the next. [CLI and embedding tests](crates/fino/tests/builtins.rs)
+A module loads when it is first required. That holds for `fino FILE`, `fino -e`, `fino test`, an app from `fino build` with or without `--bytecode`, and a published MCP tool, so a replacement made before the first `require` of a module reaches it in each of them. A tool served by `fino mcp serve` keeps one VM for all its calls. No call can change a library or the metatable of strings, and the server puts the builtins back under their names in `_G` after each call, so one call cannot replace a builtin for the next. Other globals and module state last from call to call. [CLI and embedding tests](crates/fino/tests/builtins.rs)
 
 ### Evaluate inline and save a script
 
@@ -125,10 +125,10 @@ A Lua module cannot add to `string`, `table` or another builtin library, because
 
 | Lua statement | Conversion |
 | --- | --- |
-| `table.unpack = table.unpack or unpack`, also parenthesized or with more fallbacks | Wrapped as `if not table.unpack then … end` on the same lines. Luau has the member, so nothing is assigned. If another module has put its own table under the library's name, the statement fills in what that table lacks |
+| `table.unpack = table.unpack or unpack`, also parenthesized or with more fallbacks | Wrapped as `if not table.unpack then … end` on the same lines, wherever the statement is. Luau has the member, so nothing is assigned. If another module has put its own table under the library's name, the statement fills in what that table lacks |
 | `function string.starts(s, p) … end` or `string.trim2 = f` | `legacy.lua:3:10: adding string.starts to a builtin library is unsupported` |
 | `table.insert = f` or `table.unpack = unpack or table.unpack` | `legacy.lua:3:1: assigning to the builtin table.insert is unsupported` |
-| The same statements inside a function or branch | Converted unchanged, because they may never run |
+| The second and third kinds inside a function or branch | Converted unchanged, because they may never run |
 | The second and third kinds after the module assigns the library's name, as in `local string = {}` or `table = {}` | Converted unchanged, because they write to the module's own table. Assigning a parameter or nested local of that name, or `utf8 = utf8 or fallback`, does not count |
 
 A statement of the fourth kind that does run raises `attempt to modify a readonly table` at its line. Keep such helpers in a local or module table, such as `local text = setmetatable({}, {__index = string})`. Conversion also leaves the second and third kinds alone once the module has used `getfenv`, `setfenv` or `_G` in a way that could rebind a library's name. `_G.table = {}` does not rebind `table` for the module that runs it, so a later `table.x = 1` there raises the same error.
