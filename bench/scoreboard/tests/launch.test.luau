@@ -1,0 +1,86 @@
+--!strict
+-- Running a program: its output, its time limit and what it leaves behind.
+local fs = require("@fino/fs")
+local guard = require("../lib/guard")
+local launch = require("../lib/launch")
+local process = require("@fino/process")
+local support = require("./support")
+local system = require("../lib/system")
+local task = require("@fino/task")
+local test = require("@fino/test")
+
+local function run(ctx: system.Context, source: string, timeout: number?, scrub: {string}?): launch.Outcome
+    return launch.run({ctx = ctx, scrub = scrub or {}}, {"/bin/sh", "-c", source}, timeout or 20)
+end
+
+return {
+    ["the values of a program that worked"] = function(ctx)
+        local outcome = run(ctx, "echo 'seconds=1.5 done=3'; echo note=x >&2")
+        test.equal(outcome.status, "ok")
+        support.same(outcome.values, {seconds = "1.5", done = "3", note = "x"})
+    end,
+
+    ["a failure quotes the output, without the harness's own directories"] = function(ctx)
+        local outcome = run(ctx, "echo 'in /work/dir/a.luau: broken'; exit 3", nil, {"/work/dir/"})
+        test.equal(outcome.status, "failed")
+        test.equal(outcome.reason, "exit 3: in a.luau: broken")
+        test.equal(run(ctx, "kill -s KILL $$").reason, "exit -9: ")
+        support.contains(launch.run({ctx = ctx, scrub = {}}, {"/nonexistent"}, 5).reason, "exit 127")
+    end,
+
+    ["a program that takes too long is a timeout with what it printed"] = function(ctx)
+        local began = os.clock()
+        local outcome = run(ctx, "echo started; sleep 30", 0.3)
+        test.equal(outcome.status, "timeout")
+        test.equal(outcome.reason, "no result within 0.3 s; it printed: started")
+        assert(os.clock() - began < 5)
+    end,
+
+    ["a program that ignores TERM is killed"] = function(ctx)
+        local began = os.clock()
+        test.equal(run(ctx, "trap '' TERM; while :; do sleep 0.1; done", 0.2).status, "timeout")
+        assert(os.clock() - began < 10)
+    end,
+
+    ["output without end is dropped, not kept"] = function(ctx)
+        local outcome = run(ctx, "head -c 9000000 /dev/zero | tr '\\0' x; exit 1")
+        test.equal(outcome.status, "failed")
+        test.equal(#outcome.output, launch.OUTPUT_LIMIT)
+        support.contains(outcome.reason, "(9,000,000 bytes of output; only the start was kept)")
+    end,
+
+    -- SIGTERM ends Fino without its cleanup; the guard is the shell that does it.
+    ["a killed harness leaves no program and no directory"] = function(ctx)
+        support.with_directory(ctx, function(directory)
+            fs.mkdir(ctx, `{directory}/work`)
+            local pid = 0
+            task.scope(ctx, function(scope)
+                local child = process.spawn(ctx, scope, {system.own_binary(ctx), `{support.HERE}/tests/long_run.luau`, directory})
+                child.close_stdin()
+                local waited = 0
+                while pid == 0 and waited < 20 do
+                    waited += scope.wait(0.02)
+                    pid = tonumber(system.read_if_present(ctx, `{directory}/pid`) or "") or 0
+                end
+                assert(pid > 0, "the program did not start")
+                child.signal("KILL")
+                child.wait()
+                waited = 0
+                while (system.exists(ctx, `/proc/{pid}`) or system.exists(ctx, `{directory}/work`)) and waited < 20 do
+                    waited += scope.wait(0.02)
+                end
+            end)
+            assert(not system.exists(ctx, `/proc/{pid}`), "the program still runs")
+            assert(not system.exists(ctx, `{directory}/work`), "the directory is still there")
+        end)
+    end,
+
+    ["the guard forgets a program that ended"] = function(ctx)
+        task.scope(ctx, function(scope)
+            local watchman = guard.start(ctx, scope)
+            watchman.started(999_999_999)
+            watchman.ended(999_999_999)
+            scope.cancel()
+        end)
+    end,
+}
