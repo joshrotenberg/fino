@@ -410,7 +410,7 @@ fn a_finished_response_reaches_its_peer_before_the_exit() {
     // then waits, with its listener and the kept connection still open.
     for after in [
         "process.exit(ctx, 3)",
-        "pcall(process.exit, ctx, 3) scope.wait(60)",
+        "pcall(function() process.exit(ctx, 3) end)\nscope.wait(60)",
     ] {
         fs::write(
             dir.path().join("main.luau"),
