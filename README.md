@@ -104,7 +104,9 @@ fino build shopping.luau -o shopping
 | Call Fino from Rust | [Embed Fino in Rust](docs/guide/embedding.md) |
 | Serve and call MCP tools | [MCP tools](docs/guide/mcp.md) |
 
-[All pages](docs/SUMMARY.md) · [Cookbook of small scripts](crates/fino/examples/cookbook) · [Standard library source](crates/fino/stdlib)
+[All pages](docs/SUMMARY.md) · [Cookbook of small scripts](crates/fino/examples/cookbook) · [Module reference](docs/reference/README.md) · [Standard library source](crates/fino/stdlib)
+
+The module reference describes every function with its options, limits and errors. `fino doc` lists the modules in a terminal, `fino doc fs` prints a page and `fino doc fs.read` prints one entry.
 
 ## Status
 

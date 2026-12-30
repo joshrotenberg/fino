@@ -2,6 +2,8 @@
 
 This page has the exact rules of `@fino/env` and `@fino/io`. [Arguments, environment, input and output](arguments.md) shows the everyday use.
 
+Every function, option and limit: [`env`](../reference/env.md) and [`io`](../reference/io.md) in the module reference.
+
 ## Environment and output
 
 `@fino/env` looks up a variable through `ctx.env`. An absent variable returns `nil` and a defined empty variable returns `""`. Names must be UTF-8. On Unix, values preserve the original bytes. On Windows, values use Rust’s OS-string encoding, and a console stream requires valid UTF-8.

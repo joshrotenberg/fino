@@ -22,32 +22,7 @@ use full_moon::{
 /// Modules whose prose is not finished. Remove a module here when every entry
 /// is written. The test fails if a listed module is complete.
 #[allow(dead_code, reason = "only the test reads this")]
-pub const PENDING: &[&str] = &[
-    "@fino/agent",
-    "@fino/array",
-    "@fino/base64",
-    "@fino/csv",
-    "@fino/env",
-    "@fino/gzip",
-    "@fino/hash",
-    "@fino/host",
-    "@fino/http",
-    "@fino/io",
-    "@fino/jsonrpc",
-    "@fino/mcp",
-    "@fino/path",
-    "@fino/regex",
-    "@fino/sqlite",
-    "@fino/sse",
-    "@fino/task",
-    "@fino/tcp",
-    "@fino/test",
-    "@fino/time",
-    "@fino/toml",
-    "@fino/yaml",
-    "@lune/fs",
-    "@lune/process",
-];
+pub const PENDING: &[&str] = &[];
 
 pub const REGENERATE: &str = "cargo run --locked -p fino --example reference";
 
@@ -1031,6 +1006,7 @@ fn attributes(info: &str, file: &str) -> BTreeMap<String, String> {
             "status",
             "features",
             "platforms",
+            "reason",
             "no-run",
         ];
         assert!(
@@ -1193,7 +1169,14 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
         };
         // Anything else would be shown to the reader without a test.
         let allowed: &[&str] = match fence.language.as_str() {
-            "luau" => &["args", "status", "features", "platforms", "no-run"],
+            "luau" => &[
+                "args",
+                "status",
+                "features",
+                "platforms",
+                "reason",
+                "no-run",
+            ],
             "text" => &["file", "stdin", "stderr"],
             other => {
                 problems.push(format!(
@@ -1202,6 +1185,13 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
                 continue;
             }
         };
+        if fence.get("platforms").is_some()
+            != fence.get("reason").is_some_and(|why| !why.is_empty())
+        {
+            problems.push(format!(
+                "{place}: an example for some platforms needs reason=\"...\", and no other example does"
+            ));
+        }
         if let Some(key) = fence
             .attributes
             .keys()
@@ -1428,7 +1418,11 @@ fn caption(fence: &Fence) -> String {
         })
         .collect();
     if !platforms.is_empty() {
-        notes.push(format!("{} only", platforms.join(" and ")));
+        let reason = fence.get("reason").unwrap_or_default();
+        notes.push(format!(
+            "{} only, because {reason}",
+            platforms.join(" and ")
+        ));
     }
     for feature in fence.list("features", ',') {
         notes.push(match feature.as_str() {
@@ -2447,7 +2441,7 @@ How to read a signature:
 - `read` before a field or function means scripts can use it but not assign to it.
 - `Child.wait()` is called with a dot on the value you hold, such as `child.wait()`. `Connection:query(...)` is called with a colon, such as `db:query(...)`. `fino doc` accepts both forms: `fino doc sqlite.Connection:query`.
 
-Functions that reach outside the script take `ctx` first. A script gets it from `@fino/host`:
+Functions that reach outside the script take `ctx` first. A script gets it from [`host`](host.md), and that page explains the `-- fino: script` line:
 
 ```luau
 --!strict
@@ -2470,4 +2464,6 @@ A function reports a failure by raising an error. `pcall` catches it. The error 
 Save an example as `example.luau`, check it with `fino check example.luau` and run it with `fino example.luau`.
 
 ## Modules
+
+Start with [host](host.md), [fs](fs.md) and [process](process.md).
 "#;

@@ -2,6 +2,8 @@
 
 `json.decode` turns JSON text into Luau values and `json.encode` does the reverse.
 
+Every function, option and limit: [`json`](../reference/json.md) in the module reference.
+
 ## Read a JSON file
 
 The result of `json.decode` has the type `unknown`, because the checker cannot see into the file. State the shape you expect with `::`.
