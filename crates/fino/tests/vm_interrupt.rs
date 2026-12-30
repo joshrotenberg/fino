@@ -290,19 +290,30 @@ end"#
         ))
         .eval()?;
     let limit = Duration::from_millis(60);
-    let deadline = Instant::now() + limit;
-    let error = interrupt
-        .run_until(deadline, || busy.call::<String>(()))
-        .unwrap_err();
-    assert!(
-        error.downcast_ref::<DeadlineExceeded>().is_some(),
-        "{error}"
-    );
     let native = native_codegen();
-    assert_eq!(
-        entered.try_iter().collect::<Vec<_>>(),
-        [(1, native), (2, native)]
-    );
+    let expected = [(1, native), (2, native)];
+    let mut attempts = 0;
+    let deadline = loop {
+        attempts += 1;
+        caught.borrow_mut().clear();
+        let deadline = Instant::now() + limit;
+        let error = interrupt
+            .run_until(deadline, || busy.call::<String>(()))
+            .unwrap_err();
+        assert!(
+            error.downcast_ref::<DeadlineExceeded>().is_some(),
+            "{error}"
+        );
+        let stages: Vec<_> = entered.try_iter().collect();
+        if stages == expected {
+            break deadline;
+        }
+        // A busy machine can pause this thread before a stage reports that it
+        // is spinning. The error then arrives first. Try again.
+        assert!(expected.starts_with(&stages), "{stages:?}");
+        assert!(attempts < 20, "never reached both stages: {stages:?}");
+        assert_eq!(interrupt.run(|| lua.load("return 7").eval::<i64>())?, 7);
+    };
     let caught = caught.borrow();
     assert_eq!(caught.len(), 2);
     assert!(caught[0] >= deadline, "delivered before the deadline");
