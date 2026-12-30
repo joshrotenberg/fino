@@ -20,7 +20,7 @@ fn help_and_usage_errors_show_only_the_selected_mcp_command() -> std::io::Result
     for (command, usage, malformed) in [
         (
             "serve",
-            "Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL\n       fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT\n",
+            "Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL [TOOL ...]\n       fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT\n",
             &["--artifact"][..],
         ),
         (
