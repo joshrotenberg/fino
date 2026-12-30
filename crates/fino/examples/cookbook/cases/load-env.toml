@@ -1,0 +1,97 @@
+job = "Processes and pipelines"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "comments, export, quotes and spaces"
+args = [".env", "sh", "-c", 'printf "[%s]\n" "$HOST" "$PORT" "$TITLE" "$RAW" "$LINK" "$EMPTY" "$KEPT" "$1"', "sh", "a b"]
+env = { HOST = "old", KEPT = "yes" }
+stdout = """
+[localhost]
+[8080]
+[It's a # test]
+[$HOME\\n]
+[http://x/#top]
+[]
+[yes]
+[a b]
+"""
+[case.files]
+".env" = """
+# local settings
+export HOST=localhost
+PORT = 8080   # the web port
+
+TITLE='replaced below' # the last one counts
+TITLE="It's a # test"
+RAW='$HOME\\n'
+LINK=http://x/#top
+EMPTY=
+"""
+
+[[case]]
+name = "line without a value"
+args = [".env", "touch", "ran"]
+files = { ".env" = "HOST=a\nPORT\n" }
+status = 1
+stderr_contains = ".env:2: expected NAME=VALUE"
+
+[[case]]
+name = "open quote"
+args = [".env", "touch", "ran"]
+files = { ".env" = "TITLE=\"My app\n" }
+status = 1
+stderr_contains = ".env:1: TITLE needs a closing quote at the end"
+
+[[case]]
+name = "command that fails"
+args = [".env", "sh", "-c", "exit \"$CODE\""]
+files = { ".env" = "CODE=5\n" }
+status = 1
+stderr_contains = "sh failed with status 5"
+
+[[case]]
+name = "no file"
+args = [".env", "true"]
+status = 1
+stderr_contains = ".env"
+
+[[case]]
+name = "no command"
+args = [".env"]
+status = 1
+stderr_contains = "usage: load-env.luau"
+
+[[case]]
+name = "text after a closing quote"
+args = [".env", "touch", "ran"]
+files = { ".env" = "\uFEFFHOST=a\nTITLE=\"My\" app\n" }
+status = 1
+stderr_contains = ".env:2: TITLE needs a closing quote at the end"
+
+[[case]]
+name = "passes standard input on"
+args = ["--stdin", ".env", "sh", "-c", "test $HOST = a && cat"]
+files = { ".env" = "HOST=a\n" }
+stdin = { repeat = "0123456789abcde\n", times = 20000 }
+stdout = { repeat = "0123456789abcde\n", times = 20000 }
+
+[[case]]
+name = "standard input that would be lost"
+args = [".env", "touch", "ran"]
+files = { ".env" = "HOST=a\n" }
+stdin = "drop table a;\n"
+status = 1
+stderr_contains = "standard input is not empty: add --stdin to pass it on to touch, or < /dev/null for none"
+
+[[case]]
+name = "standard input that comes late"
+args = ["--stdin", ".env", "cat"]
+files = { ".env" = "HOST=a\n" }
+setup = [["sh", "-c", "(sleep 0.4; echo late) | \"$0\" \"$1\" --stdin .env cat | grep -qx late", "{fino}", "{script}"]]
+
+# A pipe that stays open can bring data later, so the script must not run the command.
+[[case]]
+name = "standard input that stays open, like a terminal"
+args = [".env", "true"]
+files = { ".env" = "HOST=a\n" }
+setup = [["sh", "-c", "mkfifo in; exec 3<>in; rm in; ! \"$0\" \"$1\" .env touch ran <&3 2> out && test ! -e ran && grep -q 'standard input is not empty' out", "{fino}", "{script}"]]

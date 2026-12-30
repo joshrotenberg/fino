@@ -14,7 +14,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - Standalone executables in source and bytecode form.
 - A Rust embedding API.
 - Optional features: MCP over stdio and Streamable HTTP (`mcp`), SQLite (`sqlite`) and experimental Lua source conversion (`lua-conversion`).
-- A [cookbook](crates/fino/examples/cookbook) of ten everyday scripts.
+- A [cookbook](crates/fino/examples/cookbook) of a hundred everyday scripts.
 - `fino check` errors for an unknown key in a standard module's option table, and for a missing module function by module name.
 - `fino help` prints the usage text, like `fino --help`.
 - A run-time error that names the function when a standard module function is called without the script context.

@@ -1,0 +1,46 @@
+job = "Text and data formats"
+
+[[case]]
+name = "counts levels and finds the last error"
+args = ["app.log"]
+stdout = """
+ERROR      2
+WARN       2
+INFO       2
+other      1
+last error: app.log:5: 12:03 [ERROR] disk full
+"""
+[case.files]
+"app.log" = """
+12:00 INFO started
+12:01 ERROR no route
+    at main (INFORMATION)
+12:02 WARN retry after ERROR
+12:03 [ERROR] disk full
+12:04 WARNING: slow
+12:05 INFO stopped
+"""
+
+[[case]]
+name = "no errors"
+args = ["app.log"]
+files = { "app.log" = "level=INFO a\r\nlevel=DEBUG b\r\n" }
+stdout = "INFO       1\nDEBUG      1\n"
+
+[[case]]
+name = "not a log"
+args = ["notes.txt"]
+files = { "notes.txt" = "hello\n" }
+status = 1
+stderr_contains = "notes.txt: no line has a level"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 1
+stderr_contains = "usage: log-levels.luau"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: log-levels.luau FILE"
