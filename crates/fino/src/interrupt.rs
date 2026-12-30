@@ -242,7 +242,9 @@ impl InterruptHandle {
     ///
     /// The VM's interrupt callback stays unset while nothing is due, so Luau
     /// safepoints cost one pointer test. A request for this handle and the
-    /// deadline timer set the callback, and its next call clears it again.
+    /// deadline timer set the callback, and its next call clears it again. A
+    /// script's exit sets it too, and it stays set until the operation ends or
+    /// the host takes the exit.
     /// Replacing or removing the VM's interrupt through mlua disconnects the
     /// handle. To remove it while another thread may still request an
     /// interrupt or a deadline may expire, call [`Self::remove_vm_hook`].

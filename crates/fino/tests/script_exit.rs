@@ -237,8 +237,8 @@ task.scope(ctx, function() modules[argv[1]][argv[2]](ctx) end)"#,
             let failed = run("fail");
             assert_eq!(failed.status.code(), Some(1), "{failed:?}");
             let stderr = String::from_utf8_lossy(&failed.stderr);
-            let location = Path::new(module).with_extension("luau");
-            let location = format!("runtime error: {}:11: located", location.display());
+            let location = module.replace('/', std::path::MAIN_SEPARATOR_STR);
+            let location = format!("runtime error: {location}.luau:11: located");
             assert!(stderr.starts_with(&location), "{stderr}");
             assert!(stderr.contains("@fino/task.luau:"), "{stderr}");
         }

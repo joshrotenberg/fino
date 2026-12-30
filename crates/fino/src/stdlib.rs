@@ -32,6 +32,8 @@ pub(crate) fn mark_environment(lua: &mlua::Lua, environment: &mlua::Table) -> ml
 }
 
 /// Whether the running Luau function belongs to a shipped module or the bundle loader.
+/// A script can move its own function into such an environment with `setfenv`. That
+/// function then goes on after an exit, but its caller stops and the status stands.
 pub(crate) fn is_running(lua: &mlua::Lua) -> bool {
     let environment = lua
         .inspect_stack(0, |frame| frame.function().environment())
