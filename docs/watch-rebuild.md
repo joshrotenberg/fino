@@ -6,6 +6,8 @@ The watcher coalesces filesystem notifications into a single pending change. Eac
 
 ## Run the Luau example
 
+<!-- sample: checkout background wait="first" -->
+
 ```sh
 demo=$(mktemp -d)
 printf 'first\n' > "$demo/message.txt"
