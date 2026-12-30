@@ -209,8 +209,11 @@ end"#
         "first delivery {late:?} late"
     );
     // A caught expiry is raised again once Luau has had time to unwind.
+    // Measure the least time from the deadline: this thread can be paused
+    // between the first error and its record in `caught`.
+    let earliest = deadline + Duration::from_millis(25);
+    assert!(caught[1] >= earliest, "redelivered too soon");
     let again = caught[1] - caught[0];
-    assert!(again >= Duration::from_millis(25), "redelivered {again:?}");
     assert!(again < Duration::from_secs(2), "redelivered {again:?}");
     assert_eq!(interrupt.run(|| lua.load("return 7").eval::<i64>())?, 7);
     assert!(!callback_is_set(&lua));
