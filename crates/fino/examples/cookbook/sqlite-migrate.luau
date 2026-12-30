@@ -1,8 +1,7 @@
 --!strict
 -- fino: script
 -- Apply numbered .sql files to a SQLite database, each one once and in order.
--- Files are named like 001-create-users.sql. A failed file changes nothing.
--- End each statement with a semicolon at the end of a line.
+-- Files are named like 001-create-users.sql. Each one runs in a transaction, so it cannot hold BEGIN or PRAGMA.
 -- Usage: fino sqlite-migrate.luau DATABASE DIRECTORY
 -- Replaces: `for f in migrations/*.sql; do sqlite3 app.db < "$f"; done` (shell)
 local fs = require("@fino/fs")
@@ -11,7 +10,6 @@ local io = require("@fino/io")
 local path = require("@fino/path")
 local sqlite = require("@fino/sqlite")
 local ctx, argv = host.arguments(...)
-
 local usage = "usage: sqlite-migrate.luau DATABASE DIRECTORY"
 local database, directory = assert(argv[1], usage), assert(argv[2], usage)
 local versions: {number}, names: {[number]: string} = {}, {}
@@ -24,25 +22,27 @@ for _, entry in fs.list(ctx, directory) do
     end
 end
 table.sort(versions)
-
+-- One call to Fino takes one statement. A semicolon ends one, but not inside these.
+local CLOSE = {["--"] = "\n", ["/*"] = "*/", ["'"] = "'", ['"'] = '"', ["`"] = "`", ["["] = "]"}
 local function run(tx: sqlite.Transaction, name: string)
-    local statement, start = "", 1
-    local lines = fs.read_lines(ctx, path.join(ctx, directory, name))
-    for number, line in lines do
-        statement ..= line .. "\n"
-        -- The statements inside a trigger end in semicolons too.
-        local trigger = string.find(string.upper(statement), "CREATE%s+[TEMPORARY]*%s*TRIGGER%s")
-        local ending = if trigger then "END%s*;%s*$" else ";%s*$"
-        if number == #lines or string.find(string.upper(line), ending) then
-            -- What is left after the last statement can be only comments.
-            local blank = string.find(string.gsub(statement, "%-%-[^\n]*", ""), "%S") == nil
-            local ok, message = pcall(function() return blank or tx:execute(statement) end)
-            assert(ok, `{name}, statement at line {start}: {message}`)
-            statement, start = "", number + 1
+    local sql = fs.read(ctx, path.join(ctx, directory, name)) .. "\n;"
+    local at, start = 1, 1
+    while at <= #sql do
+        local open = string.match(sql, "^%-%-", at) or string.match(sql, "^/%*", at) or string.sub(sql, at, at)
+        local _, last = string.find(sql, CLOSE[open] or "", at + #open, true)
+        at = (last or error(`{name}: {open} is not closed`, 0)) + 1
+        if open == ";" then
+            local ok, message = pcall(function() return tx:execute(string.sub(sql, start, at - 1)) end)
+            local problem = string.split(tostring(message), "\n")[1]
+            if ok or problem == "SQL is empty or comment only" then
+                start = at
+            elseif problem ~= "incomplete input" or at > #sql then -- a trigger has semicolons inside
+                local line = #string.split(string.sub(sql, 1, (string.find(sql, "%S", start))), "\n")
+                error(`{name}, statement at line {line}: {message}`, 0)
+            end
         end
     end
 end
-
 sqlite.with_open(ctx, database, function(db)
     db:execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL)")
     local applied = 0
