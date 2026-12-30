@@ -16,14 +16,13 @@ A block without a comment does the obvious thing: `luau` is type-checked and run
 | `<!-- sample: check -->` | Only type-check the script. `check=1` expects the checker to reject it. |
 | `<!-- sample: output -->` | The block is the standard output of the block that ran before it. In it, `...` stands for any text. |
 | `<!-- sample: stderr -->` | The same for standard error. |
-| `<!-- sample: fails=1 -->` | The commands or the script exit with status 1. |
+| `<!-- sample: fails=1 -->` | The script or the command exits with status 1. The block has one command, and an `output` or `stderr` block follows it. |
 | `<!-- sample: args="a b" -->` | Arguments for a `luau` block. |
 | `<!-- sample: mcp -->` | Pass `--mcp`. |
 | `<!-- sample: wrap=ctx -->` | The fragment uses `ctx`. `wrap=scope` also gives it a task `scope`. |
 | `<!-- sample: files="a.txt,b/" -->` | Create these files and directories first. |
 | `<!-- sample: checkout -->` | Start at the root of a copy of the checkout. |
 | `<!-- sample: same-directory -->` | Start where the last shell block ended. |
-| `<!-- sample: keep-going -->` | Continue after a command that fails. |
 | `<!-- sample: background wait="TEXT" -->` | Leave the commands running and wait until they print TEXT. `capture="NAME:REGEX"` puts a match into a shell variable. |
 | `<!-- sample: log -->` | The background commands print this text. |
 | `<!-- sample: transcript -->` | A session at the prompt. The lines after `fino=>` are typed. |
@@ -31,3 +30,10 @@ A block without a comment does the obvious thing: `luau` is type-checked and run
 | `<!-- sample: skip="REASON" -->` | The block cannot run. At most 10% of all blocks may be skipped. |
 
 `<!-- before` on its own line starts a comment whose other lines are added in front of the block, for set-up that the reader does not need to see. Error messages show the directory of the page as `/home/ada/demo`.
+
+## What the test refuses
+
+- A `~~~` fence, a fence in a quote or after a list marker, and `<pre>`. The test would not see such a sample.
+- A shell command that fails without `fails`, also inside a pipeline.
+- A `cargo` command with an argument, package, feature, target or profile that the workspace does not have.
+- A sample that leaves a process running. Each command leads its own session. After the command, or after Ctrl-C for a background block, nothing in the session may be left. The test ends whatever it finds. A second process ends the samples when the test itself is interrupted.

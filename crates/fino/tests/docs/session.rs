@@ -2,18 +2,20 @@
 use std::{
     ffi::OsString,
     fs::{self, File},
-    os::unix::{fs::symlink, process::CommandExt},
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-use super::{Block, Page};
+use super::{Block, Page, processes::Sample};
 
 pub enum Outcome {
     /// The commands or the script ran and gave the expected exit status.
     Ran,
+    /// The same, with output that the page does not show or compare.
+    RanUnseen,
     /// Output compared, data parsed, a script type-checked or source matched.
     Checked,
     Skipped(String),
@@ -29,7 +31,6 @@ const OPTIONS: &[&str] = &[
     "fails",
     "file",
     "files",
-    "keep-going",
     "log",
     "mcp",
     "name",
@@ -78,13 +79,13 @@ struct Session<'a> {
     checkout: Option<PathBuf>,
     stdout: String,
     stderr: String,
-    background: Vec<Child>,
+    background: Vec<(&'a Block, Sample)>,
 }
 
 pub fn run<'p>(
-    root: &Path,
-    fino: &Path,
-    cargo: &Path,
+    root: &'p Path,
+    fino: &'p Path,
+    cargo: &'p Path,
     page: &'p Page,
 ) -> Vec<(&'p Block, Outcome)> {
     let dir = tempfile::tempdir().unwrap();
@@ -106,31 +107,53 @@ pub fn run<'p>(
         stderr: String::new(),
         background: Vec::new(),
     };
-    page.blocks
-        .iter()
-        .map(|block| (block, session.block(block)))
-        .collect()
-}
-
-impl Drop for Session<'_> {
-    fn drop(&mut self) {
-        for child in &mut self.background {
-            stop(child);
+    let mut outcomes = Vec::new();
+    for (index, block) in page.blocks.iter().enumerate() {
+        let outcome = match failure_is_shown(block, page.blocks.get(index + 1)) {
+            Ok(()) => match session.block(block) {
+                Outcome::Ran
+                    if !block.has("background")
+                        && !session.stdout.is_empty()
+                        && !shows_output(page, index) =>
+                {
+                    Outcome::RanUnseen
+                }
+                outcome => outcome,
+            },
+            Err(message) => Outcome::Failed(message),
+        };
+        outcomes.push((block, outcome));
+    }
+    for (block, mut sample) in session.background.drain(..) {
+        if let Err(message) = sample.interrupt() {
+            outcomes.push((block, Outcome::Failed(message)));
         }
     }
+    outcomes
 }
 
-/// Presses Ctrl-C, which lets a sample clean up, and then kills the rest.
-fn stop(child: &mut Child) {
-    use rustix::process::{Pid, Signal, kill_process_group};
-    let group = Pid::from_child(child);
-    let _ = kill_process_group(group, Signal::INT);
-    let start = Instant::now();
-    while child.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(3) {
-        thread::sleep(Duration::from_millis(10));
+/// Whether an output block follows, before the next commands or script.
+fn shows_output(page: &Page, index: usize) -> bool {
+    page.blocks[index + 1..]
+        .iter()
+        .take_while(|block| block.has("output") || block.has("stderr"))
+        .any(|block| block.has("output"))
+}
+
+/// Any mistake in a sample can give the exit status that `fails` expects. So
+/// only one command may fail, and the page shows what it prints.
+fn failure_is_shown(block: &Block, next: Option<&Block>) -> Result<(), String> {
+    if !block.has("fails") {
+        return Ok(());
     }
-    let _ = kill_process_group(group, Signal::KILL);
-    let _ = child.wait();
+    let commands = block.body.replace("\\\n", " ").lines().count();
+    if block.lang == "sh" && commands != 1 {
+        return Err("a block with fails= has one command, so split it".to_owned());
+    }
+    if !next.is_some_and(|next| next.has("stderr") || next.has("output")) {
+        return Err("a block with fails= needs a stderr or output block after it".to_owned());
+    }
+    Ok(())
 }
 
 fn copy_tree(source: &Path, target: &Path) {
@@ -159,14 +182,13 @@ fn matches(expected: &str, actual: &str) -> bool {
         .is_match(actual.trim_end())
 }
 
-fn wait(child: &mut Child) -> Result<ExitStatus, String> {
+fn wait(sample: &mut Sample) -> Result<ExitStatus, String> {
     let start = Instant::now();
     loop {
-        if let Some(status) = child.try_wait().unwrap() {
+        if let Some(status) = sample.child.try_wait().unwrap() {
             return Ok(status);
         }
         if start.elapsed() > LIMIT {
-            stop(child);
             return Err(format!("still running after {LIMIT:?}"));
         }
         thread::sleep(Duration::from_millis(10));
@@ -191,7 +213,7 @@ fn wrap(block: &Block) -> String {
     )
 }
 
-impl Session<'_> {
+impl<'a> Session<'a> {
     fn checkout(&mut self) -> PathBuf {
         if let Some(checkout) = &self.checkout {
             return checkout.clone();
@@ -227,20 +249,23 @@ impl Session<'_> {
     /// Runs `command` to its end and keeps its output for the next blocks.
     fn finish(&mut self, mut command: Command, expected: i32) -> Result<(), String> {
         let (out, err) = (self.base.join("stdout"), self.base.join("stderr"));
-        let mut child = command
+        command
             .stdin(Stdio::null())
             .stdout(File::create(&out).unwrap())
-            .stderr(File::create(&err).unwrap())
-            .process_group(0)
-            .spawn()
-            .map_err(|error| error.to_string())?;
-        let status = wait(&mut child);
+            .stderr(File::create(&err).unwrap());
+        let mut sample = Sample::spawn(&mut command).map_err(|error| error.to_string())?;
+        let status = wait(&mut sample);
+        let left = match status {
+            Ok(_) => sample.finished(),
+            Err(_) => Ok(()),
+        };
+        drop(sample);
         let read = |path| String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned();
         self.stdout = self.shown(&read(&out));
         self.stderr = self.shown(&read(&err));
         let status = status?;
         if status.code() == Some(expected) {
-            return Ok(());
+            return left;
         }
         Err(format!(
             "{status}, expected exit status {expected}\nstdout:\n{}\nstderr:\n{}",
@@ -286,20 +311,15 @@ impl Session<'_> {
         format!("[ ! -e '{state}' ] || . '{state}' 2>/dev/null\n{directory}")
     }
 
-    fn shell(&mut self, block: &Block) -> Result<(), String> {
+    fn shell(&mut self, block: &'a Block) -> Result<(), String> {
         let fails = block
             .option("fails")
             .map_or(0, |code| code.parse().unwrap());
         let start = self.start(block);
         let state = self.base.join("state");
         let state = state.display();
-        let errexit = if block.has("keep-going") {
-            ""
-        } else {
-            "set -e\n"
-        };
         let script = format!(
-            "{start}trap 'docs_directory=$PWD; declare -p > \"{state}\"' EXIT\n{errexit}{}{}",
+            "{start}trap 'docs_directory=$PWD; declare -p > \"{state}\"' EXIT\nset -eo pipefail\n{}{}",
             block.before, block.body
         );
         let mut command = self.command(Path::new("bash"));
@@ -308,14 +328,12 @@ impl Session<'_> {
             return self.finish(command, fails);
         }
         let log = File::create(self.base.join("log")).unwrap();
-        let child = command
+        command
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
-            .stderr(log)
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        self.background.push(child);
+            .stderr(log);
+        let sample = Sample::spawn(&mut command).unwrap();
+        self.background.push((block, sample));
         if let Some(text) = block.option("wait") {
             self.wait_for_log(|log| log.contains(text))?;
         }
@@ -368,7 +386,7 @@ impl Session<'_> {
         fs::write(self.base.join("input"), input).unwrap();
         let mut shell = self.command(Path::new("bash"));
         shell.arg("-c").arg(format!(
-            "{start}set -e\n{}{command} < '{}'",
+            "{start}set -eo pipefail\n{}{command} < '{}'",
             block.before,
             self.base.join("input").display()
         ));
@@ -465,11 +483,11 @@ impl Session<'_> {
         }
     }
 
-    fn block(&mut self, block: &Block) -> Outcome {
+    fn block(&mut self, block: &'a Block) -> Outcome {
         self.attempt(block).unwrap_or_else(Outcome::Failed)
     }
 
-    fn attempt(&mut self, block: &Block) -> Result<Outcome, String> {
+    fn attempt(&mut self, block: &'a Block) -> Result<Outcome, String> {
         if let Some((name, _)) = block
             .options
             .iter()

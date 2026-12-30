@@ -60,11 +60,22 @@ fn options(text: &str) -> Vec<(String, String)> {
     result
 }
 
+/// Whether a line starts a code block that this reader would not see: a `~~~`
+/// fence, a fence after a quote or list marker, or `<pre>`.
+fn hides_a_sample(line: &str) -> bool {
+    let inner = line.trim_start_matches(|c: char| ">-*+.) \t".contains(c) || c.is_ascii_digit());
+    inner.starts_with("~~~") || inner.starts_with("```") || inner.starts_with("<pre")
+}
+
 impl Page {
     pub fn read(root: &Path, name: &str) -> Self {
         let text = fs::read_to_string(root.join(name))
             .unwrap_or_else(|error| panic!("{name}: {error}"))
             .replace("\r\n", "\n");
+        Self::parse(name, &text).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    pub fn parse(name: &str, text: &str) -> Result<Self, String> {
         let mut page = Self {
             name: name.to_owned(),
             links: Vec::new(),
@@ -95,6 +106,11 @@ impl Page {
                     options: std::mem::take(&mut sample),
                     before: std::mem::take(&mut before),
                 });
+            } else if hides_a_sample(trimmed) {
+                return Err(format!(
+                    "{name}:{}: write a sample between ``` lines, outside a quote or a list marker",
+                    index + 1
+                ));
             } else if let Some(rest) = trimmed.strip_prefix("<!--") {
                 let mut comment = rest.to_owned();
                 while !comment.contains("-->") {
@@ -121,6 +137,6 @@ impl Page {
                 }
             }
         }
-        page
+        Ok(page)
     }
 }

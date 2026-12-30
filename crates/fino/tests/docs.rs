@@ -11,12 +11,15 @@ use std::{
     process::{Command, Stdio},
     sync::Mutex,
     thread,
+    time::{Duration, Instant},
 };
 
 #[path = "docs/embedding.rs"]
 mod embedding;
 #[path = "docs/markdown.rs"]
 mod markdown;
+#[path = "docs/processes.rs"]
+mod processes;
 #[path = "docs/session.rs"]
 mod session;
 
@@ -75,12 +78,17 @@ fn every_sample_runs_or_is_checked() {
     });
 
     let (mut ran, mut checked, mut skipped) = (0, 0, Vec::new());
+    let mut unseen = Vec::new();
     let mut failures = Vec::new();
     for (page, outcomes) in results.into_inner().unwrap() {
         for (block, outcome) in outcomes {
             let place = format!("{page}:{}", block.line);
             match outcome {
                 Outcome::Ran => ran += 1,
+                Outcome::RanUnseen => {
+                    ran += 1;
+                    unseen.push(place);
+                }
                 Outcome::Checked => checked += 1,
                 Outcome::Skipped(reason) => skipped.push(format!("{place}: {reason}")),
                 Outcome::Failed(message) => failures.push(format!("{place}: {message}")),
@@ -95,6 +103,10 @@ fn every_sample_runs_or_is_checked() {
     );
     for skip in &skipped {
         println!("skipped {skip}");
+    }
+    println!("{} print output that the page does not show", unseen.len());
+    for place in &unseen {
+        println!("not shown {place}");
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
     if only.is_none() {
@@ -150,6 +162,169 @@ fn the_cargo_stand_in_never_runs_itself() {
         1,
         "{stderr}"
     );
+}
+
+/// Runs the samples of a page that is only text, and returns the failures.
+fn failures(text: &str) -> Vec<String> {
+    let root = root();
+    let cargo = session::real_cargo(&root, env::var_os("CARGO")).unwrap();
+    let page = Page::parse("page.md", text).unwrap();
+    session::run(&root, Path::new(FINO), &cargo, &page)
+        .into_iter()
+        .filter_map(|(block, outcome)| match outcome {
+            Outcome::Failed(message) => Some(format!("{}: {message}", block.line)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_page_fails_when_a_sample_is_wrong() {
+    let one = |text: &str, expected: &str| {
+        let found = failures(text);
+        let first = found.first().map_or("", String::as_str);
+        assert!(first.contains(expected), "{expected}: {found:?}");
+    };
+    assert_eq!(failures("```sh\necho ok\n```\n"), [""; 0]);
+    one("```sh\nfalse | cat\n```\n", "exit status: 1");
+    one("```sh\nfalse\ntrue\n```\n", "exit status: 1");
+    let shown = "\n<!-- sample: stderr -->\n\n```text\nno\n```\n";
+    let fails = "<!-- sample: fails=1 -->\n\n```sh\n";
+    one(&format!("{fails}false\n```\n"), "needs a stderr");
+    one(&format!("{fails}true\nfalse\n```\n{shown}"), "split it");
+    assert_eq!(
+        failures(&format!("{fails}(echo no >&2; false)\n```\n{shown}")),
+        [""; 0]
+    );
+    one(
+        &format!("{fails}(echo other >&2; false)\n```\n{shown}"),
+        "but the output is",
+    );
+    for hidden in [
+        "~~~sh\nfalse\n~~~\n",
+        "> ```sh\n> false\n> ```\n",
+        "- ```sh\n  false\n  ```\n",
+        "1. ~~~\n",
+        "<pre>false</pre>\n",
+    ] {
+        assert!(Page::parse("page.md", hidden).is_err(), "{hidden}");
+    }
+}
+
+/// The stand-in accepts what Cargo would, and no other names.
+#[test]
+fn the_cargo_stand_in_checks_its_arguments() {
+    let page = |command: &str| format!("<!-- sample: checkout -->\n\n```sh\n{command}\n```\n");
+    for good in [
+        "cargo +1.100.1 build --release --locked -p fino --bin fino --features mcp,sqlite",
+        "cargo run --quiet --locked -- -e 'return 1'",
+        "cargo test --locked -p fino --test docs",
+        "cargo clippy --locked --all-targets -- -D warnings",
+    ] {
+        assert_eq!(failures(&page(good)), [""; 0], "{good}");
+    }
+    for (bad, message) in [
+        ("cargo test --lockd", "unknown argument --lockd"),
+        ("cargo test -p finoo", "no package finoo"),
+        ("cargo build --features nope", "no feature nope"),
+        ("cargo run --bin nope", "no binary nope"),
+        ("cargo test --test nope", "no test nope"),
+        ("cargo run --example nope", "no example nope"),
+        ("cargo build --profile nope", "no profile nope"),
+        ("cargo publish", "unknown command publish"),
+        ("cargo test extra", "unknown argument extra"),
+        ("cargo test --test", "--test needs a value"),
+    ] {
+        let found = failures(&page(bad));
+        assert!(
+            found.len() == 1 && found[0].contains(message),
+            "{bad}: {found:?}"
+        );
+    }
+}
+
+/// A page file that starts a child through Fino, which gives the child a
+/// process group of its own. The child waits until it is ended.
+fn hold(mark: &str) -> String {
+    format!(
+        "<!-- sample: file=hold.luau -->\n\n```luau\n-- fino: script\n\
+         local ctx = require(\"@fino/host\").arguments(...)\n\
+         print(\"ready\")\n\
+         require(\"@fino/process\").run(ctx, {{\"sleep\", \"{mark}\"}})\n```\n"
+    )
+}
+
+#[test]
+fn no_sample_outlives_its_page() {
+    let mark = format!("9{}", std::process::id());
+    let hold = hold(&mark);
+    let background = "<!-- sample: background wait=\"ready\" -->\n\n```sh\n";
+    assert_eq!(
+        failures(&format!("{hold}\n{background}fino hold.luau\n```\n")),
+        [""; 0]
+    );
+    // The shell stops itself, so it never sees Ctrl-C.
+    let stopped = background.replace("ready", "stopped");
+    let stalled = failures(&format!(
+        "{hold}\n{stopped}fino hold.luau &\n(sleep 1; echo stopped) &\nkill -STOP $$\n```\n"
+    ));
+    assert_eq!(stalled.len(), 1, "{stalled:?}");
+    assert!(
+        stalled[0].contains("Ctrl-C left this running"),
+        "{stalled:?}"
+    );
+    let left = failures(&format!("```sh\nsleep {mark} &\n```\n"));
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(
+        left[0].contains("the block left this running: sleep"),
+        "{left:?}"
+    );
+    assert_eq!(processes::running(&mark), [""; 0]);
+}
+
+const HOLD: &str = "FINO_DOCS_HOLD";
+
+/// The test that `no_sample_outlives_an_interrupted_test` interrupts. It does
+/// nothing in a normal test run.
+#[test]
+fn a_sample_that_waits() {
+    if let Ok(mark) = env::var(HOLD) {
+        failures(&format!("{}\n```sh\nfino hold.luau\n```\n", hold(&mark)));
+    }
+}
+
+/// The watchdog ends the samples when the test itself is interrupted or killed.
+#[test]
+fn no_sample_outlives_an_interrupted_test() {
+    use rustix::process::{Pid, Signal, kill_process};
+    for (index, signal) in [Signal::INT, Signal::KILL].into_iter().enumerate() {
+        // Once when the shell of the sample appears, once with all of it running.
+        for command in ["fino hold.luau", "sleep"] {
+            let mark = format!("8{index}{}", std::process::id());
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().to_str().unwrap();
+            let left = || [processes::running(path), processes::running(&mark)].concat();
+            let mut child = Command::new(env::current_exe().unwrap())
+                .args(["--exact", "a_sample_that_waits"])
+                .env(HOLD, &mark)
+                .env("TMPDIR", path)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let wait = |done: &dyn Fn() -> bool| {
+                let start = Instant::now();
+                while !done() {
+                    assert!(start.elapsed() < Duration::from_secs(60), "{:?}", left());
+                    thread::sleep(Duration::from_millis(20));
+                }
+            };
+            wait(&|| left().iter().any(|line| line.contains(command)));
+            kill_process(Pid::from_child(&child), signal).unwrap();
+            assert!(!child.wait().unwrap().success());
+            wait(&|| left().is_empty());
+        }
+    }
 }
 
 /// The preprocessor points links that leave the book at GitHub, inlines pages
