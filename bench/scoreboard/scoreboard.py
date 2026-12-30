@@ -1502,6 +1502,24 @@ def build_settings(args) -> Settings:
     return settings
 
 
+def changed_binaries(runtimes: list[Runtime]) -> list[str]:
+    """The Fino binaries that are not the file they were when the run started.
+    A build that replaces one during the run would leave a column that mixes
+    two builds; that is a problem, not a result."""
+    changed = []
+    for runtime in runtimes:
+        if runtime.role != "fino" or "binary_sha256" not in runtime.info:
+            continue
+        try:
+            same = fetch.sha256_file(runtime.binary) == runtime.info["binary_sha256"]
+        except OSError:
+            same = False
+        if not same:
+            changed.append(f"{runtime.id}: {runtime.info['source']['path']} changed during the run, so its column mixes"
+                           " two builds; measure again with a binary that stays put")
+    return changed
+
+
 def stage_programs(work: Path, described: list[dict]) -> Path:
     """Copy the programs into the work directory, with a `.luaurc` that holds
     the aliases the runtimes need, and return the copy."""
@@ -1612,6 +1630,7 @@ def main(argv: list[str]) -> int:
             if load.get("others_cores") is not None:
                 others_max = max(others_max or 0.0, load["others_cores"])
     failures.extend(ctx.problems)
+    failures.extend(changed_binaries(runtimes))
     ctx.load.sample()
     cores = os.cpu_count() or 1
     machine.update(load_average_at_end=list(os.getloadavg()), load_average_max=ctx.load.load_average_max,

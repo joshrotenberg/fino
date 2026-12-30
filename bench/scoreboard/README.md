@@ -24,6 +24,7 @@ You need Linux on x86-64, Python 3.10 or later (standard library only), [hyperfi
 | `scoreboard.py --fino main=PATH` | The full run described below | about 2 hours (estimated from the smoke test; HTTP alone is about 55 minutes) |
 
 - Pass `--fino LABEL=PATH` once per Fino build to compare. Each build gets its own column.
+- A Fino binary must stay the same file for the whole run. The command exits with status 1 when one changed meanwhile, for example because a build replaced it.
 - `--baseline LABEL` names one of those columns as a reference build that is not under test, such as the commit a branch started from. Only that column gets the known failures the manifest lists for `baseline-fino`. Without the option every Fino column is under test.
 - `--only start,http,tasks,vm,json,io` selects row groups, and `--runtimes lune,zune` selects pinned runtimes.
 - `--upstream-filter REGEX` runs a subset of the Luau benchmark suite.

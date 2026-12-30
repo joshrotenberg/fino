@@ -670,6 +670,29 @@ class MainExitTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(results["unexpected_failures"], ["group tasks stopped early: RuntimeError: wrk went away"])
 
+    def test_a_fino_binary_replaced_during_the_run_exits_one(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            binary = Path(scratch) / "fino"
+            binary.write_bytes(b"first build")
+            fino = runtime("fino-candidate", "fino")
+            fino.binary = binary
+            fino.info.update(binary_sha256=scoreboard.fetch.sha256_file(binary), source={"path": "target/release/fino"})
+            pinned = runtime("lune")
+            self.assertEqual(scoreboard.changed_binaries([fino, pinned]), [])
+            binary.write_bytes(b"second build")
+            self.assertEqual(len(scoreboard.changed_binaries([fino, pinned])), 1)
+            self.assertIn("fino-candidate: target/release/fino changed during the run",
+                          scoreboard.changed_binaries([fino, pinned])[0])
+            binary.unlink()  # mid-build: the file is gone
+            self.assertEqual(len(scoreboard.changed_binaries([fino, pinned])), 1)
+
+            def group(ctx):
+                stub_group({"fino-candidate": [1.0, 1.1], "lune": [2.0, 2.1]})(ctx)
+                ctx.runtimes[1].info.update(binary_sha256="0" * 64, source={"path": "target/release/fino"})
+            status, results, _ = self.run_main(None, entries=[], group=group)
+            self.assertEqual(status, 1)
+            self.assertIn("fino-candidate: target/release/fino changed during the run", results["unexpected_failures"][0])
+
     def test_usage_errors_exit_two_and_write_nothing(self):
         for extra in (("--baseline", "elsewhere"), ("--only", "nonsense"), ("--runtimes", "nonsense")):
             status, results, _ = self.run_main(self.GOOD, *extra)
