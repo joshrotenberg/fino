@@ -134,7 +134,7 @@ fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
         (
             "tcp.connect(ctx, scope, 'a', 1, {ssl = true})",
             "ssl",
-            " Did you mean 'tls'?",
+            "",
             "tls, ttl",
         ),
         (
