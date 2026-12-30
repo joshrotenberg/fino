@@ -85,7 +85,7 @@ Cast the literal with `:: any` to skip the check, for a host whose provider acce
 In a strict file, a name that a standard module does not export is reported with the module and the closest export.
 
 ```text
-main.luau:5:3: TypeError: Module '@fino/io' has no 'write_lin'. Did you mean 'write_line'?
+main.luau:5:1: TypeError: Module '@fino/io' has no 'write_lin'. Did you mean 'write_line'?
 ```
 
 [Diagnostic tests](../crates/fino/tests/check_stdlib.rs)
