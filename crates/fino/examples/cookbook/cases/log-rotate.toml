@@ -63,6 +63,20 @@ status = 1
 stderr_contains = 'KEEP must be a whole number from 1 to 99, not "0"'
 
 [[case]]
+name = "directory in the place of an old log"
+args = ["--write", "app.log", "3"]
+files = { "app.log" = "now", "app.log.1/x" = "x", "app.log.2" = "2", "app.log.3" = "3" }
+status = 1
+stderr_contains = "app.log.1 is a directory, not an old log, so nothing was changed"
+
+[[case]]
+name = "keep in another notation"
+args = ["--write", "app.log", "0x2"]
+files = { "app.log" = "now" }
+status = 1
+stderr_contains = 'KEEP must be a whole number from 1 to 99, not "0x2"'
+
+[[case]]
 name = "usage"
 status = 1
 stderr_contains = "usage: log-rotate.luau"

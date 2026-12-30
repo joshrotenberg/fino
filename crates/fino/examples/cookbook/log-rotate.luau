@@ -3,7 +3,7 @@
 -- Rotate a log: FILE becomes FILE.1, FILE.1 becomes FILE.2, and only KEEP old logs stay.
 -- Nothing changes without --write. A program that has the log open goes on writing to FILE.1.
 -- Usage: fino log-rotate.luau [--write] FILE KEEP
--- Replaces: `rm -f app.log.3; mv app.log.2 app.log.3; mv app.log.1 app.log.2; mv app.log app.log.1` (shell)
+-- Replaces: `for n in 2 1; do [ -e app.log.$n ] && mv -f app.log.$n app.log.$((n + 1)); done; mv app.log app.log.1` (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -11,16 +11,13 @@ local path = require("@fino/path")
 local ctx, argv = host.arguments(...)
 
 local write = argv[1] == "--write"
-if write then
-    table.remove(argv, 1)
-end
-if #argv ~= 2 then
+if #argv ~= (if write then 3 else 2) then
     error("usage: log-rotate.luau [--write] FILE KEEP", 0)
 end
-local file = argv[1]
-local keep = tonumber(argv[2])
-if keep == nil or keep < 1 or keep > 99 or keep % 1 ~= 0 then
-    error(`KEEP must be a whole number from 1 to 99, not "{argv[2]}"`, 0)
+local file = argv[#argv - 1]
+local keep = tonumber(string.match(argv[#argv], "^[1-9]%d?$"))
+if keep == nil then
+    error(`KEEP must be a whole number from 1 to 99, not "{argv[#argv]}"`, 0)
 end
 
 local log = fs.metadata(ctx, file)
@@ -38,6 +35,10 @@ local prefix = (path.basename(ctx, file) or file) .. "."
 for _, entry in fs.list(ctx, path.dirname(ctx, file)) do
     local digits = string.match(string.sub(entry.name, #prefix + 1), "^[1-9]%d?$")
     if digits ~= nil and string.sub(entry.name, 1, #prefix) == prefix then
+        -- Checked before the first change, because a rotation that stops half way loses a log.
+        if entry.kind ~= "file" then
+            error(`{entry.name} is a {entry.kind}, not an old log, so nothing was changed`, 0)
+        end
         table.insert(numbers, assert(tonumber(digits)))
     end
 end

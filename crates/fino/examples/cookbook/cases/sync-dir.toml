@@ -7,7 +7,6 @@ files = { "site/a.txt" = "new", "site/b.txt" = "b", "public/a.txt" = "old", "pub
 stdout = """
 changed: a.txt
 new: b.txt
-extra: z.txt
 2 files to copy (add --write)
 """
 
@@ -17,7 +16,6 @@ args = ["--write", "site/", "public"]
 stdout = """
 new: css{sep}main page.css
 changed: index.html
-extra: old{sep}z.txt
 copied 2 files
 """
 [case.files]
@@ -50,6 +48,75 @@ name = "missing source"
 args = ["--write", "nowhere", "public"]
 status = 1
 stderr_contains = "nowhere"
+
+[[case]]
+name = "link to a directory in the destination"
+platforms = ["linux", "macos"]
+args = ["--write", "site", "public"]
+files = { "site/a.txt" = "a", "site/sub/x" = "new", "public/" = "", "out/x" = "old" }
+setup = [["ln", "-s", "../out", "public/sub"]]
+status = 1
+stderr_contains = "public/sub is a symlink, not a directory"
+
+[[case]]
+name = "leaves out links in the source"
+platforms = ["linux", "macos"]
+args = ["--write", "site", "public"]
+files = { "site/a.txt" = "a", "secret" = "s", "public/link" = "mine" }
+setup = [["ln", "-s", "../secret", "site/link"]]
+stdout = "new: a.txt\ncopied 1 files\n"
+after = { "public/a.txt" = "a" }
+
+[[case]]
+name = "file in the place of a directory"
+args = ["--write", "site", "public"]
+files = { "site/0.txt" = "0", "site/sub/x" = "x", "public/sub" = "a file" }
+status = 1
+stderr_contains = "public{sep}sub is a file, not a directory"
+
+[[case]]
+name = "read-only file in the destination"
+platforms = ["linux", "macos"]
+args = ["--write", "site", "public"]
+files = { "site/a" = "a", "site/b" = "new", "public/b" = "old" }
+setup = [["chmod", "444", "public/b"]]
+status = 1
+stderr_contains = "public/b is read-only"
+
+[[case]]
+name = "destination inside the source"
+args = ["--write", ".", "bak"]
+files = { "x" = "x", "bak/" = "" }
+status = 1
+stderr_contains = "bak overlaps with ."
+
+[[case]]
+name = "source inside the destination"
+args = ["--write", "a/b", "a"]
+files = { "a/b/x" = "1", "a/b/b/x" = "2" }
+status = 1
+stderr_contains = "a overlaps with a/b"
+
+[[case]]
+name = "leaves the data of both repositories alone"
+args = ["--write", "site", "public"]
+files = { "site/a.txt" = "a", "site/.git/HEAD" = "site", "public/.git/HEAD" = "public" }
+stdout = "new: a.txt\ncopied 1 files\n"
+after = { "public/a.txt" = "a" }
+
+[[case]]
+name = "bare repository in the destination"
+args = ["--write", "backup", "srv"]
+files = { "backup/a" = "a", "backup/p.git/HEAD" = "old", "srv/p.git/HEAD" = "new", "srv/p.git/objects/" = "" }
+status = 1
+stderr_contains = "srv{sep}p.git belongs to Git"
+
+[[case]]
+name = "destination inside a bare repository"
+args = ["--write", "hooks", "p.git/hooks"]
+files = { "hooks/pre-push" = "new", "p.git/hooks/pre-push" = "old", "p.git/HEAD" = "ref: refs/heads/main", "p.git/objects/" = "" }
+status = 1
+stderr_contains = "p.git/hooks overlaps with hooks or belongs to Git"
 
 [[case]]
 name = "usage"

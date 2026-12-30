@@ -1,10 +1,11 @@
 --!strict
 -- fino: script
--- Copy the new and changed files of a directory to another one, and list the extra files there.
--- Files are compared by content. Links and empty directories are left out.
--- Nothing is written without --write, and extra files are never deleted.
+-- Copy the new and changed files of a directory to another one, and leave extra files there alone.
+-- Files are compared by content. Links, empty directories and `.git` are left out. Nothing is written
+-- without --write. Extra files are not listed: compare-dirs.luau shows them.
 -- Usage: fino sync-dir.luau [--write] SOURCE DESTINATION
--- Replaces: `rsync -rcni --delete SOURCE/ DESTINATION/`, then again without `-n` and `--delete` (shell)
+-- Replaces: `rsync -rcni --exclude=.git SOURCE/ DESTINATION/`, then again without `-n` (shell)
+local env = require("@fino/env")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -12,36 +13,40 @@ local path = require("@fino/path")
 local ctx, argv = host.arguments(...)
 
 local write = argv[1] == "--write"
-if write then
-    table.remove(argv, 1)
-end
-if #argv ~= 2 then
+if #argv ~= (if write then 3 else 2) then
     error("usage: sync-dir.luau [--write] SOURCE DESTINATION", 0)
 end
-local source, destination = argv[1], argv[2]
-
--- Paths below a directory, relative to it.
-local function filesBelow(root: string): {string}
-    local skip = #path.join(ctx, root, "")
-    local found: {string} = {}
-    for entry in fs.walk(ctx, root) do
-        if entry.kind == "file" then
-            table.insert(found, string.sub(entry.path, skip + 1))
-        end
-    end
-    return found
+local source, destination = argv[#argv - 1], argv[#argv]
+local function full(place: string): string
+    return path.join(ctx, path.normalize(ctx, path.join(ctx, env.get(ctx, "PWD") or "/", place)), "")
 end
-
+-- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
+local function isGit(directory: string, levels: number): boolean
+    local ok, head = pcall(fs.metadata, ctx, path.join(ctx, directory, "HEAD"))
+    return path.basename(ctx, directory) == ".git" or ok and head ~= nil and fs.metadata(ctx, path.join(ctx, directory, "objects")) ~= nil
+        or levels > 0 and isGit(path.join(ctx, directory, ".."), levels - 1)
+end
+local a, b = full(source), full(destination)
+if string.sub(a, 1, #b) == b or string.sub(b, 1, #a) == a or isGit(destination, 40) then
+    error(`{destination} overlaps with {source} or belongs to Git`, 0)
+end
+-- The whole tree is read and checked before the first copy.
 local plan: {{from: string, to: string, line: string}} = {}
-local wanted: {[string]: boolean} = {}
-for _, file in filesBelow(source) do
-    wanted[file] = true
-    local from, to = path.join(ctx, source, file), path.join(ctx, destination, file)
+for entry in fs.walk(ctx, source) do
+    local file = string.sub(entry.path, #path.join(ctx, source, "") + 1)
+    local link = entry.kind ~= "directory" and entry.kind ~= "file"
+    if link or string.find(`/{file}/`, "[/\\]%.git[/\\]") then continue end
+    local to = path.join(ctx, destination, file)
     local old = fs.metadata(ctx, to)
-    if old ~= nil and old.kind ~= "file" then
-        error(`{to} is a {old.kind}, not a file`, 0)
-    elseif old == nil or fs.read(ctx, from) ~= fs.read(ctx, to) then
-        table.insert(plan, {from = from, to = to, line = `{if old == nil then "new" else "changed"}: {file}`})
+    if old ~= nil and old.kind ~= entry.kind then
+        error(`{to} is a {old.kind}, not a {entry.kind}`, 0)
+    elseif entry.kind == "directory" and isGit(to, 0) then
+        error(`{to} belongs to Git`, 0)
+    elseif entry.kind == "file" and fs.read(ctx, entry.path) ~= (if old == nil then nil else fs.read(ctx, to)) then
+        if old ~= nil and old.readonly then
+            error(`{to} is read-only`, 0)
+        end
+        table.insert(plan, {from = entry.path, to = to, line = `{if old == nil then "new" else "changed"}: {file}`})
     end
 end
 
@@ -51,10 +56,5 @@ for _, step in plan do
         fs.copy_file(ctx, step.from, step.to, {overwrite = true})
     end
     io.write_line(ctx, step.line)
-end
-for _, file in if fs.metadata(ctx, destination) ~= nil then filesBelow(destination) else {} do
-    if not wanted[file] then
-        io.write_line(ctx, `extra: {file}`)
-    end
 end
 io.write_line(ctx, if write then `copied {#plan} files` else `{#plan} files to copy (add --write)`)

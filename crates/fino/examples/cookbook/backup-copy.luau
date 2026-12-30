@@ -24,31 +24,35 @@ local keep = tonumber(argv[3])
 if keep == nil or keep < 1 or keep % 1 ~= 0 then
     error(`KEEP must be a whole number from 1, not "{argv[3]}"`, 0)
 end
-local datePattern = "^%d%d%d%d%-%d%d%-%d%d$"
+-- A date that is not in the calendar, such as 2026-13-99, would sort as the newest one.
+local function isDate(text: string): boolean
+    local year, month, day = string.match(text, "^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+    local noon = {year = tonumber(year) or 0, month = tonumber(month) or 0, day = tonumber(day) or 0, hour = 12}
+    return noon.year >= 1970 and os.date("%Y-%m-%d", os.time(noon :: any)) == text
+end
 local date = argv[4] or os.date("%Y-%m-%d")
-if string.match(date, datePattern) == nil then
-    error(`DATE must look like 2026-01-31, not "{date}"`, 0)
+if not isDate(date) then
+    error(`DATE must be a day such as 2026-01-31, not "{date}"`, 0)
 end
-local name = path.basename(ctx, source)
-if name == nil then
-    error(`"{argv[1]}" has no name to use for the backup`, 0)
-end
-
-local prefix = name .. "-"
-local target = path.join(ctx, backups, prefix .. date)
-fs.copy_dir(ctx, source, target)
-io.write_line(ctx, `copied {source} to {target}`)
+local name = path.basename(ctx, source) or error(`"{argv[1]}" has no name to use for the backup`, 0)
 
 -- Only names this script writes count as backups. The dates sort as text.
 local found: {string} = {}
 for _, entry in fs.list(ctx, backups) do
-    local rest = string.sub(entry.name, #prefix + 1)
-    local ours = string.sub(entry.name, 1, #prefix) == prefix and string.match(rest, datePattern) ~= nil
-    if ours and entry.kind == "directory" then
+    local rest = string.sub(entry.name, #name + 2)
+    if entry.name == `{name}-{rest}` and entry.kind == "directory" and isDate(rest) then
+        if rest > date then
+            error(`{entry.name} is later than the new backup of {date}, so nothing was copied or deleted`, 0)
+        end
         table.insert(found, path.join(ctx, backups, entry.name))
     end
 end
-for index = 1, #found - keep do
+
+local target = path.join(ctx, backups, `{name}-{date}`)
+fs.copy_dir(ctx, source, target)
+io.write_line(ctx, `copied {source} to {target}`)
+-- The new backup is one of those to keep, and it is not in `found`.
+for index = 1, #found + 1 - keep do
     if prune then
         fs.rmdir(ctx, found[index], {recursive = true})
     end
