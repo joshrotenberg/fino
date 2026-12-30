@@ -1,6 +1,9 @@
 //! Decode one bounded configuration document directly from YAML parser events.
+mod input;
+
+use input::{LimitedInput, ReadAhead};
 use mlua::{Error, Lua, Table, Value};
-use saphyr_parser::{Event, Marker, Parser, ScalarStyle, Span, StrInput};
+use saphyr_parser::{Event, Marker, Parser, ScalarStyle, Span};
 
 use crate::{InterruptHandle, json::MAX_SAFE_INTEGER};
 
@@ -33,11 +36,14 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
             }
             let source = std::str::from_utf8(&bytes)
                 .map_err(|_| Error::runtime("yaml.decode: document must be valid UTF-8"))?;
+            let eof = validate_source(source)?;
+            let read_ahead = ReadAhead::default();
             Decoder {
                 lua,
                 null: &null,
-                eof: validate_source(source)?,
-                parser: Parser::new_from_str(source),
+                eof,
+                parser: Parser::new(LimitedInput::new(source, &read_ahead)),
+                read_ahead: &read_ahead,
             }
             .document()
         })?,
@@ -92,26 +98,36 @@ fn located(at: Marker, message: &str) -> Error {
 struct Decoder<'lua, 'input> {
     lua: &'lua Lua,
     null: &'lua Table,
-    parser: Parser<'input, StrInput<'input>>,
+    parser: Parser<'input, LimitedInput<'input>>,
+    read_ahead: &'input ReadAhead,
     eof: Marker,
 }
 
 impl<'input> Decoder<'_, 'input> {
     fn next(&mut self) -> mlua::Result<(Event<'input>, Span)> {
         InterruptHandle::check_active()?;
-        self.parser
+        self.read_ahead.reset();
+        let next = self
+            .parser
             .next()
-            .ok_or_else(|| Error::runtime("yaml.decode: unexpected end of stream"))?
-            .map_err(|error| {
-                let at = *error.marker();
-                // The scanner can advance to a synthetic newline at EOF.
-                let at = if (at.line(), at.col()) > (self.eof.line(), self.eof.col()) {
-                    self.eof
-                } else {
-                    at
-                };
-                located(at, error.info())
-            })
+            .ok_or_else(|| Error::runtime("yaml.decode: unexpected end of stream"))?;
+        if self.read_ahead.exceeded() {
+            let at = match &next {
+                Ok((_, span)) => span.start,
+                Err(error) => *error.marker(),
+            };
+            return Err(located(at, "list or map in brackets has too many items"));
+        }
+        next.map_err(|error| {
+            let at = *error.marker();
+            // The scanner can advance to a synthetic newline at EOF.
+            let at = if (at.line(), at.col()) > (self.eof.line(), self.eof.col()) {
+                self.eof
+            } else {
+                at
+            };
+            located(at, error.info())
+        })
     }
 
     fn document(mut self) -> mlua::Result<Value> {

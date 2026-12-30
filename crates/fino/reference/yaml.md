@@ -1,6 +1,6 @@
 Read YAML documents.
 
-There is no YAML encoder. `yaml.decode` reads one document up to 16 MiB, with up to 64 nested lists and maps. It covers configuration files and leaves out some of YAML: anchors, aliases, explicit tags such as `!!str`, and files with more than one document all raise an error.
+There is no YAML encoder. `yaml.decode` reads one document up to 16 MiB, with up to 64 nested lists and maps. A list or map in brackets has a limit too, except as the value after `key:` in block style: about a million numbers in a flat list, and fewer items when they are lists or maps. Write a larger one in block style, with one item on each line. `yaml.decode` covers configuration files and leaves out some of YAML: anchors, aliases, explicit tags such as `!!str`, and files with more than one document all raise an error.
 
 These rules decide the type of a value without quotes:
 
@@ -25,7 +25,7 @@ Map keys are always strings: the key `1` is `"1"` and the key `true` is `"true"`
 
 The result has the type `yaml.Value`. In strict mode, check the type or cast the result, as the example does.
 
-Raises an error with the line and column for text that is not valid YAML, for the features listed above, for a repeated key or a key that is a list or map, for `.inf` and `.nan`, for numbers too large for a float, and for whole numbers beyond plus or minus 9007199254740991. Quote a larger number in the document to read it as text. A document that is empty or has only comments raises an error too, and so does text that is not UTF-8 or is too large.
+Raises an error with the line and column for text that is not valid YAML, for the features listed above, for a repeated key or a key that is a list or map, for a list or map in brackets with too many items, for `.inf` and `.nan`, for numbers too large for a float, and for whole numbers beyond plus or minus 9007199254740991. Quote a larger number in the document to read it as text. A document that is empty or has only comments raises an error too, and so does text that is not UTF-8 or is too large.
 
 ```luau
 --!strict

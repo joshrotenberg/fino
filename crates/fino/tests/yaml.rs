@@ -2,7 +2,7 @@ use std::{fs, path::Path, process::Command};
 
 use fino::{
     Entry,
-    mlua::{self, Function, Lua, Value},
+    mlua::{self, Function, Lua, Table, Value},
 };
 
 const FIXTURE: &str = concat!(
@@ -131,6 +131,42 @@ fn rejects_unsupported_data_at_a_source_location_and_bounds_input() -> mlua::Res
     ] {
         let err = decode.call::<Value>(input).unwrap_err().to_string();
         assert!(err.contains(why), "{err}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_collection_in_brackets_has_a_size_limit() -> mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("module.luau");
+    fs::write(&path, "return require('@fino/yaml')")?;
+    let lua = Lua::new();
+    let decode: Function = fino::load_module(&lua, &path)?.raw_get("decode")?;
+    let list = |items: usize| format!("[{}0]", "0,".repeat(items - 1));
+    let length = |input: String| decode.call::<Table>(input).map(|list| list.raw_len());
+    // The opening bracket and the marks around the document count too.
+    assert_eq!(length(list(999_990))?, 999_990);
+    for (input, at) in [
+        (list(1_000_001), "line 1, column 1:"),
+        (format!("- a\n- {}\n", list(1_000_001)), "line 2, column 3:"),
+        (format!("{{a: {}}}", list(1_000_001)), "line 1, column 1:"),
+        (format!("{{{}: 1}}", list(1_000_001)), "line 1, column 1:"),
+        (list(1_000_001).replace("0,", "[],"), "line 1, column 1:"),
+    ] {
+        let error = decode.call::<Value>(input).unwrap_err().to_string();
+        assert!(error.contains("in brackets has too many items"), "{error}");
+        assert!(error.contains(at), "{error}");
+    }
+    // A list after `key:` and text of any length are not held back.
+    let map: Table = decode.call(format!("a: {}", list(1_100_000)))?;
+    assert_eq!(map.raw_get::<Table>("a")?.raw_len(), 1_100_000);
+    for text in [
+        format!("['{}']", "a,".repeat(2_100_000)),
+        format!("- |\n{}", "  [\n".repeat(2_100_000)),
+        format!("- {}", "a,".repeat(2_100_000)),
+        format!("{}- a", "# [\n".repeat(2_100_000)),
+    ] {
+        assert_eq!(length(text)?, 1);
     }
     Ok(())
 }
