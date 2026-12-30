@@ -3,7 +3,7 @@ use std::{
     env::consts::EXE_SUFFIX,
     fs,
     io::Write,
-    path::MAIN_SEPARATOR_STR,
+    path::{MAIN_SEPARATOR_STR, Path},
     process::{Command, Output, Stdio},
 };
 
