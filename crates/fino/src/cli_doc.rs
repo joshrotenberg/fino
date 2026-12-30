@@ -55,6 +55,7 @@ const PAGES: &[(&str, &str)] = pages![
     "sse",
     "sse-parser",
     "task",
+    "task-channel",
     "task-types",
     "tcp",
     "test",

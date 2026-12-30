@@ -123,6 +123,90 @@ false	evaluation deadline exceeded
 42
 ```
 
+## channel
+
+Creates a channel, a queue that hands values from one task to another in the order they were sent. A task that waits for a value uses no CPU.
+
+Create it inside the scope whose tasks receive from it. Any code can send, also a task of a scope inside that one. Name the type of the values between `<<` and `>>` when you create it. Without it, the checker takes any value to `send` and knows nothing about what `next` returns.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+task.scope(ctx, function(scope)
+    local lines = task.channel<<string>>(scope)
+    scope.spawn(function()
+        for _, line in {"first", "second"} do
+            scope.wait(0.01)
+            lines.send(line)
+        end
+        lines.close()
+    end)
+
+    while true do
+        local line, reason = lines.next()
+        if line == nil then
+            print(reason)
+            break
+        end
+        print(line)
+    end
+end)
+```
+
+```text
+first
+second
+closed
+```
+
+Wait for one kind of value, with a limit:
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+type Event = {name: string, detail: string}
+
+task.scope(ctx, function(scope)
+    local events = task.channel<<Event>>(scope)
+    scope.spawn(function()
+        events.send({name = "output", detail = "building"})
+        scope.wait(0.01)
+        events.send({name = "exit", detail = "0"})
+    end)
+
+    local function is(name: string): (Event) -> boolean
+        return function(event)
+            return event.name == name
+        end
+    end
+    local exit = events.next(5, is("exit"))
+    if exit ~= nil then
+        print("exit", exit.detail)
+    end
+    print(events.next(0.05, is("exit")))
+
+    -- The event that the filter refused is still there.
+    local output = events.next(0)
+    if output ~= nil then
+        print("output", output.detail)
+    end
+end)
+```
+
+```text
+exit	0
+nil	timeout
+output	building
+```
+
 ## current_scope
 
 Returns the scope of the task that is running, or `nil` outside a scope. In nested scopes it returns the inner one. It also returns `nil` inside a coroutine that the task created with `coroutine.create` or `coroutine.wrap`. Most scripts pass `scope` as an argument and do not need this function.
@@ -168,6 +252,18 @@ What `task.scope` passes to its body. Its functions are called with a dot. After
 - `wait`: lets other tasks run, continues after at least `seconds`, and returns the seconds that passed. Default 0, which gives the others one turn. Raises when `seconds` is negative or not finite, and when the caller is not a task of this scope. It does not work in a coroutine that the task made itself, or inside `task.with_timeout` called from the task.
 - `cancel`: asks the scope to end and returns `true`, or returns `false` when it was already cancelled or has ended. Waiting tasks never continue. The task that called it runs on until it waits or finishes.
 - `resource_owner`: returns the value that ties a resource to this scope. Modules such as `@fino/process` use it, and scripts do not need it. Raises when the scope is closed and when the caller is not a task of this scope.
+
+## type Channel
+
+What `task.channel` returns, for values of type `T`. Its functions are called with a dot.
+
+The channel has no size limit. A value that every `next` refuses stays in it, so take the values you do not want with a `next` that has no filter.
+
+Without a timeout, `next` waits until a value or a `close` arrives, and the scope stays open for it. Close the channel when nothing more will be sent.
+
+- `send`: adds a value and returns at once. A waiting task gets it on its next turn. Raises when `value` is `nil` and after `close`.
+- `next`: returns the oldest value that `accept` returns `true` for, or the oldest value when there is no `accept`. Values that `accept` refuses stay for later calls and for other tasks. When nothing fits, waits up to `timeout` seconds, or without a limit when it is omitted. Then returns `nil` and `"timeout"`, or `nil` and `"closed"` when the channel is closed. A `timeout` of 0 only looks. An error in `accept` is raised by `next`, and the value stays. Raises when `timeout` is negative or not finite, and when it has to wait and the caller is not a task of the scope.
+- `close`: ends every wait. Values that are already in the channel can still be taken. Calling it again does nothing.
 
 ## type Handle
 

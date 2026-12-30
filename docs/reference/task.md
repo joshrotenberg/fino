@@ -25,7 +25,8 @@ A script that is ended by another signal, such as `SIGTERM`, does no clean-up at
 - [`task.scope`](#taskscope): Calls `body` with a new `Scope`, waits until the body and every task in the scope have finished, and returns `"completed"`.
 - [`task.with_timeout`](#taskwith_timeout): Calls `body` and returns what it returns, but raises `evaluation deadline exceeded` when `seconds` run out first.
 - [`task.current_scope`](#taskcurrent_scope): Returns the scope of the task that is running, or `nil` outside a scope.
-- Types: [`Scope`](#type-scope), [`Handle`](#type-handle)
+- [`task.channel`](#taskchannel): Creates a channel, a queue that hands values from one task to another in the order they were sent.
+- Types: [`Scope`](#type-scope), [`Handle`](#type-handle), [`Channel`](#type-channel)
 
 ## task.scope
 
@@ -199,6 +200,102 @@ nil
 true
 ```
 
+## task.channel
+
+```luau
+task.channel<T>(scope: Scope): Channel<T>
+```
+
+Creates a channel, a queue that hands values from one task to another in the order they were sent. A task that waits for a value uses no CPU.
+
+Create it inside the scope whose tasks receive from it. Any code can send, also a task of a scope inside that one. Name the type of the values between `<<` and `>>` when you create it. Without it, the checker takes any value to `send` and knows nothing about what `next` returns.
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+task.scope(ctx, function(scope)
+    local lines = task.channel<<string>>(scope)
+    scope.spawn(function()
+        for _, line in {"first", "second"} do
+            scope.wait(0.01)
+            lines.send(line)
+        end
+        lines.close()
+    end)
+
+    while true do
+        local line, reason = lines.next()
+        if line == nil then
+            print(reason)
+            break
+        end
+        print(line)
+    end
+end)
+```
+
+Output:
+
+```text
+first
+second
+closed
+```
+
+Wait for one kind of value, with a limit:
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+type Event = {name: string, detail: string}
+
+task.scope(ctx, function(scope)
+    local events = task.channel<<Event>>(scope)
+    scope.spawn(function()
+        events.send({name = "output", detail = "building"})
+        scope.wait(0.01)
+        events.send({name = "exit", detail = "0"})
+    end)
+
+    local function is(name: string): (Event) -> boolean
+        return function(event)
+            return event.name == name
+        end
+    end
+    local exit = events.next(5, is("exit"))
+    if exit ~= nil then
+        print("exit", exit.detail)
+    end
+    print(events.next(0.05, is("exit")))
+
+    -- The event that the filter refused is still there.
+    local output = events.next(0)
+    if output ~= nil then
+        print("output", output.detail)
+    end
+end)
+```
+
+Output:
+
+```text
+exit	0
+nil	timeout
+output	building
+```
+
 ## Types
 
 ### type Scope
@@ -262,6 +359,20 @@ defer runs after the body waits
 true	false
 cancelled
 ```
+
+### type Channel
+
+What `task.channel` returns, for values of type `T`. Its functions are called with a dot.
+
+The channel has no size limit. A value that every `next` refuses stays in it, so take the values you do not want with a `next` that has no filter.
+
+Without a timeout, `next` waits until a value or a `close` arrives, and the scope stays open for it. Close the channel when nothing more will be sent.
+
+Type name in a script: `task.Channel<T>`.
+
+- `read Channel.send(value: T): ()`: adds a value and returns at once. A waiting task gets it on its next turn. Raises when `value` is `nil` and after `close`.
+- `read Channel.next(timeout: number?, accept: ((T) -> boolean)?): (T?, ("timeout" | "closed")?)`: returns the oldest value that `accept` returns `true` for, or the oldest value when there is no `accept`. Values that `accept` refuses stay for later calls and for other tasks. When nothing fits, waits up to `timeout` seconds, or without a limit when it is omitted. Then returns `nil` and `"timeout"`, or `nil` and `"closed"` when the channel is closed. A `timeout` of 0 only looks. An error in `accept` is raised by `next`, and the value stays. Raises when `timeout` is negative or not finite, and when it has to wait and the caller is not a task of the scope.
+- `read Channel.close(): ()`: ends every wait. Values that are already in the channel can still be taken. Calling it again does nothing.
 
 ## Short type names
 

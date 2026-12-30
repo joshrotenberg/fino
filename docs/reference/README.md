@@ -58,7 +58,7 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [regex](regex.md): Search text with regular expressions. Exports `find`.
 - [sqlite](sqlite.md): Open, query and change SQLite databases. Exports `null`, `integer`, `with_open`, `with_snapshot`, `with_read_only`, `with_owned_file`, `failure`.
 - [sse](sse.md): Read a stream of server-sent events over HTTP. Exports `open`.
-- [task](task.md): Run concurrent tasks, wait, and set deadlines. Exports `scope`, `with_timeout`, `current_scope`.
+- [task](task.md): Run concurrent tasks, wait, and set deadlines. Exports `scope`, `with_timeout`, `current_scope`, `channel`.
 - [tcp](tcp.md): Open TCP connections, with or without TLS, and listen on the local machine. Exports `connect`, `listen`.
 - [test](test.md): Compare values and expect errors in test files that `fino test` runs. Exports `equal`, `throws`.
 - [time](time.md): Convert between RFC 3339 timestamps and Unix time. Exports `parse_rfc3339`, `format_rfc3339`.
@@ -80,6 +80,7 @@ These support the modules above. Scripts rarely need them.
 - [io-types](io-types.md): Holds the context types for `@fino/io`.
 - [path-types](path-types.md): Holds the context types for `@fino/path`.
 - [sse-parser](sse-parser.md): Decodes the text of an event stream for `@fino/sse`.
+- [task-channel](task-channel.md): Holds the channel that `@fino/task` exports as `task.channel`.
 - [task-types](task-types.md): Holds the types that `@fino/task` uses.
 
 ## JSON

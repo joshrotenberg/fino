@@ -21,6 +21,7 @@ end)
 - `spawn(callback)` starts the callback immediately and returns when it first waits or finishes. `defer(callback)` queues the callback for the next scheduler turn. `delay(seconds, callback)` queues it for a deadline. Equal deadlines run in insertion order.
 - `wait(seconds?)` yields the current task and returns the elapsed time in seconds when it resumes. An omitted duration queues the continuation for the next turn.
 - Each scheduled callback has a `cancel()` handle. It closes queued or suspended work and returns whether it cancelled anything. `scope.cancel()` requests cancellation of everything owned by the scope. The current callback can return or yield with `wait()`, and the scheduler rejects new work in that scope.
+- `task.channel(scope)` hands values from one task to another, and its `next(timeout?, accept?)` waits for one with a limit and a filter. [task.channel](reference/task.md#taskchannel)
 - An uncaught callback error aborts the scope and closes pending work. Errors from an immediate `spawn` can be caught by its caller. A later scope starts with a new queue in the same VM. The CLI's task clock uses the same interrupt handle as the runner and reports Ctrl-C through the existing evaluation interruption path.
 
 ## Test with a host clock
@@ -44,7 +45,7 @@ The standard host also gives each scope a Rust resource owner. It runs cleanup a
 
 The standard clock runs one event loop per VM thread. While no task is due, the scope sleeps in the operating system until its next deadline, an operation deadline, or an event from a provider. A sleeping script or an idle server uses no CPU, and a timer fires within a fraction of a millisecond of its deadline.
 
-Providers wake tasks through host events. `@fino/http`, `@fino/tcp`, `@fino/process` and `@fino/fs-watch` call a provider's `poll_*` and `try_*` functions, which never block. When a call has nothing yet, the module waits for the event the provider names beside it (a readable socket, a child's exit, a queued request) and repeats the call. A provider that names no event, such as a fake in a test, is polled every 5 ms as before.
+Providers wake tasks through host events. `@fino/http`, `@fino/tcp`, `@fino/process` and `@fino/fs-watch` call a provider's `poll_*` and `try_*` functions, which never block. When a call has nothing yet, the module waits for the event the provider names beside it (a readable socket, a child's exit, a queued request) and repeats the call. A provider that names no event, such as a fake in a test, is polled every 5 ms as before. A channel makes its own host event, which `send`, `close` and its timeout fire, so it needs a clock with `with_resources`.
 
 A custom clock opts in by supplying `events` next to `now` and `wait_until`. Its `arm(owner, event, slot)` registers a waiting task and reports whether the event already fired, `disarm` and `pass` undo that for a cancelled task, and `wait(owner, deadline?, fired)` blocks until the deadline or until events fire, storing their slots in `fired`. Without `events`, tasks that wait on a provider event are resumed by a 5 ms timer through `wait_until`. [Clock types](../crates/fino/stdlib/task-types.luau)
 

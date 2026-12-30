@@ -1,12 +1,14 @@
 --!strict
 local types = require("@fino/task-types")
 local check = require("@fino/context-check").check
+local channels = require("@fino/task-channel")
 
 type Callback = () -> ()
 export type Handle = types.Handle
 export type Scope = types.Scope
 export type Context = types.Context
 export type Status = types.Status
+export type Channel<T> = types.Channel<T>
 
 -- Where a task waits. A running or finished task is idle.
 local IDLE = 0
@@ -549,4 +551,6 @@ local function currentScope(): Scope?
     return if running() == activeTask then activeScope else nil
 end
 
-return table.freeze({scope = runScope, with_timeout = withTimeout, current_scope = currentScope})
+return table.freeze({
+    scope = runScope, with_timeout = withTimeout, current_scope = currentScope, channel = channels.open,
+})
