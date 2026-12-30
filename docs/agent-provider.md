@@ -23,6 +23,8 @@ Events distinguish start, text deltas, tool call phases, and a single finished o
 
 ## Deterministic fixture
 
+<!-- sample: checkout -->
+
 ```sh
 fino check crates/fino/examples/agent-provider/main.luau
 fino crates/fino/examples/agent-provider/main.luau
