@@ -101,6 +101,26 @@ print(json.encode({
     );
 }
 
+#[test]
+fn the_cli_reuses_the_closure_of_a_function_literal_without_upvalues() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join("helper.luau"),
+        "return function() return function() return 1 end end",
+    )
+    .unwrap();
+    let output = run(
+        temp.path(),
+        r#"
+local make = require("./helper")
+local function here() return function() return 2 end end
+print(make() == make(), here() == here(), make()() + here()())
+"#,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "true\ttrue\t3\n");
+}
+
 fn module(lua: &Lua, root: &Path, source: &str) -> mlua::Result<Table> {
     let entry = root.join("module.luau");
     fs::write(&entry, source)?;

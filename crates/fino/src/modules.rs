@@ -810,12 +810,28 @@ pub(crate) fn load_chunk(
     let Some(builtins) = frozen_builtins(lua)? else {
         return chunk.set_environment(environment.clone()).into_function();
     };
-    // Luau resolves a chunk's imports once, while loading it. Resolving them
-    // against the frozen builtins alone turns those into constants and leaves
-    // `require`, `print`, host globals and script globals as live lookups.
-    let function = chunk.set_environment(builtins).into_function()?;
-    function.set_environment(environment.clone())?;
-    Ok(function)
+    // Luau resolves a chunk's imports once, against the environment it loads
+    // the chunk into, and it reuses the closure of a function literal only
+    // within that environment. So load into the module's own environment,
+    // and show the loader nothing but the frozen builtins meanwhile. Those
+    // become constants. `require`, `print`, host globals and script globals
+    // stay live lookups.
+    let loading = lua.create_table()?;
+    loading.raw_set("__index", builtins)?;
+    let fields = environment
+        .pairs::<Value, Value>()
+        .collect::<mlua::Result<Vec<_>>>()?;
+    for (key, _) in &fields {
+        environment.raw_set(key, Value::Nil)?;
+    }
+    let metatable = environment.metatable();
+    environment.set_metatable(Some(loading))?;
+    let function = chunk.set_environment(environment.clone()).into_function();
+    environment.set_metatable(metatable)?;
+    for (key, value) in fields {
+        environment.raw_set(key, value)?;
+    }
+    function
 }
 
 #[cfg(test)]
