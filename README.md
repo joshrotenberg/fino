@@ -77,19 +77,20 @@ In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for
 
 ### Builtins are read-only
 
-`fino` freezes Luau's builtin libraries and functions before it loads a script. Luau can then call a builtin such as `math.floor` directly, keep its imports as constants and run top-level loops as native code. A script that tries to replace a builtin gets an error at the assignment.
+`fino` freezes Luau's builtin libraries before it loads a script, and each module binds the builtins' names when it loads. Luau can then call a builtin such as `math.floor` directly, keep its imports as constants and run top-level loops as native code. A script that tries to change a library gets an error at the assignment.
 
 | Statement | Result |
 | --- | --- |
 | `math.floor = f`, `function string.trim() end` or `rawset(string, "trim", f)` | `attempt to modify a readonly table`, followed by a hint that names the libraries |
 | `local text = setmetatable({}, {__index = string})` then `function text.trim() end` | Extends the module's own table, which falls back to the library |
-| `_G.math = t` or `_G.type = f` | `cannot assign to the builtin global 'math': Fino's builtins are read-only` |
 | `x = 5`, `math = t` or `print = f` in a module | Sets that module's own global |
-| `_G.x = 5` or `_G.print = f` | Sets a global that every module reads |
+| `_G.x = 5`, `rawset(_G, "x", 5)` or `_G.print = f` | Sets a global that every module reads |
+| `rawget(_G, "bit32")`, `pairs(_G)` or `setmetatable(_G, mt)` | Work as in any Luau. `_G` is an ordinary table that holds the builtins, and Fino gives it no metatable |
+| `_G.math = t`, `_G.type = f` or `rawset(_G, "math", t)` | Sets the name in `_G`. Modules that are already loaded keep the builtin |
 
-The frozen names are the libraries `bit32`, `buffer`, `coroutine`, `debug`, `math`, `os`, `string`, `table`, `utf8` and `vector`, and the functions `assert`, `error`, `gcinfo`, `getfenv`, `getmetatable`, `ipairs`, `newproxy`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `typeof`, `unpack` and `xpcall`. They live in a read-only table behind `_G`. `_G.math` still reads the library, while `pairs(_G)` and `rawget(_G, name)` see only the other globals. Each library is a plain frozen table with no metatable, so `table.isfrozen(string)` is true and `table.clone(string)` returns an ordinary writable copy. `fino check` in strict mode gives that copy the library's type and rejects a new member on it, so extend a table that falls back to the library, as in the last row. To change what a builtin does, wrap it in a module and import the wrapper.
+Each library is a plain frozen table with no metatable, so `table.isfrozen(string)` is true and `table.clone(string)` returns an ordinary writable copy. `fino check` in strict mode gives that copy the library's type and rejects a new member on it, so extend a table that falls back to the library, as in the second row.
 
-`rawset(_G, name, value)` on a frozen name is not reported, and it leaves two values behind that name. Code that Luau compiled against the builtins keeps the builtin, so a bare `math.floor` in a loaded module still calls the real function. Lookups made at run time find the new value: `_G.math`, a `loadstring` chunk, and any module that has called `getfenv` or `setfenv`. Do not use it to replace a builtin. [CLI and embedding tests](crates/fino/tests/builtins.rs)
+A module binds the libraries `bit32`, `buffer`, `coroutine`, `debug`, `math`, `os`, `string`, `table`, `utf8` and `vector`, and the functions `assert`, `error`, `gcinfo`, `getfenv`, `getmetatable`, `ipairs`, `newproxy`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `typeof`, `unpack` and `xpcall` to the builtins when it loads. Its `math` and `type` then always mean the functions its direct calls run. Assigning one of these names in `_G` does not reach a module that is already loaded, including the module that makes the assignment: after `_G.math = t`, a `math.floor(1.5)` in the same file still calls the builtin. The new value is what `_G.math`, `rawget(_G, "math")` and `loadstring` chunks find. A loaded module finds it once the module calls `getfenv` or `setfenv`, or one of its functions is passed to them. A module that loads while any of these names is replaced or removed looks every builtin up as it runs, so it sees the new value, and it keeps running at that slower speed after the name is put back. To change what a builtin does, wrap it in a module and import the wrapper. [CLI and embedding tests](crates/fino/tests/builtins.rs)
 
 ### Evaluate inline and save a script
 
@@ -128,7 +129,7 @@ A Lua module cannot add to `string`, `table` or another builtin library, because
 | The same statements inside a function or branch | Converted unchanged, because they may never run |
 | The same statements after the module assigns the library's name, as in `local string = {}` or `table = {}` | Converted unchanged, because they write to the module's own table. Assigning a parameter or nested local of that name, or `utf8 = utf8 or fallback`, does not count |
 
-A statement of the fourth kind that does run raises `attempt to modify a readonly table` at its line. Keep such helpers in a local or module table, such as `local text = setmetatable({}, {__index = string})`. Conversion also leaves these statements alone once the module has used `getfenv`, `setfenv` or `_G` in a way that could rebind a library's name.
+A statement of the fourth kind that does run raises `attempt to modify a readonly table` at its line. Keep such helpers in a local or module table, such as `local text = setmetatable({}, {__index = string})`. Conversion also leaves these statements alone once the module has used `getfenv`, `setfenv` or `_G` in a way that could rebind a library's name. `_G.table = {}` does not rebind `table` for the module that runs it, so a later `table.x = 1` there raises the same error.
 
 ### Convert an in-memory Lua graph from Rust
 
@@ -241,7 +242,7 @@ cargo run --locked --example embed
 
 The example creates a table in its own Luau VM, loads the Fino module once with `fino::load_module(&lua, path)`, and saves its exported `refresh` function. The host changes the row quantity from 4 to 6 between calls. It prints `tea 18.00` and `tea 27.00`. Both calls return the original table. The host controls its VM’s native codegen and can opt into the same process provider as the CLI through `fino::standard_context`. [Rust example](crates/fino/examples/embed.rs)
 
-A host VM keeps Luau's writable builtins, and modules in it look every builtin up at run time. Call `fino::freeze_builtins(&lua)` after installing your globals to run modules at the speed of the `fino` command under [the same rules](#builtins-are-read-only). Your later changes to other globals still reach loaded modules.
+A host VM keeps Luau's writable builtins, and modules in it look every builtin up at run time. Call `fino::freeze_builtins(&lua)` to run modules at the speed of the `fino` command under [the same rules](#builtins-are-read-only). Add your own members to a builtin library before the call. Do not replace an existing builtin before it, because Luau's direct calls would still run the original. The global table keeps its contents and any metatable you gave it, and your later changes to it still reach loaded modules, except for the builtins' names as described there. Modules in a VM that is in mlua's sandbox mode keep looking builtins up at run time.
 
 On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
 
