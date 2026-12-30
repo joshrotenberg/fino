@@ -1,0 +1,64 @@
+# Agent runner prototype
+
+Run one Claude Code or Codex CLI turn and print one JSON result. From the repository root, copy [review.json](review.json) or [implementation.json](implementation.json) to a regular file and edit the prompt and working directory for your task. The implementation template expects a local task brief named TASK.md.
+
+```sh
+runner=crates/fino/examples/agent-runner
+fino "$runner/run.luau" request.json
+fino build "$runner/run.luau" -o agent-runner
+./agent-runner request.json
+```
+
+The request takes these fields.
+
+| Field | Meaning |
+| --- | --- |
+| `provider` | Required. Use `claude` or `codex`. |
+| `prompt` | Required. Nonempty text passed to the CLI over stdin. |
+| `cwd` | Optional child working directory, relative to the caller if supplied as a relative path. Defaults to the caller's working directory. |
+| `timeout_ms` | Optional turn deadline. Accepts integer milliseconds from 1 to 1,800,000. Defaults to 60,000. |
+| `executable` | Optional executable override, intended for fixture runs or a caller-owned wrapper. Defaults to the provider command on PATH. Use an absolute path for a fixture. |
+
+The script uses the installed CLI's permissions and configuration. A prompt asking for edits needs a working directory where the provider permits edits. The request file limit is 1 MiB. See the [Claude CLI](https://code.claude.com/docs/en/headless) and [Codex CLI](https://developers.openai.com/codex/noninteractive) references for provider behavior.
+
+## Result
+
+A successful fixture run returns these fields. JSON key order is unspecified.
+
+```json
+{"provider":"codex","status":"ok","text":"fixture answer","exit_code":0,"error":null}
+```
+
+- `status` is `ok`, `timeout`, or `error`. Success requires complete prompt transfer, a provider completion event and exit code zero.
+- `text` holds the latest complete top-level assistant text seen so far, or an empty string. Claude's successful result supplies its final text. Codex supplies text in completed agent-message items. Intermediate text survives errors and deadlines. Incomplete JSON records at the deadline are discarded. A valid last record may end at EOF without a newline.
+- `exit_code` is the child's observed numeric exit code. It is null when the runner has no numeric exit code, including signal termination.
+- `error` is null on success and otherwise holds a code from the table below. `provider` is null for invalid requests.
+
+| Error code | Meaning |
+| --- | --- |
+| `invalid_request` | An argument or request file is missing, unreadable, larger than 1 MiB, or invalid. |
+| `spawn_failed` | The provider process could not start. |
+| `process_io` | A process operation or scope cleanup failed. The provider's stderr is drained and discarded. |
+| `deadline_exceeded` | The deadline expired while running or draining the provider. |
+| `output_limit` | A stdout record exceeded 1 MiB or total stdout exceeded 8 MiB. The runner cancels the process scope. |
+| `invalid_stream` | Stdout contained invalid JSON or an invalid event the runner uses. |
+| `provider_failed` | A provider event reported failure. |
+| `child_exit` | The provider exited unsuccessfully. |
+| `prompt_incomplete` | The provider closed stdin before the runner transferred the prompt. |
+| `missing_completion` | The provider exited without its completion event. |
+
+The prototype reports ordinary failures in JSON and exits with status zero. Consumers must inspect `status` until [PR #251](https://github.com/joshrotenberg/fino/pull/251) supplies a chosen exit status without a traceback. The deadline covers the provider process and its pipes. Fixture checks verify cleanup of the direct child. [Issue #271](https://github.com/joshrotenberg/fino/issues/271) tracks descendant cleanup when a child has already exited and cleanup on SIGTERM. Treat this as a Unix prototype with no process-tree cleanup guarantee.
+
+## Verify with fixtures
+
+From the repository root on a supported Unix build host:
+
+```sh
+cargo build --locked -p fino --features mcp,sqlite
+runner=crates/fino/examples/agent-runner
+target/debug/fino check "$runner/run.luau"
+target/debug/fino check "$runner/verify.luau"
+target/debug/fino "$runner/verify.luau" "$PWD/target/debug/fino" "$PWD/$runner"
+```
+
+The last command prints `agent runner fixtures passed for source and standalone`. It compares the shared result fields for both protocols, including errors, malformed or oversized stdout, incomplete output on timeout, and direct child cleanup. Both entry points use deterministic shell fixtures and synthetic input.
