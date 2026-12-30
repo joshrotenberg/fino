@@ -1,5 +1,5 @@
 #![cfg(all(windows, feature = "sqlite"))]
-//! Permissions and cleanup of the temporary copy behind `sqlite.with_snapshot`.
+//! Permissions, temporary files and cleanup behind `sqlite.with_snapshot`.
 
 use std::{
     cell::RefCell,
@@ -15,6 +15,16 @@ use mlua::{Function, Lua};
 
 const PARENT: &str = "FINO_SNAPSHOT_TEST_PARENT";
 const EVERYONE: &str = "S-1-1-0";
+const ERROR_SHARING_VIOLATION: i32 = 32;
+
+/// Sorts about 16 MB of generated text. SQLite sorts about 2 MB in memory before
+/// it writes a temporary file, unless temporary data stays in memory.
+const LARGE_SORT: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
+    WHERE i < 40000) SELECT count(*) FROM (SELECT t FROM (SELECT hex(randomblob(200)) AS t \
+    FROM n) GROUP BY t)";
+/// The same amount in a temporary table, which stays until the connection closes.
+const LARGE_TABLE: &str = "CREATE TEMP TABLE spill AS WITH RECURSIVE n(i) AS (SELECT 1 \
+    UNION ALL SELECT i + 1 FROM n WHERE i < 40000) SELECT hex(randomblob(200)) AS t FROM n";
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -60,14 +70,68 @@ fn files_below(directory: &Path, found: &mut Vec<PathBuf>) -> Result<(), Failure
     Ok(())
 }
 
-/// Runs in the child process that the test below starts, because the temporary
-/// directory is process-wide. Without the variable there is nothing to check.
-#[test]
-fn child_checks_the_snapshot_under_the_configured_parent() -> Result<(), Failure> {
+/// Changes the parent itself and nothing below it.
+fn icacls(parent: &Path, arguments: &[&str]) -> Result<(), Failure> {
+    run(Command::new("icacls").arg(parent).args(arguments).arg("/Q")).map(drop)
+}
+
+/// A temporary parent below `root` on which everyone has inheritable full access.
+fn shared_parent(root: &Path) -> Result<PathBuf, Failure> {
+    let parent = root.join("shared");
+    fs::create_dir(&parent)?;
+    icacls(&parent, &["/grant", &format!("*{EVERYONE}:(OI)(CI)F")])?;
+    // The parent has to be broader than the snapshot for the checks to mean anything.
+    let probe = parent.join("probe");
+    fs::write(&probe, "")?;
+    let inherited = grants(&probe)?;
+    println!("probe: {inherited:?}");
+    assert!(inherited.contains(EVERYONE), "{inherited:?}");
+    fs::remove_file(probe)?;
+    Ok(parent)
+}
+
+/// Run one test of this file in a child process, because the temporary directory
+/// is process-wide.
+fn run_child(test: &str, parent: &Path) -> Result<(), Failure> {
+    let output = Command::new(std::env::current_exe()?)
+        .args(["--exact", test, "--nocapture"])
+        .env(PARENT, parent)
+        .env("TMP", parent)
+        .env("TEMP", parent)
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    println!("{stdout}");
+    assert!(output.status.success(), "{output:?}");
+    // A name that matches no test also succeeds.
+    assert!(stdout.contains("1 passed"), "{output:?}");
+    Ok(())
+}
+
+/// The parent in the child process. Without the variable there is nothing to check.
+fn child_parent() -> Result<Option<PathBuf>, Failure> {
     let Some(parent) = std::env::var_os(PARENT).map(PathBuf::from) else {
-        return Ok(());
+        return Ok(None);
     };
     assert_eq!(std::env::temp_dir().canonicalize()?, parent.canonicalize()?);
+    Ok(Some(parent))
+}
+
+/// The current user has full access to both directories. Only the open handle of
+/// the snapshot can stop these calls.
+fn assert_held_in_place(parent: &Path, directory: &Path) {
+    let moved = parent.join("moved");
+    let error = fs::rename(directory, &moved).expect_err("renamed the private directory");
+    assert_eq!(error.raw_os_error(), Some(ERROR_SHARING_VIOLATION));
+    let outside = parent.with_file_name("moved");
+    fs::rename(parent, &outside).expect_err("renamed the parent of the private directory");
+    assert!(directory.exists() && !moved.exists() && !outside.exists());
+}
+
+#[test]
+fn child_checks_the_snapshot_under_the_configured_parent() -> Result<(), Failure> {
+    let Some(parent) = child_parent()? else {
+        return Ok(());
+    };
     let user = current_user()?;
     let source_directory = parent.parent().expect("test directory").join("source");
     fs::create_dir(&source_directory)?;
@@ -93,12 +157,13 @@ fn child_checks_the_snapshot_under_the_configured_parent() -> Result<(), Failure
             files_below(&below, &mut files)
                 .map_err(|error| mlua::Error::runtime(error.to_string()))?;
             for path in files.iter().map(PathBuf::as_path) {
-                for path in [path, path.parent().expect("workspace")] {
+                for path in [path, path.parent().expect("private directory")] {
                     let grants =
                         grants(path).map_err(|error| mlua::Error::runtime(error.to_string()))?;
                     println!("{mode} {}: {grants:?}", path.display());
                     assert_eq!(grants, expected, "{path:?}");
                 }
+                assert_held_in_place(&below, path.parent().expect("private directory"));
             }
             inspected.borrow_mut().extend(files);
             Ok(())
@@ -152,32 +217,111 @@ fn child_checks_the_snapshot_under_the_configured_parent() -> Result<(), Failure
 fn a_snapshot_under_a_shared_parent_grants_access_to_the_current_user_only() -> Result<(), Failure>
 {
     let root = tempfile::tempdir()?;
-    let parent = root.path().join("shared");
-    fs::create_dir(&parent)?;
-    run(Command::new("icacls").arg(&parent).args([
-        "/grant",
-        &format!("*{EVERYONE}:(OI)(CI)F"),
-        "/Q",
-    ]))?;
-    // The parent has to be broader than the snapshot for the check to mean anything.
-    let probe = parent.join("probe");
-    fs::write(&probe, "")?;
-    let inherited = grants(&probe)?;
-    println!("probe: {inherited:?}");
-    assert!(inherited.contains(EVERYONE), "{inherited:?}");
-    fs::remove_file(probe)?;
+    let parent = shared_parent(root.path())?;
+    run_child(
+        "child_checks_the_snapshot_under_the_configured_parent",
+        &parent,
+    )
+}
 
-    let output = Command::new(std::env::current_exe()?)
-        .args([
-            "--exact",
-            "child_checks_the_snapshot_under_the_configured_parent",
-            "--nocapture",
-        ])
-        .env(PARENT, &parent)
-        .env("TMP", &parent)
-        .env("TEMP", &parent)
-        .output()?;
-    println!("{}", String::from_utf8_lossy(&output.stdout));
-    assert!(output.status.success(), "{output:?}");
+#[test]
+fn child_checks_where_temporary_data_goes() -> Result<(), Failure> {
+    let Some(parent) = child_parent()? else {
+        return Ok(());
+    };
+    let source = parent.parent().expect("test directory").join("source.db");
+    sqlite::Connection::open(&source)?.execute_batch("CREATE TABLE data(i)")?;
+
+    let lua = Lua::new();
+    let ctx = lua.create_table()?;
+    sqlite::install(&lua, &ctx)?;
+    let below = parent.clone();
+    let files = lua.create_function(move |_, ()| {
+        let mut files = Vec::new();
+        files_below(&below, &mut files).map_err(|error| mlua::Error::runtime(error.to_string()))?;
+        Ok(files
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect::<Vec<_>>())
+    })?;
+    // With no permission to add files to the parent, a query that needs a
+    // temporary file there fails. The private directory keeps its own list.
+    let denied = parent.clone();
+    let deny = lua.create_function(move |_, deny: bool| {
+        let everyone = format!("*{EVERYONE}");
+        let entry = format!("{everyone}:(WD)");
+        let arguments = if deny {
+            ["/deny", &entry]
+        } else {
+            ["/remove:d", &everyone]
+        };
+        icacls(&denied, &arguments).map_err(|error| mlua::Error::runtime(error.to_string()))
+    })?;
+    lua.load(
+        r#"
+        local ctx, source, large_sort, large_table, files, deny = ...
+
+        -- An ordinary connection shows that both statements need a file.
+        ctx.sqlite.with_open(source, function(db)
+            db:execute(large_table)
+            local seen = files()
+            assert(#seen > 0, "the table needed no temporary file")
+            for _, name in seen do
+                assert(name:find("^etilqs_"), name)
+            end
+        end)
+        assert(#files() == 0)
+        ctx.sqlite.with_open(source, function(db)
+            deny(true)
+            local sorted = pcall(db.query, db, large_sort)
+            deny(false)
+            assert(not sorted, "the sort needed no temporary file")
+        end)
+
+        ctx.sqlite.with_snapshot(source, function(db)
+            for _, sql in {
+                "PRAGMA temp_store = FILE",
+                "PRAGMA temp_store = DEFAULT",
+                "PRAGMA temp_store",
+                "PRAGMA temp_store_directory = '.'",
+                "SELECT * FROM pragma_temp_store",
+                "SELECT * FROM pragma_temp_store('FILE')",
+            } do
+                assert(not pcall(db.execute, db, sql), sql)
+                assert(not pcall(db.query, db, sql), sql)
+                db:transaction(function(tx)
+                    assert(not pcall(tx.execute, tx, sql), sql)
+                    assert(not pcall(tx.query, tx, sql), sql)
+                end)
+            end
+            deny(true)
+            local sorted, result = pcall(db.query, db, large_sort)
+            deny(false)
+            assert(sorted, result)
+            assert(result.rows[1][1] == 40000)
+            db:execute(large_table)
+            db:execute("UPDATE spill SET t = t || 'x'")
+            for _, name in files() do
+                assert(name:find("^snapshot%.db"), name)
+            end
+        end)
+        assert(#files() == 0)
+        "#,
+    )
+    .call::<()>((
+        &ctx,
+        source.to_str(),
+        LARGE_SORT,
+        LARGE_TABLE,
+        &files,
+        &deny,
+    ))?;
     Ok(())
+}
+
+#[test]
+fn a_snapshot_keeps_temporary_data_out_of_the_shared_parent() -> Result<(), Failure> {
+    let root = tempfile::tempdir()?;
+    let parent = shared_parent(root.path())?;
+    run_child("child_checks_where_temporary_data_goes", &parent)
 }

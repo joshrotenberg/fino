@@ -754,6 +754,29 @@ fn snapshot_destination_in(
     ))
 }
 
+/// SQLite creates the database and its sidecars in the private directory and they
+/// inherit its access control list.
+#[cfg(windows)]
+fn snapshot_destination_in(
+    parent: &std::path::Path,
+) -> std::io::Result<(Connection, private_directory::PrivateDirectory)> {
+    let workspace = private_directory::PrivateDirectory::create_in(parent)?;
+    let connection = Connection::open_with_flags_and_vfs(
+        workspace.path().join("snapshot.db"),
+        OpenFlags::default(),
+        // The default file system layer limits the path to 1040 bytes.
+        c"win32-longpath",
+    )
+    .map_err(std::io::Error::other)?;
+    // SQLite puts the files for large sorts and temporary tables directly in the
+    // temporary directory, where they inherit its permissions. Keep that data in
+    // memory. Scripts cannot run a PRAGMA to change this.
+    connection
+        .pragma_update(None, "temp_store", "MEMORY")
+        .map_err(std::io::Error::other)?;
+    Ok((connection, workspace))
+}
+
 /// The second value removes the workspace on drop. Drop the connection first.
 fn snapshot_destination() -> std::io::Result<(Connection, impl Sized)> {
     #[cfg(unix)]
@@ -771,15 +794,7 @@ fn snapshot_destination() -> std::io::Result<(Connection, impl Sized)> {
     }
     #[cfg(windows)]
     {
-        let workspace = tempfile::tempdir()?;
-        // The workspace has the permissions of its parent. SQLite creates the
-        // database and its sidecars in this directory and they inherit from it.
-        let directory = workspace.path().join("private");
-        let held = private_directory::create(&directory)?;
-        let connection =
-            Connection::open(directory.join("snapshot.db")).map_err(std::io::Error::other)?;
-        // The held handle has to close before the workspace can be removed.
-        Ok((connection, (held, workspace)))
+        snapshot_destination_in(&std::env::temp_dir())
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -969,6 +984,29 @@ mod tests {
             Some(shared.canonicalize()?.as_path())
         );
         assert!(snapshot_destination_in([missing].into_iter()).is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn snapshot_accepts_a_parent_beyond_the_usual_path_limit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        // Longer than MAX_PATH and than the limit of SQLite's default layer.
+        let parent = root
+            .path()
+            .canonicalize()?
+            .join(["d".repeat(200).as_str(); 6].join("\\"));
+        std::fs::create_dir_all(&parent)?;
+        for mode in ["DELETE", "WAL"] {
+            let (database, workspace) = snapshot_destination_in(&parent)?;
+            database.query_row(&format!("PRAGMA journal_mode={mode}"), [], |_| Ok(()))?;
+            database.execute_batch("CREATE TABLE data(i); INSERT INTO data VALUES(1)")?;
+            assert!(workspace.path().join("snapshot.db").exists());
+            drop(database);
+            drop(workspace);
+            assert_eq!(std::fs::read_dir(&parent)?.count(), 0, "{mode}");
+        }
         Ok(())
     }
 
