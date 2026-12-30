@@ -1,7 +1,7 @@
 //! Bounded gzip compression and multi-member decompression over Luau byte strings.
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 
-use flate2::{Compression, bufread::MultiGzDecoder, write::GzEncoder};
+use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
 use mlua::{Error, Lua, LuaString, Table, Value};
 
 use crate::InterruptHandle;
@@ -69,19 +69,47 @@ impl<R: Read> Read for CheckedInput<R> {
     }
 }
 
-fn decode(input: impl Read) -> mlua::Result<Vec<u8>> {
-    let input = BufReader::with_capacity(CHUNK, CheckedInput(input));
-    let mut decoder = MultiGzDecoder::new(input);
+impl<R: BufRead> BufRead for CheckedInput<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        InterruptHandle::check_active().map_err(|_| io::Error::other("gzip input interrupted"))?;
+        let bytes = self.0.fill_buf()?;
+        Ok(&bytes[..bytes.len().min(CHUNK)])
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.0.consume(amount);
+    }
+}
+
+fn read_chunk(decoder: &mut impl Read, chunk: &mut [u8]) -> mlua::Result<usize> {
+    let read = decoder.read(chunk);
+    // Keep typed cancellation and deadline errors ahead of codec or input errors.
+    InterruptHandle::check_active()?;
+    read.map_err(|error| Error::runtime(format!("gzip.decompress: {error}")))
+}
+
+fn decode(input: &[u8]) -> mlua::Result<Vec<u8>> {
+    let mut decoder = GzDecoder::new(CheckedInput(input));
     let mut raw = Vec::new();
     let mut chunk = [0; CHUNK];
     loop {
-        let read = decoder.read(&mut chunk);
-        // Cancellation and deadlines are sticky for this operation. Preserve
-        // their typed errors before handling a codec or input I/O error.
-        InterruptHandle::check_active()?;
-        let n = read.map_err(|error| Error::runtime(format!("gzip.decompress: {error}")))?;
+        let n = read_chunk(&mut decoder, &mut chunk)?;
         if n == 0 {
-            return Ok(raw);
+            // The single-member decoder verifies the trailer before returning
+            // EOF. Its reader then starts at the first byte after that member.
+            let remaining = decoder.get_ref().0;
+            match remaining {
+                [] => return Ok(raw),
+                [0x1f] | [0x1f, 0x8b, ..] => {
+                    decoder.reset(CheckedInput(remaining));
+                    continue;
+                }
+                _ => {
+                    return Err(Error::runtime(
+                        "gzip.decompress: trailing data after gzip stream",
+                    ));
+                }
+            }
         }
         if n > MAX_RAW_BYTES - raw.len() {
             return Err(Error::runtime("gzip.decompress: output exceeds 4 MiB"));
@@ -92,6 +120,8 @@ fn decode(input: impl Read) -> mlua::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::BufReader;
+
     use super::*;
     use crate::Interrupted;
 
@@ -122,7 +152,12 @@ mod tests {
             interrupt: &interrupt,
             reads: 0,
         };
-        let error = interrupt.run(|| decode(&mut input)).unwrap_err();
+        let error = interrupt
+            .run(|| {
+                let mut decoder = GzDecoder::new(CheckedInput(BufReader::new(&mut input)));
+                read_chunk(&mut decoder, &mut [0; CHUNK])
+            })
+            .unwrap_err();
         assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
         assert_eq!(
             input.reads, 1,
