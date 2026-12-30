@@ -196,7 +196,7 @@ impl InterruptHandle {
         lua.set_interrupt(move |_| {
             // Clear the callback before reading what is pending. Without the
             // timer, keep it set so an active deadline is polled as before.
-            if !(TIMER_UNAVAILABLE.load(Ordering::Relaxed) && Self::active_deadline().is_some()) {
+            if !(timer_unavailable() && Self::active_deadline().is_some()) {
                 #[cfg(test)]
                 tests::queue_slow_stores();
                 hook.0.disarm();
@@ -211,8 +211,11 @@ impl InterruptHandle {
             .and_then(|guard| lua.set_named_registry_value(VM_HOOK_KEY, guard));
         if guard.is_ok() {
             vm.attach(lua, Arc::as_ptr(&self.0));
-            // A request made before the VM was connected is still to be delivered.
-            if self.0.active.load(Ordering::SeqCst) & PENDING != 0 {
+            // A request made before the VM was connected is still to be
+            // delivered. Without the timer, so is a deadline already running.
+            if self.0.active.load(Ordering::SeqCst) & PENDING != 0
+                || timer_unavailable() && Self::active_deadline().is_some()
+            {
                 vm.wake();
             }
         }
@@ -547,6 +550,14 @@ struct Alarms {
 // Set if the timer thread could not start. VMs then poll active deadlines.
 static TIMER_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 
+fn timer_unavailable() -> bool {
+    #[cfg(test)]
+    if tests::WITHOUT_TIMER.get() {
+        return true;
+    }
+    TIMER_UNAVAILABLE.load(Ordering::Relaxed)
+}
+
 impl Timer {
     fn get() -> &'static Self {
         static TIMER: OnceLock<Timer> = OnceLock::new();
@@ -600,13 +611,16 @@ struct Alarm(u64);
 impl Alarm {
     fn set(at: Instant) -> Self {
         let timer = Timer::get();
+        if timer_unavailable() {
+            // Nothing will come for this deadline, so connected VMs poll it.
+            wake_vms(ptr::null());
+            return Self(0);
+        }
         let mut alarms = timer.alarms.lock().unwrap();
         alarms.last += 1;
         let id = alarms.last;
         alarms.due.push((id, at));
-        if TIMER_UNAVAILABLE.load(Ordering::Relaxed) {
-            wake_vms(ptr::null());
-        } else if alarms.waking_at.is_none_or(|waking_at| at < waking_at) {
+        if alarms.waking_at.is_none_or(|waking_at| at < waking_at) {
             alarms.waking_at = Some(at);
             timer.changed.notify_one();
         }
@@ -616,6 +630,9 @@ impl Alarm {
 
 impl Drop for Alarm {
     fn drop(&mut self) {
+        if self.0 == 0 {
+            return;
+        }
         // The timer may wake once more for this alarm and find nothing due.
         let mut alarms = Timer::get().alarms.lock().unwrap();
         alarms.due.retain(|&(id, _)| id != self.0);
@@ -627,6 +644,8 @@ mod tests {
     use super::*;
 
     thread_local! {
+        // Makes this thread behave as if the timer thread had failed to start.
+        pub(super) static WITHOUT_TIMER: Cell<bool> = const { Cell::new(false) };
         static SLOW_STORES: RefCell<(Vec<u8>, usize)> = const { RefCell::new((Vec::new(), 0)) };
     }
 
@@ -798,6 +817,27 @@ mod tests {
         assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
         assert!(lua.globals().get::<bool>("completed")?);
         Ok(())
+    }
+
+    #[test]
+    fn a_vm_connected_inside_a_deadline_polls_it_without_the_timer() {
+        WITHOUT_TIMER.set(true);
+        let handle = InterruptHandle::default();
+        let completed = Cell::new(false);
+        let result = handle.run_until(Instant::now() + Duration::from_millis(50), || {
+            let lua = mlua::Lua::new();
+            handle.install_vm_hook(&lua);
+            lua.load("local stop = os.clock() + 5; while os.clock() < stop do end")
+                .exec()?;
+            completed.set(true);
+            Ok(())
+        });
+        let error = result.unwrap_err();
+        assert!(
+            error.downcast_ref::<DeadlineExceeded>().is_some(),
+            "{error}"
+        );
+        assert!(!completed.get(), "the loop ran past its deadline");
     }
 
     // The callback clears its slot and then reads the request. A requester
