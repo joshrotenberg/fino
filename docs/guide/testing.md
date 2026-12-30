@@ -51,7 +51,7 @@ PASS slug.test.luau::replaces spaces
 2 passed, 0 failed, 0 suite errors
 ```
 
-`test.equal` compares with `==`, so two tables with the same content are not equal. Compare their fields, or encode a sorted form as text.
+`test.equal` compares tables by content, so two tables with the same fields are equal. If they differ, the error shows where, for example `.rows[2].name: expected "b" (string), got "c" (string)`.
 
 ## Test code that uses files
 
@@ -108,7 +108,9 @@ return {
 }
 ```
 
-`equal(actual, expected)` uses Luau equality. `throws` checks that the callback raises and can match literal text in the error. Use `--filter TEXT` to select tests by a case-sensitive substring of `file::name`. The runner executes the top level of each discovered suite to find its cases and reports any suite load errors, even when the filter would skip all of its cases. Results are ordered by file and case name.
+`equal(actual, expected)` compares plain tables and buffers by content and every other value with `==`. Key order does not matter, cyclic tables are handled, and long values and paths are shortened. A table with a metatable compares with `==`, so it equals only itself unless the metatable has `__eq`. A field set to `json.null` differs from a missing field. An empty JSON array equals an empty object. Tables used as keys compare by identity, and a table equals itself even when it contains NaN. Use `assert(rawequal(a, b))` to check that two values are the same table or buffer.
+
+`throws` checks that the callback raises and can match literal text in the error. Use `--filter TEXT` to select tests by a case-sensitive substring of `file::name`. The runner executes the top level of each discovered suite to find its cases and reports any suite load errors, even when the filter would skip all of its cases. Results are ordered by file and case name.
 
 `--json` writes a report to stdout on completion, with `passed`, `failed`, `tests`, and `suite_errors`. Each case has a `file`, `name`, and `status`, with an `error` on failure. Test logs from `print` and the standard I/O provider go to stderr. On Unix, stderr also receives native output and inherited subprocess logs. The exit status is `0` when all selected tests pass, `1` for a test or suite failure, and `2` when nothing matches or the command arguments or scan fail. On Unix, Ctrl-C exits with `130`.
 
