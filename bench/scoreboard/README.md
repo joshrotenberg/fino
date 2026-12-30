@@ -235,8 +235,9 @@ Downloads and unpacked trees are written under a temporary name and renamed into
 
 1. Add an entry under `runtimes` in [manifest.json](manifest.json) with the release asset URL, the archive kind (`zip` or `tar`), the path of the binary inside it, the command template and `role` (`contender` or `reference`). Set `sha256` from the publisher's checksum file. If there is none, run the scoreboard once: the mismatch message prints the digest of the download.
 2. Add `programs/<row>/<runtime>.luau` for each row the runtime can do. Rows that are pure Luau already work through `luau.luau`.
-3. Record what it cannot do in `programs/unsupported.json`.
-4. Run `scoreboard.py --quick --runtimes <runtime>` and fix what fails. A failure that belongs to the runtime goes under `expected_failures` with its outcome, a `match` for its message and the reason.
+3. For the tasks rows, list every yield the runtime offers under `candidates` in `programs/tasks/yields.json`, the one it documents for the purpose first, each with its `code`. Implement all of them and both probes in `programs/tasks/<runtime>.luau`, as the other tasks programs do. Then run `yield_candidates.py --runtimes <runtime> --record`, which writes the probes, the times and the choice.
+4. Record what it cannot do in `programs/unsupported.json`.
+5. Run `scoreboard.py --quick --runtimes <runtime>` and fix what fails. A failure that belongs to the runtime goes under `expected_failures` with its outcome, a `match` for its message and the reason.
 
 To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable": "the reason"`. A download or build that fails at run time is recorded the same way in `results.json`, and the scoreboard carries on with the runtimes it has.
 
