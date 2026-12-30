@@ -2,7 +2,8 @@
 use mlua::{Error, Lua, Value, ffi};
 
 // mlua appends this and one tab-indented line per frame to a Luau error
-// message that passes through a native function.
+// message that passes through a native function. `stdlib/task.luau` does the
+// same with the frames of a failed task.
 const TRACEBACK: &str = "\nstack traceback:\n";
 
 /// Give native errors a one-line `tostring` in this VM.
@@ -10,13 +11,15 @@ const TRACEBACK: &str = "\nstack traceback:\n";
 /// A function implemented in Rust raises an error value. By default its text
 /// starts with `runtime error:` and ends with a stack traceback, also when a
 /// script caught the error and handles it. After this call `tostring`,
-/// `print`, `string.format` and string interpolation give the message alone.
-/// A message that itself has several lines keeps them.
+/// `print` and string interpolation give the message alone. A message that
+/// itself has several lines keeps them.
 ///
 /// Only the text changes. The error value stays the same [`mlua::Error`], so
 /// a host still downcasts it to types such as
 /// [`DeadlineExceeded`](crate::DeadlineExceeded), and the `Display` text of
-/// an error that reaches the host keeps its prefix and traceback.
+/// an error that reaches the host keeps its prefix and traceback. A Rust
+/// panic that a script caught is the exception: printing it raises the panic
+/// again.
 ///
 /// The `fino` command calls this for its VMs. A VM that a host creates keeps
 /// the full text unless the host calls it.
@@ -56,21 +59,19 @@ pub(crate) fn message(error: &Error) -> String {
                 None => full,
             }
         }
-        Error::ExternalError(cause) => match cause.downcast_ref::<Error>() {
-            Some(cause) => message(cause),
-            None => cause.to_string(),
-        },
         _ => error.to_string(),
     }
 }
 
-/// Remove the traceback that ends `text`. The words elsewhere in a message
+/// Remove the tracebacks that end `text`. The words elsewhere in a message
 /// stay, because lines without a tab follow them.
-fn without_traceback(text: &str) -> &str {
-    match text.rsplit_once(TRACEBACK) {
-        Some((message, frames)) if frames.lines().all(|line| line.starts_with('\t')) => message,
-        _ => text,
+fn without_traceback(mut text: &str) -> &str {
+    while let Some((message, frames)) = text.rsplit_once(TRACEBACK)
+        && frames.lines().all(|line| line.starts_with('\t'))
+    {
+        text = message;
     }
+    text
 }
 
 #[cfg(test)]
@@ -112,7 +113,10 @@ mod tests {
                 callback(Error::external(DeadlineExceeded)),
                 "evaluation deadline exceeded",
             ),
-            (Error::external(Error::runtime("broken")), "broken"),
+            (
+                Error::runtime(format!("{traced}\nstack traceback:\n\t[C]: in ?")),
+                "main.luau:3: broken",
+            ),
             (
                 Error::runtime("two\nstack traceback:\nlines"),
                 "two\nstack traceback:\nlines",

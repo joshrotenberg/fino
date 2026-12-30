@@ -36,7 +36,7 @@ local function show(run)
     local ok, err = pcall(run)
     assert(not ok and typeof(err) == "error")
     print(err)
-    assert(tostring(err) == `{err}` and tostring(err) == string.format("%s", err :: any))
+    assert(tostring(err) == `{err}` and tostring(err) == string.format("%*", err))
 end
 local marked = json.array()
 marked[2] = "two"
@@ -45,6 +45,13 @@ show(function() json.encode(marked) end)
 show(function() toml.decode("a = ") end)
 show(function() task.with_timeout(ctx, 0, function() end) end)
 show(function() ctx.process.run({"fino-no-such-program"}) end)
+show(function() task.scope(ctx, function() error("in the body", 0) end) end)
+show(function()
+    task.scope(ctx, function(scope)
+        scope.wait(0.001)
+        error("after a wait", 0)
+    end)
+end)
 show(function() (require :: any)("./fino-no-such-module") end)
 print(select(2, pcall(error, "authored", 0)))"#,
     );
@@ -54,7 +61,7 @@ print(select(2, pcall(error, "authored", 0)))"#,
         "{stdout}\n{stderr}"
     );
     let lines: Vec<_> = stdout.lines().collect();
-    assert_eq!(lines.len(), 7, "{stdout}");
+    assert_eq!(lines.len(), 9, "{stdout}");
     assert_eq!(
         lines[0],
         "json.decode: EOF while parsing an object at line 1 column 1"
@@ -69,8 +76,9 @@ print(select(2, pcall(error, "authored", 0)))"#,
         lines[4].starts_with("ctx.process.run: spawn: \"fino-no-such-program\":"),
         "{stdout}"
     );
-    assert!(lines[5].contains("fino-no-such-module"), "{stdout}");
-    assert_eq!(lines[6], "authored");
+    assert_eq!(lines[5..7], ["in the body", "after a wait"]);
+    assert!(lines[7].contains("fino-no-such-module"), "{stdout}");
+    assert_eq!(lines[8], "authored");
     assert!(!stdout.contains("runtime error:"), "{stdout}");
 }
 
@@ -93,6 +101,24 @@ fn an_uncaught_error_keeps_one_prefix_and_its_traceback() {
         assert_eq!(stderr.matches("runtime error:").count(), 1, "{stderr}");
         assert!(stderr.contains("\nstack traceback:\n\t"), "{stderr}");
     }
+}
+
+#[test]
+fn an_uncaught_error_of_a_task_reports_the_frames_of_the_task() {
+    let (status, stdout, stderr) = eval(
+        &[],
+        "local ctx = ...\n\
+         require('@fino/task').scope(ctx, function()\n    error('broken')\nend)",
+    );
+    assert_eq!((status, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(
+        stderr.starts_with(
+            "runtime error: <eval>.luau:3: broken\n\
+             stack traceback:\n\
+             \t<eval>.luau:3\n"
+        ),
+        "{stderr}"
+    );
 }
 
 #[test]
