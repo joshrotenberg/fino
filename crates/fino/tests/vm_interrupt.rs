@@ -460,9 +460,9 @@ print("caught")
     assert_eq!(
         (
             output.status.code(),
-            String::from_utf8_lossy(&output.stdout).as_ref(),
+            String::from_utf8_lossy(&output.stdout).trim_end(),
             String::from_utf8_lossy(&output.stderr).as_ref(),
         ),
-        (Some(0), "caught\n", "")
+        (Some(0), "caught", "")
     );
 }

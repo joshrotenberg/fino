@@ -10,6 +10,17 @@ use std::{
 
 use fino::mlua::{self, Function, Lua, Table};
 
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. A `-e` run writes LF everywhere.
+fn lf(stdout: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stdout);
+    if cfg!(windows) {
+        text.replace("\r\n", "\n")
+    } else {
+        text.into_owned()
+    }
+}
+
 fn run(root: &Path, source: &str) -> Output {
     let entry = root.join("main.luau");
     fs::write(&entry, source).unwrap();
@@ -108,7 +119,7 @@ print(json.encode({
     );
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        lf(&output.stdout),
         "[2,\"set through _G\",\"set through _G\",\"wrapped from the helper\",42,5,\"sibling\",\"string\",true]\n"
     );
 }
@@ -143,7 +154,7 @@ print(ok, string.find(message, "undeclared global undeclared", 1, true) ~= nil,
     );
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        lf(&output.stdout),
         "true\ttrue\ttrue\tnil\ttrue\ttrue\n\
          true\ttrue\ttrue\tset through _G\tset with rawset\tset through _G\ttrue\tnil\n\
          false\ttrue\t1\tset through _G\ttable\n"
@@ -189,7 +200,7 @@ print(before.floor(2.5), after.floor(2.5), later.floor(2.5))
     );
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        lf(&output.stdout),
         "1\t42\t42\t42\t1\t42\n\
          1\ttrue\ttrue\t42\ttrue\n\
          number\tpatched\t42\n\
@@ -350,6 +361,11 @@ end)
         routes.push(("MCP artifact", called));
     }
     for (route, output) in routes {
+        let output = if route == "fino -e" {
+            output
+        } else {
+            lf(output.as_bytes())
+        };
         assert_eq!(output, SCENARIO_RESULTS, "{route}");
     }
 }
@@ -377,7 +393,7 @@ print(
     );
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+        lf(&output.stdout),
         "nil\tnil\tnil\ttrue\ttrue\tfalse\tx\tcopy\tabab\tA\tX\t2\t6\n"
     );
 }
@@ -396,7 +412,7 @@ print(text.trim("  x") .. text.upper("a") .. text.rep("b", 2), getmetatable(stri
 "#,
     );
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "xAbb\tnil\n");
+    assert_eq!(lf(&output.stdout), "xAbb\tnil\n");
     let check = Command::new(env!("CARGO_BIN_EXE_fino"))
         .arg("check")
         .arg(temp.path().join("main.luau"))
@@ -423,7 +439,7 @@ print(make() == make(), here() == here(), make()() + here()())
 "#,
     );
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "true\ttrue\t3\n");
+    assert_eq!(lf(&output.stdout), "true\ttrue\t3\n");
 }
 
 fn module(lua: &Lua, root: &Path, source: &str) -> mlua::Result<Table> {
