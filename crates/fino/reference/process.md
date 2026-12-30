@@ -10,7 +10,7 @@ A program is given as an array of its name and arguments. No shell reads them, s
 
 Runs a program, waits for it to exit and returns the result. By default it captures standard output and standard error as strings, gives the program empty standard input and sets no time limit.
 
-Raises when the program cannot be started, passes a limit or runs out of time. The first line of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
+Raises when the program cannot be started, passes a limit or runs out of time. The text of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
 
 - `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
 - `timeout`: the `timeout` option ran out. If the program was still running, Fino killed it and every process in its group.

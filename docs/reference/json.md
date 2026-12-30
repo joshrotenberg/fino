@@ -48,7 +48,7 @@ Output:
 {"ports":[8080,8443]}
 ["text",1.5,true,null]
 {}	[]
-false	runtime error: json.encode: expected a dense array without extra fields
+false	json.encode: expected a dense array without extra fields
 ```
 
 ## json.decode
@@ -81,7 +81,7 @@ Output:
 
 ```text
 fino	2
-false	runtime error: json.decode: expected value at line 1 column 10
+false	json.decode: expected value at line 1 column 10
 ```
 
 ## json.array

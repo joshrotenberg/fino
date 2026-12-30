@@ -57,7 +57,7 @@ print(ok, string.split(tostring(message), "\n")[1])
 
 ```text
 6
-false	runtime error: fs.read_bounded "small.txt": input exceeds 5 bytes
+false	fs.read_bounded "small.txt": input exceeds 5 bytes
 ```
 
 ## read_lines

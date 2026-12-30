@@ -108,7 +108,7 @@ Output:
 
 ```text
 6
-false	runtime error: fs.read_bounded "small.txt": input exceeds 5 bytes
+false	fs.read_bounded "small.txt": input exceeds 5 bytes
 ```
 
 ## fs.read_lines
