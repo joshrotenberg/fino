@@ -1,4 +1,8 @@
-use super::{OwnedChild, PIPE_CHUNK, command, nonblocking};
+use super::{
+    OwnedChild, PIPE_CHUNK, command,
+    launch::{self, Child, Group, Stdio},
+    nonblocking,
+};
 use crate::{
     InterruptHandle,
     process::{Operation, ProcessError, Request, exit_table},
@@ -7,7 +11,7 @@ use crate::{
 use std::{
     io::{self, Read, Write},
     os::{fd::AsFd, unix::process::ExitStatusExt},
-    process::{Child, Command, Stdio},
+    process::{ChildStdout, Command},
     sync::{Arc, Mutex},
 };
 
@@ -240,29 +244,31 @@ pub(in crate::process) fn spawn(
 ) -> mlua::Result<Table> {
     let operation = Operation::Spawn;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
-    let mut command =
+    let command =
         command(&request).map_err(|error| Error::external(error.for_operation(operation)))?;
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
     let handle = LiveChild::register(&owner, operation)?;
-    let child = start(&mut command, &request.argv[0], operation, interrupt)?;
+    let streams = [Stdio::Piped, Stdio::Piped, Stdio::Piped];
+    let program = &request.argv[0];
+    let child = start(&command, program, streams, Group::Own, operation, interrupt)?;
     let result = handle.prepare(lua, &child)?;
     handle.attach(child);
     Ok(result)
 }
 
 pub(super) fn start(
-    command: &mut Command,
+    command: &Command,
     program: &str,
+    streams: [Stdio; 3],
+    group: Group,
     operation: Operation,
     interrupt: &InterruptHandle,
 ) -> mlua::Result<OwnedChild> {
     interrupt.check()?;
-    command.spawn().map(OwnedChild::new).map_err(|error| {
-        Error::external(ProcessError::launch(command, program, error).for_operation(operation))
-    })
+    launch::spawn(command, streams, group)
+        .map(OwnedChild::new)
+        .map_err(|error| {
+            Error::external(ProcessError::launch(command, program, error).for_operation(operation))
+        })
 }
 
 pub(in crate::process) fn spawn_pipeline(
@@ -278,14 +284,15 @@ pub(in crate::process) fn spawn_pipeline(
     let mut upstream = None;
 
     for (index, request) in requests.iter().enumerate() {
-        let mut command =
+        let command =
             command(request).map_err(|error| Error::external(error.for_operation(operation)))?;
-        command
-            .stdin(upstream.take().map_or_else(Stdio::piped, Stdio::from))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let stdin = upstream.take().map_or(Stdio::Piped, |output: ChildStdout| {
+            Stdio::File(output.into())
+        });
+        let streams = [stdin, Stdio::Piped, Stdio::Piped];
         let handle = LiveChild::register(&owner, operation)?;
-        let mut child = start(&mut command, &request.argv[0], operation, interrupt)
+        let program = &request.argv[0];
+        let mut child = start(&command, program, streams, Group::Own, operation, interrupt)
             .map_err(|error| error.context(format!("pipeline stage {}", index + 1)))?;
         if index + 1 < requests.len() {
             // Hand off the blocking pipe before configuring the host-facing ends.

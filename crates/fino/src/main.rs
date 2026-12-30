@@ -21,6 +21,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use fino::{
@@ -83,7 +84,9 @@ fn main() -> ExitCode {
             if message.contains("attempt to modify a readonly table") {
                 let _ = writeln!(stderr, "{READONLY_HINT}");
             }
-            if error
+            if terminated() {
+                ExitCode::from(143)
+            } else if error
                 .and_then(mlua::Error::downcast_ref::<Interrupted>)
                 .is_some()
             {
@@ -442,16 +445,36 @@ fn with_vm<T>(
     execute(&lua)
 }
 
+static TERMINATED: AtomicBool = AtomicBool::new(false);
+
+/// Whether SIGTERM arrived. Fino then ends once the current operation has
+/// cleaned up, also where Ctrl-C returns to a prompt.
+fn terminated() -> bool {
+    TERMINATED.load(Ordering::Relaxed)
+}
+
+/// Safe to call from a signal handler.
+#[cfg(unix)]
+fn note_termination() {
+    TERMINATED.store(true, Ordering::Relaxed);
+}
+
+/// The one path for SIGINT and SIGTERM. Both interrupt the running operation,
+/// so its scopes release their resources and stop their children. With no
+/// operation there is nothing to release.
 fn cli_interrupt() -> Result<InterruptHandle, Box<dyn Error>> {
     let interrupt = InterruptHandle::default();
     #[cfg(unix)]
-    {
+    for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         let handle = interrupt.clone();
         // SAFETY: the handler only touches lock-free atomics or exits the process.
         unsafe {
-            signal_hook::low_level::register(signal_hook::consts::SIGINT, move || {
+            signal_hook::low_level::register(signal, move || {
+                if signal == signal_hook::consts::SIGTERM {
+                    note_termination();
+                }
                 if !handle.request() {
-                    signal_hook::low_level::exit(130);
+                    signal_hook::low_level::exit(128 + signal);
                 }
             })
         }?;

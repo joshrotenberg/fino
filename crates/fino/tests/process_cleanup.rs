@@ -1,0 +1,290 @@
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+//! No child outlives Fino, however Fino ends. Each child and its background
+//! program hold a FIFO open for writing. End of file means all have gone.
+
+use std::{
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Read},
+    os::unix::process::ExitStatusExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustix::{
+    fs::{Mode, OFlags, open},
+    process::{Pid, Signal, kill_process},
+};
+
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// A shell with a background program. It reports `r` when both have started.
+const FAMILY: &str = r#"exec 3>"$1"; /bin/sleep 60 & printf r >&3; wait"#;
+
+const STARTS: [(&str, &str); 5] = [
+    (
+        "run",
+        r#"process.run(ctx, {"/bin/sh", "-c", family, "sh", fifo})"#,
+    ),
+    ("shell", "process.shell(ctx, family, {fifo})"),
+    (
+        "spawn",
+        r#"task.scope(ctx, function(scope)
+            process.spawn(ctx, scope, {"/bin/sh", "-c", family, "sh", fifo}).wait()
+        end)"#,
+    ),
+    (
+        "pipeline",
+        r#"task.scope(ctx, function(scope)
+            process.pipeline(ctx, scope, {{"/bin/cat"}, {"/bin/sh", "-c", family, "sh", fifo}}).wait()
+        end)"#,
+    ),
+    (
+        "spawn_pty",
+        r#"task.scope(ctx, function(scope)
+            process.spawn_pty(ctx, scope, {"/bin/sh", "-c", family, "sh", fifo}).wait()
+        end)"#,
+    ),
+];
+
+struct Fixture {
+    root: tempfile::TempDir,
+    fifo: PathBuf,
+    witness: File,
+}
+
+impl Fixture {
+    fn new() -> io::Result<Self> {
+        let root = tempfile::tempdir()?;
+        let fifo = root.path().join("witness");
+        assert!(Command::new("mkfifo").arg(&fifo).status()?.success());
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let witness = File::from(open(&fifo, flags, Mode::empty())?);
+        Ok(Self {
+            root,
+            fifo,
+            witness,
+        })
+    }
+
+    fn command(&self, body: &str) -> io::Result<Command> {
+        let script = self.root.path().join("main.luau");
+        fs::write(
+            &script,
+            format!(
+                "-- fino: script\nlocal ctx, args = ...\n\
+                 local fs = require(\"@fino/fs\")\n\
+                 local io = require(\"@fino/io\")\n\
+                 local process = require(\"@fino/process\")\n\
+                 local task = require(\"@fino/task\")\n\
+                 local fifo, family = args[1], args[2]\n{body}\n"
+            ),
+        )?;
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fino"));
+        command
+            .arg(script)
+            .arg(&self.fifo)
+            .arg(FAMILY)
+            .current_dir(self.root.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        Ok(command)
+    }
+
+    /// Read what the children wrote so far, waiting for at least one byte.
+    fn wait_for(&mut self, expected: &[u8]) {
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        let mut buffer = [0; 16];
+        while seen.len() < expected.len() {
+            match self.witness.read(&mut buffer) {
+                Ok(count) => seen.extend_from_slice(&buffer[..count]),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => panic!("{error}"),
+            }
+            assert!(started.elapsed() < LIMIT, "only read {seen:?}");
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(seen, expected);
+    }
+
+    /// Wait until no process holds the FIFO open.
+    fn assert_no_child_left(&mut self, case: &str) {
+        let started = Instant::now();
+        let mut buffer = [0; 16];
+        loop {
+            match self.witness.read(&mut buffer) {
+                Ok(0) => return,
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => panic!("{case}: {error}"),
+            }
+            assert!(started.elapsed() < LIMIT, "{case}: a child is still alive");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+fn signal(child: &Child, signal: Signal) {
+    let process = Pid::from_raw(child.id() as i32).unwrap();
+    kill_process(process, signal).unwrap();
+}
+
+fn temporary_directories(root: &Path) -> io::Result<usize> {
+    let entries = fs::read_dir(root)?.collect::<io::Result<Vec<_>>>()?;
+    Ok(entries.iter().filter(|entry| entry.path().is_dir()).count())
+}
+
+#[test]
+fn no_child_outlives_a_killed_fino() -> io::Result<()> {
+    for (name, start) in STARTS {
+        let mut fixture = Fixture::new()?;
+        let mut fino = fixture.command(start)?.spawn()?;
+        fixture.wait_for(b"r");
+        signal(&fino, Signal::KILL);
+        assert_eq!(fino.wait()?.signal(), Some(9), "{name}");
+        fixture.assert_no_child_left(name);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_ended_fino_releases_its_scopes_and_leaves_no_child() -> io::Result<()> {
+    for (name, start) in STARTS {
+        for (sent, status) in [(Signal::TERM, 143), (Signal::INT, 130)] {
+            let mut fixture = Fixture::new()?;
+            let body = format!(
+                "task.scope(ctx, function(scope)\nfs.temp_dir(ctx, scope, \".\")\n{start}\nend)"
+            );
+            let fino = fixture.command(&body)?.spawn()?;
+            fixture.wait_for(b"r");
+            assert_eq!(temporary_directories(fixture.root.path())?, 1, "{name}");
+            signal(&fino, sent);
+            let output = fino.wait_with_output()?;
+            assert_eq!(output.status.code(), Some(status), "{name}: {output:?}");
+            assert_eq!(temporary_directories(fixture.root.path())?, 0, "{name}");
+            fixture.assert_no_child_left(name);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_call_stops_programs_that_outlived_the_direct_child() -> io::Result<()> {
+    // The direct child has ended each time. The background program still
+    // holds stdout, which keeps the call from completing.
+    for (options, kind) in [
+        ("{timeout_ms = 100}", "timeout"),
+        ("nil", "pipe-open-after-exit"),
+    ] {
+        let mut fixture = Fixture::new()?;
+        let body = format!(
+            r#"local source = 'exec 3>"$1"; /bin/sleep 60 & printf r >&3; exit 0'
+local ok, failure = pcall(process.shell, ctx, source, {{fifo}}, {options})
+assert(not ok and string.find(tostring(failure), "{kind}", 1, true), tostring(failure))
+print("failed")
+io.read_line(ctx)"#
+        );
+        let mut fino = fixture.command(&body)?.stdin(Stdio::piped()).spawn()?;
+        let mut line = String::new();
+        BufReader::new(fino.stdout.take().unwrap()).read_line(&mut line)?;
+        // Fino is still running, so only the failed call can stop the program.
+        if line != "failed\n" {
+            panic!("{:?}", fino.wait_with_output()?);
+        }
+        fixture.wait_for(b"r");
+        fixture.assert_no_child_left(kind);
+        assert!(fino.try_wait()?.is_none());
+        drop(fino.stdin.take());
+        assert!(fino.wait()?.success());
+    }
+    Ok(())
+}
+
+// The shell reports before it starts its program, so the kill often lands
+// while the program is being forked. One signal to the group missed it in 78
+// of 600 tries on macOS 15.
+#[test]
+fn cancelling_a_scope_stops_a_program_that_is_being_started() -> io::Result<()> {
+    let mut fixture = Fixture::new()?;
+    let body = r#"local source = '(exec 3>"$1"; printf r; /bin/sleep 60) & wait'
+for _ = 1, 100 do
+    local status = task.scope(ctx, function(scope)
+        local child = process.spawn_shell(ctx, scope, source, {fifo})
+        assert(child.read_stdout(1) == "r")
+        scope.cancel()
+    end)
+    assert(status == "cancelled")
+end
+print("cancelled")
+io.read_line(ctx)"#;
+    let mut fino = fixture.command(body)?.stdin(Stdio::piped()).spawn()?;
+    let mut line = String::new();
+    BufReader::new(fino.stdout.take().unwrap()).read_line(&mut line)?;
+    if line != "cancelled\n" {
+        panic!("{:?}", fino.wait_with_output()?);
+    }
+    fixture.assert_no_child_left("cancelled scope");
+    assert!(fino.try_wait()?.is_none());
+    drop(fino.stdin.take());
+    assert!(fino.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn a_completed_call_leaves_its_background_programs_running() -> io::Result<()> {
+    let mut fixture = Fixture::new()?;
+    let body = r#"local source = [[
+exec 3>"$1"
+(while test -e "$2"; do sleep 0.02; done; printf done >&3) >/dev/null 2>&1 &
+]]
+fs.write(ctx, "hold", "")
+assert(process.shell(ctx, source, {fifo, "hold"}).success)"#;
+    let output: Output = fixture.command(body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    // Long enough for the guard to act, if it wrongly did.
+    thread::sleep(Duration::from_millis(200));
+    fs::remove_file(fixture.root.path().join("hold"))?;
+    fixture.wait_for(b"done");
+    Ok(())
+}
+
+#[test]
+fn sigterm_ends_a_script_that_catches_its_interruption() -> io::Result<()> {
+    let mut fixture = Fixture::new()?;
+    let body = "pcall(process.shell, ctx, family, {fifo})\nerror(\"after\")";
+    let fino = fixture.command(body)?.spawn()?;
+    fixture.wait_for(b"r");
+    signal(&fino, Signal::TERM);
+    let output = fino.wait_with_output()?;
+    assert_eq!(output.status.code(), Some(143), "{output:?}");
+    fixture.assert_no_child_left("pcall");
+    Ok(())
+}
+
+#[test]
+fn sigterm_ends_a_repl_with_or_without_an_evaluation() -> io::Result<()> {
+    for evaluating in [true, false] {
+        let mut fino = Command::new(env!("CARGO_BIN_EXE_fino"))
+            .args(["-i", "-e", "local started = true"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = fino.stdin.take().unwrap();
+        let source = if evaluating {
+            "print(\"ready\") while true do end\n"
+        } else {
+            "print(\"ready\")\n"
+        };
+        io::Write::write_all(&mut input, source.as_bytes())?;
+        let mut lines = BufReader::new(fino.stdout.take().unwrap()).lines();
+        while lines.next().transpose()?.expect("ready") != "ready" {}
+        thread::sleep(Duration::from_millis(50));
+        signal(&fino, Signal::TERM);
+        assert_eq!(fino.wait()?.code(), Some(143), "evaluating: {evaluating}");
+    }
+    Ok(())
+}

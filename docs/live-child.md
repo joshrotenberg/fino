@@ -24,11 +24,22 @@ end)
 - `write(data)` sends a byte string, yielding between partial writes. `close_stdin()` sends EOF. Use one writer task when the child's protocol requires complete writes in order.
 - `read_stdout(size?)` and `read_stderr(size?)` return the next chunk of up to 8 KiB, or `nil` at EOF. A pending read yields to other tasks while waiting for bytes. Drain both streams when a child can fill either pipe.
 - `wait()` yields until the direct child exits and returns its status, success flag, and signal when applicable. The caller owns stdin closure and output consumption.
-- `scope.cancel()` closes the child pipes, terminates live children in their Unix process groups, and reaps the direct children before the scope returns. Scope completion, callback failure and Ctrl-C also perform cleanup. Use the handle from tasks owned by the spawning scope. A nested scope has separate tasks and children.
+- `scope.cancel()` closes the child pipes, terminates live children in their Unix process groups, and reaps the direct children before the scope returns. Scope completion, callback failure, Ctrl-C and SIGTERM also perform cleanup. Use the handle from tasks owned by the spawning scope. A nested scope has separate tasks and children.
 
 The pipe operations use bounded nonblocking reads and writes. When a pipe would block, the task retries after a scheduler timer. The OS pipe capacity provides backpressure. An embedder with its own signal setup should ignore SIGPIPE so a write to closed stdin becomes an I/O error.
 
 On Unix, `wait()` reaps the direct child and ends the scope's ability to signal its process group. Descendants that keep stdout or stderr open can delay EOF even after the direct child exits.
+
+### When Fino is killed
+
+On macOS and Linux, children also stop when Fino is killed with SIGKILL and cannot clean up. This covers `run`, `shell`, `spawn`, `spawn_shell`, `pipeline` and `spawn_pty`. With the first child, Fino forks one guard process, which `ps` lists as a child of Fino. When Fino is gone, the guard kills the process groups of the children that Fino had not reaped, and ends.
+
+Fino does not stop these programs:
+
+- A program that left the child's process group or session, for example through `setsid`.
+- A background program whose call completed, or whose `wait()` returned.
+- Any child when the guard is killed together with Fino, as `killall -KILL fino` does on macOS. The guard ignores Ctrl-C and SIGTERM.
+- An MCP server started by `@fino/mcp`. It sees the end of its stdin.
 
 `child.signal(name)` sends a named signal to the child's Unix process group. The names are `HUP`, `INT`, `QUIT`, `KILL`, `TERM`, `USR1`, `USR2`, `STOP`, and `CONT`. It returns `true` when the kernel accepts the signal and `false` once the child has been reaped or the group is gone. The kernel can accept a signal after the child exits. Use `wait()` for the exit status, and use `CONT` to resume a stopped process before expecting a normal exit. The method requires an active scope. Custom providers can support it by supplying a `signal(name)` callback on the live handle.
 

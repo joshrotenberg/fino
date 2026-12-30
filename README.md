@@ -77,7 +77,7 @@ In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for
 
 ### Exit with a status
 
-A script that finishes exits with status 0. A script that raises an uncaught error exits with status 1 and prints the error with a stack traceback. Ctrl-C exits with 130. To choose another status, or to report an expected failure without a traceback, call `process.exit(ctx, status, message?)` from `@fino/process`.
+A script that finishes exits with status 0. A script that raises an uncaught error exits with status 1 and prints the error with a stack traceback. Ctrl-C exits with 130. SIGTERM exits with 143. Both release what the script's scopes own first, such as temporary directories and child processes. To choose another status, or to report an expected failure without a traceback, call `process.exit(ctx, status, message?)` from `@fino/process`.
 
 ```luau
 --!strict
@@ -634,7 +634,7 @@ return {
 
 `equal(actual, expected)` compares plain tables and buffers by content and every other value with `==`. The error gives the path of the first difference, for example `.rows[2].name: expected "b" (string), got "c" (string)`. Key order does not matter, cyclic tables are handled, and long values and paths are shortened. A table with a metatable compares with `==`, so it equals only itself unless the metatable has `__eq`. A field set to `json.null` differs from a missing field. An empty JSON array equals an empty object. Tables used as keys compare by identity, and a table equals itself even when it contains NaN. Use `assert(rawequal(a, b))` to check that two values are the same table or buffer. `throws` checks that the callback raises and can match literal text in the error. Use `--filter TEXT` to select tests by a case-sensitive substring of `file::name`. The runner executes the top level of each discovered suite to find its cases and reports any suite load errors, even when the filter would skip all of its cases. Results are ordered by file and case name.
 
-`--json` writes a report to stdout on completion, with `passed`, `failed`, `tests`, and `suite_errors`. Each case has a `file`, `name`, and `status`, with an `error` on failure. Test logs from `print` and the standard I/O provider go to stderr. On Unix, stderr also receives native output and inherited subprocess logs. The exit status is `0` when all selected tests pass, `1` for a test or suite failure, and `2` when nothing matches or the command arguments or scan fail. On Unix, Ctrl-C exits with `130`.
+`--json` writes a report to stdout on completion, with `passed`, `failed`, `tests`, and `suite_errors`. Each case has a `file`, `name`, and `status`, with an `error` on failure. Test logs from `print` and the standard I/O provider go to stderr. On Unix, stderr also receives native output and inherited subprocess logs. The exit status is `0` when all selected tests pass, `1` for a test or suite failure, and `2` when nothing matches or the command arguments or scan fail. On Unix, Ctrl-C exits with `130` and SIGTERM with `143`.
 
 With `fino` on `PATH`, start at the checkout root and run one case from the line-count reference project's `src` directory.
 
@@ -703,7 +703,7 @@ FINO_DEMO_TIMEOUT_MS=200 "$runner" tasks run stream
 
 In the first run, the child prints its start lines, waits a second, and prints its finish line before the next task. In the second, the child's start lines still arrive live. The deadline stops that task and the command exits with status 1 before the completion task runs.
 
-`timeout_ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](crates/fino/tests/unix_process.rs)
+`timeout_ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the child's process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. That includes background programs whose direct child has already ended. Every other failed call stops them too. A call that completes leaves them running. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](crates/fino/tests/unix_process.rs)
 
 ## Discover and call MCP tools over stdio
 

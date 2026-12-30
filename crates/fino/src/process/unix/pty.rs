@@ -1,7 +1,6 @@
 use std::{
     fs::File,
     io::{self, Read, Write},
-    os::unix::process::CommandExt,
     sync::{Arc, Mutex},
 };
 
@@ -9,13 +8,13 @@ use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value};
 use rustix::{
     fs::{Mode, OFlags, open},
     io::Errno,
-    process::{ioctl_tiocsctty, setsid},
     pty::{grantpt, ptsname, unlockpt},
     termios::{Winsize, tcsetwinsize},
 };
 
 use super::{
-    PIPE_CHUNK, command_for,
+    PIPE_CHUNK, command,
+    launch::{Group, Stdio},
     live::{LiveChild, io_error, start, would_retry},
 };
 use crate::{
@@ -148,23 +147,14 @@ pub(in crate::process) fn spawn_pty(
     let slave = File::from(open(path.as_c_str(), flags, Mode::empty()).map_err(terminal_error)?);
     resize(&slave, request.rows, request.columns)?;
 
-    let mut launch =
-        command_for(&request).map_err(|error| Error::external(error.for_operation(OP)))?;
-    launch
-        .stdin(slave.try_clone().map_err(terminal_error)?)
-        .stdout(slave.try_clone().map_err(terminal_error)?)
-        .stderr(slave);
-    // SAFETY: Command installs fd 0 before this hook. Only setsid and
-    // TIOCSCTTY run in the forked child, without allocation or locking.
-    unsafe {
-        launch.pre_exec(|| {
-            setsid()?;
-            ioctl_tiocsctty(rustix::stdio::stdin())?;
-            Ok(())
-        });
-    }
-    let child = start(&mut launch, &request.argv[0], OP, interrupt)?;
-    drop(launch);
+    let launch = command(&request).map_err(|error| Error::external(error.for_operation(OP)))?;
+    let streams = [
+        Stdio::File(slave.try_clone().map_err(terminal_error)?.into()),
+        Stdio::File(slave.try_clone().map_err(terminal_error)?.into()),
+        Stdio::File(slave.into()),
+    ];
+    let program = &request.argv[0];
+    let child = start(&launch, program, streams, Group::Session, OP, interrupt)?;
     let result = handle.control_table(lua, child.child.id())?;
     master.install(lua, &result)?;
     result.set_readonly(true);

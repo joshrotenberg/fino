@@ -548,15 +548,19 @@ mod unix {
     use super::*;
     use std::io::{self, Read, Write};
     use std::os::fd::AsFd;
-    use std::os::unix::process::{CommandExt, ExitStatusExt};
-    use std::process::{Child, Command, ExitStatus, Stdio};
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, ExitStatus};
     use std::time::Instant;
 
     use mlua::ErrorContext;
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-    use rustix::process::{Pid, Signal, kill_process_group};
+    use rustix::process::{Signal, kill_process, kill_process_group};
 
+    use launch::{Child, Group, Stdio};
+
+    mod guard;
+    mod launch;
     pub(super) mod live;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) mod pty;
@@ -564,6 +568,8 @@ mod unix {
     const PIPE_CHUNK: usize = 8192;
     const DRAIN: Duration = Duration::from_millis(250);
     const TICK: Duration = Duration::from_millis(10);
+    const KILL_PAUSE: Duration = Duration::from_millis(1);
+    const KILL_ROUNDS: u32 = 250;
 
     fn poll_interval(
         complete: bool,
@@ -610,28 +616,46 @@ mod unix {
             Ok(status)
         }
 
+        /// Whether the direct child has ended, without reaping it.
+        fn has_exited(&self) -> io::Result<bool> {
+            self.child.has_exited()
+        }
+
         fn signal_group(&mut self, signal: Signal) -> rustix::io::Result<bool> {
             if self.reaped {
                 return Ok(false);
             }
-            let pid = Pid::from_raw(self.child.id() as i32).expect("spawned child PID");
-            match kill_process_group(pid, signal) {
+            match kill_process_group(self.child.process(), signal) {
                 Ok(()) => Ok(true),
                 Err(rustix::io::Errno::SRCH) => Ok(false),
                 // macOS can reject a group signal when its only remaining
                 // member is a zombie. Try the group first while the PID is
                 // owned, then accept EPERM if the child has already exited.
-                Err(rustix::io::Errno::PERM) if matches!(self.try_wait(), Ok(Some(_))) => Ok(false),
+                Err(rustix::io::Errno::PERM) if matches!(self.has_exited(), Ok(true)) => Ok(false),
                 Err(error) => Err(error),
             }
         }
 
+        /// Kill the whole group. Call this before the direct child is reaped,
+        /// also when it has already ended and only background processes remain.
         fn kill(&mut self) -> io::Result<()> {
             match self.signal_group(Signal::KILL) {
-                Ok(_) => Ok(()),
+                Ok(mut remain) => {
+                    // On macOS a process that is being forked can miss a signal
+                    // sent to its group, so repeat it until only zombies are
+                    // left. Linux restarts such a fork after the signal.
+                    for _ in 0..KILL_ROUNDS {
+                        if cfg!(target_os = "linux") || !remain {
+                            break;
+                        }
+                        std::thread::sleep(KILL_PAUSE);
+                        remain = self.signal_group(Signal::KILL).unwrap_or(false);
+                    }
+                    Ok(())
+                }
                 Err(error) => {
                     // Preserve the group error even if direct-child fallback succeeds.
-                    let fallback = self.child.kill();
+                    let fallback = kill_process(self.child.process(), Signal::KILL);
                     Err(io::Error::other(format!(
                         "group kill: {error}; direct-child fallback: {fallback:?}"
                     )))
@@ -640,17 +664,9 @@ mod unix {
         }
 
         fn wait(&mut self) -> io::Result<ExitStatus> {
-            loop {
-                match self.child.wait() {
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    result => {
-                        if result.is_ok() {
-                            self.reaped = true;
-                        }
-                        return result;
-                    }
-                }
-            }
+            let status = self.child.wait()?;
+            self.reaped = true;
+            Ok(status)
         }
     }
 
@@ -675,8 +691,8 @@ mod unix {
 
     fn stdio(mode: OutputMode) -> Stdio {
         match mode {
-            OutputMode::Capture => Stdio::piped(),
-            OutputMode::Inherit => Stdio::inherit(),
+            OutputMode::Capture => Stdio::Piped,
+            OutputMode::Inherit => Stdio::Inherit,
         }
     }
 
@@ -716,12 +732,6 @@ mod unix {
     }
 
     fn command(request: &Request) -> Result<Command, ProcessError> {
-        let mut command = command_for(request)?;
-        command.process_group(0);
-        Ok(command)
-    }
-
-    fn command_for(request: &Request) -> Result<Command, ProcessError> {
         let executable = std::path::Path::new(&request.argv[0]);
         let mut command = if request.argv[0].contains('/') && !executable.is_absolute() {
             let cwd = if let Some(cwd) = request.cwd.as_ref().filter(|cwd| cwd.is_absolute()) {
@@ -761,20 +771,18 @@ mod unix {
         request: Request,
         interrupt: &InterruptHandle,
     ) -> mlua::Result<Result<Capture, ProcessError>> {
-        let mut command = match command(&request) {
+        let command = match command(&request) {
             Ok(command) => command,
             Err(error) => return Ok(Err(error)),
         };
-        command
-            .stdin(if request.input.is_empty() {
-                Stdio::null()
-            } else {
-                Stdio::piped()
-            })
-            .stdout(stdio(request.stdout))
-            .stderr(stdio(request.stderr));
+        let stdin = if request.input.is_empty() {
+            Stdio::Null
+        } else {
+            Stdio::Piped
+        };
+        let streams = [stdin, stdio(request.stdout), stdio(request.stderr)];
         interrupt.check()?;
-        let child = match command.spawn() {
+        let child = match launch::spawn(&command, streams, Group::Own) {
             Ok(child) => child,
             Err(error) => {
                 return Ok(Err(ProcessError::launch(&command, &request.argv[0], error)));
@@ -791,6 +799,8 @@ mod unix {
             stderr_mode: request.stderr,
             ..Capture::default()
         };
+        // The child is reaped only once the call is complete. Until then its
+        // group ID is still its own, and a failed call can kill the group.
         let mut exited = None;
         let mut configured = false;
         let outcome = (|| -> mlua::Result<Result<(), ProcessError>> {
@@ -840,22 +850,27 @@ mod unix {
                         Err(error) => return Ok(Err(ProcessError::io("io", error))),
                     }
                 }
-                if !owned.reaped {
-                    match owned.try_wait() {
-                        Ok(Some(exit)) => {
-                            status(&mut capture, exit);
+                if exited.is_none() {
+                    match owned.has_exited() {
+                        Ok(true) => {
                             exited = Some(Instant::now());
                             stdin = None;
                         }
-                        Ok(None) => {}
+                        Ok(false) => {}
                         Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                         Err(error) => return Ok(Err(ProcessError::io("io", error))),
                     }
                 }
-                let complete = owned.reaped && stdout.is_none() && stderr.is_none();
+                let complete = exited.is_some() && stdout.is_none() && stderr.is_none();
                 let wait = match poll_interval(complete, request.timeout, started.elapsed()) {
                     Ok(Some(wait)) => wait,
-                    Ok(None) => return Ok(Ok(())),
+                    Ok(None) => match owned.wait() {
+                        Ok(exit) => {
+                            status(&mut capture, exit);
+                            return Ok(Ok(()));
+                        }
+                        Err(error) => return Ok(Err(ProcessError::io("io", error))),
+                    },
                     Err(error) => return Ok(Err(error)),
                 };
                 if exited.is_some_and(|time| time.elapsed() >= DRAIN) {
@@ -887,8 +902,10 @@ mod unix {
             return Ok(Ok(capture));
         }
 
-        // Never signal a reaped child/group. An exited but unreaped PID remains
-        // owned, so group signalling cannot hit a recycled root identity.
+        // A failed call stops the background processes too, even when the
+        // direct child has ended. Never signal a reaped child/group. An exited
+        // but unreaped PID remains owned, so group signalling cannot hit a
+        // recycled root identity.
         drop(stdin);
         let mut cleanup = Vec::new();
         if !owned.reaped {
