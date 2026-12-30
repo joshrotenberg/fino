@@ -245,6 +245,7 @@ end
 
 return {
     RULE = RULE, ZERO_DELAY = ZERO_DELAY, TIE = TIE, ENOUGH = ENOUGH, interleaved = interleaved,
+    trace_problem = trace_problem,
     timer_verdict = timer_verdict, probe = probe, key_of = key_of, beaten = beaten, standing = standing,
     fastest = fastest, qualifies = qualifies, recorded_winner = recorded_winner, recorded_problems = recorded_problems,
 }

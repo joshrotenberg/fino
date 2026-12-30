@@ -235,7 +235,7 @@ return {
         end
     end,
 
-    ["--render refuses another schema and rebuilds the page of its own"] = function(real)
+    ["--render refuses another schema"] = function(real)
         local ctx = support.quiet(real)
         support.with_directory(ctx, function(directory)
             local argv = {"--render", `{directory}/results.json`, "--out", `{directory}/out`}
@@ -243,6 +243,16 @@ return {
             test.equal(command.status_of(scoreboard.command, ctx, argv), 2)
             test.equal(system.exists(ctx, `{directory}/out/index.html`), false)
         end)
+    end,
+
+    -- Most of the harness runs only with real runtimes. The checker at least
+    -- finds a name that does not exist or a value of the wrong type. It
+    -- follows `require`, so the three commands cover every module.
+    ["the commands pass fino check"] = function(ctx)
+        for _, name in {"scoreboard", "yield_candidates", "known_main"} do
+            local file = `{support.HERE}/{name}.luau`
+            test.equal(process.shell(ctx, 'exec "$@" 2>&1', {system.own_binary(ctx), "check", file}).stdout, "")
+        end
     end,
 
     -- A script has one status for every error, so the process ends with 1
@@ -285,6 +295,8 @@ return {
             test.equal(#results.rows, 2)
             test.equal(results.rows[1].cells["fino-a"].median, 0.25)
             test.equal(results.rows[1].leader, "fino-a")
+            test.equal((fino(ctx, "--render", `{directory}/out/results.json`, "--out", `{directory}/again`)), 0)
+            test.equal(fs.read(ctx, `{directory}/again/index.html`), fs.read(ctx, `{directory}/out/index.html`))
             status, results = measured(`[ "$2" = 1000000 ] && exit 7\n{answers}`)
             test.equal(status, 1)
             same(results.unexpected_failures, {"tasks-1000000 / fino-a: failed: exit 7: "})

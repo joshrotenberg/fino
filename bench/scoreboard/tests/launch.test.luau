@@ -13,6 +13,12 @@ local function run(ctx: system.Context, source: string, timeout: number?, scrub:
     return launch.run({ctx = ctx, scrub = scrub or {}}, {"/bin/sh", "-c", source}, timeout or 20)
 end
 
+-- A process that ended but that its parent has not waited for is in state Z.
+local function is_running(ctx: system.Context, pid: number): boolean
+    local state = (system.read_if_present(ctx, `/proc/{pid}/stat`) or ""):match("^.*%) (%a)")
+    return state ~= nil and state ~= "Z"
+end
+
 return {
     ["the values of a program that worked"] = function(ctx)
         local outcome = run(ctx, "echo 'seconds=1.5 done=3'; echo note=x >&2")
@@ -66,11 +72,11 @@ return {
                 child.signal("KILL")
                 child.wait()
                 waited = 0
-                while (system.exists(ctx, `/proc/{pid}`) or system.exists(ctx, `{directory}/work`)) and waited < 20 do
+                while (is_running(ctx, pid) or system.exists(ctx, `{directory}/work`)) and waited < 20 do
                     waited += scope.wait(0.02)
                 end
             end)
-            assert(not system.exists(ctx, `/proc/{pid}`), "the program still runs")
+            assert(not is_running(ctx, pid), "the program still runs")
             assert(not system.exists(ctx, `{directory}/work`), "the directory is still there")
         end)
     end,

@@ -85,6 +85,18 @@ return {
         test.equal(interleaved(""), false)
     end,
 
+    ["what the trace probe says about a program that does not answer"] = function(ctx)
+        local function problem(outcome: {status: string, reason: string, values: {[string]: string}, output: string}): string?
+            return yields.trace_problem({ctx = ctx, scrub = {}}, function() return outcome end, "wait")
+        end
+        test.equal(problem({status = "timeout", reason = "no result within 30 s", values = {}, output = ""}),
+            "three tasks never finish: the yield does not resume")
+        test.equal(problem({status = "failed", reason = "exit 1: no", values = {}, output = ""}),
+            "three tasks give no result (exit 1: no)")
+        test.equal(problem({status = "ok", reason = "", values = {done = "3"}, output = ""}),
+            "three tasks run in the order (none printed)")
+    end,
+
     ["the timer verdict"] = function()
         local problem, lone = yields.timer_verdict(
             {yields = "88164", loop_seconds = "0.200002", timer_seconds = "0.007570"})
