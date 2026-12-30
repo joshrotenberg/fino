@@ -202,7 +202,7 @@ pub(super) fn function(
 /// `state` must be executing a closure made by [`function`]. Its upvalue
 /// keeps the server alive for the call, which bounds the returned borrow.
 unsafe fn server<'a>(state: *mut ffi::lua_State) -> &'a Rc<Server> {
-    // SAFETY: `function` stored an `Rc<Server>` as the closure's only upvalue.
+    // SAFETY: `function` stored an `Rc<Server>` as the closure's first upvalue.
     unsafe { &*ffi::lua_touserdata(state, ffi::lua_upvalueindex(1)).cast::<Rc<Server>>() }
 }
 

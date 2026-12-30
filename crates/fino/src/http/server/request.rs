@@ -9,7 +9,10 @@ use super::REQUEST_LIMIT;
 const MAX_FIELDS: usize = 100;
 // The longest request target, as in the earlier hyper-based listener.
 const TARGET_LIMIT: usize = u16::MAX as usize - 1;
-const LINE_LIMIT: usize = 4096;
+// The limits of the earlier listener on what surrounds a chunked body: one
+// line of its framing, the extensions of all its chunks, and its trailer.
+const LINE_LIMIT: usize = 16 * 1024;
+const EXTENSION_LIMIT: usize = 16 * 1024;
 const TRAILER_LIMIT: usize = 16 * 1024;
 
 /// A byte range relative to the start of the request.
@@ -50,6 +53,8 @@ impl Framing {
 pub(super) struct Head {
     method: Span,
     target: Span,
+    /// The target as the URI parser writes it, unless it is a plain path.
+    uri: Option<String>,
     pub(super) fields: Vec<(Span, Span)>,
     /// Bytes from the start of the request through the blank line.
     pub(super) length: usize,
@@ -152,13 +157,18 @@ impl Head {
         else {
             return Progress::Invalid(StatusCode::BAD_REQUEST);
         };
-        // The earlier listener parsed the target as a URI and refused one
-        // it could not hold or could not parse.
+        // The earlier listener parsed the target as a URI, refused one it
+        // could not hold or could not parse, and handed on what it had
+        // parsed, which leaves out a fragment.
         if target.len() > TARGET_LIMIT {
             return Progress::Invalid(StatusCode::URI_TOO_LONG);
         }
-        if !plain_target(target.as_bytes()) && hyper::Uri::try_from(target.as_bytes()).is_err() {
-            return Progress::Invalid(StatusCode::BAD_REQUEST);
+        self.uri = None;
+        if !plain_target(target.as_bytes()) {
+            let Ok(uri) = hyper::Uri::try_from(target.as_bytes()) else {
+                return Progress::Invalid(StatusCode::BAD_REQUEST);
+            };
+            self.uri = Some(uri.to_string());
         }
         self.method = span(buffer, method.as_bytes());
         self.target = span(buffer, target.as_bytes());
@@ -223,8 +233,11 @@ impl Head {
         slice(request, self.method)
     }
 
-    pub(super) fn target<'a>(&self, request: &'a [u8]) -> &'a [u8] {
-        slice(request, self.target)
+    pub(super) fn target<'a>(&'a self, request: &'a [u8]) -> &'a [u8] {
+        match &self.uri {
+            Some(uri) => uri.as_bytes(),
+            None => slice(request, self.target),
+        }
     }
 
     pub(super) fn fields<'a>(
@@ -252,25 +265,42 @@ pub(super) struct Body {
     framing: Framing,
     head: usize,
     chunk: Chunk,
+    /// Bytes of chunk extensions and of the trailer so far, and the number
+    /// of the trailer's fields.
+    extensions: usize,
     trailer: usize,
+    trailers: usize,
     /// The payload of a chunked body, with its framing removed.
     decoded: Vec<u8>,
 }
 
 /// The next line of chunk framing, without its CRLF. A bare line feed or a
-/// stray carriage return is refused, as the earlier listener did.
+/// stray carriage return is refused, as the earlier listener did. So is a
+/// line over the limit, whether or not its end has arrived.
 fn line(input: &[u8]) -> Result<Option<(&[u8], usize)>, StatusCode> {
-    match input.iter().position(|&byte| byte == b'\n') {
-        Some(end) => match input[..end].split_last() {
-            Some((b'\r', line)) if !line.contains(&b'\r') => Ok(Some((line, end + 1))),
-            _ => Err(StatusCode::BAD_REQUEST),
-        },
-        None if input.len() > LINE_LIMIT => Err(StatusCode::BAD_REQUEST),
-        None => Ok(None),
+    let end = input.iter().position(|&byte| byte == b'\n');
+    let line = &input[..end.unwrap_or(input.len())];
+    match (end, line.split_last()) {
+        (_, Some((_, rest))) if rest.len() > LINE_LIMIT => Err(StatusCode::BAD_REQUEST),
+        (Some(end), Some((b'\r', line))) if !line.contains(&b'\r') => Ok(Some((line, end + 1))),
+        (Some(_), _) => Err(StatusCode::BAD_REQUEST),
+        (None, _) => Ok(None),
     }
 }
 
-fn chunk_size(line: &[u8]) -> Option<usize> {
+/// Whether `line` is one valid trailer field.
+fn trailer_field(line: &[u8]) -> bool {
+    let mut field = [httparse::EMPTY_HEADER];
+    let end = [line, b"\r\n\r\n"].concat();
+    matches!(
+        httparse::parse_headers(&end, &mut field),
+        Ok(httparse::Status::Complete((_, [_])))
+    )
+}
+
+/// The size that a chunk's first line gives, and the length of the extension
+/// after it.
+fn chunk_size(line: &[u8]) -> Option<(usize, usize)> {
     let digits = line
         .iter()
         .position(|byte| !byte.is_ascii_hexdigit())
@@ -283,7 +313,8 @@ fn chunk_size(line: &[u8]) -> Option<usize> {
     if digits == 0 || digits > 15 || !(extension.is_empty() || extension[0] == b';') {
         return None;
     }
-    usize::from_str_radix(std::str::from_utf8(&line[..digits]).ok()?, 16).ok()
+    let size = usize::from_str_radix(std::str::from_utf8(&line[..digits]).ok()?, 16).ok()?;
+    Some((size, extension.len()))
 }
 
 impl Body {
@@ -291,7 +322,9 @@ impl Body {
         self.framing = framing;
         self.head = head;
         self.chunk = Chunk::Size;
+        self.extensions = 0;
         self.trailer = 0;
+        self.trailers = 0;
         self.decoded.clear();
     }
 
@@ -355,9 +388,13 @@ impl Body {
                         Ok(None) => return Progress::Partial,
                         Err(status) => return Progress::Invalid(status),
                     };
-                    let Some(size) = chunk_size(line) else {
+                    let Some((size, extension)) = chunk_size(line) else {
                         return Progress::Invalid(StatusCode::BAD_REQUEST);
                     };
+                    self.extensions += extension;
+                    if self.extensions > EXTENSION_LIMIT {
+                        return Progress::Invalid(StatusCode::BAD_REQUEST);
+                    }
                     if size > REQUEST_LIMIT - self.decoded.len() {
                         return Progress::Invalid(StatusCode::PAYLOAD_TOO_LARGE);
                     }
@@ -399,9 +436,13 @@ impl Body {
                     if line.is_empty() {
                         return Progress::Complete;
                     }
-                    // Trailer fields are read and dropped.
+                    // Trailer fields are checked and dropped.
                     self.trailer += used;
-                    if self.trailer > TRAILER_LIMIT {
+                    self.trailers += 1;
+                    if self.trailer > TRAILER_LIMIT
+                        || self.trailers > MAX_FIELDS
+                        || !trailer_field(line)
+                    {
                         return Progress::Invalid(StatusCode::BAD_REQUEST);
                     }
                 }
@@ -536,7 +577,23 @@ mod tests {
         ] {
             let (head, progress, buffer) = parse(&format!("GET {target} HTTP/1.1\r\n\r\n"));
             assert!(matches!(progress, Progress::Complete), "{target}");
-            assert_eq!(head.target(&buffer), target.as_bytes());
+            let kept = target.split('#').next().unwrap();
+            assert_eq!(head.target(&buffer), kept.as_bytes());
+        }
+        // A target without a path gets one, and a plain one that follows on
+        // the same connection is not taken for it.
+        let mut head = Head::default();
+        for (target, seen) in [
+            ("http://example", "http://example/"),
+            ("/a?b#c?d", "/a?b"),
+            ("/plain", "/plain"),
+        ] {
+            let mut buffer = format!("GET {target} HTTP/1.1\r\n\r\n").into_bytes();
+            assert!(matches!(
+                head.parse(&mut buffer, &mut 0),
+                Progress::Complete
+            ));
+            assert_eq!(head.target(&buffer), seen.as_bytes());
         }
         assert_eq!(
             rejected("GET /a<b HTTP/1.1\r\n\r\n"),
@@ -597,10 +654,50 @@ mod tests {
             decode(&[b"100001\r\n"]).0,
             Err(StatusCode::PAYLOAD_TOO_LARGE)
         );
-        assert_eq!(
-            decode(&[&[b'1'; LINE_LIMIT + 1]]).0,
-            Err(StatusCode::BAD_REQUEST)
-        );
+    }
+
+    #[test]
+    fn chunk_framing_has_the_same_limits_however_it_arrives() {
+        let refused = Err(StatusCode::BAD_REQUEST);
+        let extended = |length: usize, chunks: usize| {
+            let extension = "e".repeat(length - 1);
+            format!("1;{extension}\r\nx\r\n").repeat(chunks) + "0\r\n\r\n"
+        };
+        let trailed = |trailer: &str| format!("1\r\nx\r\n0\r\n{trailer}\r\n");
+        let cases = [
+            (extended(9_000, 1), Ok(true)),
+            (extended(EXTENSION_LIMIT - 1, 1), Ok(true)),
+            (extended(EXTENSION_LIMIT + 1, 1), refused),
+            // All the extensions of a body count together.
+            (extended(9_000, 2), refused),
+            (format!("1{}\r\nx\r\n", " ".repeat(LINE_LIMIT)), refused),
+            (trailed("x-sum: a\tb \u{e9}\r\nx-empty:\r\n"), Ok(true)),
+            (trailed(&"x: y\r\n".repeat(MAX_FIELDS)), Ok(true)),
+            (trailed(&"x: y\r\n".repeat(MAX_FIELDS + 1)), refused),
+            (trailed(&format!("x: {}\r\n", "y".repeat(9_000))), Ok(true)),
+            (
+                trailed(&format!("x: {}\r\n", "y".repeat(9_000)).repeat(2)),
+                refused,
+            ),
+            // A trailer is made of fields.
+            (trailed("no colon\r\n"), refused),
+            (trailed(": no name\r\n"), refused),
+            (trailed("bad name: x\r\n"), refused),
+            (trailed("name : x\r\n"), refused),
+            (trailed("x: y\r\n folded\r\n"), refused),
+            (trailed("x: a\0b\r\n"), refused),
+            (trailed("x: a\x1bb\r\n"), refused),
+            (trailed("x: a\x7fb\r\n"), refused),
+        ];
+        for (wire, expected) in cases {
+            let shown = &wire[..wire.len().min(60)];
+            let wire = wire.as_bytes();
+            assert_eq!(decode(&[wire]).0, expected, "{shown:?} at once");
+            for size in [7, 1_000, 4_096] {
+                let parts: Vec<&[u8]> = wire.chunks(size).collect();
+                assert_eq!(decode(&parts).0, expected, "{shown:?} in {size}s");
+            }
+        }
     }
 
     #[test]
