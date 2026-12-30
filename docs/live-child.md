@@ -127,3 +127,23 @@ local output = terminal.read(4096)
 - The `rows` and `columns` options default to 24 and 80. The provider also accepts `cwd` and `env`. The same dimension range applies to `resize(rows, columns)`, from 1 to 65,535.
 - `write(data)` sends terminal input and `read(size?)` returns merged terminal output in chunks up to 8 KiB, or `nil` at EOF. Terminal modes determine echo, line buffering, and control characters. With the usual terminal interrupt mode, writing `string.char(3)` sends Ctrl-C to the terminal's foreground process group.
 - `signal(name)` addresses the spawned child's process group and `wait()` reports the direct child's exit status. Reading to EOF can wait for other processes holding the slave open. Scope cleanup terminates the process group while the host still owns the direct child, reaps that child, and closes the master. The kernel delivers terminal hangup according to foreground job control. [Runnable terminal fixture](../crates/fino/examples/process-pty.luau) · [CLI and embedding tests](../crates/fino/tests/process_pty.rs)
+
+## Process ids and liveness
+
+`@fino/process` looks up process ids without starting a child.
+
+```luau
+print(process.id(ctx), process.parent_id(ctx))
+if not process.alive(ctx, recorded) then
+    print("the recorded process is gone")
+end
+```
+
+- `id(ctx)` returns the id of the process running the script. In an embedded VM, that is the host.
+- `parent_id(ctx)` returns the id of its parent, or `nil` when the parent is outside the caller's PID namespace, as in some containers. After a parent exits, the system assigns another one.
+- `alive(ctx, pid)` returns whether a process with this id exists. It sends no signal. A process of another user counts as alive. An exited child counts as alive until its parent reaps it, which `wait()` and scope cleanup do for a live child.
+- `alive` raises an error for a pid that is zero, negative, fractional or not a number, and for one above 2147483647 on Unix.
+- The system reuses process ids. A `true` result does not prove that the process is the one that had the id earlier. Store another identifying value with a recorded pid, such as a lock or a start time.
+- On Windows, `id` works. `parent_id` and `alive` raise an `unsupported` error.
+
+The functions are `id`, `parent_id` and `alive` in `ctx.process`. A custom host can leave out any of them, and the call then raises an error that names the missing lookup. [CLI and embedding tests](../crates/fino/tests/process_ids.rs)
