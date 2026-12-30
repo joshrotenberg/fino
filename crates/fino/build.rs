@@ -25,6 +25,60 @@ fn main() {
         // `fino build` inserts one Mach-O segment command and section header.
         println!("cargo::rustc-link-arg-bin=fino=-Wl,-headerpad,1000");
     }
+    link_runner();
+}
+
+/// Shapes the link of the `fino` binary so that the process starts sooner.
+///
+/// Tests, examples and embedders keep the platform's default link. Only
+/// x86-64 GNU/Linux is covered, because that is where the effect was measured.
+/// Set `FINO_DEFAULT_LINK` to leave the runner alone as well.
+fn link_runner() {
+    println!("cargo::rerun-if-env-changed=FINO_DEFAULT_LINK");
+    let cfg = |name: &str| env::var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
+    if (cfg("ARCH"), cfg("OS"), cfg("ENV")) != ("x86_64".into(), "linux".into(), "gnu".into())
+        || env::var_os("FINO_DEFAULT_LINK").is_some()
+    {
+        return;
+    }
+    // Loading libstdc++.so and libgcc_s.so and binding their symbols takes
+    // about 0.5 ms of each start. The link line names both libraries after
+    // every object, so a later static copy would lose to them. A directory
+    // that holds only archives under those names comes first in the search
+    // instead: the linker looks in `-L` directories before the system ones.
+    let compiler = cc::Build::new()
+        .cpp(true)
+        .cargo_metadata(false)
+        .get_compiler();
+    let archive = |name: &str| {
+        let output = compiler
+            .to_command()
+            .arg(format!("-print-file-name={name}"))
+            .output()
+            .ok()?;
+        let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+        // A compiler without the archive echoes the bare name.
+        (path.is_absolute() && path.is_file()).then_some(path)
+    };
+    if let (Some(cxx), Some(unwind)) = (archive("libstdc++.a"), archive("libgcc_eh.a")) {
+        let runtimes = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("runner-runtimes");
+        fs::create_dir_all(&runtimes).expect("runner runtime directory");
+        for (archive, name) in [(cxx, "libstdc++.a"), (unwind, "libgcc_s.a")] {
+            println!("cargo::rerun-if-changed={}", archive.display());
+            fs::copy(&archive, runtimes.join(name)).expect("copy a runtime archive");
+        }
+        println!("cargo::rustc-link-arg-bin=fino=-L{}", runtimes.display());
+    }
+    // rust-lld, the default linker for this target, otherwise leaves the
+    // hundred or so C++ static initializers scattered over the text, and each
+    // one costs a page fault before `main`.
+    let flags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
+    if !["fuse-ld", "linker-features", "link-self-contained"]
+        .iter()
+        .any(|choice| flags.contains(choice))
+    {
+        println!("cargo::rustc-link-arg-bin=fino=-Wl,-z,keep-text-section-prefix");
+    }
 }
 
 fn build_analyzer() {
