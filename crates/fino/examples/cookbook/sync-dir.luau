@@ -2,7 +2,8 @@
 -- fino: script
 -- Copy the new and changed files of a directory to another one, and leave extra files there alone.
 -- Files are compared by content. Links, empty directories and `.git` are left out. Nothing is written
--- without --write. Extra files are not listed: compare-dirs.luau shows them.
+-- without --write. Extra files are not listed: compare-dirs.luau shows them. SOURCE and DESTINATION
+-- must not overlap, which is checked by name: give no link that leads back into the other one.
 -- Usage: fino sync-dir.luau [--write] SOURCE DESTINATION
 -- Replaces: `rsync -rcni --exclude=.git SOURCE/ DESTINATION/`, then again without `-n` (shell)
 local env = require("@fino/env")
@@ -49,7 +50,6 @@ for entry in fs.walk(ctx, source) do
         table.insert(plan, {from = entry.path, to = to, line = `{if old == nil then "new" else "changed"}: {file}`})
     end
 end
-
 for _, step in plan do
     if write then
         fs.mkdir(ctx, path.dirname(ctx, step.to), {parents = true})
