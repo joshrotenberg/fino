@@ -24,6 +24,7 @@ stderr_contains = "has 3 parts with dots between them, this has 2"
 [[case]]
 name = "payload that is not JSON"
 stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aGVsbG8.c2ln\n"
+stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\nhello\n"
 status = 1
 stderr_contains = "the payload is not valid"
 
@@ -45,3 +46,15 @@ name = "no input"
 stdin = ""
 status = 1
 stderr_contains = "no token on standard input"
+
+[[case]]
+name = "claim with a large number, from a header line"
+stdin = "authorization: bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MTIzNDU2Nzg5MDEyMzQ1Njc4OTAsImV4cCI6MTAwMDAwMDAwMH0.c2ln\n"
+stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n{\"id\":12345678901234567890,\"exp\":1000000000}\nexpired at 2001-09-09T01:46:40Z\n"
+
+[[case]]
+name = "payload that is a list"
+stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.WzFd.c2ln\n"
+stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n[1]\n"
+status = 1
+stderr_contains = "the payload is not valid: it is not a JSON object"

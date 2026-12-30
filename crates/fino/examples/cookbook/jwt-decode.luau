@@ -13,8 +13,8 @@ local time = require("@fino/time")
 local ctx = host.arguments(...)
 
 local line = io.read_line(ctx) or error("no token on standard input")
-local token = string.gsub(string.gsub(line, "%s", ""), "^Bearer", "")
-local parts = string.split(token, ".")
+local token = string.gsub(string.gsub(line, "^%s*[Aa]uthorization:", ""), "^%s*[Bb]earer%s", "")
+local parts = string.split(string.gsub(token, "%s", ""), ".")
 if #parts ~= 3 then
     error(`a signed token has 3 parts with dots between them, this has {#parts}`)
 end
@@ -22,20 +22,22 @@ end
 local function decode(name: string, part: string): string
     -- Tokens use the URL-safe alphabet without padding.
     local standard = string.gsub(string.gsub(part, "-", "+"), "_", "/")
-    local ok, text = pcall(function()
-        local decoded = base64.decode(standard .. string.rep("=", -#standard % 4))
-        assert(type(json.decode(decoded)) == "table", "not a JSON object")
-        return decoded
-    end)
+    local ok, text = pcall(base64.decode, standard .. string.rep("=", -#standard % 4))
     return if ok then text else error(`the {name} is not valid: {text}`)
 end
 
--- Print the text as it was signed, not a copy that is encoded again.
-local claims = decode("payload", parts[2])
-io.write_line(ctx, decode("header", parts[1]))
-io.write_line(ctx, claims)
+-- Print the text as it was signed, and before it is read, so that no claim can hide it.
+local header, payload = decode("header", parts[1]), decode("payload", parts[2])
+io.write_line(ctx, header)
+io.write_line(ctx, payload)
 
-local expires = (json.decode(claims) :: {[string]: unknown}).exp
+-- json.decode refuses whole numbers over 2^53. Only exp is needed here, so cut the others down.
+local safe = string.gsub(payload, string.rep("%d", 16) .. "+", "9007199254740991")
+local ok, claims = pcall(json.decode, safe)
+if not ok or type(claims) ~= "table" or json.is_array(claims) then
+    error("the payload is not valid: it is not a JSON object")
+end
+local expires = (claims :: {[string]: unknown}).exp
 if type(expires) == "number" then
     local date = time.format_rfc3339(math.floor(expires) * 1000)
     io.write_line(ctx, if expires <= os.time() then `expired at {date}` else `expires at {date}`)
