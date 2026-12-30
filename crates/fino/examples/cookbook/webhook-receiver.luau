@@ -17,7 +17,6 @@ local file = assert(argv[1], "usage: webhook-receiver.luau FILE [PORT]")
 local port = tonumber(argv[2] or "0") or error("PORT must be a number", 0)
 local token = env.get(ctx, "WEBHOOK_TOKEN") or ""
 assert(token ~= "", "set WEBHOOK_TOKEN to the token that the sender uses")
-
 local function receive(exchange: http.Exchange): (number, string)
     local given = ""
     for _, header in exchange.headers do
@@ -36,6 +35,7 @@ local function receive(exchange: http.Exchange): (number, string)
     -- A raw line break in JSON is only layout, so this keeps the event on one line.
     local event = string.gsub(exchange.body, "[\r\n]+", " ")
     local old = if fs.metadata(ctx, file) ~= nil then fs.read(ctx, file) else ""
+    old = string.gsub(old, "([^\n])$", "%1\n") -- an old file can end without a line break
     fs.write(ctx, file, old .. event .. "\n")
     return 200, "saved"
 end

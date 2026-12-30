@@ -79,3 +79,18 @@ name = "no token"
 args = ["events.jsonl"]
 status = 1
 stderr_contains = "set WEBHOOK_TOKEN to the token that the sender uses"
+
+[[case]]
+name = "old file without a last line break"
+args = ["events.jsonl"]
+env = { WEBHOOK_TOKEN = "s3cret" }
+files = { "events.jsonl" = "{\"old\":1}" }
+stop = true
+stdout_matches = 'saving webhooks from http://127\.0\.0\.1:\d+ to events\.jsonl'
+after = { "events.jsonl" = "{\"old\":1}\n{\"n\":1}\n" }
+[[case.client]]
+path = "/"
+method = "POST"
+headers = { x-webhook-token = "s3cret" }
+body = '{"n":1}'
+response = "saved\n"
