@@ -1,8 +1,8 @@
 # File-backed Lua wrapper host proof
 
 This example stages the [pinned wrapper fixtures](../codex-wrapper-fixture/README.md)
-with a copy of `stdlib/lua-wrapper-host.luau`. The support import and the
-`luv`, `dkjson` and POSIX stdin shims all use that file. The entry checks
+with the [shared library](../../../../lib/lua-wrapper-host/). The support import and the
+`luv`, `dkjson` and POSIX stdin shims all use the staged host file. The entry checks
 module identity before running the same synthetic peer exercises in the
 CLI and the caller-owned Rust VM.
 
