@@ -319,8 +319,9 @@ fn an_untyped_package_does_not_disable_checking_in_a_sibling_package() {
     let typed = base.join("typed.luau");
     fs::write(&typed, "return require('typed')").unwrap();
     let error = fino::check_file(&typed).unwrap_err();
+    let source = Path::new("typed").join("init.lua");
     assert!(
-        error.contains("typed/init.lua:1:") && error.contains("number"),
+        error.contains(&format!("{}:1:", source.display())) && error.contains("number"),
         "{error}"
     );
 }

@@ -3,6 +3,18 @@ use std::{fs, path::Path, process::Command};
 use fino::{Entry, Namespaces, Repl, ReplInput, mlua};
 use mlua::{Lua, Value};
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const SCRIPT: &str = include_str!("../examples/runtime-compat/lune-fs.luau");
 const GRANT: &str = "@lune/fs requires a filesystem grant";
 
@@ -139,7 +151,7 @@ fn cli_and_relocated_bundles_use_the_same_names() -> Result<(), Box<dyn std::err
         .arg(data.path())
         .output()?;
     assert!(direct.status.success(), "{direct:?}");
-    assert_eq!(direct.stdout, b"disk text:fixture.txt\n");
+    assert_eq!(lf(&direct.stdout), b"disk text:fixture.txt\n");
 
     let installed = tempfile::tempdir()?;
     let mut runners = Vec::new();

@@ -12,6 +12,18 @@ use fino::{
     sqlite::{self, Connection},
 };
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const FINO: &str = env!("CARGO_BIN_EXE_fino");
 const REPORT: &str = "bound NULL, BLOB and int64; committed 1; rolled back 2";
 
@@ -176,7 +188,10 @@ fn sqlite_agent_journal_rolls_back_a_failed_page_and_resumes_in_a_new_process()
             "{mode}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), expected);
+        assert_eq!(
+            String::from_utf8_lossy(&lf(&output.stdout)).trim_end(),
+            expected
+        );
         Ok(())
     };
 
@@ -1063,45 +1078,37 @@ fn strict_mode_types_the_new_methods_and_leaves_statements_adapters_alone()
 }
 
 #[test]
-fn a_migration_that_writes_before_reading_the_version_waits_for_a_concurrent_one()
--> Result<(), Box<dyn std::error::Error>> {
+fn an_immediate_migration_waits_for_a_concurrent_one() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     let lua = Lua::new();
     let ctx = pragma_context(&lua)?;
-    // The migration in docs/sqlite.md, with the leading write as a switch.
+    // The migration in docs/sqlite.md, with the transaction mode as a switch.
     let migrate = lua
         .load(
             r#"
-        local ctx, path, write_first = ...
+        local ctx, path, mode = ...
         return ctx.sqlite.with_open(path, function(db)
-            db:execute("CREATE TABLE IF NOT EXISTS migrations (applied INTEGER NOT NULL)")
             return db:transaction(function(tx)
-                if write_first then
-                    tx:execute("DELETE FROM migrations WHERE 0")
-                end
                 local version = tx:user_version()
                 if version < 1 then
                     tx:execute("CREATE TABLE visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL)")
-                    tx:execute("INSERT INTO migrations VALUES (1)")
                     tx:set_user_version(1)
                 end
                 return version
-            end)
+            end, {mode = mode})
         end)
     "#,
         )
         .into_function()?;
     for journal in ["DELETE", "WAL"] {
-        for write_first in [false, true] {
-            let disk = root.path().join(format!("{journal}-{write_first}.sqlite3"));
+        for mode in ["deferred", "immediate"] {
+            let disk = root.path().join(format!("{journal}-{mode}.sqlite3"));
             let holder = Connection::open(&disk)?;
             holder.pragma_update(None, "journal_mode", journal)?;
-            holder.execute("CREATE TABLE migrations (applied INTEGER NOT NULL)", [])?;
             // Another first run has migrated and not yet committed.
             holder.execute_batch(
                 "BEGIN IMMEDIATE;
                  CREATE TABLE visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL);
-                 INSERT INTO migrations VALUES (1);
                  PRAGMA user_version = 1",
             )?;
             let released = std::thread::spawn(move || {
@@ -1109,10 +1116,10 @@ fn a_migration_that_writes_before_reading_the_version_waits_for_a_concurrent_one
                 holder.execute_batch("COMMIT").unwrap();
             });
             let started = Instant::now();
-            let result = migrate.call::<i64>((&ctx, disk.to_str().unwrap(), write_first));
+            let result = migrate.call::<i64>((&ctx, disk.to_str().unwrap(), mode));
             let waited = started.elapsed();
             released.join().unwrap();
-            if write_first {
+            if mode == "immediate" {
                 // It waited for the lock, then saw the committed version and did nothing.
                 assert_eq!(result?, 1, "{journal}");
                 assert!(
@@ -1120,18 +1127,12 @@ fn a_migration_that_writes_before_reading_the_version_waits_for_a_concurrent_one
                     "{journal}: {waited:?}"
                 );
             } else {
-                // Reading first sees version 0 and fails at once on its first write.
+                // A deferred transaction reads version 0 and fails at once on its first write.
                 let error = result.unwrap_err();
                 assert!(error.to_string().contains("locked"), "{journal}: {error}");
                 assert!(waited < Duration::from_millis(250), "{journal}: {waited:?}");
             }
             assert_eq!(file_pragma::<i64>(&disk, "user_version")?, 1, "{journal}");
-            let applied: i64 = Connection::open(&disk)?.query_row(
-                "SELECT count(*) FROM migrations",
-                [],
-                |row| row.get(0),
-            )?;
-            assert_eq!(applied, 1, "{journal}");
         }
     }
     Ok(())
