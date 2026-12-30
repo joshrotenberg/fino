@@ -41,8 +41,15 @@ fn describe(lua: &Lua, marks: &Table, value: &Value, out: &mut String) {
     }
 }
 
-fn direct_decode(lua: &Lua, marks: &Table, text: &[u8]) -> Option<Value> {
+fn direct_outcome(lua: &Lua, marks: &Table, text: &[u8]) -> decode::Outcome {
     marks::with(lua, marks, |slots| decode::decode(lua, marks, slots, text)).unwrap()
+}
+
+fn direct_decode(lua: &Lua, marks: &Table, text: &[u8]) -> Option<Value> {
+    match direct_outcome(lua, marks, text) {
+        decode::Outcome::Decoded(value) => Some(value),
+        decode::Outcome::Declined(_) => None,
+    }
 }
 
 fn direct_encode(lua: &Lua, marks: &Table, value: &Value) -> Option<Vec<u8>> {
@@ -57,6 +64,10 @@ struct Tally {
     identical: usize,
     /// The direct path declined and the reference raised an error.
     rejected: usize,
+    /// Of those, the errors found from where the direct path stopped.
+    resumed: usize,
+    /// The bytes of those documents, and the bytes the reference parser read.
+    resumed_bytes: (usize, usize),
     /// The direct path declined a document the reference accepts.
     declined: Vec<String>,
     /// The direct path answered differently from the reference.
@@ -68,11 +79,15 @@ struct Tally {
 impl Tally {
     fn assert_agreement(&self, what: &str) {
         println!(
-            "{what}: {} compared, {} identical, {} rejected by both, {} declined to the \
-             reference, {} differed, {} not UTF-8",
+            "{what}: {} compared, {} identical, {} rejected by both ({} from where the direct \
+             path stopped, reading {} of {} bytes again), {} declined to the reference, {} \
+             differed, {} not UTF-8",
             self.compared,
             self.identical,
             self.rejected,
+            self.resumed,
+            self.resumed_bytes.1,
+            self.resumed_bytes.0,
             self.declined.len(),
             self.differed.len(),
             self.not_utf8,
@@ -115,7 +130,34 @@ impl Harness {
         };
         decoding.compared += 1;
         let reference = reference_decode(&self.lua, &self.marks, text);
-        let direct = direct_decode(&self.lua, &self.marks, bytes);
+        let direct = match direct_outcome(&self.lua, &self.marks, bytes) {
+            decode::Outcome::Decoded(value) => Some(value),
+            decode::Outcome::Declined(resume) => {
+                // An error found from the resume point is the reference's own.
+                let resumed = resume.and_then(|resume| {
+                    let read = resume.opening.len() + text.len() - resume.at;
+                    resumed_error(text, &resume).map(|message| (message, read))
+                });
+                match (resumed, &reference) {
+                    (Some((message, read)), Err(reference)) => {
+                        if Error::runtime(&*message).to_string() == reference.to_string() {
+                            decoding.resumed += 1;
+                            decoding.resumed_bytes.0 += text.len();
+                            decoding.resumed_bytes.1 += read;
+                        } else {
+                            decoding
+                                .differed
+                                .push(format!("{name}: resumed {message} != {reference}"));
+                        }
+                    }
+                    (Some((message, _)), Ok(_)) => decoding
+                        .differed
+                        .push(format!("{name}: resumed {message} in a valid document")),
+                    (None, _) => {}
+                }
+                None
+            }
+        };
         // The public function must behave as the reference alone would.
         let public = self
             .decode
@@ -722,10 +764,29 @@ fn the_direct_codec_agrees_with_the_reference_on_the_built_in_corpus() {
         );
     }
 
+    // Every prefix of documents with line feeds, nesting and each kind of
+    // token: the reference names a different line and column for most.
+    for (name, seed) in &seeds {
+        if seed.len() > 1_500 || !seed.contains(&b'\n') {
+            continue;
+        }
+        for length in 0..seed.len() {
+            harness.document(
+                &format!("{length} bytes of {name}"),
+                &seed[..length],
+                &mut decoding,
+                &mut encoding,
+            );
+        }
+    }
+
     decoding.assert_agreement("decode");
     encoding.assert_agreement("encode");
     assert!(decoding.identical > 20_000, "{}", decoding.identical);
     assert!(decoding.rejected > 5_000, "{}", decoding.rejected);
+    // The rest fail in the document's first token or are left whole to the
+    // reference parser.
+    assert!(decoding.resumed > 15_000, "{}", decoding.resumed);
     assert!(encoding.declined.is_empty(), "{:?}", encoding.declined);
 }
 
@@ -751,6 +812,69 @@ fn the_direct_codec_agrees_with_the_reference_on_external_documents() {
     }
     decoding.assert_agreement("decode");
     encoding.assert_agreement("encode");
+}
+
+#[test]
+fn a_document_that_fails_at_its_end_is_not_parsed_twice() {
+    let harness = Harness::new();
+    let row =
+        "{\"id\": 7, \"tags\": [\"a\", [], {}],\n \"name\": \"n\\u00e9\", \"score\": 1.5e3},\n";
+    let rows = row.repeat(20_000);
+    // What follows the rows, and how many bytes the reference parser may read
+    // to name the error: the opening that stands in for the rows, then the
+    // item that fails.
+    for (ending, bound) in [
+        ("{}}", 16),
+        ("{}", 16),
+        ("{\"last\": [1, 2, {\"deep\": tru}]}]", 48),
+        ("[[[[\"unterminated]]]]]", 48),
+        ("1] trailing", 16),
+        ("\"\\ud800\"]", 24),
+        ("01]", 16),
+        ("", 16),
+    ] {
+        let document = format!("[\n{rows}{ending}");
+        let decode::Outcome::Declined(Some(resume)) =
+            direct_outcome(&harness.lua, &harness.marks, document.as_bytes())
+        else {
+            panic!("{ending:?}: expected a resume point");
+        };
+        let read = resume.opening.len() + document.len() - resume.at;
+        assert!(
+            read <= bound,
+            "{ending:?}: the reference parser reads {read} bytes"
+        );
+        let reference = reference_decode(&harness.lua, &harness.marks, &document).unwrap_err();
+        let resumed = resumed_error(&document, &resume).expect(ending);
+        assert_eq!(
+            Error::runtime(resumed).to_string(),
+            reference.to_string(),
+            "{ending:?}"
+        );
+        let public = harness
+            .decode
+            .call::<Value>(document.as_str())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            public.starts_with(&reference.to_string()),
+            "{ending:?}: {public}"
+        );
+        assert!(reference.to_string().contains(" at line 40"), "{reference}");
+    }
+
+    // A valid document that the direct path leaves to the reference parser
+    // has no resume point, so nothing of it is parsed a third time.
+    for document in [
+        "[1, {\"a\": 1, \"a\": 2}]",
+        "[1, 1e1000]",
+        "[1, 12345678901234567890]",
+    ] {
+        assert!(matches!(
+            direct_outcome(&harness.lua, &harness.marks, document.as_bytes()),
+            decode::Outcome::Declined(None)
+        ));
+    }
 }
 
 /// Luau expressions whose values exercise the encoder beyond what a decoded

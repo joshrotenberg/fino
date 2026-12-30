@@ -1,10 +1,15 @@
 //! JSON text straight onto the Luau stack, with no intermediate tree.
 //!
 //! This parser only answers for documents it fully accepts. On anything else
-//! it declines, and the caller reruns the reference path, which owns every
+//! it declines, and the caller asks the reference parser, which owns every
 //! error message. It therefore has to be at least as strict as `serde_json`
 //! and must build exactly the tables the reference path builds: the same
 //! capacities, the same insertion order and the same array marks.
+//!
+//! A document that fails near its end would cost the reference parser the
+//! whole text again. When this parser declines at something it takes for a
+//! syntax error, it says where the reference parser would stand at the last
+//! separator before that: see [`Resume`].
 use std::{ffi::c_void, os::raw::c_int};
 
 use mlua::{Error, Lua, Table, Value, ffi};
@@ -67,9 +72,57 @@ struct Frame {
     keys: usize,
 }
 
+/// What the reference parser expects at [`Decoder::resume_at`]. Everything
+/// before that offset is accepted, and `Decoder::frames` are the containers
+/// open there.
+#[derive(Clone, Copy)]
+enum Expect {
+    /// The document's value. Nothing has been read.
+    Document,
+    /// The first element after an array's `[`, or its `]`.
+    FirstElement,
+    /// The element after an array's `,`.
+    Element,
+    /// The first key after an object's `{`, or its `}`.
+    FirstKey,
+    /// The key after an object's `,`.
+    Key,
+    /// The value after a key's `:`.
+    Field,
+    /// What follows a complete value: a separator, the innermost container's
+    /// end, or the end of the document.
+    Separator,
+}
+
+/// Where the reference parser can take over from a declined pass, and a text
+/// that puts it in the state it would have there.
+///
+/// `serde_json` keeps three things as it parses: the containers it is inside,
+/// whether the innermost has had an element, and its distance from the
+/// recursion limit. `opening` holds as many containers, in the same order,
+/// with empty strings in place of what they held. It has no line feed.
+pub(super) struct Resume {
+    /// JSON to parse in place of the text before `at`.
+    pub opening: String,
+    /// Offset in the document of the first byte that still has to be parsed.
+    pub at: usize,
+}
+
+pub(super) enum Outcome {
+    Decoded(Value),
+    /// The reference path decides. It may start from the resume point when
+    /// there is one, as long as it then finds an error.
+    Declined(Option<Resume>),
+}
+
 struct Decoder<'a> {
     text: &'a [u8],
     at: usize,
+    /// See [`Expect`].
+    resume_at: usize,
+    expect: Expect,
+    /// The pass declined at something that may be valid JSON.
+    unsupported: bool,
     frames: Vec<Frame>,
     /// Interned key strings of every open object, for duplicate detection.
     keys: Vec<*const c_void>,
@@ -82,16 +135,19 @@ struct Decoder<'a> {
 }
 
 /// Decode `text`, which the caller has validated as UTF-8 within the size
-/// limit. `None` means the reference path must decide.
+/// limit.
 pub(super) fn decode(
     lua: &Lua,
     holder: &Table,
     marks: &mut Slots,
     text: &[u8],
-) -> mlua::Result<Option<Value>> {
+) -> mlua::Result<Outcome> {
     let mut decoder = Decoder {
         text,
         at: 0,
+        resume_at: 0,
+        expect: Expect::Document,
+        unsupported: false,
         frames: Vec::new(),
         keys: Vec::new(),
         marks,
@@ -121,15 +177,69 @@ pub(super) fn decode(
     if let Some(error) = decoder.interrupted {
         return Err(error);
     }
-    Ok(accepted.then_some(value))
+    Ok(if accepted {
+        Outcome::Decoded(value)
+    } else {
+        Outcome::Declined(decoder.resume())
+    })
 }
 
 impl Decoder<'_> {
+    /// Note what the reference parser expects at the cursor.
+    #[inline]
+    fn expect(&mut self, expect: Expect) {
+        self.resume_at = self.at;
+        self.expect = expect;
+    }
+
+    /// Decline at something that the reference parser may accept.
+    #[cold]
+    fn unsupported<T>(&mut self) -> Option<T> {
+        self.unsupported = true;
+        None
+    }
+
+    /// Where the reference parser can take over, if that saves it anything.
+    fn resume(&self) -> Option<Resume> {
+        if self.unsupported || self.interrupted.is_some() {
+            return None;
+        }
+        let (outer, innermost) = match self.expect {
+            Expect::Document => return None,
+            Expect::Separator => match self.frames.split_last() {
+                None => (&self.frames[..], "\"\""),
+                Some((frame, outer)) if frame.object => (outer, "{\"\":\"\""),
+                Some((_, outer)) => (outer, "[\"\""),
+            },
+            expect => {
+                let (_, outer) = self.frames.split_last()?;
+                let innermost = match expect {
+                    Expect::FirstElement => "[",
+                    Expect::Element => "[\"\",",
+                    Expect::FirstKey => "{",
+                    Expect::Key => "{\"\":\"\",",
+                    _ => "{\"\":",
+                };
+                (outer, innermost)
+            }
+        };
+        let mut opening = String::with_capacity(4 * outer.len() + innermost.len());
+        for frame in outer {
+            opening.push_str(if frame.object { "{\"\":" } else { "[" });
+        }
+        opening.push_str(innermost);
+        Some(Resume {
+            opening,
+            at: self.resume_at,
+        })
+    }
+
     /// Leaves the decoded document in slot 2 when it returns true.
     unsafe fn document(&mut self, state: *mut ffi::lua_State) -> bool {
         // SAFETY: see `decode`. Each container reserves its buffer in `open`.
         unsafe {
             if ffi::lua_checkstack(state, 8) == 0 {
+                self.unsupported = true;
                 return false;
             }
             'value: loop {
@@ -145,6 +255,7 @@ impl Decoder<'_> {
                         if !self.open(state, true) {
                             return false;
                         }
+                        self.expect(Expect::FirstKey);
                         if self.skip_whitespace() != b'}' {
                             if !self.key(state) {
                                 return false;
@@ -160,6 +271,7 @@ impl Decoder<'_> {
                         if !self.open(state, false) {
                             return false;
                         }
+                        self.expect(Expect::FirstElement);
                         if self.skip_whitespace() != b']' {
                             continue 'value;
                         }
@@ -180,6 +292,7 @@ impl Decoder<'_> {
 
                 // The value on top of the stack now belongs to its container.
                 loop {
+                    self.expect(Expect::Separator);
                     self.until_check -= 1;
                     if self.until_check == 0 {
                         self.until_check = CHECK_INTERVAL;
@@ -199,6 +312,7 @@ impl Decoder<'_> {
                     match self.skip_whitespace() {
                         b',' => {
                             self.at += 1;
+                            self.expect(if object { Expect::Key } else { Expect::Element });
                             if object && !self.key(state) {
                                 return false;
                             }
@@ -211,6 +325,7 @@ impl Decoder<'_> {
                         b'}' if object => {
                             self.at += 1;
                             if !self.close_object(state) {
+                                self.unsupported = true;
                                 return false;
                             }
                         }
@@ -255,6 +370,7 @@ impl Decoder<'_> {
             let slots = self.reserved as c_int * (BUFFERED + 1) + 8;
             // SAFETY: see `decode`.
             if unsafe { ffi::lua_checkstack(state, slots - ffi::lua_gettop(state)) } == 0 {
+                self.unsupported = true;
                 return false;
             }
         }
@@ -289,6 +405,7 @@ impl Decoder<'_> {
             return false;
         }
         self.at += 1;
+        self.expect(Expect::Field);
         true
     }
 
@@ -454,7 +571,7 @@ impl Decoder<'_> {
             while let Some(digit) = text.get(at).filter(|byte| byte.is_ascii_digit()) {
                 // Leave exponents this unusual to the reference path.
                 if at - exponent_start == 3 {
-                    return None;
+                    return self.unsupported();
                 }
                 explicit = explicit * 10 + i32::from(digit - b'0');
                 at += 1;
@@ -474,7 +591,7 @@ impl Decoder<'_> {
         let magnitude = if integer {
             // An integer with more digits is out of range in any case.
             if count > 19 || mantissa > MAX_SAFE_INTEGER as u64 {
-                return None;
+                return self.unsupported();
             }
             mantissa as f64
         } else if count <= 19 && mantissa <= 1 << 53 && (-22..=22).contains(&exponent) {
@@ -486,7 +603,7 @@ impl Decoder<'_> {
             }
         } else if count <= 19 && exponent >= 0 && mantissa > 1 << 53 {
             // At least 2^53, so it has no fractional part and is out of range.
-            return None;
+            return self.unsupported();
         } else if count <= 19 && (-18..0).contains(&exponent) {
             // Here the mantissa exceeds 2^53, so this quotient has at least
             // 57 bits. Its lowest bit can then record a remainder without
@@ -498,18 +615,21 @@ impl Decoder<'_> {
             (quotient | inexact) as f64 * (1.0 / 18_446_744_073_709_551_616.0)
         } else {
             if count > 64 {
-                return None;
+                return self.unsupported();
             }
             // SAFETY: the token is ASCII digits, signs, a point and an `e`.
             let token = unsafe { std::str::from_utf8_unchecked(&text[digits_start..at]) };
-            let parsed: f64 = token.parse().ok()?;
-            if !parsed.is_finite() {
-                return None;
-            }
+            let Some(parsed) = token
+                .parse::<f64>()
+                .ok()
+                .filter(|parsed| parsed.is_finite())
+            else {
+                return self.unsupported();
+            };
             parsed
         };
         if !integer && magnitude.fract() == 0.0 && magnitude > MAX_SAFE_INTEGER as f64 {
-            return None;
+            return self.unsupported();
         }
         Some(if negative { -magnitude } else { magnitude })
     }

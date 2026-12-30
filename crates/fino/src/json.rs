@@ -69,9 +69,16 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
             let direct = marks::with(lua, &marks, |slots| {
                 decode::decode(lua, &marks, slots, text.as_bytes())
             })?;
-            if let Some(value) = direct {
+            let resume = match direct {
+                decode::Outcome::Decoded(value) => {
+                    InterruptHandle::check_active()?;
+                    return Ok(value);
+                }
+                decode::Outcome::Declined(resume) => resume,
+            };
+            if let Some(message) = resume.and_then(|resume| resumed_error(text, &resume)) {
                 InterruptHandle::check_active()?;
-                return Ok(value);
+                return Err(Error::runtime(message));
             }
             reference_decode(lua, &marks, text)
         })?,
@@ -114,6 +121,47 @@ fn reference_decode(lua: &Lua, arrays: &Table, text: &str) -> mlua::Result<Value
     InterruptHandle::check_active()?;
     let parsed = parsed.map_err(|error| Error::runtime(format!("json.decode: {error}")))?;
     decode(lua, arrays, parsed)
+}
+
+/// The reference parser's error for `text`, found without parsing what the
+/// direct pass accepted before `resume`. `None` leaves the whole text to the
+/// reference path: the rest of the document may be valid.
+fn resumed_error(text: &str, resume: &decode::Resume) -> Option<String> {
+    let opening = resume.opening.len();
+    let mut stand_in = String::with_capacity(opening + text.len() - resume.at);
+    stand_in.push_str(&resume.opening);
+    stand_in.push_str(&text[resume.at..]);
+    let error = serde_json::from_str::<Json>(&stand_in).err()?;
+    // serde_json locates an error by its byte offset, as a line and a count
+    // of bytes after that line's start. Find the offset in the stand-in, and
+    // from it the offset and its line and column in the document.
+    let (line, column) = (error.line(), error.column());
+    let message = error.to_string();
+    let code = message.strip_suffix(&format!(" at line {line} column {column}"))?;
+    let line_start = match line.checked_sub(2) {
+        None => 0,
+        Some(earlier) => 1 + line_feeds(stand_in.as_bytes()).nth(earlier)?,
+    };
+    let offset = (line_start + column).checked_sub(opening)? + resume.at;
+    let before = text.as_bytes().get(..offset)?;
+    let line_start = before
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |feed| feed + 1);
+    let line = 1 + line_feeds(&before[..line_start]).count();
+    let column = offset - line_start;
+    Some(format!(
+        "json.decode: {code} at line {line} column {column}"
+    ))
+}
+
+/// The offsets of the line feeds in `bytes`.
+fn line_feeds(bytes: &[u8]) -> impl Iterator<Item = usize> {
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|&(_, &byte)| byte == b'\n')
+        .map(|(offset, _)| offset)
 }
 
 fn reference_encode(lua: &Lua, arrays: &Table, value: Value) -> mlua::Result<Vec<u8>> {
