@@ -17,8 +17,9 @@
 -- Use one cache directory from one run at a time.
 --
 -- The programs `curl`, `tar`, `unzip`, `sha256sum` and `find` do the work on
--- whole archives: `@fino/fs` and `@fino/hash` take a file as one value of at
--- most 16 MiB, and the archives are larger.
+-- whole archives. Fino has no call that writes a download to a file as it
+-- arrives or that reads a tar or zip archive, `@fino/gzip` gives at most 4 MiB
+-- and `@fino/hash` takes at most 16 MiB; the archives are larger.
 local fs = require("@fino/fs")
 local hash = require("@fino/hash")
 local json = require("./ordered-json")

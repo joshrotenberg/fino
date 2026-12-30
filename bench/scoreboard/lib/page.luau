@@ -569,7 +569,7 @@ local function yields_item(results: types.Results, names: {[string]: string}): s
     return "In the tasks rows every task yields to the scheduler twice. Each runtime uses"
         .. ` {escape(results.task_yield_rule)}. Two probes decide which yields qualify, the same for`
         .. " every runtime: three traced tasks must take turns at each yield, and a 5 ms timer set before"
-        .. " a task yields in a loop for 0.2 s must fire during the loop. <code>yield_candidates.py</code>"
+        .. " a task yields in a loop for 0.2 s must fire during the loop. <code>yield_candidates.luau</code>"
         .. " measures every candidate, and the scoreboard repeats both probes for the chosen yield before"
         .. ` it times a row. {table.concat(parts, "; ")}.`
 end

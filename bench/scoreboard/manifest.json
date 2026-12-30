@@ -232,7 +232,7 @@
       "url": "https://raw.githubusercontent.com/miloyip/nativejson-benchmark/478d5727c2a4048e835a29c65adecc7d795360d5/data/twitter.json",
       "sha256": "a08b769f32b95f426cbc3abafcec65c1a19d3eb544d4ddf320eae142c99efc5d",
       "safe_integers": {
-        "about": "the copy every runtime is measured on: each integer literal beyond 2^53 - 1 cut to its first 15 digits by shorten_integers in scoreboard.py, nothing else changed",
+        "about": "the copy every runtime is measured on: each integer literal beyond 2^53 - 1 cut to its first 15 digits by shorten_integers in lib/groups/json.luau, nothing else changed",
         "cut": 197,
         "sha256": "8deb3a9747d564ac8ed22cff83a1d292f32204cfbfecde83d76d49bc4cd503ea"
       }
