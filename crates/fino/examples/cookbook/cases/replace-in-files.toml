@@ -1,0 +1,48 @@
+job = "Files and directories"
+
+[[case]]
+name = "shows the counts and changes nothing"
+args = ["docs", "**/*.md", "http://old.example", "https://new.example"]
+stdout = """
+docs{sep}a.md: 2
+docs{sep}guide{sep}b c.md: 1
+3 to replace in 2 files (add --write)
+"""
+[case.files]
+"docs/a.md" = "http://old.example/x http://old.example\n"
+"docs/guide/b c.md" = "see http://old.example\n"
+"docs/guide/none.md" = "http://older.example\n"
+"docs/page.html" = "http://old.example\n"
+
+[[case]]
+name = "replaces with --write and takes the text as it is"
+args = ["--write", "src", "*.txt", "v1.0 (%d)", "%1 $& v2"]
+files = { "src/a.txt" = "v1.0 (%d)\r\nv1x0 (%d)\nend: v1.0 (%d)", "src/b.txt" = "none" }
+stdout = "src{sep}a.txt: 2\nreplaced 2 in 1 files\n"
+after = { "src/a.txt" = "%1 $& v2\r\nv1x0 (%d)\nend: %1 $& v2" }
+
+[[case]]
+name = "removes the text when NEW is empty"
+args = ["--write", "src", "*.txt", " draft", ""]
+files = { "src/a.txt" = "my draft\n" }
+stdout = "src{sep}a.txt: 1\nreplaced 1 in 1 files\n"
+after = { "src/a.txt" = "my\n" }
+
+[[case]]
+name = "glob without a match"
+args = ["src", "*.md", "a", "b"]
+files = { "src/a.txt" = "a" }
+status = 1
+stderr_contains = "no file in src matches *.md"
+
+[[case]]
+name = "empty search text"
+args = ["src", "*.txt", "", "b"]
+status = 1
+stderr_contains = "OLD must not be empty"
+
+[[case]]
+name = "usage"
+args = ["--write", "src", "*.txt", "a"]
+status = 1
+stderr_contains = "usage: replace-in-files.luau"

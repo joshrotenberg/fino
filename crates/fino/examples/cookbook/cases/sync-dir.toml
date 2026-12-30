@@ -1,0 +1,58 @@
+job = "Files and directories"
+
+[[case]]
+name = "shows the plan and changes nothing"
+args = ["site", "public"]
+files = { "site/a.txt" = "new", "site/b.txt" = "b", "public/a.txt" = "old", "public/z.txt" = "z" }
+stdout = """
+changed: a.txt
+new: b.txt
+extra: z.txt
+2 files to copy (add --write)
+"""
+
+[[case]]
+name = "copies with --write"
+args = ["--write", "site/", "public"]
+stdout = """
+new: css{sep}main page.css
+changed: index.html
+extra: old{sep}z.txt
+copied 2 files
+"""
+[case.files]
+"site/index.html" = "<p>2</p>"
+"site/same.txt" = "same"
+"site/css/main page.css" = "body {}"
+"public/index.html" = "<p>1</p>"
+"public/same.txt" = "same"
+"public/old/z.txt" = "z"
+[case.after]
+"public/index.html" = "<p>2</p>"
+"public/css/main page.css" = "body {}"
+
+[[case]]
+name = "creates the destination"
+args = ["--write", "site", "public"]
+files = { "site/a.txt" = "a" }
+stdout = "new: a.txt\ncopied 1 files\n"
+after = { "public/a.txt" = "a" }
+
+[[case]]
+name = "directory in the place of a file"
+args = ["--write", "site", "public"]
+files = { "site/0.txt" = "0", "site/a" = "a", "public/a/b.txt" = "b" }
+status = 1
+stderr_contains = "is a directory, not a file"
+
+[[case]]
+name = "missing source"
+args = ["--write", "nowhere", "public"]
+status = 1
+stderr_contains = "nowhere"
+
+[[case]]
+name = "usage"
+args = ["--write", "site"]
+status = 1
+stderr_contains = "usage: sync-dir.luau"

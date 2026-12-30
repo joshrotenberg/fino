@@ -1,0 +1,46 @@
+--!strict
+-- fino: script
+-- List the directories that hold no files at any depth, and delete them on request.
+-- `.git` is never entered, because Git needs some of its empty directories.
+-- Usage: fino empty-dirs.luau [--delete] DIRECTORY
+-- Replaces: `find DIRECTORY -mindepth 1 -type d -empty -delete` (shell)
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local path = require("@fino/path")
+local ctx, argv = host.arguments(...)
+
+local delete = argv[1] == "--delete"
+if delete then
+    table.remove(argv, 1)
+end
+if #argv ~= 1 then
+    error("usage: empty-dirs.luau [--delete] DIRECTORY", 0)
+end
+
+-- Inner directories come first, which is the order they have to be deleted in.
+local empty: {string} = {}
+local function isEmpty(directory: string): boolean
+    local result = true
+    for _, entry in fs.list(ctx, directory) do
+        local child = path.join(ctx, directory, entry.name)
+        if entry.kind == "directory" and entry.name ~= ".git" and isEmpty(child) then
+            table.insert(empty, child)
+        else
+            result = false
+        end
+    end
+    return result
+end
+isEmpty(argv[1])
+
+for _, directory in empty do
+    if delete then
+        -- Not recursive, so a file that arrived after the check stops the script.
+        fs.rmdir(ctx, directory)
+    end
+    io.write_line(ctx, directory)
+end
+io.write_line(ctx, if delete
+    then `deleted {#empty} directories`
+    else `{#empty} directories to delete (add --delete)`)

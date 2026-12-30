@@ -1,0 +1,54 @@
+job = "Files and directories"
+
+[[case]]
+name = "prints the whole tree"
+args = ["app"]
+stdout = """
+app
+  README.md
+  empty/
+  src/
+    main.luau
+    net/
+      http server.luau
+3 directories, 3 files
+"""
+[case.files]
+"app/README.md" = ""
+"app/empty/" = ""
+"app/src/main.luau" = ""
+"app/src/net/http server.luau" = ""
+
+[[case]]
+name = "stops at the depth limit"
+args = ["app", "1"]
+files = { "app/a.txt" = "", "app/src/main.luau" = "" }
+stdout = "app\n  a.txt\n  src/\n1 directories, 1 files\n"
+
+[[case]]
+name = "shows the target of a link"
+platforms = ["linux", "macos"]
+args = ["app"]
+files = { "app/releases/2/a.txt" = "" }
+setup = [["ln", "-s", "releases/2", "app/current"]]
+stdout = """
+app
+  current -> releases/2
+  releases/
+    2/
+      a.txt
+2 directories, 2 files
+"""
+
+[[case]]
+name = "depth that is not a number"
+args = [".", "two"]
+status = 1
+stderr_contains = 'DEPTH must be a whole number from 1, not "two"'
+
+[[case]]
+name = "missing directory"
+args = ["nowhere"]
+status = 1
+stdout = "nowhere\n"
+stderr_contains = "nowhere"

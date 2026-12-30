@@ -1,0 +1,49 @@
+job = "Files and directories"
+
+[[case]]
+name = "shows the plan and changes nothing"
+args = ["inbox"]
+files = { "inbox/a.pdf" = "a", "inbox/b.JPG" = "b" }
+stdout = "a.pdf -> pdf/\nb.JPG -> jpg/\n2 files to move (add --write)\n"
+
+[[case]]
+name = "moves with --write"
+args = ["--write", "inbox"]
+stdout = """
+my photo.JPG -> jpg/
+site.tar.gz -> gz/
+two.jpg -> jpg/
+moved 3 files
+"""
+gone = ["inbox/my photo.JPG", "inbox/site.tar.gz", "inbox/two.jpg"]
+[case.files]
+"inbox/my photo.JPG" = "1"
+"inbox/two.jpg" = "2"
+"inbox/site.tar.gz" = "3"
+"inbox/README" = "no extension"
+"inbox/.hidden.txt" = "hidden"
+"inbox/jpg/old.jpg" = "old"
+"inbox/v1.2/notes.txt" = "in a directory"
+[case.after]
+"inbox/jpg/my photo.JPG" = "1"
+"inbox/jpg/two.jpg" = "2"
+"inbox/gz/site.tar.gz" = "3"
+
+[[case]]
+name = "file that is already in the folder"
+args = ["--write", "."]
+files = { "a.pdf" = "a", "b.txt" = "new", "txt/b.txt" = "old" }
+status = 1
+stderr_contains = "b.txt is already in txt"
+
+[[case]]
+name = "file with the name of a folder"
+args = ["--write", "."]
+files = { "a.pdf" = "a", "txt" = "a file", "b.txt" = "b" }
+status = 1
+stderr_contains = 'b.txt needs a folder "txt", but a file has that name'
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: organize-by-type.luau"

@@ -1,0 +1,42 @@
+job = "Files and directories"
+
+[[case]]
+name = "lists inner directories first and deletes nothing"
+args = ["photos"]
+files = { "photos/2024/jan/" = "", "photos/2024/feb/" = "", "photos/2025/a.jpg" = "a" }
+stdout = """
+photos{sep}2024{sep}feb
+photos{sep}2024{sep}jan
+photos{sep}2024
+3 directories to delete (add --delete)
+"""
+
+[[case]]
+name = "deletes with --delete"
+args = ["--delete", "photos"]
+files = { "photos/old trip/raw/" = "", "photos/new/raw/" = "", "photos/new/a.jpg" = "a" }
+stdout = """
+photos{sep}new{sep}raw
+photos{sep}old trip{sep}raw
+photos{sep}old trip
+deleted 3 directories
+"""
+gone = ["photos/old trip", "photos/new/raw"]
+
+[[case]]
+name = "keeps the directory itself and .git"
+args = ["--delete", "work"]
+files = { "work/repo/.git/refs/tags/" = "" }
+stdout = "deleted 0 directories\n"
+
+[[case]]
+name = "missing directory"
+args = ["nowhere"]
+status = 1
+stderr_contains = "nowhere"
+
+[[case]]
+name = "usage"
+args = ["--delete"]
+status = 1
+stderr_contains = "usage: empty-dirs.luau"

@@ -1,0 +1,47 @@
+job = "Files and directories"
+
+[[case]]
+name = "lists the directories and deletes nothing"
+args = ["work"]
+stdout = """
+           5  work{sep}api{sep}target
+           4  work{sep}my site{sep}dist
+           3  work{sep}my site{sep}node_modules
+3 directories to delete, 12 bytes (add --delete)
+"""
+[case.files]
+"work/api/target/debug/app" = "12345"
+"work/api/src/main.rs" = "fn main() {}"
+"work/my site/dist/app.js" = "1234"
+"work/my site/node_modules/a/node_modules/b/b.js" = "123"
+
+[[case]]
+name = "deletes with --delete"
+args = ["--delete", "work"]
+stdout = """
+           2  work{sep}api{sep}target
+deleted 1 directories, 2 bytes
+"""
+gone = ["work/api/target"]
+[case.files]
+"work/api/target/debug/app" = "12"
+"work/api/Cargo.toml" = ""
+"work/notes/target" = "a file"
+
+[[case]]
+name = "leaves a branch directory in .git alone"
+args = ["--delete", "work"]
+files = { "work/.git/refs/heads/dist/fix" = "abc" }
+stdout = "deleted 0 directories, 0 bytes\n"
+
+[[case]]
+name = "missing directory"
+args = ["nowhere"]
+status = 1
+stderr_contains = "nowhere"
+
+[[case]]
+name = "usage"
+args = ["--delete"]
+status = 1
+stderr_contains = "usage: clean-build-dirs.luau"

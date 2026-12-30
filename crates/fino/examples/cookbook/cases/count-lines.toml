@@ -1,0 +1,41 @@
+job = "Files and directories"
+
+[[case]]
+name = "counts lines that are not blank"
+args = ["app"]
+stdout = """
+.rs            2 files        4 lines
+(none)         1 files        1 lines
+.md            1 files        1 lines
+total          4 files        6 lines
+"""
+[case.files]
+"app/main.rs" = "fn main() {\n\n  \t\n    run();\r\n\r\n}"
+"app/src/my lib.rs" = "// one\n"
+"app/README.md" = "\n\n# App\n"
+"app/Makefile" = "all:\n"
+
+[[case]]
+name = "skips binary files and generated directories"
+args = ["app"]
+stdout = """
+.js            1 files        1 lines
+total          1 files        1 lines
+"""
+[case.files]
+"app/a.js" = "a()\n"
+"app/logo.png" = { base64 = "iVBORwAK" }
+"app/node_modules/b/b.js" = "b()\n"
+"app/target/c.js" = "c()\n"
+"app/dist/d.js" = "d()\n"
+"app/.git/config" = "e\n"
+
+[[case]]
+name = "empty directory"
+stdout = "total          0 files        0 lines\n"
+
+[[case]]
+name = "missing directory"
+args = ["nowhere"]
+status = 1
+stderr_contains = "nowhere"

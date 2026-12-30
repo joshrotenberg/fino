@@ -1,0 +1,40 @@
+job = "Files and directories"
+
+[[case]]
+name = "prints path, line number and line"
+args = ["f(x)", "src"]
+stdout = """
+src{sep}a.luau:1:local y = f(x)
+src{sep}a.luau:3:  return f(x) + f(x)
+src{sep}my lib{sep}b.luau:2:f(x)
+"""
+[case.files]
+"src/a.luau" = "local y = f(x)\n\n  return f(x) + f(x)\n"
+"src/my lib/b.luau" = "fx\r\nf(x)\r\n"
+"src/none.luau" = "f(y)\n"
+
+[[case]]
+name = "skips binary files and generated directories"
+args = ["key", "app"]
+stdout = "app{sep}.env:1:key=1\n"
+[case.files]
+"app/.env" = "key=1"
+"app/data.bin" = { base64 = "a2V5AGtleQo=" }
+"app/node_modules/a/index.js" = "key"
+"app/.git/config" = "key"
+
+[[case]]
+name = "no match prints nothing"
+args = ["key"]
+files = { "a.txt" = "lock\n" }
+
+[[case]]
+name = "missing directory"
+args = ["key", "nowhere"]
+status = 1
+stderr_contains = "nowhere"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: search-files.luau"

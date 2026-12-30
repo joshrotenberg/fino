@@ -1,0 +1,40 @@
+job = "Files and directories"
+
+[[case]]
+name = "prints the largest first"
+args = ["data", "2"]
+stdout = """
+        2000  data{sep}logs{sep}old app.log
+          30  data{sep}b.bin
+"""
+[case.files]
+"data/a.txt" = "small"
+"data/b.bin" = { repeat = "abc", times = 10 }
+"data/logs/old app.log" = { repeat = "line\n", times = 400 }
+
+[[case]]
+name = "equal sizes are in path order"
+args = ["data"]
+files = { "data/b.txt" = "22", "data/a.txt" = "11", "data/c.txt" = "" }
+stdout = """
+           2  data{sep}a.txt
+           2  data{sep}b.txt
+           0  data{sep}c.txt
+"""
+
+[[case]]
+name = "no files"
+args = ["data"]
+files = { "data/" = "" }
+
+[[case]]
+name = "count that is not a number"
+args = [".", "ten"]
+status = 1
+stderr_contains = 'COUNT must be a whole number from 1, not "ten"'
+
+[[case]]
+name = "missing directory"
+args = ["nowhere"]
+status = 1
+stderr_contains = "nowhere"

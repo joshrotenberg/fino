@@ -1,0 +1,36 @@
+--!strict
+-- fino: script
+-- Print a directory as an indented tree, down to a depth limit.
+-- Links are shown with their target and not entered.
+-- Usage: fino tree.luau [DIRECTORY] [DEPTH]
+-- Replaces: `tree -L 2 src`, or `find src -maxdepth 2` where `tree` is not installed (shell)
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx, argv = host.arguments(...)
+
+local root = argv[1] or "."
+local depth: number? = nil
+if argv[2] ~= nil then
+    depth = tonumber(argv[2])
+    if depth == nil or depth < 1 or depth % 1 ~= 0 then
+        error(`DEPTH must be a whole number from 1, not "{argv[2]}"`, 0)
+    end
+end
+
+local directories, files = 0, 0
+io.write_line(ctx, root)
+for entry in fs.walk(ctx, root, depth) do
+    local label = entry.name
+    if entry.kind == "directory" then
+        directories += 1
+        label ..= "/"
+    else
+        files += 1
+        if entry.kind == "symlink" then
+            label ..= " -> " .. fs.read_link(ctx, entry.path)
+        end
+    end
+    io.write_line(ctx, string.rep("  ", entry.depth) .. label)
+end
+io.write_line(ctx, `{directories} directories, {files} files`)
