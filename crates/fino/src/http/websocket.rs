@@ -27,7 +27,7 @@ use super::{
     HttpError, Resolver, WorkerSlot, bind_loopback, bytes, endpoint::Endpoint, listen_port, tls,
     worker, worker_permit,
 };
-use crate::{InterruptHandle, task_resources::ResourceOwner};
+use crate::{InterruptHandle, event_loop::Signal, task_resources::ResourceOwner};
 
 const CONNECTIONS: usize = 8;
 const QUEUE: usize = 4;
@@ -53,12 +53,16 @@ struct Peer {
     commands: mpsc::Sender<SendRequest>,
     messages: mpsc::Receiver<Message>,
     failure: Failure,
+    progress: Signal,
 }
 
 struct Session {
     commands: mpsc::Receiver<SendRequest>,
     messages: mpsc::Sender<Message>,
     failure: Failure,
+    /// Fires whenever a task waiting on this socket should look again: a
+    /// message arrived, a send was taken or settled, or the session ended.
+    progress: Signal,
 }
 
 fn socket_config() -> WebSocketConfig {
@@ -76,22 +80,31 @@ impl Session {
             "closed",
             "WebSocket transport was closed",
         ))));
+        let progress = Signal::default();
         (
             Self {
                 commands,
                 messages,
                 failure: failure.clone(),
+                progress: progress.clone(),
             },
             Peer {
                 commands: send,
                 messages: receive,
                 failure,
+                progress,
             },
         )
     }
 
-    async fn run<S: AsyncRead + AsyncWrite + Unpin>(mut self, socket: WebSocketStream<S>) {
+    async fn run<S: AsyncRead + AsyncWrite + Unpin>(self, socket: WebSocketStream<S>) {
+        let progress = self.progress.clone();
+        progress.notify_after(self.exchange(socket)).await;
+    }
+
+    async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(mut self, socket: WebSocketStream<S>) {
         let (mut writer, mut reader) = socket.split();
+        let progress = self.progress.clone();
         let received = async {
             while let Some(message) = reader.next().await {
                 match message? {
@@ -99,6 +112,7 @@ impl Session {
                         if self.messages.send(message).await.is_err() {
                             break;
                         }
+                        progress.notify_all();
                     }
                     Message::Close(_) => return Ok(Finish::PeerClose),
                     _ => {}
@@ -108,6 +122,7 @@ impl Session {
         };
         let sent = async {
             while let Some(request) = self.commands.recv().await {
+                progress.notify_all();
                 let closing = request.message.is_close();
                 let result = writer
                     .send(request.message)
@@ -118,6 +133,7 @@ impl Session {
                 }
                 let failed = result.as_ref().err().cloned();
                 let _ = request.done.send(result);
+                progress.notify_all();
                 if let Some(error) = failed {
                     return Err(error);
                 }
@@ -153,6 +169,7 @@ impl Session {
                 .await;
                 if let Finish::LocalClose(done) = finish {
                     let _ = done.send(Ok(()));
+                    progress.notify_all();
                     Ok(())
                 } else {
                     drained.unwrap_or_else(|_| {
@@ -173,6 +190,7 @@ impl Session {
 impl Peer {
     fn table(self, lua: &Lua, worker: Option<WorkerSlot>) -> mlua::Result<Table> {
         let table = lua.create_table()?;
+        table.raw_set("ready", self.progress.clone())?;
         let mut messages = self.messages;
         let failure = self.failure.clone();
         let finished = worker.clone();
@@ -312,6 +330,7 @@ async fn dial(
     trust: Option<Arc<ClientConfig>>,
     resolver: Resolver,
     ready: oneshot::Sender<PeerResult>,
+    opened: Signal,
 ) {
     let socket = match endpoint.connect(&resolver).await {
         Ok(socket) => socket,
@@ -322,13 +341,13 @@ async fn dial(
     };
     if uri.scheme_str() == Some("wss") {
         match tls::connect(socket, endpoint.server_name(), trust.as_ref()).await {
-            Ok(tls) => upgrade(uri, tls, ready).await,
+            Ok(tls) => upgrade(uri, tls, ready, opened).await,
             Err(error) => {
                 let _ = ready.send(Err(error));
             }
         }
     } else {
-        upgrade(uri, socket, ready).await;
+        upgrade(uri, socket, ready, opened).await;
     }
 }
 
@@ -336,6 +355,7 @@ async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
     uri: Uri,
     stream: S,
     ready: oneshot::Sender<PeerResult>,
+    opened: Signal,
 ) {
     let socket = match client_async_with_config(uri, stream, Some(socket_config())).await {
         Ok((socket, _)) => socket,
@@ -346,6 +366,7 @@ async fn upgrade<S: AsyncRead + AsyncWrite + Unpin>(
     };
     let (session, peer) = Session::pair();
     if ready.send(Ok(peer)).is_ok() {
+        opened.notify_all();
         session.run(socket).await;
     }
 }
@@ -383,13 +404,16 @@ pub(super) fn connect(
             )),
         })?,
     )?;
+    let opened = Signal::default();
+    result.raw_set("ready", opened.clone())?;
     result.set_readonly(true);
     InterruptHandle::check_active()?;
-    worker.start(permit, dial(uri, endpoint, trust, resolver, ready))?;
+    let task = dial(uri, endpoint, trust, resolver, ready, opened.clone());
+    worker.start(permit, opened.notify_after(task))?;
     Ok(result)
 }
 
-async fn serve(listener: StdListener, incoming: mpsc::Sender<PeerResult>) {
+async fn serve(listener: StdListener, incoming: mpsc::Sender<PeerResult>, queued: Signal) {
     let listener = match TcpListener::from_std(listener) {
         Ok(listener) => listener,
         Err(error) => {
@@ -410,6 +434,7 @@ async fn serve(listener: StdListener, incoming: mpsc::Sender<PeerResult>) {
                     }
                 };
                 let incoming = incoming.clone();
+                let queued = queued.clone();
                 active.spawn(async move {
                     let handshake = accept_hdr_async_with_config(socket, |request: &Request, response| {
                         if request.headers().contains_key(header::ORIGIN) {
@@ -423,6 +448,7 @@ async fn serve(listener: StdListener, incoming: mpsc::Sender<PeerResult>) {
                     if let Ok(Ok(socket)) = tokio::time::timeout(Duration::from_secs(10), handshake).await {
                         let (session, peer) = Session::pair();
                         if incoming.send(Ok(peer)).await.is_ok() {
+                            queued.notify_all();
                             session.run(socket).await;
                         }
                     }
@@ -481,7 +507,10 @@ pub(super) fn listen(
             close.close()
         })?,
     )?;
+    let ready = Signal::default();
+    result.raw_set("ready", ready.clone())?;
     result.set_readonly(true);
-    worker.start(permit, serve(listener, incoming))?;
+    let task = serve(listener, incoming, ready.clone());
+    worker.start(permit, ready.notify_after(task))?;
     Ok(result)
 }

@@ -12,6 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::event_loop::SleepWaker;
+
+pub(crate) mod wake;
+
 const REQUESTED: u64 = 1;
 const PENDING: u64 = 2;
 const GENERATION_STEP: u64 = 4;
@@ -27,6 +31,8 @@ struct State {
     // Zero when idle. The upper bits identify the operation, the lower bits
     // record sticky cancellation and a request still to be delivered.
     active: AtomicU64,
+    // Wakes an event loop that sleeps while the operation waits.
+    loop_wake: wake::LoopWake,
 }
 
 #[derive(Default)]
@@ -106,7 +112,9 @@ impl InterruptHandle {
     }
 
     /// Returns whether an active operation was observed, not proof it has stopped.
-    /// This method uses only atomics and is safe to call from a signal handler.
+    /// This method is safe to call from a signal handler: it uses atomics
+    /// and at most one non-blocking `write` to a descriptor the handle owns,
+    /// takes no lock, allocates nothing and leaves `errno` as it found it.
     pub fn request(&self) -> bool {
         let start = self.0.active.load(Ordering::Acquire);
         if start == 0 {
@@ -127,13 +135,21 @@ impl InterruptHandle {
                 Ordering::SeqCst,
             ) {
                 Ok(_) => {
+                    // A busy VM sees its callback at the next safepoint. A
+                    // VM asleep in its event loop sees a readable descriptor.
                     wake_vms(Arc::as_ptr(&self.0));
+                    self.0.loop_wake.signal();
                     return true;
                 }
                 Err(current) => state = current,
             }
         }
         false
+    }
+
+    /// What an event loop watches to learn of a request while it sleeps.
+    pub(crate) fn loop_wake(&self) -> &wake::LoopWake {
+        &self.0.loop_wake
     }
 
     pub fn is_requested(&self) -> bool {
@@ -351,7 +367,8 @@ struct Operation {
     handle: InterruptHandle,
     previous: Option<Active>,
     owns: bool,
-    // Declared last: the timer stops waking VMs once the scope is restored.
+    // Declared last: the timer stops waking VMs and the thread's event loop
+    // once the scope is restored.
     _alarm: Option<Alarm>,
 }
 
@@ -558,7 +575,8 @@ fn wake_vms(owner: *const State) {
 }
 
 /// Wakes connected VMs when a deadline expires, so busy Luau pays nothing
-/// for a deadline until then.
+/// for a deadline until then. It also ends the sleep of the event loop on the
+/// deadline's own thread, which may be waiting there instead of running Luau.
 struct Timer {
     alarms: Mutex<Alarms>,
     changed: Condvar,
@@ -566,10 +584,17 @@ struct Timer {
 
 #[derive(Default)]
 struct Alarms {
-    due: Vec<(u64, Instant)>,
+    due: Vec<Due>,
     last: u64,
     // The time the timer thread sleeps until. None while it waits for an alarm.
     waking_at: Option<Instant>,
+}
+
+struct Due {
+    id: u64,
+    at: Instant,
+    // The event loop of the thread that set the alarm, now or once it has one.
+    sleeper: Option<SleepWaker>,
 }
 
 // Set if the timer thread could not start. VMs then poll active deadlines.
@@ -607,17 +632,24 @@ impl Timer {
         loop {
             let now = Instant::now();
             let mut expired = false;
-            for (_, at) in &mut alarms.due {
-                if *at <= now {
-                    *at = now + DEADLINE_WAKE_INTERVAL;
+            for alarm in &mut alarms.due {
+                if alarm.at <= now {
+                    alarm.at = now + DEADLINE_WAKE_INTERVAL;
                     expired = true;
+                    // The loop bounds its own sleep by the deadline as well.
+                    // This wake covers a caller that did not, and it repeats
+                    // with the alarm, so one that races the loop falling
+                    // asleep is followed by the next.
+                    if let Some(sleeper) = &alarm.sleeper {
+                        sleeper.wake();
+                    }
                 }
             }
             if expired {
                 // The deadline belongs to a thread, whichever handle its VM uses.
                 wake_vms(ptr::null());
             }
-            let next = alarms.due.iter().map(|&(_, at)| at).min();
+            let next = alarms.due.iter().map(|alarm| alarm.at).min();
             alarms.waking_at = next;
             alarms = match next {
                 Some(at) => {
@@ -641,10 +673,11 @@ impl Alarm {
             wake_vms(ptr::null());
             return Self(0);
         }
+        let sleeper = SleepWaker::current();
         let mut alarms = timer.alarms.lock().unwrap();
         alarms.last += 1;
         let id = alarms.last;
-        alarms.due.push((id, at));
+        alarms.due.push(Due { id, at, sleeper });
         if alarms.waking_at.is_none_or(|waking_at| at < waking_at) {
             alarms.waking_at = Some(at);
             timer.changed.notify_one();
@@ -660,7 +693,7 @@ impl Drop for Alarm {
         }
         // The timer may wake once more for this alarm and find nothing due.
         let mut alarms = Timer::get().alarms.lock().unwrap();
-        alarms.due.retain(|&(id, _)| id != self.0);
+        alarms.due.retain(|alarm| alarm.id != self.0);
     }
 }
 
@@ -863,6 +896,104 @@ mod tests {
             "{error}"
         );
         assert!(!completed.get(), "the loop ran past its deadline");
+    }
+
+    // The loop's caller gives it no bound here, so only the timer's wake can
+    // end the sleep. One thread makes its loop before the deadline starts
+    // and the other afterwards, when the alarm already holds the thread's
+    // waker.
+    #[test]
+    fn an_expired_deadline_ends_an_unbounded_sleep_in_the_event_loop() {
+        for loop_first in [true, false] {
+            let slept = thread::spawn(move || {
+                let handle = InterruptHandle::default();
+                let existing = loop_first.then(|| crate::event_loop::EventLoop::current().unwrap());
+                let started = Instant::now();
+                let result = handle.run_until(started + Duration::from_millis(60), || {
+                    let event_loop = match &existing {
+                        Some(event_loop) => event_loop.clone(),
+                        None => crate::event_loop::EventLoop::current().unwrap(),
+                    };
+                    while Instant::now() < started + Duration::from_millis(60) {
+                        event_loop.turn(Duration::from_secs(40), || false);
+                    }
+                    Ok(started.elapsed())
+                });
+                // The scope's exit check reports the deadline that passed.
+                assert!(
+                    result
+                        .unwrap_err()
+                        .downcast_ref::<DeadlineExceeded>()
+                        .is_some()
+                );
+                started.elapsed()
+            })
+            .join()
+            .unwrap();
+            assert!(slept >= Duration::from_millis(60), "{slept:?}");
+            assert!(
+                slept < Duration::from_secs(30),
+                "slept {slept:?} with the loop made first: {loop_first}"
+            );
+        }
+    }
+
+    // A request from another thread lands between the caller's check and
+    // the loop's sleep in some trials. The descriptor it wrote to stays
+    // readable until the loop drains it, so the sleep ends at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_request_made_as_the_loop_falls_asleep_ends_the_sleep() {
+        const TRIALS: u64 = 2_000;
+        let handle = InterruptHandle::default();
+        let event_loop = crate::event_loop::EventLoop::current().unwrap();
+        let _watch = crate::event_loop::InterruptWatch::new(&handle).expect("a descriptor");
+        let trial = Arc::new(AtomicU64::new(0));
+        let done = Arc::new(AtomicBool::new(false));
+        let requester = thread::spawn({
+            let (handle, trial, done) = (handle.clone(), trial.clone(), done.clone());
+            move || {
+                let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+                let mut seen = 0;
+                while !done.load(Ordering::Relaxed) {
+                    let current = trial.load(Ordering::SeqCst);
+                    if current == seen {
+                        hint::spin_loop();
+                        continue;
+                    }
+                    seen = current;
+                    random ^= random << 13;
+                    random ^= random >> 7;
+                    random ^= random << 17;
+                    for step in 0..(random >> 16) % 4096 {
+                        hint::black_box(step);
+                    }
+                    // The operation may have ended already in a late trial.
+                    while !handle.request() && trial.load(Ordering::SeqCst) == seen {
+                        hint::spin_loop();
+                    }
+                }
+            }
+        });
+        for attempt in 0..TRIALS {
+            let started = Instant::now();
+            let result = handle.run(|| -> mlua::Result<()> {
+                trial.fetch_add(1, Ordering::SeqCst);
+                // What the task clock does: check, then sleep, and again.
+                loop {
+                    handle.check()?;
+                    event_loop.turn(Duration::from_secs(40), || false);
+                }
+            });
+            assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
+            let slept = started.elapsed();
+            if slept >= Duration::from_secs(30) {
+                done.store(true, Ordering::Relaxed);
+                panic!("the sleep of trial {attempt} took {slept:?}");
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        requester.join().unwrap();
     }
 
     // The callback clears its slot and then reads the request. A requester

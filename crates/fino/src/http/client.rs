@@ -20,7 +20,7 @@ use super::{
     BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, Resolver, bytes, endpoint::Endpoint, header_table,
     headers, tls, worker, worker_permit,
 };
-use crate::{InterruptHandle, task_resources::ResourceOwner};
+use crate::{InterruptHandle, event_loop::Signal, task_resources::ResourceOwner};
 
 mod redirect;
 
@@ -221,6 +221,8 @@ async fn stream(
     resolver: Resolver,
     ready: oneshot::Sender<Result<Head, HttpError>>,
     chunks: mpsc::Sender<Part>,
+    // The reader's task sleeps until the head or a chunk arrives.
+    progress: Signal,
 ) {
     let (parts, mut body) = match outgoing.response(&resolver).await {
         Ok(response) => response.into_parts(),
@@ -232,6 +234,7 @@ async fn stream(
     if ready.send(Ok((parts.status, parts.headers))).is_err() {
         return;
     }
+    progress.notify_all();
     while let Some(frame) = body.frame().await {
         let mut data = match frame {
             Ok(frame) => match frame.into_data() {
@@ -248,6 +251,7 @@ async fn stream(
             if chunks.send(Ok(part)).await.is_err() {
                 return;
             }
+            progress.notify_all();
         }
     }
 }
@@ -375,8 +379,11 @@ pub(super) fn start(
             close.close()
         })?,
     )?;
+    let progress = Signal::default();
+    connection.raw_set("ready", progress.clone())?;
     connection.set_readonly(true);
     InterruptHandle::check_active()?;
-    worker.start(permit, stream(outgoing, resolver, ready, chunks))?;
+    let task = stream(outgoing, resolver, ready, chunks, progress.clone());
+    worker.start(permit, progress.notify_after(task))?;
     Ok(connection)
 }

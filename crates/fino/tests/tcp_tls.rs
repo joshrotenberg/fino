@@ -254,6 +254,168 @@ end)
     Ok(())
 }
 
+/// Write far more than the socket buffers hold to a peer that starts
+/// reading after `delay`, so the writer has to wait for the socket.
+fn large_tls_write(
+    protocol: &'static rustls::SupportedProtocolVersion,
+    delay: Duration,
+) -> mlua::Result<()> {
+    const BLOCK: &[u8] = b"0123456789abcdef";
+    const BLOCKS: usize = 1024 * 1024;
+    let certificates = Certificates::new("localhost", protocol);
+    let listener = listener()?;
+    let port = listener.local_addr()?.port();
+    let config = certificates.server.clone();
+    let peer = thread::spawn(move || -> io::Result<()> {
+        let mut socket = accept(&listener)?;
+        let mut session = ServerConnection::new(config).unwrap();
+        // A TLS 1.3 server also sends session tickets here, which the
+        // writing client leaves unread.
+        session.complete_io(&mut socket)?;
+        thread::sleep(delay);
+        let mut stream = StreamOwned::new(session, socket);
+        let mut received = Vec::new();
+        stream.read_to_end(&mut received)?;
+        assert_eq!(received.len(), BLOCK.len() * BLOCKS);
+        assert!(received.chunks(BLOCK.len()).all(|chunk| chunk == BLOCK));
+        stream.write_all(received.len().to_string().as_bytes())?;
+        stream.conn.send_close_notify();
+        stream.flush()
+    });
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_tcp_with_ca(&lua, &ctx, certificates.root_pem.as_bytes())?;
+    let script = fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local ctx, port, blocks = ...
+local task = require("@fino/task")
+local tcp = require("@fino/tcp")
+task.with_timeout(ctx, 30, function()
+    task.scope(ctx, function(scope)
+        local stream = tcp.connect(ctx, scope, "localhost", port, {tls = true})
+        local payload = string.rep("0123456789abcdef", blocks)
+        stream.write(payload)
+        stream.shutdown_write()
+        local reply = ""
+        while true do
+            local data = stream.read()
+            if data == nil then
+                break
+            end
+            reply ..= data
+        end
+        assert(reply == tostring(#payload), reply)
+    end)
+end)
+"#,
+    )?;
+    let started = std::time::Instant::now();
+    let cpu = thread_cpu();
+    let result = script.call::<()>((ctx, port, BLOCKS));
+    let used = thread_cpu().zip(cpu).map(|(after, before)| after - before);
+    let observed = peer.join();
+    result?;
+    observed.unwrap()?;
+    // While the peer is not reading, the writer sleeps instead of retrying.
+    // The transfer itself needs a small fraction of a second of CPU.
+    let waited = delay.as_secs_f64();
+    assert!(
+        started.elapsed().as_secs_f64() >= waited,
+        "the peer cannot have read the payload yet"
+    );
+    if let Some(used) = used
+        && waited >= 1.0
+    {
+        assert!(
+            used < waited * 0.5,
+            "writing used {used} s of CPU while the peer waited {waited} s"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn closing_a_tls_1_3_stream_after_its_last_write_delivers_everything() -> mlua::Result<()> {
+    const BLOCKS: usize = 512 * 1024;
+    let certificates = Certificates::new("localhost", &version::TLS13);
+    let listener = listener()?;
+    let port = listener.local_addr()?.port();
+    let config = certificates.server.clone();
+    let peer = thread::spawn(move || -> io::Result<usize> {
+        let mut socket = accept(&listener)?;
+        let mut session = ServerConnection::new(config).unwrap();
+        // The server's session tickets go out here. The client never reads.
+        session.complete_io(&mut socket)?;
+        let mut stream = StreamOwned::new(session, socket);
+        // Read slowly, so the client still has bytes on their way when it
+        // closes the stream.
+        let mut buffer = vec![0; 256 * 1024];
+        let mut received = 0;
+        loop {
+            match stream.read(&mut buffer)? {
+                0 => return Ok(received),
+                count => received += count,
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_tcp_with_ca(&lua, &ctx, certificates.root_pem.as_bytes())?;
+    fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local ctx, port, blocks = ...
+local task = require("@fino/task")
+local tcp = require("@fino/tcp")
+task.with_timeout(ctx, 30, function()
+    task.scope(ctx, function(scope)
+        local stream = tcp.connect(ctx, scope, "localhost", port, {tls = true})
+        stream.write(string.rep("0123456789abcdef", blocks))
+        stream.shutdown_write()
+        stream.close()
+    end)
+end)
+"#,
+    )?
+    .call::<()>((ctx, port, BLOCKS))?;
+    // Everything written arrives, and the stream ends in order.
+    let received = peer.join().unwrap()?;
+    assert_eq!(received, 16 * BLOCKS);
+    Ok(())
+}
+
+/// Seconds of CPU the calling thread has used, where the platform reports it.
+fn thread_cpu() -> Option<f64> {
+    let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;
+    let fields: Vec<&str> = stat.rsplit(')').next()?.split_whitespace().collect();
+    let ticks = |index: usize| fields.get(index)?.parse::<f64>().ok();
+    Some((ticks(11)? + ticks(12)?) / 100.0)
+}
+
+#[test]
+fn a_large_tls_1_2_write_waits_for_a_slow_reader_without_spinning() -> mlua::Result<()> {
+    large_tls_write(&version::TLS12, Duration::from_secs(2))
+}
+
+#[test]
+fn a_large_tls_1_3_write_waits_for_a_slow_reader_without_spinning() -> mlua::Result<()> {
+    large_tls_write(&version::TLS13, Duration::from_secs(2))
+}
+
+#[test]
+fn a_large_tls_write_reaches_a_peer_that_reads_at_once() -> mlua::Result<()> {
+    for protocol in [&version::TLS12, &version::TLS13] {
+        for _ in 0..3 {
+            large_tls_write(protocol, Duration::ZERO)?;
+        }
+    }
+    Ok(())
+}
+
 fn pinned_runner(variable: &str, version: &str) -> PathBuf {
     let path =
         PathBuf::from(std::env::var_os(variable).unwrap_or_else(|| panic!("set {variable}")));

@@ -1,225 +1,1496 @@
+//! The loopback HTTP/1.1 listener.
+//!
+//! Connections live on the VM thread's event loop. A readable socket is
+//! parsed in place and its request queued for `accept`; the Luau handler's
+//! response is framed into the connection's output buffer and written with
+//! one system call when the writer closes. Nothing here blocks or polls.
+
 use std::{
-    convert::Infallible,
-    net::TcpListener as StdListener,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    task::{Context, Poll},
-    time::Duration,
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    io::{self, Read, Write},
+    net::Shutdown,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use http_body_util::{BodyExt, LengthLimitError, Limited};
-use hyper::{
-    HeaderMap, Request, Response, StatusCode,
-    body::{Body, Bytes, Frame, Incoming, SizeHint},
-    server::conn::http1,
-    service::service_fn,
+use hyper::StatusCode;
+use mio::{
+    Interest,
+    net::{TcpListener, TcpStream},
 };
-use hyper_util::rt::{TokioIo, TokioTimer};
-use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value};
-use tokio::{
-    net::TcpListener,
-    sync::{Semaphore, mpsc, oneshot},
-    task::JoinSet,
+use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value, WeakLua};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use super::{HttpError, REQUEST_LIMIT, bind_loopback, headers, listen_port, worker_permit};
+use crate::{
+    HttpLimits, InterruptHandle,
+    event_loop::{EventLoop, Handler, Readiness, Signal},
+    task_resources::ResourceOwner,
 };
 
-use super::{
-    BODY_QUEUE, CHUNK, HttpError, REQUEST_LIMIT, bind_loopback, header_table, headers, listen_port,
-    worker, worker_permit,
-};
-use crate::{InterruptHandle, task_resources::ResourceOwner};
+mod direct;
+mod request;
 
-const CONNECTIONS: usize = 8;
+use request::{Body, Framing, Head, Progress};
 
-struct OutgoingBody(Option<mpsc::Receiver<Bytes>>);
+/// The default number of connections one listener keeps open.
+pub(crate) const DEFAULT_CONNECTIONS: usize = 16 * 1024;
 
-impl Body for OutgoingBody {
-    type Data = Bytes;
-    type Error = Infallible;
+// The largest request head, as in the earlier hyper-based listener.
+const HEAD_LIMIT: usize = 8192 + 4096 * 100;
+/// How long a request head, and then its body, may take to arrive.
+pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a connection may wait between requests.
+pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a peer may take no response bytes before it is closed. A
+/// client that limits its rate can read in bursts many seconds apart.
+pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+// What the system may hold of a connection's unsent output. A socket reports
+// that it can take more once about a third of its buffer has drained, so a
+// small buffer makes a slow reader's progress show at short intervals, and
+// bounds what a peer that stops reading holds outside the process.
+const SEND_BUFFER: usize = 128 * 1024;
+// A request that stays unanswered this long may have been dropped by its
+// handler, which only the collector can tell. See `Server::collect`.
+const COLLECT_FIRST: Duration = Duration::from_secs(1);
+const COLLECT_LIMIT: Duration = Duration::from_secs(60);
+// The collector is then run in slices this long, this far apart. Nothing
+// waits on it for longer than a slice, or than the collector's largest single
+// step, which is the marking of the largest table.
+const COLLECT_SLICE: Duration = Duration::from_millis(1);
+const COLLECT_PAUSE: Duration = Duration::from_millis(3);
+// A value dropped while a cycle is under way can outlive that cycle, so the
+// slices go on until the collector has finished this many.
+const COLLECT_CYCLES: u8 = 2;
+const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
+const ACCEPT_RETRY: Duration = Duration::from_secs(1);
+// Expired connections are collected in batches at most this often.
+const SWEEP_INTERVAL: Duration = Duration::from_millis(250);
+// Request bytes one listener buffers across its connections.
+const BUFFER_BUDGET: usize = 64 * 1024 * 1024;
+// A response body up to this size is sent with its length when the writer
+// closes before the task waits. A larger or slower body is chunked.
+const STAGE_LIMIT: usize = 64 * 1024;
+// Writers wait while a connection holds this much unsent output.
+const HIGH_WATER: usize = 256 * 1024;
+const LOW_WATER: usize = 64 * 1024;
+/// The default for the unsent response bytes one listener holds.
+pub(crate) const OUTPUT_BUFFER: usize = 256 * 1024 * 1024;
+// A body write shorter than this joins the writes around it in one chunk.
+const COALESCE: usize = 4096;
+const SCRATCH: usize = 16 * 1024;
+const RETAINED_BUFFER: usize = 16 * 1024;
+const LISTENER: usize = 0;
+const SLOT_BITS: u32 = 24;
+const SERIAL_LIMIT: u64 = 1 << 29;
 
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        match self.0.as_mut() {
-            Some(body) => body
-                .poll_recv(context)
-                .map(|data| data.map(|data| Ok(Frame::data(data)))),
-            None => Poll::Ready(None),
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Phase {
+    /// Waiting for a request or reading its head.
+    Head,
+    /// Reading the request body.
+    Body,
+    /// A complete request waits for `accept`.
+    Queued,
+    /// The handler holds the exchange and has not responded.
+    Pending,
+    /// The response head is buffered and its framing is still open.
+    Staged,
+    /// The response is being streamed in chunks or until close.
+    Streaming,
+    /// The remaining output is flushed, then the connection closes.
+    Closing,
+    /// Output is finished. The peer has a moment to close its side.
+    Lingering,
+}
+
+struct Connection {
+    socket: TcpStream,
+    phase: Phase,
+    /// The exchange Luau may answer, or zero.
+    exchange: u64,
+    /// The exchange Luau answered last.
+    answered: u64,
+    /// Bytes read from the socket. The current request starts at `start`.
+    input: Vec<u8>,
+    start: usize,
+    /// How far the head search has looked, relative to `start`.
+    scanned: usize,
+    head: Head,
+    body: Body,
+    /// The socket may hold more input than was read.
+    readable: bool,
+    out: Vec<u8>,
+    sent: usize,
+    /// Response body bytes that are not framed yet: all of them until the
+    /// framing is chosen, and afterwards short writes that share a chunk.
+    stage: Vec<u8>,
+    /// The connection is in the list of those to flush before the next poll.
+    dirty: bool,
+    /// The unsent bytes counted in the listener's total.
+    counted: usize,
+    keep_alive: bool,
+    chunked: bool,
+    /// The response has no body: a HEAD request or a 204 or 304 status.
+    bodiless: bool,
+    throttled: bool,
+    /// The peer closed its sending side. Input is read through to its end.
+    half_closed: bool,
+    /// When the current phase gives up on the peer.
+    deadline: Option<Instant>,
+    /// The socket took everything offered since it last reported room.
+    writable: bool,
+    /// When unsent output that the peer is not taking gives up on it.
+    stall: Option<Instant>,
+    /// What the system still held for the peer when `stall` was set.
+    held: Option<usize>,
+    /// The collection period in which Luau took the current exchange.
+    period: u32,
+}
+
+impl Connection {
+    fn new(socket: TcpStream, deadline: Option<Instant>) -> Self {
+        Self {
+            socket,
+            phase: Phase::Head,
+            exchange: 0,
+            answered: 0,
+            input: Vec::new(),
+            start: 0,
+            scanned: 0,
+            head: Head::default(),
+            body: Body::default(),
+            readable: false,
+            out: Vec::new(),
+            sent: 0,
+            stage: Vec::new(),
+            dirty: false,
+            counted: 0,
+            keep_alive: true,
+            chunked: false,
+            bodiless: false,
+            throttled: false,
+            half_closed: false,
+            writable: true,
+            deadline,
+            stall: None,
+            held: None,
+            period: 0,
         }
     }
 
-    fn size_hint(&self) -> SizeHint {
-        if self.0.is_some() {
-            SizeHint::default()
+    fn unsent(&self) -> usize {
+        self.out.len() - self.sent + self.stage.len()
+    }
+
+    /// Output waits for the peer. Its next request waits too, so a peer
+    /// that sends requests without reading responses holds one response.
+    fn blocked(&self) -> bool {
+        self.sent < self.out.len()
+    }
+
+    /// Before `more` bytes join the output, drop the bytes already sent if
+    /// the buffer would otherwise grow. A response that the peer never quite
+    /// catches up with then stays within what a writer may leave unsent.
+    fn reclaim(&mut self, more: usize) {
+        if self.sent > 0 && self.out.len() + more > self.out.capacity() {
+            self.out.drain(..self.sent);
+            self.sent = 0;
+        }
+    }
+
+    /// Frame the body bytes that waited to share a chunk.
+    fn frame(&mut self) {
+        if self.chunked {
+            push_chunk(&mut self.out, &self.stage);
         } else {
-            SizeHint::with_exact(0)
+            self.out.extend_from_slice(&self.stage);
         }
+        self.stage.clear();
     }
 }
 
-struct Exchange {
-    method: String,
-    target: String,
-    headers: HeaderMap,
-    body: Bytes,
-    respond: oneshot::Sender<Response<OutgoingBody>>,
+struct State {
+    listener: Option<TcpListener>,
+    connections: Vec<Option<Box<Connection>>>,
+    free: Vec<usize>,
+    live: usize,
+    limits: HttpLimits,
+    /// Slots whose complete request waits for `accept`.
+    queue: VecDeque<usize>,
+    /// Request bytes held in connection buffers.
+    buffered: usize,
+    /// Connections that stopped reading while the budget was spent.
+    stalled: Vec<usize>,
+    /// Connections with streamed output to send before the next poll. A
+    /// connection is listed once, whatever number of writes it took.
+    dirty: Vec<usize>,
+    flush_requested: bool,
+    /// Response bytes held unsent across all connections.
+    output: usize,
+    /// A writer waits because `output` reached the listener's limit.
+    capped: bool,
+    /// The listener stopped accepting at the connection limit.
+    full: bool,
+    failure: Option<HttpError>,
+    closed: bool,
+    serial: u64,
+    sweep: Option<Instant>,
+    accept_retry: Option<Instant>,
+    /// When to look for exchanges that have stayed open, and how long after
+    /// that to look again.
+    collect: Option<Instant>,
+    collect_after: Duration,
+    period: u32,
+    /// Cycles the collector has yet to finish for the listener, and when
+    /// its next slice runs.
+    cycles: u8,
+    slice: Option<Instant>,
+    date: (u64, [u8; 29]),
+    scratch: Box<[u8; SCRATCH]>,
+    /// The listener's place among the provider's workers, until it closes.
+    permit: Option<OwnedSemaphorePermit>,
 }
 
-fn empty(status: StatusCode) -> Response<OutgoingBody> {
-    let mut response = Response::new(OutgoingBody(None));
-    *response.status_mut() = status;
-    response
+struct Server {
+    event_loop: Rc<EventLoop>,
+    lua: WeakLua,
+    index: Cell<usize>,
+    state: RefCell<State>,
+    /// A request was queued, or the listener closed or failed.
+    accept: Signal,
+    /// A connection's unsent output fell below the low-water mark.
+    drained: Signal,
+    /// Exchanges whose Luau handles were collected. See [`Guard`].
+    abandoned: RefCell<Vec<u64>>,
+    /// A reused buffer for the field lines of a response head.
+    lines: Cell<Vec<u8>>,
 }
 
-async fn exchange(
-    request: Request<Incoming>,
-    incoming: mpsc::Sender<Result<Exchange, HttpError>>,
-) -> Response<OutgoingBody> {
-    let (parts, stream) = request.into_parts();
-    let body = match tokio::time::timeout(
-        Duration::from_secs(10),
-        Limited::new(stream, REQUEST_LIMIT).collect(),
-    )
-    .await
-    {
-        Ok(Ok(body)) => body.to_bytes(),
-        Ok(Err(error)) if error.is::<LengthLimitError>() => {
-            return empty(StatusCode::PAYLOAD_TOO_LARGE);
-        }
-        Ok(Err(_)) => return empty(StatusCode::BAD_REQUEST),
-        Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
-    };
-    let (respond, response) = oneshot::channel();
-    let pending = Exchange {
-        method: parts.method.to_string(),
-        target: parts.uri.to_string(),
-        headers: parts.headers,
-        body,
-        respond,
-    };
-    if incoming.send(Ok(pending)).await.is_err() {
-        return empty(StatusCode::SERVICE_UNAVAILABLE);
-    }
-    response
-        .await
-        .unwrap_or_else(|_| empty(StatusCode::SERVICE_UNAVAILABLE))
+/// Ends an exchange when Luau drops its handle without finishing it: an
+/// unanswered request gets a 503 and an open response body ends.
+struct Guard {
+    server: Rc<Server>,
+    id: u64,
 }
 
-async fn serve(listener: StdListener, incoming: mpsc::Sender<Result<Exchange, HttpError>>) {
-    let listener = match TcpListener::from_std(listener) {
-        Ok(listener) => listener,
-        Err(error) => {
-            let _ = incoming.send(Err(HttpError::new("listen", error))).await;
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let server = &self.server;
+        // The collector can run inside a call that has the state borrowed.
+        if let Ok(mut state) = server.state.try_borrow_mut()
+            && state.exchange(self.id).is_none()
+        {
             return;
         }
+        server.abandoned.borrow_mut().push(self.id);
+        server.event_loop.before_poll(server.index.get());
+    }
+}
+
+fn would_block(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::WouldBlock
+}
+
+fn interrupted(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::Interrupted
+}
+
+/// Format seconds since the Unix epoch as an IMF-fixdate.
+fn http_date(seconds: u64) -> [u8; 29] {
+    const DAYS: [&[u8; 3]; 7] = [b"Thu", b"Fri", b"Sat", b"Sun", b"Mon", b"Tue", b"Wed"];
+    const MONTHS: [&[u8; 3]; 12] = [
+        b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun", b"Jul", b"Aug", b"Sep", b"Oct", b"Nov",
+        b"Dec",
+    ];
+    let days = seconds / 86_400;
+    let second = seconds % 86_400;
+    // Civil date from a day count, after Howard Hinnant's algorithm.
+    let shifted = days + 719_468;
+    let era = shifted / 146_097;
+    let day_of_era = shifted % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
     };
-    let mut active = JoinSet::new();
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    let mut text = *b"Thu, 01 Jan 1970 00:00:00 GMT";
+    let two = |out: &mut [u8], value: u64| {
+        out[0] = b'0' + (value / 10 % 10) as u8;
+        out[1] = b'0' + (value % 10) as u8;
+    };
+    text[..3].copy_from_slice(DAYS[(days % 7) as usize]);
+    two(&mut text[5..7], day);
+    text[8..11].copy_from_slice(MONTHS[(month - 1) as usize]);
+    two(&mut text[12..14], year / 100);
+    two(&mut text[14..16], year);
+    two(&mut text[17..19], second / 3600);
+    two(&mut text[20..22], second / 60 % 60);
+    two(&mut text[23..25], second % 60);
+    text
+}
+
+fn push_decimal(out: &mut Vec<u8>, mut value: usize) {
+    let mut digits = [0u8; 20];
+    let mut at = digits.len();
     loop {
-        tokio::select! {
-            accepted = listener.accept(), if active.len() < CONNECTIONS => {
-                let socket = match accepted {
-                    Ok((socket, _)) => socket,
-                    Err(error) if matches!(error.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::ConnectionAborted) => continue,
-                    Err(error) => {
-                        let _ = incoming.send(Err(HttpError::new("accept", error))).await;
+        at -= 1;
+        digits[at] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&digits[at..]);
+}
+
+fn push_chunk(out: &mut Vec<u8>, data: &[u8]) {
+    if data.is_empty() {
+        return;
+    }
+    let mut digits = [0u8; 16];
+    let mut at = digits.len();
+    let mut value = data.len();
+    while value != 0 {
+        at -= 1;
+        digits[at] = b"0123456789abcdef"[value & 15];
+        value >>= 4;
+    }
+    out.extend_from_slice(&digits[at..]);
+    out.extend_from_slice(b"\r\n");
+    out.extend_from_slice(data);
+    out.extend_from_slice(b"\r\n");
+}
+
+fn header_name_byte(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte | 0x20),
+        b'a'..=b'z' | b'0'..=b'9' => Some(byte),
+        b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_'
+        | b'`' | b'|' | b'~' => Some(byte),
+        _ => None,
+    }
+}
+
+/// Append one `name: value` line. Returns false, with nothing appended, for a
+/// field the provider rejects.
+fn push_field(out: &mut Vec<u8>, name: &[u8], value: &[u8]) -> bool {
+    let line = out.len();
+    for &byte in name {
+        let Some(byte) = header_name_byte(byte) else {
+            out.truncate(line);
+            return false;
+        };
+        out.push(byte);
+    }
+    if matches!(
+        &out[line..],
+        b"" | b"host"
+            | b"connection"
+            | b"content-length"
+            | b"transfer-encoding"
+            | b"upgrade"
+            | b"trailer"
+    ) || !value
+        .iter()
+        .all(|&byte| byte == b'\t' || (byte >= b' ' && byte != 0x7f))
+    {
+        out.truncate(line);
+        return false;
+    }
+    out.extend_from_slice(b": ");
+    out.extend_from_slice(value);
+    out.extend_from_slice(b"\r\n");
+    true
+}
+
+/// Validate a handler's fields and return their lines in the given order.
+fn response_fields(fields: Value) -> mlua::Result<Vec<u8>> {
+    headers(fields.clone())?;
+    let mut lines = Vec::new();
+    if let Value::Table(rows) = fields {
+        for row in rows.sequence_values::<Table>() {
+            let row = row?;
+            let name: LuaString = row.raw_get("name")?;
+            let value: LuaString = row.raw_get("value")?;
+            push_field(&mut lines, &name.as_bytes(), &value.as_bytes());
+        }
+    }
+    Ok(lines)
+}
+
+fn response_status(status: Value) -> mlua::Result<StatusCode> {
+    match status {
+        Value::Integer(value) if (200..=599).contains(&value) => {
+            StatusCode::from_u16(value as u16).map_err(|error| HttpError::lua("invalid", error))
+        }
+        _ => Err(HttpError::lua(
+            "invalid",
+            "response status must be an integer between 200 and 599",
+        )),
+    }
+}
+
+fn push_status(out: &mut Vec<u8>, status: StatusCode) {
+    out.extend_from_slice(b"HTTP/1.1 ");
+    out.extend_from_slice(status.as_str().as_bytes());
+    out.push(b' ');
+    out.extend_from_slice(status.canonical_reason().unwrap_or("Status").as_bytes());
+    out.extend_from_slice(b"\r\n");
+}
+
+/// A request handed to Luau: its exchange id, method, target, header rows
+/// and body.
+type Taken = (u64, LuaString, LuaString, Table, LuaString);
+
+enum Written {
+    Accepted(usize),
+    Full,
+    Closed,
+}
+
+impl State {
+    /// The connection whose request is next in line for `accept`.
+    fn front(&mut self) -> Option<usize> {
+        while let Some(&slot) = self.queue.front() {
+            // A connection can close, and its slot be reused, while queued.
+            if matches!(&self.connections[slot], Some(connection) if connection.phase == Phase::Queued)
+            {
+                return Some(slot);
+            }
+            self.queue.pop_front();
+        }
+        None
+    }
+
+    /// The id the next exchange on `slot` will carry.
+    fn next_id(&self, slot: usize) -> u64 {
+        ((self.serial % (SERIAL_LIMIT - 1) + 1) << SLOT_BITS) | slot as u64
+    }
+
+    /// The connection that still serves exchange `id`.
+    fn exchange(&mut self, id: u64) -> Option<(usize, &mut Connection)> {
+        let slot = (id & ((1 << SLOT_BITS) - 1)) as usize;
+        let connection = self.connections.get_mut(slot)?.as_mut()?;
+        (connection.exchange == id >> SLOT_BITS).then_some((slot, &mut **connection))
+    }
+
+    fn date(&mut self) -> [u8; 29] {
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        if self.date.0 != seconds {
+            self.date = (seconds, http_date(seconds));
+        }
+        self.date.1
+    }
+}
+
+impl Server {
+    fn token(&self, sub: usize) -> mio::Token {
+        EventLoop::token(self.index.get(), sub)
+    }
+
+    /// Wake the loop for the earliest connection deadline, in batches. A
+    /// limit too long for the clock gives no deadline, and nothing to watch.
+    fn watch(&self, state: &mut State, deadline: Option<Instant>) {
+        if let Some(deadline) = deadline
+            && state.sweep.is_none_or(|sweep| deadline < sweep)
+        {
+            state.sweep = Some(deadline);
+            self.arm_timer(state);
+        }
+    }
+
+    /// Bring the listener's count of unsent bytes up to date with `slot`.
+    fn account(&self, state: &mut State, slot: usize) {
+        let Some(connection) = state.connections[slot].as_mut() else {
+            return;
+        };
+        let unsent = connection.unsent();
+        state.output = state.output + unsent - connection.counted;
+        connection.counted = unsent;
+        self.uncap(state);
+    }
+
+    /// Let writers go on once the listener holds clearly less than its limit.
+    fn uncap(&self, state: &mut State) {
+        if state.capped && state.output <= state.limits.server_output_buffer / 4 * 3 {
+            state.capped = false;
+            self.drained.notify_all();
+        }
+    }
+
+    fn arm_timer(&self, state: &State) {
+        let next = [state.sweep, state.accept_retry, state.collect, state.slice]
+            .into_iter()
+            .flatten()
+            .min();
+        self.event_loop.set_timer(self.index.get(), next);
+    }
+
+    fn request_flush(&self, state: &mut State, slot: usize) {
+        if let Some(connection) = state.connections[slot].as_mut()
+            && !connection.dirty
+        {
+            connection.dirty = true;
+            state.dirty.push(slot);
+        }
+        if !state.flush_requested {
+            state.flush_requested = true;
+            self.event_loop.before_poll(self.index.get());
+        }
+    }
+
+    fn accept_connections(&self, state: &mut State) {
+        loop {
+            if state.live >= state.limits.server_connections {
+                // The backlog keeps later peers until a connection closes.
+                state.full = true;
+                return;
+            }
+            let Some(listener) = &state.listener else {
+                return;
+            };
+            let mut socket = match listener.accept() {
+                Ok((socket, _)) => socket,
+                Err(error) if would_block(&error) => return,
+                Err(error)
+                    if interrupted(&error) || error.kind() == io::ErrorKind::ConnectionAborted =>
+                {
+                    continue;
+                }
+                Err(error) => {
+                    // Out of descriptors or memory. Peers wait in the backlog.
+                    if matches!(error.raw_os_error(), Some(code) if exhausted(code)) {
+                        state.accept_retry = Some(Instant::now() + ACCEPT_RETRY);
+                        self.arm_timer(state);
+                    } else {
+                        state.failure = Some(HttpError::new("accept", error));
+                        state.listener = None;
+                        self.accept.notify_all();
+                    }
+                    return;
+                }
+            };
+            let _ = socket.set_nodelay(true);
+            let slot = state.free.pop().unwrap_or_else(|| {
+                state.connections.push(None);
+                state.connections.len() - 1
+            });
+            if self
+                .event_loop
+                .registry()
+                .register(
+                    &mut socket,
+                    self.token(slot + 1),
+                    Interest::READABLE | Interest::WRITABLE,
+                )
+                .is_err()
+            {
+                state.free.push(slot);
+                continue;
+            }
+            let deadline = after(state.limits.server_read_timeout);
+            state.connections[slot] = Some(Box::new(Connection::new(socket, deadline)));
+            state.live += 1;
+            self.watch(state, deadline);
+        }
+    }
+
+    fn close_connection(&self, state: &mut State, slot: usize) {
+        let Some(mut connection) = state.connections.get_mut(slot).and_then(Option::take) else {
+            return;
+        };
+        let _ = self
+            .event_loop
+            .registry()
+            .deregister(&mut connection.socket);
+        state.buffered -= connection.input.len() + connection.body.len();
+        state.output -= connection.counted;
+        state.free.push(slot);
+        state.live -= 1;
+        // A writer may wait on this connection, for its own output or for
+        // the listener's. It finds the connection gone.
+        if connection.throttled || state.capped {
+            self.drained.notify_all();
+        }
+        drop(connection);
+        self.uncap(state);
+        self.resume(state);
+    }
+
+    /// Continue work that waited for a connection slot or buffer space.
+    fn resume(&self, state: &mut State) {
+        if state.full && state.live < state.limits.server_connections {
+            state.full = false;
+            self.accept_connections(state);
+        }
+        if !state.stalled.is_empty() && state.buffered < BUFFER_BUDGET {
+            for slot in std::mem::take(&mut state.stalled) {
+                self.read(state, slot);
+            }
+        }
+    }
+
+    /// Answer a request the listener rejects, then close the connection.
+    fn reject(&self, state: &mut State, slot: usize, status: StatusCode) {
+        let date = state.date();
+        let Some(connection) = state.connections[slot].as_mut() else {
+            return;
+        };
+        push_status(&mut connection.out, status);
+        connection.out.extend_from_slice(b"date: ");
+        connection.out.extend_from_slice(&date);
+        connection
+            .out
+            .extend_from_slice(b"\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        connection.phase = Phase::Closing;
+        connection.exchange = 0;
+        connection.deadline = None;
+        self.send(state, slot);
+    }
+
+    fn read(&self, state: &mut State, slot: usize) {
+        loop {
+            let Some(connection) = state.connections[slot].as_mut() else {
+                return;
+            };
+            match connection.phase {
+                Phase::Head | Phase::Body => {
+                    if connection.blocked() {
+                        // `proceed` reads on once the output has gone.
+                        connection.readable = true;
                         return;
                     }
-                };
-                let queue = incoming.clone();
-                active.spawn(async move {
-                    let service = service_fn(move |request| {
-                        let queue = queue.clone();
-                        async move { Ok::<_, Infallible>(exchange(request, queue).await) }
-                    });
-                    let _ = http1::Builder::new()
-                        .keep_alive(false)
-                        .timer(TokioTimer::new())
-                        .header_read_timeout(Duration::from_secs(10))
-                        .serve_connection(TokioIo::new(socket), service)
-                        .await;
-                });
+                    if state.buffered >= BUFFER_BUDGET {
+                        connection.readable = true;
+                        state.stalled.push(slot);
+                        return;
+                    }
+                }
+                Phase::Lingering => {}
+                // The request in flight is answered before more input is read.
+                _ => {
+                    connection.readable = true;
+                    return;
+                }
             }
-            _ = active.join_next(), if !active.is_empty() => {}
+            let count = match connection.socket.read(&mut state.scratch[..]) {
+                Ok(0) => return self.close_connection(state, slot),
+                Ok(count) => count,
+                Err(error) if would_block(&error) => {
+                    connection.readable = false;
+                    return;
+                }
+                Err(error) if interrupted(&error) => continue,
+                Err(_) => return self.close_connection(state, slot),
+            };
+            // A short read emptied the socket, and the next change is still
+            // to come, unless the peer has closed: then the end of its input
+            // is already there to read.
+            connection.readable = count == SCRATCH || connection.half_closed;
+            if connection.phase == Phase::Lingering {
+                if !connection.readable {
+                    return;
+                }
+                continue;
+            }
+            let idle =
+                connection.phase == Phase::Head && connection.input.len() == connection.start;
+            connection.input.extend_from_slice(&state.scratch[..count]);
+            state.buffered += count;
+            if idle {
+                // The first bytes of a request start its read timeout.
+                let deadline = after(state.limits.server_read_timeout);
+                connection.deadline = deadline;
+                self.watch(state, deadline);
+            }
+            self.advance(state, slot);
+            let more = state.connections[slot]
+                .as_ref()
+                .is_some_and(|connection| connection.readable);
+            if !more {
+                return;
+            }
+        }
+    }
+
+    /// Parse as much of the buffered input as the connection's phase allows.
+    fn advance(&self, state: &mut State, slot: usize) {
+        loop {
+            let Some(connection) = state.connections[slot].as_mut() else {
+                return;
+            };
+            match connection.phase {
+                Phase::Head => {
+                    let buffer = &mut connection.input[connection.start..];
+                    if buffer.is_empty() {
+                        return;
+                    }
+                    let progress = connection.head.parse(buffer, &mut connection.scanned);
+                    match progress {
+                        Progress::Partial if buffer.len() > HEAD_LIMIT => {
+                            return self.reject(
+                                state,
+                                slot,
+                                StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+                            );
+                        }
+                        Progress::Partial => return,
+                        Progress::Invalid(status) => return self.reject(state, slot, status),
+                        Progress::Complete => {}
+                    }
+                    connection.keep_alive = connection.head.keep_alive;
+                    let framing = connection.head.framing;
+                    if matches!(framing, Framing::Length(length) if length > REQUEST_LIMIT) {
+                        return self.reject(state, slot, StatusCode::PAYLOAD_TOO_LARGE);
+                    }
+                    connection.body.begin(framing, connection.head.length);
+                    connection.phase = Phase::Body;
+                    if !framing.is_empty() {
+                        // The body has its own time to arrive.
+                        let deadline = after(state.limits.server_read_timeout);
+                        connection.deadline = deadline;
+                        self.watch(state, deadline);
+                    }
+                    let Some(connection) = state.connections[slot].as_mut() else {
+                        return;
+                    };
+                    if connection.head.expects_continue && !framing.is_empty() {
+                        connection
+                            .out
+                            .extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
+                        self.send(state, slot);
+                    }
+                }
+                Phase::Body => {
+                    let before = connection.input.len() + connection.body.len();
+                    let progress = connection
+                        .body
+                        .decode(&mut connection.input, connection.start);
+                    let after = connection.input.len() + connection.body.len();
+                    state.buffered = state.buffered + after - before;
+                    match progress {
+                        Progress::Partial => return,
+                        Progress::Invalid(status) => return self.reject(state, slot, status),
+                        Progress::Complete => {}
+                    }
+                    let Some(connection) = state.connections[slot].as_mut() else {
+                        return;
+                    };
+                    connection.phase = Phase::Queued;
+                    connection.deadline = None;
+                    state.queue.push_back(slot);
+                    self.accept.notify();
+                    return;
+                }
+                _ => return,
+            }
+        }
+    }
+
+    /// Write buffered output. Returns false when the connection closed.
+    fn send(&self, state: &mut State, slot: usize) -> bool {
+        let Some(connection) = state.connections[slot].as_mut() else {
+            return false;
+        };
+        let mut progressed = false;
+        // Readiness is reported once per change, so a socket that refused a
+        // write is left alone until it reports room again.
+        while connection.writable && connection.sent < connection.out.len() {
+            match connection.socket.write(&connection.out[connection.sent..]) {
+                Ok(0) => {
+                    self.close_connection(state, slot);
+                    return false;
+                }
+                Ok(count) => {
+                    connection.sent += count;
+                    progressed = true;
+                }
+                Err(error) if would_block(&error) => connection.writable = false,
+                Err(error) if interrupted(&error) => {}
+                Err(_) => {
+                    self.close_connection(state, slot);
+                    return false;
+                }
+            }
+        }
+        if connection.blocked() {
+            // The peer has this long to take more, counted from the last
+            // bytes the socket accepted, in whatever phase the connection is.
+            if progressed || connection.stall.is_none() {
+                connection.held = send_queue(&connection.socket);
+                connection.stall = after(state.limits.server_write_timeout);
+                let stall = connection.stall;
+                self.watch(state, stall);
+            }
+        } else {
+            connection.stall = None;
+            connection.out.clear();
+            connection.sent = 0;
+            if connection.out.capacity() > RETAINED_BUFFER {
+                connection.out = Vec::new();
+            }
+            if connection.phase == Phase::Closing {
+                // Let the peer read the response before the socket goes away.
+                let _ = connection.socket.shutdown(Shutdown::Write);
+                connection.phase = Phase::Lingering;
+                let deadline = Instant::now() + LINGER_TIMEOUT;
+                connection.deadline = Some(deadline);
+                self.watch(state, Some(deadline));
+                self.account(state, slot);
+                self.read(state, slot);
+                return state.connections[slot].is_some();
+            }
+            if connection.phase == Phase::Head && connection.deadline.is_none() {
+                // The response has gone, so the wait for the next request
+                // starts: for the rest of one that has begun to arrive, or
+                // for the first bytes of another.
+                let deadline = after(if connection.input.len() > connection.start {
+                    state.limits.server_read_timeout
+                } else {
+                    state.limits.server_idle_timeout
+                });
+                connection.deadline = deadline;
+                self.watch(state, deadline);
+            }
+        }
+        self.account(state, slot);
+        let Some(connection) = state.connections[slot].as_mut() else {
+            return false;
+        };
+        if connection.throttled && connection.unsent() <= LOW_WATER {
+            connection.throttled = false;
+            self.drained.notify_all();
+        }
+        true
+    }
+
+    /// Whether the peer of a connection whose write timeout has passed took
+    /// anything in that time. The socket reports room only now and then, so
+    /// where the system can say how much it still holds for the peer, a
+    /// smaller amount than before is progress and the timeout starts again.
+    fn taking(&self, state: &mut State, slot: usize, now: Instant) -> Option<Instant> {
+        let timeout = state.limits.server_write_timeout;
+        let connection = state.connections[slot].as_deref_mut()?;
+        let held = send_queue(&connection.socket)?;
+        if held >= connection.held? {
+            return None;
+        }
+        connection.held = Some(held);
+        connection.stall = now.checked_add(timeout);
+        connection.stall
+    }
+
+    /// Choose chunked framing for a response whose writer is still open.
+    fn commit(&self, connection: &mut Connection) {
+        if connection.bodiless {
+            connection.out.extend_from_slice(if connection.keep_alive {
+                b"\r\n".as_slice()
+            } else {
+                b"connection: close\r\n\r\n".as_slice()
+            });
+        } else if connection.head.version == 0 {
+            // HTTP/1.0 has no chunks. The body ends when the connection closes.
+            connection.keep_alive = false;
+            connection
+                .out
+                .extend_from_slice(b"connection: close\r\n\r\n");
+            connection.out.extend_from_slice(&connection.stage);
+        } else {
+            connection.chunked = true;
+            connection.out.extend_from_slice(if connection.keep_alive {
+                b"transfer-encoding: chunked\r\n\r\n".as_slice()
+            } else {
+                b"transfer-encoding: chunked\r\nconnection: close\r\n\r\n".as_slice()
+            });
+            push_chunk(&mut connection.out, &connection.stage);
+        }
+        connection.stage.clear();
+        connection.phase = Phase::Streaming;
+    }
+
+    /// Why `accept` has no request to return, when that is an error.
+    fn check(&self, state: &State) -> mlua::Result<()> {
+        if state.closed {
+            return Err(HttpError::lua("closed", "server is closed"));
+        }
+        match (&state.failure, &state.listener) {
+            (Some(failure), _) => Err(Error::external(failure.clone())),
+            (None, None) => Err(HttpError::lua("closed", "server stopped listening")),
+            (None, Some(_)) => Ok(()),
+        }
+    }
+
+    /// Give the request at the front of the queue to Luau as exchange `id`.
+    /// Luau already holds copies of its strings.
+    fn hand_over(&self, state: &mut State, slot: usize, id: u64) {
+        state.queue.pop_front();
+        state.serial = id >> SLOT_BITS;
+        let Some(connection) = state.connections[slot].as_mut() else {
+            return;
+        };
+        connection.exchange = state.serial;
+        connection.phase = Phase::Pending;
+        connection.period = state.period;
+        // Release the request's bytes. Pipelined input behind it stays.
+        let held = connection.input.len() + connection.body.len();
+        connection.start += connection.body.consumed();
+        connection.body.clear();
+        connection.scanned = 0;
+        if connection.start == connection.input.len() {
+            connection.input.clear();
+            connection.start = 0;
+            if connection.input.capacity() > RETAINED_BUFFER {
+                connection.input = Vec::new();
+            }
+        } else if connection.start >= RETAINED_BUFFER {
+            connection.input.drain(..connection.start);
+            connection.start = 0;
+        }
+        state.buffered -= held - connection.input.len();
+        if state.collect.is_none() {
+            state.collect = Some(Instant::now() + state.collect_after);
+            self.arm_timer(state);
+        }
+        self.resume(state);
+    }
+
+    /// Take up the connection's next request, once its output has gone.
+    fn proceed(&self, state: &mut State, slot: usize) {
+        let waiting = |connection: &Connection| {
+            matches!(connection.phase, Phase::Head | Phase::Body) && !connection.blocked()
+        };
+        if !state.connections[slot].as_deref().is_some_and(waiting) {
+            return;
+        }
+        // A pipelined request may already be buffered, or still in the socket.
+        self.advance(state, slot);
+        let unread = state.connections[slot]
+            .as_deref()
+            .is_some_and(|connection| connection.readable && waiting(connection));
+        if unread {
+            self.read(state, slot);
+        }
+    }
+
+    /// Find requests whose handler dropped them unanswered. Luau frees
+    /// their guards only when it collects, which a VM that allocates little
+    /// rarely does, so a request that has waited for its response through a
+    /// whole period makes the listener run the collector, a slice at a time.
+    /// The periods double while such a request waits, so a handler that
+    /// takes long to respond costs this ever more rarely. A response that
+    /// has started is left to the VM's own collections: it is either a
+    /// stream the script holds open or one it dropped, and its peer has an
+    /// answer either way. Returns whether a request has waited.
+    fn collect(&self, state: &mut State, now: Instant) -> bool {
+        if !state.collect.is_some_and(|at| at <= now) {
+            return false;
+        }
+        let period = state.period;
+        state.period = period.wrapping_add(1);
+        let mut waiting = false;
+        let mut lasting = false;
+        for connection in state.connections.iter().flatten() {
+            if connection.phase == Phase::Pending {
+                waiting = true;
+                lasting |= connection.period != period;
+            }
+        }
+        if lasting {
+            state.collect_after = (state.collect_after * 2).min(COLLECT_LIMIT);
+        } else if !waiting {
+            state.collect_after = COLLECT_FIRST;
+        }
+        state.collect = waiting.then(|| now + state.collect_after);
+        lasting
+    }
+
+    /// The next queued request as `(id, method, target, headers, body)`.
+    fn next(&self, lua: &Lua) -> mlua::Result<Option<Taken>> {
+        let mut state = self.state.borrow_mut();
+        // Clear before looking, so a request queued afterwards is not missed.
+        self.accept.clear();
+        let state = &mut *state;
+        self.reap(state);
+        let Some(slot) = state.front() else {
+            return self.check(state).map(|()| None);
+        };
+        let id = state.next_id(slot);
+        let Some(connection) = state.connections[slot].as_ref() else {
+            return Ok(None);
+        };
+        let request = &connection.input[connection.start..];
+        let head = &connection.head;
+        let method = lua.create_string(head.method(request))?;
+        let target = lua.create_string(head.target(request))?;
+        let fields = lua.create_table_with_capacity(head.fields.len(), 0)?;
+        for (index, (name, value)) in head.fields(request).enumerate() {
+            let row = lua.create_table_with_capacity(0, 2)?;
+            row.raw_set("name", lua.create_string(name)?)?;
+            row.raw_set("value", lua.create_string(value)?)?;
+            fields.raw_set(index + 1, row)?;
+        }
+        let body = lua.create_string(connection.body.bytes(request))?;
+        self.hand_over(state, slot, id);
+        Ok(Some((id, method, target, fields, body)))
+    }
+
+    /// Start the response to a pending exchange. `lines` holds the handler's
+    /// field lines, already checked, so nothing here can fail half way.
+    fn start(&self, state: &mut State, id: u64, status: StatusCode, lines: &[u8]) -> bool {
+        // A handler that sets its own Date is not given a second one.
+        let dated = lines
+            .split(|&byte| byte == b'\n')
+            .any(|line| line.starts_with(b"date:"));
+        let date = (!dated).then(|| state.date());
+        let Some((slot, connection)) = state.exchange(id) else {
+            return false;
+        };
+        if connection.phase != Phase::Pending {
+            return false;
+        }
+        push_status(&mut connection.out, status);
+        if let Some(date) = date {
+            connection.out.extend_from_slice(b"date: ");
+            connection.out.extend_from_slice(&date);
+            connection.out.extend_from_slice(b"\r\n");
+        }
+        connection.out.extend_from_slice(lines);
+        connection.phase = Phase::Staged;
+        connection.chunked = false;
+        connection.bodiless = connection.head.is_head
+            || matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
+        // A handler that waits before closing the writer still sends the head.
+        self.request_flush(state, slot);
+        true
+    }
+
+    fn respond(&self, id: u64, status: Value, fields: Value) -> mlua::Result<()> {
+        let status = response_status(status)?;
+        let lines = response_fields(fields)?;
+        let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        let slot = (id & ((1 << SLOT_BITS) - 1)) as usize;
+        let serial = id >> SLOT_BITS;
+        let started = matches!(
+            state.connections.get(slot),
+            Some(Some(connection))
+                if (connection.exchange == serial && connection.phase != Phase::Pending)
+                    || connection.answered == serial
+        );
+        if started {
+            return Err(HttpError::lua("closed", "response was already started"));
+        }
+        if self.start(state, id, status, &lines) {
+            Ok(())
+        } else {
+            Err(HttpError::lua(
+                "closed",
+                "HTTP peer disconnected before the response",
+            ))
+        }
+    }
+
+    fn write(&self, id: u64, data: &[u8]) -> Written {
+        let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        let full = state.output >= state.limits.server_output_buffer;
+        let Some((slot, connection)) = state.exchange(id) else {
+            return Written::Closed;
+        };
+        if !matches!(connection.phase, Phase::Staged | Phase::Streaming) {
+            return Written::Closed;
+        }
+        if data.is_empty() || connection.bodiless {
+            return Written::Accepted(data.len());
+        }
+        let unsent = connection.unsent();
+        if unsent >= HIGH_WATER {
+            connection.throttled = true;
+            return Written::Full;
+        }
+        if full {
+            // The listener holds all it may. `uncap` wakes the writer.
+            state.capped = true;
+            return Written::Full;
+        }
+        let data = &data[..data.len().min(HIGH_WATER - unsent)];
+        // Room for the data, what is staged, and the framing of both.
+        connection.reclaim(connection.stage.len() + data.len() + 64);
+        if connection.phase == Phase::Staged {
+            connection.stage.extend_from_slice(data);
+            if connection.stage.len() <= STAGE_LIMIT {
+                self.account(state, slot);
+                return Written::Accepted(data.len());
+            }
+            self.commit(connection);
+        } else if data.len() < COALESCE {
+            // Short writes share a chunk, framed when enough have gathered
+            // or when the task waits.
+            connection.stage.extend_from_slice(data);
+            if connection.stage.len() >= STAGE_LIMIT {
+                connection.frame();
+            }
+        } else {
+            connection.frame();
+            if connection.chunked {
+                push_chunk(&mut connection.out, data);
+            } else {
+                connection.out.extend_from_slice(data);
+            }
+        }
+        if connection.out.len() - connection.sent >= STAGE_LIMIT {
+            if !self.send(state, slot) {
+                return Written::Closed;
+            }
+        } else {
+            self.account(state, slot);
+            self.request_flush(state, slot);
+        }
+        Written::Accepted(data.len())
+    }
+
+    fn finish(&self, id: u64) {
+        let mut state = self.state.borrow_mut();
+        self.complete(&mut state, id);
+    }
+
+    /// End exchanges that Luau dropped.
+    fn reap(&self, state: &mut State) {
+        let abandoned = std::mem::take(&mut *self.abandoned.borrow_mut());
+        for id in abandoned {
+            match state.exchange(id) {
+                Some((slot, connection)) if connection.phase == Phase::Pending => {
+                    self.reject(state, slot, StatusCode::SERVICE_UNAVAILABLE);
+                }
+                Some(_) => self.complete(state, id),
+                None => {}
+            }
+        }
+    }
+
+    fn complete(&self, state: &mut State, id: u64) {
+        let Some((slot, connection)) = state.exchange(id) else {
+            return;
+        };
+        match connection.phase {
+            Phase::Staged => {
+                if !connection.bodiless {
+                    connection.out.extend_from_slice(b"content-length: ");
+                    push_decimal(&mut connection.out, connection.stage.len());
+                    connection.out.extend_from_slice(b"\r\n");
+                }
+                connection.out.extend_from_slice(
+                    match (connection.keep_alive, connection.head.version) {
+                        (false, _) => b"connection: close\r\n\r\n".as_slice(),
+                        (true, 0) => b"connection: keep-alive\r\n\r\n".as_slice(),
+                        (true, _) => b"\r\n".as_slice(),
+                    },
+                );
+                if !connection.bodiless {
+                    connection.out.extend_from_slice(&connection.stage);
+                }
+                connection.stage.clear();
+            }
+            Phase::Streaming => {
+                connection.frame();
+                if connection.chunked {
+                    connection.out.extend_from_slice(b"0\r\n\r\n");
+                }
+            }
+            _ => return,
+        }
+        connection.answered = connection.exchange;
+        connection.exchange = 0;
+        if connection.stage.capacity() > RETAINED_BUFFER {
+            connection.stage = Vec::new();
+        }
+        // The wait for the next request starts when this response has gone.
+        // Until then the write timeout is the connection's only limit.
+        connection.deadline = None;
+        connection.phase = if connection.keep_alive {
+            Phase::Head
+        } else {
+            Phase::Closing
+        };
+        if self.send(state, slot) {
+            self.proceed(state, slot);
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.closed {
+            return;
+        }
+        state.closed = true;
+        // The provider can open another listener from here on.
+        state.permit = None;
+        if let Some(mut listener) = state.listener.take() {
+            let _ = self.event_loop.registry().deregister(&mut listener);
+        }
+        for connection in state.connections.drain(..).flatten() {
+            let mut connection = connection;
+            let _ = self
+                .event_loop
+                .registry()
+                .deregister(&mut connection.socket);
+        }
+        state.queue.clear();
+        state.live = 0;
+        state.output = 0;
+        drop(state);
+        self.event_loop.remove(self.index.get());
+        self.accept.notify_all();
+        self.drained.notify_all();
+    }
+}
+
+/// Run Luau's collector for one slice. Returns whether it finished a cycle.
+fn collect_slice(lua: &Lua) -> mlua::Result<bool> {
+    let started = Instant::now();
+    loop {
+        // Each step is a few kilobytes of work, so the clock is read only
+        // now and then.
+        for _ in 0..32 {
+            if lua.gc_step()? {
+                return Ok(true);
+            }
+        }
+        if started.elapsed() >= COLLECT_SLICE {
+            return Ok(false);
         }
     }
 }
 
-fn writer(lua: &Lua, body: mpsc::Sender<Bytes>) -> mlua::Result<Table> {
-    let table = lua.create_table()?;
-    let sender = Arc::new(Mutex::new(Some(body)));
-    let write = sender.clone();
-    table.raw_set(
-        "try_write",
-        lua.create_function(move |_, (data, offset): (LuaString, usize)| {
-            let bytes = data.as_bytes();
-            let tail = bytes
-                .get(offset..)
-                .ok_or_else(|| HttpError::lua("invalid", "body write offset is out of range"))?;
-            let sender = write.lock().unwrap();
-            let Some(sender) = sender.as_ref() else {
-                return Ok(None);
-            };
-            if tail.is_empty() {
-                return Ok(Some(0));
-            }
-            let count = tail.len().min(CHUNK);
-            match sender.try_reserve() {
-                Ok(permit) => {
-                    permit.send(Bytes::copy_from_slice(&tail[..count]));
-                    Ok(Some(count))
-                }
-                Err(mpsc::error::TrySendError::Full(_)) => Ok(Some(0)),
-                Err(mpsc::error::TrySendError::Closed(_)) => Ok(None),
-            }
-        })?,
-    )?;
-    table.raw_set(
-        "close",
-        lua.create_function(move |_, ()| {
-            sender.lock().unwrap().take();
-            Ok(())
-        })?,
-    )?;
-    table.set_readonly(true);
-    Ok(table)
+/// The moment `limit` from now, or none when that is beyond the clock.
+fn after(limit: Duration) -> Option<Instant> {
+    Instant::now().checked_add(limit)
 }
 
-fn exchange_table(lua: &Lua, exchange: Exchange) -> mlua::Result<Table> {
+/// How many bytes the system holds for the peer: those it has not sent and
+/// those the peer has not acknowledged. None where it cannot say.
+#[cfg(target_os = "linux")]
+fn send_queue(socket: &TcpStream) -> Option<usize> {
+    use std::os::fd::AsRawFd;
+    let mut held: libc::c_int = 0;
+    // SAFETY: the descriptor is open for as long as `socket` is borrowed, and
+    // `TIOCOUTQ` on a socket writes one `int` through the pointer.
+    let result = unsafe { libc::ioctl(socket.as_raw_fd(), libc::TIOCOUTQ, &mut held) };
+    (result == 0).then_some(held as usize)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn send_queue(_: &TcpStream) -> Option<usize> {
+    None
+}
+
+#[cfg(unix)]
+fn exhausted(code: i32) -> bool {
+    use rustix::io::Errno;
+    [Errno::MFILE, Errno::NFILE, Errno::NOBUFS, Errno::NOMEM]
+        .iter()
+        .any(|errno| errno.raw_os_error() == code)
+}
+
+#[cfg(not(unix))]
+fn exhausted(_: i32) -> bool {
+    false
+}
+
+impl Handler for Server {
+    fn ready(&self, sub: usize, readiness: Readiness) {
+        let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        if state.closed {
+            return;
+        }
+        if sub == LISTENER {
+            return self.accept_connections(state);
+        }
+        let slot = sub - 1;
+        let Some(Some(connection)) = state.connections.get_mut(slot) else {
+            return;
+        };
+        let answering = matches!(
+            connection.phase,
+            Phase::Queued | Phase::Pending | Phase::Staged | Phase::Streaming
+        );
+        if readiness.closed && answering {
+            // The peer went away while its request was in flight.
+            return self.close_connection(state, slot);
+        }
+        connection.half_closed |= readiness.closed;
+        // A socket that reports an end or an error says nothing further
+        // about room, so a write finds out what became of it.
+        if readiness.writable || readiness.closed {
+            connection.writable = true;
+            if !self.send(state, slot) {
+                return;
+            }
+            self.proceed(state, slot);
+        }
+        if readiness.readable || readiness.closed {
+            self.read(state, slot);
+        }
+    }
+
+    fn expired(&self, now: Instant) {
+        let mut borrowed = self.state.borrow_mut();
+        let state = &mut *borrowed;
+        if state.closed {
+            return;
+        }
+        if state.accept_retry.is_some_and(|retry| retry <= now) {
+            state.accept_retry = None;
+            self.accept_connections(state);
+        }
+        if state.sweep.is_some_and(|sweep| sweep <= now) {
+            state.sweep = None;
+            let mut next: Option<Instant> = None;
+            for slot in 0..state.connections.len() {
+                let Some(connection) = state.connections[slot].as_deref() else {
+                    continue;
+                };
+                let (deadline, stall, phase) =
+                    (connection.deadline, connection.stall, connection.phase);
+                if stall.is_some_and(|stall| stall <= now) {
+                    match self.taking(state, slot, now) {
+                        Some(stall) => next = Some(next.map_or(stall, |next| next.min(stall))),
+                        // The peer stopped taking the response.
+                        None => self.close_connection(state, slot),
+                    }
+                } else if deadline.is_some_and(|deadline| deadline <= now) {
+                    if phase == Phase::Body {
+                        self.reject(state, slot, StatusCode::REQUEST_TIMEOUT);
+                    } else {
+                        self.close_connection(state, slot);
+                    }
+                } else if let Some(earliest) = [deadline, stall].into_iter().flatten().min() {
+                    next = Some(next.map_or(earliest, |next| next.min(earliest)));
+                }
+            }
+            // Closing a connection can arm a deadline of its own, such as
+            // the linger after a rejected request. Keep the earlier one.
+            let next = next.map(|next| next.max(now + SWEEP_INTERVAL));
+            state.sweep = [state.sweep, next].into_iter().flatten().min();
+        }
+        if self.collect(state, now) {
+            state.cycles = COLLECT_CYCLES;
+            state.slice = Some(now);
+        }
+        let due = state.slice.is_some_and(|slice| slice <= now);
+        if !due {
+            return self.arm_timer(state);
+        }
+        // Dropped guards report through `abandoned`, which the flush before
+        // the next poll answers. The collector runs without the state lent.
+        drop(borrowed);
+        let finished = self.lua.try_upgrade().map(|lua| collect_slice(&lua));
+        let mut state = self.state.borrow_mut();
+        match finished {
+            Some(Ok(finished)) => state.cycles = state.cycles.saturating_sub(finished.into()),
+            // Without the collector there is nothing more to try.
+            Some(Err(_)) | None => state.cycles = 0,
+        }
+        state.slice = (state.cycles > 0 && !state.closed).then(|| Instant::now() + COLLECT_PAUSE);
+        self.arm_timer(&state);
+    }
+
+    fn flush(&self) {
+        let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        if state.closed {
+            return;
+        }
+        self.reap(state);
+        state.flush_requested = false;
+        let mut dirty = std::mem::take(&mut state.dirty);
+        for slot in dirty.drain(..) {
+            let Some(connection) = state.connections.get_mut(slot).and_then(Option::as_mut) else {
+                continue;
+            };
+            // The slot may have passed to another connection since.
+            if !std::mem::take(&mut connection.dirty) {
+                continue;
+            }
+            match connection.phase {
+                Phase::Staged => self.commit(connection),
+                Phase::Streaming => connection.frame(),
+                _ => {}
+            }
+            if connection.sent < connection.out.len() {
+                self.send(state, slot);
+            }
+        }
+        // Keep the list's storage for the next turn.
+        if state.dirty.is_empty() {
+            state.dirty = dirty;
+        }
+    }
+}
+
+fn written(result: Written) -> Option<usize> {
+    match result {
+        Written::Accepted(count) => Some(count),
+        Written::Full => Some(0),
+        Written::Closed => None,
+    }
+}
+
+fn body_tail(data: &[u8], offset: usize) -> mlua::Result<&[u8]> {
+    data.get(offset..)
+        .ok_or_else(|| HttpError::lua("invalid", "body write offset is out of range"))
+}
+
+/// The exchange table of the polling provider protocol.
+fn exchange_table(
+    lua: &Lua,
+    server: &Rc<Server>,
+    (id, method, target, fields, body): Taken,
+) -> mlua::Result<Table> {
     let result = lua.create_table()?;
-    result.raw_set("method", exchange.method)?;
-    result.raw_set("target", exchange.target)?;
-    result.raw_set("headers", header_table(lua, &exchange.headers)?)?;
-    result.raw_set("body", lua.create_string(exchange.body)?)?;
-    let callback = Mutex::new(Some(exchange.respond));
+    result.raw_set("method", method)?;
+    result.raw_set("target", target)?;
+    result.raw_set("headers", fields)?;
+    result.raw_set("body", body)?;
+    let responder = Rc::new(Guard {
+        server: server.clone(),
+        id,
+    });
     result.raw_set(
         "respond",
         lua.create_function(move |lua, (status, fields): (Value, Value)| {
-            let status = match status {
-                Value::Integer(value) if (200..=599).contains(&value) => {
-                    StatusCode::from_u16(value as u16)
-                        .map_err(|error| HttpError::lua("invalid", error))?
-                }
-                _ => {
-                    return Err(HttpError::lua(
-                        "invalid",
-                        "response status must be an integer between 200 and 599",
-                    ));
-                }
-            };
-            let fields = headers(fields)?;
-            let (tx, rx) = mpsc::channel(BODY_QUEUE);
-            let writer = writer(lua, tx)?;
-            let mut response = Response::new(OutgoingBody(Some(rx)));
-            *response.status_mut() = status;
-            *response.headers_mut() = fields;
-            let send = callback
-                .lock()
-                .unwrap()
-                .take()
-                .ok_or_else(|| HttpError::lua("closed", "response was already started"))?;
-            send.send(response).map_err(|_| {
-                HttpError::lua("closed", "HTTP peer disconnected before the response")
-            })?;
+            responder.server.respond(id, status, fields)?;
+            let writer = lua.create_table()?;
+            let body = responder.clone();
+            writer.raw_set(
+                "try_write",
+                lua.create_function(move |_, (data, offset): (LuaString, usize)| {
+                    let data = data.as_bytes();
+                    Ok(written(body.server.write(id, body_tail(&data, offset)?)))
+                })?,
+            )?;
+            let end = responder.clone();
+            writer.raw_set(
+                "close",
+                lua.create_function(move |_, ()| {
+                    end.server.finish(id);
+                    Ok(())
+                })?,
+            )?;
+            writer.raw_set("drained", responder.server.drained.clone())?;
+            writer.set_readonly(true);
             Ok(writer)
         })?,
     )?;
@@ -227,55 +1498,155 @@ fn exchange_table(lua: &Lua, exchange: Exchange) -> mlua::Result<Table> {
     Ok(result)
 }
 
+/// The exchange operations keyed by exchange id, so `@fino/http` serves a
+/// request without a host closure or a checked mlua call for each step.
+fn direct_table(lua: &Lua, server: &Rc<Server>) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.raw_set(
+        "take",
+        direct::function(lua, server, direct::take, c"take")?,
+    )?;
+    table.raw_set(
+        "begin",
+        direct::function(lua, server, direct::begin, c"begin")?,
+    )?;
+    table.raw_set(
+        "write",
+        direct::function(lua, server, direct::write, c"write")?,
+    )?;
+    table.raw_set(
+        "finish",
+        direct::function(lua, server, direct::finish, c"finish")?,
+    )?;
+    // The checked form of `begin`. It reports what `begin` declined.
+    let respond = server.clone();
+    table.raw_set(
+        "respond",
+        lua.create_function(move |_, (id, status, fields): (u64, Value, Value)| {
+            respond.respond(id, status, fields)
+        })?,
+    )?;
+    table.set_readonly(true);
+    Ok(table)
+}
+
 pub(super) fn listen(
     lua: &Lua,
     slots: &Arc<Semaphore>,
+    limits: HttpLimits,
     (owner, port): (AnyUserData, Value),
 ) -> mlua::Result<Table> {
+    let mut limits = limits;
+    limits.server_connections = limits
+        .server_connections
+        .clamp(1, EventLoop::MAX_SUB.min(1 << SLOT_BITS) - 1);
     let port = listen_port(port)?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = worker_permit(slots)?;
-    let worker = worker(&owner)?;
-    let (incoming, queue) = mpsc::channel::<Result<Exchange, HttpError>>(CONNECTIONS);
-    let queue = Arc::new(Mutex::new(Some(queue)));
-    let drop_queue = queue.clone();
-    owner.register(move || {
-        drop_queue.lock().unwrap().take();
-        Ok(())
-    })?;
     InterruptHandle::check_active()?;
     let listener = bind_loopback(port)?;
+    // Accepted connections take their buffer size from the listener.
+    let _ = socket2::SockRef::from(&listener).set_send_buffer_size(SEND_BUFFER);
     let addr = listener
         .local_addr()
         .map_err(|error| HttpError::lua("listen", error))?;
+    let event_loop = EventLoop::current().map_err(|error| HttpError::lua("runtime", error))?;
+    let server = Rc::new(Server {
+        event_loop: event_loop.clone(),
+        lua: lua.weak(),
+        index: Cell::new(0),
+        state: RefCell::new(State {
+            listener: None,
+            connections: Vec::new(),
+            free: Vec::new(),
+            live: 0,
+            limits,
+            queue: VecDeque::new(),
+            buffered: 0,
+            stalled: Vec::new(),
+            dirty: Vec::new(),
+            flush_requested: false,
+            output: 0,
+            capped: false,
+            full: false,
+            failure: None,
+            closed: false,
+            serial: 0,
+            sweep: None,
+            accept_retry: None,
+            collect: None,
+            collect_after: COLLECT_FIRST,
+            period: 0,
+            cycles: 0,
+            slice: None,
+            date: (u64::MAX, [0; 29]),
+            scratch: Box::new([0; SCRATCH]),
+            permit: Some(permit),
+        }),
+        accept: Signal::default(),
+        drained: Signal::default(),
+        abandoned: RefCell::default(),
+        lines: Cell::default(),
+    });
+    server.index.set(event_loop.add(server.clone()));
+    let cleanup = server.clone();
+    owner.register(move || {
+        cleanup.close();
+        Ok(())
+    })?;
+    let mut listener = TcpListener::from_std(listener);
+    event_loop
+        .registry()
+        .register(&mut listener, server.token(LISTENER), Interest::READABLE)
+        .map_err(|error| HttpError::lua("listen", error))?;
+    server.state.borrow_mut().listener = Some(listener);
+
     let result = lua.create_table()?;
     result.raw_set("url", format!("http://{addr}"))?;
-    let poll = queue.clone();
+    let poll = server.clone();
     result.raw_set(
         "poll_accept",
         lua.create_function(move |lua, ()| {
-            let mut queue = poll.lock().unwrap();
-            let queue = queue
-                .as_mut()
-                .ok_or_else(|| HttpError::lua("closed", "server is closed"))?;
-            match queue.try_recv() {
-                Ok(result) => exchange_table(lua, result.map_err(Error::external)?).map(Some),
-                Err(mpsc::error::TryRecvError::Empty) => Ok(None),
-                Err(mpsc::error::TryRecvError::Disconnected) => {
-                    Err(HttpError::lua("closed", "server stopped listening"))
-                }
-            }
+            poll.next(lua)?
+                .map(|request| exchange_table(lua, &poll, request))
+                .transpose()
         })?,
     )?;
-    let close = worker.clone();
+    result.raw_set("ready", server.accept.clone())?;
+    result.raw_set("drained", server.drained.clone())?;
+    result.raw_set("direct", direct_table(lua, &server)?)?;
     result.raw_set(
         "close",
         lua.create_function(move |_, ()| {
-            queue.lock().unwrap().take();
-            close.close()
+            server.close();
+            Ok(())
         })?,
     )?;
     result.set_readonly(true);
-    worker.start(permit, serve(listener, incoming))?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_use_the_fixed_http_format() {
+        assert_eq!(&http_date(0), b"Thu, 01 Jan 1970 00:00:00 GMT");
+        assert_eq!(&http_date(784_111_777), b"Sun, 06 Nov 1994 08:49:37 GMT");
+        assert_eq!(&http_date(1_709_210_096), b"Thu, 29 Feb 2024 12:34:56 GMT");
+        assert_eq!(&http_date(4_102_444_799), b"Thu, 31 Dec 2099 23:59:59 GMT");
+    }
+
+    #[test]
+    fn chunks_carry_a_hexadecimal_length() {
+        let mut out = Vec::new();
+        push_chunk(&mut out, b"");
+        push_chunk(&mut out, &[b'x'; 26]);
+        assert_eq!(out, b"1a\r\nxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n");
+        let mut out = Vec::new();
+        push_decimal(&mut out, 0);
+        push_decimal(&mut out, 1_048_576);
+        assert_eq!(out, b"01048576");
+    }
 }

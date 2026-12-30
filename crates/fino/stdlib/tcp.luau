@@ -17,7 +17,14 @@ export type Listener = {
     read close: () -> (),
 }
 
+-- A provider answers each `poll_*` and `try_*` call without blocking. Beside
+-- one it may name a host event that fires when the call is worth repeating.
+-- The task then sleeps until that event, and otherwise it polls on a timer.
+type Event = unknown
+
 type PendingStream = {
+    read readable: Event?,
+    read writable: Event?,
     read local_address: Address,
     read remote_address: Address,
     read try_read: (size: number?) -> string?,
@@ -26,11 +33,12 @@ type PendingStream = {
     read shutdown_write: () -> boolean?,
     read close: () -> (),
 }
-type PendingConnection = {read poll_connect: () -> PendingStream?, read close: () -> ()}
+type PendingConnection = {read poll_connect: () -> PendingStream?, read close: () -> (), read ready: Event?}
 type PendingListener = {
     read address: Address,
     read poll_accept: () -> PendingStream?,
     read close: () -> (),
+    read ready: Event?,
 }
 export type Context = {
     read tcp: {
@@ -41,13 +49,23 @@ export type Context = {
 
 local POLL = 0.005
 
-local function await<T>(scope: task.Scope, poll: () -> T?): T
+-- Wait for a provider's host event, or poll on a timer when it names none.
+-- `abandon` runs if the task is cancelled while it waits for the event.
+local function park(scope: task.Scope, event: Event?, abandon: (() -> ())?)
+    if event == nil then
+        scope.wait(POLL)
+    else
+        (scope.wait :: any)(event, abandon)
+    end
+end
+
+local function await<T>(scope: task.Scope, poll: () -> T?, event: Event?, abandon: (() -> ())?): T
     while true do
         local result = poll()
         if result ~= nil then
             return result
         end
-        scope.wait(POLL)
+        park(scope, event, abandon)
     end
 end
 
@@ -62,7 +80,7 @@ local function streamHandle(scope: task.Scope, socket: PendingStream): Stream
     local function readOnce(size: number?): string?
         local data = await(scope, function()
             return socket.try_read(size)
-        end)
+        end, socket.readable)
         return if #data == 0 then nil else data
     end
 
@@ -74,13 +92,17 @@ local function streamHandle(scope: task.Scope, socket: PendingStream): Stream
                 offset += written
             end
             if offset < #data then
-                scope.wait(if written == nil then POLL else 0)
+                if written == nil then
+                    park(scope, socket.writable)
+                else
+                    scope.wait(0)
+                end
             end
         until offset == #data
         local flush = socket.try_flush
         if flush ~= nil then
             while not flush() do
-                scope.wait(POLL)
+                park(scope, socket.writable)
             end
         end
     end
@@ -116,7 +138,7 @@ local function streamHandle(scope: task.Scope, socket: PendingStream): Stream
             writer = coroutine.running()
             local ok, failure = pcall(function()
                 while socket.shutdown_write() == false do
-                    scope.wait(POLL)
+                    park(scope, socket.writable)
                 end
             end)
             writer = nil
@@ -138,15 +160,22 @@ local function connect(ctx: Context, scope: task.Scope, host: string, port: numb
     local tls = if options ~= nil then options.tls else nil
     local ttl = if options ~= nil then options.ttl else nil
     local pending = dial(scope.resource_owner(), host, port, tls, ttl)
-    local dialer = coroutine.running()
-    local cleanup = scope.spawn(function()
-        while coroutine.status(dialer) ~= "dead" do
-            scope.wait(POLL)
-        end
-        pending.close()
-    end)
-    local ok, stream = pcall(function() return await(scope, pending.poll_connect) end)
-    cleanup.cancel()
+    local ready = pending.ready
+    local ok, stream
+    if ready ~= nil then
+        -- The scheduler closes the dial if this task is cancelled meanwhile.
+        ok, stream = pcall(await, scope, pending.poll_connect, ready, pending.close)
+    else
+        local dialer = coroutine.running()
+        local cleanup = scope.spawn(function()
+            while coroutine.status(dialer) ~= "dead" do
+                scope.wait(POLL)
+            end
+            pending.close()
+        end)
+        ok, stream = pcall(await, scope, pending.poll_connect)
+        cleanup.cancel()
+    end
     if not ok then
         pcall(pending.close)
         error(stream, 0)
@@ -162,7 +191,7 @@ local function listen(ctx: Context, scope: task.Scope, port: number?): Listener
         address = listener.address,
         accept = function(): Stream
             scope.resource_owner()
-            return streamHandle(scope, await(scope, listener.poll_accept))
+            return streamHandle(scope, await(scope, listener.poll_accept, listener.ready))
         end,
         close = function()
             scope.resource_owner()

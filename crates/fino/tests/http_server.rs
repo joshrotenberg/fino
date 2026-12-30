@@ -1,0 +1,1205 @@
+//! The loopback HTTP listener as an independent HTTP/1.1 peer sees it.
+
+use std::{
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{Shutdown, SocketAddr, TcpStream},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use fino::{
+    HttpLimits, InlineLanguage, InterruptHandle, Interrupted,
+    mlua::{self, Lua},
+};
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Routes that cover each way a handler can finish an exchange.
+const ROUTES: &str = r#"
+local http = require("@fino/http")
+local task = require("@fino/task")
+local ctx = ...
+task.scope(ctx, function(scope)
+    local server = http.listen(ctx, scope)
+    local padded = 0
+    local cache = {}
+    report("url " .. server.url)
+    while true do
+        local exchange = server.accept()
+        if exchange.target == "/cancel" then
+            report("cancelling")
+            scope.cancel()
+            scope.wait()
+        end
+        scope.spawn(function()
+            local target = exchange.target
+            if target == "/stream" then
+                local writer = exchange.respond(200)
+                assert(writer.write("first"))
+                scope.wait(0.05)
+                report("stream " .. tostring(writer.write("second")))
+                writer.close()
+            elseif target == "/large" then
+                local writer = exchange.respond(200)
+                local sent = writer.write(string.rep("0123456789abcdef", 256 * 1024))
+                writer.close()
+                report("large " .. tostring(sent))
+            elseif target == "/empty" then
+                exchange.respond(204).close()
+            elseif target == "/abandon" then
+                -- Nothing here answers. The exchange is simply forgotten.
+                exchange = nil :: any
+            elseif target == "/dated" then
+                local date = {name = "Date", value = "Thu, 01 Jan 1970 00:00:00 GMT"}
+                exchange.respond(200, {date}).close()
+            elseif target == "/pad" then
+                padded += 1
+                exchange.respond(200, {{name = "x-pad", value = string.rep("p", 4000)}}).close()
+            elseif target == "/count" then
+                local writer = exchange.respond(200)
+                writer.write(tostring(padded))
+                writer.close()
+            elseif string.sub(target, 1, 7) == "/bytes/" then
+                local writer = exchange.respond(200)
+                local block = string.rep("y", 10000)
+                local sent = true
+                for _ = 1, tonumber(string.sub(target, 8)) :: number do
+                    sent = writer.write(block)
+                    if not sent then
+                        break
+                    end
+                end
+                writer.close()
+                report(`{target} {sent}`)
+            elseif string.sub(target, 1, 7) == "/lines/" then
+                -- Many short writes, with no wait between them.
+                local writer = exchange.respond(200)
+                local line = string.rep("z", 29) .. "\n"
+                for _ = 1, tonumber(string.sub(target, 8)) :: number do
+                    if not writer.write(line) then
+                        break
+                    end
+                end
+                writer.close()
+            elseif string.sub(target, 1, 6) == "/heap/" then
+                -- A live heap of small tables, as an application cache is,
+                -- about a megabyte to a bucket. The collector marks a table
+                -- in one step, so one table of them all would be one pause.
+                for bucket = 1, tonumber(string.sub(target, 7)) :: number do
+                    local items = {}
+                    for index = 1, 6000 do
+                        items[index] = {id = index, name = `item {bucket} {index}`, tags = {index, bucket}}
+                    end
+                    cache[bucket] = items
+                end
+                local writer = exchange.respond(200)
+                writer.write(tostring(collectgarbage("count") // 1024))
+                writer.close()
+            elseif string.sub(target, 1, 7) == "/gauge/" then
+                -- The most CPU the thread used between two turns of a task
+                -- that wakes every few milliseconds.
+                local worst = 0
+                local last = cpu()
+                local stop = os.clock() + tonumber(string.sub(target, 8)) :: number
+                while os.clock() < stop do
+                    scope.wait(0.003)
+                    local now = cpu()
+                    worst = math.max(worst, now - last)
+                    last = now
+                end
+                local writer = exchange.respond(200)
+                writer.write(tostring(worst))
+                writer.close()
+            elseif string.sub(target, 1, 7) == "/quiet/" then
+                -- The CPU the thread uses while this response stays open.
+                local writer = exchange.respond(200)
+                writer.write("cpu ")
+                local before = cpu()
+                scope.wait(tonumber(string.sub(target, 8)) :: number)
+                writer.write(tostring(cpu() - before))
+                writer.close()
+            elseif target == "/idle" then
+                local before = cpu()
+                scope.wait(1)
+                local writer = exchange.respond(200)
+                writer.write(tostring(cpu() - before))
+                writer.close()
+            else
+                local agent = ""
+                for _, header in exchange.headers do
+                    if header.name == "user-agent" then
+                        agent = header.value
+                    end
+                end
+                local writer = exchange.respond(200, {{name = "X-Agent", value = agent}})
+                writer.write(`{exchange.method} {target} {#exchange.body}:{exchange.body}`)
+                writer.close()
+            end
+        end)
+    end
+end)
+"#;
+
+struct Service {
+    addr: SocketAddr,
+    reports: mpsc::Receiver<String>,
+    interrupt: InterruptHandle,
+    thread: Option<thread::JoinHandle<Result<(), String>>>,
+}
+
+/// Seconds of CPU the calling thread has used.
+fn thread_cpu() -> f64 {
+    let stat = std::fs::read_to_string("/proc/thread-self/stat").unwrap_or_default();
+    // The fields after the parenthesised name: utime and stime are 12 and 13.
+    let fields: Vec<&str> = stat
+        .rsplit(')')
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect();
+    let ticks = |index: usize| {
+        fields
+            .get(index)
+            .and_then(|field| field.parse::<f64>().ok())
+    };
+    (ticks(11).unwrap_or(0.0) + ticks(12).unwrap_or(0.0)) / 100.0
+}
+
+fn serve(limits: HttpLimits) -> Service {
+    let (report, reports) = mpsc::channel::<String>();
+    let interrupt = InterruptHandle::default();
+    let stop = interrupt.clone();
+    let thread =
+        thread::spawn(move || run(report, stop, limits).map_err(|error| error.to_string()));
+    let url = reports
+        .recv_timeout(TIMEOUT)
+        .expect("server reports its URL");
+    let addr = url.strip_prefix("url http://").unwrap().parse().unwrap();
+    Service {
+        addr,
+        reports,
+        interrupt,
+        thread: Some(thread),
+    }
+}
+
+fn run(
+    report: mpsc::Sender<String>,
+    stop: InterruptHandle,
+    limits: HttpLimits,
+) -> mlua::Result<()> {
+    {
+        let lua = Lua::new();
+        stop.install_vm_hook(&lua);
+        let ctx = fino::standard_context(&lua, stop.clone())?;
+        fino::install_http_with_limits(&lua, &ctx, None, limits)?;
+        let globals = lua.globals();
+        globals.raw_set(
+            "report",
+            lua.create_function(move |_, line: String| {
+                report.send(line).map_err(mlua::Error::external)
+            })?,
+        )?;
+        globals.raw_set("cpu", lua.create_function(|_, ()| Ok(thread_cpu()))?)?;
+        let script = fino::load_inline(&lua, InlineLanguage::Luau, ROUTES)?;
+        match stop.run_until(Instant::now() + TIMEOUT, || script.call::<()>(ctx)) {
+            Err(error) if error.downcast_ref::<Interrupted>().is_some() => Ok(()),
+            other => other,
+        }
+    }
+}
+
+impl Service {
+    fn connect(&self) -> BufReader<TcpStream> {
+        let socket = TcpStream::connect_timeout(&self.addr, Duration::from_secs(2)).unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        socket.set_nodelay(true).unwrap();
+        BufReader::new(socket)
+    }
+
+    fn report(&self) -> String {
+        self.reports.recv_timeout(TIMEOUT).expect("server report")
+    }
+
+    fn stop(mut self) {
+        self.interrupt.request();
+        self.thread.take().unwrap().join().unwrap().unwrap();
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.interrupt.request();
+    }
+}
+
+#[derive(Debug)]
+struct Reply {
+    status: u16,
+    head: String,
+    body: Vec<u8>,
+    /// How many chunks carried the body, when it was chunked.
+    chunks: usize,
+}
+
+impl Reply {
+    fn text(&self) -> &str {
+        std::str::from_utf8(&self.body).unwrap()
+    }
+
+    fn field(&self, name: &str) -> Option<&str> {
+        self.head.lines().find_map(|line| {
+            let (field, value) = line.split_once(':')?;
+            field.eq_ignore_ascii_case(name).then_some(value.trim())
+        })
+    }
+}
+
+fn send(peer: &mut BufReader<TcpStream>, bytes: &[u8]) {
+    peer.get_mut().write_all(bytes).unwrap();
+}
+
+/// Read one response, with its body delimited as HTTP/1.1 prescribes.
+fn reply_to(peer: &mut BufReader<TcpStream>, method: &str) -> io::Result<Reply> {
+    let mut head = String::new();
+    loop {
+        let mut line = String::new();
+        if peer.read_line(&mut line)? == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        if line == "\r\n" {
+            break;
+        }
+        head.push_str(&line);
+    }
+    let status = head[9..12].parse().unwrap();
+    let mut reply = Reply {
+        status,
+        head,
+        body: Vec::new(),
+        chunks: 0,
+    };
+    if method == "HEAD" || matches!(status, 100 | 204 | 304) {
+        return Ok(reply);
+    }
+    if let Some(length) = reply.field("content-length") {
+        reply.body = vec![0; length.parse().unwrap()];
+        peer.read_exact(&mut reply.body)?;
+    } else if reply.field("transfer-encoding") == Some("chunked") {
+        loop {
+            let mut line = String::new();
+            peer.read_line(&mut line)?;
+            let size = usize::from_str_radix(line.trim(), 16).unwrap();
+            let mut chunk = vec![0; size + 2];
+            peer.read_exact(&mut chunk)?;
+            assert_eq!(&chunk[size..], b"\r\n");
+            if size == 0 {
+                break;
+            }
+            reply.chunks += 1;
+            reply.body.extend_from_slice(&chunk[..size]);
+        }
+    } else {
+        peer.read_to_end(&mut reply.body)?;
+    }
+    Ok(reply)
+}
+
+fn reply(peer: &mut BufReader<TcpStream>) -> Reply {
+    reply_to(peer, "GET").unwrap()
+}
+
+/// True once the server has closed the connection.
+fn closed(peer: &mut BufReader<TcpStream>) -> bool {
+    let mut rest = Vec::new();
+    match peer.read_to_end(&mut rest) {
+        Ok(_) => rest.is_empty(),
+        Err(error) => error.kind() == io::ErrorKind::ConnectionReset,
+    }
+}
+
+#[test]
+fn a_connection_is_reused_for_sequential_and_pipelined_requests() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    for index in 0..3 {
+        send(
+            &mut peer,
+            format!("GET /turn{index} HTTP/1.1\r\nHost: x\r\nUser-Agent: probe\r\n\r\n").as_bytes(),
+        );
+        let reply = reply(&mut peer);
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.text(), format!("GET /turn{index} 0:"));
+        assert_eq!(reply.field("x-agent"), Some("probe"));
+        assert_eq!(reply.field("content-length"), Some("13"));
+        assert_eq!(reply.field("connection"), None, "{}", reply.head);
+        assert!(
+            reply
+                .field("date")
+                .is_some_and(|date| date.ends_with(" GMT"))
+        );
+    }
+
+    // Three requests in one segment are answered in order. The middle one
+    // has a body, and the response to the first is streamed.
+    send(
+        &mut peer,
+        b"GET /stream HTTP/1.1\r\nHost: x\r\n\r\n\
+          POST /body HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nabcd\
+          GET /last HTTP/1.1\r\nHost: x\r\n\r\n",
+    );
+    let streamed = reply(&mut peer);
+    assert_eq!(streamed.field("transfer-encoding"), Some("chunked"));
+    assert_eq!(streamed.text(), "firstsecond");
+    assert_eq!(service.report(), "stream true");
+    assert_eq!(reply(&mut peer).text(), "POST /body 4:abcd");
+    assert_eq!(reply(&mut peer).text(), "GET /last 0:");
+
+    // HEAD and 204 responses carry no body and keep the connection.
+    send(&mut peer, b"HEAD /head HTTP/1.1\r\nHost: x\r\n\r\n");
+    let head = reply_to(&mut peer, "HEAD").unwrap();
+    assert_eq!((head.status, head.field("content-length")), (200, None));
+    send(&mut peer, b"GET /empty HTTP/1.1\r\nHost: x\r\n\r\n");
+    let empty = reply(&mut peer);
+    assert_eq!((empty.status, empty.field("content-length")), (204, None));
+    assert_eq!(empty.field("transfer-encoding"), None);
+
+    // The peer ends the connection with `Connection: close`.
+    send(
+        &mut peer,
+        b"GET /bye HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    );
+    let last = reply(&mut peer);
+    assert_eq!(last.field("connection"), Some("close"));
+    assert_eq!(last.text(), "GET /bye 0:");
+    assert!(closed(&mut peer));
+    service.stop();
+}
+
+#[test]
+fn http_1_0_peers_close_unless_they_ask_to_keep_the_connection() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /old HTTP/1.0\r\n\r\n");
+    let reply_1_0 = reply(&mut peer);
+    assert_eq!(reply_1_0.field("connection"), Some("close"));
+    assert_eq!(reply_1_0.text(), "GET /old 0:");
+    assert!(closed(&mut peer));
+
+    // A streamed response to HTTP/1.0 cannot be chunked. It ends at EOF.
+    let mut peer = service.connect();
+    send(
+        &mut peer,
+        b"GET /stream HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+    );
+    let streamed = reply(&mut peer);
+    assert_eq!(streamed.field("transfer-encoding"), None);
+    assert_eq!(streamed.text(), "firstsecond");
+
+    let mut peer = service.connect();
+    for _ in 0..2 {
+        send(
+            &mut peer,
+            b"GET /kept HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+        );
+        let kept = reply(&mut peer);
+        assert_eq!(kept.field("connection"), Some("keep-alive"));
+        assert_eq!(kept.text(), "GET /kept 0:");
+    }
+    service.stop();
+}
+
+#[test]
+fn hundreds_of_connections_are_served_at_once() {
+    let service = serve(HttpLimits::default());
+    let mut peers: Vec<_> = (0..400).map(|_| service.connect()).collect();
+    for round in 0..2 {
+        for (index, peer) in peers.iter_mut().enumerate() {
+            send(
+                peer,
+                format!("GET /{round}/{index} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes(),
+            );
+        }
+        for (index, peer) in peers.iter_mut().enumerate().rev() {
+            assert_eq!(reply(peer).text(), format!("GET /{round}/{index} 0:"));
+        }
+    }
+    service.stop();
+}
+
+#[test]
+fn the_host_bounds_open_connections_and_later_peers_wait_their_turn() {
+    let service = serve(HttpLimits::default().with_server_connections(2));
+    let mut first = service.connect();
+    let mut second = service.connect();
+    let mut third = service.connect();
+    for peer in [&mut first, &mut second, &mut third] {
+        send(peer, b"GET /bounded HTTP/1.1\r\nHost: x\r\n\r\n");
+    }
+    assert_eq!(reply(&mut first).status, 200);
+    assert_eq!(reply(&mut second).status, 200);
+    // The third peer is connected to the backlog and has not been read.
+    third
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let waiting = reply_to(&mut third, "GET").unwrap_err();
+    assert!(
+        matches!(
+            waiting.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ),
+        "{waiting}"
+    );
+    drop(first);
+    third.get_ref().set_read_timeout(Some(TIMEOUT)).unwrap();
+    assert_eq!(reply(&mut third).text(), "GET /bounded 0:");
+    service.stop();
+}
+
+#[test]
+fn a_slow_peer_is_served_without_delaying_others() {
+    let service = serve(HttpLimits::default());
+    let mut slow = service.connect();
+    let request = b"POST /slow HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n\
+                    3\r\nabc\r\n2;ext=1\r\nde\r\n0\r\nX-Trailer: 1\r\n\r\n";
+    for byte in request.chunks(1) {
+        send(&mut slow, byte);
+        if byte == b"\n" {
+            // Another peer completes a request between this one's lines.
+            let mut other = service.connect();
+            send(&mut other, b"GET /other HTTP/1.1\r\nHost: x\r\n\r\n");
+            assert_eq!(reply(&mut other).text(), "GET /other 0:");
+        }
+    }
+    assert_eq!(reply(&mut slow).text(), "POST /slow 5:abcde");
+
+    // A peer that has not started reading holds a 4 MiB response back. The
+    // handler's write waits for it while other requests are served.
+    send(&mut slow, b"GET /large HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut other = service.connect();
+    for _ in 0..20 {
+        send(&mut other, b"GET /other HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(reply(&mut other).text(), "GET /other 0:");
+    }
+    let large = reply(&mut slow);
+    assert_eq!(large.body.len(), 4 * 1024 * 1024);
+    assert!(
+        large
+            .body
+            .chunks(16)
+            .all(|chunk| chunk == b"0123456789abcdef")
+    );
+    assert_eq!(service.report(), "large true");
+    service.stop();
+}
+
+#[test]
+fn a_peer_that_disconnects_mid_request_or_mid_response_is_dropped() {
+    let service = serve(HttpLimits::default());
+    // Part of a head, then part of a body.
+    let mut partial = service.connect();
+    send(&mut partial, b"GET /never HTTP/1.1\r\nHos");
+    drop(partial);
+    let mut partial = service.connect();
+    send(
+        &mut partial,
+        b"POST /never HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\npartial",
+    );
+    drop(partial);
+
+    // The handler finds out when it writes to a peer that left.
+    let mut leaver = service.connect();
+    send(&mut leaver, b"GET /stream HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut first = [0; 5];
+    leaver.read_exact(&mut first).unwrap();
+    drop(leaver);
+    assert_eq!(service.report(), "stream false");
+
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /after HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut peer).text(), "GET /after 0:");
+    service.stop();
+}
+
+#[test]
+fn requests_the_listener_cannot_accept_get_an_error_status_and_a_close() {
+    let service = serve(HttpLimits::default());
+    let cases: [(&[u8], u16); 6] = [
+        (b"NOT HTTP\r\n\r\n", 400),
+        (
+            b"POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
+            400,
+        ),
+        (
+            b"POST / HTTP/1.1\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n",
+            400,
+        ),
+        (
+            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nxyz\r\n",
+            400,
+        ),
+        (b"POST / HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n", 413),
+        (
+            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n100001\r\n",
+            413,
+        ),
+    ];
+    for (request, status) in cases {
+        let mut peer = service.connect();
+        send(&mut peer, request);
+        let rejected = reply(&mut peer);
+        assert_eq!(rejected.status, status, "{}", rejected.head);
+        assert_eq!(rejected.field("connection"), Some("close"));
+        assert!(closed(&mut peer));
+    }
+
+    let mut peer = service.connect();
+    send(&mut peer, b"GET / HTTP/1.1\r\n");
+    let field = format!("X-Fill: {}\r\n", "a".repeat(4000));
+    for _ in 0..110 {
+        if peer.get_mut().write_all(field.as_bytes()).is_err() {
+            break;
+        }
+    }
+    assert_eq!(reply(&mut peer).status, 431);
+
+    // A body of exactly the limit is accepted after `100 Continue`.
+    let mut peer = service.connect();
+    send(
+        &mut peer,
+        b"POST /full HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 1048576\r\n\r\n",
+    );
+    assert_eq!(reply(&mut peer).status, 100);
+    send(&mut peer, &vec![b'z'; 1024 * 1024]);
+    let full = reply(&mut peer);
+    assert_eq!(full.body.len(), "POST /full 1048576:".len() + 1024 * 1024);
+
+    // A handler that drops its exchange leaves the peer with a 503.
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /abandon HTTP/1.1\r\nHost: x\r\n\r\n");
+    let abandoned = reply(&mut peer);
+    assert_eq!(abandoned.status, 503);
+    assert!(closed(&mut peer));
+    service.stop();
+}
+
+#[test]
+fn closing_the_scope_closes_idle_and_active_connections() {
+    let service = serve(HttpLimits::default());
+    let mut idle: Vec<_> = (0..50).map(|_| service.connect()).collect();
+    for peer in idle.iter_mut().take(25) {
+        send(peer, b"GET /warm HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(reply(peer).status, 200);
+    }
+    let mut active = service.connect();
+    send(&mut active, b"GET /stream HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut first = [0; 5];
+    active.read_exact(&mut first).unwrap();
+    let mut canceller = service.connect();
+    send(&mut canceller, b"GET /cancel HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(service.report(), "cancelling");
+
+    let mut service = service;
+    service.thread.take().unwrap().join().unwrap().unwrap();
+    let addr = &service.addr;
+    for peer in idle.iter_mut().chain([&mut active, &mut canceller]) {
+        let mut rest = Vec::new();
+        match peer.read_to_end(&mut rest) {
+            Ok(_) => {}
+            Err(error) => assert_eq!(error.kind(), io::ErrorKind::ConnectionReset),
+        }
+    }
+    assert_eq!(
+        TcpStream::connect_timeout(addr, Duration::from_secs(1))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::ConnectionRefused
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_idle_server_with_open_connections_uses_no_cpu() {
+    let service = serve(HttpLimits::default());
+    let mut idle: Vec<_> = (0..100).map(|_| service.connect()).collect();
+    for peer in &mut idle {
+        send(peer, b"GET /warm HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(reply(peer).status, 200);
+    }
+    // The handler reports the CPU its thread used across a one-second wait,
+    // with a hundred keep-alive connections open and the accept loop parked.
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /idle HTTP/1.1\r\nHost: x\r\n\r\n");
+    let used: f64 = reply(&mut peer).text().parse().unwrap();
+    assert!(used <= 0.05, "an idle second used {used} s of CPU");
+    service.stop();
+}
+
+/// Limits short enough for a test to wait them out.
+fn brisk() -> HttpLimits {
+    HttpLimits::default()
+        .with_server_read_timeout(Duration::from_millis(400))
+        .with_server_idle_timeout(Duration::from_millis(600))
+        .with_server_write_timeout(Duration::from_millis(500))
+}
+
+/// Wait for the server to close the connection and return how long it took.
+fn until_closed(peer: &mut BufReader<TcpStream>) -> Duration {
+    let started = Instant::now();
+    assert!(closed(peer), "the connection carried more data");
+    started.elapsed()
+}
+
+#[test]
+fn closed_listeners_and_ended_scopes_release_their_place() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_http(&lua, &ctx)?;
+    // The provider grants a bounded number of listeners at a time.
+    fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local http = require("@fino/http")
+local task = require("@fino/task")
+local ctx = ...
+task.scope(ctx, function(scope)
+    for _ = 1, 100 do
+        http.listen(ctx, scope).close()
+    end
+end)
+for _ = 1, 100 do
+    task.scope(ctx, function(scope)
+        http.listen(ctx, scope)
+    end)
+end
+"#,
+    )?
+    .call::<()>(ctx)
+}
+
+#[test]
+fn a_peer_that_never_reads_holds_one_response_and_delays_nobody() {
+    let service = serve(brisk());
+    let flooder = TcpStream::connect(service.addr).unwrap();
+    flooder.set_nonblocking(true).unwrap();
+    let batch = b"GET /pad HTTP/1.1\r\nHost: x\r\n\r\n".repeat(1000);
+    let started = Instant::now();
+    let mut refused = None;
+    let mut slowest = Duration::ZERO;
+    // Pipeline requests as fast as the socket takes them and read nothing.
+    while started.elapsed() < Duration::from_secs(2) && refused.is_none() {
+        for _ in 0..50 {
+            match (&flooder).write(&batch) {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => {
+                    refused = Some(error);
+                    break;
+                }
+            }
+        }
+        // Meanwhile another peer is answered promptly.
+        let asked = Instant::now();
+        let mut peer = service.connect();
+        send(&mut peer, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
+        slowest = slowest.max(asked.elapsed());
+    }
+    assert!(
+        slowest < Duration::from_secs(1),
+        "a peer waited {slowest:?}"
+    );
+
+    // The listener stopped taking the flooder's requests once a response
+    // could not be sent, so it answered no more than the sockets hold.
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /count HTTP/1.1\r\nHost: x\r\n\r\n");
+    let answered: usize = reply(&mut peer).text().parse().unwrap();
+    assert!(answered < 20_000, "{answered} responses were produced");
+
+    // A peer that takes nothing for the write timeout is closed.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while refused.is_none() && Instant::now() < deadline {
+        match (&flooder).write(&batch) {
+            Err(error) if error.kind() != io::ErrorKind::WouldBlock => refused = Some(error),
+            _ => thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    assert!(refused.is_some(), "the peer that never read stayed open");
+    service.stop();
+}
+
+#[test]
+fn a_peer_that_stops_reading_a_closing_response_is_closed() {
+    let service = serve(brisk());
+    let mut peer = service.connect();
+    send(
+        &mut peer,
+        b"GET /large HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    );
+    // The handler finds out when its write fails.
+    assert_eq!(service.report(), "large false");
+    let mut received = Vec::new();
+    let _ = peer.read_to_end(&mut received);
+    assert!(received.len() < 4 * 1024 * 1024, "{} bytes", received.len());
+    service.stop();
+}
+
+/// Ask for `blocks` blocks of 10,000 bytes and take `rate` bytes a second
+/// in steady small reads. Returns the body bytes received and the time taken.
+fn trickle(addr: SocketAddr, blocks: usize, rate: usize) -> (usize, Duration) {
+    trickle_with(addr, blocks, rate, "Connection: close\r\n")
+}
+
+fn trickle_with(addr: SocketAddr, blocks: usize, rate: usize, field: &str) -> (usize, Duration) {
+    let step = Duration::from_millis(50);
+    // A receive buffer of a few reads, so the listener's side fills at once
+    // and the peer's reads are all that lets the response move.
+    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    socket.set_recv_buffer_size(rate / 5).unwrap();
+    socket.connect(&addr.into()).unwrap();
+    let mut peer = TcpStream::from(socket);
+    peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let request = format!("GET /bytes/{blocks} HTTP/1.1\r\nHost: x\r\n{field}\r\n");
+    peer.write_all(request.as_bytes()).unwrap();
+    let started = Instant::now();
+    let mut buffer = vec![0; rate / 20];
+    let mut body = 0;
+    loop {
+        match peer.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            // Chunk sizes are hexadecimal, so they never contain the filler.
+            Ok(count) => body += buffer[..count].iter().filter(|&&byte| byte == b'y').count(),
+        }
+        thread::sleep(step);
+    }
+    (body, started.elapsed())
+}
+
+// Progress between the socket's own reports is read from the system's send
+// queue, which this measures on Linux only.
+#[cfg(target_os = "linux")]
+#[test]
+fn slow_steady_readers_finish_and_only_a_peer_that_takes_nothing_is_closed() {
+    let timeout = Duration::from_secs(1);
+    let service = serve(HttpLimits::default().with_server_write_timeout(timeout));
+    let addr = service.addr;
+    // Each response is large enough to stay unsent for several write
+    // timeouts at its reader's pace.
+    let readers: Vec<_> = [(40, 50_000), (100, 200_000), (220, 500_000)]
+        .into_iter()
+        .map(|(blocks, rate)| {
+            (
+                blocks,
+                rate,
+                thread::spawn(move || trickle(addr, blocks, rate)),
+            )
+        })
+        .collect();
+
+    // Meanwhile a peer asks for as much and reads none of it.
+    let mut stalled = service.connect();
+    send(&mut stalled, b"GET /bytes/221 HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    for (blocks, rate, reader) in readers {
+        let (body, took) = reader.join().unwrap();
+        assert_eq!(body, blocks * 10_000, "at {rate} bytes a second");
+        assert!(took > timeout * 3, "{rate} bytes a second took {took:?}");
+    }
+    let mut received = Vec::new();
+    let _ = stalled.read_to_end(&mut received);
+    assert!(received.len() < 2_210_000, "{} bytes", received.len());
+    // Each handler saw its writes through, except the stalled peer's.
+    let mut reports: Vec<_> = (0..4).map(|_| service.report()).collect();
+    reports.sort();
+    assert_eq!(
+        reports,
+        [
+            "/bytes/100 true",
+            "/bytes/220 true",
+            "/bytes/221 false",
+            "/bytes/40 true"
+        ]
+    );
+    service.stop();
+}
+
+#[test]
+fn a_peer_that_goes_away_with_a_response_unsent_frees_its_place_at_once() {
+    let service = serve(HttpLimits::default().with_server_connections(1));
+    let mut first = service.connect();
+    send(&mut first, b"GET /bytes/45 HTTP/1.1\r\nHost: x\r\n\r\n");
+    // The handler is done, and part of its response still waits for a peer
+    // that then goes away without reading.
+    assert_eq!(service.report(), "/bytes/45 true");
+    drop(first);
+    // The one connection the listener keeps is free again long before the
+    // write timeout would have closed it.
+    let asked = Instant::now();
+    let mut second = service.connect();
+    send(&mut second, b"GET /next HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut second).text(), "GET /next 0:");
+    let waited = asked.elapsed();
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    service.stop();
+}
+
+#[test]
+fn the_wait_for_the_next_request_starts_when_the_response_has_gone() {
+    // Reading this response takes several idle and read timeouts.
+    let service = serve(
+        HttpLimits::default()
+            .with_server_read_timeout(Duration::from_millis(300))
+            .with_server_idle_timeout(Duration::from_millis(300)),
+    );
+    let (body, took) = trickle_with(service.addr, 60, 200_000, "");
+    assert_eq!(body, 600_000);
+    // The connection then idles out, which ends the peer's read.
+    assert!(took > Duration::from_secs(2), "{took:?}");
+    service.stop();
+}
+
+#[test]
+fn limits_too_long_for_the_clock_mean_no_limit() {
+    let service = serve(
+        HttpLimits::default()
+            .with_server_read_timeout(Duration::MAX)
+            .with_server_idle_timeout(Duration::MAX)
+            .with_server_write_timeout(Duration::MAX),
+    );
+    let mut peer = service.connect();
+    for _ in 0..2 {
+        send(
+            &mut peer,
+            b"POST /forever HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nok",
+        );
+        assert_eq!(reply(&mut peer).text(), "POST /forever 2:ok");
+    }
+    // A response larger than the socket takes at once waits on the peer.
+    send(&mut peer, b"GET /large HTTP/1.1\r\nHost: x\r\n\r\n");
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(reply(&mut peer).body.len(), 4 * 1024 * 1024);
+    service.stop();
+}
+
+#[test]
+fn short_writes_share_chunks() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /lines/100000 HTTP/1.1\r\nHost: x\r\n\r\n");
+    let lines = reply(&mut peer);
+    assert_eq!(lines.body.len(), 3_000_000);
+    assert!(
+        lines
+            .body
+            .chunks(30)
+            .all(|line| line == [&[b'z'; 29][..], b"\n"].concat())
+    );
+    assert!(lines.chunks < 1000, "{} chunks", lines.chunks);
+    service.stop();
+}
+
+#[test]
+fn writers_wait_while_the_listener_holds_all_the_output_it_may() {
+    // Less than one peer's response may wait in the listener.
+    let service = serve(HttpLimits::default().with_server_output_buffer(100_000));
+    let mut stalled = service.connect();
+    send(&mut stalled, b"GET /bytes/100 HTTP/1.1\r\nHost: x\r\n\r\n");
+    // The sockets fill, and then the listener's allowance.
+    thread::sleep(Duration::from_millis(500));
+
+    // While that peer reads nothing, another response body has nowhere to
+    // go. Its head is not counted, and may arrive.
+    let mut other = service.connect();
+    let pause = Duration::from_millis(500);
+    other.get_ref().set_read_timeout(Some(pause)).unwrap();
+    send(&mut other, b"GET /waits HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut received = Vec::new();
+    let _ = other.read_to_end(&mut received);
+    let text = String::from_utf8_lossy(&received).into_owned();
+    assert!(
+        !text.contains("GET /waits 0:"),
+        "written over the limit: {text}"
+    );
+
+    // Once the first peer takes its response, the other is written.
+    assert_eq!(reply(&mut stalled).body.len(), 1_000_000);
+    other.get_ref().set_read_timeout(Some(TIMEOUT)).unwrap();
+    while !String::from_utf8_lossy(&received).contains("GET /waits 0:") {
+        let mut more = [0; 256];
+        let count = other.read(&mut more).unwrap();
+        assert_ne!(count, 0, "closed before the response");
+        received.extend_from_slice(&more[..count]);
+    }
+    service.stop();
+}
+
+#[test]
+fn the_head_the_body_and_an_idle_connection_each_have_their_own_time() {
+    let service = serve(brisk());
+    let pause = Duration::from_millis(250);
+
+    // A head that never completes is closed without an answer.
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /slow HTTP/1.1\r\nHost: x\r\n");
+    let waited = until_closed(&mut peer);
+    assert!(
+        waited >= Duration::from_millis(300) && waited < Duration::from_secs(3),
+        "{waited:?}"
+    );
+
+    // The head and the body together may take longer than either limit.
+    let mut peer = service.connect();
+    send(&mut peer, b"POST /split HTTP/1.1\r\nHost: x\r\n");
+    thread::sleep(pause);
+    send(&mut peer, b"Content-Length: 4\r\n\r\nab");
+    thread::sleep(pause);
+    send(&mut peer, b"cd");
+    assert_eq!(reply(&mut peer).text(), "POST /split 4:abcd");
+
+    // Between requests the connection has the idle time.
+    let waited = until_closed(&mut peer);
+    assert!(
+        waited >= Duration::from_millis(500) && waited < Duration::from_secs(3),
+        "{waited:?}"
+    );
+
+    // A body that stops arriving is answered, and the connection goes
+    // away once the peer has had a moment to read the answer.
+    let mut peer = service.connect();
+    send(
+        &mut peer,
+        b"POST /stall HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nab",
+    );
+    let late = reply(&mut peer);
+    assert_eq!(late.status, 408);
+    assert_eq!(late.field("connection"), Some("close"));
+    let waited = until_closed(&mut peer);
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    service.stop();
+}
+
+#[test]
+fn a_dropped_exchange_is_found_on_a_large_heap_without_a_pause() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /heap/300 HTTP/1.1\r\nHost: x\r\n\r\n");
+    let heap: usize = reply(&mut peer).text().parse().unwrap();
+    assert!(heap >= 200, "a heap of {heap} MB");
+
+    // Watch the thread's longest turn while an exchange is dropped.
+    let mut gauge = service.connect();
+    send(&mut gauge, b"GET /gauge/5 HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut dropped = service.connect();
+    let asked = Instant::now();
+    send(&mut dropped, b"GET /abandon HTTP/1.1\r\nHost: x\r\n\r\n");
+    // Other requests are served all the while.
+    let mut slowest = Duration::ZERO;
+    while asked.elapsed() < Duration::from_secs(4) {
+        let sent = Instant::now();
+        send(&mut peer, b"GET /meanwhile HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(reply(&mut peer).status, 200);
+        slowest = slowest.max(sent.elapsed());
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(reply(&mut dropped).status, 503);
+    let waited = asked.elapsed();
+    assert!(waited < Duration::from_secs(8), "{waited:?}");
+    // Collecting the whole heap at once takes the thread for far longer.
+    let worst: f64 = reply(&mut gauge).text().parse().unwrap();
+    assert!(
+        worst <= 0.05,
+        "one turn used {worst} s of CPU, a request waited {slowest:?}"
+    );
+    service.stop();
+}
+
+#[test]
+fn an_open_response_on_a_large_heap_costs_no_collection() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /heap/300 HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut peer).status, 200);
+    // A stream held open is not a request waiting for its answer, so the
+    // listener leaves the collector alone. One pass over this heap would
+    // take several times the allowance.
+    send(&mut peer, b"GET /quiet/4 HTTP/1.1\r\nHost: x\r\n\r\n");
+    let quiet = reply(&mut peer);
+    let used: f64 = quiet.text().strip_prefix("cpu ").unwrap().parse().unwrap();
+    assert!(used <= 0.05, "an open response cost {used} s of CPU");
+    service.stop();
+}
+
+#[test]
+fn a_dropped_exchange_is_answered_without_help_from_the_script() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    let asked = Instant::now();
+    // The handler forgets the exchange and the server then sits idle.
+    send(&mut peer, b"GET /abandon HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut peer).status, 503);
+    let waited = asked.elapsed();
+    assert!(waited < Duration::from_secs(8), "{waited:?}");
+    service.stop();
+}
+
+#[test]
+fn a_peer_that_ends_its_side_after_a_request_is_answered_and_closed() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /last HTTP/1.1\r\nHost: x\r\n\r\n");
+    peer.get_ref().shutdown(Shutdown::Write).unwrap();
+    assert_eq!(reply(&mut peer).text(), "GET /last 0:");
+    // The end of the peer's input is seen at once, not at the idle timeout.
+    let waited = until_closed(&mut peer);
+    assert!(waited < Duration::from_secs(3), "{waited:?}");
+    service.stop();
+}
+
+#[test]
+fn a_handler_date_replaces_the_listener_date() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /dated HTTP/1.1\r\nHost: x\r\n\r\n");
+    let dated = reply(&mut peer);
+    let dates: Vec<&str> = dated
+        .head
+        .lines()
+        .filter(|line| line.to_ascii_lowercase().starts_with("date:"))
+        .collect();
+    assert_eq!(
+        dates,
+        ["date: Thu, 01 Jan 1970 00:00:00 GMT"],
+        "{}",
+        dated.head
+    );
+    send(&mut peer, b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(
+        reply(&mut peer)
+            .field("date")
+            .is_some_and(|date| date.ends_with("GMT"))
+    );
+    service.stop();
+}
+
+#[test]
+fn chunk_framing_and_request_targets_are_held_to_the_strict_forms() {
+    let service = serve(HttpLimits::default());
+    let chunked = "POST /c HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let long = format!("GET /{} HTTP/1.1\r\nHost: x\r\n\r\n", "a".repeat(70_000));
+    let longer = format!("GET /{} HTTP/1.1\r\nHost: x\r\n\r\n", "a".repeat(400_000));
+    let cases: [(String, u16); 9] = [
+        (format!("{chunked}3\r\nabc\r\n0\r\n\r\n"), 200),
+        (format!("{chunked}3 ;note=1\r\nabc\r\n0\r\n\r\n"), 200),
+        // A line feed without its carriage return.
+        (format!("{chunked}3\nabc\r\n0\r\n\r\n"), 400),
+        (format!("{chunked}3\r\nabc\n0\r\n\r\n"), 400),
+        (format!("{chunked}3\r\nabc\r\n0\n\n"), 400),
+        // A carriage return that does not end the line.
+        (format!("{chunked}3\r\r\nabc\r\n0\r\n\r\n"), 400),
+        (long, 414),
+        (longer, 414),
+        ("GET /a`b HTTP/1.1\r\nHost: x\r\n\r\n".to_owned(), 400),
+    ];
+    for (request, status) in cases {
+        let mut peer = service.connect();
+        // The listener may answer and close before a long request is sent.
+        let _ = peer.get_mut().write_all(request.as_bytes());
+        let reply = reply(&mut peer);
+        let shown = &request[..request.len().min(80)];
+        assert_eq!(reply.status, status, "{shown:?}");
+        if status == 200 {
+            assert_eq!(reply.text(), "POST /c 3:abc", "{shown:?}");
+        } else {
+            assert_eq!(reply.field("connection"), Some("close"), "{shown:?}");
+        }
+    }
+    service.stop();
+}
+
+#[test]
+fn the_fast_path_and_the_polling_protocol_give_a_script_the_same_tables() -> mlua::Result<()> {
+    let (report, reports) = mpsc::channel::<String>();
+    let client = thread::spawn(move || {
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let url: String = reports.recv_timeout(TIMEOUT).unwrap();
+            let addr: SocketAddr = url.strip_prefix("http://").unwrap().parse().unwrap();
+            let mut peer = BufReader::new(TcpStream::connect(addr).unwrap());
+            peer.get_ref().set_read_timeout(Some(TIMEOUT)).unwrap();
+            send(
+                &mut peer,
+                b"POST /shape?q=1 HTTP/1.1\r\nHost: x\r\nX-One: 1\r\n\r\n",
+            );
+            shapes.push(reply(&mut peer).text().to_owned());
+        }
+        shapes
+    });
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_http(&lua, &ctx)?;
+    lua.globals().raw_set(
+        "report",
+        lua.create_function(move |_, line: String| {
+            report.send(line).map_err(mlua::Error::external)
+        })?,
+    )?;
+    fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local http = require("@fino/http")
+local task = require("@fino/task")
+local ctx = ...
+
+-- The same provider without its fast path, as a wrapping host presents it.
+local polling = table.clone(ctx)
+polling.http = table.clone(ctx.http)
+polling.http.listen = function(owner, port)
+    local listener = ctx.http.listen(owner, port)
+    return {url = listener.url, close = listener.close, poll_accept = listener.poll_accept}
+end
+
+local function shape(value: any): string
+    local parts = {}
+    for key, field in value do
+        local shown = type(field)
+        if shown == "string" then
+            shown = field
+        elseif shown == "table" then
+            shown = `\{{shape(field)}\}`
+        end
+        table.insert(parts, `{key}={shown}`)
+    end
+    table.sort(parts)
+    return `{if table.isfrozen(value) then "frozen" else "open"} {table.concat(parts, ",")}`
+end
+
+task.scope(ctx, function(scope)
+    for _, host in {ctx, polling} do
+        local server = http.listen(host, scope)
+        report(server.url)
+        local exchange = server.accept()
+        local before = shape(exchange)
+        local writer = exchange.respond(200)
+        local again = pcall(exchange.respond, 200)
+        writer.write(`{before} | {shape(writer)} | {shape(exchange)} | {again}`)
+        writer.close()
+        server.close()
+    end
+end)
+"#,
+    )?
+    .call::<()>(ctx)?;
+    let shapes = client.join().unwrap();
+    assert_eq!(shapes[0], shapes[1]);
+    let exchange = "frozen body=,headers={open 1={open name=host,value=x},2={open name=x-one,value=1}},method=POST,respond=function,target=/shape?q=1";
+    assert_eq!(
+        shapes[0],
+        format!("{exchange} | frozen close=function,write=function | {exchange} | false")
+    );
+    Ok(())
+}
