@@ -12,9 +12,11 @@ use std::{
 #[path = "support/reference.rs"]
 mod reference;
 
+use serde_json::{Value, json};
+
 use reference::{
-    Example, PENDING, REGENERATE, Reference, Stated, examples_in, missing_in, pages_dir, read_text,
-    slug, sources, stated_checks,
+    Example, PENDING, RECORDS, REGENERATE, Reference, Stated, examples_in, missing_in, pages_dir,
+    read_text, slug, sources, stated_checks,
 };
 
 const FINO: &str = env!("CARGO_BIN_EXE_fino");
@@ -475,9 +477,150 @@ fn fino_doc_suggests_a_name_and_rejects_other_arguments() {
     );
     let (status, usage, _) = doc(&["--help"]);
     assert_eq!(status, Some(0));
-    for args in [&["fs", "json"][..], &["--json"]] {
+    for args in [
+        &["fs", "json"][..],
+        &["fs", "--json"],
+        &["--json", "fs", "io"],
+        &["--json", "--json"],
+    ] {
         let (status, stdout, stderr) = doc(args);
         assert_eq!((status, stdout.as_str()), (Some(1), ""), "{args:?}");
         assert_eq!(stderr, usage, "{args:?}");
+    }
+}
+
+fn doc_json(args: &[&str]) -> Vec<Value> {
+    let (status, stdout, stderr) = doc(&[&["--json"], args].concat());
+    assert_eq!((status, stderr.as_str()), (Some(0), ""), "{args:?}");
+    stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {line}")))
+        .collect()
+}
+
+/// The names under the `## fs.read` and `### type Metadata` headings of the
+/// pages that describe public modules.
+fn headings() -> (Vec<String>, Vec<String>) {
+    let (mut exports, mut types) = (Vec::new(), Vec::new());
+    for module in &built().modules {
+        let page = &built().pages[&format!("{}.md", slug(module))];
+        // Only a public page links to its entries.
+        if !page.contains("](#") {
+            continue;
+        }
+        let title = module.strip_prefix("@fino/").unwrap_or(module);
+        for line in page.lines() {
+            if let Some(ty) = line.strip_prefix("### type ") {
+                types.push(format!("{title}.{ty}"));
+            } else if let Some((_, name)) = line
+                .strip_prefix("## ")
+                .and_then(|heading| heading.split_once('.'))
+            {
+                exports.push(format!("{title}.{name}"));
+            }
+        }
+    }
+    (exports, types)
+}
+
+#[test]
+fn json_has_every_entry_of_the_public_pages() {
+    let name = |record: &Value| record["name"].as_str().unwrap().to_owned();
+    let (exports, types) = headings();
+    assert!(exports.len() > 90 && types.len() > 70);
+    let list = doc_json(&[]);
+    assert_eq!(list.iter().map(name).collect::<Vec<_>>(), exports);
+
+    let known: Vec<_> = exports.iter().chain(&types).cloned().collect();
+    let mut recorded: Vec<_> = built().records.iter().map(name).collect();
+    let mut expected = known.clone();
+    recorded.sort();
+    expected.sort();
+    assert_eq!(recorded, expected);
+    for record in &built().records {
+        for key in ["types", "includes"] {
+            for name in record[key].as_array().into_iter().flatten() {
+                let name = name.as_str().unwrap();
+                assert!(known.iter().any(|known| known == name), "{record}: {name}");
+            }
+        }
+    }
+    assert_eq!(built().pages[RECORDS].lines().count(), known.len());
+
+    let modules: Vec<_> = ["fs", "@fino/process", "@lune/fs"]
+        .iter()
+        .flat_map(|module| doc_json(&[module]))
+        .collect();
+    let expected: Vec<_> = list
+        .into_iter()
+        .filter(|record| {
+            let name = name(record);
+            ["fs.", "process.", "@lune/fs."]
+                .iter()
+                .any(|module| name.starts_with(module))
+        })
+        .collect();
+    assert_eq!(modules, expected);
+}
+
+#[test]
+fn json_describes_a_function_a_value_a_type_and_a_member() {
+    assert_eq!(
+        doc_json(&["process.run"]),
+        [json!({
+            "name": "process.run",
+            "kind": "function",
+            "signature": "process.run(ctx: Context, argv: {string}, options: RunOptions?): RunResult",
+            "summary": "Runs a program, waits for it to exit and returns the result.",
+            "params": [
+                {"name": "ctx", "type": "Context", "optional": false},
+                {"name": "argv", "type": "{string}", "optional": false},
+                {"name": "options", "type": "RunOptions?", "optional": true},
+            ],
+            "returns": "RunResult",
+            "types": ["process.RunOptions", "process.RunResult"],
+        })]
+    );
+    let null = &doc_json(&["json.null"])[0];
+    assert_eq!(
+        (&null["kind"], &null["type"]),
+        (&json!("value"), &json!("unknown"))
+    );
+    let kind = &doc_json(&["fs.Kind"])[0];
+    assert_eq!(kind["kind"], "type");
+    assert!(
+        kind["type"].as_str().unwrap().starts_with("\"file\" | "),
+        "{kind}"
+    );
+
+    let timeout = json!({
+        "name": "process.RunOptions.timeout",
+        "summary": "the time limit in seconds, a number above 0. Fractions are allowed. Default: none.",
+        "type": "number?",
+        "optional": true,
+    });
+    assert_eq!(doc_json(&["process.RunOptions.timeout"]), [timeout]);
+    let pid = &doc_json(&["process.Child.pid"])[0];
+    assert_eq!(pid["read_only"], true, "{pid}");
+    // A connection includes the members of the statements type.
+    let query = doc_json(&["sqlite.Connection:query"]);
+    assert_eq!(query[0]["name"], "sqlite.Statements.query");
+    assert_eq!(query, doc_json(&["sqlite.Statements.query"]));
+}
+
+#[test]
+fn json_reports_an_unknown_name_as_text_does() {
+    for query in ["fs.raed", "proces", "process.Child:wiat", "qqqqqqqqqqqq"] {
+        let (status, stdout, stderr) = doc(&["--json", query]);
+        assert_eq!((status, stdout.as_str()), (Some(1), ""), "{query}");
+        assert_eq!(stderr, doc(&[query]).2);
+    }
+    for query in ["array-sort", "@fino/array-sort.sort"] {
+        let (status, stdout, stderr) = doc(&["--json", query]);
+        assert_eq!((status, stdout.as_str()), (Some(1), ""), "{query}");
+        assert_eq!(
+            stderr,
+            "array-sort is an internal module without JSON, run `fino doc array-sort` to read its page\n"
+        );
     }
 }

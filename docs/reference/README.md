@@ -2,7 +2,7 @@
 
 # Module reference
 
-One page for each module that ships inside the `fino` binary. `fino doc` prints this list, `fino doc fs` prints a page and `fino doc fs.read` prints one entry.
+One page for each module that ships inside the `fino` binary. `fino doc` prints this list, `fino doc fs` prints a page and `fino doc fs.read` prints one entry. Programs can read the same data [as JSON](#json).
 
 How to read a signature:
 
@@ -83,3 +83,53 @@ These support the modules above. Scripts rarely need them.
 - [path-types](path-types.md): Holds the context types for `@fino/path`.
 - [sse-parser](sse-parser.md): Decodes the text of an event stream for `@fino/sse`.
 - [task-types](task-types.md): Holds the types that `@fino/task` uses.
+
+## JSON
+
+`fino doc --json` prints the same reference for programs, as one JSON object on each line.
+
+- `fino doc --json` prints the `name` and `summary` of every function and value.
+- `fino doc --json process` prints those of one module.
+- `fino doc --json process.run` prints one entry. It also takes a type, `process.RunOptions`, and a member, `process.RunOptions.timeout`.
+
+The line for `process.run`, spread out here:
+
+```json
+{
+  "name": "process.run",
+  "kind": "function",
+  "signature": "process.run(ctx: Context, argv: {string}, options: RunOptions?): RunResult",
+  "summary": "Runs a program, waits for it to exit and returns the result.",
+  "params": [
+    {
+      "name": "ctx",
+      "type": "Context",
+      "optional": false
+    },
+    {
+      "name": "argv",
+      "type": "{string}",
+      "optional": false
+    },
+    {
+      "name": "options",
+      "type": "RunOptions?",
+      "optional": true
+    }
+  ],
+  "returns": "RunResult",
+  "types": [
+    "process.RunOptions",
+    "process.RunResult"
+  ]
+}
+```
+
+- `kind` is `function`, `value` or `type`. A value and a type without named members have a `type`.
+- `summary` is the first sentence of the description, or the whole text for a member. It is `null` when nothing is written yet.
+- Types are Luau types, written as on the pages. A name without a module, such as `RunOptions`, belongs to the module of the entry. `optional` is true when the type accepts `nil`.
+- `returns` is `()` for a function that returns nothing.
+- `types` lists the names to look up next. It leaves out the context types, because a script passes the `ctx` from `host.arguments(...)`.
+- A type with named members has `members`. Each one has a `name` and either the fields of a function or a `type`. `read_only` is true for a field that a script can read but not assign to. `includes` names the types whose members it also has.
+
+A name that does not exist prints the closest names on standard error and exits with status 1. The internal modules are not included.
