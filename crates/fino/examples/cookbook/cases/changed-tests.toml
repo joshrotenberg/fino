@@ -1,0 +1,62 @@
+job = "Git"
+commands = ["git"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "committed and uncommitted changes, and a changed test"
+stdout = "tests/test_login.py\nweb/cart.test.ts\nweb/my page_spec.rb\n"
+stderr_contains = "no test for README.md"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "add", "."],
+    ["git", "commit", "--quiet", "-m", "first"],
+    ["git", "checkout", "--quiet", "-b", "topic"],
+    ["sh", "-c", "echo x >> src/login.py; echo x >> README.md; echo x >> 'web/my page_spec.rb'"],
+    ["git", "commit", "--quiet", "-a", "-m", "second"],
+    ["sh", "-c", "echo x >> web/cart.ts"],
+]
+[case.files]
+"README.md" = "a\n"
+"src/login.py" = "a\n"
+"src/other.py" = "a\n"
+"tests/test_login.py" = "a\n"
+"tests/test_other.py" = "a\n"
+"web/cart.ts" = "a\n"
+"web/cart.test.ts" = "a\n"
+"web/my page.rb" = "a\n"
+"web/my page_spec.rb" = "a\n"
+
+[[case]]
+name = "change on the base after the branch"
+args = ["trunk"]
+files = { "a.go" = "a\n", "a_test.go" = "a\n", "b.go" = "b\n", "b_test.go" = "b\n" }
+stdout = "b_test.go\n"
+setup = [
+    ["git", "init", "--quiet", "-b", "trunk"],
+    ["git", "add", "."],
+    ["git", "commit", "--quiet", "-m", "first"],
+    ["git", "branch", "topic"],
+    ["sh", "-c", "echo x >> a.go"],
+    ["git", "commit", "--quiet", "-a", "-m", "on trunk"],
+    ["git", "checkout", "--quiet", "topic"],
+    ["sh", "-c", "echo x >> b.go"],
+    ["git", "commit", "--quiet", "-a", "-m", "on topic"],
+]
+
+[[case]]
+name = "no changes"
+files = { "a.go" = "a\n" }
+setup = [["git", "init", "--quiet"], ["git", "add", "."], ["git", "commit", "--quiet", "-m", "first"]]
+
+[[case]]
+name = "unknown base"
+files = { "a.go" = "a\n" }
+setup = [["git", "init", "--quiet"], ["git", "add", "."], ["git", "commit", "--quiet", "-m", "first"]]
+args = ["develop"]
+status = 1
+stderr_contains = "git diff failed: fatal: bad revision 'develop'"
+
+[[case]]
+name = "outside a repository"
+status = 1
+stderr_contains = "git diff failed: "

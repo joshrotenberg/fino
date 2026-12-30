@@ -1,0 +1,31 @@
+job = "Reports and encoding"
+
+[[case]]
+name = "binary image"
+args = ["my logo.PNG"]
+files = { "my logo.PNG" = { base64 = "iVBORw0KGgo=" } }
+stdout = "data:image/png;base64,iVBORw0KGgo=\n"
+
+[[case]]
+name = "svg"
+args = ["icons/dot.svg"]
+files = { "icons/dot.svg" = "<svg/>" }
+stdout = "data:image/svg+xml;base64,PHN2Zy8+\n"
+
+[[case]]
+name = "file that is not an image"
+args = ["notes.txt"]
+files = { "notes.txt" = "hello" }
+status = 1
+stderr_contains = "notes.txt has no known image extension"
+
+[[case]]
+name = "missing file"
+args = ["logo.png"]
+status = 1
+stderr_contains = "logo.png"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: data-uri.luau"

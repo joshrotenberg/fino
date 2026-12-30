@@ -1,0 +1,73 @@
+job = "Files and directories"
+
+[[case]]
+name = "lists the oldest first and deletes nothing"
+args = ["logs", "30"]
+files = { "logs/a.log" = "a", "logs/old/b c.log" = "b", "logs/new.log" = "new" }
+modified = { "logs/a.log" = "2020-05-06T07:08:09Z", "logs/old/b c.log" = "2019-01-02T03:04:05Z" }
+stdout = """
+2019-01-02  logs{sep}old{sep}b c.log
+2020-05-06  logs{sep}a.log
+2 files to delete (add --delete)
+"""
+
+[[case]]
+name = "deletes with --delete"
+args = ["--delete", "logs", "30"]
+files = { "logs/a.log" = "a", "logs/new.log" = "new" }
+modified = { "logs/a.log" = "2020-05-06T07:08:09Z" }
+stdout = "2020-05-06  logs{sep}a.log\ndeleted 1 files\n"
+gone = ["logs/a.log"]
+
+[[case]]
+name = "nothing is old enough"
+args = ["--delete", "logs", "30"]
+files = { "logs/new.log" = "new" }
+stdout = "deleted 0 files\n"
+
+[[case]]
+name = "days that are not a number"
+args = ["--delete", ".", "30d"]
+files = { "a.log" = "a" }
+modified = { "a.log" = "2020-05-06T07:08:09Z" }
+status = 1
+stderr_contains = 'DAYS must be a number from 0, not "30d"'
+
+[[case]]
+name = "file from before 1970"
+platforms = ["linux", "macos"]
+args = ["--delete", "logs", "30"]
+files = { "logs/a.log" = "a" }
+modified = { "logs/a.log" = "1940-01-02T03:04:05Z" }
+stdout = "before 1970  logs/a.log\ndeleted 1 files\n"
+gone = ["logs/a.log"]
+
+[[case]]
+name = "counts in days"
+args = ["logs", "36500"]
+files = { "logs/a.log" = "a" }
+modified = { "logs/a.log" = "2020-05-06T07:08:09Z" }
+stdout = "0 files to delete (add --delete)\n"
+
+[[case]]
+name = "leaves repositories alone"
+args = ["--delete", ".", "30"]
+files = { "p.git/HEAD" = "h", "p.git/objects/a" = "o", "sub/.git" = "gitdir: ../x", "a.log" = "a" }
+modified = { "p.git/HEAD" = "2020-05-06T07:08:09Z", "p.git/objects/a" = "2020-05-06T07:08:09Z", "sub/.git" = "2020-05-06T07:08:09Z", "a.log" = "2020-05-06T07:08:09Z" }
+stdout = "2020-05-06  .{sep}a.log\ndeleted 1 files\n"
+stderr_contains = "skipped .{sep}p.git: it belongs to Git"
+gone = ["a.log"]
+
+[[case]]
+name = "directory inside a bare repository"
+args = ["--delete", "p.git/objects", "30"]
+files = { "p.git/HEAD" = "ref: refs/heads/main", "p.git/objects/a" = "o" }
+modified = { "p.git/objects/a" = "2020-05-06T07:08:09Z" }
+status = 1
+stderr_contains = "p.git/objects belongs to Git"
+
+[[case]]
+name = "usage"
+args = ["--delete", "logs"]
+status = 1
+stderr_contains = "usage: old-files.luau"
