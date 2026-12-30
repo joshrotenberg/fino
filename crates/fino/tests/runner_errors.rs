@@ -60,6 +60,17 @@ end
 outer()
 "#;
 
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there.
+fn lf(stdout: Vec<u8>) -> String {
+    let text = String::from_utf8(stdout).unwrap();
+    if cfg!(windows) {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    }
+}
+
 fn run(dir: &Path, script: &str) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(dir)
@@ -68,7 +79,7 @@ fn run(dir: &Path, script: &str) -> (Option<i32>, String, String) {
         .unwrap();
     (
         output.status.code(),
-        String::from_utf8(output.stdout).unwrap(),
+        lf(output.stdout),
         String::from_utf8(output.stderr).unwrap(),
     )
 }

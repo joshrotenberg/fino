@@ -201,6 +201,10 @@ fn build_analyzer() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let archive = out.join("libfino_luau_analysis.a");
     let stamp = out.join("fino_luau_analysis.stamp");
+    // Only a compile makes `cc` ask Cargo to watch these.
+    for name in COMPILER_ENVIRONMENT {
+        println!("cargo::rerun-if-env-changed={name}");
+    }
     let inputs = analyzer_inputs(&build, &[upstream, Path::new("native")]);
     if inputs.is_some() && archive.is_file() && fs::read_to_string(&stamp).ok() == inputs {
         cc::emit_link_directives(&build, &archive);
