@@ -1,0 +1,259 @@
+Run other programs, pass them input and read their output.
+
+These functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
+
+Choose by what you need. `process.run` starts a program, waits for it and returns its output. `process.shell` does the same for a line of shell code. `process.spawn` starts a program that keeps running while the script talks to it. A program that exits with a failure is a normal result: check `result.success`. An error is raised only when the program cannot start, passes a limit or a deadline, or when an argument is invalid.
+
+A program is given as an array of its name and arguments. No shell reads them, so spaces and quotes need no escaping. A name without a slash is looked up in `PATH`. A relative path such as `./tool` starts at the working directory of the program, which `cwd` can change.
+
+## run
+
+Runs a program, waits for it to exit and returns the result. By default it captures standard output and standard error as strings, gives the program empty standard input and sets no time limit.
+
+Raises when the program cannot be found or started, when the captured output passes `max_output`, and when `timeout_ms` runs out. In the last two cases Fino kills the program and every process in its group first. It also raises when a background process that the program started keeps the output open for a quarter of a second after the program exits.
+
+```luau platforms=unix
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+local sorted = process.run(ctx, {"sort"}, {input = "pear\napple\n"})
+print(sorted.success, sorted.stdout)
+
+local missing = process.run(ctx, {"ls", "no-such-file"})
+print(missing.success, missing.status ~= 0, #assert(missing.stderr) > 0)
+
+local ok, message = pcall(function()
+    return process.run(ctx, {"sleep", "5"}, {timeout_ms = 50})
+end)
+print(ok, string.split(tostring(message), "\n")[1])
+```
+
+```text
+true	apple
+pear
+
+false	true	true
+false	ctx.process.run: timeout: exceeded 50 ms deadline
+```
+
+## shell
+
+Runs `source` with `/bin/sh -c` and returns the result, with the same options and errors as `process.run`. Use it for pipes, redirection and wildcards.
+
+Pass values as `args` and refer to them as `"$1"`, `"$2"` or `"$@"` in quotes. Do not join them into `source`, where the shell would read them as code. Pass `nil` for `args` when you only need options.
+
+```luau platforms=unix
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+local result = process.shell(ctx, [[printf '%s\n' "$1" | tr a-z A-Z]], {"it's safe; really"})
+print(result.stdout)
+```
+
+```text
+IT'S SAFE; REALLY
+
+```
+
+## spawn
+
+Starts a program and returns at once with a `Child`, so that the script can write to it and read from it while it runs. All three standard streams are pipes.
+
+The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and its process group if they are still running. Call `child.wait()` first to let it finish. Read both output streams of a program that writes a lot, because a full pipe stops it.
+
+```luau platforms=unix
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+task.scope(ctx, function(scope)
+    local child = process.spawn(ctx, scope, {"cat"})
+    child.write("hello\n")
+    print(child.read_stdout())
+    child.close_stdin()
+    print(child.wait().success)
+end)
+```
+
+```text
+hello
+
+true
+```
+
+## spawn_shell
+
+Starts `source` with `/bin/sh -c` and returns a `Child`, as `process.spawn` does. `args` become `"$1"`, `"$2"` and so on, as in `process.shell`.
+
+```luau platforms=unix
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+task.scope(ctx, function(scope)
+    local child = process.spawn_shell(ctx, scope, 'echo "got $1"; exit 3', {"one"})
+    print(child.read_stdout())
+    print(child.wait().status)
+end)
+```
+
+```text
+got one
+
+3
+```
+
+## pipeline
+
+Starts several programs and connects the standard output of each to the standard input of the next, without a shell. `stages` is an array with one or more program arrays. `options` applies to every stage. The script writes to the first stage and reads from the last.
+
+If one stage cannot start, the function stops the stages that did and raises. The pipeline belongs to `scope`, as a child from `process.spawn` does. Close the input when you have nothing more to write, or the first program can wait for ever.
+
+```luau platforms=unix
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+task.scope(ctx, function(scope)
+    local pipeline = process.pipeline(ctx, scope, {{"sort"}, {"uniq", "-d"}})
+    pipeline.write("b\na\nb\n")
+    pipeline.close_stdin()
+    print(pipeline.read_stdout())
+    for stage, status in pipeline.wait() do
+        print(stage, status.success)
+    end
+end)
+```
+
+```text
+b
+
+1	true
+2	true
+```
+
+## spawn_pty
+
+Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does.
+
+```luau platforms=linux,macos
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+task.scope(ctx, function(scope)
+    local terminal = process.spawn_pty(ctx, scope, {"stty", "size"}, {rows = 30, columns = 100})
+    local output = ""
+    for chunk in terminal.read do
+        output ..= chunk
+    end
+    print(string.match(output, "%d+ %d+"), terminal.wait().success)
+end)
+```
+
+```text
+30 100	true
+```
+
+## type RunOptions
+
+Options for `process.run` and `process.shell`. An unknown key raises an error.
+
+- `cwd`: the working directory of the program. Default: the directory of the script's own process.
+- `env`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
+- `input`: the bytes to send to standard input, up to 16 MiB. Default: empty.
+- `max_output`: the most bytes to capture from both streams together, from 1 to 16777216. Default 1048576, which is 1 MiB.
+- `timeout_ms`: the time limit in milliseconds, a whole number of 1 or more. Default: none.
+- `stdout`: `"capture"` returns the output in the result. `"inherit"` sends it straight to the script's own standard output, where it does not count toward `max_output`. Default `"capture"`.
+- `stderr`: the same choice for standard error. Default `"capture"`.
+
+## type RunResult
+
+How a program ended and what it wrote.
+
+- `success`: `true` when the exit status is 0.
+- `status`: the exit status, or 128 plus the signal number when a signal ended the program.
+- `signal`: the number of the signal that ended the program, or `nil`.
+- `stdout`: the captured standard output, or `nil` when `stdout` was `"inherit"`.
+- `stderr`: the captured standard error, or `nil` when `stderr` was `"inherit"`.
+- `stdin_bytes`: how many bytes of `input` were written to the program.
+- `stdin_complete`: `false` when the program closed its input or exited before all of `input` was written.
+
+## type SpawnOptions
+
+Options for `process.spawn`, `process.spawn_shell` and `process.pipeline`. An unknown key raises an error.
+
+- `cwd`: the working directory of the program. Default: the directory of the script's own process.
+- `env`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
+
+## type Child
+
+A running program from `process.spawn` or `process.spawn_shell`. Its functions work only until the scope ends and only in tasks of that scope. While one waits, other tasks in the scope keep running.
+
+- `pid`: the process ID.
+- `signal(name)`: sends a signal to the program and its process group. Returns `true` when the signal was sent and `false` when the program is already gone. The names have no `SIG` in front.
+- `write`: sends bytes to standard input, and waits while the pipe is full. Raises when the input is closed.
+- `close_stdin`: closes standard input, which tells the program that there is no more.
+- `read_stdout`: waits for output and returns the next piece, or `nil` when the program has closed the stream. A piece has at most `size` bytes, from 1 to 8192, and is not a whole line. Default 8192.
+- `read_stderr`: the same for standard error.
+- `wait`: waits for the program to exit and returns its status. A failure status is not an error.
+
+## type Pipeline
+
+Running programs from `process.pipeline`. Stages count from 1. Its functions follow the same rules as those of `Child`.
+
+- `pids`: the process ID of each stage.
+- `signal(stage, name)`: sends a signal to one stage and its process group, as `Child.signal` does.
+- `write`: sends bytes to standard input of the first stage.
+- `close_stdin`: closes standard input of the first stage.
+- `read_stdout`: returns the next piece of output from the last stage, or `nil` at the end.
+- `read_stderr`: returns the next piece of standard error from one stage, or `nil` at the end.
+- `wait`: waits for every stage and returns their statuses in stage order.
+
+## type PtyOptions
+
+Options for `process.spawn_pty`.
+
+- `rows`: the height of the terminal, from 1 to 65535. Default 24.
+- `columns`: the width of the terminal, from 1 to 65535. Default 80.
+
+## type Pty
+
+A program in its own terminal, from `process.spawn_pty`. Its functions follow the same rules as those of `Child`.
+
+- `pid`: the process ID.
+- `signal(name)`: sends a signal to the program and its process group, as `Child.signal` does.
+- `write`: types bytes into the terminal. End a line with `\n`. `string.char(3)` is Ctrl-C.
+- `read`: waits for output and returns the next piece, or `nil` when every program has closed the terminal. A piece has at most `size` bytes, from 1 to 8192. Default 8192.
+- `resize`: changes the size of the terminal. Both numbers go from 1 to 65535.
+- `wait`: waits for the program to exit and returns its status.
+
+## type ExitStatus
+
+How a program ended.
+
+- `success`: `true` when the exit status is 0.
+- `status`: the exit status, or 128 plus the signal number when a signal ended the program.
+- `signal`: the number of the signal that ended the program, or `nil`.
+
+## type SignalName
+
+A signal to send. `"TERM"` asks a program to stop, `"KILL"` stops it without a chance to clean up, and `"INT"` is what Ctrl-C sends.

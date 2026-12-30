@@ -1,0 +1,157 @@
+<!-- Generated from crates/fino/reference/sqlite.md and the declarations in crates/fino/stdlib. Do not edit. Run: cargo run --locked -p fino --example reference -->
+
+# sqlite
+
+Open, query and change SQLite databases.
+
+```luau
+local sqlite = require("@fino/sqlite")
+```
+
+- [`sqlite.null`](#sqlitenull)
+- [`sqlite.integer`](#sqliteinteger)
+- [`sqlite.with_open`](#sqlitewith_open)
+- [`sqlite.with_snapshot`](#sqlitewith_snapshot)
+- [`sqlite.with_read_only`](#sqlitewith_read_only)
+- [`sqlite.with_owned_file`](#sqlitewith_owned_file)
+- Types: [`Null`](#type-null), [`Integer`](#type-integer), [`Connection`](#type-connection), [`Statements`](#type-statements), [`Transaction`](#type-transaction), [`Value`](#type-value), [`Result`](#type-result), [`Reader`](#type-reader)
+
+## sqlite.null
+
+```luau
+sqlite.null: Null
+```
+
+Not described yet.
+
+## sqlite.integer
+
+```luau
+sqlite.integer(decimal: string): Integer
+```
+
+Not described yet.
+
+## sqlite.with_open
+
+```luau
+sqlite.with_open<R...>(ctx: Context, path: string, use: (Connection) -> R...): R...
+```
+
+Not described yet.
+
+## sqlite.with_snapshot
+
+```luau
+sqlite.with_snapshot<R...>(ctx: Context, path: string, use: (Connection) -> R...): R...
+```
+
+Not described yet.
+
+## sqlite.with_read_only
+
+```luau
+sqlite.with_read_only<R...>(ctx: Context, path: string, use: (Reader) -> R...): R...
+```
+
+Not described yet.
+
+## sqlite.with_owned_file
+
+```luau
+sqlite.with_owned_file<R...>(
+    ctx: Context,
+    path: string,
+    validate: ((Reader) -> ())?,
+    use: (Connection) -> R...,
+): R...
+```
+
+Not described yet.
+
+## Types
+
+### type Null
+
+Not described yet.
+
+Type name in a script: `sqlite.Null`.
+
+- `kind: "null"`
+
+### type Integer
+
+Not described yet.
+
+Type name in a script: `sqlite.Integer`.
+
+- `kind: "integer"`
+- `decimal: string`
+
+### type Connection
+
+Not described yet.
+
+Type name in a script: `sqlite.Connection`.
+
+It also has every member of `Statements`.
+
+- `Connection:transaction<R...>(arg1: (Transaction) -> R...): R...`
+
+### type Statements
+
+Not described yet.
+
+Type name in a script: `sqlite.Statements`.
+
+- `Statements:execute(arg1: string, arg2: {Value}?): number`
+- `Statements:query(arg1: string, arg2: {Value}?): Result`
+
+### type Transaction
+
+Not described yet.
+
+Type name in a script: `sqlite.Transaction`.
+
+It also has every member of `Statements`.
+
+- `Transaction:execute_many(arg1: string, arg2: {{Value}}): number`
+
+### type Value
+
+```luau
+type Value = Null | Integer | string | number | buffer
+```
+
+Not described yet.
+
+Type name in a script: `sqlite.Value`.
+
+### type Result
+
+Not described yet.
+
+Type name in a script: `sqlite.Result`.
+
+- `columns: {string}`
+- `rows: {{Value}}`
+
+### type Reader
+
+Not described yet.
+
+Type name in a script: `sqlite.Reader`.
+
+- `Reader:query(arg1: string, arg2: {Value}?): Result`
+
+## Short type names
+
+The signatures on this page write these types out in full.
+
+- `sqlite.Parameters` = `{Value}`
+
+## Context types
+
+`ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
+
+- `Context`: `ctx.sqlite.with_open`, `ctx.sqlite.with_snapshot`, `ctx.sqlite.with_read_only`, `ctx.sqlite.with_owned_file`
