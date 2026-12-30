@@ -154,7 +154,7 @@ pause.luau:7:35: TypeError: Unknown option 'timeout_ms'. Did you mean 'timeout'?
 ...
 ```
 
-The checker sees the options only where it knows the type of the table, such as in the call. If you build the table in a variable first, declare its type: `local options: process.RunOptions = {timeout = 1}`. Most modules also reject an unknown option when the script runs. `tcp.connect` ignores it. With `{ssl = true}` in place of `{tls = true}`, `tcp.connect` connects without encryption. [Checked options](../check-diagnostics.md#option-keys-and-module-functions)
+The checker sees the options only where it knows the type of the table, such as in the call. If you build the table in a variable first, declare its type: `local options: process.RunOptions = {timeout = 1}`. Most modules also reject an unknown option when the script runs. [Checked options](../check-diagnostics.md#option-keys-and-module-functions)
 
 ## Say what a value is
 
