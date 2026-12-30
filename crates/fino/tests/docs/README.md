@@ -1,6 +1,6 @@
 # Documentation samples
 
-`tests/docs.rs` reads `README.md` and every page in `docs/SUMMARY.md`. It runs the fenced blocks. `tests/docs_links.rs` checks the links. The blocks of one page run in order in one empty directory, as a reader would type them. Shell variables carry over to the next block. `fino` is the binary under test, and [`cargo.luau`](cargo.luau) stands in for `cargo`.
+`tests/docs.rs` reads `README.md` and every page in `docs/SUMMARY.md`. It runs the fenced blocks. `tests/docs_links.rs` checks the links. The blocks of one page run in order in one empty directory, as a reader would type them. Run the test through `cargo test`. It needs the path that Cargo puts in `CARGO`, and refuses to start without it. Shell variables carry over to the next block. `fino` is the binary under test, and [`cargo.luau`](cargo.luau) stands in for `cargo`.
 
 ```sh
 cargo test --locked -p fino --features mcp,sqlite --test docs -- --nocapture

@@ -13,6 +13,11 @@ local ctx, argv = host.arguments(...)
 local root = assert(env.get(ctx, "FINO_DOCS_ROOT"), "FINO_DOCS_ROOT is not set")
 local cargo = assert(env.get(ctx, "FINO_DOCS_CARGO"), "FINO_DOCS_CARGO is not set")
 
+-- A wrong FINO_DOCS_CARGO could name this file. One level is enough to notice.
+if env.get(ctx, "FINO_DOCS_STAND_IN") ~= nil then
+    error("the stand-in for Cargo started itself", 0)
+end
+
 local index = 1
 if string.sub(argv[1] or "", 1, 1) == "+" then
     index += 1
@@ -46,7 +51,11 @@ if command == "run" then
         }
     end
     table.move(rest, 1, #rest, #program + 1, program)
-    local result = process.run(ctx, program, {stdout = "inherit", stderr = "inherit"})
+    local result = process.run(ctx, program, {
+        stdout = "inherit",
+        stderr = "inherit",
+        env = {FINO_DOCS_STAND_IN = "1"},
+    })
     if not result.success then
         error(`cargo run exited with status {result.status}`, 0)
     end

@@ -58,6 +58,7 @@ fn every_sample_runs_or_is_checked() {
         .collect();
     assert!(!pages.is_empty(), "no page matches {only:?}");
     let root = root();
+    let cargo = session::real_cargo(&root, env::var_os("CARGO")).unwrap_or_else(|e| panic!("{e}"));
     let queue = Mutex::new(pages.iter());
     let results = Mutex::new(BTreeMap::new());
     thread::scope(|threads| {
@@ -66,7 +67,7 @@ fn every_sample_runs_or_is_checked() {
                 loop {
                     let next = queue.lock().unwrap().next();
                     let Some(page) = next else { break };
-                    let outcomes = session::run(&root, Path::new(FINO), page);
+                    let outcomes = session::run(&root, Path::new(FINO), &cargo, page);
                     results.lock().unwrap().insert(&page.name, outcomes);
                 }
             });
@@ -103,6 +104,52 @@ fn every_sample_runs_or_is_checked() {
             skipped.len()
         );
     }
+}
+
+/// The samples have a stand-in for Cargo on `PATH`. It must never be taken for
+/// the real one, because it would call itself without end.
+#[test]
+fn the_cargo_stand_in_never_runs_itself() {
+    let root = root();
+    let stub = root.join("crates/fino/tests/docs/cargo.luau");
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("cargo");
+    std::os::unix::fs::symlink(&stub, &link).unwrap();
+    let refused = |value: Option<&Path>| {
+        session::real_cargo(&root, value.map(|path| path.as_os_str().to_owned())).unwrap_err()
+    };
+    assert!(refused(None).contains("not set"));
+    assert!(refused(Some(Path::new("cargo"))).contains("not an absolute path"));
+    assert!(refused(Some(&dir.path().join("missing"))).contains("No such file"));
+    assert!(refused(Some(dir.path())).contains("not Cargo"));
+    assert!(refused(Some(&stub)).contains("not Cargo"));
+    assert!(refused(Some(&link)).contains("not Cargo"));
+    let real = env::var_os("CARGO").expect("run this test with `cargo test`");
+    assert_eq!(
+        session::real_cargo(&root, Some(real.clone())).unwrap(),
+        real
+    );
+
+    // The stand-in also stops by itself when it is started from a stand-in.
+    std::os::unix::fs::symlink(FINO, dir.path().join("fino")).unwrap();
+    let path = env::var("PATH").unwrap();
+    let output = Command::new(FINO)
+        .arg(&stub)
+        .args(["run", "--example", "embed"])
+        .env("PATH", format!("{}:{path}", dir.path().display()))
+        .env("FINO_DOCS_ROOT", &root)
+        .env("FINO_DOCS_CARGO", &link)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr
+            .matches("the stand-in for Cargo started itself")
+            .count(),
+        1,
+        "{stderr}"
+    );
 }
 
 /// The preprocessor points links that leave the book at GitHub, inlines pages

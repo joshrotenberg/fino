@@ -1,5 +1,6 @@
 //! Runs the samples of one page in order, as a reader would.
 use std::{
+    ffi::OsString,
     fs::{self, File},
     os::unix::{fs::symlink, process::CommandExt},
     path::{Path, PathBuf},
@@ -45,9 +46,33 @@ const LIMIT: Duration = Duration::from_secs(180);
 /// The directory that error messages show in place of the temporary one.
 const SHOWN: &str = "/home/ada/demo";
 
+/// The stand-in for Cargo that the samples find on `PATH`.
+fn stub(root: &Path) -> PathBuf {
+    root.join("crates/fino/tests/docs/cargo.luau")
+}
+
+/// The Cargo that builds the examples. Cargo sets `CARGO` to its own path when
+/// it runs a test. A bare name would find the stand-in, which would then call
+/// itself without end, so anything but the path of another file is refused.
+pub fn real_cargo(root: &Path, value: Option<OsString>) -> Result<PathBuf, String> {
+    let value = value.ok_or("CARGO is not set, so run this test with `cargo test`")?;
+    let path = PathBuf::from(value);
+    if !path.is_absolute() {
+        return Err(format!("CARGO={} is not an absolute path", path.display()));
+    }
+    let real = path
+        .canonicalize()
+        .map_err(|error| format!("CARGO={}: {error}", path.display()))?;
+    if !real.is_file() || real == stub(root).canonicalize().unwrap() {
+        return Err(format!("CARGO={} is not Cargo", path.display()));
+    }
+    Ok(path)
+}
+
 struct Session<'a> {
     root: &'a Path,
     fino: &'a Path,
+    cargo: &'a Path,
     base: PathBuf,
     work: PathBuf,
     checkout: Option<PathBuf>,
@@ -56,7 +81,12 @@ struct Session<'a> {
     background: Vec<Child>,
 }
 
-pub fn run<'p>(root: &Path, fino: &Path, page: &'p Page) -> Vec<(&'p Block, Outcome)> {
+pub fn run<'p>(
+    root: &Path,
+    fino: &Path,
+    cargo: &Path,
+    page: &'p Page,
+) -> Vec<(&'p Block, Outcome)> {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let work = base.join("work");
@@ -64,14 +94,11 @@ pub fn run<'p>(root: &Path, fino: &Path, page: &'p Page) -> Vec<(&'p Block, Outc
         fs::create_dir(base.join(name)).unwrap();
     }
     symlink(fino, base.join("bin/fino")).unwrap();
-    symlink(
-        root.join("crates/fino/tests/docs/cargo.luau"),
-        base.join("bin/cargo"),
-    )
-    .unwrap();
+    symlink(stub(root), base.join("bin/cargo")).unwrap();
     let mut session = Session {
         root,
         fino,
+        cargo,
         base,
         work,
         checkout: None,
@@ -231,10 +258,7 @@ impl Session<'_> {
                 format!("{}:{path}", self.base.join("bin").display()),
             )
             .env("TMPDIR", self.base.join("tmp"))
-            .env(
-                "FINO_DOCS_CARGO",
-                std::env::var("CARGO").unwrap_or("cargo".into()),
-            )
+            .env("FINO_DOCS_CARGO", self.cargo)
             .env("FINO_DOCS_ROOT", self.root);
         command
     }
@@ -477,6 +501,12 @@ impl Session<'_> {
         }
         match block.lang.as_str() {
             "luau" => self.luau(block),
+            "text" | "sh" if block.has("file") => {
+                let path = self.work.join(block.option("file").unwrap());
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, &block.body).unwrap();
+                Ok(Outcome::Checked)
+            }
             "sh" => {
                 self.shell(block)?;
                 // The test suite and clippy are their own CI steps, so the
@@ -494,12 +524,6 @@ impl Session<'_> {
             }
             "json" | "jsonl" | "toml" => self.data(block),
             "rust" => self.rust(block),
-            "text" if block.has("file") => {
-                let path = self.work.join(block.option("file").unwrap());
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, &block.body).unwrap();
-                Ok(Outcome::Checked)
-            }
             "" => Err("the block has no language".to_owned()),
             other => Err(format!(
                 "a {other} block needs a sample comment: output, stderr, log, transcript, file or skip"
