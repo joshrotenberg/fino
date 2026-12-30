@@ -162,7 +162,11 @@ struct CallBindings : Luau::AstVisitor
         else if (auto* global = target->as<Luau::AstExprGlobal>(); global && global->name == "require")
             requireAssigned = true;
         else if (auto* base = receiver(target, false))
+        {
             writtenReceivers.push_back(base);
+            if (auto* indexed = target->as<Luau::AstExprIndexExpr>())
+                escapedValues.push_back(indexed->index);
+        }
     }
 
     bool visit(Luau::AstStatAssign* statement) override
@@ -196,7 +200,11 @@ struct CallBindings : Luau::AstVisitor
     bool visit(Luau::AstExprTable* literal) override
     {
         for (const auto& item : literal->items)
+        {
+            if (item.key)
+                escapedValues.push_back(item.key);
             escapedValues.push_back(item.value);
+        }
         return true;
     }
 
@@ -219,7 +227,7 @@ struct CallBindings : Luau::AstVisitor
 
     const Luau::ModuleInfo* import(const Luau::AstExpr* expr, const Luau::RequireTraceResult& imports, bool stableOnly, bool allowIndex = true) const
     {
-        if (requireAssigned)
+        if (stableOnly && requireAssigned)
             return nullptr;
 
         while (expr)

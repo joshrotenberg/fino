@@ -462,6 +462,13 @@ local write = rawset
 write(alias, "join", own)"#,
         r#"local holder = {module = path}
 rawset(holder.module :: any, "join", own)"#,
+        r#"local holder: {[any]: boolean} = {[path] = true}
+local key: any = next(holder)
+rawset(key, "join", own)"#,
+        r#"local holder: {[any]: boolean} = {}
+holder[path] = true
+local key: any = next(holder)
+rawset(key, "join", own)"#,
     ] {
         assert_eq!(errors(&format!("{entry}{local_write}\n{call}")), []);
     }
