@@ -1,0 +1,79 @@
+job = "System"
+commands = ["df"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "real df"
+args = ["100", "/"]
+stdout = "all filesystems are at or below 100%\n"
+
+[[case]]
+name = "macOS devices that are always full"
+args = ["90"]
+stdout = "all filesystems are at or below 90%\n"
+[case.stubs]
+df = """
+cat <<'END'
+Filesystem     512-blocks      Used Available Capacity  Mounted on
+/dev/disk3s1s1  965595304  20008072 480000000     4%    /
+devfs                 400       400         0   100%    /dev
+map auto_home           0         0         0   100%    /System/Volumes/Data/home
+END
+"""
+
+[[case]]
+name = "two over the limit, on Linux"
+args = ["90"]
+stdout = "91% /\n100% /media/My Disk\n"
+status = 1
+stderr_contains = "2 filesystems are over 90%"
+[case.stubs]
+df = """
+cat <<'END'
+Filesystem     1024-blocks     Used Available Capacity Mounted on
+/dev/sda1         50000000 45500000   4500000      91% /
+tmpfs              1000000   900000    100000      90% /run
+/dev/loop3           65536    65536         0     100% /snap/core/1
+//nas/My Files       10000    10100      -100     100% /media/My Disk
+none                     0        0         0        - /run/lock
+END
+"""
+
+[[case]]
+name = "passes the mounts to df"
+args = ["50", "/snap/core/1"]
+stdout = "100% /snap/core/1\n"
+status = 1
+stderr_contains = "1 filesystems are over 50%"
+stubs = { df = 'echo Filesystem; echo "/dev/loop3 65536 65536 0 100% $3"' }
+
+[[case]]
+name = "mount that does not exist"
+args = ["90", "/no-such-mount"]
+status = 1
+stderr_contains = "df failed: "
+
+[[case]]
+name = "limit over 100"
+args = ["900"]
+status = 1
+stderr_contains = "LIMIT must be a percentage from 0 to 100"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: disk-alert.luau"
+
+[[case]]
+name = "df fails for one mount and reports the others"
+args = ["90"]
+stdout = "95% /\n"
+status = 1
+stderr_contains = "df failed: df: /run/user/1000/doc: Operation not permitted"
+[case.stubs]
+df = """
+echo "df: /run/user/1000/doc: Operation not permitted" >&2
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/sda1 100 95 5 95% /"
+exit 1
+"""

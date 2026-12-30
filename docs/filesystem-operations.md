@@ -12,7 +12,7 @@ assert(info.kind == "file" and info.size == 3)
 
 - `fs.write(ctx, path, contents)` creates or replaces a regular file in an existing directory. It rejects read-only destinations, directories, and final symlinks detected at lookup. The disk provider stages the bytes in a sibling `.fino-write-*` file and publishes the complete file by rename. Watchers may see the staging file. The durability of a recent write across a crash follows the host filesystem's buffering and sync policy.
 - On Unix, new files use ordinary file permissions filtered by the umask. Replacement installs a new inode and copies the previous file's basic read, write, and execute bits. Existing open handles and hard links keep referring to the old file, where its special mode bits, extended attributes, and ACLs remain. The host filesystem sets the new file's ownership and inherited attributes. On Windows, replacement follows the destination's sharing rules.
-- `fs.metadata(ctx, path)` returns `nil` for a missing path and raises for other filesystem errors. The result has `kind` and `readonly`, `size` in bytes for a regular file, and `modified` in seconds since the Unix epoch when the filesystem supplies a modification time. Metadata describes a final symlink itself, including a dangling link. On Unix, `readonly` means every file write bit is clear.
+- `fs.metadata(ctx, path)` returns `nil` for a missing path and raises for other filesystem errors. The result has `kind` and `readonly`, `size` in bytes for a regular file, and `modified` in seconds since the Unix epoch when the filesystem supplies a modification time. Metadata describes a final symlink itself, including a dangling link. On Unix, `mode` contains the nine owner, group, and other permission bits, and `readonly` means every file write bit is clear. Windows and hosts without mode information omit `mode`.
 
 Use `fino::disk_filesystem(&lua)` for the disk provider. An embedding host can supply the same `write(path, contents)` and `metadata(path)` functions on its own `ctx.fs` table. The read-only provider callback and Lune filesystem compatibility API keep their existing contracts. [Provider types](../crates/fino/stdlib/fs-types.luau) · [Rust and CLI tests](../crates/fino/tests/filesystem_write.rs)
 
@@ -23,9 +23,31 @@ cargo run --locked -p fino -- crates/fino/examples/fs-write.luau "$demo/report.b
 
 The script expects a new path. It replaces its initial file with a three-byte binary payload and prints `file 3 bytes`. The integration test runs the same script from the CLI and from Rust with disk and virtual providers. [Runnable script](../crates/fino/examples/fs-write.luau)
 
+## Creating a file with a mode
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local gzip = require("@fino/gzip")
+local host = require("@fino/host")
+local ctx = host.arguments(...)
+
+local info = assert(fs.metadata(ctx, "app.log"))
+assert(info.kind == "file", "expected a regular source file")
+local mode = assert(info.mode, "expected Unix mode")
+fs.write_new(ctx, "app.log.gz", gzip.compress(fs.read(ctx, "app.log")), mode)
+```
+
+`fs.write_new(ctx, path, contents, mode)` publishes a complete new regular file in an existing directory. The mode is an integer from 0 through 511. For example, `0x180` requests owner read and write (0600). An existing entry raises an error, including a final or dangling symlink. If two writers race, at most one publishes at that path.
+
+On Linux and macOS the provider supplies the mode when opening a staging file in the destination directory. The kernel can restrict it through umask or, on Linux, the POSIX default ACL. Before writing any bytes, the provider verifies the opened file's permission bits and on macOS also requires that its extended ACL is absent or empty. Other disk platforms raise an unsupported error before creation. [Linux creation permissions](https://www.man7.org/linux/man-pages/man2/open.2.html), [macOS filesystem security](https://developer.apple.com/library/archive/documentation/OpenSource/Conceptual/ShellScripting/ShellScriptSecurity.html)
+
+Use a trusted destination parent and a filesystem that enforces the documented mode and ACL rules. The OS resolves earlier path components normally. The example checks the source type and assumes the source path and its permissions stay stable between the metadata lookup and the read. The contract covers data written by the operation and initial permissions, with durability subject to the host filesystem. Embedders can supply the separate `ctx.fs.write_new(path, contents, mode)` provider capability. [CLI and embedding tests](../crates/fino/tests/filesystem_mode.rs)
+
 ## Option tables
 
-On disk, `mkdir` accepts `parents`, `rmdir` accepts `recursive`, and `copy_file`, `copy_dir`, and `move_file` accept `overwrite`. Each option is a boolean that defaults to `false`. The disk provider rejects any other key before changing the filesystem, even when the table also contains the documented option.
+On disk, `mkdir` accepts `parents`, `rmdir` accepts `recursive`, and `copy_file`, `copy_dir`, and `move_file` accept `overwrite`. Each option is a boolean that defaults to `false`. The disk provider rejects any other key before changing the filesystem, even when the table also contains the documented option. `fino check` reports the same keys in a table literal. [Checked options](check-diagnostics.md#option-keys-and-module-functions)
 
 ## Bounded binary reads
 

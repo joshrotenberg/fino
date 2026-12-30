@@ -11,6 +11,8 @@ Shipped Luau modules such as [`@fino/array`](../crates/fino/stdlib/array.luau) a
 3. `NativeModule::initialize` calls `crate::toml::module(lua)` in [`src/toml.rs`](../crates/fino/src/toml.rs) to build the VM's read-only export table. The encoder lives in [`src/toml/encode.rs`](../crates/fino/src/toml/encode.rs).
 4. Run `cargo test --locked -p fino --test toml` from the repository root. [`tests/toml.rs`](../crates/fino/tests/toml.rs) checks and runs the strict [decode](../crates/fino/examples/runtime-compat/fino-toml.luau) and [encode](../crates/fino/examples/runtime-compat/fino-toml-encode.luau) compatibility fixtures through the CLI and in a caller-owned VM. The [pinned comparisons](runtime-compatibility.md#toml-decoding) cover decoding and encoding with Lune and record that TOML is unavailable in the tested Lute release.
 
+A module function that takes the script context starts with `check` from [`stdlib/context-check.luau`](../crates/fino/stdlib/context-check.luau), so a call without the context names the function and the caller's line. [`tests/missing_context.rs`](../crates/fino/tests/missing_context.rs) calls every function of the modules it lists without a context and checks that the error names it. Add a new module to that list. Pass `optional` to `check` where the module reports a missing capability itself.
+
 ## Proposing a namespace
 
 Ship a new namespace when a real Luau workflow or a pinned compatibility requirement benefits from an API that Fino can support over time. Start with the caller. A short script and its expected result are enough to open the discussion. [Open a namespace proposal](https://github.com/joshrotenberg/fino/issues/new?template=namespace-proposal.yml)

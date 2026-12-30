@@ -1,0 +1,45 @@
+job = "SQLite"
+features = ["sqlite"]
+
+[[case]]
+name = "exports a table"
+args = ["shop.db", "items"]
+files = { "items.csv" = "name,\"unit price\"\n\"coffee, dark\",4\n\"say \"\"hi\"\"\",\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+stdout = "\"name\",\"unit price\"\r\n\"coffee, dark\",\"4\"\r\n\"say \"\"hi\"\"\",\"\"\r\n"
+
+[[case]]
+name = "numbers and null"
+args = ["app.db", "readings"]
+files = { "sql/1.sql" = "CREATE TABLE readings (id INTEGER, value REAL, note TEXT);\nINSERT INTO readings VALUES (1, 2.5, NULL), (9223372036854775807, 0.1, 'ok');\n" }
+setup = [["{fino}", "{cookbook}/sqlite-migrate.luau", "app.db", "sql"]]
+stdout = "\"id\",\"value\",\"note\"\r\n\"1\",\"2.5\",\"\"\r\n\"9223372036854775807\",\"0.1\",\"ok\"\r\n"
+
+[[case]]
+name = "table without rows"
+args = ["app.db", "odd \"name\""]
+files = { "sql/1.sql" = "CREATE TABLE \"odd \"\"name\"\"\" (id INTEGER);\n" }
+setup = [["{fino}", "{cookbook}/sqlite-migrate.luau", "app.db", "sql"]]
+stdout = "\"id\"\r\n"
+
+[[case]]
+name = "binary data"
+args = ["app.db", "files"]
+files = { "sql/1.sql" = "CREATE TABLE files (body BLOB);\nINSERT INTO files VALUES (x'00ff');\n" }
+setup = [["{fino}", "{cookbook}/sqlite-migrate.luau", "app.db", "sql"]]
+status = 1
+stderr_contains = "row 1, column body: binary data does not fit in CSV"
+
+[[case]]
+name = "unknown table"
+args = ["shop.db", "orders"]
+files = { "items.csv" = "name\ntea\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+status = 1
+stderr_contains = "no such table: orders"
+
+[[case]]
+name = "no table"
+args = ["shop.db"]
+status = 1
+stderr_contains = "usage: sqlite-to-csv.luau"

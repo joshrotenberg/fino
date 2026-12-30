@@ -1,0 +1,48 @@
+job = "Processes and pipelines"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "all pass"
+args = ["echo linted", "echo b a | tr ' ' '\n' | sort"]
+stdout = """
+== echo linted
+linted
+== echo b a | tr ' ' '
+' | sort
+a
+b
+
+pass  echo linted
+pass  echo b a | tr ' ' '
+' | sort
+"""
+
+[[case]]
+name = "keeps going after a failure"
+args = ["lint src", "no-such-check 2>/dev/null", "echo tested"]
+stdout = """
+== lint src
+src: 2 problems
+== no-such-check 2>/dev/null
+== echo tested
+tested
+
+FAIL  lint src (status 4)
+FAIL  no-such-check 2>/dev/null (status 127)
+pass  echo tested
+"""
+status = 1
+stderr_contains = "2 of 3 checks failed"
+stubs = { lint = 'echo "$1: 2 problems"; exit 4' }
+
+[[case]]
+name = "no checks"
+status = 1
+stderr_contains = "usage: check-all.luau"
+
+[[case]]
+name = "says that the checks do not get standard input"
+args = ["cat"]
+stdin = "in\n"
+stdout = "== cat\n\npass  cat\n"
+stderr_contains = "note: the checks do not get the standard input"

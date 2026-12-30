@@ -1,0 +1,60 @@
+--!strict
+-- fino: script
+-- Serve a directory over HTTP on this machine, with an index of its files.
+-- Usage: fino serve-dir.luau [DIRECTORY] [PORT]
+-- Replaces: `python3 -m http.server --bind 127.0.0.1 8000` (Python)
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local http = require("@fino/http")
+local io = require("@fino/io")
+local path = require("@fino/path")
+local task = require("@fino/task")
+local ctx, argv = host.arguments(...)
+local root = argv[1] or "."
+local port = tonumber(argv[2] or "0") or error("PORT must be a number")
+local TYPES = {css = "text/css", html = "text/html", js = "text/javascript", json = "application/json",
+    md = "text/markdown", png = "image/png", svg = "image/svg+xml", txt = "text/plain"}
+
+local function reply(target: string): (number, string, string)
+    local name = string.gsub(string.gsub(target, "%?.*$", ""), "%%(%x%x)", function(code)
+        return string.char(tonumber(code, 16) :: number)
+    end)
+    -- A target without a slash in front, such as `GET .`, would name a parent directory.
+    if string.sub(name, 1, 1) ~= "/" or string.find(name .. "/", "/../", 1, true) or string.find(name, "\\", 1, true) then
+        return 403, "text/plain", "forbidden\n"
+    end
+    local file = path.join(ctx, root, "." .. name)
+    local metadata = fs.metadata(ctx, file)
+    if metadata ~= nil and metadata.kind == "file" then
+        local extension = string.match(file, "%.(%w+)$") or ""
+        return 200, TYPES[extension] or "application/octet-stream", fs.read(ctx, file)
+    elseif metadata ~= nil and metadata.kind == "directory" then
+        local lines: {string} = {}
+        for _, entry in fs.list(ctx, file) do
+            table.insert(lines, entry.name .. if entry.kind == "directory" then "/\n" else "\n")
+        end
+        return 200, "text/plain", table.concat(lines)
+    end
+    return 404, "text/plain", "not found\n"
+end
+
+local function answer(exchange: http.Exchange)
+    local ok, status, kind, body = pcall(reply, exchange.target)
+    if not ok then
+        io.write_error_line(ctx, `{exchange.target}: {status}`)
+        status, kind, body = 500, "text/plain", "cannot read this path\n"
+    end
+    local writer = exchange.respond(status, {{name = "content-type", value = kind}})
+    writer.write(body)
+    writer.close()
+end
+assert(fs.list(ctx, root))
+task.scope(ctx, function(scope)
+    local server = http.listen(ctx, scope, port)
+    io.write_line(ctx, `serving {root} at {server.url}/`)
+    while true do
+        local exchange = server.accept()
+        -- An error that leaves a task ends the server, and respond raises when the client has gone.
+        scope.spawn(function() pcall(answer, exchange) end)
+    end
+end)

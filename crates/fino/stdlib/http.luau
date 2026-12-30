@@ -1,5 +1,6 @@
 --!strict
 local task = require("@fino/task-types")
+local check = require("@fino/context-check").check
 
 export type Header = {name: string, value: string}
 export type Headers = {Header}
@@ -130,6 +131,7 @@ local function await<T>(scope: task.Scope, poll: () -> T?, event: Event?): T
 end
 
 local function request(ctx: Context, scope: task.Scope, url: string, options: RequestOptions?): Response
+    check(ctx, "http", "http.request", true)
     local provider = assert(ctx.http, "host does not provide HTTP")
     local start = assert(provider.request, "host does not provide HTTP requests")
     local client = start(scope.resource_owner(), url, options)
@@ -263,6 +265,7 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
 end
 
 local function listen(ctx: Context, scope: task.Scope, port: number?): Server
+    check(ctx, "http", "http.listen", true)
     local provider = assert(ctx.http, "host does not provide HTTP")
     local bind = assert(provider.listen, "host does not provide an HTTP listener")
     local listener = bind(scope.resource_owner(), port)
@@ -326,6 +329,7 @@ local function websocketHandle(scope: task.Scope, socket: PendingSocket): WebSoc
 end
 
 local function websocket(ctx: Context, scope: task.Scope, url: string): WebSocket
+    check(ctx, "http", "http.websocket", true)
     local provider = assert(ctx.http, "host does not provide HTTP")
     local connect = assert(provider.websocket, "host does not provide WebSocket connections")
     local pending = connect(scope.resource_owner(), url)
@@ -333,6 +337,7 @@ local function websocket(ctx: Context, scope: task.Scope, url: string): WebSocke
 end
 
 local function listen_websocket(ctx: Context, scope: task.Scope, port: number?): WebSocketListener
+    check(ctx, "http", "http.listen_websocket", true)
     local provider = assert(ctx.http, "host does not provide HTTP")
     local bind = assert(provider.listen_websocket, "host does not provide a WebSocket listener")
     local listener = bind(scope.resource_owner(), port)
