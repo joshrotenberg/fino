@@ -12,8 +12,10 @@ use full_moon::{
 use serde::Serialize;
 
 mod graph;
+mod libraries;
 
 pub use graph::{ConvertedGraph, GraphError, GraphModule, GraphSource, convert_graph};
+pub use libraries::BUILTIN_LIBRARIES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Dialect {
@@ -37,9 +39,39 @@ impl FromStr for Dialect {
 pub struct ConvertedModule {
     pub luau: String,
     pub source_map: SourceMap,
+    /// The text that conversion added, in source order: where in the source
+    /// each piece went in, and how many bytes it is. Everything else in
+    /// `luau` is as long as the source text it replaces.
+    #[serde(skip)]
+    pub insertions: Vec<(usize, usize)>,
 }
 
-/// Current lowerings preserve line numbers and byte offsets outside rewritten tokens.
+impl ConvertedModule {
+    /// The offset in the source that an offset in `luau` stands for. An
+    /// offset inside added text stands for the place where the text went in.
+    pub fn source_offset(&self, generated: usize) -> usize {
+        source_offset(&self.insertions, generated)
+    }
+}
+
+/// [`ConvertedModule::source_offset`] for a module's `insertions` alone.
+pub fn source_offset(insertions: &[(usize, usize)], generated: usize) -> usize {
+    let mut added = 0;
+    for &(at, length) in insertions {
+        if generated < at + added {
+            break;
+        }
+        if generated < at + added + length {
+            return at;
+        }
+        added += length;
+    }
+    generated - added
+}
+
+/// Lowerings preserve line numbers. They preserve byte offsets as well,
+/// except after a guard added around a library fill-in. Map an offset in the
+/// generated text back with [`ConvertedModule::source_offset`].
 #[derive(Debug, Serialize)]
 pub struct SourceMap {
     pub path: String,
@@ -112,7 +144,13 @@ pub fn convert_module(
         diagnostic: None,
     };
     lowering.visit_ast(&ast);
-    if let Some(diagnostic) = lowering.diagnostic {
+    let (guarded, library_write) = libraries::check(&ast);
+    // Report whichever problem comes first in the source.
+    let diagnostic = match (lowering.diagnostic, library_write) {
+        (Some(first), Some(second)) if second.span.start < first.span.start => Some(second),
+        (first, second) => first.or(second),
+    };
+    if let Some(diagnostic) = diagnostic {
         return Err(diagnostic);
     }
     let mut luau = source.to_owned();
@@ -127,6 +165,20 @@ pub fn convert_module(
         let directive = format!("{:width$}", "-- fino: aot", width = marker.len());
         luau.replace_range(marker, &directive);
     }
+    // A fill-in such as `table.unpack = table.unpack or unpack` assigns only
+    // when the member is missing. Luau's own library has it and is read-only.
+    // The guard keeps every line where it was. It goes in last and from the
+    // end of the source, so that the offsets used above still hold.
+    let mut insertions = Vec::new();
+    for (statement, member) in guarded {
+        insertions.push((statement.start, format!("if not {member} then ")));
+        // The space keeps `end` apart from a statement that follows directly.
+        insertions.push((statement.end, " end ".to_owned()));
+    }
+    insertions.sort_by_key(|(at, _)| *at);
+    for (at, text) in insertions.iter().rev() {
+        luau.insert_str(*at, text);
+    }
     parse(&luau, LuaVersion::luau(), "unsupported Luau syntax")?;
     Ok(ConvertedModule {
         luau,
@@ -136,6 +188,10 @@ pub fn convert_module(
             generated_end: source.lines().count().max(1),
             original_start: 1,
         },
+        insertions: insertions
+            .into_iter()
+            .map(|(at, text)| (at, text.len()))
+            .collect(),
     })
 }
 
@@ -162,7 +218,7 @@ struct Lowering {
     diagnostic: Option<Diagnostic>,
 }
 
-fn token_span(token: &Token) -> Range<usize> {
+pub(crate) fn token_span(token: &Token) -> Range<usize> {
     token.start_position().bytes()..token.end_position().bytes()
 }
 
@@ -444,5 +500,369 @@ mod tests {
         assert!(convert_module("legacy.lua", "local _ENV = nil; return 1", Dialect::Lua51).is_ok());
         assert!(convert_module("legacy.lua", "return '__pairs'", Dialect::Lua54).is_ok());
         assert!(convert_module("legacy.lua", "return 1 ~= 2, '&|~'", Dialect::Lua54).is_ok());
+    }
+
+    #[test]
+    fn reports_writes_to_builtin_libraries_that_run_when_the_module_loads() {
+        for (source, at, message) in [
+            (
+                "function string.starts(s, p) end",
+                "string.",
+                "adding string.starts",
+            ),
+            (
+                "function string:trim() end",
+                "string:",
+                "adding string.trim",
+            ),
+            (
+                "local n = 1\nstring.trim2 = function() end",
+                "string.",
+                "adding string.trim2",
+            ),
+            (
+                "math['tointeger'] = math.floor",
+                "math[",
+                "adding math.tointeger",
+            ),
+            (
+                "table.insert = function() end",
+                "table.",
+                "assigning to the builtin table.insert",
+            ),
+            (
+                "local t = {}\nt.x, os.exit = 1, error",
+                "os.",
+                "adding os.exit",
+            ),
+            (
+                "local table = table\ntable.pack2 = table.pack",
+                "table.",
+                "adding table.pack2",
+            ),
+            ("M = {}\nM.x, string.y = 1, 2", "string.", "adding string.y"),
+            (
+                "string = string\nstring.x = 1",
+                "string.",
+                "adding string.x",
+            ),
+            (
+                "table.unpack = table.unpack and unpack or nil",
+                "table.",
+                "assigning to the builtin table.unpack",
+            ),
+            (
+                "table.unpack = unpack or table.unpack",
+                "table.",
+                "assigning to the builtin table.unpack",
+            ),
+        ] {
+            let error = convert_module("legacy.lua", source, Dialect::Lua51).unwrap_err();
+            assert!(error.message.starts_with(message), "{source}: {error}");
+            assert!(
+                error.message.contains("Fino's builtins are read-only"),
+                "{error}"
+            );
+            let start = source.find(at).unwrap();
+            assert_eq!(error.span, start..start + at.len() - 1, "{source}");
+        }
+        // The earlier problem is the one reported.
+        let source = "string.x = 1\nreturn 5 & 3";
+        let error = convert_module("legacy.lua", source, Dialect::Lua54).unwrap_err();
+        assert_eq!(error.span, 0..6);
+        // A name the module rebinds later still means the library here.
+        let source = "string.x = 1\nstring = {}";
+        let error = convert_module("legacy.lua", source, Dialect::Lua51).unwrap_err();
+        assert_eq!(error.span, 0..6);
+        for source in [
+            // A local of the same name is the module's own table.
+            "local string = {}\nfunction string.starts() end\nstring.trim = 1",
+            "local function table() end\ntable.x = 1",
+            // So is a global of that name once the module has assigned it.
+            "table = {}\ntable.x = 1",
+            "string = setmetatable({}, {__index = string})\nfunction string.starts() end",
+            "function string() end\nstring.x = 1",
+            "local function own() table = {} end\nown()\ntable.x = 1",
+            "local table = table\ntable = {}\ntable.x = 1",
+            // Code that reaches the environment may have rebound any name.
+            "local t = getfenv(); t.table = {}\ntable.x = 1",
+            "setfenv(1, {table = {}})\ntable.x = 1",
+            "rawset(_G, 'table', {})\ntable.x = 1",
+            "local name = 'string'\n_G[name] = {}\nstring.x = 1",
+            "_G.table = {}\ntable.x = 1",
+            "local env = _G\nfunction string.starts() end",
+            // Statements that may never run are left to the runtime.
+            "if not table.unpack then table.unpack = unpack end",
+            "local function patch() string.trim = function() end end",
+            // Members of other tables, and of tables inside a library.
+            "local M = {}\nfunction M.starts() end\nM.string = 1\npackage.loaded.x = 1",
+        ] {
+            let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
+            assert_eq!(result.luau, source);
+        }
+    }
+
+    // The plain expressions a guarded fill-in may fall back to.
+    const PLAIN: [&str; 16] = [
+        "unpack",
+        "compat.unpack",
+        "a.b.c",
+        "1",
+        "0x10",
+        "\"text\"",
+        "'text'",
+        "true",
+        "false",
+        "nil",
+        "require(\"compat\")",
+        "require \"compat\"",
+        "make()",
+        "make(a, b.c, 1, \"s\", nil)",
+        "a.b.make(other(1), 'x')",
+        "pick(first(second(third)))",
+    ];
+
+    #[test]
+    fn guards_each_allowed_form_of_a_fill_in() {
+        for (source, luau) in [
+            (
+                "os.time = os.time",
+                "if not os.time then os.time = os.time end ",
+            ),
+            (
+                "table.unpack = table.unpack or unpack",
+                "if not table.unpack then table.unpack = table.unpack or unpack end ",
+            ),
+            (
+                "table.unpack = (table.unpack or unpack)",
+                "if not table.unpack then table.unpack = (table.unpack or unpack) end ",
+            ),
+            (
+                "table.unpack=table.unpack or compat.unpack",
+                "if not table.unpack then table.unpack=table.unpack or compat.unpack end ",
+            ),
+            // What surrounds the statement stays where it is on the line.
+            (
+                "table.unpack = table.unpack or unpack; -- 5.1",
+                "if not table.unpack then table.unpack = table.unpack or unpack end ; -- 5.1",
+            ),
+            (
+                "local f = print\ntable.unpack = table.unpack or unpack\n;(f)('side')",
+                "local f = print\nif not table.unpack then table.unpack = table.unpack or unpack end \n;(f)('side')",
+            ),
+            (
+                "#!/usr/bin/lua\n-- fino: lua51\r\nos.time = os.time\r\nos.clock = os.clock",
+                "              \n-- fino: aot  \r\nif not os.time then os.time = os.time end \r\n\
+                 if not os.clock then os.clock = os.clock end ",
+            ),
+            (
+                "os.time=os.time os.clock=os.clock",
+                "if not os.time then os.time=os.time end  if not os.clock then os.clock=os.clock end ",
+            ),
+            // A fill-in in a block or a function body runs when that does.
+            (
+                "do table.sort = table.sort end",
+                "do if not table.sort then table.sort = table.sort end  end",
+            ),
+            (
+                "local function patch()\n  os.time = os.time or 1\nend",
+                "local function patch()\n  if not os.time then os.time = os.time or 1 end \nend",
+            ),
+            (
+                "for index = 1, 2 do if index then os.time = os.time or index end end",
+                "for index = 1, 2 do if index then if not os.time then os.time = os.time or index end  end end",
+            ),
+        ] {
+            let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
+            assert_eq!(result.luau, luau, "{source}");
+        }
+    }
+
+    #[test]
+    fn every_guarded_fill_in_parses_maps_back_and_converts_to_itself() {
+        let members = [
+            "table.unpack",
+            "os.time",
+            "math.pow",
+            "string.len",
+            "utf8.char",
+        ];
+        let contexts = [
+            "{}",
+            "{};",
+            "local before = 1 {} local after = 2",
+            "do {} end",
+            "local function patch(first)\n\t{}\nend\nreturn patch",
+            "if ready then {} else {} end",
+            "repeat {} until done",
+            "local value = function() {} end",
+        ];
+        let mut checked = 0;
+        for member in members {
+            let values = std::iter::once(member.to_owned())
+                .chain(PLAIN.iter().map(|plain| format!("{member} or {plain}")))
+                .chain(PLAIN.iter().map(|plain| format!("({member} or {plain})")));
+            for value in values {
+                let statement = format!("{member} = {value}");
+                let guarded = format!("if not {member} then {statement} end ");
+                for context in contexts {
+                    let source = context.replace("{}", &statement);
+                    let result = convert_module("legacy.lua", &source, Dialect::Lua51).unwrap();
+                    assert_eq!(result.luau, context.replace("{}", &guarded), "{source}");
+                    parse(&result.luau, LuaVersion::luau(), "guarded").unwrap();
+                    // Offsets on either side of a guard are those of the source.
+                    let added: usize = result.insertions.iter().map(|(_, length)| length).sum();
+                    assert_eq!(result.luau.len(), source.len() + added);
+                    let first = result.luau.find(&statement).unwrap();
+                    assert_eq!(
+                        result.source_offset(first),
+                        source.find(&statement).unwrap()
+                    );
+                    assert_eq!(
+                        result.source_offset(first - 1),
+                        source.find(&statement).unwrap()
+                    );
+                    assert_eq!(result.source_offset(result.luau.len()), source.len());
+                    // Converting the result again changes nothing.
+                    let again = convert_module("legacy.lua", &result.luau, Dialect::Lua51).unwrap();
+                    assert_eq!(again.luau, result.luau, "{source}");
+                    assert!(again.insertions.is_empty(), "{source}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(
+            checked,
+            members.len() * (1 + 2 * PLAIN.len()) * contexts.len()
+        );
+    }
+
+    #[test]
+    fn leaves_every_other_fill_in_exactly_as_it_is() {
+        let other_values = [
+            // An index in brackets, anywhere.
+            "compat[\"unpack\"]",
+            "t[1]",
+            "t.x.y[1]",
+            "make(1)[2]",
+            "make(t[1])",
+            // More than one fallback, or an operator.
+            "unpack or error()",
+            "a or t[1]",
+            "a and b",
+            "-1",
+            "not a",
+            "#t",
+            "a + b",
+            "\"a\" .. b",
+            "a == b",
+            // Anything that is not a name, a literal or a plain call.
+            "function(t) return t end",
+            "{}",
+            "{unpack}",
+            "setmetatable({}, {})",
+            "make{}",
+            "...",
+            "obj:get(1)",
+            "obj.child:get()",
+            "(unpack)",
+            "make(1)(2)",
+            "make(1).x",
+            "require(\"compat\").unpack",
+            "make((a))",
+            "make(function() end)",
+            // A value on more than one line.
+            "make(\n  1\n)",
+            "\n    unpack",
+            "[[long\nstring]]",
+        ];
+        let mut sources: Vec<String> = other_values
+            .iter()
+            .map(|value| format!("table.unpack = table.unpack or {value}"))
+            .collect();
+        sources.extend(
+            [
+                "table.unpack = table.unpack\n    or unpack",
+                "table.unpack = table.unpack or\r\n    unpack",
+                "table\n.unpack = table.unpack",
+                "table.unpack = (table.unpack)",
+                "table.unpack = ((table.unpack or unpack))",
+                "table.unpack = (table.unpack or unpack) or pick",
+                // A target or a first operand in brackets.
+                "math[\"pow\"] = math[\"pow\"]",
+                "math[\"pow\"] = math[\"pow\"] or function(a, b) return a ^ b end;",
+                "table['insert'] = table['insert'] or insert",
+                "math.pow = math[\"pow\"] or pow",
+                "math[\"pow\"] = math.pow or pow",
+                // A name that is a local, a parameter or a loop variable
+                // may be a table with a metatable, which a guard would change.
+                "local table = table\ntable.unpack = table.unpack or unpack",
+                "local function cache(vector) vector.magnitude = vector.magnitude or 1 end",
+                "local string = setmetatable({}, {})\nstring.len = string.len or 0",
+                "local os = {}\nlocal function later() os.time = os.time or 1 end",
+                "for _, math in pairs(all) do math.abs = math.abs or 1 end",
+                "for os = 1, 2 do local function f() os.time = os.time end end",
+                "local function outer(table) return function() table.sort = table.sort end end",
+                // A name the module has assigned, or may have through its environment.
+                "table = {}\ntable.unpack = table.unpack or unpack",
+                "function os() end\nos.time = os.time",
+                "local env = getfenv()\nos.time = os.time",
+                "rawset(_G, 'table', {})\ntable.unpack = table.unpack or unpack",
+                // One that is already guarded.
+                "if not table.unpack then table.unpack = table.unpack or unpack end",
+                "if not os.time then os.time = os.time end ",
+            ]
+            .map(str::to_owned),
+        );
+        for source in sources {
+            let result = convert_module("legacy.lua", &source, Dialect::Lua51).unwrap();
+            assert_eq!(result.luau, source);
+            assert!(result.insertions.is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_fill_in_of_a_member_luau_lacks_is_an_addition() {
+        // A member Luau lacks is an addition.
+        let error = convert_module(
+            "legacy.lua",
+            "table.pack2 = table.pack2 or table.pack",
+            Dialect::Lua51,
+        )
+        .unwrap_err();
+        assert!(error.message.starts_with("adding table.pack2"), "{error}");
+    }
+
+    #[test]
+    fn a_library_name_bound_elsewhere_still_means_the_library() {
+        for (source, message) in [
+            // Assigning a parameter, a nested local or a loop variable of a
+            // library's name leaves the library alone. So does `X = X or …`.
+            (
+                "local function f() local string = {}; string = nil end\nstring.x = 1",
+                "adding string.x",
+            ),
+            (
+                "local function merge(table, other) table = table or {} return table end\n\
+                 table.x = 1",
+                "adding table.x",
+            ),
+            (
+                "do local os = 1; os = 2 end for math = 1, 2 do math = 3 end\nos.x = 1",
+                "adding os.x",
+            ),
+            (
+                "utf8 = utf8 or require('compat')\nutf8.x = 1",
+                "adding utf8.x",
+            ),
+            // Reading or writing another global through `_G` rebinds nothing.
+            (
+                "_G.answer = 42\nprint(_G.answer, _G['x'])\nos.x = 1",
+                "adding os.x",
+            ),
+        ] {
+            let error = convert_module("legacy.lua", source, Dialect::Lua51).unwrap_err();
+            assert!(error.message.starts_with(message), "{source}: {error}");
+        }
     }
 }
