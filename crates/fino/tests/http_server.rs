@@ -22,6 +22,7 @@ local task = require("@fino/task")
 local ctx = ...
 task.scope(ctx, function(scope)
     local server = http.listen(ctx, scope)
+    local padded = 0
     report("url " .. server.url)
     while true do
         local exchange = server.accept()
@@ -46,8 +47,18 @@ task.scope(ctx, function(scope)
             elseif target == "/empty" then
                 exchange.respond(204).close()
             elseif target == "/abandon" then
+                -- Nothing here answers. The exchange is simply forgotten.
                 exchange = nil :: any
-                collect()
+            elseif target == "/dated" then
+                local date = {name = "Date", value = "Thu, 01 Jan 1970 00:00:00 GMT"}
+                exchange.respond(200, {date}).close()
+            elseif target == "/pad" then
+                padded += 1
+                exchange.respond(200, {{name = "x-pad", value = string.rep("p", 4000)}}).close()
+            elseif target == "/count" then
+                local writer = exchange.respond(200)
+                writer.write(tostring(padded))
+                writer.close()
             elseif target == "/idle" then
                 local before = cpu()
                 scope.wait(1)
@@ -130,7 +141,6 @@ fn run(
                 report.send(line).map_err(mlua::Error::external)
             })?,
         )?;
-        globals.raw_set("collect", lua.create_function(|lua, ()| lua.gc_collect())?)?;
         globals.raw_set("cpu", lua.create_function(|_, ()| Ok(thread_cpu()))?)?;
         let script = fino::load_inline(&lua, InlineLanguage::Luau, ROUTES)?;
         match stop.run_until(Instant::now() + TIMEOUT, || script.call::<()>(ctx)) {
@@ -560,8 +570,332 @@ fn an_idle_server_with_open_connections_uses_no_cpu() {
     send(&mut peer, b"GET /idle HTTP/1.1\r\nHost: x\r\n\r\n");
     let used: f64 = reply(&mut peer).text().parse().unwrap();
     assert!(used <= 0.05, "an idle second used {used} s of CPU");
-
-    // A peer that closes is noticed without a request.
-    idle[0].get_ref().shutdown(Shutdown::Both).unwrap();
     service.stop();
+}
+
+/// Limits short enough for a test to wait them out.
+fn brisk() -> HttpLimits {
+    HttpLimits::default()
+        .with_server_read_timeout(Duration::from_millis(400))
+        .with_server_idle_timeout(Duration::from_millis(600))
+        .with_server_write_timeout(Duration::from_millis(500))
+}
+
+/// Wait for the server to close the connection and return how long it took.
+fn until_closed(peer: &mut BufReader<TcpStream>) -> Duration {
+    let started = Instant::now();
+    assert!(closed(peer), "the connection carried more data");
+    started.elapsed()
+}
+
+#[test]
+fn closed_listeners_and_ended_scopes_release_their_place() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_http(&lua, &ctx)?;
+    // The provider grants a bounded number of listeners at a time.
+    fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local http = require("@fino/http")
+local task = require("@fino/task")
+local ctx = ...
+task.scope(ctx, function(scope)
+    for _ = 1, 100 do
+        http.listen(ctx, scope).close()
+    end
+end)
+for _ = 1, 100 do
+    task.scope(ctx, function(scope)
+        http.listen(ctx, scope)
+    end)
+end
+"#,
+    )?
+    .call::<()>(ctx)
+}
+
+#[test]
+fn a_peer_that_never_reads_holds_one_response_and_delays_nobody() {
+    let service = serve(brisk());
+    let flooder = TcpStream::connect(service.addr).unwrap();
+    flooder.set_nonblocking(true).unwrap();
+    let batch = b"GET /pad HTTP/1.1\r\nHost: x\r\n\r\n".repeat(1000);
+    let started = Instant::now();
+    let mut refused = None;
+    let mut slowest = Duration::ZERO;
+    // Pipeline requests as fast as the socket takes them and read nothing.
+    while started.elapsed() < Duration::from_secs(2) && refused.is_none() {
+        for _ in 0..50 {
+            match (&flooder).write(&batch) {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => {
+                    refused = Some(error);
+                    break;
+                }
+            }
+        }
+        // Meanwhile another peer is answered promptly.
+        let asked = Instant::now();
+        let mut peer = service.connect();
+        send(&mut peer, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
+        slowest = slowest.max(asked.elapsed());
+    }
+    assert!(
+        slowest < Duration::from_secs(1),
+        "a peer waited {slowest:?}"
+    );
+
+    // The listener stopped taking the flooder's requests once a response
+    // could not be sent, so it answered no more than the sockets hold.
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /count HTTP/1.1\r\nHost: x\r\n\r\n");
+    let answered: usize = reply(&mut peer).text().parse().unwrap();
+    assert!(answered < 20_000, "{answered} responses were produced");
+
+    // A peer that takes nothing for the write timeout is closed.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while refused.is_none() && Instant::now() < deadline {
+        match (&flooder).write(&batch) {
+            Err(error) if error.kind() != io::ErrorKind::WouldBlock => refused = Some(error),
+            _ => thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    assert!(refused.is_some(), "the peer that never read stayed open");
+    service.stop();
+}
+
+#[test]
+fn a_peer_that_stops_reading_a_closing_response_is_closed() {
+    let service = serve(brisk());
+    let mut peer = service.connect();
+    send(
+        &mut peer,
+        b"GET /large HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    );
+    // The handler finds out when its write fails.
+    assert_eq!(service.report(), "large false");
+    let mut received = Vec::new();
+    let _ = peer.read_to_end(&mut received);
+    assert!(received.len() < 4 * 1024 * 1024, "{} bytes", received.len());
+    service.stop();
+}
+
+#[test]
+fn the_head_the_body_and_an_idle_connection_each_have_their_own_time() {
+    let service = serve(brisk());
+    let pause = Duration::from_millis(250);
+
+    // A head that never completes is closed without an answer.
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /slow HTTP/1.1\r\nHost: x\r\n");
+    let waited = until_closed(&mut peer);
+    assert!(
+        waited >= Duration::from_millis(300) && waited < Duration::from_secs(3),
+        "{waited:?}"
+    );
+
+    // The head and the body together may take longer than either limit.
+    let mut peer = service.connect();
+    send(&mut peer, b"POST /split HTTP/1.1\r\nHost: x\r\n");
+    thread::sleep(pause);
+    send(&mut peer, b"Content-Length: 4\r\n\r\nab");
+    thread::sleep(pause);
+    send(&mut peer, b"cd");
+    assert_eq!(reply(&mut peer).text(), "POST /split 4:abcd");
+
+    // Between requests the connection has the idle time.
+    let waited = until_closed(&mut peer);
+    assert!(
+        waited >= Duration::from_millis(500) && waited < Duration::from_secs(3),
+        "{waited:?}"
+    );
+
+    // A body that stops arriving is answered, and the connection goes
+    // away once the peer has had a moment to read the answer.
+    let mut peer = service.connect();
+    send(
+        &mut peer,
+        b"POST /stall HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nab",
+    );
+    let late = reply(&mut peer);
+    assert_eq!(late.status, 408);
+    assert_eq!(late.field("connection"), Some("close"));
+    let waited = until_closed(&mut peer);
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    service.stop();
+}
+
+#[test]
+fn a_dropped_exchange_is_answered_without_help_from_the_script() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    let asked = Instant::now();
+    // The handler forgets the exchange and the server then sits idle.
+    send(&mut peer, b"GET /abandon HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut peer).status, 503);
+    let waited = asked.elapsed();
+    assert!(waited < Duration::from_secs(8), "{waited:?}");
+    service.stop();
+}
+
+#[test]
+fn a_peer_that_ends_its_side_after_a_request_is_answered_and_closed() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /last HTTP/1.1\r\nHost: x\r\n\r\n");
+    peer.get_ref().shutdown(Shutdown::Write).unwrap();
+    assert_eq!(reply(&mut peer).text(), "GET /last 0:");
+    // The end of the peer's input is seen at once, not at the idle timeout.
+    let waited = until_closed(&mut peer);
+    assert!(waited < Duration::from_secs(3), "{waited:?}");
+    service.stop();
+}
+
+#[test]
+fn a_handler_date_replaces_the_listener_date() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /dated HTTP/1.1\r\nHost: x\r\n\r\n");
+    let dated = reply(&mut peer);
+    let dates: Vec<&str> = dated
+        .head
+        .lines()
+        .filter(|line| line.to_ascii_lowercase().starts_with("date:"))
+        .collect();
+    assert_eq!(
+        dates,
+        ["date: Thu, 01 Jan 1970 00:00:00 GMT"],
+        "{}",
+        dated.head
+    );
+    send(&mut peer, b"GET /plain HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(
+        reply(&mut peer)
+            .field("date")
+            .is_some_and(|date| date.ends_with("GMT"))
+    );
+    service.stop();
+}
+
+#[test]
+fn chunk_framing_and_request_targets_are_held_to_the_strict_forms() {
+    let service = serve(HttpLimits::default());
+    let chunked = "POST /c HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let long = format!("GET /{} HTTP/1.1\r\nHost: x\r\n\r\n", "a".repeat(70_000));
+    let longer = format!("GET /{} HTTP/1.1\r\nHost: x\r\n\r\n", "a".repeat(400_000));
+    let cases: [(String, u16); 9] = [
+        (format!("{chunked}3\r\nabc\r\n0\r\n\r\n"), 200),
+        (format!("{chunked}3 ;note=1\r\nabc\r\n0\r\n\r\n"), 200),
+        // A line feed without its carriage return.
+        (format!("{chunked}3\nabc\r\n0\r\n\r\n"), 400),
+        (format!("{chunked}3\r\nabc\n0\r\n\r\n"), 400),
+        (format!("{chunked}3\r\nabc\r\n0\n\n"), 400),
+        // A carriage return that does not end the line.
+        (format!("{chunked}3\r\r\nabc\r\n0\r\n\r\n"), 400),
+        (long, 414),
+        (longer, 414),
+        ("GET /a`b HTTP/1.1\r\nHost: x\r\n\r\n".to_owned(), 400),
+    ];
+    for (request, status) in cases {
+        let mut peer = service.connect();
+        // The listener may answer and close before a long request is sent.
+        let _ = peer.get_mut().write_all(request.as_bytes());
+        let reply = reply(&mut peer);
+        let shown = &request[..request.len().min(80)];
+        assert_eq!(reply.status, status, "{shown:?}");
+        if status == 200 {
+            assert_eq!(reply.text(), "POST /c 3:abc", "{shown:?}");
+        } else {
+            assert_eq!(reply.field("connection"), Some("close"), "{shown:?}");
+        }
+    }
+    service.stop();
+}
+
+#[test]
+fn the_fast_path_and_the_polling_protocol_give_a_script_the_same_tables() -> mlua::Result<()> {
+    let (report, reports) = mpsc::channel::<String>();
+    let client = thread::spawn(move || {
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let url: String = reports.recv_timeout(TIMEOUT).unwrap();
+            let addr: SocketAddr = url.strip_prefix("http://").unwrap().parse().unwrap();
+            let mut peer = BufReader::new(TcpStream::connect(addr).unwrap());
+            peer.get_ref().set_read_timeout(Some(TIMEOUT)).unwrap();
+            send(
+                &mut peer,
+                b"POST /shape?q=1 HTTP/1.1\r\nHost: x\r\nX-One: 1\r\n\r\n",
+            );
+            shapes.push(reply(&mut peer).text().to_owned());
+        }
+        shapes
+    });
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_http(&lua, &ctx)?;
+    lua.globals().raw_set(
+        "report",
+        lua.create_function(move |_, line: String| {
+            report.send(line).map_err(mlua::Error::external)
+        })?,
+    )?;
+    fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local http = require("@fino/http")
+local task = require("@fino/task")
+local ctx = ...
+
+-- The same provider without its fast path, as a wrapping host presents it.
+local polling = table.clone(ctx)
+polling.http = table.clone(ctx.http)
+polling.http.listen = function(owner, port)
+    local listener = ctx.http.listen(owner, port)
+    return {url = listener.url, close = listener.close, poll_accept = listener.poll_accept}
+end
+
+local function shape(value: any): string
+    local parts = {}
+    for key, field in value do
+        local shown = type(field)
+        if shown == "string" then
+            shown = field
+        elseif shown == "table" then
+            shown = `\{{shape(field)}\}`
+        end
+        table.insert(parts, `{key}={shown}`)
+    end
+    table.sort(parts)
+    return `{if table.isfrozen(value) then "frozen" else "open"} {table.concat(parts, ",")}`
+end
+
+task.scope(ctx, function(scope)
+    for _, host in {ctx, polling} do
+        local server = http.listen(host, scope)
+        report(server.url)
+        local exchange = server.accept()
+        local before = shape(exchange)
+        local writer = exchange.respond(200)
+        local again = pcall(exchange.respond, 200)
+        writer.write(`{before} | {shape(writer)} | {shape(exchange)} | {again}`)
+        writer.close()
+        server.close()
+    end
+end)
+"#,
+    )?
+    .call::<()>(ctx)?;
+    let shapes = client.join().unwrap();
+    assert_eq!(shapes[0], shapes[1]);
+    let exchange = "frozen body=,headers={open 1={open name=host,value=x},2={open name=x-one,value=1}},method=POST,respond=function,target=/shape?q=1";
+    assert_eq!(
+        shapes[0],
+        format!("{exchange} | frozen close=function,write=function | {exchange} | false")
+    );
+    Ok(())
 }
