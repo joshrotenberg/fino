@@ -156,6 +156,18 @@ impl InterruptHandle {
         self.0.active.load(Ordering::Acquire) & REQUESTED != 0
     }
 
+    /// Whether [`Self::check`] is certain to pass: no interrupt is requested
+    /// and the operation on this thread has no deadline. A caller on a hot
+    /// path asks this first and leaves the rest to `check`.
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.0.active.load(Ordering::Acquire) & REQUESTED == 0
+            && ACTIVE.with_borrow(|active| {
+                active
+                    .as_ref()
+                    .is_none_or(|active| active.deadline.is_none())
+            })
+    }
+
     /// The effective monotonic deadline of the operation on this thread.
     pub fn active_deadline() -> Option<Instant> {
         ACTIVE.with_borrow(|active| {

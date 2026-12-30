@@ -1,10 +1,11 @@
 use std::{
     cell::OnceCell,
+    ffi::c_int,
     rc::Rc,
     time::{Duration, Instant},
 };
 
-use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value};
+use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, ffi};
 
 use crate::{
     InterruptHandle,
@@ -156,11 +157,60 @@ fn events(lua: &Lua, interrupts: Rc<Interrupts>, origin: Instant) -> mlua::Resul
     Ok(events)
 }
 
+/// What the clock's `now` reads.
+struct Reading {
+    interrupt: InterruptHandle,
+    origin: Instant,
+}
+
+/// `now() -> seconds`, as a plain Luau C function.
+///
+/// A scheduler reads the clock at every task switch, and a checked mlua call
+/// costs several times what the reading does. While no interrupt is
+/// requested and no deadline runs, this returns the reading itself.
+/// Otherwise it calls the checked function, which raises the typed error.
+unsafe extern "C-unwind" fn now(state: *mut ffi::lua_State) -> c_int {
+    // SAFETY: Luau calls this as the closure `now_function` made, whose first
+    // upvalue is a `Reading` and whose second is the checked function. Luau
+    // raises by unwinding, and no value with a destructor is live across the
+    // call that can raise.
+    unsafe {
+        let reading = &*ffi::lua_touserdata(state, ffi::lua_upvalueindex(1)).cast::<Reading>();
+        if reading.interrupt.is_quiet() {
+            ffi::lua_pushnumber(state, reading.origin.elapsed().as_secs_f64());
+        } else {
+            ffi::lua_pushvalue(state, ffi::lua_upvalueindex(2));
+            ffi::lua_call(state, 0, 1);
+        }
+        1
+    }
+}
+
+fn now_function(lua: &Lua, interrupt: InterruptHandle, origin: Instant) -> mlua::Result<Function> {
+    let reading = Reading {
+        interrupt: interrupt.clone(),
+        origin,
+    };
+    let checked = lua.create_function(move |_, ()| {
+        interrupt.check()?;
+        Ok(origin.elapsed().as_secs_f64())
+    })?;
+    // SAFETY: mlua gives the closure a stack that holds `checked` and has
+    // room for two more values. It leaves one value, the new function. The
+    // userdata owns the `Reading` and drops it when the function is collected.
+    unsafe {
+        lua.exec_raw(checked, |state| {
+            ffi::lua_newuserdata_t(state, reading);
+            ffi::lua_insert(state, -2);
+            ffi::lua_pushcclosurek(state, now, c"now".as_ptr(), 2, None);
+        })
+    }
+}
+
 /// Build the standard scope clock. Its waits run the thread's event loop, so
 /// a sleeping scope still observes interruption, deadlines and provider I/O.
 pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {
     let origin = Instant::now();
-    let now_interrupt = interrupt.clone();
     let timed_interrupt = interrupt.clone();
     let clock = lua.create_table()?;
     clock.raw_set(
@@ -181,13 +231,7 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
             timed_interrupt.run_until(deadline, || callback.call::<MultiValue>(()))
         })?,
     )?;
-    clock.raw_set(
-        "now",
-        lua.create_function(move |_, ()| {
-            now_interrupt.check()?;
-            Ok(origin.elapsed().as_secs_f64())
-        })?,
-    )?;
+    clock.raw_set("now", now_function(lua, interrupt.clone(), origin)?)?;
     let interrupts = Interrupts::new(interrupt);
     clock.raw_set("events", events(lua, interrupts.clone(), origin)?)?;
     clock.raw_set(
@@ -240,6 +284,73 @@ end)
 "#,
         )
         .call::<()>((clock, signal, notify))
+    }
+
+    #[test]
+    fn now_reads_the_clock_and_raises_what_the_handle_has_pending() -> mlua::Result<()> {
+        use crate::{DeadlineExceeded, Interrupted};
+
+        let lua = Lua::new();
+        let interrupt = InterruptHandle::default();
+        let clock = module(&lua, interrupt.clone())?;
+        let now: Function = clock.get("now")?;
+        let first: f64 = now.call(())?;
+        std::thread::sleep(Duration::from_millis(2));
+        let second: f64 = now.call(())?;
+        assert!(
+            first >= 0.0 && second >= first + 0.002,
+            "{first} then {second}"
+        );
+
+        // A request made while the operation runs is raised by the next
+        // reading.
+        let mut raised = None;
+        let _ = interrupt.run(|| {
+            now.call::<f64>(())?;
+            assert!(interrupt.request());
+            raised = now.call::<f64>(()).err();
+            Ok(())
+        });
+        let raised = raised.expect("a reading after a request raises");
+        assert!(raised.downcast_ref::<Interrupted>().is_some(), "{raised}");
+        now.call::<f64>(())?;
+
+        let raised = interrupt
+            .run_until(Instant::now() + Duration::from_millis(20), || {
+                now.call::<f64>(())?;
+                std::thread::sleep(Duration::from_millis(25));
+                now.call::<f64>(())
+            })
+            .unwrap_err();
+        assert!(
+            raised.downcast_ref::<DeadlineExceeded>().is_some(),
+            "{raised}"
+        );
+        // Scripts reach the same function, with the same errors.
+        let mut caught = String::new();
+        let _ = interrupt.run(|| {
+            caught = lua
+                .load(
+                    r#"
+local now, request = ...
+assert(type(now()) == "number")
+request()
+local ok, raised = pcall(now)
+assert(not ok)
+return tostring(raised)
+"#,
+                )
+                .call((
+                    now.clone(),
+                    lua.create_function({
+                        let interrupt = interrupt.clone();
+                        move |_, ()| Ok(interrupt.request())
+                    })?,
+                ))?;
+            Ok(())
+        });
+        assert!(caught.contains("interrupted"), "{caught}");
+        Ok(())
     }
 
     #[test]
