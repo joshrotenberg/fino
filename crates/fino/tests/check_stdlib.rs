@@ -368,7 +368,11 @@ process.run(ctx, argv, nil, "extra")
 local function spread(...: string)
     print(path.join(ctx, "a", "b", "extra", ...))
 end
-spread("another")"#,
+local function prepend(...: string): (string, ...string)
+    return "extra", ...
+end
+spread("another")
+print(path.join(ctx, "a", "b", prepend("more")))"#,
     );
     let messages: Vec<_> = diagnostics
         .iter()
@@ -380,6 +384,7 @@ spread("another")"#,
             "Function from '@fino/json' takes at most 1 argument, got 2 (including the receiver).",
             "Function from '@fino/path' takes at most 3 arguments, got 4.",
             "Function from '@fino/process' takes at most 3 arguments, got 4.",
+            "Function from '@fino/path' takes at most 3 arguments, got at least 4.",
             "Function from '@fino/path' takes at most 3 arguments, got at least 4.",
         ]
     );
@@ -451,23 +456,31 @@ local function own(_ctx: unknown, _base: string, child: string, extra: string?):
 end
 "#;
     let call = r#"print(path.join(ctx, "a", "b", "extra"))"#;
-    let local_write = r#"local alias: any = path
+    for local_write in [
+        r#"local alias: any = path
 local write = rawset
-write(alias, "join", own)"#;
-    assert_eq!(errors(&format!("{entry}{local_write}\n{call}")), []);
+write(alias, "join", own)"#,
+        r#"local holder = {module = path}
+rawset(holder.module :: any, "join", own)"#,
+    ] {
+        assert_eq!(errors(&format!("{entry}{local_write}\n{call}")), []);
+    }
 
-    let patch = r#"--!strict
-local path = require("@fino/path")
+    let patch = r#"local path = require("@fino/path")
 path.join = function(_ctx: unknown, _base: string, child: string, extra: string?): string
     return extra or child
 end
 return {}
 "#;
-    assert_eq!(
-        errors_with_modules(
-            &format!("{entry}require('./patch')\n{call}"),
-            &[("patch.luau", patch)],
-        ),
-        []
-    );
+    for mode in ["--!strict", "--!nocheck"] {
+        let module = format!("{mode}\n{patch}");
+        assert_eq!(
+            errors_with_modules(
+                &format!("{entry}require('./patch')\n{call}"),
+                &[("patch.luau", &module)],
+            ),
+            [],
+            "{mode}"
+        );
+    }
 }

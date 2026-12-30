@@ -144,6 +144,8 @@ struct CallBindings : Luau::AstVisitor
     std::unordered_map<const Luau::AstLocal*, const Luau::AstExpr*> initializers;
     std::unordered_set<const Luau::AstLocal*> assigned;
     std::vector<const Luau::AstExpr*> writtenReceivers;
+    // Values stored or forwarded outside an immutable local binding.
+    std::vector<const Luau::AstExpr*> escapedValues;
     bool requireAssigned = false;
 
     bool visit(Luau::AstStatLocal* statement) override
@@ -167,6 +169,8 @@ struct CallBindings : Luau::AstVisitor
     {
         for (const auto* target : statement->vars)
             recordWrite(target);
+        for (const auto* value : statement->values)
+            escapedValues.push_back(value);
         return true;
     }
 
@@ -179,6 +183,37 @@ struct CallBindings : Luau::AstVisitor
     bool visit(Luau::AstStatFunction* statement) override
     {
         recordWrite(statement->name);
+        return true;
+    }
+
+    bool visit(Luau::AstStatReturn* statement) override
+    {
+        for (const auto* value : statement->list)
+            escapedValues.push_back(value);
+        return true;
+    }
+
+    bool visit(Luau::AstExprTable* literal) override
+    {
+        for (const auto& item : literal->items)
+            escapedValues.push_back(item.value);
+        return true;
+    }
+
+    bool visit(Luau::AstExprIfElse* conditional) override
+    {
+        escapedValues.push_back(conditional->trueExpr);
+        escapedValues.push_back(conditional->falseExpr);
+        return true;
+    }
+
+    bool visit(Luau::AstExprBinary* binary) override
+    {
+        if (binary->op == Luau::AstExprBinary::And || binary->op == Luau::AstExprBinary::Or)
+        {
+            escapedValues.push_back(binary->left);
+            escapedValues.push_back(binary->right);
+        }
         return true;
     }
 
@@ -211,13 +246,13 @@ struct CallBindings : Luau::AstVisitor
 
 // Luau models ordinary functions as having a hidden variadic tail. Explicit
 // variadics and unresolved packs have no demonstrable upper bound.
-inline std::optional<size_t> arity(Luau::TypePackId pack, bool allowHidden)
+inline std::optional<size_t> maximumArity(Luau::TypePackId pack)
 {
     auto [head, tail] = Luau::flatten(pack);
     if (tail)
     {
         auto* variadic = Luau::get<Luau::VariadicTypePack>(Luau::follow(*tail));
-        if (!allowHidden || !variadic || !variadic->hidden)
+        if (!variadic || !variadic->hidden)
             return std::nullopt;
     }
     return head.size();
@@ -253,6 +288,8 @@ struct StandardChecks : Luau::AstVisitor
     {
         for (const auto* base : bindings.writtenReceivers)
             markMutable(base, true);
+        for (const auto* value : bindings.escapedValues)
+            markMutable(value, false);
     }
 
     void markMutable(const Luau::AstExpr* expr, bool isWrite)
@@ -270,6 +307,8 @@ struct StandardChecks : Luau::AstVisitor
         // A function can mutate a module table passed to it, as rawset does.
         for (const auto* arg : call->args)
             markMutable(arg, false);
+        if (module.mode == Luau::Mode::NoCheck)
+            return true;
 
         // The original call type can also be a callable table's metamethod.
         // That call convention adds another implicit argument.
@@ -290,7 +329,7 @@ struct StandardChecks : Luau::AstVisitor
         if (origin == standard.end() || origin->second.rfind("@fino/", 0) != 0)
             return true;
 
-        const auto maximum = arity(function->argTypes, true);
+        const auto maximum = maximumArity(function->argTypes);
         if (!maximum)
             return true;
         const size_t implicit = call->self ? 1 : 0;
@@ -301,10 +340,15 @@ struct StandardChecks : Luau::AstVisitor
             const auto* last = call->args.data[call->args.size - 1];
             if (last->is<Luau::AstExprCall>() || last->is<Luau::AstExprVarargs>())
             {
-                const auto* pack = module.astTypePacks.find(last);
-                const auto expanded = pack ? arity(*pack, false) : std::nullopt;
-                open = !expanded;
-                actual = actual - 1 + expanded.value_or(0);
+                --actual;
+                if (const auto* pack = module.astTypePacks.find(last))
+                {
+                    auto [head, tail] = Luau::flatten(*pack);
+                    actual += head.size();
+                    open = tail.has_value();
+                }
+                else
+                    open = true;
             }
         }
         if (actual <= *maximum)
@@ -323,6 +367,8 @@ struct StandardChecks : Luau::AstVisitor
     // the analyzer finishes the module.
     bool visit(Luau::AstExprTable* literal) override
     {
+        if (module.mode == Luau::Mode::NoCheck)
+            return true;
         const Luau::TypeId* expected = module.astExpectedTypes.find(literal);
         const Luau::TableType* options = expected ? optionTable(*expected, standard) : nullptr;
         if (!options)

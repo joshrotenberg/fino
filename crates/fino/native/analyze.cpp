@@ -125,7 +125,7 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
     Luau::Frontend frontend(Luau::SolverMode::New, &files, &config, options);
     frontend.options.customModuleCheck = [&](const Luau::SourceModule& source, const Luau::Module& module)
     {
-        if (module.mode == Luau::Mode::NoCheck || !source.root)
+        if (!source.root)
             return;
         const auto imports = frontend.requireTrace.find(source.name);
         if (imports == frontend.requireTrace.end())
