@@ -1,0 +1,11 @@
+{
+  "about": "What the nightly build of main is known to fail on the scoreboard. known_main.luau reads this after the nightly run: the job passes when these are the only problems of the run, fails on any other problem, and fails when an entry here no longer fails, so that the entry is removed. Each entry names one row, the expected failure (`status` is `failed` or `timeout`, `match` is text the reason must contain) and, in `removed_by`, the issue or pull request that will remove it. This list is not manifest.json: it excuses nothing in a scoreboard run, changes no cell, no ranking and no exit status of scoreboard.luau, and says nothing about any other --fino column.",
+  "known": [
+    {
+      "row": "tasks-1000000",
+      "status": "timeout",
+      "match": "no result within",
+      "removed_by": "https://github.com/joshrotenberg/fino/pull/235 (on main the time to spawn tasks grows much faster than their number: 2,000 tasks take about 0.25 s and 16,000 about 50 s, so 1,000,000 do not finish)"
+    }
+  ]
+}
