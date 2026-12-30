@@ -11,8 +11,9 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-/// Luau's native print and the piped REPL write through text-mode stdout,
-/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
 fn lf(stdout: &[u8]) -> Vec<u8> {
     if cfg!(windows) {
         String::from_utf8_lossy(stdout)
@@ -89,10 +90,7 @@ workspace.total
     let args = ["-i", ENTRY, "coffee"];
     let expected_edit = run(&runner, root, &args, edit);
     assert_success(&expected_edit);
-    assert_eq!(
-        lf(&expected_edit.stdout),
-        b"coffee 18.00\ntrue\n27\ntrue\n24\n"
-    );
+    assert_eq!(expected_edit.stdout, b"coffee 18.00\ntrue\n27\ntrue\n24\n");
     let unfinished = b"do\n";
     let expected_error = run(&runner, root, &args, unfinished);
     assert!(!expected_error.status.success());
@@ -147,7 +145,7 @@ workspace.total
     assert_success(&lookup);
     assert!(lookup.stderr.is_empty(), "{lookup:?}");
     assert_eq!(
-        String::from_utf8(lf(&lookup.stdout)).unwrap(),
+        String::from_utf8(lookup.stdout).unwrap(),
         concat!(
             "coffee 18.00\n",
             "refresh (1 parameter)\nmain.luau:5\n",
