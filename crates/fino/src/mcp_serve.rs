@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    collections::HashSet,
     error::Error,
     ffi::{OsStr, OsString},
     fmt,
@@ -7,38 +7,39 @@ use std::{
     io::{self, Read, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
-    rc::Rc,
-    time::{Duration, Instant},
+    sync::Arc,
+    thread,
+    time::Duration,
 };
 
-use fino::mlua::{self, Function, Lua, LuaSerdeExt, Table, Value};
+use fino::mlua::{Function, Lua, LuaSerdeExt, Table, Value};
 use rustix::fs::{self, CWD, FileType, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use tokio::{
     net::TcpListener,
     signal::unix::{SignalKind, signal},
-    sync::{mpsc, oneshot},
-    task::LocalSet,
 };
-use tower_mcp::{
-    CallToolResult, HttpTransport, McpRouter, StdioTransport, ToolBuilder, extract::RawArgs,
-};
+use tower_mcp::{HttpTransport, McpRouter, StdioTransport};
 
 use super::requests_help;
 
 mod offline;
 mod publish;
+mod worker;
 
 const USAGE: &str = "\
-Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
+Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL [TOOL ...]
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT
        fino --mcp mcp publish [--fs-read] TOOL -o ARTIFACT
        fino --mcp mcp inspect ARTIFACT
        fino --mcp mcp serve-offline --help";
-const SERVE_USAGE: &str = "Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
+const SERVE_USAGE: &str =
+    "Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL [TOOL ...]
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT";
 const TOOL_DEADLINE: Duration = Duration::from_secs(5);
+const MAX_TIMEOUT_MS: u64 = 1_800_000;
+const STDIO_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -48,12 +49,39 @@ struct Definition {
     input: Json,
     #[serde(skip_serializing_if = "Option::is_none")]
     output: Option<Json>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u64>,
 }
 
 impl Definition {
     fn read(lua: &Lua, module: &Table) -> Result<(Self, Function), Box<dyn Error>> {
-        let definition: Self = lua.from_value(module.raw_get("tool")?)?;
+        Self::read_with_timeout(lua, module, true)
+    }
+
+    fn read_with_timeout(
+        lua: &Lua,
+        module: &Table,
+        honor_timeout: bool,
+    ) -> Result<(Self, Function), Box<dyn Error>> {
+        let mut tool: Table = module.raw_get("tool")?;
+        if !honor_timeout {
+            // Earlier version-one manifests did not record timeout metadata.
+            let legacy = lua.create_table()?;
+            for field in ["name", "description", "input", "output"] {
+                legacy.raw_set(field, tool.raw_get::<Value>(field)?)?;
+            }
+            tool = legacy;
+        }
+        let definition: Self = lua.from_value(Value::Table(tool))?;
         let handler = module.raw_get("run")?;
+        if definition
+            .timeout_ms
+            .is_some_and(|ms| !(1..=MAX_TIMEOUT_MS).contains(&ms))
+        {
+            return Err(
+                format!("tool timeout_ms must be an integer from 1 to {MAX_TIMEOUT_MS}").into(),
+            );
+        }
         tower_mcp::tool::check_schema(&definition.input)
             .map_err(|e| format!("tool input schema: {e}"))?;
         if let Some(output) = &definition.output {
@@ -62,11 +90,10 @@ impl Definition {
         }
         Ok((definition, handler))
     }
-}
 
-struct Call {
-    args: Json,
-    reply: oneshot::Sender<CallToolResult>,
+    fn call_deadline(&self) -> Duration {
+        self.timeout_ms.map_or(TOOL_DEADLINE, Duration::from_millis)
+    }
 }
 
 enum Entrypoint<'a> {
@@ -136,13 +163,19 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [flag, directory, rest @ ..] if flag == "--root" => (Some(Path::new(directory)), rest),
         args => (None, args),
     };
-    let (entry, root) = match args {
+    let (entries, root) = match args {
         [flag, artifact] if flag == "--artifact" => {
             let artifact = publish::Artifact::read(Path::new(artifact))?;
             let root = artifact.resolve_root(root)?;
-            (Entrypoint::Artifact(Box::new(artifact)), root)
+            (vec![Entrypoint::Artifact(Box::new(artifact))], root)
         }
-        [tool] if root.is_some() => (Entrypoint::Source(Path::new(tool)), root),
+        [flag, ..] if flag == "--artifact" => return Err(SERVE_USAGE.into()),
+        [_, ..] if root.is_some() => (
+            args.iter()
+                .map(|tool| Entrypoint::Source(Path::new(tool)))
+                .collect(),
+            root,
+        ),
         _ => return Err(SERVE_USAGE.into()),
     };
 
@@ -156,104 +189,44 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             )
             .map(File::from)
             .map_err(|cause| -> Box<dyn Error> {
-                match (&entry, cause) {
-                    (Entrypoint::Source(_), rustix::io::Errno::NOENT) => Box::new(MissingRoot {
-                        path: path.to_path_buf(),
-                        cause,
-                    }),
+                match (entries.first(), cause) {
+                    (Some(Entrypoint::Source(_)), rustix::io::Errno::NOENT) => {
+                        Box::new(MissingRoot {
+                            path: path.to_path_buf(),
+                            cause,
+                        })
+                    }
                     _ => Box::new(cause),
                 }
             })
         })
         .transpose()?;
     // Keep stdout for protocol frames or HTTP endpoint discovery.
-    let mut protocol_out = super::cli_output::reserve_stdout()?;
-    let lua = Lua::new();
-    // A tool sees the same read-only builtins here as under `fino tool.luau`.
-    // No call can change a library or the metatable that strings share, and
-    // the builtins' names in the global table are put back after each call.
-    fino::freeze_builtins(&lua)?;
-    let deadline = Rc::new(Cell::new(None::<Instant>));
-    let vm_deadline = deadline.clone();
-    lua.set_interrupt(move |_| {
-        if vm_deadline.get().is_some_and(|end| Instant::now() >= end) {
-            return Err(mlua::Error::runtime("MCP tool execution timed out"));
-        }
-        Ok(mlua::VmState::Continue)
-    });
-    let ctx = lua.create_table()?;
-    if let Some(directory) = directory {
-        ctx.raw_set(
-            "fs",
-            fino::filesystem(&lua, move |name| read_file(&directory, name))?,
-        )?;
-    }
-    deadline.set(Some(Instant::now() + TOOL_DEADLINE));
-    let (definition, handler) = match entry {
-        Entrypoint::Artifact(artifact) => artifact.load(&lua)?,
-        Entrypoint::Source(path) => Definition::read(&lua, &fino::load_module(&lua, path)?)?,
-    };
-    deadline.set(None);
-    let mut builder = ToolBuilder::try_new(definition.name)?
-        .description(definition.description)
-        .input_schema(definition.input);
-    if let Some(output) = definition.output {
-        builder = builder.output_schema(output);
-    }
-
-    let (tx, mut rx) = mpsc::channel::<Call>(8);
-    let tool = builder
-        .extractor_handler((), move |RawArgs(args): RawArgs| {
-            let tx = tx.clone();
-            async move {
-                let (reply, response) = oneshot::channel();
-                if tx.send(Call { args, reply }).await.is_err() {
-                    return Ok(CallToolResult::error("Fino tool handler is unavailable"));
-                }
-                Ok(response.await.unwrap_or_else(|_| {
-                    CallToolResult::error("Fino tool handler dropped the call")
-                }))
+    let protocol_out = super::cli_output::reserve_stdout()?;
+    let directory = directory.map(Arc::new);
+    thread::scope(|scope| {
+        let mut router = McpRouter::new().server_info("fino", env!("CARGO_PKG_VERSION"));
+        let mut names = HashSet::new();
+        for entry in entries {
+            let (name, tool) = worker::start(scope, entry, directory.clone())?;
+            if !names.insert(name.clone()) {
+                return Err(format!("duplicate MCP tool name: {name}").into());
             }
-        })
-        .build();
-    let router = McpRouter::new()
-        .server_info("fino", env!("CARGO_PKG_VERSION"))
-        .tool(tool);
-
-    let local = LocalSet::new();
-    local.spawn_local(async move {
-        while let Some(call) = rx.recv().await {
-            if call.reply.is_closed() {
-                continue;
-            }
-            deadline.set(Some(Instant::now() + TOOL_DEADLINE));
-            let result = (|| {
-                let args = fino::json_to_luau(&lua, call.args)?;
-                let output: Value = handler.call((args, &ctx))?;
-                let output: Json = serde_json::from_slice(&fino::encode_json(&lua, output)?)
-                    .map_err(mlua::Error::external)?;
-                if !output.is_object() {
-                    return Err(mlua::Error::runtime("tool result must be an object"));
-                }
-                Ok(output)
-            })();
-            // Also after a call that failed part of the way through.
-            let result = fino::restore_builtins(&lua).and(result);
-            deadline.set(None);
-            let result = match result {
-                Ok(value) => CallToolResult::json(value),
-                Err(error) => {
-                    let _ = writeln!(io::stderr().lock(), "{error}");
-                    CallToolResult::error("tool execution failed, see server stderr")
-                }
-            };
-            let _ = call.reply.send(result);
+            router = router.tool(tool);
         }
-    });
+        serve(router, http, protocol_out)
+    })
+}
+
+fn serve(
+    router: McpRouter,
+    http: Option<SocketAddr>,
+    mut protocol_out: File,
+) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    local.block_on(&runtime, async move {
+    runtime.block_on(async move {
         if let Some(address) = http {
             let listener = TcpListener::bind(address).await?;
             let address = listener.local_addr()?;
@@ -271,6 +244,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             }
         } else {
             StdioTransport::new(router)
+                .drain_timeout(STDIO_DRAIN_TIMEOUT)
                 .run_with_streams(tokio::io::stdin(), tokio::fs::File::from_std(protocol_out))
                 .await?;
         }

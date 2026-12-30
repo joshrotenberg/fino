@@ -1,0 +1,50 @@
+job = "Files and directories"
+
+[[case]]
+name = "last part is shorter"
+args = ["data/my list.csv", "2"]
+files = { "data/my list.csv" = "1\n2\r\n\n4\n5" }
+stdout = "data/my list.csv.001\ndata/my list.csv.002\ndata/my list.csv.003\n"
+[case.after]
+"data/my list.csv.001" = "1\n2\r\n"
+"data/my list.csv.002" = "\n4\n"
+"data/my list.csv.003" = "5"
+
+[[case]]
+name = "no empty part at an even split"
+args = ["a.txt", "2"]
+files = { "a.txt" = "1\n2\n3\n4\n" }
+stdout = "a.txt.001\na.txt.002\n"
+after = { "a.txt.001" = "1\n2\n", "a.txt.002" = "3\n4\n" }
+
+[[case]]
+name = "empty file has no parts"
+args = ["a.txt", "2"]
+files = { "a.txt" = "" }
+
+[[case]]
+name = "parts of an earlier run"
+args = ["a.txt", "2"]
+files = { "a.txt" = "1\n", "a.txt.004" = "old" }
+status = 1
+stderr_contains = "a.txt.004 exists: remove the old parts first"
+
+[[case]]
+name = "lines that are not a number"
+args = ["a.txt", "0"]
+status = 1
+stderr_contains = 'LINES must be a whole number from 1, not "0"'
+
+[[case]]
+name = "missing file"
+args = ["nowhere.txt", "2"]
+status = 1
+stderr_contains = "nowhere.txt"
+
+[[case]]
+name = "more than 999 parts have wider numbers"
+args = ["a.txt", "1"]
+files = { "a.txt" = { repeat = "x\n", times = 1000 } }
+setup = [["{fino}", "{script}", "a.txt", "1"]]
+status = 1
+stderr_contains = "a.txt.0001 exists"

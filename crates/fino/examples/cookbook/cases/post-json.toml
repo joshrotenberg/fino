@@ -1,0 +1,46 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "posts the body with the token"
+args = ["{http}/items"]
+env = { API_TOKEN = "s3cret" }
+stdin = '{"name": "tea"}'
+stdout = "{\"id\":1}\n"
+[[case.http]]
+path = "/items"
+method = "POST"
+status = 201
+request_body = '{"name": "tea"}'
+request_headers = { authorization = "Bearer s3cret", "content-type" = "application/json" }
+body = '{"id":1}'
+
+[[case]]
+name = "reply without a body"
+args = ["{http}/items"]
+env = { API_TOKEN = "s3cret" }
+stdin = "[]"
+http = [{ path = "/items", method = "POST", status = 204 }]
+
+[[case]]
+name = "refused by the API"
+args = ["{http}/items"]
+env = { API_TOKEN = "old" }
+stdin = "{}"
+http = [{ path = "/items", method = "POST", status = 401, body = '{"error":"token expired"}' }]
+status = 1
+stderr_contains = '/items returned 401: {"error":"token expired"}'
+
+[[case]]
+name = "stdin that is not JSON"
+args = ["{http}/items"]
+env = { API_TOKEN = "s3cret" }
+stdin = "{name: tea}"
+status = 1
+stderr_contains = "cannot read stdin as JSON: runtime error: json.decode: key must be a string at line 1 column 2"
+
+[[case]]
+name = "no token"
+args = ["{http}/items"]
+stdin = "{}"
+status = 1
+stderr_contains = "set API_TOKEN to the bearer token"

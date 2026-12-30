@@ -1,0 +1,26 @@
+--!strict
+-- fino: script
+-- Turn an image into a data: URI for CSS or HTML. The image can have up to 3 MiB.
+-- Usage: fino data-uri.luau IMAGE
+-- Replaces: `echo "data:image/png;base64,$(base64 -w0 logo.png)"` (shell)
+local base64 = require("@fino/base64")
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx, argv = host.arguments(...)
+
+local TYPES: {[string]: string} = {
+    avif = "image/avif",
+    gif = "image/gif",
+    ico = "image/x-icon",
+    jpeg = "image/jpeg",
+    jpg = "image/jpeg",
+    png = "image/png",
+    svg = "image/svg+xml",
+    webp = "image/webp",
+}
+
+local file = argv[1] or error("usage: data-uri.luau IMAGE")
+local extension = string.lower(string.match(file, "%.(%w+)$") or "")
+local mediaType = TYPES[extension] or error(`{file} has no known image extension, such as .png or .svg`)
+io.write_line(ctx, `data:{mediaType};base64,{base64.encode(fs.read(ctx, file))}`)

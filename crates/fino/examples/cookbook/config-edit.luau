@@ -2,6 +2,7 @@
 -- fino: script
 -- Bump the integer `build` key of a TOML file without rewriting the rest.
 -- Usage: fino config-edit.luau FILE
+-- Replaces: `sed -i` over a config file, which can also change a key in another table (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
