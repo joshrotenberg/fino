@@ -7,7 +7,7 @@ A script file starts in one of two ways:
 - With the line `-- fino: script`. Only blank lines and lines that start with `--!`, such as `--!strict`, may come before it. Any other line above it, a comment included, turns the file into a module.
 - With `#!/usr/bin/env fino`, or another `#!` line, as the very first line. Such a script also prints the first value that it returns, unless that is `nil`. `fino -e CODE` works in the same way.
 
-Fino runs any other file as a module: `...` is empty, `ctx` is `nil`, and the first function that uses it raises `attempt to index nil`. `fino check` does not report a missing or misplaced line.
+Fino runs any other file as a module: `...` is empty, `ctx` is `nil`, and the first module function that gets it raises an error such as `fs.read: the first argument must be the script context (ctx), got nil`. `fino check` does not report a missing or misplaced line.
 
 Files that a script loads with `require` do not get the two values. Pass `ctx` to their functions, with the type `host.Context`.
 

@@ -139,7 +139,7 @@ one
 
 ## type ConnectOptions
 
-Options for `tcp.connect`. An unknown key is ignored at run time, but `fino check` reports it in strict mode.
+Options for `tcp.connect`. An unknown key is ignored at run time: `{ssl = true}` connects without TLS. `fino check` reports it.
 
 - `tls`: `true` makes a TLS connection. Default `false`.
 - `ttl`: how many routers a packet may pass, from 1 to 255. Default: the setting of the system.
