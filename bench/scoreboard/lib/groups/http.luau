@@ -124,10 +124,10 @@ type Load = {
 
 -- Run wrk against a server and return the report wrk_check.lua prints.
 local function wrk_once(run: measure.Run, wrk: string, url: string, connections: number, seconds: number, expected: string): Load
-    local result = launch.capture(run.launcher, {
+    local result = launch.capture(run.launcher, launch.own_session({
         wrk, `-t{run.settings.http_threads}`, `-c{connections}`, `-d{seconds}s`, "--timeout", "2s",
         "-s", `{run.support}/wrk_check.lua`, url, "--", expected,
-    }, seconds + 60)
+    }), seconds + 60)
     local report = ("\n" .. result.kept):match("\nSCOREBOARD (%b{})")
     if result.exit ~= 0 or report == nil then
         error(`wrk failed: {launch.tail(run.launcher, result.kept)}`, 0)

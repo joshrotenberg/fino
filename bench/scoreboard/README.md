@@ -18,7 +18,7 @@ It also prints the table as plain text. The exit status is 1 when a runtime fail
 
 ## Run it
 
-You need Linux on x86-64, a Fino built with the command above, [hyperfine](https://github.com/sharkdp/hyperfine), [wrk](https://github.com/wg/wrk), GNU `time` at `/usr/bin/time`, `curl` and `unzip` for the downloads, and `make` with a C compiler for LuaJIT. The rest is on every Linux system: `sh`, `tar`, `find`, `sha256sum`, `getconf` and `prlimit`. On Ubuntu 24.04: `sudo apt-get install hyperfine wrk time curl unzip build-essential`.
+You need Linux on x86-64, a Fino built with the command above, [hyperfine](https://github.com/sharkdp/hyperfine), [wrk](https://github.com/wg/wrk), GNU `time` at `/usr/bin/time`, `curl` and `unzip` for the downloads, and `make` with a C compiler for LuaJIT. The rest is on every Linux system: `sh`, `tar`, `find`, `sha256sum`, `getconf`, `prlimit` and `setsid`. On Ubuntu 24.04: `sudo apt-get install hyperfine wrk time curl unzip build-essential`.
 
 Below, `scoreboard.luau` stands for `fino bench/scoreboard/scoreboard.luau`.
 

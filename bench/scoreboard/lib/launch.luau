@@ -21,6 +21,24 @@ local DRAIN = 5 -- seconds a finished program's output pipe may stay open
 -- leaves no shell behind: the child is the program itself.
 local MERGED = 'exec "$@" 2>&1 </dev/null'
 
+-- Linux can divide the processors between sessions before it divides them
+-- between processes (sched_autogroup). Fino starts every child in the
+-- harness's session, so a server and the client that loads it would get one
+-- share together on a machine that is busy with other work. This runs a program
+-- in a session of its own. `setsid` keeps the process id because a background
+-- job of `sh` leads no process group. The program is then outside the group
+-- that the harness stops, so the shell passes TERM on.
+local OWN_SESSION = [[
+setsid "$@" &
+program=$!
+trap 'kill -s TERM "$program"' TERM
+wait "$program"
+]]
+
+local function own_session(argv: {string}): {string}
+    return table.move(argv, 1, #argv, 5, {"sh", "-c", OWN_SESSION, "sh"})
+end
+
 export type Outcome = {
     status: string, -- "ok", "failed" or "timeout"
     reason: string,
@@ -182,6 +200,6 @@ local function run(launcher: Launcher, argv: {string}, timeout: number, options:
 end
 
 return {
-    OUTPUT_LIMIT = OUTPUT_LIMIT, log = log, tail = tail, with_child = with_child, stop = stop, exit_code = exit_code,
+    OUTPUT_LIMIT = OUTPUT_LIMIT, own_session = own_session, log = log, tail = tail, with_child = with_child, stop = stop, exit_code = exit_code,
     capture = capture, parse_values = parse_values, failed = failed, run = run,
 }

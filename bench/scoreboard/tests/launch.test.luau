@@ -81,6 +81,29 @@ return {
         end)
     end,
 
+    ["a program in a session of its own reports its status and ends with the harness's TERM"] = function(ctx)
+        local launcher: launch.Launcher = {ctx = ctx, scrub = {}}
+        local function session(pid: string?): string?
+            return (system.read_if_present(ctx, `/proc/{pid}/stat`) or ""):match("^.*%) %a %d+ %d+ (%d+)")
+        end
+        local shown = launch.capture(launcher, launch.own_session({"sh", "-c", 'cut -d" " -f1,6 "/proc/$$/stat"; exit 7'}))
+        test.equal(shown.exit, 7)
+        local pid, own = shown.kept:match("^(%d+) (%d+)")
+        test.equal(own, pid)
+        assert(own ~= session("self"), "the program is in the harness's session")
+
+        local stopped = launch.capture(launcher, launch.own_session({"sh", "-c", "echo $$; exec sleep 60"}), 0.5)
+        test.equal(stopped.timed_out, true)
+        local left = assert(tonumber(stopped.kept:match("^%d+")))
+        for _ = 1, 40 do
+            if not is_running(ctx, left) then
+                return
+            end
+            process.shell(ctx, "sleep 0.05")
+        end
+        error("the program is still running")
+    end,
+
     ["the guard forgets a program that ended"] = function(ctx)
         task.scope(ctx, function(scope)
             local watchman = guard.start(ctx, scope)
