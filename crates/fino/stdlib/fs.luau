@@ -22,6 +22,15 @@ local function write(ctx: types.WriteContext, path: string, contents: string)
     ctx.fs.write(path, contents)
 end
 
+local function writeNew(ctx: types.WriteNewContext, path: string, contents: string, mode: number)
+    check(ctx, "fs", "fs.write_new")
+    local create = ctx.fs.write_new
+    if type(create) ~= "function" then
+        error("fs.write_new: host does not provide fs.write_new", 2)
+    end
+    create(path, contents, mode)
+end
+
 local function removeFile(ctx: types.RemoveFileContext, path: string)
     check(ctx, "fs", "fs.remove_file")
     ctx.fs.remove_file(path)
@@ -123,7 +132,7 @@ local function glob(ctx: types.GlobContext, directory: string, pattern: string):
 end
 
 return {
-    read = read, read_bounded = readBounded, read_lines = readLines, write = write, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
+    read = read, read_bounded = readBounded, read_lines = readLines, write = write, write_new = writeNew, remove_file = removeFile, copy_file = copyFile, move_file = moveFile,
     symlink = symlink, read_link = readLink, hard_link = hardLink,
     mkdir = mkdir, rmdir = rmdir, copy_dir = copyDir, metadata = metadata, list = list, walk = walk,
     temp_dir = tempDir, temp_file = tempFile, glob = glob, watch = watching.watch,
