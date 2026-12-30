@@ -53,7 +53,7 @@ local function git(ctx: process.Context, checkout: string, arguments: process.Ar
         table.insert(argv, argument)
     end
     return checkedCommand(process.run(ctx, argv, {
-        cwd = checkout, env = gitEnvironment, timeout_ms = 10_000, max_output = 4_194_304,
+        cwd = checkout, env = gitEnvironment, timeout = 10, max_output = 4_194_304,
     }), "git " .. arguments[1])
 end
 
@@ -140,7 +140,7 @@ local function executable(ctx: process.Context, name: string): string
     if name:sub(1, 1) == "/" or not name:find("/", 1, true) then
         return name
     end
-    local cwd = checkedCommand(process.run(ctx, {"/bin/pwd", "-P"}, {timeout_ms = 10_000}), "pwd")
+    local cwd = checkedCommand(process.run(ctx, {"/bin/pwd", "-P"}, {timeout = 10}), "pwd")
     return cwd:gsub("\n$", "") .. "/" .. name
 end
 
@@ -236,7 +236,7 @@ Report up to 20 actionable findings introduced by the diff. Give a severity from
             else
                 local result = process.run(ctx, command, {
                     cwd = launch, env = reviewEnvironment, input = prompt,
-                    timeout_ms = deadline, max_output = 4_194_304,
+                    timeout = deadline / 1000, max_output = 4_194_304,
                 })
                 checkedCommand(result, "Codex reviewer")
                 assert(result.stdin_complete, "Codex did not accept the full review prompt")
