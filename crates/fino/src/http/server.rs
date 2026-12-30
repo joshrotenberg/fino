@@ -69,6 +69,10 @@ const COLLECT_PAUSE: Duration = Duration::from_millis(3);
 // A value dropped while a cycle is under way can outlive that cycle, so the
 // slices go on until the collector has finished this many.
 const COLLECT_CYCLES: u8 = 2;
+// How long `accept` hands out requests before the loop gets a turn. Clients
+// that send their next requests ahead could otherwise keep the queue from
+// ever running empty, and the script from ever parking.
+const TURN: Duration = Duration::from_millis(5);
 const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 // Expired connections are collected in batches at most this often.
@@ -252,6 +256,10 @@ struct State {
     /// others that will leave with it.
     finished: Vec<usize>,
     flush_requested: bool,
+    /// When `accept` handed out its first request since the loop's last
+    /// turn, and whether it now leaves the rest of the queue for the next.
+    turn: Option<Instant>,
+    paused: bool,
     /// Response bytes held unsent across all connections.
     output: usize,
     /// The listener stopped accepting at the connection limit.
@@ -671,6 +679,23 @@ impl Server {
             connection.dirty = true;
             state.dirty.push(slot);
         }
+        self.request_turn(state);
+    }
+
+    /// Whether `accept` has handed out requests for so long that the queue
+    /// has to wait for the loop. The script then parks as it does when no
+    /// request waits, which lets its timers and other tasks run, and the
+    /// flush before the next poll wakes it again.
+    fn turn_over(&self, state: &mut State) -> bool {
+        let now = Instant::now();
+        let since = *state.turn.get_or_insert(now);
+        state.paused = now - since >= TURN;
+        // The flush also starts the next turn's time.
+        self.request_turn(state);
+        state.paused
+    }
+
+    fn request_turn(&self, state: &mut State) {
         if !state.flush_requested {
             state.flush_requested = true;
             self.event_loop.before_poll(self.index.get());
@@ -1231,6 +1256,9 @@ impl Server {
         let Some(slot) = state.front() else {
             return self.check(state).map(|()| None);
         };
+        if self.turn_over(state) {
+            return Ok(None);
+        }
         let id = state.next_id(slot);
         let Some(connection) = state.connections[slot].as_ref() else {
             return Ok(None);
@@ -1787,6 +1815,10 @@ impl Handler for Server {
         state.flush_requested = false;
         self.flush_finished(state);
         self.flush_dirty(state);
+        state.turn = None;
+        if std::mem::take(&mut state.paused) {
+            self.accept.notify_all();
+        }
         // The framing that the flush added is counted only now.
         self.shed(state, 0);
     }
@@ -1920,6 +1952,8 @@ pub(super) fn listen(
             dirty: Vec::new(),
             finished: Vec::new(),
             flush_requested: false,
+            turn: None,
+            paused: false,
             output: 0,
             full: false,
             failure: None,

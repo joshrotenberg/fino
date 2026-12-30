@@ -243,7 +243,8 @@ unsafe fn integer(state: *mut ffi::lua_State, index: c_int) -> Option<u64> {
 
 /// `take() -> id, method, target, headers, body, guard`
 ///
-/// Returns nothing when no request is queued, and `false` when the checked
+/// Returns nothing when no request is queued or the loop's turn has come
+/// first, and `false` when the checked
 /// `poll_accept` must look instead: the listener closed or failed.
 pub(super) unsafe extern "C-unwind" fn take(state: *mut ffi::lua_State) -> c_int {
     // SAFETY: Luau calls this as a closure from `function`, with room for
@@ -266,6 +267,9 @@ pub(super) unsafe extern "C-unwind" fn take(state: *mut ffi::lua_State) -> c_int
             ffi::lua_pushboolean(state, 0);
             return 1;
         };
+        if server.turn_over(inner) {
+            return 0;
+        }
         let id = inner.next_id(slot);
         let Some(connection) = inner.connections[slot].as_ref() else {
             return 0;

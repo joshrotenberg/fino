@@ -25,6 +25,7 @@ task.scope(ctx, function(scope)
     local padded = 0
     local cache = {}
     local held = {}
+    local spun, streak, longest, relieved = 0, 0, 0, false
     report("url " .. server.url)
     while true do
         local exchange = server.accept()
@@ -214,6 +215,31 @@ task.scope(ctx, function(scope)
                 local stop = os.clock() + 0.4
                 while os.clock() < stop do
                 end
+            elseif target == "/spin" then
+                -- Half a millisecond of work for each request, whatever the
+                -- machine, and how many of them ran between two timers.
+                spun += 1
+                streak += 1
+                longest = math.max(longest, streak)
+                if spun == 1 then
+                    scope.spawn(function()
+                        while not relieved do
+                            scope.wait(0.001)
+                            streak = 0
+                        end
+                    end)
+                elseif spun == 2000 then
+                    report("spinning")
+                end
+                local stop = os.clock() + 0.0005
+                while not relieved and os.clock() < stop do
+                end
+                exchange.respond(200).close()
+            elseif target == "/relief" then
+                relieved = true
+                local writer = exchange.respond(200)
+                writer.write(`{spun} {longest}`)
+                writer.close()
             elseif target == "/idle" then
                 local before = cpu()
                 scope.wait(1)
@@ -547,6 +573,47 @@ fn would_wait(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
     )
+}
+
+#[test]
+fn clients_that_send_ahead_leave_time_for_others_and_for_timers() {
+    // Every one of these requests is ready when the one before it has been
+    // answered, so the script always has another to accept. They would keep
+    // it for ten seconds, several hundred at a time.
+    const REQUESTS: usize = 20_000;
+    for peers in [1, 20] {
+        let service = serve(HttpLimits::default());
+        let mut ahead: Vec<_> = (0..peers)
+            .map(|_| {
+                let mut peer = service.connect();
+                let mut sender = peer.get_ref().try_clone().unwrap();
+                let count = REQUESTS / peers;
+                let send = thread::spawn(move || {
+                    let request = b"GET /spin HTTP/1.1\r\nHost: x\r\n\r\n";
+                    sender.write_all(&request.repeat(count)).unwrap();
+                });
+                let read =
+                    thread::spawn(move || (0..count).all(|_| reply(&mut peer).status == 200));
+                (send, read)
+            })
+            .collect();
+        assert_eq!(service.report(), "spinning");
+        // Another client arrives, and is answered in between.
+        let mut other = service.connect();
+        send(&mut other, b"GET /relief HTTP/1.1\r\nHost: x\r\n\r\n");
+        let relief = reply(&mut other);
+        let (spun, longest) = relief.text().split_once(' ').unwrap();
+        assert!(spun.parse::<usize>().unwrap() < REQUESTS, "{spun} requests");
+        // Five milliseconds of them is ten.
+        let longest: usize = longest.parse().unwrap();
+        assert!(longest <= 50, "{longest} requests between two timers");
+        // The clients that sent ahead lose nothing by it.
+        for (send, read) in ahead.drain(..) {
+            send.join().unwrap();
+            assert!(read.join().unwrap());
+        }
+        service.stop();
+    }
 }
 
 #[test]
