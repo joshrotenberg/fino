@@ -24,7 +24,7 @@ fn argv(lua: &Lua, program: Value, arguments: Value) -> mlua::Result<Table> {
         let (Value::Integer(index), Value::String(value)) = (index, value) else {
             return Err(invalid("arguments must be a dense string sequence"));
         };
-        if index < 1 || i64::from(index) > length as i64 {
+        if index < 1 || index > length as mlua::Integer {
             return Err(invalid("arguments must be a dense string sequence"));
         }
         argv.raw_set(index + 1, value)?;
