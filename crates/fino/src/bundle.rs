@@ -31,9 +31,16 @@ local function loadModule(module)
         local chain = concat(stack, " -> ", module.loading, #stack)
         error("cyclic import: " .. chain .. " -> " .. module.name, 2)
     end
+    local chunk = module.chunk
+    if chunk == nil then
+        -- Compile a module when it is first required, as a source run does, so
+        -- that it sees the builtins as they are then.
+        chunk = module.load(module.environment)
+        module.chunk, module.load, module.environment = chunk, nil, nil
+    end
     stack[#stack + 1] = module.name
     module.loading = #stack
-    local results = pack(pcall(module.chunk))
+    local results = pack(pcall(chunk))
     stack[#stack] = nil
     module.loading = nil
     if not results[1] then error(results[2], 0) end
@@ -453,11 +460,14 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
         }
         let require: Function = make_require.call(imports)?;
         let content = take(&mut bytes, module.size)?;
-        let chunk = if let Some(native) = module.native {
+        let record = &records[id];
+        record.raw_set("name", module.name.as_str())?;
+        if let Some(native) = module.native {
             if !content.is_empty() || id == 0 {
                 return Err(Error::runtime("invalid native module in Fino bundle"));
             }
-            lua.create_function(move |lua, ()| native.initialize(lua))?
+            let chunk = lua.create_function(move |lua, ()| native.initialize(lua))?;
+            record.raw_set("chunk", chunk)?;
         } else {
             let environment = modules::environment_with_require(lua, require.clone())?;
             let chunk_name = format!("@{}", module.name);
@@ -468,12 +478,24 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
             }) {
                 introspection::remember(lua, &environment, &chunk_name, source)?;
             }
-            let chunk = lua.load(content).set_mode(mode).set_name(chunk_name);
-            modules::load_chunk(lua, chunk, &environment)?
-        };
-        let record = &records[id];
-        record.raw_set("name", module.name.as_str())?;
-        record.raw_set("chunk", chunk)?;
+            if id == 0 {
+                // The entry runs next. The loader compiles every other
+                // module at its first `require`.
+                let chunk = lua.load(content).set_mode(mode).set_name(chunk_name);
+                record.raw_set("chunk", modules::load_chunk(lua, chunk, &environment)?)?;
+            } else {
+                let content = content.to_vec();
+                let load = lua.create_function(move |lua, environment: Table| {
+                    let chunk = lua
+                        .load(&content[..])
+                        .set_mode(mode)
+                        .set_name(chunk_name.as_str());
+                    modules::load_chunk(lua, chunk, &environment)
+                })?;
+                record.raw_set("load", load)?;
+                record.raw_set("environment", environment)?;
+            }
+        }
         if id == 0 {
             entry = Some((module.name, require));
         }

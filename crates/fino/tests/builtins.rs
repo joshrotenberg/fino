@@ -196,6 +196,160 @@ print(before.floor(2.5), after.floor(2.5), later.floor(2.5))
     );
 }
 
+const SCENARIOS: &str = r#"
+return function(): string
+    local lines = {}
+    local function record(name: string, ...: any)
+        local values = table.pack(...)
+        for index = 1, values.n do
+            values[index] = tostring(values[index])
+        end
+        table.insert(lines, name .. ": " .. table.concat(values, " "))
+    end
+
+    -- Libraries find out what the runtime has by asking the global table.
+    _G.marker = "set"
+    local found = {}
+    for name, value in pairs(_G) do
+        found[name] = value
+    end
+    record("detected", rawget(_G, "bit32") == bit32, rawget(_G, "unpack") == unpack,
+        rawget(_G, "nope") == nil, found.string == string, found.marker)
+
+    -- A module required after a replacement sees it.
+    local real_math = math
+    _G.math = setmetatable({floor = function() return 42 end}, {__index = math})
+    local late_math = require("./late_math")
+    record("replaced before require", math.floor(1.5), late_math(1.5))
+    _G.math = real_math
+    record("put back", late_math(1.5))
+
+    local real_string = string
+    _G.string = setmetatable({trim = function() return "trimmed" end}, {__index = string})
+    record("extended before require", require("./late_string")(" x "))
+    _G.string = real_string
+
+    -- A module required before a replacement keeps the builtin.
+    local early_type = require("./early_type")
+    local real_type = type
+    _G.type = function() return "patched" end
+    record("replaced after require", type(1), early_type(1), require("./late_type")(1))
+    _G.type = real_type
+
+    local real_os = os
+    _G.os = nil
+    record("removed before require", os == real_os, require("./late_os")())
+    _G.os = real_os
+    return table.concat(lines, "\n")
+end
+"#;
+
+const SCENARIO_RESULTS: &str = "\
+detected: true true true true set
+replaced before require: 1 42 42
+put back: 1 1
+extended before require: trimmed A
+replaced after require: number number number patched patched
+removed before require: true true
+";
+
+#[test]
+fn every_way_of_running_a_program_binds_a_modules_builtins_at_its_first_require() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let kind =
+        "return function(value) local name = type return type(value) .. ' ' .. name(value) end";
+    for (file, source) in [
+        ("scenarios.luau", SCENARIOS),
+        (
+            "late_math.luau",
+            "return function(n) local floor = math.floor return math.floor(n) .. ' ' .. floor(n) end",
+        ),
+        (
+            "late_string.luau",
+            "local s = string\nreturn function(text) return s.trim(text) .. ' ' .. string.upper('a') end",
+        ),
+        ("early_type.luau", kind),
+        ("late_type.luau", kind),
+        ("late_os.luau", "return function() return os == nil end"),
+        ("main.luau", "print(require('./scenarios')())"),
+        (
+            "tests/scenarios.test.luau",
+            "return {scenarios = function() print(require('../scenarios')()) end}",
+        ),
+        (
+            "tool.luau",
+            r#"
+local scenarios = require("./scenarios")
+return {
+    tool = {
+        name = "scenarios",
+        description = "Run the scenarios.",
+        input = {type = "object", additionalProperties = false},
+        output = {type = "object", properties = {text = {type = "string"}}, required = {"text"}},
+    },
+    run = function() return {text = scenarios()} end,
+}
+"#,
+        ),
+    ] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    let stdout = |output: Output| {
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let fino = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fino"));
+        stdout(command.current_dir(root).args(args).output().unwrap())
+    };
+    let mut routes = vec![
+        ("fino FILE", fino(&["main.luau"])),
+        ("fino -e", fino(&["-e", "print(require('./scenarios')())"])),
+    ];
+    for (route, build) in [
+        ("fino build", &["build", "main.luau", "-o", "app"][..]),
+        (
+            "fino build --bytecode",
+            &["build", "--bytecode", "main.luau", "-o", "app-bytecode"],
+        ),
+    ] {
+        fino(build);
+        let app = root.join(build[build.len() - 1]);
+        routes.push((route, stdout(Command::new(app).output().unwrap())));
+    }
+    let tested = fino(&["test"]);
+    let (printed, report) = tested.split_once("PASS ").unwrap();
+    assert!(report.contains("1 passed, 0 failed"), "{tested}");
+    routes.push(("fino test", printed.to_owned()));
+    #[cfg(all(feature = "mcp", unix))]
+    {
+        fino(&["--mcp", "mcp", "publish", "tool.luau", "-o", "tool.finomcp"]);
+        // The second call starts from the builtins again and finds every
+        // module already loaded.
+        let client = r#"
+local mcp = require("@fino/mcp")
+local ctx, argv = ...
+return mcp.with_stdio(ctx, {
+    command = argv[1],
+    args = {"--mcp", "mcp", "serve", "--artifact", "tool.finomcp"},
+}, function(client)
+    local first = client.call_tool("scenarios", {}).structuredContent.text
+    local second = client.call_tool("scenarios", {}).structuredContent.text
+    return if first == second then first else first .. "\nthen\n" .. second
+end)
+"#;
+        let server = env!("CARGO_BIN_EXE_fino");
+        let called = fino(&["--mcp", "--lang", "luau", "-e", client, server]);
+        routes.push(("MCP artifact", called));
+    }
+    for (route, output) in routes {
+        assert_eq!(output, SCENARIO_RESULTS, "{route}");
+    }
+}
+
 #[test]
 fn the_cli_leaves_each_library_a_plain_frozen_table_that_can_be_copied() {
     let temp = tempfile::tempdir().unwrap();
