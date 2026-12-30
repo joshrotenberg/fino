@@ -681,7 +681,21 @@ fn cli_context(
         input.install(lua, &io)?;
     }
     ctx.raw_set("io", io)?;
-    ctx.raw_set("env", fino::environment(lua, |name| env::var_os(name))?)?;
+    let environment = fino::environment(lua, |name| env::var_os(name))?;
+    environment.raw_set(
+        "names",
+        lua.create_function(|lua, ()| {
+            let names = env::vars_os()
+                .map(|(name, _)| {
+                    name.into_string().map_err(|_| {
+                        mlua::Error::runtime("env.names: environment contains a non-UTF-8 name")
+                    })
+                })
+                .collect::<mlua::Result<Vec<_>>>()?;
+            lua.create_sequence_from(names)
+        })?,
+    )?;
+    ctx.raw_set("env", environment)?;
     #[cfg(feature = "sqlite")]
     fino::sqlite::install(lua, &ctx)?;
     #[cfg(feature = "mcp")]
