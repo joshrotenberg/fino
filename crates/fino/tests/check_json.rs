@@ -516,3 +516,112 @@ return real
         "{global}"
     );
 }
+
+#[test]
+fn typed_options_work_with_generic_return_packs() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+type Options = {read a: number?, read b: number?}
+local function generic<R...>(use: () -> (R...), _options: Options?): (R...)
+    return use()
+end
+local function plain(use: () -> (), _options: Options?)
+    use()
+end
+local function values(): (number, string, boolean)
+    return 7, "kept", true
+end
+
+plain(function() end, {a = 1})
+generic(values, {a = 1, b = 2})
+generic(values)
+
+local empty: Options = {}
+local partial: Options = {a = 1}
+local complete: Options = {a = 1, b = 2}
+local frozen: Options = {b = 2}
+table.freeze(frozen)
+
+generic(values, empty)
+generic(values, complete)
+generic(values, frozen)
+local n: number, s: string, ok: boolean = generic(values, partial)
+
+local sqlite_options: sqlite.OpenOptions = {busy_timeout = 0}
+local write_version: number, write_label: string = sqlite.with_open(ctx, "options.db", function(db)
+    return db:user_version(), "writer"
+end, sqlite_options)
+local read_version: number, read_label: string = sqlite.with_read_only(ctx, "options.db", function(db)
+    return db:user_version(), "reader"
+end, sqlite_options)
+print(n, s, ok, write_version, write_label, read_version, read_label)
+"#;
+    let payload = report(check(temp.path(), &["check", "--json", "-e", source]), 0);
+    assert_eq!(payload, json!({"ok": true, "diagnostics": []}));
+}
+
+#[test]
+fn typed_options_and_generic_return_values_are_still_checked() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+type RequiredOptions = {read a: number, read b: number?}
+local function generic<R...>(use: () -> (R...), _options: RequiredOptions?): (R...)
+    return use()
+end
+
+local wrong_name: sqlite.OpenOptions = {busy_timeot = 0}
+local wrong_value: sqlite.OpenOptions = {busy_timeout = 0, synchronous = "off"}
+local missing_required: RequiredOptions = {b = 2}
+local n: number, wrong_result: number = generic(function() return 1, "value" end, missing_required)
+local version: number, wrong_label: number = sqlite.with_read_only(ctx, "options.db", function(db)
+    return db:user_version(), "reader"
+end, wrong_name)
+print(wrong_value, n, wrong_result, version, wrong_label)
+"#;
+    let payload = report(check(temp.path(), &["check", "--json", "-e", source]), 1);
+    assert_eq!(payload["ok"], false);
+    let diagnostics = payload["diagnostics"].as_array().unwrap();
+    let expected = [
+        ("{busy_timeot = 0}", "Unknown option 'busy_timeot'"),
+        ("synchronous = \"off\"", "but got '\"off\"'"),
+        ("RequiredOptions = {b = 2}", "missing field 'a'"),
+        (
+            "wrong_result: number",
+            "Expected this to be 'number', but got 'string'",
+        ),
+        (
+            "wrong_label: number",
+            "Expected this to be 'number', but got 'string'",
+        ),
+    ];
+    assert_eq!(diagnostics.len(), expected.len(), "{payload}");
+    for (source_fragment, message_fragment) in expected {
+        let line = source
+            .lines()
+            .position(|line| line.contains(source_fragment))
+            .unwrap()
+            + 1;
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic["severity"] == "error"
+                    && diagnostic["code"] == "TypeError"
+                    && diagnostic["range"]["start"]["line"] == line
+                    && diagnostic["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains(message_fragment)
+            }),
+            "{source_fragment}: {payload}"
+        );
+    }
+}
