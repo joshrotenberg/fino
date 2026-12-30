@@ -121,7 +121,18 @@ A script can set `"delete"` and `"wal"`. Both keep rollback and crash recovery. 
 
 Changing the journal mode needs the file to itself. When another connection has the file open or holds a lock, the switch can fail at once with `database is locked`. SQLite's busy timeout applies only where SQLite invokes the busy handler, and a journal-mode switch is not always such a place. Set the mode when the file is created, before other processes use it.
 
-`with_owned_file` handles refuse `set_journal_mode`, because the owner's locking is built for the mode the file has. They support the schema version methods. On a `with_snapshot` connection every change, including the journal mode and the schema version, applies to the private copy and never to the source. `synchronous` and the other connection settings stay with the host.
+`with_owned_file` handles refuse `set_journal_mode`, because the owner's locking is built for the mode the file has. They support the schema version methods. On a `with_snapshot` connection every change, including the journal mode and the schema version, applies to the private copy and never to the source. The remaining connection settings stay with the host.
+
+**Synchronous level.** Pass `{synchronous = "normal"}` as the options of `with_open` to sync the file to disk less often than the default, `"full"`. The setting belongs to the connection, so pass it at each open. In WAL mode, `"normal"` keeps the file consistent, and a power loss or an operating system crash can undo the most recent commits. In `"delete"` mode, `"normal"` also leaves a small chance that a power loss at the wrong moment corrupts the file on an older filesystem, so use it with WAL. A crash of the Fino process alone loses no commit at either level. `"off"` and every other value raise an error, and script SQL cannot run `PRAGMA synchronous`. `with_read_only` accepts the option, but a connection that never writes has nothing to sync. [SQLite synchronous levels](https://www.sqlite.org/pragma.html#pragma_synchronous)
+
+```luau
+sqlite.with_open(ctx, path, function(db)
+    db:set_journal_mode("wal")
+    db:transaction(function(tx)
+        tx:execute("INSERT INTO visits VALUES (?1, 1)", {name})
+    end)
+end, {synchronous = "normal"})
+```
 
 Use `sqlite.with_read_only(ctx, path, callback, options)` to open the main database file read-only. The callback receives a scoped reader with `query`, `user_version` and `journal_mode`. An embedding host can omit this capability, in which case the wrapper fails before opening the file.
 

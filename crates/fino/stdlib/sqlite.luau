@@ -18,7 +18,11 @@ export type Transaction = Statements & {
     read set_user_version: (Transaction, number) -> (),
 }
 -- busy_timeout_ms: how long to wait for a lock held elsewhere. Default 5000, 0 fails at once.
-export type OpenOptions = {read busy_timeout_ms: number?}
+-- synchronous: how often SQLite syncs the file to disk. Default "full".
+export type OpenOptions = {
+    read busy_timeout_ms: number?,
+    read synchronous: ("normal" | "full")?,
+}
 -- mode "immediate" takes the write lock at the start, so a read followed by a write cannot fail on the lock upgrade.
 export type TransactionOptions = {read mode: ("deferred" | "immediate")?}
 -- busy: another connection holds the lock, retry the whole call. locked: a conflict inside one connection or a shared cache.
