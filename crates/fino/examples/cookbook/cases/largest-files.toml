@@ -30,8 +30,8 @@ files = { "data/" = "" }
 [[case]]
 name = "count that is not a number"
 args = [".", "ten"]
-status = 1
-stderr_contains = 'COUNT must be a whole number from 1, not "ten"'
+status = 2
+stderr = "COUNT must be a whole number from 1, not \"ten\"\n"
 
 [[case]]
 name = "missing directory"
@@ -42,5 +42,5 @@ stderr_contains = "nowhere"
 [[case]]
 name = "too many arguments"
 args = ["a", "b", "c"]
-status = 1
-stderr_contains = "usage: largest-files.luau"
+status = 2
+stderr = "usage: largest-files.luau [DIRECTORY] [COUNT]\n"

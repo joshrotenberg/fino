@@ -13,7 +13,7 @@ args = ["50", "sync"]
 stdin = "one\nbad\ntwo\n"
 status = 1
 stdout = "one\ntwo\n"
-stderr_contains = "bad: status 3"
+stderr = "bad: status 3\n1 of 3 items failed\n"
 stubs = { sync = '[ "$1" != bad ] || exit 3; echo "$1"' }
 
 [[case]]
@@ -23,14 +23,14 @@ args = ["5", "echo"]
 [[case]]
 name = "no command"
 args = ["5"]
-status = 1
-stderr_contains = "usage: rate-limit.luau"
+status = 2
+stderr = "usage: rate-limit.luau N COMMAND [ARG ...] < items.txt\n"
 
 [[case]]
 name = "rate of zero"
 args = ["0", "echo"]
-status = 1
-stderr_contains = "usage: rate-limit.luau"
+status = 2
+stderr = "usage: rate-limit.luau N COMMAND [ARG ...] < items.txt\n"
 
 [[case]]
 name = "waits between two starts"

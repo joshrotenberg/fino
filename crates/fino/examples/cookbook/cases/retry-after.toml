@@ -41,8 +41,8 @@ stderr_contains = "cannot read the header retry-after: soon"
 [[case]]
 name = "attempts that are not a whole number"
 args = ["{http}/report", "2.5"]
-status = 1
-stderr_contains = "usage: retry-after.luau"
+status = 2
+stderr = "usage: retry-after.luau URL [ATTEMPTS] [TIMEOUT_SECONDS]\n"
 
 [[case]]
 name = "other errors are not repeated"

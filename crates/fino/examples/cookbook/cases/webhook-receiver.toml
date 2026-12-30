@@ -77,8 +77,8 @@ response = "not saved\n"
 [[case]]
 name = "no token"
 args = ["events.jsonl"]
-status = 1
-stderr_contains = "set WEBHOOK_TOKEN to the token that the sender uses"
+status = 2
+stderr = "set WEBHOOK_TOKEN to the token that the sender uses\n"
 
 [[case]]
 name = "old file without a last line break"
@@ -94,3 +94,8 @@ method = "POST"
 headers = { x-webhook-token = "s3cret" }
 body = '{"n":1}'
 response = "saved\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: webhook-receiver.luau FILE [PORT]\n"

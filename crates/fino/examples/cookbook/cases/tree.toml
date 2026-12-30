@@ -43,8 +43,8 @@ app
 [[case]]
 name = "depth that is not a number"
 args = [".", "two"]
-status = 1
-stderr_contains = 'DEPTH must be a whole number from 1, not "two"'
+status = 2
+stderr = "DEPTH must be a whole number from 1, not \"two\"\n"
 
 [[case]]
 name = "missing directory"
@@ -56,5 +56,5 @@ stderr_contains = "nowhere"
 [[case]]
 name = "too many arguments"
 args = ["a", "b", "c"]
-status = 1
-stderr_contains = "usage: tree.luau"
+status = 2
+stderr = "usage: tree.luau [DIRECTORY] [DEPTH]\n"

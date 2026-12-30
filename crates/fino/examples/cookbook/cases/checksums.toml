@@ -37,7 +37,7 @@ name = "changed and missing files"
 args = ["--check", "dist"]
 stdout = "a.txt: FAILED\nb.txt: MISSING\nc.txt: OK\n"
 status = 1
-stderr_contains = "2 of 3 files do not match"
+stderr = "2 of 3 files do not match dist{sep}SHA256SUMS\n"
 [case.files]
 "dist/a.txt" = "abd"
 "dist/c.txt" = "abc"
@@ -51,27 +51,27 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  c.txt
 name = "damaged list"
 args = ["--check", "dist"]
 files = { "dist/SHA256SUMS" = "abc  a.txt\n" }
-status = 1
-stderr_contains = "SHA256SUMS:1: expected a SHA-256 digest and a file name"
+status = 2
+stderr = "dist{sep}SHA256SUMS:1: expected a SHA-256 digest and a file name\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: checksums.luau"
+status = 2
+stderr = "usage: checksums.luau [--check] DIRECTORY\n"
 
 [[case]]
 name = "empty list"
 args = ["--check", "dist"]
 files = { "dist/SHA256SUMS" = "", "dist/a.txt" = "abc" }
-status = 1
-stderr_contains = "SHA256SUMS is empty"
+status = 2
+stderr = "dist{sep}SHA256SUMS is empty\n"
 
 [[case]]
 name = "goes on after a file that is too large"
 args = ["--check", "dist"]
 stdout = "a.bin: TOO LARGE (over 16 MiB)\nb.txt: OK\n"
 status = 1
-stderr_contains = "1 of 2 files do not match"
+stderr = "1 of 2 files do not match dist{sep}SHA256SUMS\n"
 [case.files]
 "dist/a.bin" = { repeat = "0123456789abcdef", times = 1048577 }
 "dist/b.txt" = "abc"

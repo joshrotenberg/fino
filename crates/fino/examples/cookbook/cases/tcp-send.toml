@@ -23,5 +23,11 @@ stderr_contains = "refused"
 [[case]]
 name = "no line"
 args = ["127.0.0.1", "6379"]
-status = 1
-stderr_contains = "usage: tcp-send.luau"
+status = 2
+stderr = "usage: tcp-send.luau HOST PORT LINE [TIMEOUT_SECONDS]\n"
+
+[[case]]
+name = "port that is not a number"
+args = ["127.0.0.1", "redis", "PING"]
+status = 2
+stderr = "PORT must be a number\n"

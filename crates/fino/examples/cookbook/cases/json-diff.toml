@@ -3,6 +3,8 @@ job = "Text and data formats"
 [[case]]
 name = "added, removed and changed keys"
 args = ["old.json", "new.json"]
+status = 1
+stderr = ""
 stdout = """
 - debug: true
 ~ hosts.1: "b" -> "c"
@@ -24,14 +26,16 @@ files = { "old.json" = '{"a":1,"b":[]}', "new.json" = "{\n  \"b\": [],\n  \"a\":
 name = "list against object"
 args = ["old.json", "new.json"]
 files = { "old.json" = "[]", "new.json" = "{}" }
+status = 1
+stderr = ""
 stdout = "~ document: [...] -> {...}\n"
 
 [[case]]
 name = "invalid JSON in the second file"
 args = ["old.json", "new.json"]
 files = { "old.json" = "{}", "new.json" = "{\n\"a\" 1}" }
-status = 1
-stderr_contains = "new.json: runtime error: json.decode: expected `:` at line 2 column 5"
+status = 2
+stderr = "new.json: runtime error: json.decode: expected `:` at line 2 column 5\n"
 
 [[case]]
 name = "byte order mark"
@@ -41,5 +45,5 @@ files = { "a.json" = "\uFEFF{\"a\":1}" }
 [[case]]
 name = "usage"
 args = ["old.json"]
-status = 1
-stderr_contains = "usage: json-diff.luau OLD NEW"
+status = 2
+stderr = "usage: json-diff.luau OLD NEW\n"

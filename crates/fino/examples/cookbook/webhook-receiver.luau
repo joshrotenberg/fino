@@ -11,12 +11,13 @@ local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
-local file = assert(argv[1], "usage: webhook-receiver.luau FILE [PORT]")
-local port = tonumber(argv[2] or "0") or error("PORT must be a number", 0)
+local file = argv[1] or process.exit(ctx, 2, "usage: webhook-receiver.luau FILE [PORT]")
+local port = tonumber(argv[2] or "0") or process.exit(ctx, 2, "PORT must be a number")
 local token = env.get(ctx, "WEBHOOK_TOKEN") or ""
-assert(token ~= "", "set WEBHOOK_TOKEN to the token that the sender uses")
+if token == "" then process.exit(ctx, 2, "set WEBHOOK_TOKEN to the token that the sender uses") end
 local function receive(exchange: http.Exchange): (number, string)
     local given = ""
     for _, header in exchange.headers do

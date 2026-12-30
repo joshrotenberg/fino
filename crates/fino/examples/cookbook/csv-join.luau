@@ -8,9 +8,10 @@ local csv = require("@fino/csv")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-if #argv ~= 3 then error("usage: csv-join.luau LEFT RIGHT KEY", 0) end
+if #argv ~= 3 then process.exit(ctx, 2, "usage: csv-join.luau LEFT RIGHT KEY") end
 local leftFile, rightFile, key = argv[1], argv[2], argv[3]
 
 local function load(file: string): ({string}, {{string}}, number)

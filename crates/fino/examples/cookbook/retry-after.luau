@@ -7,13 +7,14 @@
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local time = require("@fino/time")
 local ctx, argv = host.arguments(...)
 local usage = "usage: retry-after.luau URL [ATTEMPTS] [TIMEOUT_SECONDS]"
-local url = assert(argv[1], usage)
+local url = argv[1] or process.exit(ctx, 2, usage)
 local attempts, timeout = tonumber(argv[2] or "5") or 0, tonumber(argv[3] or "60") or 0
-assert(attempts >= 1 and attempts % 1 == 0 and timeout > 0 and timeout < math.huge, usage)
+if not (attempts >= 1 and attempts % 1 == 0 and timeout > 0 and timeout < math.huge) then process.exit(ctx, 2, usage) end
 local MAX_WAIT = 300
 -- The header holds seconds, or a date such as "Wed, 21 Oct 2026 07:28:00 GMT".
 local function delay(headers: {http.Header}): number

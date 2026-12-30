@@ -29,19 +29,19 @@ FAIL shop/pay (no test result)
 1 passed, 2 failed, 0 skipped in 1.25s
 """
 status = 1
-stderr_contains = "2 tests and 1 packages failed"
+stderr = "2 tests and 1 packages failed\n"
 
 [[case]]
 name = "line that is not JSON"
 stdin = "ok  \tshop/cart\t0.75s\n"
-status = 1
-stderr_contains = "line 1 is not a JSON event: ok"
+status = 2
+stderr = "line 1 is not a JSON event: ok  \tshop/cart\t0.75s\n"
 
 [[case]]
 name = "no input"
 stdin = ""
-status = 1
-stderr_contains = "no finished package on standard input"
+status = 2
+stderr = "no finished package on standard input, expected the output of go test -json\n"
 
 [[case]]
 name = "run that was cut off"
@@ -54,4 +54,4 @@ stdin = """
 {"Action":"run","Package":"shop/pay","Test":"TestCard"}
 """
 status = 1
-stderr_contains = "the test run was cut off, no result for shop/pay, shop/tax"
+stderr = "the test run was cut off, no result for shop/pay, shop/tax\n"

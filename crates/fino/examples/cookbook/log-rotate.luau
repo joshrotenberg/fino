@@ -9,21 +9,20 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local write = argv[1] == "--write"
 if #argv ~= (if write then 3 else 2) then
-    error("usage: log-rotate.luau [--write] FILE KEEP", 0)
+    process.exit(ctx, 2, "usage: log-rotate.luau [--write] FILE KEEP")
 end
 local file = argv[#argv - 1]
 local keep = tonumber(string.match(argv[#argv], "^[1-9]%d?$"))
-if keep == nil then
-    error(`KEEP must be a whole number from 1 to 99, not "{argv[#argv]}"`, 0)
-end
+    or process.exit(ctx, 2, `KEEP must be a whole number from 1 to 99, not "{argv[#argv]}"`)
 
 local log = fs.metadata(ctx, file)
 if log == nil or log.kind ~= "file" then
-    error(`{file} is not a file`, 0)
+    process.exit(ctx, 2, `{file} is not a file`)
 elseif log.size == 0 then
     -- Rotating an empty log would push out an old one for nothing.
     io.write_line(ctx, `{file} is empty, nothing to do`)

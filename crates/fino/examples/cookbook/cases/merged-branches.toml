@@ -143,7 +143,7 @@ setup = [
 args = ["--delete", "release"]
 stdout = "deleted also-done (2026-01-02)\ndeleted early (2026-01-02)\n"
 status = 1
-stderr_contains = "git kept done: "
+stderr = "git kept done: not merged into the upstream or into HEAD\n"
 verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "done\nmain\nrelease\n" }
 
 [[case]]

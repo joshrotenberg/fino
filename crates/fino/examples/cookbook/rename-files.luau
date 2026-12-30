@@ -8,6 +8,7 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local write = argv[1] == "--write"
@@ -15,7 +16,7 @@ if write then
     table.remove(argv, 1)
 end
 if #argv ~= 3 then
-    error("usage: rename-files.luau [--write] DIRECTORY PATTERN REPLACEMENT")
+    process.exit(ctx, 2, "usage: rename-files.luau [--write] DIRECTORY PATTERN REPLACEMENT")
 end
 local directory, pattern, replacement = argv[1], argv[2], argv[3]
 

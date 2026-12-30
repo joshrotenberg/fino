@@ -73,3 +73,9 @@ name = "missing file"
 args = ["routes.json"]
 status = 1
 stderr_contains = "routes.json"
+
+[[case]]
+name = "port that is not a number"
+args = ["routes.json", "http"]
+status = 2
+stderr = "PORT must be a number\n"

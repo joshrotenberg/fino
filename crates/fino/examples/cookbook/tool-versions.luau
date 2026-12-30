@@ -2,6 +2,7 @@
 -- fino: script
 -- Check that the tools a project needs are installed and new enough, and list all of them.
 -- It takes the first number that NAME --version or NAME version prints.
+-- Exits with 1 when a tool is missing or too old, and 2 for wrong usage.
 -- Usage: fino tool-versions.luau NAME[=MINIMUM] ...
 -- Replaces: `command -v jq || exit 1; printf '%s\n' 2.30 "$v" | sort -VC` for each tool (shell)
 local host = require("@fino/host")
@@ -9,7 +10,7 @@ local io = require("@fino/io")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-assert(#argv > 0, "usage: tool-versions.luau NAME[=MINIMUM] ...")
+if #argv == 0 then process.exit(ctx, 2, "usage: tool-versions.luau NAME[=MINIMUM] ...") end
 
 local function installed_version(name: string): string?
     for _, argument in {"--version", "version"} do
@@ -45,7 +46,7 @@ local failed = 0
 for _, argument in argv do
     local name, minimum = string.match(argument, "^([^=]+)=(%d[%d.]*)$")
     if (name == nil and string.find(argument, "=", 1, true)) or string.find(minimum or "", "%.%.") then
-        error(`"{argument}" is not NAME=MINIMUM, such as git=2.30`, 0)
+        process.exit(ctx, 2, `"{argument}" is not NAME=MINIMUM, such as git=2.30`)
     end
     local tool = name or argument
     local version = installed_version(tool)
@@ -55,5 +56,5 @@ for _, argument in argv do
     io.write_line(ctx, `{if good then "ok  " else "FAIL"} {tool} {version or "not found"}{needs}`)
 end
 if failed > 0 then
-    error(`{failed} of {#argv} tools are missing or too old`, 0)
+    process.exit(ctx, 1, `{failed} of {#argv} tools are missing or too old`)
 end
