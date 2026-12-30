@@ -9,6 +9,7 @@ local env = require("@fino/env")
 ```
 
 - [`env.get`](#envget)
+- [`env.names`](#envnames)
 
 ## env.get
 
@@ -18,8 +19,16 @@ env.get(ctx: Context, name: string): string?
 
 Not described yet.
 
+## env.names
+
+```luau
+env.names(ctx: Context): {string}
+```
+
+Not described yet.
+
 ## Context types
 
 `ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
 
-- `Context`: `ctx.env.get`
+- `Context`: `ctx.env.get`, `ctx.env.names`
