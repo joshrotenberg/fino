@@ -9,6 +9,8 @@ use crate::{InterruptHandle, json::MAX_SAFE_INTEGER};
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
+const TOO_MANY_ITEMS: &str = "list or map in brackets has too many items";
+const MAX_COLLECTIONS: usize = 2_000_000;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let null = match lua.named_registry_value::<Option<Table>>("fino::yaml_null")? {
@@ -44,6 +46,7 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
                 eof,
                 parser: Parser::new(LimitedInput::new(source, &read_ahead)),
                 read_ahead: &read_ahead,
+                collections: 0,
             }
             .document()
         })?,
@@ -100,6 +103,7 @@ struct Decoder<'lua, 'input> {
     null: &'lua Table,
     parser: Parser<'input, LimitedInput<'input>>,
     read_ahead: &'input ReadAhead,
+    collections: usize,
     eof: Marker,
 }
 
@@ -111,23 +115,26 @@ impl<'input> Decoder<'_, 'input> {
             .parser
             .next()
             .ok_or_else(|| Error::runtime("yaml.decode: unexpected end of stream"))?;
-        if self.read_ahead.exceeded() {
-            let at = match &next {
-                Ok((_, span)) => span.start,
-                Err(error) => *error.marker(),
-            };
-            return Err(located(at, "list or map in brackets has too many items"));
+        let limited = self.read_ahead.exceeded();
+        match next {
+            Ok((_, span)) if limited => Err(located(span.start, TOO_MANY_ITEMS)),
+            Ok(next) => Ok(next),
+            Err(error) => {
+                let at = *error.marker();
+                // The scanner can advance to a synthetic newline at EOF.
+                let at = if (at.line(), at.col()) > (self.eof.line(), self.eof.col()) {
+                    self.eof
+                } else {
+                    at
+                };
+                let message = if limited {
+                    TOO_MANY_ITEMS
+                } else {
+                    error.info()
+                };
+                Err(located(at, message))
+            }
         }
-        next.map_err(|error| {
-            let at = *error.marker();
-            // The scanner can advance to a synthetic newline at EOF.
-            let at = if (at.line(), at.col()) > (self.eof.line(), self.eof.col()) {
-                self.eof
-            } else {
-                at
-            };
-            located(at, error.info())
-        })
     }
 
     fn document(mut self) -> mlua::Result<Value> {
@@ -151,6 +158,12 @@ impl<'input> Decoder<'_, 'input> {
     }
 
     fn node(&mut self, event: Event<'input>, at: Marker, depth: usize) -> mlua::Result<Value> {
+        if matches!(event, Event::SequenceStart(..) | Event::MappingStart(..)) {
+            self.collections += 1;
+            if self.collections > MAX_COLLECTIONS {
+                return Err(located(at, "document has more than 2000000 lists and maps"));
+            }
+        }
         match event {
             Event::Scalar(text, style, 0, None) => self.scalar(&text, style, at),
             Event::SequenceStart(0, None) | Event::MappingStart(0, None) if depth >= MAX_DEPTH => {

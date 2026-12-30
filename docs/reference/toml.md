@@ -77,7 +77,7 @@ A table with the keys `1` to `n` becomes an array. An empty table becomes `{}` u
 
 A whole number up to plus or minus 9007199254740991 is written as an integer. A larger one is written as a float, such as `9007199254740992.0`.
 
-Raises an error when `document` is not a table with string keys, and for a function, thread, buffer or `json.null`. It also raises for a table that mixes string and number keys or has gaps, a table that contains itself, text that is not UTF-8, more than 64 levels and output over 4 MiB. `yaml.null` is an ordinary table, so it is written as `{kind = "null"}`.
+Raises an error when `document` is not a table with string keys, and for a function, thread, buffer or `json.null`. It also raises for a table that mixes string and number keys or has gaps, a table that contains itself, text that is not UTF-8, more than 64 levels and output over 4 MiB. A document with more than 250,000 tables and arrays is written, but `toml.decode` does not read it. `yaml.null` is an ordinary table, so it is written as `{kind = "null"}`.
 
 Example:
 

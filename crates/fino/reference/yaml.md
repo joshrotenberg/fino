@@ -1,6 +1,6 @@
 Read YAML documents.
 
-There is no YAML encoder. `yaml.decode` reads one document up to 16 MiB, with up to 64 nested lists and maps. A list or map in brackets has a limit too, except as the value after `key:` in block style: about a million numbers in a flat list, and fewer items when they are lists or maps. Write a larger one in block style, with one item on each line. `yaml.decode` covers configuration files and leaves out some of YAML: anchors, aliases, explicit tags such as `!!str`, and files with more than one document all raise an error.
+There is no YAML encoder. `yaml.decode` reads one document up to 16 MiB, with up to 64 nested lists and maps. A list or map in brackets has a limit too, except as the value after `key:` in block style: about a million numbers or strings in a flat list, and fewer items in a map or in a list of lists or maps. A document can have up to 2,000,000 lists and maps. Write a larger one in block style, with one item on each line. `yaml.decode` covers configuration files and leaves out some of YAML: anchors, aliases, explicit tags such as `!!str`, and files with more than one document all raise an error.
 
 These rules decide the type of a value without quotes:
 

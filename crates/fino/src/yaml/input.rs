@@ -24,11 +24,21 @@ impl ReadAhead {
     }
 }
 
+/// The scanner has no call for a new token, but only there does it look at one
+/// character, then at once at four, and then ask for the end of the input. A
+/// quoted scalar does the same at each word, except that it asks for a blank
+/// after the one character.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    LookedAtOne,
+    AtToken,
+    Other,
+}
+
 pub(super) struct LimitedInput<'input> {
     text: StrInput<'input>,
     tokens: &'input ReadAhead,
-    /// The scanner asks for four characters before each token.
-    at_token: Cell<bool>,
+    step: Cell<Step>,
 }
 
 impl<'input> LimitedInput<'input> {
@@ -36,7 +46,7 @@ impl<'input> LimitedInput<'input> {
         Self {
             text: StrInput::new(text),
             tokens,
-            at_token: Cell::new(false),
+            step: Cell::new(Step::Other),
         }
     }
 }
@@ -63,24 +73,42 @@ macro_rules! forward {
 impl Input for LimitedInput<'_> {
     #[inline]
     fn lookahead(&mut self, count: usize) {
-        self.at_token.set(count == 4);
+        self.step.set(match (count, self.step.get()) {
+            (1, _) => Step::LookedAtOne,
+            (4, Step::LookedAtOne | Step::AtToken) => Step::AtToken,
+            _ => Step::Other,
+        });
         self.text.lookahead(count);
     }
 
-    /// The scanner asks this once at the start of each token, and stops when it
-    /// is true. It also asks at each line of a quoted scalar.
+    /// At a new token over the limit, the input ends. The parser then returns the
+    /// events that it holds, so the caller learns where the collection starts.
     #[inline]
     fn next_is_z(&self) -> bool {
-        if self.at_token.take() {
+        if self.step.replace(Step::Other) == Step::AtToken {
             self.tokens.0.set(self.tokens.0.get() + 1);
+            if self.tokens.exceeded() {
+                return true;
+            }
         }
-        self.tokens.exceeded() || self.text.next_is_z()
+        self.text.next_is_z()
+    }
+
+    #[inline]
+    fn next_is_blank(&self) -> bool {
+        self.step.set(Step::Other);
+        self.text.next_is_blank()
+    }
+
+    #[inline]
+    fn skip(&mut self) {
+        self.step.set(Step::Other);
+        self.text.skip();
     }
 
     forward! {
         fn raw_read_ch(&mut self) -> char;
         fn raw_read_non_breakz_ch(&mut self) -> Option<char>;
-        fn skip(&mut self);
         fn skip_n(&mut self, count: usize);
         fn skip_ws_to_eol(&mut self, tabs: SkipTabs) -> (usize, Result<SkipTabs, &'static str>);
         fn skip_while_non_breakz(&mut self) -> usize;
@@ -101,7 +129,6 @@ impl Input for LimitedInput<'_> {
         fn next_can_be_plain_scalar(&self, in_flow: bool) -> bool;
         fn next_is_blank_or_break(&self) -> bool;
         fn next_is_blank_or_breakz(&self) -> bool;
-        fn next_is_blank(&self) -> bool;
         fn next_is_break(&self) -> bool;
         fn next_is_breakz(&self) -> bool;
         fn next_is_flow(&self) -> bool;
