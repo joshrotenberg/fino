@@ -5,6 +5,18 @@ use std::{
 
 use fino::mlua::{Function, Lua, LuaString, Table, Value};
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const SCRIPT: &str = include_str!("../examples/read-lines/main.luau");
 const DATA: &[u8] = b"alpha\r\n\nbeta\n";
 const EXPECTED: &[u8] = b"alpha||beta\n";
@@ -32,7 +44,7 @@ fn checker_and_cli_use_the_shipped_module() -> io::Result<()> {
     };
     assert!(success(fino(&["check", "main.luau"])).is_empty());
     fs::write(dir.path().join("notes.txt"), DATA)?;
-    assert_eq!(success(fino(&["main.luau", "notes.txt"])), EXPECTED);
+    assert_eq!(lf(&success(fino(&["main.luau", "notes.txt"]))), EXPECTED);
 
     let bad = SCRIPT.replace(
         "fs.read_lines(ctx, assert(argv[1], \"expected a file path\"))",
@@ -146,7 +158,7 @@ fn both_bundle_formats_carry_the_standard_library() -> io::Result<()> {
             .env("PATH", "")
             .arg("notes.txt")
             .output()?;
-        assert_eq!(success(output), EXPECTED);
+        assert_eq!(lf(&success(output)), EXPECTED);
     }
     Ok(())
 }

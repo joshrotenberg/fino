@@ -28,6 +28,18 @@ use tokio_tungstenite::{
 #[path = "websocket_loopback/wss.rs"]
 mod wss;
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const TRANSCRIPT: &str = concat!(
     "websocket echoed text, binary, and empty messages\n",
     "websocket handshake deadline settled\n",
@@ -109,7 +121,7 @@ fn cli_checks_and_runs_the_scoped_websocket_fixture() -> std::io::Result<()> {
     let output = Command::new(cli).arg(fixture).arg(url).output()?;
     assert!(output.status.success(), "{output:?}");
     worker.join().unwrap();
-    assert_eq!(output.stdout, TRANSCRIPT.as_bytes());
+    assert_eq!(lf(&output.stdout), TRANSCRIPT.as_bytes());
     Ok(())
 }
 
