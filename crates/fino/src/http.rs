@@ -150,9 +150,17 @@ fn listen_port(port: Value) -> mlua::Result<u16> {
     }
 }
 
+// Peers the system holds for a listener that has not accepted them yet. The
+// standard library asks for 128, and a peer beyond that has its connection
+// attempt dropped and repeats it a second later.
+const BACKLOG: i32 = 1024;
+
 fn bind_loopback(port: u16) -> mlua::Result<TcpListener> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .map_err(|error| HttpError::lua("listen", error))?;
+    // Listening again only changes the backlog. Where the system does not
+    // allow that, the listener keeps the one it has.
+    let _ = socket2::SockRef::from(&listener).listen(BACKLOG);
     listener
         .set_nonblocking(true)
         .map_err(|error| HttpError::lua("listen", error))?;
