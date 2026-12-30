@@ -18,7 +18,8 @@ local function check(ctx: unknown, capability: string, name: string, optional: b
         elseif optional then
             return
         else
-            found = `a {kind} without '{capability}'`
+            -- A host can also leave out a capability, so the context itself may be right.
+            error(`{name}: the first argument has no '{capability}'. Pass the script context (ctx). If you did, this host does not provide '{capability}'.`, 3)
         end
     end
     error(`{name}: the first argument must be the script context (ctx), got {found}`, 3)

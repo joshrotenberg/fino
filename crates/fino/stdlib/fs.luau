@@ -101,6 +101,7 @@ end
 
 local function walk(ctx: walking.Context, directory: string, maxDepth: walking.Depth)
     check(ctx, "fs", "fs.walk")
+    check(ctx, "path", "fs.walk")
     return walking.walk(ctx, list, directory, maxDepth)
 end
 

@@ -18,7 +18,7 @@ fn a_call_without_the_context_names_the_function_at_the_callers_line() {
     for (call, expected) in [
         (
             r#"require("@fino/process").run({"git", "--version"})"#,
-            "entry.luau:2: process.run: the first argument must be the script context (ctx), got a table without 'process'",
+            "entry.luau:2: process.run: the first argument has no 'process'. Pass the script context (ctx). If you did, this host does not provide 'process'.",
         ),
         (
             r#"require("@fino/fs").read("notes.txt")"#,
@@ -33,6 +33,14 @@ fn a_call_without_the_context_names_the_function_at_the_callers_line() {
             "entry.luau:2: io.write_line: the first argument must be the script context (ctx), got nil",
         ),
         (
+            r#"local ctx: any = ...; require("@fino/io").write_line({fs = ctx.fs}, "a")"#,
+            "entry.luau:2: io.write_line: the first argument has no 'io'. Pass the script context (ctx). If you did, this host does not provide 'io'.",
+        ),
+        (
+            r#"local ctx: any = ...; for _ in require("@fino/fs").walk({fs = ctx.fs}, ".") do end"#,
+            "entry.luau:2: fs.walk: the first argument has no 'path'. Pass the script context (ctx). If you did, this host does not provide 'path'.",
+        ),
+        (
             r#"local ctx = ...; require("@fino/task").scope(ctx, function(scope) require("@fino/http").request(scope, "http://127.0.0.1") end)"#,
             "entry.luau:2: http.request: the first argument must be the script context (ctx), got a task scope",
         ),
@@ -44,7 +52,8 @@ fn a_call_without_the_context_names_the_function_at_the_callers_line() {
     }
 }
 
-/// Calls every exported function, so a new wrapper cannot leave the check out.
+/// Calls every exported function of these modules, so a new wrapper in one of them
+/// cannot leave the check out. Add a new module to the list.
 const EVERY_FUNCTION: &str = r#"-- fino: script
 local takes_no_context = {["sqlite.integer"] = true, ["task.current_scope"] = true}
 local modules = {
@@ -65,7 +74,7 @@ for name, module in modules do
         end
     end
 end
-assert(checked >= 49, checked)
+assert(checked >= 55, checked)
 "#;
 
 #[test]
