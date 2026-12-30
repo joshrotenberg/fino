@@ -1,1 +1,94 @@
 Read YAML documents.
+
+There is no YAML encoder. `yaml.decode` reads one document up to 16 MiB, with up to 64 nested lists and maps. It covers configuration files and leaves out some of YAML: anchors, aliases, explicit tags such as `!!str`, and files with more than one document all raise an error.
+
+These rules decide the type of a value without quotes:
+
+| YAML | Luau |
+| --- | --- |
+| `true`, `True`, `TRUE`, `false`, `False`, `FALSE` | boolean |
+| `yes`, `no`, `on`, `off` | string |
+| `null`, `Null`, `NULL`, `~`, or nothing | `yaml.null` |
+| `42`, `010` (ten), `0x1f`, `0o17`, `1.5`, `1e3` | number |
+| `2026-01-02`, `12:30:45`, `1_000` | string |
+| `[]`, `{}` | an empty table for both |
+
+A value in quotes and a block after a vertical bar or `>` are always strings.
+
+## decode(text)
+
+Parses one YAML document and returns its value. Maps become tables with string keys, and lists become tables with number keys. The document can also be a list or a single value.
+
+An empty list and an empty map decode to the same empty table, and a script cannot tell them apart. If you pass the result to `json.encode`, an empty list becomes `{}`.
+
+Map keys are always strings: the key `1` is `"1"` and the key `true` is `"true"`. The merge key `<<` is an ordinary key. Dates stay strings. Null is `yaml.null`, not `nil`.
+
+The result has the type `yaml.Value`. In strict mode, check the type or cast the result, as the example does.
+
+Raises an error with the line and column for text that is not valid YAML, for the features listed above, for a repeated key or a key that is a list or map, for `.inf` and `.nan`, for numbers too large for a float, and for whole numbers beyond plus or minus 9007199254740991. Quote a larger number in the document to read it as text. A document that is empty or has only comments raises an error too, and so does text that is not UTF-8 or is too large.
+
+```luau
+--!strict
+local yaml = require("@fino/yaml")
+
+type Config = {name: string, released: string, ports: {number}, debug: boolean}
+local config = (yaml.decode([[
+name: demo
+released: 2026-01-02
+debug: false
+ports:
+  - 8080
+  - 8443
+]]) :: any) :: Config
+print(config.name, config.released, config.debug, #config.ports)
+
+local empty = (yaml.decode("list: []\nmap: {}") :: any) :: {list: {string}, map: {[string]: string}}
+print(next(empty.list), next(empty.map))
+
+for _, text in {"id: 9007199254740992", "a: 1\na: 2", ""} do
+    local ok, message = pcall(yaml.decode, text)
+    print(ok, string.split(tostring(message), "\n")[1])
+end
+```
+
+```text
+demo	2026-01-02	false	2
+nil	nil
+false	runtime error: yaml.decode: line 1, column 5: integer exceeds the safe Luau range
+false	runtime error: yaml.decode: line 2, column 1: duplicate mapping key
+false	runtime error: yaml.decode: line 1, column 1: expected one YAML document
+```
+
+## null
+
+Stands for YAML null. `yaml.decode` returns it for every null and for a key without a value. It is not `nil`: it counts as true in a condition, so compare with `== yaml.null`. A key that is not in the document reads as `nil`.
+
+It is a read-only table with `kind = "null"`, and it is not equal to `json.null`. `json.encode` and `toml.encode` write it as a table, so replace it before you pass decoded data to them.
+
+```luau
+--!strict
+local yaml = require("@fino/yaml")
+
+local user = (yaml.decode("name: Ada\nemail:\nphone: ~") :: any) :: {[string]: unknown}
+print(user.email == yaml.null, user.phone == yaml.null)
+print(user.email == nil, user.address == nil)
+```
+
+```text
+true	true
+false	true
+```
+
+## type Value
+
+Any value that `yaml.decode` can return.
+
+## type Null
+
+The type of `yaml.null`.
+
+- `kind`: always `"null"`.
+
+## type Mapping
+
+A decoded map. Keys are always strings, and a key that is not in the document reads as `nil`.

@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde_json::{Value, json};
+
 use full_moon::{
     ast::{
         self, Block, Call, Expression, Field as TableField, FunctionArgs, FunctionBody, Index,
@@ -20,32 +22,7 @@ use full_moon::{
 /// Modules whose prose is not finished. Remove a module here when every entry
 /// is written. The test fails if a listed module is complete.
 #[allow(dead_code, reason = "only the test reads this")]
-pub const PENDING: &[&str] = &[
-    "@fino/agent",
-    "@fino/array",
-    "@fino/base64",
-    "@fino/csv",
-    "@fino/env",
-    "@fino/gzip",
-    "@fino/hash",
-    "@fino/host",
-    "@fino/http",
-    "@fino/io",
-    "@fino/jsonrpc",
-    "@fino/mcp",
-    "@fino/path",
-    "@fino/regex",
-    "@fino/sqlite",
-    "@fino/sse",
-    "@fino/task",
-    "@fino/tcp",
-    "@fino/test",
-    "@fino/time",
-    "@fino/toml",
-    "@fino/yaml",
-    "@lune/fs",
-    "@lune/process",
-];
+pub const PENDING: &[&str] = &[];
 
 pub const REGENERATE: &str = "cargo run --locked -p fino --example reference";
 
@@ -54,6 +31,8 @@ const SHORT_ALIAS: usize = 30;
 const WIDTH: usize = 90;
 /// Stands for the type of a parameter that the declaration leaves out.
 const UNTYPED: &str = "(no type)";
+/// What `fino doc --json` prints: one JSON object on each line.
+pub const RECORDS: &str = "reference.jsonl";
 
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1027,6 +1006,7 @@ fn attributes(info: &str, file: &str) -> BTreeMap<String, String> {
             "status",
             "features",
             "platforms",
+            "reason",
             "no-run",
         ];
         assert!(
@@ -1189,7 +1169,14 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
         };
         // Anything else would be shown to the reader without a test.
         let allowed: &[&str] = match fence.language.as_str() {
-            "luau" => &["args", "status", "features", "platforms", "no-run"],
+            "luau" => &[
+                "args",
+                "status",
+                "features",
+                "platforms",
+                "reason",
+                "no-run",
+            ],
             "text" => &["file", "stdin", "stderr"],
             other => {
                 problems.push(format!(
@@ -1198,6 +1185,13 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
                 continue;
             }
         };
+        if fence.get("platforms").is_some()
+            != fence.get("reason").is_some_and(|why| !why.is_empty())
+        {
+            problems.push(format!(
+                "{place}: an example for some platforms needs reason=\"...\", and no other example does"
+            ));
+        }
         if let Some(key) = fence
             .attributes
             .keys()
@@ -1367,6 +1361,8 @@ pub struct Reference {
     pub problems: Vec<String>,
     pub examples: Vec<Example>,
     pub stated: Vec<Stated>,
+    /// The lines of `RECORDS`, in page order.
+    pub records: Vec<Value>,
 }
 
 fn first_sentence(text: &str) -> String {
@@ -1375,6 +1371,13 @@ fn first_sentence(text: &str) -> String {
         Some(end) => text[..=end].to_owned(),
         None => text,
     }
+}
+
+/// Text for a JSON record: one line, with `text` in place of `[text](target)`.
+fn plain(text: &str) -> String {
+    let link = regex::Regex::new(r"\[([^\]]*)\]\([^)]*\)").expect("a valid pattern");
+    link.replace_all(&text.replace('\n', " "), "$1")
+        .into_owned()
 }
 
 fn first_prose(parts: &[Part]) -> Option<&str> {
@@ -1415,7 +1418,11 @@ fn caption(fence: &Fence) -> String {
         })
         .collect();
     if !platforms.is_empty() {
-        notes.push(format!("{} only", platforms.join(" and ")));
+        let reason = fence.get("reason").unwrap_or_default();
+        notes.push(format!(
+            "{} only, because {reason}",
+            platforms.join(" and ")
+        ));
     }
     for feature in fence.list("features", ',') {
         notes.push(match feature.as_str() {
@@ -1478,6 +1485,8 @@ struct Builder<'a> {
     missing: Vec<String>,
     problems: Vec<String>,
     stated: Vec<Stated>,
+    /// The JSON form of the exports and types on the page.
+    records: Vec<Value>,
 }
 
 impl Builder<'_> {
@@ -1537,6 +1546,52 @@ impl Builder<'_> {
             params.join(", "),
             result.result_text(&label)
         )
+    }
+
+    /// The name that `fino doc` finds a type under.
+    fn lookup_name(&self, id: &TypeId) -> String {
+        let label = self.label(id);
+        if self.is_family(id) {
+            format!("{}.{label}", title(&self.module.spec))
+        } else {
+            label
+        }
+    }
+
+    /// The types to look up after reading `types`. A script gets the value of
+    /// a context type from `host.arguments`, so those are left out.
+    fn lookup_names<'t>(&self, types: impl Iterator<Item = &'t Ty>) -> Vec<String> {
+        let mut names = Vec::new();
+        for ty in types {
+            walk(ty, &mut |id| {
+                let name = self.lookup_name(id);
+                if !is_context(id) && !names.contains(&name) {
+                    names.push(name);
+                }
+            });
+        }
+        names
+    }
+
+    /// The type of a value, field or parameter and whether it can be `nil`.
+    fn type_record(&self, ty: &Ty) -> (String, bool) {
+        let nil = Ty::Text("nil".to_owned());
+        let optional = match ty {
+            Ty::Optional(_) => true,
+            Ty::Union(types) => types.contains(&nil),
+            _ => *ty == nil,
+        };
+        (ty.text(&|id| self.label(id)), optional)
+    }
+
+    fn params_record(&self, params: &[(String, Ty)]) -> Vec<Value> {
+        params
+            .iter()
+            .map(|(name, ty)| {
+                let (ty, optional) = self.type_record(ty);
+                json!({"name": name, "type": ty, "optional": optional})
+            })
+            .collect()
     }
 
     fn section(&self, name: &str) -> Option<&Section> {
@@ -1817,8 +1872,17 @@ impl Builder<'_> {
         let place = format!("{}.{label}", self.alias);
         let ty = self.definition(id);
         let members = Self::members(&ty);
+        let mut record = json!({
+            "name": self.lookup_name(id),
+            "kind": "type",
+            "summary": section
+                .as_ref()
+                .and_then(|section| first_prose(&section.body))
+                .map(|text| plain(&first_sentence(text))),
+        });
         let mut out = format!("### {key}\n\n");
         if members.is_none() {
+            record["type"] = json!(self.type_record(&ty).0);
             out.push_str(&self.definition_block(id));
         }
         match &section {
@@ -1836,6 +1900,11 @@ impl Builder<'_> {
             .flat_map(|section| section.members.iter().cloned())
             .collect();
         if let Some((members, included)) = members {
+            let mut records = Vec::new();
+            if !included.is_empty() {
+                let names: Vec<_> = included.iter().map(|id| self.lookup_name(id)).collect();
+                record["includes"] = json!(names);
+            }
             for included in included {
                 out.push_str(&format!(
                     "It also has every member of `{}`.\n\n",
@@ -1856,6 +1925,11 @@ impl Builder<'_> {
                     .is_some_and(|member| !member.text.is_empty());
                 let given = member.as_ref().and_then(|member| member.params.as_deref());
                 let read = if entry.read { "read " } else { "" };
+                let summary = member
+                    .as_ref()
+                    .filter(|_| written)
+                    .map(|member| plain(&member.text));
+                let mut record = json!({"name": name, "summary": summary});
                 let head = if let Ty::Function {
                     generics,
                     params,
@@ -1865,14 +1939,25 @@ impl Builder<'_> {
                     let method = matches!(params.first(), Some((_, Ty::Ref(first))) if first == id);
                     let params = self.name_params(&place, &params[usize::from(method)..], given);
                     let path = format!("{label}{}{name}", if method { ':' } else { '.' });
-                    read.to_owned() + &self.signature(&path, generics, &params, result)
+                    let signature = self.signature(&path, generics, &params, result);
+                    record["signature"] = json!(signature);
+                    record["params"] = json!(self.params_record(&params));
+                    record["returns"] = json!(result.result_text(&|id| self.label(id)));
+                    read.to_owned() + &signature
                 } else {
                     if given.is_some() {
                         self.problems
                             .push(format!("{place}: only functions have parameters"));
                     }
-                    entry.prefix(&|id| self.label(id)) + &entry.ty.text(&|id| self.label(id))
+                    let (ty, optional) = self.type_record(&entry.ty);
+                    record["type"] = json!(ty);
+                    record["optional"] = json!(optional);
+                    entry.prefix(&|id| self.label(id)) + &ty
                 };
+                if entry.read {
+                    record["read_only"] = json!(true);
+                }
+                records.push(record);
                 match member {
                     Some(member) if written => {
                         out.push_str(&format!("- `{head}`: {}\n", member.text));
@@ -1884,7 +1969,12 @@ impl Builder<'_> {
                 }
             }
             out.push('\n');
+            record["members"] = json!(records);
         }
+        let mut types = self.lookup_names(std::iter::once(&ty));
+        types.retain(|name| record["name"] != **name);
+        record["types"] = json!(types);
+        self.records.push(record);
         for member in described {
             self.problems
                 .push(format!("{place}.{} does not exist", member.name));
@@ -2081,6 +2171,14 @@ impl Builder<'_> {
         section: Option<&Section>,
     ) -> String {
         let place = self.place(export);
+        let mut record = json!({
+            "name": format!("{}.{}", title(&self.module.spec), export.name),
+            "kind": "value",
+            "signature": null,
+            "summary": section
+                .and_then(|section| first_prose(&section.body))
+                .map(|text| plain(&first_sentence(text))),
+        });
         let head = match ty {
             Some(Ty::Function {
                 generics,
@@ -2090,6 +2188,10 @@ impl Builder<'_> {
                 let given = section.and_then(|section| section.params.as_deref());
                 let params = self.name_params(&place, params, given);
                 let line = self.signature(&place, generics, &params, result);
+                record["kind"] = json!("function");
+                record["signature"] = json!(line);
+                record["params"] = json!(self.params_record(&params));
+                record["returns"] = json!(result.result_text(&|id| self.label(id)));
                 if line.len() <= WIDTH {
                     line
                 } else {
@@ -2106,9 +2208,19 @@ impl Builder<'_> {
                     )
                 }
             }
-            Some(ty) => format!("{place}: {}", ty.text(&|id| self.label(id))),
+            Some(ty) => {
+                let (ty, _) = self.type_record(ty);
+                let line = format!("{place}: {ty}");
+                record["signature"] = json!(line);
+                record["type"] = json!(ty);
+                line
+            }
             None => format!("{place} -- the declaration states no type"),
         };
+        record["types"] = json!(self.lookup_names(ty.into_iter()));
+        if !self.prose.internal {
+            self.records.push(record);
+        }
         let mut out = format!("## {place}\n\n```luau\n{head}\n```\n\n");
         match section {
             Some(section) if first_prose(&section.body).is_some() => {
@@ -2176,6 +2288,7 @@ pub fn missing_in(source: &str, prose: &str) -> Vec<String> {
         missing: Vec::new(),
         problems: Vec::new(),
         stated: Vec::new(),
+        records: Vec::new(),
     };
     builder.page();
     builder.missing
@@ -2207,6 +2320,7 @@ pub fn build() -> Reference {
             missing: Vec::new(),
             problems: Vec::new(),
             stated: Vec::new(),
+            records: Vec::new(),
         };
         let page = builder.page();
         let names: Vec<_> = builder
@@ -2222,6 +2336,7 @@ pub fn build() -> Reference {
             reference.missing.insert(spec.clone(), builder.missing);
         }
         reference.stated.extend(builder.stated);
+        reference.records.extend(builder.records);
         reference
             .examples
             .extend(examples(spec, "", &prose.intro, &mut problems));
@@ -2260,20 +2375,62 @@ pub fn build() -> Reference {
     reference.pages.insert(
         "README.md".to_owned(),
         format!(
-            "<!-- Generated from crates/fino/reference and the declarations in crates/fino/stdlib. Do not edit. Run: {REGENERATE} -->\n\n{}\n{}\n## Internal and type-only modules\n\nThese support the modules above. Scripts rarely need them.\n\n{}",
+            "<!-- Generated from crates/fino/reference and the declarations in crates/fino/stdlib. Do not edit. Run: {REGENERATE} -->\n\n{}\n{}\n## Internal and type-only modules\n\nThese support the modules above. Scripts rarely need them.\n\n{}\n{}",
             INDEX.trim_start(),
             index[0],
-            index[1]
+            index[1],
+            json_section(&reference.records),
         ),
     );
+    let lines: Vec<_> = reference
+        .records
+        .iter()
+        .map(|record| format!("{record}\n"))
+        .collect();
+    reference.pages.insert(RECORDS.to_owned(), lines.concat());
     reference.modules = specs;
     reference
 }
 
+/// How to read the JSON form, with one record as the example.
+fn json_section(records: &[Value]) -> String {
+    let sample = records
+        .iter()
+        .find(|record| record["name"] == "process.run")
+        .expect("process.run is documented");
+    let sample = serde_json::to_string_pretty(sample).expect("a JSON record");
+    format!("{}```json\n{sample}\n```\n{JSON_FIELDS}", JSON.trim_start())
+}
+
+const JSON: &str = r#"
+## JSON
+
+`fino doc --json` prints signatures and summaries for programs, as one JSON object on each line. The pages have the full text and the examples.
+
+- `fino doc --json` prints the `name` and `summary` of every function and value.
+- `fino doc --json process` prints those of one module.
+- `fino doc --json process.run` prints one entry. It also takes a type, `process.RunOptions`, and a member, `process.RunOptions.timeout`.
+
+The line for `process.run`, spread out here:
+
+"#;
+
+const JSON_FIELDS: &str = r#"
+- `kind` is `function`, `value` or `type`. A value has a `signature` and a `type`. A type without named members has a `type`.
+- `summary` is the first sentence of the description, or the whole text for a member. It is `null` when nothing is written yet.
+- Types are Luau types, written as on the pages. `optional` is true when the type is written with `?` or `nil`.
+- `returns` is `()` for a function that returns nothing.
+- `types` lists the names to look up next, so use it instead of the names in a signature. It leaves out the context types, because a script passes the `ctx` from `host.arguments(...)`.
+- A type with named members has `members`, and `includes` names the types whose members it also has. A member has a `name` and `summary`, then either `signature`, `params` and `returns` or `type` and `optional`. `read_only` is true when a script can read it but not assign to it.
+- A member that comes from an included type is printed under the name of that type: `fino doc --json sqlite.Connection.query` prints `sqlite.Statements.query`.
+
+A name that does not exist prints the closest names on standard error and exits with status 1. The internal modules are not included.
+"#;
+
 const INDEX: &str = r#"
 # Module reference
 
-One page for each module that ships inside the `fino` binary. `fino doc` prints this list, `fino doc fs` prints a page and `fino doc fs.read` prints one entry.
+One page for each module that ships inside the `fino` binary. `fino doc` prints this list, `fino doc fs` prints a page and `fino doc fs.read` prints one entry. Programs can read the same data [as JSON](#json).
 
 How to read a signature:
 
@@ -2284,7 +2441,7 @@ How to read a signature:
 - `read` before a field or function means scripts can use it but not assign to it.
 - `Child.wait()` is called with a dot on the value you hold, such as `child.wait()`. `Connection:query(...)` is called with a colon, such as `db:query(...)`. `fino doc` accepts both forms: `fino doc sqlite.Connection:query`.
 
-Functions that reach outside the script take `ctx` first. A script gets it from `@fino/host`:
+Functions that reach outside the script take `ctx` first. A script gets it from [`host`](host.md), and that page explains the `-- fino: script` line:
 
 ```luau
 --!strict
@@ -2307,4 +2464,6 @@ A function reports a failure by raising an error. `pcall` catches it. The error 
 Save an example as `example.luau`, check it with `fino check example.luau` and run it with `fino example.luau`.
 
 ## Modules
+
+Start with [host](host.md), [fs](fs.md) and [process](process.md).
 "#;

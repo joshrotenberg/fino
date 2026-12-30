@@ -2,6 +2,8 @@
 
 `@fino/fs` reads, writes, lists and changes files. `@fino/path` joins and splits paths. Paths are text, and a relative path starts at the current working directory. When an operation fails, the function raises an error that names the path and the reason.
 
+Every function, option and limit: [`fs`](../reference/fs.md) and [`path`](../reference/path.md) in the module reference.
+
 ## Read and write a file
 
 `fs.read` returns the whole file as a string. `fs.write` creates the file or replaces everything in it. The directory must exist.
