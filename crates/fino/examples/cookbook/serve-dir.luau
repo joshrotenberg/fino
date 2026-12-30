@@ -8,10 +8,12 @@ local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 local root = argv[1] or "."
-local port = tonumber(argv[2] or "0") or error("PORT must be a number")
+local port = tonumber(argv[2] or "0") or -1
+if not (port >= 0 and port <= 65535 and port % 1 == 0) then process.exit(ctx, 2, "PORT must be a whole number from 0 to 65535") end
 local TYPES = {css = "text/css", html = "text/html", js = "text/javascript", json = "application/json",
     md = "text/markdown", png = "image/png", svg = "image/svg+xml", txt = "text/plain"}
 

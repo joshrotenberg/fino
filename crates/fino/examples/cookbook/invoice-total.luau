@@ -8,10 +8,12 @@ local csv = require("@fino/csv")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local usage = "usage: invoice-total.luau FILE TAX_PERCENT"
-local file, percent = assert(argv[1], usage), assert(argv[2], usage)
+if #argv < 2 then process.exit(ctx, 2, usage) end
+local file, percent = argv[1], argv[2]
 
 -- Read a decimal as a whole number of its smallest unit: "2.5" with 2 places is 250.
 -- Going through 2.5 * 100 can lose a cent, because most decimals have no exact number.
@@ -33,6 +35,9 @@ local function money(cents: number): string
     return string.format("%10d.%02d", cents // 100, cents % 100)
 end
 
+if string.find(percent, "^%d+%.?%d?%d?%d?$") == nil then
+    process.exit(ctx, 2, `TAX_PERCENT must be a number with at most 3 decimals, got "{percent}"`)
+end
 local rate = units(percent, 3, "TAX_PERCENT")
 local rows = csv.decode(fs.read(ctx, file))
 if table.concat(table.remove(rows, 1) or {}, ",") ~= "item,quantity,price" then

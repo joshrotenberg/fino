@@ -7,13 +7,16 @@
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local sqlite = require("@fino/sqlite")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
 local usage = "usage: url-cache.luau DATABASE URL [MAX_AGE_SECONDS]"
-local database, url = assert(argv[1], usage), assert(argv[2], usage)
-local maxAge = tonumber(argv[3] or "3600") or error(`{argv[3]} is not a number of seconds`)
+if #argv < 2 then process.exit(ctx, 2, usage) end
+local database, url = argv[1], argv[2]
+local maxAge = tonumber(argv[3] or "3600") or math.huge
+if not (math.abs(maxAge) < math.huge) then process.exit(ctx, 2, `{argv[3]} is not a number of seconds`) end
 
 local saved = sqlite.with_open(ctx, database, function(db)
     db:execute("CREATE TABLE IF NOT EXISTS pages (url TEXT PRIMARY KEY, body BLOB NOT NULL, fetched INTEGER NOT NULL)")

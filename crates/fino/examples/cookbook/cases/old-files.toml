@@ -30,8 +30,8 @@ name = "days that are not a number"
 args = ["--delete", ".", "30d"]
 files = { "a.log" = "a" }
 modified = { "a.log" = "2020-05-06T07:08:09Z" }
-status = 1
-stderr_contains = 'DAYS must be a number from 0, not "30d"'
+status = 2
+stderr = "DAYS must be a number from 0, not \"30d\"\n"
 
 [[case]]
 name = "file from before 1970"
@@ -63,11 +63,11 @@ name = "directory inside a bare repository"
 args = ["--delete", "p.git/objects", "30"]
 files = { "p.git/HEAD" = "ref: refs/heads/main", "p.git/objects/a" = "o" }
 modified = { "p.git/objects/a" = "2020-05-06T07:08:09Z" }
-status = 1
-stderr_contains = "p.git/objects belongs to Git"
+status = 2
+stderr = "p.git/objects belongs to Git\n"
 
 [[case]]
 name = "usage"
 args = ["--delete", "logs"]
-status = 1
-stderr_contains = "usage: old-files.luau"
+status = 2
+stderr = "usage: old-files.luau [--delete] DIRECTORY DAYS\n"

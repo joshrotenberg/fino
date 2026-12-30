@@ -11,7 +11,7 @@ local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
-assert(#argv >= 2, "usage: watch-run.luau FILE COMMAND [ARG ...]")
+if #argv < 2 then process.exit(ctx, 2, "usage: watch-run.luau FILE COMMAND [ARG ...]") end
 local file = argv[1]
 local command = table.move(argv, 2, #argv, 1, {})
 
@@ -20,7 +20,7 @@ local function stamp(): string?
     return if metadata then `{metadata.modified} {metadata.size}` else nil
 end
 
-local seen = stamp() or error(`{file} does not exist`, 0)
+local seen = stamp() or process.exit(ctx, 2, `{file} does not exist`)
 task.scope(ctx, function(scope)
     local watch = fs.watch(ctx, scope, path.dirname(ctx, file))
     while true do

@@ -8,10 +8,11 @@ local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
-local first = assert(argv[1], "usage: api-pages.luau URL")
+local first = argv[1] or process.exit(ctx, 2, "usage: api-pages.luau URL")
 local MAX_PAGES = 1000
 
 -- A Link header looks like: <https://host/items?page=2>; rel="next", <...>; rel="last"

@@ -7,9 +7,10 @@ local csv = require("@fino/csv")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local file = argv[1] or error("usage: text-table.luau FILE")
+local file = argv[1] or process.exit(ctx, 2, "usage: text-table.luau FILE")
 local rows = csv.decode(fs.read(ctx, file))
 local header = rows[1] or error(`{file} has no header row`)
 

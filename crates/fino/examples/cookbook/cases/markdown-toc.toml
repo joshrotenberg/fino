@@ -184,5 +184,5 @@ stderr_contains = "README.md needs the lines"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: markdown-toc.luau FILE"
+status = 2
+stderr = "usage: markdown-toc.luau FILE\n"

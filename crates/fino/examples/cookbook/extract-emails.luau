@@ -6,10 +6,11 @@
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local regex = require("@fino/regex")
 local ctx, argv = host.arguments(...)
 
-if #argv ~= 1 then error("usage: extract-emails.luau FILE", 0) end
+if #argv ~= 1 then process.exit(ctx, 2, "usage: extract-emails.luau FILE") end
 local file = argv[1]
 -- Good enough to find addresses in text. It does not cover every address that RFC 5322 allows.
 local ADDRESS = [[[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+]]

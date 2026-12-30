@@ -41,8 +41,8 @@ after = { "b.txt" = "ONE\n" }
 
 [[case]]
 name = "needs arguments"
-status = 1
-stderr_contains = "usage:"
+status = 2
+stderr = "usage: NAME.luau FROM TO\n"
 ```
 
 Each case runs in its own empty directory. A case fails when stdout differs, when the exit status differs, when stderr has text the case does not mention, or when the script creates, changes or removes a file the case does not mention. Files under `.git` are not compared, so check a change to a repository with `verify`. Changes to file modes, to `HOME` and outside the case directory are not seen.
@@ -83,7 +83,8 @@ Git sees a fixed author `Cook <cook@example.com>`, a fixed date of 2026-01-02 03
 | `stdout` | Exact output. Default empty. |
 | `stdout_json` | JSON text to compare as a value. Use it for JSON objects, because the order of encoded keys is not fixed. |
 | `stdout_matches` | A regular expression for the whole output. Use it only for text that changes between runs. |
-| `stderr_contains` | A part of the error output. Required with a nonzero status. |
+| `stderr` | Exact error output. Use it for a script that ends with `process.exit`, so that a traceback fails the case. |
+| `stderr_contains` | A part of the error output. Use it for an error that prints a traceback. A nonzero status needs `stderr` or `stderr_contains`. |
 | `after` | New or changed files and their exact content. End a name with `/` for a directory. |
 | `after_links` | Symlinks and their targets. |
 | `gone` | Files or directories the script removes. |

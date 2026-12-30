@@ -29,7 +29,7 @@ Describe the workload and the closest existing API or package. You can open a pr
 
 ## Describe a module
 
-The pages in [docs/reference](docs/reference/README.md) and the text of `fino doc` are generated. Signatures come from the declarations in `crates/fino/stdlib`, and the text comes from `crates/fino/reference/<module>.md`. Edit those files, then regenerate and test:
+The pages in [docs/reference](docs/reference/README.md) and the output of `fino doc`, with or without `--json`, are generated. Signatures come from the declarations in `crates/fino/stdlib`, and the text comes from `crates/fino/reference/<module>.md`. Edit those files, then regenerate and test:
 
 ```sh
 cargo run --locked -p fino --example reference
@@ -65,6 +65,22 @@ A change to `@fino/json` has two decoders and two encoders to keep in step. The 
 
 ```sh
 FINO_JSON_CORPUS=/path/to/corpus:/path/to/another cargo test --locked -p fino --lib json:: -- --nocapture
+```
+
+## Change the documentation
+
+The pages of the site are the Markdown files that [docs/SUMMARY.md](docs/SUMMARY.md) lists. One test runs or checks every fenced sample in them and in the README. Another checks the links in all Markdown files. Add a new page to `docs/SUMMARY.md`. [How to mark a sample](crates/fino/tests/docs/README.md)
+
+```sh
+cargo test --locked -p fino --features mcp,sqlite --test docs --test docs_links -- --nocapture
+```
+
+CI also builds the site with mdBook 0.5.4 and runs mdbook-lint 0.17.0 with the rules in [.mdbook-lint.toml](.mdbook-lint.toml). The build runs `fino` from `PATH`.
+
+```sh
+cargo install --locked mdbook@0.5.4 mdbook-lint@0.17.0
+mdbook build site
+mdbook-lint lint README.md docs crates/fino/examples/cookbook/README.md
 ```
 
 ## Commits and pull request titles

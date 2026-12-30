@@ -2,15 +2,17 @@
 -- fino: script
 -- Fill ${NAME} in a text file from the environment, and fail when a name is not set.
 -- $NAME without braces stays as it is. A variable that is set to nothing counts as set.
+-- Exits with 1 when a name is not set, and 2 for wrong usage.
 -- Usage: fino fill-template.luau TEMPLATE > OUTPUT
 -- Replaces: `envsubst < deploy.yaml.tmpl > deploy.yaml`, which fills a missing name with nothing (shell)
 local env = require("@fino/env")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-if #argv ~= 1 then error("usage: fill-template.luau TEMPLATE > OUTPUT", 0) end
+if #argv ~= 1 then process.exit(ctx, 2, "usage: fill-template.luau TEMPLATE > OUTPUT") end
 local file = argv[1]
 local problems: {string} = {}
 -- Split at \n only, so \r\n line endings and the end of the file stay as written.
@@ -27,6 +29,6 @@ for number, line in lines do
 end
 -- Report every missing name at once, and write nothing in that case.
 if #problems > 0 then
-    error(table.concat(problems, "\n"), 0)
+    process.exit(ctx, 1, table.concat(problems, "\n"))
 end
 io.write(ctx, table.concat(lines, "\n"))

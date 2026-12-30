@@ -8,9 +8,10 @@
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-if #argv ~= 1 then error("usage: log-levels.luau FILE", 0) end
+if #argv ~= 1 then process.exit(ctx, 2, "usage: log-levels.luau FILE") end
 local file = argv[1]
 local LEVELS = {"FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE"}
 

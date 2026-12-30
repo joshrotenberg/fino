@@ -8,10 +8,11 @@
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 if #argv ~= 2 then
-    error("usage: jsonl-filter.luau FIELD VALUE < events.jsonl", 0)
+    process.exit(ctx, 2, "usage: jsonl-filter.luau FIELD VALUE < events.jsonl")
 end
 local field, wanted = argv[1], argv[2]
 
