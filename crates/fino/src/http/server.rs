@@ -44,8 +44,14 @@ const HEAD_LIMIT: usize = 8192 + 4096 * 100;
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a connection may wait between requests.
 pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long a peer may accept no response bytes before it is closed.
-pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a peer may take no response bytes before it is closed. A
+/// client that limits its rate can read in bursts many seconds apart.
+pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+// What the system may hold of a connection's unsent output. A socket reports
+// that it can take more once about a third of its buffer has drained, so a
+// small buffer makes a slow reader's progress show at short intervals, and
+// bounds what a peer that stops reading holds outside the process.
+const SEND_BUFFER: usize = 128 * 1024;
 // An exchange that stays unanswered this long may have been dropped by its
 // handler, which only the collector can tell. See `Server::collect`.
 const COLLECT_FIRST: Duration = Duration::from_secs(1);
@@ -117,8 +123,12 @@ struct Connection {
     half_closed: bool,
     /// When the current phase gives up on the peer.
     deadline: Option<Instant>,
+    /// The socket took everything offered since it last reported room.
+    writable: bool,
     /// When unsent output that the peer is not taking gives up on it.
     stall: Option<Instant>,
+    /// What the system still held for the peer when `stall` was set.
+    held: Option<usize>,
     /// The collection period in which Luau took the current exchange.
     period: u32,
 }
@@ -144,8 +154,10 @@ impl Connection {
             bodiless: false,
             throttled: false,
             half_closed: false,
+            writable: true,
             deadline: Some(deadline),
             stall: None,
+            held: None,
             period: 0,
         }
     }
@@ -713,7 +725,9 @@ impl Server {
             return false;
         };
         let mut progressed = false;
-        while connection.sent < connection.out.len() {
+        // Readiness is reported once per change, so a socket that refused a
+        // write is left alone until it reports room again.
+        while connection.writable && connection.sent < connection.out.len() {
             match connection.socket.write(&connection.out[connection.sent..]) {
                 Ok(0) => {
                     self.close_connection(state, slot);
@@ -723,7 +737,7 @@ impl Server {
                     connection.sent += count;
                     progressed = true;
                 }
-                Err(error) if would_block(&error) => break,
+                Err(error) if would_block(&error) => connection.writable = false,
                 Err(error) if interrupted(&error) => {}
                 Err(_) => {
                     self.close_connection(state, slot);
@@ -732,12 +746,14 @@ impl Server {
             }
         }
         if connection.blocked() {
-            // The peer has this long to take more, counted from its last
-            // progress, in whatever phase the connection is.
+            // The peer has this long to take more, counted from the last
+            // bytes the socket accepted, in whatever phase the connection is.
             if progressed || connection.stall.is_none() {
-                let stall = Instant::now() + state.limits.server_write_timeout;
-                connection.stall = Some(stall);
-                self.watch(state, stall);
+                connection.held = send_queue(&connection.socket);
+                connection.stall = after(state.limits.server_write_timeout);
+                if let Some(stall) = connection.stall {
+                    self.watch(state, stall);
+                }
             }
             let Some(connection) = state.connections[slot].as_mut() else {
                 return false;
@@ -769,6 +785,22 @@ impl Server {
             self.drained.notify_all();
         }
         true
+    }
+
+    /// Whether the peer of a connection whose write timeout has passed took
+    /// anything in that time. The socket reports room only now and then, so
+    /// where the system can say how much it still holds for the peer, a
+    /// smaller amount than before is progress and the timeout starts again.
+    fn taking(&self, state: &mut State, slot: usize, now: Instant) -> Option<Instant> {
+        let timeout = state.limits.server_write_timeout;
+        let connection = state.connections[slot].as_deref_mut()?;
+        let held = send_queue(&connection.socket)?;
+        if held >= connection.held? {
+            return None;
+        }
+        connection.held = Some(held);
+        connection.stall = now.checked_add(timeout);
+        connection.stall
     }
 
     /// Choose chunked framing for a response whose writer is still open.
@@ -1116,6 +1148,28 @@ impl Server {
     }
 }
 
+/// The moment `limit` from now, or none when that is beyond the clock.
+fn after(limit: Duration) -> Option<Instant> {
+    Instant::now().checked_add(limit)
+}
+
+/// How many bytes the system holds for the peer: those it has not sent and
+/// those the peer has not acknowledged. None where it cannot say.
+#[cfg(target_os = "linux")]
+fn send_queue(socket: &TcpStream) -> Option<usize> {
+    use std::os::fd::AsRawFd;
+    let mut held: libc::c_int = 0;
+    // SAFETY: the descriptor is open for as long as `socket` is borrowed, and
+    // `TIOCOUTQ` on a socket writes one `int` through the pointer.
+    let result = unsafe { libc::ioctl(socket.as_raw_fd(), libc::TIOCOUTQ, &mut held) };
+    (result == 0).then_some(held as usize)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn send_queue(_: &TcpStream) -> Option<usize> {
+    None
+}
+
 #[cfg(unix)]
 fn exhausted(code: i32) -> bool {
     use rustix::io::Errno;
@@ -1153,6 +1207,7 @@ impl Handler for Server {
         }
         connection.half_closed |= readiness.closed;
         if readiness.writable {
+            connection.writable = true;
             if !self.send(state, slot) {
                 return;
             }
@@ -1183,8 +1238,11 @@ impl Handler for Server {
                 let (deadline, stall, phase) =
                     (connection.deadline, connection.stall, connection.phase);
                 if stall.is_some_and(|stall| stall <= now) {
-                    // The peer stopped taking the response.
-                    self.close_connection(state, slot);
+                    match self.taking(state, slot, now) {
+                        Some(stall) => next = Some(next.map_or(stall, |next| next.min(stall))),
+                        // The peer stopped taking the response.
+                        None => self.close_connection(state, slot),
+                    }
                 } else if deadline.is_some_and(|deadline| deadline <= now) {
                     if phase == Phase::Body {
                         self.reject(state, slot, StatusCode::REQUEST_TIMEOUT);
@@ -1337,6 +1395,8 @@ pub(super) fn listen(
     let permit = worker_permit(slots)?;
     InterruptHandle::check_active()?;
     let listener = bind_loopback(port)?;
+    // Accepted connections take their buffer size from the listener.
+    let _ = socket2::SockRef::from(&listener).set_send_buffer_size(SEND_BUFFER);
     let addr = listener
         .local_addr()
         .map_err(|error| HttpError::lua("listen", error))?;

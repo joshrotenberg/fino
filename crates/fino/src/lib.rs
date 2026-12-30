@@ -211,7 +211,8 @@ pub struct HttpLimits {
     pub server_read_timeout: Duration,
     /// How long a listener keeps a connection that is between requests.
     pub server_idle_timeout: Duration,
-    /// How long a listener keeps a peer that accepts no response bytes.
+    /// How long a listener keeps a peer that takes no response bytes,
+    /// counted from the last bytes it took.
     pub server_write_timeout: Duration,
 }
 

@@ -562,6 +562,7 @@ dependencies = [
  "httparse",
  "hyper",
  "hyper-util",
+ "libc",
  "libsui",
  "luau0-src",
  "mio",

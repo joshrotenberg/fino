@@ -59,6 +59,18 @@ task.scope(ctx, function(scope)
                 local writer = exchange.respond(200)
                 writer.write(tostring(padded))
                 writer.close()
+            elseif string.sub(target, 1, 7) == "/bytes/" then
+                local writer = exchange.respond(200)
+                local block = string.rep("y", 10000)
+                local sent = true
+                for _ = 1, tonumber(string.sub(target, 8)) :: number do
+                    sent = writer.write(block)
+                    if not sent then
+                        break
+                    end
+                end
+                writer.close()
+                report(`{target} {sent}`)
             elseif target == "/idle" then
                 local before = cpu()
                 scope.wait(1)
@@ -681,6 +693,81 @@ fn a_peer_that_stops_reading_a_closing_response_is_closed() {
     let mut received = Vec::new();
     let _ = peer.read_to_end(&mut received);
     assert!(received.len() < 4 * 1024 * 1024, "{} bytes", received.len());
+    service.stop();
+}
+
+/// Ask for `blocks` blocks of 10,000 bytes and take `rate` bytes a second
+/// in steady small reads. Returns the body bytes received and the time taken.
+fn trickle(addr: SocketAddr, blocks: usize, rate: usize) -> (usize, Duration) {
+    let step = Duration::from_millis(50);
+    // A receive buffer of a few reads, so the listener's side fills at once
+    // and the peer's reads are all that lets the response move.
+    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    socket.set_recv_buffer_size(rate / 5).unwrap();
+    socket.connect(&addr.into()).unwrap();
+    let mut peer = TcpStream::from(socket);
+    peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let request = format!("GET /bytes/{blocks} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    peer.write_all(request.as_bytes()).unwrap();
+    let started = Instant::now();
+    let mut buffer = vec![0; rate / 20];
+    let mut body = 0;
+    loop {
+        match peer.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            // Chunk sizes are hexadecimal, so they never contain the filler.
+            Ok(count) => body += buffer[..count].iter().filter(|&&byte| byte == b'y').count(),
+        }
+        thread::sleep(step);
+    }
+    (body, started.elapsed())
+}
+
+// Progress between the socket's own reports is read from the system's send
+// queue, which this measures on Linux only.
+#[cfg(target_os = "linux")]
+#[test]
+fn slow_steady_readers_finish_and_only_a_peer_that_takes_nothing_is_closed() {
+    let timeout = Duration::from_secs(1);
+    let service = serve(HttpLimits::default().with_server_write_timeout(timeout));
+    let addr = service.addr;
+    // Each response is large enough to stay unsent for several write
+    // timeouts at its reader's pace.
+    let readers: Vec<_> = [(40, 50_000), (100, 200_000), (220, 500_000)]
+        .into_iter()
+        .map(|(blocks, rate)| {
+            (
+                blocks,
+                rate,
+                thread::spawn(move || trickle(addr, blocks, rate)),
+            )
+        })
+        .collect();
+
+    // Meanwhile a peer asks for as much and reads none of it.
+    let mut stalled = service.connect();
+    send(&mut stalled, b"GET /bytes/221 HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    for (blocks, rate, reader) in readers {
+        let (body, took) = reader.join().unwrap();
+        assert_eq!(body, blocks * 10_000, "at {rate} bytes a second");
+        assert!(took > timeout * 3, "{rate} bytes a second took {took:?}");
+    }
+    let mut received = Vec::new();
+    let _ = stalled.read_to_end(&mut received);
+    assert!(received.len() < 2_210_000, "{} bytes", received.len());
+    // Each handler saw its writes through, except the stalled peer's.
+    let mut reports: Vec<_> = (0..4).map(|_| service.report()).collect();
+    reports.sort();
+    assert_eq!(
+        reports,
+        [
+            "/bytes/100 true",
+            "/bytes/220 true",
+            "/bytes/221 false",
+            "/bytes/40 true"
+        ]
+    );
     service.stop();
 }
 
