@@ -35,7 +35,7 @@ false	true
 
 ## filter
 
-Returns an array of the items for which `predicate` returns a true value, in their original order. Only `false` and `nil` count as false, so `0` and `""` keep the item. When no item matches, the result is an empty array.
+Returns an array of the items for which `predicate` returns a true value, in their original order. Only `false` and `nil` count as false, so `0` and `""` keep the item. When no item matches, the result is an empty array. Raises when `values` is not a table.
 
 ```luau
 --!strict
@@ -60,7 +60,7 @@ Calls `keyFor` on each item and returns a table from each key to an array of the
 
 The groups have no order. To print them in a fixed order, sort the keys first, as the example does. A key that no item has gives `nil`, not an empty array.
 
-Raises when `keyFor` returns `nil` or `nan`.
+Raises when `values` is not a table and when `keyFor` returns `nil` or `nan`.
 
 ```luau
 --!strict
@@ -99,7 +99,7 @@ Returns a sorted copy of `values`. `before(a, b)` returns `true` when `a` must c
 
 The sort is not stable: two items that `before` treats as equal can end up in either order. Compare a second field when their order matters, as the example does.
 
-`before` must return `false` for two equal items. With `<=` or another inconsistent rule, the call can raise `invalid order function for sorting` or give a wrong order. `before` cannot wait, for example with `task.sleep`. The callbacks of the other functions in this module can.
+Raises when `values` is not a table. `before` must return `false` for two equal items. With `<=` or another inconsistent rule, the call can raise `invalid order function for sorting` or give a wrong order. `before` cannot wait, for example with `scope.wait`. The callbacks of the other functions in this module can.
 
 ```luau
 --!strict
