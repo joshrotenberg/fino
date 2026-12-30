@@ -1,0 +1,26 @@
+job = "Files and directories"
+
+[[case]]
+name = "totals sizes by extension"
+args = ["{dir}"]
+stdout = """
+(none)        1 files        1 bytes
+.(none)       1 files        2 bytes
+.txt          2 files        8 bytes
+"""
+[case.files]
+"a.txt" = "12345"
+"nested/b.txt" = "678"
+README = "1"
+"report.(none)" = "22"
+
+[[case]]
+name = "uses the current directory by default"
+files = { "a.txt" = "12345" }
+stdout = ".txt          1 files        5 bytes\n"
+
+[[case]]
+name = "missing directory"
+args = ["nowhere"]
+status = 1
+stderr_contains = "nowhere"

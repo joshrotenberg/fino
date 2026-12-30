@@ -1,0 +1,932 @@
+//! Runs every cookbook script against its manifest. The manifest format is described in `examples/cookbook/cases/README.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{Read, Write as _};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use serde::Deserialize;
+
+use super::http::{self, Request, Route, Server};
+
+const FINO: &str = env!("CARGO_BIN_EXE_fino");
+const PLATFORMS: [&str; 3] = ["linux", "macos", "windows"];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    /// The section of the README. `scripts/cookbook-index.luau` reads it.
+    #[serde(rename = "job")]
+    _job: String,
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default)]
+    commands: Vec<String>,
+    platforms: Option<Vec<String>>,
+    /// Why no case can fail. Required when no case has a nonzero status.
+    never_fails: Option<String>,
+    /// Arguments before the case arguments. The default is the script itself.
+    command: Option<Vec<String>>,
+    #[serde(default, rename = "case")]
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Case {
+    name: String,
+    platforms: Option<Vec<String>>,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    #[serde(default)]
+    stdin: Content,
+    #[serde(default)]
+    files: BTreeMap<String, Content>,
+    #[serde(default)]
+    modified: BTreeMap<String, String>,
+    #[serde(default)]
+    stubs: BTreeMap<String, String>,
+    #[serde(default)]
+    setup: Vec<Vec<String>>,
+    #[serde(default)]
+    http: Vec<Route>,
+    #[serde(default)]
+    client: Vec<Request>,
+    #[serde(default)]
+    stop: bool,
+    #[serde(default = "default_timeout")]
+    timeout_s: u64,
+
+    #[serde(default)]
+    status: i32,
+    stdout: Option<Content>,
+    stdout_json: Option<String>,
+    stdout_matches: Option<String>,
+    stderr_contains: Option<String>,
+    #[serde(default)]
+    after: BTreeMap<String, Content>,
+    #[serde(default)]
+    after_links: BTreeMap<String, String>,
+    #[serde(default)]
+    gone: Vec<String>,
+    #[serde(default)]
+    changed: Vec<String>,
+}
+
+fn default_timeout() -> u64 {
+    60
+}
+
+/// Text with placeholders, exact bytes, or a repeated string.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Content {
+    Text(String),
+    Base64 { base64: String },
+    Repeat { repeat: String, times: usize },
+}
+
+impl Default for Content {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+
+impl Content {
+    pub fn bytes(&self, expand: &dyn Fn(&str) -> String) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Text(text) => Ok(expand(text).into_bytes()),
+            Self::Base64 { base64 } => base64::engine::general_purpose::STANDARD
+                .decode(base64)
+                .map_err(|error| format!("invalid base64 in the manifest: {error}")),
+            Self::Repeat { repeat, times } => Ok(expand(repeat).repeat(*times).into_bytes()),
+        }
+    }
+}
+
+struct Script {
+    name: String,
+    path: PathBuf,
+    manifest: Manifest,
+}
+
+/// What a run of the suite found.
+#[derive(Default)]
+pub struct Report {
+    pub failures: Vec<String>,
+    pub summary: String,
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path)
+        .map(|text| text.replace("\r\n", "\n"))
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn stems(dir: &Path, extension: &str) -> Result<BTreeSet<String>, String> {
+    let entries = fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    let mut found = BTreeSet::new();
+    for entry in entries {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if path.extension().is_some_and(|value| value == extension) {
+            found.insert(path.file_stem().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    Ok(found)
+}
+
+fn supports(platforms: Option<&Vec<String>>, platform: &str) -> bool {
+    platforms.is_none_or(|names| names.iter().any(|name| name == platform))
+}
+
+fn validate(manifest: &Manifest) -> Result<(), String> {
+    for feature in &manifest.features {
+        if !["mcp", "sqlite"].contains(&feature.as_str()) {
+            return Err(format!("unknown feature {feature:?}"));
+        }
+    }
+    let lists = manifest.cases.iter().map(|case| &case.platforms);
+    for name in lists.chain([&manifest.platforms]).flatten().flatten() {
+        if !PLATFORMS.contains(&name.as_str()) {
+            return Err(format!("unknown platform {name:?}"));
+        }
+    }
+    let mut names = BTreeSet::new();
+    for case in &manifest.cases {
+        let fail = |message: &str| Err(format!("case {:?}: {message}", case.name));
+        if !names.insert(&case.name) {
+            return fail("another case has the same name");
+        }
+        let outputs = [
+            case.stdout.is_some(),
+            case.stdout_json.is_some(),
+            case.stdout_matches.is_some(),
+        ];
+        if outputs.iter().filter(|given| **given).count() > 1 {
+            return fail("give only one of stdout, stdout_json and stdout_matches");
+        }
+        if case.status != 0 && case.stderr_contains.as_deref().unwrap_or("").is_empty() {
+            return fail("a case with a nonzero status needs stderr_contains");
+        }
+        if case.stop && case.client.is_empty() {
+            return fail("stop needs client requests");
+        }
+    }
+    for platform in PLATFORMS {
+        if !supports(manifest.platforms.as_ref(), platform) {
+            continue;
+        }
+        let mut cases = manifest
+            .cases
+            .iter()
+            .filter(|case| supports(case.platforms.as_ref(), platform));
+        if !cases.clone().any(|case| case.status == 0) {
+            return Err(format!("no success case runs on {platform}"));
+        }
+        if manifest.never_fails.is_none() && !cases.any(|case| case.status != 0) {
+            return Err(format!(
+                "no failure case runs on {platform} (add one, or say why in never_fails)"
+            ));
+        }
+    }
+    if manifest.never_fails.is_some() && manifest.cases.iter().any(|case| case.status != 0) {
+        return Err("never_fails is set, but a case has a nonzero status".into());
+    }
+    Ok(())
+}
+
+fn load(root: &Path, name: &str) -> Result<Script, String> {
+    let path = root.join(name).with_extension("luau");
+    if read(&path)?.lines().next() != Some("--!strict") {
+        return Err("the first line must be --!strict".into());
+    }
+    let source = root.join("cases").join(name).with_extension("toml");
+    if !source.is_file() {
+        return Err(format!("no manifest: add cases/{name}.toml"));
+    }
+    let manifest: Manifest =
+        toml::from_str(&read(&source)?).map_err(|error| format!("cases/{name}.toml: {error}"))?;
+    validate(&manifest).map_err(|error| format!("cases/{name}.toml: {error}"))?;
+    Ok(Script {
+        name: name.to_owned(),
+        path,
+        manifest,
+    })
+}
+
+/// Loads every script in `root`, or only those whose names are listed in `only`.
+fn discover(root: &Path, only: Option<&str>) -> Result<(Vec<Script>, Vec<String>), String> {
+    let mut names = stems(root, "luau")?;
+    let mut failures = Vec::new();
+    if let Some(only) = only {
+        let wanted: BTreeSet<String> = only.split(',').map(|name| name.trim().into()).collect();
+        for missing in wanted.difference(&names) {
+            failures.push(format!("{missing}: no such script"));
+        }
+        names = names.intersection(&wanted).cloned().collect();
+    } else {
+        for orphan in stems(&root.join("cases"), "toml")?.difference(&names) {
+            failures.push(format!(
+                "cases/{orphan}.toml: there is no {orphan}.luau for it"
+            ));
+        }
+    }
+    let mut scripts = Vec::new();
+    for name in names {
+        match load(root, &name) {
+            Ok(script) => scripts.push(script),
+            Err(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+    Ok((scripts, failures))
+}
+
+fn feature_enabled(name: &str) -> bool {
+    match name {
+        "mcp" => cfg!(feature = "mcp"),
+        "sqlite" => cfg!(feature = "sqlite"),
+        _ => false,
+    }
+}
+
+fn on_path(name: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .any(|dir| dir.join(name).is_file() || dir.join(format!("{name}.exe")).is_file())
+}
+
+/// Checks and runs the scripts in `root` and collects every failure.
+pub fn run(root: &Path, only: Option<&str>) -> Report {
+    let (scripts, mut failures) = match discover(root, only) {
+        Ok(found) => found,
+        Err(error) => {
+            return Report {
+                failures: vec![error],
+                ..Report::default()
+            };
+        }
+    };
+    let platform = std::env::consts::OS;
+    let mut work: Vec<(&Script, Option<&Case>)> = Vec::new();
+    let mut skipped = Vec::new();
+    for script in &scripts {
+        let manifest = &script.manifest;
+        if let Some(feature) = manifest.features.iter().find(|name| !feature_enabled(name)) {
+            skipped.push(format!("{} (needs feature {feature})", script.name));
+            continue;
+        }
+        work.push((script, None));
+        if !supports(manifest.platforms.as_ref(), platform) {
+            skipped.push(format!("{} (not for {platform})", script.name));
+            continue;
+        }
+        if let Some(command) = manifest.commands.iter().find(|name| !on_path(name)) {
+            failures.push(format!("{}: {command} is not on PATH", script.name));
+            continue;
+        }
+        for case in &manifest.cases {
+            if supports(case.platforms.as_ref(), platform) {
+                work.push((script, Some(case)));
+            } else {
+                skipped.push(format!(
+                    "{} / {} (not for {platform})",
+                    script.name, case.name
+                ));
+            }
+        }
+    }
+
+    let next = AtomicUsize::new(0);
+    let found = Mutex::new(Vec::new());
+    let workers = thread::available_parallelism()
+        .map_or(2, usize::from)
+        .min(8);
+    let started = Instant::now();
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((script, case)) = work.get(index) else {
+                        break;
+                    };
+                    let result = match case {
+                        None => check(script),
+                        Some(case) => run_case(root, script, case),
+                    };
+                    if let Err(error) = result {
+                        let label = case.map_or("fino check", |case| case.name.as_str());
+                        let failure = format!("{} / {label}:\n{}", script.name, error.trim_end());
+                        found.lock().unwrap().push((index, failure));
+                    }
+                }
+            });
+        }
+    });
+    let mut found = found.into_inner().unwrap();
+    found.sort();
+    failures.extend(found.into_iter().map(|(_, failure)| failure));
+
+    let (mut lines, mut contexts) = (0, 0);
+    for script in &scripts {
+        let source = fs::read_to_string(&script.path).unwrap_or_default();
+        lines += source.lines().count();
+        contexts += count_word(&source, "ctx");
+    }
+    let mut summary = format!(
+        "{} scripts, {} cases run in {:.1} s, {lines} lines, {contexts} uses of ctx",
+        scripts.len(),
+        work.iter().filter(|(_, case)| case.is_some()).count(),
+        started.elapsed().as_secs_f64(),
+    );
+    for name in skipped {
+        write!(summary, "\nskipped {name}").unwrap();
+    }
+    Report { failures, summary }
+}
+
+fn count_word(source: &str, word: &str) -> usize {
+    source
+        .split(|character: char| !character.is_alphanumeric() && character != '_')
+        .filter(|token| *token == word)
+        .count()
+}
+
+fn check(script: &Script) -> Result<(), String> {
+    let mut command = Command::new(FINO);
+    if script.manifest.features.iter().any(|name| name == "mcp") {
+        command.arg("--mcp");
+    }
+    let output = command
+        .arg("check")
+        .arg(&script.path)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "the strict checker rejected the script\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    ))
+}
+
+#[derive(Clone, PartialEq)]
+enum Entry {
+    Directory,
+    File(Vec<u8>),
+    Link(String),
+}
+
+/// Reads everything below `dir` except Git's own files.
+fn snapshot(dir: &Path) -> Result<BTreeMap<String, Entry>, String> {
+    fn visit(dir: &Path, prefix: &str, found: &mut BTreeMap<String, Entry>) -> std::io::Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == ".git" {
+                continue;
+            }
+            let path = format!("{prefix}{name}");
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                let target = fs::read_link(entry.path())?;
+                found.insert(path, Entry::Link(target.to_string_lossy().into_owned()));
+            } else if kind.is_dir() {
+                visit(&entry.path(), &format!("{path}/"), found)?;
+                found.insert(path, Entry::Directory);
+            } else {
+                found.insert(path, Entry::File(fs::read(entry.path())?));
+            }
+        }
+        Ok(())
+    }
+    let mut found = BTreeMap::new();
+    visit(dir, "", &mut found)
+        .map_err(|error| format!("cannot read the work directory: {error}"))?;
+    Ok(found)
+}
+
+struct Place {
+    root: PathBuf,
+    script: PathBuf,
+    work: PathBuf,
+    home: PathBuf,
+    stubs: PathBuf,
+    http: String,
+    closed_port: u16,
+}
+
+impl Place {
+    fn expand(&self, text: &str) -> String {
+        let port = self.http.rsplit(':').next().unwrap();
+        text.replace("{dir}", &self.work.to_string_lossy())
+            .replace("{script}", &self.script.to_string_lossy())
+            .replace("{cookbook}", &self.root.to_string_lossy())
+            .replace("{fino}", FINO)
+            .replace("{sep}", std::path::MAIN_SEPARATOR_STR)
+            .replace("{http}", &format!("http://{}", self.http))
+            .replace("{http_port}", port)
+            .replace("{closed_port}", &self.closed_port.to_string())
+    }
+
+    /// A command that cannot see the user's Git configuration, home or locale.
+    fn command(&self, program: &str, case: &Case) -> Result<Command, String> {
+        let mut command = Command::new(program);
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(self.stubs.clone()).chain(std::env::split_paths(&path));
+        command
+            .current_dir(&self.work)
+            .env(
+                "PATH",
+                std::env::join_paths(dirs).map_err(|error| error.to_string())?,
+            )
+            .env("HOME", &self.home)
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"))
+            .env("GIT_AUTHOR_DATE", "2026-01-02T03:04:05Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-02T03:04:05Z");
+        for (name, value) in &case.env {
+            command.env(name, self.expand(value));
+        }
+        Ok(command)
+    }
+}
+
+fn relative(work: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = Path::new(name);
+    let normal = path
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)));
+    if normal && !name.is_empty() {
+        Ok(work.join(path))
+    } else {
+        Err(format!("{name:?} is not a relative path inside the case"))
+    }
+}
+
+fn prepare(place: &Place, case: &Case) -> Result<(), String> {
+    let text = |error: std::io::Error| error.to_string();
+    fs::write(
+        place.home.join(".gitconfig"),
+        "[user]\n\tname = Cook\n\temail = cook@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n",
+    )
+    .map_err(text)?;
+    for (name, content) in &case.files {
+        let path = relative(&place.work, name)?;
+        if name.ends_with('/') {
+            fs::create_dir_all(path).map_err(text)?;
+            continue;
+        }
+        fs::create_dir_all(path.parent().unwrap()).map_err(text)?;
+        fs::write(path, content.bytes(&|text| place.expand(text))?).map_err(text)?;
+    }
+    for (name, body) in &case.stubs {
+        write_stub(&place.stubs.join(name), body)?;
+    }
+    for argv in &case.setup {
+        let argv: Vec<String> = argv.iter().map(|value| place.expand(value)).collect();
+        let (program, args) = argv.split_first().ok_or("a setup command is empty")?;
+        let output = place
+            .command(program, case)?
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("setup command {program}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "setup command {argv:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    }
+    for (name, stamp) in &case.modified {
+        let format = &time::format_description::well_known::Rfc3339;
+        let stamp = time::OffsetDateTime::parse(stamp, format)
+            .map_err(|error| format!("modified {name}: {error}"))?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(relative(&place.work, name)?)
+            .and_then(|file| file.set_modified(stamp.into()))
+            .map_err(|error| format!("modified {name}: {error}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn write_stub(path: &Path, body: &str) -> Result<(), String> {
+    // Writing through a child keeps this process from holding the file open while
+    // another worker forks, which would make running the stub fail with ETXTBSY.
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let written = child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("#!/bin/sh\n{body}\n").as_bytes());
+    let status = child.wait().map_err(|error| error.to_string())?;
+    written.map_err(|error| error.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("cannot write the stub {}", path.display()))
+    }
+}
+
+#[cfg(not(unix))]
+fn write_stub(_path: &Path, _body: &str) -> Result<(), String> {
+    Err("stubs are shell scripts, so limit the case to linux and macos".into())
+}
+
+fn run_case(root: &Path, script: &Script, case: &Case) -> Result<(), String> {
+    let text = |error: std::io::Error| error.to_string();
+    let area = tempfile::tempdir().map_err(text)?;
+    // macOS reaches its temporary directory through a symlink. Scripts see the real path.
+    let base = if cfg!(windows) {
+        area.path().to_owned()
+    } else {
+        area.path().canonicalize().map_err(text)?
+    };
+    let mut server = Server::start().map_err(text)?;
+    let place = Place {
+        root: root.to_owned(),
+        script: script.path.clone(),
+        work: base.join("work"),
+        home: base.join("home"),
+        stubs: base.join("stubs"),
+        http: server.address(),
+        closed_port: TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .map_err(text)?
+            .port(),
+    };
+    for dir in [&place.work, &place.home, &place.stubs] {
+        fs::create_dir(dir).map_err(text)?;
+    }
+    let expand = |text: &str| place.expand(text);
+    server.serve(&case.http, &expand)?;
+    prepare(&place, case)?;
+    let before = snapshot(&place.work)?;
+
+    let mut command = place.command(FINO, case)?;
+    match &script.manifest.command {
+        Some(args) => command.args(args.iter().map(|value| place.expand(value))),
+        None => command.arg(&script.path),
+    };
+    command.args(case.args.iter().map(|value| place.expand(value)));
+    let finished = execute(command, case, &expand)?;
+
+    let mut problems = finished.problems;
+    let stopped = case.stop && !finished.timed_out;
+    if finished.timed_out {
+        problems.push(format!(
+            "still running after {} s, so it was stopped",
+            case.timeout_s
+        ));
+    } else if !stopped && finished.status != Some(case.status) {
+        problems.push(format!(
+            "exit status: expected {}, got {}",
+            case.status,
+            finished
+                .status
+                .map_or("a signal".to_owned(), |status| status.to_string())
+        ));
+    }
+    compare_stdout(case, &finished.stdout, &expand, &mut problems)?;
+    let stderr = String::from_utf8_lossy(&finished.stderr).replace("\r\n", "\n");
+    match &case.stderr_contains {
+        Some(fragment) if !stderr.contains(&place.expand(fragment)) => problems.push(format!(
+            "stderr does not contain {:?}\nstderr was:\n{}",
+            place.expand(fragment),
+            indent(&stderr)
+        )),
+        None if !stderr.is_empty() => {
+            problems.push(format!("unexpected stderr:\n{}", indent(&stderr)));
+        }
+        _ => {}
+    }
+    compare_files(
+        case,
+        before,
+        &snapshot(&place.work)?,
+        &expand,
+        &mut problems,
+    )?;
+    problems.extend(server.finish());
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
+struct Finished {
+    status: Option<i32>,
+    timed_out: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    problems: Vec<String>,
+}
+
+fn execute(
+    mut command: Command,
+    case: &Case,
+    expand: &dyn Fn(&str) -> String,
+) -> Result<Finished, String> {
+    let input = case.stdin.bytes(expand)?;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(case.timeout_s);
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let output = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        // A script that rejects its arguments can exit before reading stdin.
+        scope.spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+        let reader = scope.spawn(|| {
+            let mut buffer = [0; 8192];
+            while let Ok(count) = stdout.read(&mut buffer) {
+                if count == 0 {
+                    break;
+                }
+                output.lock().unwrap().extend_from_slice(&buffer[..count]);
+            }
+        });
+        let errors = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
+        let mut problems = Vec::new();
+        if !case.client.is_empty() {
+            match wait_for_url(&output, &mut child, deadline) {
+                Some(address) => problems = http::send_all(&address, &case.client, expand),
+                None => problems.push("the script printed no http://127.0.0.1 URL".into()),
+            }
+            if case.stop {
+                let _ = child.kill();
+            }
+        }
+        let mut timed_out = false;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.code(),
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                Ok(None) => {
+                    timed_out = true;
+                    let _ = child.kill();
+                    break child.wait().ok().and_then(|status| status.code());
+                }
+                Err(error) => {
+                    problems.push(error.to_string());
+                    break None;
+                }
+            }
+        };
+        reader.join().unwrap();
+        let stderr = errors.join().unwrap();
+        Ok(Finished {
+            status,
+            timed_out,
+            stdout: std::mem::take(&mut *output.lock().unwrap()),
+            stderr,
+            problems,
+        })
+    })
+}
+
+fn wait_for_url(
+    output: &Mutex<Vec<u8>>,
+    child: &mut std::process::Child,
+    deadline: Instant,
+) -> Option<String> {
+    while Instant::now() < deadline {
+        let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+        if let Some((_, rest)) = text.split_once("http://127.0.0.1:") {
+            let port: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            // The character after the port shows that the number is complete.
+            if rest.len() > port.len() {
+                return Some(format!("127.0.0.1:{port}"));
+            }
+        }
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    None
+}
+
+fn compare_stdout(
+    case: &Case,
+    actual: &[u8],
+    expand: &dyn Fn(&str) -> String,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    let text = String::from_utf8_lossy(actual);
+    if let Some(expected) = &case.stdout_json {
+        let expected: serde_json::Value = serde_json::from_str(&expand(expected))
+            .map_err(|error| format!("stdout_json is not JSON: {error}"))?;
+        match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(value) if value == expected => {}
+            Ok(value) => problems.push(format!(
+                "stdout JSON differs (- expected, + actual)\n{}",
+                diff(
+                    &serde_json::to_string_pretty(&expected).unwrap(),
+                    &serde_json::to_string_pretty(&value).unwrap()
+                )
+            )),
+            Err(error) => problems.push(format!(
+                "stdout is not one JSON value: {error}\nstdout was:\n{}",
+                indent(&text)
+            )),
+        }
+    } else if let Some(pattern) = &case.stdout_matches {
+        let pattern = expand(pattern);
+        let regex = regex::Regex::new(&format!("^(?:{})$", pattern.trim_end_matches('\n')))
+            .map_err(|error| format!("stdout_matches: {error}"))?;
+        if !regex.is_match(text.trim_end_matches('\n')) {
+            problems.push(format!(
+                "stdout does not match\n{}\nstdout was:\n{}",
+                indent(&pattern),
+                indent(&text)
+            ));
+        }
+    } else {
+        let expected = match &case.stdout {
+            Some(content) => content.bytes(expand)?,
+            None => Vec::new(),
+        };
+        if expected != actual {
+            problems.push(format!(
+                "stdout differs (- expected, + actual)\n{}",
+                diff_bytes(&expected, actual)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn compare_files(
+    case: &Case,
+    mut expected: BTreeMap<String, Entry>,
+    actual: &BTreeMap<String, Entry>,
+    expand: &dyn Fn(&str) -> String,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    let mut place = |name: &str, entry: Entry| {
+        let mut parent = name;
+        while let Some((dir, _)) = parent.rsplit_once('/') {
+            expected.insert(dir.to_owned(), Entry::Directory);
+            parent = dir;
+        }
+        expected.insert(name.to_owned(), entry);
+    };
+    for (name, content) in &case.after {
+        match name.strip_suffix('/') {
+            Some(dir) => place(dir, Entry::Directory),
+            None => place(name, Entry::File(content.bytes(expand)?)),
+        }
+    }
+    for (name, target) in &case.after_links {
+        place(name, Entry::Link(expand(target)));
+    }
+    for name in &case.gone {
+        let name = name.trim_end_matches('/');
+        let below = format!("{name}/");
+        if !expected.contains_key(name) {
+            return Err(format!("gone lists {name:?}, which was never there"));
+        }
+        expected.retain(|path, _| path != name && !path.starts_with(&below));
+    }
+    let names: BTreeSet<&String> = expected.keys().chain(actual.keys()).collect();
+    for name in names {
+        if case.changed.contains(name) {
+            if actual.get(name).is_none() {
+                problems.push(format!("{name}: the script should have written it"));
+            }
+            continue;
+        }
+        match (expected.get(name), actual.get(name)) {
+            (wanted, found) if wanted == found => {}
+            (None, _) => problems.push(format!(
+                "{name}: the script created it, but the case does not list it in after or changed"
+            )),
+            (Some(_), None) => problems.push(format!("{name}: missing after the run")),
+            (Some(Entry::File(wanted)), Some(Entry::File(found))) => problems.push(format!(
+                "{name} differs (- expected, + actual)\n{}",
+                diff_bytes(wanted, found)
+            )),
+            (Some(Entry::Link(wanted)), Some(Entry::Link(found))) => {
+                problems.push(format!("{name}: links to {found:?}, expected {wanted:?}"));
+            }
+            _ => problems.push(format!("{name}: is the wrong kind of file")),
+        }
+    }
+    Ok(())
+}
+
+fn indent(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("    {line}\n"))
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+fn diff_bytes(expected: &[u8], actual: &[u8]) -> String {
+    match (std::str::from_utf8(expected), std::str::from_utf8(actual)) {
+        (Ok(expected), Ok(actual)) => diff(expected, actual),
+        _ => format!(
+            "    binary content: expected {} bytes, got {} bytes",
+            expected.len(),
+            actual.len()
+        ),
+    }
+}
+
+/// Shows the lines between the common start and end of two texts.
+pub fn diff(expected: &str, actual: &str) -> String {
+    const CONTEXT: usize = 2;
+    const LIMIT: usize = 40;
+    let old: Vec<&str> = expected.split_inclusive('\n').collect();
+    let new: Vec<&str> = actual.split_inclusive('\n').collect();
+    let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let end = old[start..]
+        .iter()
+        .rev()
+        .zip(new[start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    // Escapes make trailing spaces, tabs and a missing final newline visible.
+    let show = |line: &str| {
+        let body = line.strip_suffix('\n');
+        let text: String = body
+            .unwrap_or(line)
+            .chars()
+            .map(|character| match character {
+                '\t' => "\\t".to_owned(),
+                '\r' => "\\r".to_owned(),
+                other if other.is_control() => other.escape_default().to_string(),
+                other => other.to_string(),
+            })
+            .collect();
+        let text = match text.trim_end_matches(' ') {
+            trimmed if trimmed.len() < text.len() => {
+                format!("{trimmed}{}", "·".repeat(text.len() - trimmed.len()))
+            }
+            _ => text,
+        };
+        if body.is_some() {
+            text
+        } else {
+            format!("{text} (no newline at end)")
+        }
+    };
+    let mut out = format!("    line {}:\n", start + 1);
+    let mut push = |mark: char, lines: &[&str]| {
+        for line in lines.iter().take(LIMIT) {
+            writeln!(out, "    {mark} {}", show(line)).unwrap();
+        }
+        if lines.len() > LIMIT {
+            writeln!(out, "    {mark} ({} more lines)", lines.len() - LIMIT).unwrap();
+        }
+    };
+    push(' ', &old[start.saturating_sub(CONTEXT)..start]);
+    push('-', &old[start..old.len() - end]);
+    push('+', &new[start..new.len() - end]);
+    push(
+        ' ',
+        &old[old.len() - end..(old.len() - end + CONTEXT).min(old.len())],
+    );
+    out.trim_end_matches('\n').to_owned()
+}

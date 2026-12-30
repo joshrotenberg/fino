@@ -2,6 +2,7 @@
 -- fino: script
 -- Parse flags and positional arguments, and print help.
 -- Usage: fino flags.luau [--shout] [--times N] NAME
+-- Replaces: the `argparse` preamble of a Python script
 local host = require("@fino/host")
 local io = require("@fino/io")
 local ctx, argv = host.arguments(...)

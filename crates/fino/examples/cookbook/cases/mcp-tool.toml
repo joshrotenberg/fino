@@ -1,0 +1,22 @@
+job = "Testing, MCP and small tools"
+features = ["mcp"]
+command = ["--mcp", "mcp", "serve", "--root", "{cookbook}", "{script}"]
+never_fails = "A rejected call is an MCP reply. The server still exits with status 0."
+
+[[case]]
+name = "answers a call"
+stdin = """
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cookbook","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"word_count","arguments":{"text":"a b  c"}}}
+"""
+stdout_matches = '(?s)\{.*"id":1.*\}\n\{.*"structuredContent":\{"words":3\}.*\}'
+
+[[case]]
+name = "rejects a call without text"
+stdin = """
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cookbook","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"word_count","arguments":{}}}
+"""
+stdout_matches = '(?s)\{.*"id":1.*\}\n\{.*text.*required.*\}'

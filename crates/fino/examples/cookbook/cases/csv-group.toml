@@ -1,0 +1,45 @@
+job = "Text and data formats"
+
+[[case]]
+name = "totals a column per group"
+args = ["prices.csv", "kind", "price"]
+files = { "prices.csv" = "kind,price\ntea,7\ncoffee,1234567\ntea,2.5\n" }
+stdout = """
+coffee       1234567
+tea          9.5
+"""
+
+[[case]]
+name = "infinite value"
+args = ["prices.csv", "kind", "price"]
+files = { "prices.csv" = "kind,price\ntea,1e999\n" }
+status = 1
+stderr_contains = "price is not a finite number in group tea"
+
+[[case]]
+name = "total that overflows"
+args = ["prices.csv", "kind", "price"]
+files = { "prices.csv" = "kind,price\ntea,1e308\ntea,1e308\n" }
+status = 1
+stderr_contains = "the total for tea is too large"
+
+[[case]]
+name = "value that is not a number"
+args = ["prices.csv", "kind", "price"]
+files = { "prices.csv" = "kind,price\ncoffee,7\ntea,nan\n" }
+status = 1
+stderr_contains = "price is not a finite number in group tea"
+
+[[case]]
+name = "short row"
+args = ["prices.csv", "kind", "price"]
+files = { "prices.csv" = "kind,price\ncoffee,7\ntea\n" }
+status = 1
+stderr_contains = "price is not a finite number in group tea"
+
+[[case]]
+name = "unknown column"
+args = ["prices.csv", "kind", "cost"]
+files = { "prices.csv" = "kind,price\n" }
+status = 1
+stderr_contains = "no column named cost"
