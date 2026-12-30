@@ -1,11 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-/// Public names in the standard library use snake_case. A hyphenated key needs
-/// index syntax in Luau, so no `@fino/*` module may define one. The `lune-*`
-/// adapters keep the spellings of the runtime they mirror.
-/// Luau's native print and the piped REPL write through text-mode stdout,
-/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
 fn lf(stdout: &[u8]) -> Vec<u8> {
     if cfg!(windows) {
         String::from_utf8_lossy(stdout)
@@ -16,6 +14,9 @@ fn lf(stdout: &[u8]) -> Vec<u8> {
     }
 }
 
+/// Public names in the standard library use snake_case. A hyphenated key needs
+/// index syntax in Luau, so no `@fino/*` module may define one. The `lune-*`
+/// adapters keep the spellings of the runtime they mirror.
 #[test]
 fn standard_library_modules_define_no_hyphenated_keys() {
     let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
