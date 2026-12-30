@@ -75,7 +75,9 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local ctx, args = host.arguments(...)
 local source, destination = assert(args[1]), assert(args[2])
-local mode = assert(assert(fs.metadata(ctx, source)).mode)
+local info = assert(fs.metadata(ctx, source))
+assert(info.kind == "file", "expected a regular source file")
+local mode = assert(info.mode)
 fs.write_new(ctx, destination, fs.read(ctx, source), mode)
 "#;
 
@@ -99,6 +101,13 @@ fs.write_new(ctx, destination, fs.read(ctx, source), mode)
     fn strict_binary_copy_preserves_private_mode_and_obeys_umask() -> mlua::Result<()> {
         let lua = Lua::new();
         let dir = tempfile::tempdir()?;
+        // Linux default ACLs take precedence over umask. Isolate this test.
+        #[cfg(target_os = "linux")]
+        match rustix::fs::removexattr(dir.path(), "system.posix_acl_default") {
+            Ok(()) | Err(rustix::io::Errno::NODATA | rustix::io::Errno::OPNOTSUPP) => {}
+            Err(error) => return Err(io::Error::from(error).into()),
+        }
+
         let script = dir.path().join("copy.luau");
         let source = dir.path().join("source");
         let output = dir.path().join("output");
@@ -115,6 +124,18 @@ fs.write_new(ctx, destination, fs.read(ctx, source), mode)
         )?;
         assert_eq!(fs::read(&output)?, bytes);
         assert_eq!(permissions(&output)? & !0o600, 0);
+
+        let link = dir.path().join("source-link");
+        let rejected_output = dir.path().join("rejected-output");
+        symlink(&source, &link)?;
+        let rejected = Command::new(env!("CARGO_BIN_EXE_fino"))
+            .args([&script, &link, &rejected_output])
+            .output()?;
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("expected a regular source file")
+        );
+        assert!(!rejected_output.exists());
 
         for (name, mode, mask, expected) in [
             ("private", 0o600, "000", 0o600),

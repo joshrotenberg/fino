@@ -33,7 +33,9 @@ local gzip = require("@fino/gzip")
 local host = require("@fino/host")
 local ctx = host.arguments(...)
 
-local mode = assert(assert(fs.metadata(ctx, "app.log")).mode, "expected Unix mode")
+local info = assert(fs.metadata(ctx, "app.log"))
+assert(info.kind == "file", "expected a regular source file")
+local mode = assert(info.mode, "expected Unix mode")
 fs.write_new(ctx, "app.log.gz", gzip.compress(fs.read(ctx, "app.log")), mode)
 ```
 
@@ -41,7 +43,7 @@ fs.write_new(ctx, "app.log.gz", gzip.compress(fs.read(ctx, "app.log")), mode)
 
 On Linux and macOS the provider supplies the mode when opening a staging file in the destination directory. The kernel can restrict it through umask or, on Linux, the POSIX default ACL. Before writing any bytes, the provider verifies the opened file's permission bits and on macOS also requires that its extended ACL is absent or empty. Other disk platforms raise an unsupported error before creation. [Linux creation permissions](https://www.man7.org/linux/man-pages/man2/open.2.html), [macOS filesystem security](https://developer.apple.com/library/archive/documentation/OpenSource/Conceptual/ShellScripting/ShellScriptSecurity.html)
 
-Use a trusted destination parent and a filesystem that enforces the documented mode and ACL rules. The OS resolves earlier path components normally. The contract covers data written by the operation and initial permissions, with durability subject to the host filesystem. Embedders can supply the separate `ctx.fs.write_new(path, contents, mode)` provider capability. [CLI and embedding tests](../crates/fino/tests/filesystem_mode.rs)
+Use a trusted destination parent and a filesystem that enforces the documented mode and ACL rules. The OS resolves earlier path components normally. The example checks the source type and assumes the source path and its permissions stay stable between the metadata lookup and the read. The contract covers data written by the operation and initial permissions, with durability subject to the host filesystem. Embedders can supply the separate `ctx.fs.write_new(path, contents, mode)` provider capability. [CLI and embedding tests](../crates/fino/tests/filesystem_mode.rs)
 
 ## Option tables
 
