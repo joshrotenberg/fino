@@ -2,6 +2,7 @@
 -- fino: script
 -- Write a SHA256SUMS file for a directory, or verify the files against it.
 -- Files can have up to 16 MiB. Symlinks are not listed.
+-- Exits with 1 when a file does not match, and 2 for wrong usage or a list that is missing, empty or damaged.
 -- Usage: fino checksums.luau [--check] DIRECTORY
 -- Replaces: `sha256sum * > SHA256SUMS` and `sha256sum -c SHA256SUMS` (shell)
 local fs = require("@fino/fs")
@@ -9,9 +10,10 @@ local hash = require("@fino/hash")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 local check = argv[1] == "--check"
-local directory = argv[if check then 2 else 1] or error("usage: checksums.luau [--check] DIRECTORY")
+local directory = argv[if check then 2 else 1] or process.exit(ctx, 2, "usage: checksums.luau [--check] DIRECTORY")
 -- An empty name adds the separator, so the prefix can be cut from every path below.
 local root = path.join(ctx, path.normalize(ctx, directory), "")
 local list = path.join(ctx, root, "SHA256SUMS")
@@ -36,18 +38,23 @@ if not check then
     return
 end
 
+local metadata = fs.metadata(ctx, list)
+if metadata == nil or metadata.kind == "directory" then
+    process.exit(ctx, 2, `{list} is not a file`)
+end
 local total, bad = 0, 0
 for number, line in fs.read_lines(ctx, list) do
     -- An asterisk before the name marks a file that sha256sum read in binary mode.
     local expected, name = string.match(line, "^(%x+) [ *](.+)$")
     if expected == nil or name == nil or #expected ~= 64 then
-        error(`{list}:{number}: expected a SHA-256 digest and a file name`)
+        process.exit(ctx, 2, `{list}:{number}: expected a SHA-256 digest and a file name`)
+        return -- so that the checker knows that the values below are not nil
     end
     local file = path.join(ctx, root, name)
-    local result, metadata = "OK", fs.metadata(ctx, file)
-    if metadata == nil then
+    local result, found = "OK", fs.metadata(ctx, file)
+    if found == nil then
         result = "MISSING"
-    elseif (metadata.size or 0) > LIMIT then
+    elseif (found.size or 0) > LIMIT then
         result = "TOO LARGE (over 16 MiB)"
     elseif digest(file) ~= string.lower(expected) then
         result = "FAILED"
@@ -56,5 +63,8 @@ for number, line in fs.read_lines(ctx, list) do
     bad += if result == "OK" then 0 else 1
     io.write_line(ctx, `{name}: {result}`)
 end
-assert(total > 0, `{list} is empty`)
-assert(bad == 0, `{bad} of {total} files do not match {list}`)
+if total == 0 then
+    process.exit(ctx, 2, `{list} is empty`)
+elseif bad > 0 then
+    process.exit(ctx, 1, `{bad} of {total} files do not match {list}`)
+end

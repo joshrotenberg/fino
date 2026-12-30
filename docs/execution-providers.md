@@ -27,12 +27,16 @@ The optional Smol replay starts a fresh machine from a digest-pinned local pack,
 
 The verifier uses Python 3.11 or later.
 
+<!-- sample: checkout -->
+
 ```sh
 cargo build --locked --features mcp
 python3 -B crates/fino/examples/runtime-isolation/verify.py --runner target/debug/fino
 ```
 
 For the offline replay, build Fino with `mcp` for the pack's Linux architecture. Give the verifier that runner, the pinned engine, a trusted local pack, and its known SHA-256:
+
+<!-- sample: skip="it needs the Smol engine and a local pack" -->
 
 ```sh
 python3 -B crates/fino/examples/runtime-isolation/verify.py \
@@ -62,11 +66,15 @@ Build both Fino binaries with `mcp` enabled. Use the host binary on the machine 
 
 On arm64 Alpine Linux, use the native Rust toolchain and GCC/G++ to build the release guest runner from the checkout root.
 
+<!-- sample: skip="it needs an arm64 Alpine system with a native toolchain" -->
+
 ```sh
 cargo build --locked --release -p fino --bin fino --target aarch64-unknown-linux-musl --features mcp
 ```
 
 Copy `target/aarch64-unknown-linux-musl/release/fino` from Linux to the checkout root on the MCP host as `fino-linux-arm64`. From that directory, pass the copy to `--guest-runner`.
+
+<!-- sample: skip="it needs the Smol engine and a local pack" -->
 
 ```sh
 linux_fino="$PWD/fino-linux-arm64"
@@ -87,6 +95,8 @@ On the qualified system, two native client sessions took 3.93–3.95 seconds fro
 ### Pack preparation and launch timing
 
 `measure.py` builds a new Smol pack from a pinned linux/arm64 Alpine OCI manifest using empty engine state and staging directories. That measurement covers the pack command and any registry work it performs. Install the engine and build both Fino binaries before running it. [Smol pack CLI](https://smolmachines.com/docs/local/pack-and-smolmachine-cli) · [Alpine official image](https://hub.docker.com/_/alpine)
+
+<!-- sample: skip="it measures the Smol engine and downloads an image" -->
 
 ```sh
 python3 -B crates/fino/examples/runtime-isolation/measure.py \

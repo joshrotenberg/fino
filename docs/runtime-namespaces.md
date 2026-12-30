@@ -37,6 +37,8 @@ The CLI already grants its disk filesystem to scripts, so it grants this namespa
 
 For a Rust host, build the filesystem table in the caller's Lua VM and install it once before compiling or loading application code. Supply `read(path)` and `list(path)` with the shape used by `ctx.fs`. The installed namespace holds those two functions for the VM lifetime. A host can implement a rooted, in-memory or recording provider. It can leave the import unavailable by omitting the grant.
 
+<!-- sample: source=crates/fino/tests/docs/embedding.rs -->
+
 ```rust
 use fino::{Namespaces, mlua::Lua};
 
@@ -55,6 +57,8 @@ Use `check_inline_with_namespaces` for inline source and `bundle::build_with_nam
 `@lune/process.exec(program, args?, options?)` maps to the host's existing `ctx.process.run` provider. It accepts a dense string argument array, `cwd`, a string-to-string `env` overlay, and one-shot `stdio.stdin` as a byte string or buffer. Omit `stdio`, pass `"default"`, or use the `"default"` mode for stdout and stderr in a capture table. It returns `ok`, `code`, `stdout`, and `stderr`. Nonzero exits return a result. Launch and provider failures raise. Following Lune 0.11.2, a signal exit has `ok = true` and `code = 0`.
 
 Fino's CLI grants the namespace to the entry and its imports through its standard subprocess provider. The standard provider runs on Unix and requires UTF-8 argv, cwd and environment strings without NUL bytes. Its 16 MiB input ceiling and 1 MiB combined stdout and stderr limit apply to this adapter. Exceeding either raises a provider error. The pinned comparison ran on macOS arm64. Embedded hosts can supply a provider on other platforms. Shell selection, forwarded or inherited streams, deadlines as options, and live handles are outside this captured subset. The native process API exposes scope-owned live operations and configurable capture options.
+
+<!-- sample: source=crates/fino/tests/docs/embedding.rs -->
 
 ```rust
 let ctx = fino::standard_context(&lua, interrupt)?;

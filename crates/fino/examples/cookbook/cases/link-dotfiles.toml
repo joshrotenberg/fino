@@ -25,7 +25,7 @@ kept .b: it links to elsewhere
 linked .d
 """
 status = 1
-stderr_contains = "2 not linked: move them away and run this again"
+stderr = "2 not linked: move them away and run this again\n"
 after_links = { "home/.d" = "{dir}/dotfiles/.d" }
 
 [[case]]
@@ -40,8 +40,8 @@ after_links = { "me/.vimrc" = "{dir}/dotfiles/.vimrc" }
 name = "relative path"
 args = ["dotfiles", "home"]
 files = { "dotfiles/.vimrc" = "v", "home/" = "" }
-status = 1
-stderr_contains = 'DOTFILES must be an absolute path, not "dotfiles"'
+status = 2
+stderr = "DOTFILES must be an absolute path, not \"dotfiles\"\n"
 
 [[case]]
 name = "missing home directory"
@@ -52,5 +52,5 @@ stderr_contains = "home/.vimrc"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: link-dotfiles.luau"
+status = 2
+stderr = "usage: link-dotfiles.luau DOTFILES [HOME]\n"

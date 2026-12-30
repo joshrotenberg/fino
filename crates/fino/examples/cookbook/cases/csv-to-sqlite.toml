@@ -33,5 +33,5 @@ stderr_contains = "items.csv: row 2 has 1 fields, the header has 2"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: csv-to-sqlite.luau"
+status = 2
+stderr = "usage: csv-to-sqlite.luau CSV DATABASE TABLE\n"

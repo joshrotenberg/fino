@@ -19,33 +19,33 @@ stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n{\"sub\":\"ada\"}\ndoes not expir
 name = "two parts"
 stdin = "abc.def\n"
 status = 1
-stderr_contains = "has 3 parts with dots between them, this has 2"
+stderr = "a signed token has 3 parts with dots between them, this has 2\n"
 
 [[case]]
 name = "payload that is not JSON"
 stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aGVsbG8.c2ln\n"
 stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\nhello\n"
 status = 1
-stderr_contains = "the payload is not valid"
+stderr = "the payload is not valid: it is not a JSON object\n"
 
 [[case]]
 name = "payload that is not Base64"
 stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.a*b.c2ln\n"
 status = 1
-stderr_contains = "the payload is not valid"
+stderr = "the payload is not valid: runtime error: base64.decode: Invalid symbol 42, offset 1.\n"
 
 [[case]]
 name = "exp that is not a number"
 stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOiJzb29uIn0.c2ln\n"
 stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n{\"exp\":\"soon\"}\n"
 status = 1
-stderr_contains = "the exp claim is not a number"
+stderr = "the exp claim is not a number\n"
 
 [[case]]
 name = "no input"
 stdin = ""
 status = 1
-stderr_contains = "no token on standard input"
+stderr = "no token on standard input\n"
 
 [[case]]
 name = "claim with a large number, from a header line"
@@ -57,7 +57,7 @@ name = "payload that is a list"
 stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.WzFd.c2ln\n"
 stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n[1]\n"
 status = 1
-stderr_contains = "the payload is not valid: it is not a JSON object"
+stderr = "the payload is not valid: it is not a JSON object\n"
 
 [[case]]
 name = "expiry that no calendar holds"

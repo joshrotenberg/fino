@@ -4,6 +4,8 @@ Use these Luau scripts to deliver findings from a completed session turn across 
 
 The following example starts with one saved finding. Run it from a Fino checkout on Unix.
 
+<!-- sample: checkout -->
+
 ```sh
 examples=crates/fino/examples/review-checkpoints
 state=$(mktemp -d)

@@ -45,7 +45,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino check [--json] [--lang luau] -e SOURCE
        fino convert [--json] --from lua51|lua54 FILE
        fino build [--bytecode] FILE -o APP
-       fino doc [MODULE | MODULE.NAME]
+       fino doc [--json] [MODULE | MODULE.NAME]
        fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
        fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT

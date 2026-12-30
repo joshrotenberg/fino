@@ -7,16 +7,18 @@
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-if #argv > 2 then error("usage: tree.luau [DIRECTORY] [DEPTH]", 0) end
+if #argv > 2 then process.exit(ctx, 2, "usage: tree.luau [DIRECTORY] [DEPTH]") end
 local root = argv[1] or "."
 local depth: number? = nil
 if argv[2] ~= nil then
-    depth = tonumber(argv[2])
-    if depth == nil or depth < 1 or depth % 1 ~= 0 then
-        error(`DEPTH must be a whole number from 1, not "{argv[2]}"`, 0)
+    local limit = tonumber(argv[2]) or 0
+    if limit < 1 or limit % 1 ~= 0 then
+        process.exit(ctx, 2, `DEPTH must be a whole number from 1, not "{argv[2]}"`)
     end
+    depth = limit
 end
 
 local directories, files = 0, 0

@@ -18,22 +18,22 @@ stdout_matches = '\d+ days \d+ hours'
 [[case]]
 name = "date without a time"
 args = ["2026-01-02"]
-status = 1
-stderr_contains = 'cannot read the time "2026-01-02": '
+status = 2
+stderr = "cannot read the time \"2026-01-02\": expected a T date/time separator\n"
 
 [[case]]
 name = "day that does not exist"
 args = ["2026-01-02T00:00:00Z", "2026-02-30T00:00:00Z"]
-status = 1
-stderr_contains = 'cannot read the time "2026-02-30T00:00:00Z": day was not in range'
+status = 2
+stderr = "cannot read the time \"2026-02-30T00:00:00Z\": day was not in range\n"
 
 [[case]]
 name = "no arguments"
-status = 1
-stderr_contains = "usage: iso-age.luau"
+status = 2
+stderr = "usage: iso-age.luau TIME [TIME]\n"
 
 [[case]]
 name = "fraction in the wrong place"
 args = ["2026-01-02T00:00:00Z.5"]
-status = 1
-stderr_contains = 'cannot read the time "2026-01-02T00:00:00Z.5": '
+status = 2
+stderr = "cannot read the time \"2026-01-02T00:00:00Z.5\": unexpected trailing characters; the end of input was expected\n"

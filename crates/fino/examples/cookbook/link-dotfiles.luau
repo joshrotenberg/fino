@@ -3,6 +3,7 @@
 -- Link the dotfiles of a directory into a home directory, and leave everything that exists alone.
 -- Every name that starts with a dot is linked, except `.git`, `.gitignore`, `.gitmodules` and `.DS_Store`.
 -- DOTFILES must be an absolute path, because the links store it. HOME is `$HOME` unless given.
+-- Exits with 1 when a name was not linked, and 2 for wrong usage.
 -- Usage: fino link-dotfiles.luau DOTFILES [HOME]
 -- Replaces: `for f in ~/dotfiles/.[!.]*; do ln -s "$f" ~/; done` (shell) or GNU Stow
 local env = require("@fino/env")
@@ -10,18 +11,19 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local dotfiles = argv[1]
 if dotfiles == nil or #argv > 2 then
-    error("usage: link-dotfiles.luau DOTFILES [HOME]", 0)
+    process.exit(ctx, 2, "usage: link-dotfiles.luau DOTFILES [HOME]")
 end
 if string.sub(dotfiles, 1, 1) ~= "/" then
-    error(`DOTFILES must be an absolute path, not "{dotfiles}"`, 0)
+    process.exit(ctx, 2, `DOTFILES must be an absolute path, not "{dotfiles}"`)
 end
-local home = argv[2] or env.get(ctx, "HOME")
-if home == nil or home == "" then
-    error("HOME is not set, so give the home directory as the second argument", 0)
+local home = argv[2] or env.get(ctx, "HOME") or ""
+if home == "" then
+    process.exit(ctx, 2, "HOME is not set, so give the home directory as the second argument")
 end
 
 local ignored = {[".git"] = true, [".gitignore"] = true, [".gitmodules"] = true, [".DS_Store"] = true}
@@ -44,5 +46,5 @@ for _, entry in fs.list(ctx, dotfiles) do
     end
 end
 if kept > 0 then
-    error(`{kept} not linked: move them away and run this again`, 0)
+    process.exit(ctx, 1, `{kept} not linked: move them away and run this again`)
 end

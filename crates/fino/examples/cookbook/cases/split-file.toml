@@ -32,8 +32,8 @@ stderr_contains = "a.txt.004 exists: remove the old parts first"
 [[case]]
 name = "lines that are not a number"
 args = ["a.txt", "0"]
-status = 1
-stderr_contains = 'LINES must be a whole number from 1, not "0"'
+status = 2
+stderr = "LINES must be a whole number from 1, not \"0\"\n"
 
 [[case]]
 name = "missing file"

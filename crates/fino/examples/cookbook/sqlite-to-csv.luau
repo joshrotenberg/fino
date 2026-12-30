@@ -7,11 +7,13 @@
 local csv = require("@fino/csv")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local sqlite = require("@fino/sqlite")
 local ctx, argv = host.arguments(...)
 
 local usage = "usage: sqlite-to-csv.luau DATABASE TABLE"
-local database, name = assert(argv[1], usage), assert(argv[2], usage)
+if #argv < 2 then process.exit(ctx, 2, usage) end
+local database, name = argv[1], argv[2]
 
 local result = sqlite.with_read_only(ctx, database, function(db)
     -- A SQL parameter cannot stand for a table name, so quote it.

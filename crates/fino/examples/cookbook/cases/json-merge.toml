@@ -36,5 +36,5 @@ stdout = "{\"a\":1}\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: json-merge.luau BASE OVERRIDE"
+status = 2
+stderr = "usage: json-merge.luau BASE OVERRIDE\n"

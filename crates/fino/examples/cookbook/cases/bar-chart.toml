@@ -41,5 +41,5 @@ stderr_contains = "line 1: a bar cannot show -5"
 name = "width that is not a number"
 args = ["wide"]
 stdin = ""
-status = 1
-stderr_contains = "WIDTH must be a whole number"
+status = 2
+stderr = "WIDTH must be a whole number from 1 to 1000\n"
