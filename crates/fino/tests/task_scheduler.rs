@@ -454,6 +454,72 @@ end
 }
 
 #[test]
+fn the_current_scope_is_that_of_the_innermost_running_task() -> mlua::Result<()> {
+    run_inline(
+        r#"
+local task = require("@fino/task")
+local now = 0
+local ctx: any = {task = {
+    now = function()
+        return now
+    end,
+    wait_until = function(deadline: number)
+        now = deadline
+    end,
+}}
+
+assert(task.current_scope() == nil)
+local seen = 0
+task.scope(ctx, function(outer)
+    assert(task.current_scope() == outer)
+    outer.spawn(function()
+        assert(task.current_scope() == outer)
+        outer.wait()
+        assert(task.current_scope() == outer)
+        seen += 1
+    end)
+    -- A coroutine the task made is not a task of the scope.
+    local inside = coroutine.wrap(function()
+        return task.current_scope()
+    end)
+    assert(inside() == nil)
+    assert(task.current_scope() == outer)
+
+    task.scope(ctx, function(inner)
+        assert(task.current_scope() == inner)
+        inner.spawn(function()
+            inner.wait(1)
+            assert(task.current_scope() == inner)
+            -- The task belongs to the inner scope alone.
+            local ok, reason = pcall(outer.wait)
+            assert(not ok and string.find(tostring(reason), "requires a task owned by this scope", 1, true), reason)
+            assert(inner.wait() >= 0)
+            seen += 1
+        end)
+    end)
+    assert(task.current_scope() == outer)
+    assert(outer.wait() >= 0)
+
+    -- A scope that fails hands the running task back as well.
+    local ok = pcall(task.scope, ctx, function(inner)
+        inner.spawn(function()
+            inner.wait()
+            error("inner task failed")
+        end)
+        assert(task.current_scope() == inner)
+    end)
+    assert(not ok)
+    assert(task.current_scope() == outer)
+    assert(outer.wait() >= 0)
+    seen += 1
+end)
+assert(seen == 3, `{seen} of 3 checks ran`)
+assert(task.current_scope() == nil)
+"#,
+    )
+}
+
+#[test]
 fn scheduler_errors_name_their_module_and_foreign_yields_are_rejected() -> mlua::Result<()> {
     run_inline(
         r#"
