@@ -103,6 +103,36 @@ fn help_and_usage_errors_select_the_command_and_stream() {
 }
 
 #[test]
+fn help_prints_top_level_usage_and_leaves_a_path_to_a_local_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let usage = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(root)
+        .arg("--help")
+        .output()
+        .unwrap();
+    let usage = String::from_utf8(usage.stdout).unwrap();
+    assert!(usage.starts_with("Usage: fino "));
+    assert_cli(root, &["help"], 0, &usage, "");
+    #[cfg(feature = "mcp")]
+    assert_cli(root, &["--mcp", "help"], 0, &usage, "");
+
+    fs::write(
+        root.join("entry.luau"),
+        "return {main = function(_ctx: any, _args: {string}) print('local entry') end}",
+    )
+    .unwrap();
+    assert_printed(root, &["entry.luau"], 0, "local entry\n", "");
+    // The word itself is reserved even when a local entry has that name.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("entry.luau", root.join("help")).unwrap();
+        assert_cli(root, &["help"], 0, &usage, "");
+        assert_printed(root, &["./help"], 0, "local entry\n", "");
+    }
+}
+
+#[test]
 fn unclaimed_leading_options_report_the_option_in_the_source_slot() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
