@@ -121,19 +121,24 @@ pub(super) fn exec(
     let run_options = options(lua, opts)?;
     let captured: Table = run.call((argv, run_options))?;
     let signaled = captured.raw_get::<Option<i32>>("signal")?.is_some();
+    let stderr: Option<LuaString> = captured.raw_get("stderr")?;
+    let (code, ok) = if signaled {
+        // Lune 0.11.2 treats captured stderr as failure when no exit code exists.
+        let ok = stderr
+            .as_ref()
+            .is_none_or(|bytes| bytes.as_bytes().is_empty());
+        (i32::from(!ok), ok)
+    } else {
+        (
+            captured.raw_get::<i32>("status")?,
+            captured.raw_get::<bool>("success")?,
+        )
+    };
     let result = lua.create_table()?;
-    // Lune 0.11.2 uses zero and ok=true when no normal exit code was reported.
-    result.raw_set(
-        "code",
-        if signaled {
-            0
-        } else {
-            captured.raw_get::<i32>("status")?
-        },
-    )?;
-    result.raw_set("ok", signaled || captured.raw_get::<bool>("success")?)?;
-    for stream in ["stdout", "stderr"] {
-        let bytes = match captured.raw_get::<Option<LuaString>>(stream)? {
+    result.raw_set("code", code)?;
+    result.raw_set("ok", ok)?;
+    for (stream, captured) in [("stdout", captured.raw_get("stdout")?), ("stderr", stderr)] {
+        let bytes = match captured {
             Some(bytes) => bytes,
             None => lua.create_string([])?,
         };
