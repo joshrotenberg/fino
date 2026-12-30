@@ -38,12 +38,12 @@ local base64 = require("@fino/base64")
 print(base64.decode("SGVsbG8sIEZpbm8="))
 
 local ok, message = pcall(base64.decode, "SGVsbG8sIEZpbm8")
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 ```text
 Hello, Fino
-false	runtime error: base64.decode: Invalid padding
+false	base64.decode: Invalid padding
 ```
 
 For text with line breaks, remove them first. For the URL-safe alphabet, replace the two characters and add the padding.

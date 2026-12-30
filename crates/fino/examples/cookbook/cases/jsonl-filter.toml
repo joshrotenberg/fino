@@ -38,7 +38,7 @@ args = ["level", "error"]
 stdin = "{\"level\":\"error\"}\n{\"level\":\n"
 status = 1
 stdout = "{\"level\":\"error\"}\n"
-stderr_contains = "line 2: runtime error: json.decode: EOF while parsing a value"
+stderr_contains = "line 2: json.decode: EOF while parsing a value"
 
 [[case]]
 name = "line that is not an object"

@@ -42,7 +42,7 @@ local text = csv.encode(rows)
 print((string.gsub(text, "\r\n", "\n")))
 
 local ok, message = pcall(csv.encode, {{"a"}, {}})
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:
@@ -52,7 +52,7 @@ Output:
 "Ada","36"
 "Lin, Mei","41"
 
-false	runtime error: csv.encode: row 2 has no fields
+false	csv.encode: row 2 has no fields
 ```
 
 ## csv.decode

@@ -55,7 +55,7 @@ print(pcall(function()
 end))
 
 local ok, message = pcall(jsonrpc.encode, {jsonrpc = "2.0", id = 1})
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:

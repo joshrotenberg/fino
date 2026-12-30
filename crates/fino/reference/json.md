@@ -19,14 +19,14 @@ print(json.encode({"text", 1.5, true, json.null}))
 print(json.encode({}), json.encode(json.array()))
 
 local ok, message = pcall(json.encode, {1, 2, name = "mixed"})
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 ```text
 {"ports":[8080,8443]}
 ["text",1.5,true,null]
 {}	[]
-false	runtime error: json.encode: expected a dense array without extra fields
+false	json.encode: expected a dense array without extra fields
 ```
 
 ## decode
@@ -46,12 +46,12 @@ local release = json.decode('{"name": "fino", "tags": ["luau", "rust"]}') :: Rel
 print(release.name, #release.tags)
 
 local ok, message = pcall(json.decode, '{"name": }')
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 ```text
 fino	2
-false	runtime error: json.decode: expected value at line 1 column 10
+false	json.decode: expected value at line 1 column 10
 ```
 
 ## array
