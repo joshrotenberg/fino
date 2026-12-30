@@ -5,7 +5,7 @@
       "row": "tasks-1000000",
       "status": "timeout",
       "match": "no result within",
-      "removed_by": "no issue or pull request yet: on main the time to spawn tasks grows much faster than their number (2,000 tasks take about 0.25 s and 16,000 about 50 s), so 1,000,000 do not finish"
+      "removed_by": "https://github.com/joshrotenberg/fino/pull/235 (on main the time to spawn tasks grows much faster than their number: 2,000 tasks take about 0.25 s and 16,000 about 50 s, so 1,000,000 do not finish)"
     }
   ]
 }
