@@ -1,4 +1,19 @@
 {
+  "linked_archives": {
+    "gcc-runtime-libraries": {
+      "version": "13.3.0",
+      "targets": [
+        "linux-x86_64"
+      ],
+      "license": "GPL-3.0-or-later WITH GCC-exception-3.1, with the permissive notices in the texts",
+      "source_url": "https://launchpad.net/ubuntu/+source/gcc-13/13.3.0-6ubuntu2~24.04.2",
+      "reader_note": "The executable contains parts of libstdc++, libgcc and libgcc_eh. The GCC Runtime Library Exception allows that in a program under other terms.",
+      "context": [
+        "crates/fino/build.rs links libstdc++.a and libgcc_eh.a from the Ubuntu 24.04 compiler packages into the fino binary. The texts come from the GCC 13.3.0 release tag that those packages are built from.",
+        "libstdc++ carries fast_float (MIT OR Apache-2.0, used under MIT) and Ryu (Apache-2.0 OR BSL-1.0, used under BSL-1.0, which asks for no notice with object code)."
+      ]
+    }
+  },
   "packages": {
     "aws-lc-sys-0.47.0": {
       "context": [
@@ -242,6 +257,7 @@
       ]
     },
     "full_moon-3.1.0": {
+      "reader_note": "This parser is used unmodified under the MPL-2.0. The source link above is its complete source code form.",
       "curated_package_license": true,
       "context": [
         "MPL-2.0 source form is the checksum-verified full_moon 3.1.0 published archive. Its .cargo_vcs_info.json pins 1315b2988b5127f619ca81539d4c29b449fbc3db, path full-moon.",
@@ -253,6 +269,7 @@
       }
     },
     "full_moon_derive-0.11.0": {
+      "reader_note": "This code generator is used unmodified under the MPL-2.0. The source link above is its complete source code form.",
       "curated_package_license": true,
       "role": "generated-output",
       "context": [
@@ -282,6 +299,7 @@
       ]
     },
     "libsqlite3-sys-0.40.0": {
+      "reader_note": "The package license covers the Rust binding. The SQLite 3.54.1 library inside it is in the public domain: https://www.sqlite.org/copyright.html",
       "role": "native-input",
       "required_release_features": ["bundled", "bundled_bindings", "cc", "default", "min_sqlite_version_3_45_3", "pkg-config", "vcpkg"],
       "context": [
@@ -303,6 +321,7 @@
       ]
     },
     "luau0-src-0.24.1+luau748": {
+      "reader_note": "Contains the Luau compiler and virtual machine, which derive from Lua.",
       "role": "native-input",
       "context": [
         "Host build crate selected through mlua-sys; its bundled Luau compiler/VM supply target objects. Include the published LICENSE with the wrapper, Roblox and Lua.org/PUC-Rio attributions."
@@ -449,6 +468,7 @@
       }
     },
     "webpki-roots-1.0.12": {
+      "reader_note": "Certificate authority data from Mozilla.",
       "context": [
         "Compiled Mozilla CA trust-anchor data under CDLA-Permissive-2.0. Certificate metadata and original certificate comments remain in the verified published src/lib.rs."
       ],
@@ -474,12 +494,14 @@
   },
   "workspace": {
     "luau-analysis-and-parser": {
+      "license": "MIT",
+      "reader_note": "Fino compiles a modified copy of the Luau analyzer and parser. The changes are in vendor/luau-analysis/README.md in the Fino repository.",
       "version": "0.748",
       "source_url": "https://codeload.github.com/luau-lang/luau/tar.gz/refs/tags/0.748",
       "source_sha256": "810b13d1480a7a2efa66fe356d7e551d2ba3548823a69a4df5a6597f2beb35e5",
       "checkout_inputs": {
         "paths": ["vendor/luau-analysis", "crates/fino/build.rs", "crates/fino/native"],
-        "sha256": "2de630e0d06892802d3ba382a35f1ad7972f2aba2dea76b49c6e65faab956c21"
+        "sha256": "6edd4bbf007e1bd40ac23ac47be3a2edfc15a5232fd3a8facc0d7c43a8a28bd8"
       },
       "context": [
         "Fino compiles the modified vendored analyzer and parser. See vendor/luau-analysis/README.md for the modifications. The archive digest identifies the upstream provenance recorded there. The vendored checkout, native bridge and build script are separately checked against the audited tree."

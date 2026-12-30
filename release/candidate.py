@@ -223,7 +223,8 @@ def main():
     if target is None:
         raise ValueError("candidate smoke requires native macOS arm64 or Linux x86_64")
     check_architecture(runner, target)
-    stem = f"fino-{VERSION}-{target}"
+    # Nobody has approved the notices in a fixture archive, so its name says that it is a draft.
+    stem = f"fino-{VERSION}-{target}" + ("-draft" if args.fixture_inputs else "")
     legal = {}
     if args.output is not None:
         if os.path.lexists(args.output):

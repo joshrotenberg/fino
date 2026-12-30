@@ -1,4 +1,8 @@
-"""Summarize one Apple link map using the Cargo JSON from its native build."""
+"""Summarize one Apple or LLD link map using the Cargo JSON from its native build.
+
+An Apple map counts the symbols that each object contributes. An LLD map counts
+the bytes, because it lists input sections and the shipped runner has no symbols.
+"""
 
 import argparse
 import csv
@@ -9,7 +13,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 
-def read_symbols(path):
+def read_apple_map(path):
     objects, live = {}, Counter()
     section = None
     with path.open("rb") as stream:
@@ -35,17 +39,49 @@ def read_symbols(path):
     return objects, live
 
 
+def read_lld_map(path):
+    """Return the inputs with the bytes that each one adds to the loaded image."""
+    objects, live = {}, Counter()
+    addressed = False
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            # VMA, LMA, size and alignment, then output section, input section or symbol by indent.
+            match = re.match(r"\s*([\da-f]+)\s+[\da-f]+\s+([\da-f]+)\s+\d+( +)(\S.*)", line)
+            if not match:
+                continue
+            address, size, indent, name = match.groups()
+            if len(indent) < 9:
+                # Sections without an address, such as debug information, are not loaded.
+                addressed = int(address, 16) != 0
+            elif len(indent) < 17 and addressed:
+                source, sep, _ = name.rpartition(":(")
+                if sep:
+                    index = objects.setdefault(source, len(objects))
+                    live[index] += int(size, 16)
+    if not live:
+        raise ValueError("expected LLD input sections")
+    return {index: name for name, index in objects.items()}, +live
+
+
 def owner(name, cargo):
     archive, sep, _ = name.partition(".rlib(")
     if sep:
         path = archive + ".rlib"
         if path in cargo:
             return "cargo", cargo[path]
+        # Whole-program optimization links a copy without the Rust objects.
+        if Path(path).name in cargo:
+            return "cargo", cargo[Path(path).name]
         if "/rustlib/" in path:
             return "rust-sysroot", Path(archive).name.split("-")[0].removeprefix("lib")
         raise ValueError(f"missing Cargo artifact for {path}")
     if name.endswith(".tbd"):
         return "sdk-stub", Path(name).name
+    archive, sep, _ = name.partition(".a(")
+    if sep:
+        return "native-archive", Path(archive).name + ".a"
+    if name == "<internal>":
+        return "linker", "synthesized/temporary"
     if "fino." in Path(name).name and name.endswith(".rcgu.o"):
         return "binary", "fino"
     if name == "linker synthesized" or Path(name).name == "symbols.o":
@@ -67,8 +103,10 @@ def main():
                 if "@" not in identity:
                     identity = f"{event['target']['name']}@{identity}"
                 for path in event["filenames"]:
-                    cargo[path] = identity
-    objects, live = read_symbols(args.map)
+                    cargo[path] = cargo[Path(path).name] = identity
+    with args.map.open("rb") as stream:
+        apple = stream.readline().startswith(b"# Path:")
+    objects, live = (read_apple_map if apple else read_lld_map)(args.map)
     totals = defaultdict(lambda: [0, 0, 0])
     for index, name in objects.items():
         counts = totals[owner(name, cargo)]
@@ -76,7 +114,9 @@ def main():
         counts[1] += index in live
         counts[2] += live[index]
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
-    writer.writerow(["origin", "component", "objects", "objects_with_live_symbols", "live_symbols_nonzero_size"])
+    writer.writerow(["origin", "component", "objects",
+                     *(["objects_with_live_symbols", "live_symbols_nonzero_size"] if apple
+                       else ["objects_with_bytes", "bytes"])])
     for key, counts in sorted(totals.items()):
         writer.writerow([*key, *counts])
 

@@ -20,10 +20,18 @@ from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+FINO_VERSION = "0.1.0"
 RUST_VERSION = "1.100.1"
 RUST_COMMIT = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"
-RUST_MANIFEST_SHA256 = "b204f61c687c86eaf5940ceb0d338c8438c40e84e028d01ff0cc83c1767acb58"
-AUDITED_REVISION = "b7c9c16ac45ec571b599e523f5481dac325c78f8"
+# From https://static.rust-lang.org/dist/channel-rust-1.100.1.toml. Rustup writes its
+# own copy of that manifest, and the bytes of the copy depend on the rustup version.
+RUST_ARCHIVES = {
+    ("rust-std", "aarch64-apple-darwin"): "8095a1b29a4ea8cc9233515a47aacc7708c2ff79a5b9b914242ce4dff1627b84",
+    ("rust-std", "x86_64-unknown-linux-gnu"): "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+    ("rustc", "aarch64-apple-darwin"): "48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201",
+    ("rustc", "x86_64-unknown-linux-gnu"): "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+}
+AUDITED_REVISION = "1baf864b748154f34475f287b2e5d98dc124983f"
 LOCK_SHA256 = "76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1"
 TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu"}
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
@@ -267,7 +275,8 @@ def collect_package(draft, package, role, scopes, curated, packages, texts, targ
         cargo_trees=scopes, release_feature_sets=sorted(release_features), declared_license=manifest.get("license"),
         proc_macro=package.manifest.get("lib", {}).get("proc-macro", False),
         repository=manifest.get("repository"), published_vcs=package.vcs,
-        context=curated.get("context", []), source_references=curated.get("sources", []))
+        context=curated.get("context", []), source_references=curated.get("sources", []),
+        reader_note=curated.get("reader_note"))
     include = role in {"target-normal", "native-input", "generated-output", "host-proc-macro"}
     component["gaps"].extend(curated.get("gaps", []))
     declared_file = manifest.get("license-file")
@@ -373,17 +382,17 @@ class CopyrightText(HTMLParser):
 def collect_rust(draft, toolchain, target, host_triple, inputs, texts):
     report_dir = toolchain / "share/doc/rust"
     manifest = (toolchain / "lib/rustlib/multirust-channel-manifest.toml").read_bytes()
-    if digest(manifest) != RUST_MANIFEST_SHA256:
-        raise ValueError("pinned Rust distribution manifest changed")
     channel = tomllib.loads(manifest.decode())
     std = channel["pkg"]["rust-std"]["target"][target]
     rustc = channel["pkg"]["rustc"]["target"][host_triple]
-    for artifact, triple in ((std, target), (rustc, host_triple)):
-        if f"-{RUST_VERSION}-{triple}.tar.xz" not in artifact["xz_url"]:
-            raise ValueError("Rust distribution manifest is for a different version")
+    for name, artifact, triple in (("rust-std", std, target), ("rustc", rustc, host_triple)):
+        if (f"/{name}-{RUST_VERSION}-{triple}.tar.xz" not in artifact["xz_url"]
+                or artifact["xz_hash"] != RUST_ARCHIVES.get((name, triple))):
+            raise ValueError(f"Rust distribution manifest names a different {name} archive for {triple}")
     repo = f"https://github.com/rust-lang/rust/tree/{RUST_COMMIT}"
     library = draft.component("rust-standard-library", RUST_VERSION, "runtime-inventory",
                               std["xz_url"], std["xz_hash"], repository=f"{repo}/library", target=target,
+                              declared_license="MIT OR Apache-2.0, with the in-tree terms in the texts",
                               checksum_evidence="Rust distribution manifest")
     host = draft.component("rust-toolchain", RUST_VERSION, "host-tool-inventory",
                            rustc["xz_url"], rustc["xz_hash"], repository=repo, host=host_triple,
@@ -431,6 +440,33 @@ def native_observations(stem):
     }
 
 
+def proposed_notices(stem, draft):
+    """Render the text to approve. It holds nothing that differs between generating hosts or revisions."""
+    order, components = {}, []
+    for key, row in sorted(draft.components.items()):
+        included = sorted({n["notice_sha256"] for n in row["notices"] if n["in_notice"]})
+        if not included:
+            continue
+        numbers = [order.setdefault(sha256, len(order) + 1) for sha256 in included]
+        name = key.removesuffix(f"-{row['version']}")
+        components.append(f"{name} {row['version']}")
+        if row.get("declared_license"):
+            components.append(f"  License: {row['declared_license']}")
+        components.append(f"  Source: {row['source_url']}")
+        if row.get("reader_note"):
+            components.append(f"  Note: {row['reader_note']}")
+        components.extend([f"  Texts: {', '.join(map(str, sorted(numbers)))}", ""])
+    parts = ["\n".join([
+        "THIRD-PARTY NOTICES", "",
+        f"The Fino {FINO_VERSION} executable for {stem} contains or was built with the third-party",
+        "components below. Fino's own license is in LICENSE, LICENSE-MIT and LICENSE-APACHE.", "",
+        "Each component names the numbered texts that apply to it. The texts follow the list",
+        "and are copied unchanged from the named sources.", "", *components]).encode()]
+    for sha256, number in order.items():
+        parts.append(f"\n{'=' * 80}\nText {number}\n{'=' * 80}\n\n".encode() + draft.texts[sha256].rstrip(b"\n") + b"\n")
+    return b"".join(parts)
+
+
 def write_draft(out, stem, target, draft, queries, checkout):
     observed = native_observations(stem)
     header = [
@@ -449,7 +485,7 @@ def write_draft(out, stem, target, draft, queries, checkout):
         if not included and not row["gaps"]:
             continue
         header.extend([f"{key} [{row['role']}]", f"  Source: {row['source_url']}",
-                       f"  SHA-256: {row['sha256']}"])
+                       *([f"  SHA-256: {row['sha256']}"] if row["sha256"] else [])])
         if row.get("declared_license"):
             header.append(f"  Declared license: {row['declared_license']}")
         header.extend(f"  {item}" for item in row.get("context", []))
@@ -465,9 +501,10 @@ def write_draft(out, stem, target, draft, queries, checkout):
             stream.write(f"\n=== SHA-256 {sha256} | {owners} ===\n".encode())
             stream.write(data)
             stream.write(b"\n")
+    (out / f"{stem}.txt").write_bytes(proposed_notices(stem, draft))
     result = dict(schema_version=1, target=target, features=["mcp", "sqlite"],
                   lock_sha256=LOCK_SHA256, rust_version=RUST_VERSION, rust_commit=RUST_COMMIT,
-                  rust_distribution_manifest_sha256=RUST_MANIFEST_SHA256,
+                  rust_archive_sha256={f"{name}-{triple}": value for (name, triple), value in RUST_ARCHIVES.items()},
                   cargo_tree_edges=queries, inventory_checkout=checkout,
                   audited_runtime_baseline=AUDITED_REVISION, native_link_evidence=observed,
                   text_owners={key: sorted(owners) for key, owners in draft.owners.items()},
@@ -550,7 +587,8 @@ def main():
             for key, entry in sorted(inputs["workspace"].items()):
                 component = draft.component(key, entry["version"], "native-input",
                                             entry["source_url"], entry["source_sha256"],
-                                            context=entry["context"])
+                                            declared_license=entry["license"], context=entry["context"],
+                                            reader_note=entry["reader_note"])
                 component["checkout_inputs"] = entry["checkout_inputs"]
                 for path, notice in entry["notices"].items():
                     checksum = notice["sha256"]
@@ -561,6 +599,13 @@ def main():
                     if lines:
                         data = source_excerpt(data, lines)
                     draft.add_text(component, "vendored notice", source, data, include=True, lines=lines)
+            for key, entry in sorted(inputs["linked_archives"].items()):
+                if stem in entry["targets"]:
+                    component = draft.component(key, entry["version"], "native-input", entry["source_url"],
+                                                None, declared_license=entry["license"],
+                                                context=entry["context"], reader_note=entry["reader_note"])
+                    for text, data in curated_texts[key]:
+                        draft.add_text(component, text["kind"], text, data, include=True)
             collect_rust(draft, toolchain, target, host_triple, inputs["rust_report_sha256"],
                          curated_texts["rust-standard-library"])
             results[stem] = (target, draft, queries)
