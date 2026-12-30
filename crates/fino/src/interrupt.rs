@@ -12,13 +12,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::event_loop::SleepWaker;
+use crate::{ScriptExit, event_loop::SleepWaker, stdlib};
 
 pub(crate) mod wake;
 
 const REQUESTED: u64 = 1;
 const PENDING: u64 = 2;
-const GENERATION_STEP: u64 = 4;
+const EXITING: u64 = 4;
+const GENERATION_STEP: u64 = 8;
 const DEADLINE_HOOK_INTERVAL: Duration = Duration::from_millis(25);
 // Once a deadline has expired, the timer keeps waking the VM this often so a
 // caught expiry is raised again after DEADLINE_HOOK_INTERVAL.
@@ -29,7 +30,8 @@ const VM_HOOK_KEY: &str = "fino::interrupt_hook";
 struct State {
     owner: Mutex<Owner>,
     // Zero when idle. The upper bits identify the operation, the lower bits
-    // record sticky cancellation and a request still to be delivered.
+    // record sticky cancellation, a request still to be delivered, and a
+    // script that has asked to exit.
     active: AtomicU64,
     // Wakes an event loop that sleeps while the operation waits.
     loop_wake: wake::LoopWake,
@@ -39,6 +41,7 @@ struct State {
 struct Owner {
     thread: Option<ThreadId>,
     generation: u64,
+    exit: Option<ScriptExit>,
 }
 
 /// A thread-safe handle to request interruption of the current runtime operation.
@@ -116,6 +119,11 @@ impl InterruptHandle {
     /// and at most one non-blocking `write` to a descriptor the handle owns,
     /// takes no lock, allocates nothing and leaves `errno` as it found it.
     pub fn request(&self) -> bool {
+        self.post(REQUESTED | PENDING)
+    }
+
+    /// Record `bits` on the active operation and wake its VMs.
+    fn post(&self, bits: u64) -> bool {
         let start = self.0.active.load(Ordering::Acquire);
         if start == 0 {
             return false;
@@ -130,7 +138,7 @@ impl InterruptHandle {
         while state / GENERATION_STEP == start / GENERATION_STEP {
             match self.0.active.compare_exchange_weak(
                 state,
-                state | REQUESTED | PENDING,
+                state | bits,
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             ) {
@@ -157,11 +165,11 @@ impl InterruptHandle {
         self.0.active.load(Ordering::Acquire) & REQUESTED != 0
     }
 
-    /// Whether [`Self::check`] is certain to pass: no interrupt is requested
-    /// and the operation on this thread has no deadline. A caller on a hot
-    /// path asks this first and leaves the rest to `check`.
+    /// Whether [`Self::check`] is certain to pass: no exit or interrupt is
+    /// pending and the operation on this thread has no deadline. A caller on
+    /// a hot path asks this first and leaves the rest to `check`.
     pub(crate) fn is_quiet(&self) -> bool {
-        self.0.active.load(Ordering::Acquire) & REQUESTED == 0
+        self.0.active.load(Ordering::Acquire) & (REQUESTED | EXITING) == 0
             && ACTIVE.with_borrow(|active| {
                 active
                     .as_ref()
@@ -200,8 +208,53 @@ impl InterruptHandle {
         }
     }
 
-    /// Check interruption and the caller's deadline in a cooperative callback.
+    /// Record that the script asked to exit and return the error to raise.
+    /// The first exit of an operation is kept. An operation that is already
+    /// interrupted stays interrupted.
+    pub(crate) fn exit(&self, exit: ScriptExit) -> mlua::Error {
+        let mut owner = self.0.owner.lock().unwrap();
+        if owner.thread != Some(thread::current().id()) {
+            // The host called the VM outside an operation. Only the error carries the exit.
+            return mlua::Error::external(exit);
+        }
+        if self.is_requested() {
+            return mlua::Error::external(Interrupted);
+        }
+        let exit = owner.exit.get_or_insert(exit).clone();
+        // Wake the VM as a request does, so its next safepoint raises the exit again.
+        self.post(EXITING);
+        mlua::Error::external(exit)
+    }
+
+    fn is_exiting(&self) -> bool {
+        self.0.active.load(Ordering::SeqCst) & EXITING != 0
+    }
+
+    fn check_exit(&self) -> mlua::Result<()> {
+        if self.is_exiting()
+            && let Some(exit) = &self.0.owner.lock().unwrap().exit
+        {
+            return Err(mlua::Error::external(exit.clone()));
+        }
+        Ok(())
+    }
+
+    /// Take the exit a script asked for in the current operation. The
+    /// operation can then run more code. A host that calls several scripts in
+    /// one [`Self::run`] uses this to end only the script that asked. Returns
+    /// nothing on a thread that does not run the operation.
+    pub fn take_exit(&self) -> Option<ScriptExit> {
+        let mut owner = self.0.owner.lock().unwrap();
+        if owner.thread != Some(thread::current().id()) {
+            return None;
+        }
+        self.0.active.fetch_and(!EXITING, Ordering::AcqRel);
+        owner.exit.take()
+    }
+
+    /// Check a script's exit, interruption and the caller's deadline in a cooperative callback.
     pub fn check(&self) -> mlua::Result<()> {
+        self.check_exit()?;
         let state = self.0.active.load(Ordering::Acquire);
         if state & REQUESTED != 0 {
             self.take_pending(state);
@@ -216,7 +269,9 @@ impl InterruptHandle {
     ///
     /// The VM's interrupt callback stays unset while nothing is due, so Luau
     /// safepoints cost one pointer test. A request for this handle and the
-    /// deadline timer set the callback, and its next call clears it again.
+    /// deadline timer set the callback, and its next call clears it again. A
+    /// script's exit sets it too, and it stays set until the operation ends or
+    /// the host takes the exit.
     /// Replacing or removing the VM's interrupt through mlua disconnects the
     /// handle. To remove it while another thread may still request an
     /// interrupt or a deadline may expire, call [`Self::remove_vm_hook`].
@@ -224,15 +279,16 @@ impl InterruptHandle {
         let vm = Arc::new(VmHook::default());
         let handle = self.clone();
         let hook = VmHookGuard(vm.clone());
-        lua.set_interrupt(move |_| {
+        lua.set_interrupt(move |lua| {
             // Clear the callback before reading what is pending. Without the
             // timer, keep it set so an active deadline is polled as before.
-            if !(timer_unavailable() && Self::active_deadline().is_some()) {
+            // Also keep it set for an exit, which every safepoint raises.
+            if !(handle.is_exiting() || timer_unavailable() && Self::active_deadline().is_some()) {
                 #[cfg(test)]
                 tests::queue_slow_stores();
                 hook.0.disarm();
             }
-            handle.hook()
+            handle.hook(lua)
         });
         // Luau frees the callback slot when the VM closes. A value in its
         // registry is collected before that, which detaches the slot in time.
@@ -242,9 +298,9 @@ impl InterruptHandle {
             .and_then(|guard| lua.set_named_registry_value(VM_HOOK_KEY, guard));
         if guard.is_ok() {
             vm.attach(lua, Arc::as_ptr(&self.0));
-            // A request made before the VM was connected is still to be
+            // A request or exit made before the VM was connected is still to be
             // delivered. Without the timer, so is a deadline already running.
-            if self.0.active.load(Ordering::SeqCst) & PENDING != 0
+            if self.0.active.load(Ordering::SeqCst) & (PENDING | EXITING) != 0
                 || timer_unavailable() && Self::active_deadline().is_some()
             {
                 vm.wake();
@@ -273,7 +329,14 @@ impl InterruptHandle {
         }
     }
 
-    fn hook(&self) -> mlua::Result<mlua::VmState> {
+    fn hook(&self, lua: &mlua::Lua) -> mlua::Result<mlua::VmState> {
+        // Raise a script's exit again at every safepoint, so a function that
+        // caught it stops at its next call, loop step or return. A shipped
+        // module that catches an error is left to restore its own state. It
+        // may handle the error, so this check applies again in its caller.
+        if self.is_exiting() && !stdlib::is_running(lua) {
+            self.check_exit()?;
+        }
         // The callback has cleared its wake. See `request` for the ordering.
         if self.take_pending(self.0.active.load(Ordering::SeqCst)) {
             return Err(mlua::Error::external(Interrupted));
@@ -327,7 +390,10 @@ impl InterruptHandle {
         f: impl FnOnce() -> mlua::Result<T>,
     ) -> mlua::Result<T> {
         let operation = self.enter(deadline)?;
-        let result = f()?;
+        let result = f();
+        // An exit replaces a successful return and any later error.
+        self.check_exit()?;
+        let result = result?;
         operation.finish()?;
         Ok(result)
     }
@@ -342,6 +408,7 @@ impl InterruptHandle {
                 .checked_add(GENERATION_STEP)
                 .ok_or_else(|| mlua::Error::runtime("interrupt generation exhausted"))?;
             owner.thread = Some(thread);
+            owner.exit = None;
             self.0.active.store(owner.generation, Ordering::Release);
         } else if owner.thread != Some(thread) {
             return Err(mlua::Error::runtime(
@@ -407,6 +474,7 @@ impl Drop for Operation {
             let mut owner = self.handle.0.owner.lock().unwrap();
             self.handle.0.active.store(0, Ordering::Release);
             owner.thread = None;
+            owner.exit = None;
         }
     }
 }
@@ -757,6 +825,7 @@ mod tests {
 
     #[test]
     fn nested_operations_share_the_owner_and_concurrent_operations_are_rejected() {
+        let lua = mlua::Lua::new();
         let handle = InterruptHandle::default();
         let result = handle.run(|| {
             handle.run(|| Ok(()))?;
@@ -775,7 +844,7 @@ mod tests {
                     .unwrap();
             });
             // A clone can observe the interrupt without consuming the owner's delivery.
-            assert!(handle.hook().is_err());
+            assert!(handle.hook(&lua).is_err());
             assert!(handle.is_requested());
             Ok(())
         });
@@ -819,6 +888,7 @@ mod tests {
 
     #[test]
     fn deadline_delivery_leaves_time_to_unwind_and_rearms_the_hook() {
+        let lua = mlua::Lua::new();
         let at = Instant::now();
         let deadline = Deadline {
             at,
@@ -835,17 +905,18 @@ mod tests {
         let error = operation.finish().unwrap_err();
         assert!(error.downcast_ref::<DeadlineExceeded>().is_some());
         drop(operation);
-        assert!(matches!(handle.hook(), Ok(mlua::VmState::Continue)));
+        assert!(matches!(handle.hook(&lua), Ok(mlua::VmState::Continue)));
     }
 
     #[test]
     fn an_interrupt_takes_precedence_at_an_expired_deadline() {
+        let lua = mlua::Lua::new();
         let handle = InterruptHandle::default();
         let operation = handle.enter(Some(Instant::now())).unwrap();
         assert!(handle.request());
         assert!(
             handle
-                .hook()
+                .hook(&lua)
                 .err()
                 .unwrap()
                 .downcast_ref::<Interrupted>()
@@ -858,6 +929,50 @@ mod tests {
                 .downcast_ref::<Interrupted>()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn the_first_of_an_interrupt_and_an_exit_ends_the_operation() {
+        let handle = InterruptHandle::default();
+        let exit = |status| ScriptExit::new(status, None);
+        let result = handle.run::<()>(|| {
+            let first = handle.exit(exit(3));
+            assert!(handle.request());
+            handle.exit(exit(4));
+            thread::scope(|scope| {
+                assert_eq!(scope.spawn(|| handle.take_exit()).join().unwrap(), None);
+            });
+            assert_eq!(ScriptExit::from_error(&first), Some(&exit(3)));
+            Err(mlua::Error::runtime("later failure"))
+        });
+        let error = result.unwrap_err();
+        assert_eq!(ScriptExit::from_error(&error), Some(&exit(3)), "{error}");
+
+        let result = handle.run(|| {
+            assert!(handle.request());
+            assert!(handle.exit(exit(3)).downcast_ref::<Interrupted>().is_some());
+            Ok(())
+        });
+        assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
+        assert!(handle.run(|| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn a_pending_exit_or_interrupt_is_never_quiet() {
+        let handle = InterruptHandle::default();
+        let result = handle.run(|| {
+            assert!(handle.is_quiet());
+            handle.exit(ScriptExit::new(3, None));
+            assert!(!handle.is_quiet());
+            assert!(handle.check().is_err());
+            handle.take_exit();
+            assert!(handle.is_quiet());
+            handle.check()?;
+            assert!(handle.request());
+            assert!(!handle.is_quiet());
+            Ok(())
+        });
+        assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
     }
 
     #[test]

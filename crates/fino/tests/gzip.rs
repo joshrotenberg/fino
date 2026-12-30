@@ -79,6 +79,32 @@ fn bounds_output_across_members_and_validates_the_last_trailer() -> mlua::Result
     let decoded: LuaString = decompress.call(member.clone())?;
     assert_eq!(decoded.as_bytes().as_ref(), raw.as_slice());
     let one: LuaString = compress.call("x")?;
+    let one_bytes = one.as_bytes();
+    for junk in [b"\0\0".as_slice(), &[0; 12], b"\x1f\x00", b"tail"] {
+        let input = [one_bytes.as_ref(), junk].concat();
+        let error = decompress
+            .call::<Value>(lua.create_string(input)?)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("gzip.decompress: trailing data after gzip stream"),
+            "{junk:?}: {error}"
+        );
+    }
+
+    let second: LuaString = compress.call("yz")?;
+    let second_bytes = second.as_bytes();
+    let mixed = [
+        empty.as_ref(),
+        one_bytes.as_ref(),
+        empty.as_ref(),
+        second_bytes.as_ref(),
+        empty.as_ref(),
+    ]
+    .concat();
+    assert_eq!(decompress.call::<String>(lua.create_string(mixed)?)?, "xyz");
+
     let joined = [member.as_bytes().as_ref(), one.as_bytes().as_ref()].concat();
     let error = decompress
         .call::<Value>(lua.create_string(joined)?)
@@ -92,14 +118,26 @@ fn bounds_output_across_members_and_validates_the_last_trailer() -> mlua::Result
 
     // A shortened footer or an incorrect ISIZE in the second member invalidates
     // the entire result, even though the first member was decoded successfully.
-    let two = [one.as_bytes().as_ref(), one.as_bytes().as_ref()].concat();
+    let two = [one_bytes.as_ref(), second_bytes.as_ref()].concat();
+    let mut wrong_header = two.clone();
+    wrong_header[one_bytes.len() + 2] = 0; // Unsupported compression method.
+    let mut wrong_crc = two.clone();
+    wrong_crc[two.len() - 8] ^= 1;
     let mut wrong_size = two.clone();
     *wrong_size.last_mut().unwrap() ^= 1;
-    for bad in [wrong_size.as_slice(), &two[..two.len() - 1]] {
+    let checksum = "gzip.decompress: corrupt gzip stream does not have a matching checksum";
+    for (bad, expected) in [
+        (wrong_header.as_slice(), invalid),
+        (wrong_crc.as_slice(), checksum),
+        (wrong_size.as_slice(), checksum),
+        (&two[..one_bytes.len() + 1], eof.as_str()),
+        (&two[..one_bytes.len() + 2], eof.as_str()),
+        (&two[..two.len() - 1], eof.as_str()),
+    ] {
         let err = decompress
             .call::<Value>(lua.create_string(bad)?)
             .unwrap_err();
-        assert!(err.to_string().contains("gzip.decompress:"), "{err}");
+        assert!(err.to_string().contains(expected), "{bad:?}: {err}");
     }
     for (f, input, expected) in [
         (

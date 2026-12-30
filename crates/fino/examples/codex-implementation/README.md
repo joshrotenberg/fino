@@ -50,7 +50,7 @@ that the operator handles review and publication.
 The launcher requests approval policy `never` at both CLI levels, disables
 both multi-agent features, apps, plugins, hooks and web search, and ignores Codex
 rules. The Codex subprocess has an eight-minute deadline. An optional fourth
-argument sets a shorter deadline in milliseconds. A deadline, output-limit
+argument sets a shorter deadline in seconds. A deadline, output-limit
 failure, nonzero child exit, partial stdin transfer or missing completion
 causes a nonzero Fino exit without a success receipt. Inspect the worktree
 after failures because changes made before interruption can remain.

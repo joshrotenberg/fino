@@ -14,7 +14,7 @@ use std::{
 };
 
 use fino::{
-    DeadlineExceeded, InterruptHandle, Interrupted,
+    DeadlineExceeded, InterruptHandle, Interrupted, ScriptExit,
     mlua::{self, Function, Lua, chunk::Compiler, ffi},
 };
 
@@ -149,6 +149,109 @@ end"#
     let native = native_codegen();
     assert_eq!(stages[..2], [(0, native), (1, native)]);
     assert_eq!(stages[2].0, 2);
+    Ok(())
+}
+
+/// Run the function that `source` returns. It gets `leave`, which exits with
+/// status 7, and `reached`.
+fn exit_status(host: &Host, source: &str) -> mlua::Result<(u8, Vec<String>)> {
+    let ctx = fino::standard_context(&host.lua, host.interrupt.clone())?;
+    let exit: Function = ctx.get::<mlua::Table>("process")?.get("exit")?;
+    let leave = host
+        .lua
+        .load("local exit = ... return function() exit(7) end")
+        .call::<Function>(exit)?;
+    let reached = Rc::new(RefCell::new(Vec::new()));
+    let record = reached.clone();
+    let reached_now = host.lua.create_function(move |_, step: String| {
+        record.borrow_mut().push(step);
+        Ok(())
+    })?;
+    let script: Function = host.lua.load(source).eval()?;
+    let started = Instant::now();
+    let error = host
+        .interrupt
+        .run(|| script.call::<()>((leave, reached_now)))
+        .unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let status = ScriptExit::from_error(&error).expect("exit").status();
+    // The callback goes away again once no exit is recorded.
+    host.interrupt
+        .run(|| host.lua.load("return 7").eval::<i64>())?;
+    assert!(!callback_is_set(&host.lua));
+    let reached = reached.borrow().clone();
+    Ok((status, reached))
+}
+
+#[test]
+fn a_swallowed_exit_is_raised_again_in_native_and_interpreted_loops() -> mlua::Result<()> {
+    let host = host()?;
+    // Swallow an ordinary error first and report how the function goes on.
+    // Luau looks up a global in the interpreter here and stays there, so the
+    // native case uses locals only.
+    for (swallow, native) in [
+        ("resume(create(failing))", native_codegen()),
+        ("pcall(failing)", false),
+    ] {
+        let source = format!(
+            r#"--!native
+            local probe, resume, create = native_probe, coroutine.resume, coroutine.create
+            local function failing() error("ordinary") end
+            return function(leave, reached)
+                local failing = failing
+                {swallow}
+                reached(if probe() then "native" else "interpreted")
+                failing = leave
+                {swallow}
+                local total = 0
+                while true do total += 1 end
+            end"#
+        );
+        let (status, reached) = exit_status(&host, &source)?;
+        assert_eq!(status, 7);
+        let expected = if native { "native" } else { "interpreted" };
+        assert_eq!(reached, [expected], "{swallow}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_exit_is_raised_again_each_time_it_is_swallowed() -> mlua::Result<()> {
+    let host = host()?;
+    let source = r#"
+        return function(leave, reached)
+        local function inner()
+            pcall(leave)
+            reached("after the first")
+        end
+        local function outer()
+            pcall(inner)
+            reached("after the second")
+        end
+        pcall(outer)
+        reached("after the third")
+        end"#;
+    let (status, reached) = exit_status(&host, source)?;
+    assert_eq!(status, 7);
+    assert!(reached.is_empty(), "{reached:?}");
+    Ok(())
+}
+
+#[test]
+fn an_exit_recorded_before_the_vm_is_connected_is_still_raised() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let interrupt = InterruptHandle::default();
+    let ctx = fino::standard_context(&lua, interrupt.clone())?;
+    let exit: Function = ctx.get::<mlua::Table>("process")?.get("exit")?;
+    let error = interrupt
+        .run(|| {
+            assert!(exit.call::<()>(7).is_err());
+            interrupt.install_vm_hook(&lua);
+            assert!(lua.load("while true do end").exec().is_err());
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(ScriptExit::from_error(&error).expect("exit").status(), 7);
     Ok(())
 }
 

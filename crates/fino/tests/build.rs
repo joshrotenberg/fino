@@ -222,7 +222,7 @@ local io = require("@fino/io")
 local process = require("@fino/process")
 
 local ctx, argv = host.arguments(...)
-local child = process.run(ctx, {"fino-standalone-peer", argv[1]}, {timeout_ms = 2000})
+local child = process.run(ctx, {"fino-standalone-peer", argv[1]}, {timeout = 2})
 assert(not child.success and child.status == 7 and child.signal == nil)
 io.write(ctx, assert(child.stdout))
 io.write_error(ctx, assert(child.stderr))
