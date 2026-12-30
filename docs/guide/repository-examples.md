@@ -144,7 +144,7 @@ In the first run, the child prints its start lines, waits a second, and prints i
 
 ## Build and move line-total
 
-From a release build, try line-total with the runner and inputs copied outside the checkout.
+From a release build, try line-total with the runner and inputs copied outside the checkout. A runner built with `--profile dist` (in `target/dist`) is a third smaller, and so is each executable it builds.
 
 <!-- sample: checkout -->
 

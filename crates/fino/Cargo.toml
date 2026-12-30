@@ -44,7 +44,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 rustyline = { version = "19.0", default-features = false }
 saphyr-parser = "0.4"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.10"
 socket2 = "0.6"
 tempfile = "3"
@@ -76,6 +76,10 @@ libsui = "0.16.4"
 object = { version = "0.36.3", default-features = false, features = ["read_core", "macho", "std"] }
 
 [build-dependencies]
-cc = { version = "1", features = ["parallel"] }
+# The build script links the analyzer archive of an earlier run with
+# `emit_link_directives` and reads `Tool::get_envs`, which cc 1.7 added.
+cc = { version = "1.7", features = ["parallel"] }
 luau0-src = "=0.24.1"
+# Compiles the standard modules with the compiler that the VM links.
+mlua = { version = "=0.12.3", features = ["luau"] }
 sha2 = "0.10"

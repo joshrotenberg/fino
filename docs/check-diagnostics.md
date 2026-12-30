@@ -75,6 +75,38 @@ Fino now exits `0` and writes this report to stdout.
 {"ok":true,"diagnostics":[]}
 ```
 
+## Option keys and module functions
+
+Luau accepts a table with extra fields where a table type is expected. Fino's checker is stricter about the option tables of its standard modules, because an unknown key there is a mistake. It is an error in strict and nonstrict files, including files with no mode line.
+
+Most providers also reject the key when the script runs. `tcp.connect`, the `mcp` functions and the settings of `@fino/lua-wrapper-host` ignore it, so for them this check is the only warning. `tcp.connect(ctx, scope, host, port, {ssl = true})` connects without TLS, because the option is `tls`.
+
+```luau
+process.run(ctx, argv, {timeout = 1000})
+```
+
+```text
+main.luau:6:25: TypeError: Unknown option 'timeout'. Did you mean 'timeout_ms'? Accepted options: cwd, env, input, max_output, stderr, stdout, timeout_ms
+```
+
+The check covers a table literal with a known option type: a call argument, a nested option table, an annotated local such as `local options: process.RunOptions = {...}`, a return value with an annotated type, and either branch of an `if` expression. The check does not cover:
+
+- A table that is stored in an unannotated variable first, passed through `pcall`, `table.freeze` or another function, or written as `given or {timeout = 1}` in an argument. A strict file still gets the analyzer's general type error for some of these. In a nonstrict file only the provider can report the key.
+- Computed keys such as `{[name] = 1}`.
+- A context or module value typed as `any`.
+- Files with `--!nocheck`.
+- Record types that are not option tables, such as an HTTP header or an agent request.
+
+Cast the literal with `:: any` to skip the check, for a host whose provider accepts more keys.
+
+In a strict file, a name that a standard module does not export is reported with the module and the closest export.
+
+```text
+main.luau:5:1: TypeError: Module '@fino/io' has no 'write_lin'. Did you mean 'write_line'?
+```
+
+[Diagnostic tests](../crates/fino/tests/check_stdlib.rs)
+
 ## Diagnostic fields and Rust API
 
 Each diagnostic carries `severity`, `code`, and `message`. A known source file adds `path`, and an authored source location adds `range`. A failed file open reports the path alongside the error details. The message contains the analyzer's complete diagnostic text, including any continuation lines.
