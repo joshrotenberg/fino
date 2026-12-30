@@ -131,7 +131,7 @@ end
 ```
 
 - `next()` yields for one event or returns `nil` at EOF. A stream supports one pending read. Cancelling that reader task allows another task in the same scope to continue from the buffered data. Each event exposes `event` (default `"message"`), `data`, and the current `id`. The decoder handles split UTF-8, an initial BOM, LF, CRLF, and CR. It replaces malformed UTF-8, joins multiline data with newlines, and discards the unfinished event at EOF.
-- `last_event_id()` exposes the ID committed by the last complete event block. `retry_ms()` exposes the latest valid retry interval as an exact Luau integer, up to `2^53 - 1`. Callers can use these values to open another stream, including passing `Last-Event-ID` in the request headers.
+- `last_event_id()` exposes the ID committed by the last complete event block. `retry()` exposes the latest valid retry interval in seconds, or `nil` when the server sent none. The protocol sends whole milliseconds, up to `2^53 - 1`. `scope.wait(stream.retry() or 3)` waits before the next attempt. Callers can use these values to open another stream, including passing `Last-Event-ID` in the request headers.
 - `close()` releases the HTTP response and discards buffered event data. The owning scope also releases the response on a deadline or cancellation. The decoder limits each raw line and the assembled data buffer to 1 MiB, including the newlines between data fields.
 
 [Event-stream specification](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) · [CLI and embedding fixture](../crates/fino/examples/sse-loopback.luau)

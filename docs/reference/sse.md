@@ -35,7 +35,7 @@ Type name in a script: `sse.Stream`.
 - `read Stream.next(): Event?`
 - `read Stream.close(): ()`
 - `read Stream.last_event_id(): string`
-- `read Stream.retry_ms(): number?`
+- `read Stream.retry(): number?`
 
 ### type Event
 

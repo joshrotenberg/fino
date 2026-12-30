@@ -150,7 +150,7 @@ The child prints its start lines, waits a second, and prints its finish line bef
 <!-- sample: same-directory fails=1 -->
 
 ```sh
-FINO_DEMO_TIMEOUT_MS=200 fino tasks run stream
+FINO_DEMO_TIMEOUT=0.2 fino tasks run stream
 ```
 
 <!-- sample: stderr -->
