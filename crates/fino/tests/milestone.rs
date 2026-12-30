@@ -7,6 +7,19 @@ use mlua::{Function, Lua, Table};
 #[path = "fixtures/native_execution.rs"]
 mod native_execution;
 
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total")
 }
@@ -35,15 +48,20 @@ fn success(output: Output) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// The stdout of a run whose output a script wrote with `print`.
+fn printed(output: Output) -> String {
+    String::from_utf8(lf(success(output).as_bytes())).unwrap()
+}
+
 #[test]
 fn cli_runs_the_default_and_selected_exports() {
     let dir = example();
     assert_eq!(
-        success(fino(&dir, &["main.luau", "coffee"])),
+        printed(fino(&dir, &["main.luau", "coffee"])),
         "coffee 18.00\n"
     );
     assert_eq!(
-        success(fino(
+        printed(fino(
             &dir,
             &["task", "main.luau", "echo-args", "--help", "--"]
         )),
@@ -73,7 +91,7 @@ fn entry_symlinks_resolve_imports_relative_to_the_target() {
     std::os::unix::fs::symlink("actual/main.luau", dir.join("linked.luau")).unwrap();
     fs::write(dir.join("rows.luau"), "error('used the wrong import')").unwrap();
     assert_eq!(success(fino(dir, &["check", "linked.luau"])), "");
-    assert_eq!(success(fino(dir, &["linked.luau"])), "tea 18.00\n");
+    assert_eq!(printed(fino(dir, &["linked.luau"])), "tea 18.00\n");
 }
 
 #[test]
@@ -182,7 +200,7 @@ fn strict_luau_checks_an_exported_row_and_its_mapped_numbers() {
     let source = fs::read_to_string(&caller).unwrap();
 
     assert_eq!(success(fino(dir, &["check", "caller.luau"])), "");
-    assert_eq!(success(fino(dir, &["caller.luau"])), "12, 14\n");
+    assert_eq!(printed(fino(dir, &["caller.luau"])), "12, 14\n");
 
     let as_string = source.replace("local first: number", "local first: string");
     assert_ne!(as_string, source);
@@ -263,7 +281,7 @@ fn handwritten_imports_keep_their_type_checking_modes() {
 fn untyped_lua_rows_are_validated_before_mapping() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/type-exports");
     assert_eq!(success(fino(&dir, &["check", "from-lua.luau"])), "");
-    assert_eq!(success(fino(&dir, &["from-lua.luau"])), "12\n");
+    assert_eq!(printed(fino(&dir, &["from-lua.luau"])), "12\n");
     for (case, line, message) in [
         ("bad-price", 9, "row.price must be a number"),
         ("missing-quantity", 10, "row.quantity must be a number"),
@@ -363,7 +381,7 @@ end}"#,
     let marker = dir.join("ran");
     assert_eq!(success(fino(dir, &["check", "tool.luau"])), "");
     assert!(!marker.exists(), "checking ran the task's process");
-    assert_eq!(success(fino(dir, &["tool.luau"])), "initializing tool\n0\n");
+    assert_eq!(printed(fino(dir, &["tool.luau"])), "initializing tool\n0\n");
     assert!(
         marker.is_file(),
         "running the same entry should launch its process"

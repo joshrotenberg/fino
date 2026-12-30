@@ -1,0 +1,54 @@
+job = "Reports and encoding"
+
+[[case]]
+name = "pads the columns"
+args = ["prices.csv"]
+files = { "prices.csv" = "name,no\r\ncrème,2.50\r\ntea,4\r\n" }
+stdout = """
+| name  | no   |
+| ----- | ---- |
+| crème | 2.50 |
+| tea   | 4    |
+"""
+
+[[case]]
+name = "bars, line breaks and missing cells"
+args = ["prices.csv"]
+files = { "prices.csv" = "a,b\n\"x|y\",\"one\ntwo\"\nz\n" }
+stdout = """
+| a    | b          |
+| ---- | ---------- |
+| x\\|y | one<br>two |
+| z    |            |
+"""
+
+[[case]]
+name = "header only"
+args = ["prices.csv"]
+files = { "prices.csv" = "a,name\n" }
+stdout = "| a   | name |\n| --- | ---- |\n"
+
+[[case]]
+name = "row with too many cells"
+args = ["prices.csv"]
+files = { "prices.csv" = "a,b\n1,2\n1,2,3\n" }
+status = 1
+stderr_contains = "prices.csv: row 3 has 3 fields, the header has 2"
+
+[[case]]
+name = "empty file"
+args = ["prices.csv"]
+files = { "prices.csv" = "" }
+status = 1
+stderr_contains = "prices.csv has no header row"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: text-table.luau FILE\n"
+
+[[case]]
+name = "other line breaks in a cell"
+args = ["prices.csv"]
+files = { "prices.csv" = "a,b\n\"1\r2\",\"3\r\n4\"\n" }
+stdout = "| a      | b      |\n| ------ | ------ |\n| 1<br>2 | 3<br>4 |\n"

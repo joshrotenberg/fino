@@ -251,11 +251,14 @@ impl ModuleSource {
         let path = id.as_ref();
         let chunk_name = format!("@{}", path.display());
         let environment = module_environment(lua, id, files)?;
-        let chunk = lua
-            .load(self.luau())
-            .set_mode(ChunkMode::Text)
-            .set_name(&chunk_name);
-        let function = load_chunk(lua, chunk, &environment)?;
+        let prebuilt = match id {
+            ModuleId::Standard(module) => stdlib::prebuilt(lua, *module, self.luau()),
+            _ => None,
+        };
+        let function = stdlib::load_prebuilt(prebuilt, self.luau(), |code, mode: ChunkMode| {
+            let chunk = lua.load(code).set_mode(mode).set_name(&chunk_name);
+            load_chunk(lua, chunk, &environment)
+        })?;
         introspection::remember(lua, &environment, &chunk_name, self.luau())?;
         if let ModuleId::File(path) = id {
             // Release the app data borrow before invoking caller code.
@@ -400,7 +403,8 @@ impl SourceFiles {
     }
 
     pub fn resolve(&self, importer: &ModuleId, spec: &str) -> Result<ModuleId, String> {
-        if let Some(module) = stdlib::Module::named(spec) {
+        let standard = stdlib::Module::named(spec).filter(|module| !module.hidden_from(importer));
+        if let Some(module) = standard {
             if let Some(namespace) = module.namespace() {
                 self.namespaces
                     .require(namespace, self.candidates.is_some())?;
@@ -647,7 +651,13 @@ fn eval_module(
         if source.is_script() {
             return Err(Error::runtime(script_import_error(path)));
         }
-        let mut values: MultiValue = source.function(lua, id, files)?.call(())?;
+        let function = {
+            let _interpreted = matches!(id, ModuleId::Standard(_))
+                .then(|| stdlib::interpreting(lua, source.luau()))
+                .flatten();
+            source.function(lua, id, files)?
+        };
+        let mut values: MultiValue = function.call(())?;
         if values.len() > 1 {
             return Err(Error::runtime(format!(
                 "{}: module must return a single export",
@@ -672,7 +682,9 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
     let importer = id.clone();
     let files = files.clone();
     let require = lua.create_function(move |lua, spec: String| {
-        if spec.starts_with('@') && stdlib::Module::named(&spec).is_none() {
+        let known =
+            stdlib::Module::named(&spec).is_some_and(|module| !module.hidden_from(&importer));
+        if spec.starts_with('@') && !known {
             let result = lua
                 .globals()
                 .get::<Function>("require")
@@ -691,17 +703,26 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
             .map_err(|e| Error::runtime(format!("{}: {e}", importer.as_ref().display())))?;
         eval_with_sources(lua, &id, &files)
     })?;
-    environment_with_require(lua, require)
+    let environment = environment_with_require(lua, require)?;
+    if matches!(id, ModuleId::Standard(_)) {
+        stdlib::mark_environment(lua, &environment)?;
+    }
+    Ok(environment)
 }
 
 pub(crate) fn environment_with_require(lua: &Lua, require: Function) -> mlua::Result<Table> {
-    let env = lua.create_table()?;
-    let globals = lua.globals();
-    let meta = lua.create_table()?;
-    meta.raw_set("__index", &globals)?;
-    env.set_metatable(Some(meta))?;
+    let env = empty_environment(lua)?;
     env.raw_set("require", require)?;
     // `load_chunk` decides whether the chunk may use Luau's builtin fast paths.
+    Ok(env)
+}
+
+/// An environment of its own that reads the VM's globals.
+pub(crate) fn empty_environment(lua: &Lua) -> mlua::Result<Table> {
+    let env = lua.create_table()?;
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", lua.globals())?;
+    env.set_metatable(Some(meta))?;
     Ok(env)
 }
 

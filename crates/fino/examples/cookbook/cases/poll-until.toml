@@ -1,0 +1,122 @@
+job = "Concurrency and time"
+
+[[case]]
+name = "prints each new status until done"
+args = ["{http}/jobs/1", "30", "0.01"]
+stdout = "queued\nrunning\ndone\n"
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"queued"}'
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"running"}'
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"running"}'
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"done"}'
+
+[[case]]
+name = "job that fails"
+args = ["{http}/jobs/1"]
+http = [{ path = "/jobs/1", body = '{"status":"failed"}' }]
+status = 1
+stdout = "failed\n"
+stderr = "the job at {http}/jobs/1 failed\n"
+
+[[case]]
+name = "deadline"
+args = ["{http}/jobs/1", "0.5", "0.05"]
+http = [{ path = "/jobs/1", body = '{"status":"running"}' }]
+status = 124
+stdout = "running\n"
+stderr = "{http}/jobs/1 was not done in 0.5 s, last job status: \"running\", last answer: status 200\n"
+
+[[case]]
+name = "deadline during a request"
+args = ["{http}/jobs/1", "0.2"]
+http = [{ path = "/jobs/1", delay_ms = 1000 }]
+status = 124
+stderr = "{http}/jobs/1 was not done in 0.2 s, last job status: \"\", last answer: none\n"
+
+[[case]]
+name = "no status"
+args = ["{http}/jobs/1"]
+http = [{ path = "/jobs/1", body = "[]" }]
+status = 1
+stderr_contains = '/jobs/1 has no text in the field "status"'
+
+[[case]]
+name = "error status"
+args = ["{http}/jobs/1"]
+http = [{ path = "/jobs/1", status = 404 }]
+status = 1
+stderr_contains = "/jobs/1 returned 404"
+
+[[case]]
+name = "goes on after a server error"
+args = ["{http}/jobs/1", "30", "0.01"]
+stdout = "unknown\ndone\n"
+[[case.http]]
+path = "/jobs/1"
+status = 503
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"unknown"}'
+[[case.http]]
+path = "/jobs/1"
+status = 500
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"done"}'
+
+# A closed port on Windows takes about 2 s to refuse, so no poll ends in this time there.
+[[case]]
+name = "port that stays closed"
+platforms = ["linux", "macos"]
+args = ["http://127.0.0.1:{closed_port}/", "0.3", "0.05"]
+status = 124
+stderr_contains = "was not done in 0.3 s, last job status: \"\", last answer: @fino/http: connect: "
+
+# The setup run may ask only once in its 0.3 s. A second request would get "done" and end with status 0.
+[[case]]
+name = "waits for the interval"
+platforms = ["linux", "macos"]
+args = ["{http}/jobs/1"]
+setup = [["sh", "-c", "! \"$0\" \"$1\" \"$2\" 0.3 5", "{fino}", "{script}", "{http}/jobs/1"]]
+stdout = "done\n"
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"running"}'
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"done"}'
+
+[[case]]
+name = "timeout below zero"
+args = ["{http}/jobs/1", "-1"]
+status = 2
+stderr = "usage: poll-until.luau URL [TIMEOUT_SECONDS] [INTERVAL_SECONDS]\n"
+
+[[case]]
+name = "URL that is not one"
+args = ["jobs/1"]
+status = 1
+stderr_contains = "@fino/http: invalid: "
+
+[[case]]
+name = "goes on after text that is not JSON"
+args = ["{http}/jobs/1", "30", "0.01"]
+stdout = "done\n"
+[[case.http]]
+path = "/jobs/1"
+body = "<h1>starting</h1>"
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"done"}'
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: poll-until.luau URL [TIMEOUT_SECONDS] [INTERVAL_SECONDS]\n"

@@ -86,6 +86,8 @@ On macOS arm64, Fino and Lune 0.11.2 decoded the same nested job configuration a
 
 Fino and Lune 0.11.2 found the same first Unicode match at byte positions 5 through 8, returned an empty match at the end of a multibyte string, returned nil on a miss and rejected an unclosed character class. The Fino API compiles the pattern on each call. Lune lets callers reuse a compiled expression through `regex.new(pattern):find(text)`. On macOS arm64, the Lute 1.0.0 probe verified resolution errors for `@std/regex`, `@lute/regex` and `@lune/regex`. [Shared workload](../crates/fino/examples/runtime-compat/regex-workload.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-regex.luau)
 
+Fino accepts counted repetitions such as `\w{3,32}` and `[\w.+-]{1,64}` with short inputs. The approximate compiled-size limit is 4 MiB through 256 KiB of input and falls inversely with input bytes to 1 MiB at the 1 MiB input limit. A compiled-size error suggests a narrower class such as `[A-Za-z0-9_]` when ASCII is sufficient. The ceiling depends on the compiled pattern, so there is no single maximum repetition count.
+
 ## Timestamp conversion
 
 On macOS arm64, Fino and Lune 0.11.2 parsed the same offset timestamps, including a leap day and the millisecond before the Unix epoch. Fino formatted UTC with `Z` and Lune used `+00:00`. Both parsed the pre-epoch string as −1 ms. Formatting −1 ms in Fino reproduced the instant. Lune’s `fromUnixTimestamp(-0.001)` produced the epoch. Lune accepted a four-digit fraction and exposed zero through `unixTimestampMillis` for an instant 0.1 ms after the epoch. Fino rejected that precision. The Lute 1.0.0 probe found clocks and durations in `@std/time` and `@lute/time`, and verified the absence of the probed timestamp converters and datetime modules. [Shared workload](../crates/fino/examples/runtime-compat/time-workload.luau) · [Lute probe](../crates/fino/examples/runtime-compat/lute-time.luau)
@@ -160,16 +162,16 @@ Lune uses its default recursive behavior for every call. Lute's recursive cases 
 
 ### File removal
 
-Fino `remove_file`, Lune 0.11.2 `removeFile`, and Lute 1.0.0 `remove` agreed on eight cases on macOS arm64. The verifier checked the entries left on disk and compared the file and directory target contents byte for byte.
+Fino `remove_file`, Lune 0.11.2 `removeFile`, and Lute 1.0.0 `remove` agreed on eight cases on macOS 27 arm64. The verifier checked the entries left on disk and compared the file and directory target contents byte for byte.
 
 | Cases | Result in all three runtimes |
 | --- | --- |
 | Regular file | Removed the file. |
 | Missing path or directory | Raised an error. The directory and its contents survived. |
 | Symlink to a file, directory, or missing target | Removed the link. Both existing targets were preserved, and the missing target stayed absent. |
-| Symlink to a file or directory with a trailing slash | Raised an error. The links and both targets were preserved. |
+| Symlink to a file or directory with a trailing slash | Raised an error. The links and both targets were preserved. macOS 15 differs for Lune and Lute, see below. |
 
-Fino validates trailing separators before calling the OS. Lune and Lute report filesystem errors for those paths.
+Fino validates trailing separators before calling the OS. Lune and Lute leave them to the kernel. Linux and macOS 27 report an error. On macOS 15, removing a file link with a trailing slash deletes the file that the link names and keeps the link.
 
 [Fino removal API](filesystem-operations.md#file-removal) · [Shared fixture](../crates/fino/examples/runtime-compat/remove-file-workload.luau)
 
@@ -288,7 +290,7 @@ Both `exec` implementations ran the same [strict seven-case fixture](../crates/f
 The adapter delegates to `ctx.process.run`. Fino's CLI grants access through the standard Unix provider. Embedded hosts can [grant their own provider](runtime-namespaces.md#captured-lune-processes) on other platforms. [Adapter tests](../crates/fino/tests/lune_process.rs) cover strict CLI checks and execution, a host-supplied `run` and rejection of source and bytecode bundles without the target VM grant.
 
 - **Live children.** Fino's scoped [`@fino/process.spawn`](../crates/fino/examples/runtime-compat/fino.luau) and Lune's [`@lune/process.create`](../crates/fino/examples/runtime-compat/lune.luau) read `ready`, replied, closed stdin, read the echo through EOF and collected a successful exit. Lute's `run` returns a completed result.
-- **Deadlines.** Fino's native `run` raised a timeout with `timeout_ms = 100`. A [separate Unix test](../crates/fino/tests/unix_process.rs#L581) verifies child reaping. Neither pinned upstream capture call has a deadline option. Lune exposes `kill` on its live `create` handle.
+- **Deadlines.** Fino's native `run` raised a timeout with `timeout = 0.1`. A [separate Unix test](../crates/fino/tests/unix_process.rs#L592) verifies child reaping. Neither pinned upstream capture call has a deadline option. Lune exposes `kill` on its live `create` handle.
 
 ## Scheduler and loopback HTTP
 

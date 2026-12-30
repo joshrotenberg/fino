@@ -2,12 +2,14 @@
 -- fino: script
 -- Read a JSON array of objects on stdin and keep the named fields.
 -- Usage: fino json-reshape.luau FIELD [FIELD ...] < input.json
+-- Replaces: `jq 'map({name, id})' rows.json` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-assert(#argv > 0, "usage: json-reshape.luau FIELD [FIELD ...] < input.json")
+if #argv == 0 then process.exit(ctx, 2, "usage: json-reshape.luau FIELD [FIELD ...] < input.json") end
 
 -- Stop at the JSON decoder's 16 MiB limit instead of buffering input it cannot accept.
 local chunks: {string} = {}

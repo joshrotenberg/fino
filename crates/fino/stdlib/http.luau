@@ -1,5 +1,6 @@
 --!strict
 local task = require("@fino/task-types")
+local check = require("@fino/context-check").check
 
 export type Header = {name: string, value: string}
 export type Headers = {Header}
@@ -74,6 +75,9 @@ type Direct = {
     read respond: (id: number, status: number, headers: Headers?) -> (),
     read write: (id: number, data: string, offset: number) -> number?,
     read finish: (id: number, guard: unknown) -> (),
+    -- Freezes a table this module has just built, for less than
+    -- `table.freeze` costs.
+    read seal: <T>(T) -> T,
 }
 type Listener = {
     read url: string,
@@ -127,6 +131,7 @@ local function await<T>(scope: task.Scope, poll: () -> T?, event: Event?): T
 end
 
 local function request(ctx: Context, scope: task.Scope, url: string, options: RequestOptions?): Response
+    check(ctx, "http", "http.request", true)
     local provider = assert(ctx.http, "host does not provide HTTP")
     local start = assert(provider.request, "host does not provide HTTP requests")
     local client = start(scope.resource_owner(), url, options)
@@ -202,23 +207,24 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
     local wait = scope.wait
     local drained = listener.drained
     local take, begin, send, finish = direct.take, direct.begin, direct.write, direct.finish
-    return function(): Exchange
+    local seal = direct.seal
+    return @native function(): Exchange
         owner()
         while true do
             local id, method, target, headers, body, guard = take()
             if id then
-                return table.freeze({
+                return seal({
                     method = method,
                     target = target,
                     headers = headers,
                     body = body,
-                    respond = function(status, fields): Writer
+                    respond = @native function(status, fields): Writer
                         owner()
                         if not begin(id, status, fields) then
                             direct.respond(id, status, fields)
                         end
-                        return table.freeze({
-                            write = function(data: string): boolean
+                        return seal({
+                            write = @native function(data: string): boolean
                                 owner()
                                 local offset = 0
                                 local size = #data
@@ -237,7 +243,7 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
                                     end
                                 end
                             end,
-                            close = function()
+                            close = @native function()
                                 owner()
                                 -- The guard ends the exchange if the script
                                 -- drops it. Naming it here keeps it for as
@@ -259,6 +265,7 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
 end
 
 local function listen(ctx: Context, scope: task.Scope, port: number?): Server
+    check(ctx, "http", "http.listen", true)
     local provider = assert(ctx.http, "host does not provide HTTP")
     local bind = assert(provider.listen, "host does not provide an HTTP listener")
     local listener = bind(scope.resource_owner(), port)
@@ -322,6 +329,7 @@ local function websocketHandle(scope: task.Scope, socket: PendingSocket): WebSoc
 end
 
 local function websocket(ctx: Context, scope: task.Scope, url: string): WebSocket
+    check(ctx, "http", "http.websocket", true)
     local provider = assert(ctx.http, "host does not provide HTTP")
     local connect = assert(provider.websocket, "host does not provide WebSocket connections")
     local pending = connect(scope.resource_owner(), url)
@@ -329,6 +337,7 @@ local function websocket(ctx: Context, scope: task.Scope, url: string): WebSocke
 end
 
 local function listen_websocket(ctx: Context, scope: task.Scope, port: number?): WebSocketListener
+    check(ctx, "http", "http.listen_websocket", true)
     local provider = assert(ctx.http, "host does not provide HTTP")
     local bind = assert(provider.listen_websocket, "host does not provide a WebSocket listener")
     local listener = bind(scope.resource_owner(), port)

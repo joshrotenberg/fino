@@ -1,0 +1,60 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "all healthy, in the order of the arguments"
+args = ["{http}/slow", "{http}/fast"]
+stdout_matches = '''{http}/slow  200 +\d+ ms
+{http}/fast  204 +\d+ ms
+'''
+[[case.http]]
+path = "/slow"
+delay_ms = 100
+[[case.http]]
+path = "/fast"
+status = 204
+
+[[case]]
+name = "error status and no answer"
+args = ["--timeout", "0.5", "{http}/hangs", "{http}/broken", "{http}/fine"]
+status = 1
+stdout_matches = '''{http}/hangs  no answer in 0\.5 s
+{http}/broken  500 +\d+ ms
+{http}/fine  200 +\d+ ms
+'''
+stderr = "2 of 3 URLs are not healthy\n"
+[[case.http]]
+path = "/hangs"
+delay_ms = 1000
+[[case.http]]
+path = "/broken"
+status = 500
+[[case.http]]
+path = "/fine"
+
+[[case]]
+name = "timeout that is not a number"
+args = ["--timeout", "soon", "{http}/"]
+status = 2
+stderr = "--timeout needs a number of seconds\n"
+
+[[case]]
+name = "no URL"
+status = 2
+stderr = "usage: health-check.luau [--timeout SECONDS] URL [URL ...]\n"
+
+# Windows takes about 2 s to refuse a connection to a closed port.
+[[case]]
+name = "closed port"
+args = ["--timeout", "10", "http://127.0.0.1:{closed_port}/", "{http}/fine"]
+http = [{ path = "/fine" }]
+status = 1
+stdout_matches = '''http://127\.0\.0\.1:{closed_port}/  failed: @fino/http: connect: .*
+{http}/fine  200 +\d+ ms
+'''
+stderr = "1 of 2 URLs are not healthy\n"
+
+[[case]]
+name = "timeout below zero"
+args = ["--timeout", "-1", "{http}/"]
+status = 2
+stderr = "--timeout must be more than 0\n"

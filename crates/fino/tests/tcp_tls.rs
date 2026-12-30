@@ -16,10 +16,25 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned, version};
 
 #[path = "http_loopback/certificates.rs"]
 mod certificates;
+#[path = "support/cpu.rs"]
+mod cpu;
 #[path = "support/loopback.rs"]
 mod loopback;
 
 use certificates::Certificates;
+
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/tcp-tls.luau")
@@ -123,7 +138,7 @@ fn cli_tls_checks_dns_identity_and_recovers_after_a_handshake_deadline() -> io::
     let peer = peer.join();
     assert!(result.status.success(), "{result:?}");
     assert_eq!(
-        result.stdout,
+        lf(&result.stdout),
         b"TCP TLS handshake deadline settled\nTCP TLS echoed binary data after write half-close\n"
     );
     blocked.unwrap()?;
@@ -266,13 +281,23 @@ fn large_tls_write(
     let listener = listener()?;
     let port = listener.local_addr()?.port();
     let config = certificates.server.clone();
-    let peer = thread::spawn(move || -> io::Result<()> {
+    let writer = cpu::ThreadClock::current();
+    let peer = thread::spawn(move || -> io::Result<f64> {
         let mut socket = accept(&listener)?;
         let mut session = ServerConnection::new(config).unwrap();
         // A TLS 1.3 server also sends session tickets here, which the
         // writing client leaves unread.
         session.complete_io(&mut socket)?;
-        thread::sleep(delay);
+        // The least CPU the writer uses in a tenth of the delay. It first has
+        // the socket buffers to fill, which takes some of them.
+        let window = delay / 10;
+        let least = (0..10)
+            .map(|_| {
+                let before = writer.seconds();
+                thread::sleep(window);
+                writer.seconds() - before
+            })
+            .fold(f64::INFINITY, f64::min);
         let mut stream = StreamOwned::new(session, socket);
         let mut received = Vec::new();
         stream.read_to_end(&mut received)?;
@@ -280,7 +305,8 @@ fn large_tls_write(
         assert!(received.chunks(BLOCK.len()).all(|chunk| chunk == BLOCK));
         stream.write_all(received.len().to_string().as_bytes())?;
         stream.conn.send_close_notify();
-        stream.flush()
+        stream.flush()?;
+        Ok(least)
     });
     let lua = Lua::new();
     let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
@@ -292,7 +318,7 @@ fn large_tls_write(
 local ctx, port, blocks = ...
 local task = require("@fino/task")
 local tcp = require("@fino/tcp")
-task.with_timeout(ctx, 30, function()
+task.with_timeout(ctx, 120, function()
     task.scope(ctx, function(scope)
         local stream = tcp.connect(ctx, scope, "localhost", port, {tls = true})
         local payload = string.rep("0123456789abcdef", blocks)
@@ -312,27 +338,21 @@ end)
 "#,
     )?;
     let started = std::time::Instant::now();
-    let cpu = thread_cpu();
     let result = script.call::<()>((ctx, port, BLOCKS));
-    let used = thread_cpu().zip(cpu).map(|(after, before)| after - before);
     let observed = peer.join();
     result?;
-    observed.unwrap()?;
-    // While the peer is not reading, the writer sleeps instead of retrying.
-    // The transfer itself needs a small fraction of a second of CPU.
+    let used = observed.unwrap()?;
     let waited = delay.as_secs_f64();
     assert!(
         started.elapsed().as_secs_f64() >= waited,
         "the peer cannot have read the payload yet"
     );
-    if let Some(used) = used
-        && waited >= 1.0
-    {
-        assert!(
-            used < waited * 0.5,
-            "writing used {used} s of CPU while the peer waited {waited} s"
-        );
-    }
+    // While the peer is not reading, the writer sleeps instead of retrying.
+    let window = waited / 10.0;
+    assert!(
+        delay.is_zero() || used <= window / 10.0,
+        "the writer used at least {used} s of CPU in each {window} s"
+    );
     Ok(())
 }
 
@@ -386,14 +406,6 @@ end)
     let received = peer.join().unwrap()?;
     assert_eq!(received, 16 * BLOCKS);
     Ok(())
-}
-
-/// Seconds of CPU the calling thread has used, where the platform reports it.
-fn thread_cpu() -> Option<f64> {
-    let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;
-    let fields: Vec<&str> = stat.rsplit(')').next()?.split_whitespace().collect();
-    let ticks = |index: usize| fields.get(index)?.parse::<f64>().ok();
-    Some((ticks(11)? + ticks(12)?) / 100.0)
 }
 
 #[test]

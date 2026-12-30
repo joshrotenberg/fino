@@ -1,0 +1,59 @@
+job = "Text and data formats"
+
+[[case]]
+name = "one object for each row"
+args = ["items.csv"]
+files = { "items.csv" = "name,price\r\n\"Tea, green\",4.50\r\n\r\nmug,\r\n" }
+stdout_json = '[{"name":"Tea, green","price":"4.50"},{"name":"mug","price":""}]'
+
+[[case]]
+name = "header only"
+args = ["items.csv"]
+files = { "items.csv" = "name,price\n" }
+stdout = "[]\n"
+
+[[case]]
+name = "short row"
+args = ["items.csv"]
+files = { "items.csv" = "name,price\ntea,4\nmug\n" }
+status = 1
+stderr_contains = "items.csv: row 3 has 1 fields, the header has 2"
+
+[[case]]
+name = "repeated column"
+args = ["items.csv"]
+files = { "items.csv" = "name,price,name\na,1,b\n" }
+status = 1
+stderr_contains = 'items.csv: the header has the column "name" twice'
+
+[[case]]
+name = "empty file"
+args = ["items.csv"]
+files = { "items.csv" = "" }
+status = 1
+stderr_contains = "items.csv: no header row"
+
+[[case]]
+name = "quote that is never closed"
+args = ["a.csv"]
+files = { "a.csv" = "k,x\n1,\"a\n2,b\n3,c\n" }
+status = 1
+stderr_contains = "a.csv: a quote opened in row 2 is never closed"
+
+[[case]]
+name = "text that is not UTF-8"
+args = ["a.csv"]
+files = { "a.csv" = { base64 = "awpjYWbpCg==" } }
+status = 1
+stderr_contains = "a.csv: json.encode"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 2
+stderr = "usage: csv-to-json.luau FILE\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: csv-to-json.luau FILE\n"

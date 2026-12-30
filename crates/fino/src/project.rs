@@ -62,6 +62,16 @@ struct Manifest {
 #[serde(deny_unknown_fields)]
 pub(super) struct Task {
     pub description: Option<String>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "retained for task help in #313")
+    )]
+    pub usage: Option<String>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "retained for task help in #313")
+    )]
+    pub examples: Option<Vec<String>>,
     #[serde(default)]
     depends: Vec<String>,
     pub file: Option<PathBuf>,
@@ -215,5 +225,101 @@ impl Project {
             pending.push((next, task.depends.iter()));
         }
         Ok(ordered)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MANIFEST, Project};
+    use std::fs;
+
+    #[test]
+    fn reads_task_help_and_plans_dependencies_without_loading_task_files() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(MANIFEST),
+            r#"
+version = 1
+
+[tasks.prepare]
+file = "not-created.luau"
+
+[tasks.check]
+depends = ["prepare"]
+usage = ""
+examples = []
+
+[tasks."report daily"]
+file = "also-not-created.luau"
+depends = ["prepare", "check"]
+description = "Build a report"
+usage = '''
+fino tasks run "report daily" --format "$FORMAT"
+  Pass --help through to the task.
+'''
+examples = [
+    'fino tasks run "report daily" --format "$FORMAT"',
+    "fino tasks run \"report daily\" -- \"two words\"\t\u03bb",
+]
+"#,
+        )
+        .unwrap();
+
+        let project = Project::discover(dir.path()).unwrap();
+        let prepare = &project.tasks["prepare"];
+        assert_eq!(prepare.usage, None);
+        assert_eq!(prepare.examples, None);
+
+        let check = &project.tasks["check"];
+        assert_eq!(check.usage.as_deref(), Some(""));
+        assert_eq!(check.examples.as_deref(), Some([].as_slice()));
+
+        let report = &project.tasks["report daily"];
+        assert_eq!(report.description.as_deref(), Some("Build a report"));
+        assert_eq!(
+            report.usage.as_deref(),
+            Some(concat!(
+                "fino tasks run \"report daily\" --format \"$FORMAT\"\n",
+                "  Pass --help through to the task.\n",
+            ))
+        );
+        assert_eq!(
+            report.examples.as_deref().unwrap(),
+            [
+                "fino tasks run \"report daily\" --format \"$FORMAT\"",
+                "fino tasks run \"report daily\" -- \"two words\"\t\u{03bb}",
+            ]
+        );
+
+        let planned: Vec<_> = project
+            .plan("report daily")
+            .unwrap()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(planned, ["prepare", "check", "report daily"]);
+    }
+
+    #[test]
+    fn rejects_task_help_values_of_the_wrong_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join(MANIFEST);
+
+        for (declaration, expected) in [
+            ("usage = true", "expected a string"),
+            ("examples = 'one example'", "expected a sequence"),
+            ("examples = ['valid', 2]", "expected a string"),
+        ] {
+            fs::write(
+                &manifest,
+                format!("version = 1\n[tasks.report]\nfile = 'report.luau'\n{declaration}\n"),
+            )
+            .unwrap();
+            let Err(error) = Project::discover(dir.path()) else {
+                panic!("accepted {declaration}");
+            };
+            assert!(error.contains("TOML parse error at line 4"), "{error}");
+            assert!(error.contains(expected), "{error}");
+        }
     }
 }

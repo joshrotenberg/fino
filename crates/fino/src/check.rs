@@ -13,7 +13,10 @@ use full_moon::{
 };
 use serde::Serialize;
 
-use crate::modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites};
+use crate::{
+    modules::{self, ModuleId, ModuleSource, SourceFiles, imports::import_sites},
+    stdlib,
+};
 
 mod cycles;
 mod native;
@@ -250,11 +253,18 @@ impl Analyzer {
                     format!("cannot parse module: {}", error.error_message()),
                 )
             })?;
+        // `@fino/task` as a file can import what only that module may. The
+        // runner and the bundler still refuse it there.
+        let importer = if text == stdlib::Module::Task.source() {
+            &ModuleId::Standard(stdlib::Module::Task)
+        } else {
+            module_id
+        };
         for site in imports {
             let site = site.map_err(|(span, message)| diagnostic("ImportError", span, message))?;
             let child = self
                 .sources
-                .resolve(module_id, &site.spec)
+                .resolve(importer, &site.spec)
                 .map_err(|message| diagnostic("ImportError", site.literal.clone(), message))?;
             let child_id = self.module(&child, child.as_ref())?;
             dependencies.push(Dependency {
@@ -466,9 +476,18 @@ fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> CheckReport 
     if let Some(diagnostic) = analyzer.import_cycle() {
         return CheckReport::failed(diagnostic);
     }
-    let sources: Vec<_> = (0..analyzer.files.len())
-        .map(|id| analyzer.files[&id].staged.as_str())
+    let mut sources: Vec<_> = (0..analyzer.files.len())
+        .map(|id| native::Input {
+            text: analyzer.files[&id].staged.as_str(),
+            standard_name: None,
+        })
         .collect();
+    for (module, &id) in &analyzer.ids {
+        if let ModuleId::Standard(module) = module {
+            let path = module.path();
+            sources[id].standard_name = Some(path.strip_suffix(".luau").unwrap_or(path));
+        }
+    }
     let (ok, native) = native::analyze(&sources, &[root]);
     let mut seen = HashSet::new();
     let diagnostics: Vec<_> = native

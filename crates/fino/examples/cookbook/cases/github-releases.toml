@@ -1,0 +1,57 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "release with files"
+args = ["--base-url", "{http}/", "acme/tool"]
+env = { GITHUB_TOKEN = "" }
+stdout = """
+v1.2.0 2026-01-02
+https://example.com/tool-linux.tar.gz
+https://example.com/tool-macos.tar.gz
+"""
+[[case.http]]
+path = "/repos/acme/tool/releases/latest"
+request_headers = { accept = "application/vnd.github+json", user-agent = "github-releases" }
+body = '''{"tag_name":"v1.2.0","published_at":"2026-01-02T03:04:05Z","assets":[
+{"browser_download_url":"https://example.com/tool-linux.tar.gz"},
+{"browser_download_url":"https://example.com/tool-macos.tar.gz"}]}'''
+
+[[case]]
+name = "renamed repository, with a token"
+args = ["--base-url", "{http}", "acme/old"]
+env = { GITHUB_TOKEN = "t0ken" }
+stdout = "v2 2026-01-02\n"
+[[case.http]]
+path = "/repos/acme/old/releases/latest"
+status = 301
+headers = { location = "{http}/repositories/7/releases/latest" }
+[[case.http]]
+path = "/repositories/7/releases/latest"
+request_headers = { authorization = "Bearer t0ken" }
+body = '{"tag_name":"v2","published_at":"2026-01-02T03:04:05Z","assets":[]}'
+
+[[case]]
+name = "no release"
+args = ["--base-url", "{http}", "acme/tool"]
+http = [{ path = "/repos/acme/tool/releases/latest", status = 404, body = "{}" }]
+status = 1
+stderr = "acme/tool has no release, or you cannot see it\n"
+
+[[case]]
+name = "rate limit"
+args = ["--base-url", "{http}", "acme/tool"]
+http = [{ path = "/repos/acme/tool/releases/latest", status = 403, body = '{"message":"API rate limit exceeded"}' }]
+status = 1
+stderr_contains = 'GitHub returned 403 for acme/tool: {"message":"API rate limit exceeded"}'
+
+[[case]]
+name = "repository without an owner"
+args = ["tool"]
+status = 2
+stderr = "usage: github-releases.luau [--base-url URL] OWNER/REPO\n"
+
+[[case]]
+name = "release without a date"
+args = ["--base-url", "{http}", "acme/tool"]
+http = [{ path = "/repos/acme/tool/releases/latest", body = '{"tag_name":"v1","published_at":null,"assets":[]}' }]
+stdout = "v1 no date\n"

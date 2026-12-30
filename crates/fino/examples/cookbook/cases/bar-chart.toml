@@ -1,0 +1,45 @@
+job = "Reports and encoding"
+
+[[case]]
+name = "scales to the largest value"
+args = ["10"]
+stdin = "tea,5\ncrème, 10\n\n\"a, b\",2.5\nnone,0\n"
+stdout = """
+tea       5  #####
+crème    10  ##########
+"a, b"  2.5  ###
+none      0
+"""
+
+[[case]]
+name = "default width"
+stdin = "tea,1\r\n"
+stdout = "tea  1  ########################################\n"
+
+[[case]]
+name = "only zeros"
+stdin = "tea,0\n"
+stdout = "tea  0\n"
+
+[[case]]
+name = "no input"
+stdin = ""
+
+[[case]]
+name = "line without a value"
+stdin = "tea,5\ncoffee\n"
+status = 1
+stderr_contains = 'line 2: expected name,value and got "coffee"'
+
+[[case]]
+name = "negative value"
+stdin = "tea,-5\n"
+status = 1
+stderr_contains = "line 1: a bar cannot show -5"
+
+[[case]]
+name = "width that is not a number"
+args = ["wide"]
+stdin = ""
+status = 2
+stderr = "WIDTH must be a whole number from 1 to 1000\n"

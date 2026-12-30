@@ -2,15 +2,16 @@
 -- fino: script
 -- Wrap an external command and reshape its output as JSON.
 -- Usage: fino git-log.luau [COUNT]
+-- Replaces: `git log -5 --format=%h%x09%an%x09%s | jq -R 'split("\t")'` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local count = tonumber(argv[1] or "5")
-if count == nil or count < 1 or count % 1 ~= 0 or count == math.huge then
-    error("COUNT must be a positive whole number")
+local count = tonumber(argv[1] or "5") or 0
+if count < 1 or count % 1 ~= 0 or count == math.huge then
+    process.exit(ctx, 2, "COUNT must be a positive whole number")
 end
 
 -- NUL separates fields and records, because it cannot appear in any of them.

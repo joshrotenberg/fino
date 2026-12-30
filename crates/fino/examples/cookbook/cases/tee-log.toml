@@ -1,0 +1,63 @@
+job = "Processes and pipelines"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "shows and saves both streams in order"
+args = ["build.log", "sh", "-c", "echo one; echo two >&2; echo \"$1\"", "sh", "a b"]
+stdout = "one\ntwo\na b\n"
+after = { "build.log" = "one\ntwo\na b\n" }
+
+[[case]]
+name = "replaces an old log"
+args = ["build.log", "true"]
+files = { "build.log" = "old\n" }
+after = { "build.log" = "" }
+
+[[case]]
+name = "more output than one pipe holds"
+args = ["build.log", "cat", "big.txt"]
+files = { "big.txt" = { repeat = "0123456789abcde\n", times = 20000 } }
+stdout = { repeat = "0123456789abcde\n", times = 20000 }
+after = { "build.log" = { repeat = "0123456789abcde\n", times = 20000 } }
+
+[[case]]
+name = "command that fails"
+args = ["build.log", "sh", "-c", "echo broken; exit 2"]
+stdout = "broken\n"
+after = { "build.log" = "broken\n" }
+status = 2
+stderr = "sh failed with status 2, see build.log\n"
+
+[[case]]
+name = "log in a directory that does not exist"
+args = ["logs/build.log", "touch", "ran"]
+status = 1
+stderr_contains = "logs/build.log"
+
+[[case]]
+name = "no command"
+args = ["build.log"]
+status = 2
+stderr = "usage: tee-log.luau LOG_FILE COMMAND [ARG ...]\n"
+
+[[case]]
+name = "standard input that would be lost"
+args = ["build.log", "cat"]
+stdin = "in\n"
+files = { "build.log" = "old\n" }
+status = 2
+stderr = "standard input is not empty, and cat would not get it: add < /dev/null to run without it\n"
+
+# A pipe that stays open can bring data later, so the script must not run the command.
+[[case]]
+name = "standard input that stays open, like a terminal"
+args = ["build.log", "true"]
+after = { "build.log" = "" }
+setup = [["sh", "-c", "mkfifo in; exec 3<>in; rm in; ! \"$0\" \"$1\" old.log touch ran <&3 2> out && test ! -e ran && test ! -e old.log && grep -q 'standard input is not empty' out", "{fino}", "{script}"]]
+
+[[case]]
+name = "status of the command"
+args = ["build.log", "sh", "-c", "kill -9 $$"]
+status = 137
+stderr = "sh failed with status 137, see build.log\n"
+after = { "build.log" = "" }

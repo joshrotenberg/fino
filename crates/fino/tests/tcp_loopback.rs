@@ -17,6 +17,18 @@ use fino::{
 #[path = "support/loopback.rs"]
 mod loopback;
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const TRANSCRIPT: &str = concat!(
     "TCP echoed binary data after write half-close\n",
     "TCP deadline closed the stream\n",
@@ -76,7 +88,7 @@ fn cli_checks_the_tcp_fixture_and_releases_each_peer() -> io::Result<()> {
     let peer = peer.join();
     assert!(output.status.success(), "{output:?}");
     peer.unwrap()?;
-    assert_eq!(output.stdout, TRANSCRIPT.as_bytes());
+    assert_eq!(lf(&output.stdout), TRANSCRIPT.as_bytes());
     Ok(())
 }
 

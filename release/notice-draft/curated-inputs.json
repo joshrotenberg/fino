@@ -208,5 +208,31 @@
       "kind": "standard-library dependency notice from the Rust library lockfile",
       "package_sha256": "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
     }
+  ],
+  "gcc-runtime-libraries": [
+    {
+      "file": "gcc-COPYING.RUNTIME.txt",
+      "sha256": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+      "source_url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.0/COPYING.RUNTIME",
+      "path": "COPYING.RUNTIME",
+      "kind": "GCC Runtime Library Exception",
+      "revision": "releases/gcc-13.3.0"
+    },
+    {
+      "file": "gcc-COPYING3.txt",
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+      "source_url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.0/COPYING3",
+      "path": "COPYING3",
+      "kind": "GPL-3.0 text that the exception adds to",
+      "revision": "releases/gcc-13.3.0"
+    },
+    {
+      "file": "libstdcxx-stl-notices.txt",
+      "sha256": "2847cb1cfe0fcc33e16452bcd61e122dbcf39cd8ccf20468f8bea884981d4b5c",
+      "source_url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.0/libstdc++-v3/include",
+      "path": "libstdc++-v3/include",
+      "kind": "distinct Hewlett-Packard and Silicon Graphics notices in the headers",
+      "revision": "releases/gcc-13.3.0"
+    }
   ]
 }

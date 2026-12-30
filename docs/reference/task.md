@@ -1,0 +1,276 @@
+<!-- Generated from crates/fino/reference/task.md and the declarations in crates/fino/stdlib. Do not edit. Run: cargo run --locked -p fino --example reference -->
+
+# task
+
+Run concurrent tasks, wait, and set deadlines.
+
+```luau
+local task = require("@fino/task")
+```
+
+To sleep, open a scope and call its `wait` function. The time is in seconds: `task.scope(ctx, function(scope) scope.wait(0.5) end)` sleeps for half a second. There is no global `wait` or `sleep`.
+
+All tasks share one thread and take turns. A task runs until it waits or finishes, and only then can another task run. `scope.wait` gives the others a turn. So do the functions that take a `scope` and have to wait, such as `http.request`, and the functions of what they return, such as `child.wait` and `watch.next`. Everything else keeps every other task waiting until it returns: `io.read`, `io.read_line`, `process.run`, the functions in `fs`, a long calculation, and a `task.scope` inside another scope.
+
+Fino has no clean-up callbacks. What a scope owns, such as a child process, a connection or a temporary directory, is released when the scope ends, also after an error, a cancellation, a deadline or Ctrl-C. `scope.defer` is not a clean-up function: it starts a task on the next turn.
+
+For clean-up of your own, put `pcall` around `task.scope` and write the clean-up after it. Code inside a task is not a safe place, because a cancelled task stops at its `wait` and never continues, even inside `pcall`. What the clean-up can use depends on what stopped the work:
+
+- After an error or a cancelled scope, everything works.
+- After a deadline, everything works outside the `task.with_timeout` call. Inside it, many functions raise the deadline error again, including `fs.remove_file`, `process.run` and a wait in a new `task.scope`.
+- After Ctrl-C on Unix, `print`, `io.write` and `fs.write` still work. Many other functions raise `evaluation interrupted` each time, including `fs.remove_file`, `fs.rmdir`, `process.run` and a wait in a new `task.scope`. Use `fs.temp_dir` or `fs.temp_file` for files that must not stay behind.
+
+A script that is ended by another signal, such as `SIGTERM`, does no clean-up at all. Its temporary files stay.
+
+- [`task.scope`](#taskscope): Calls `body` with a new `Scope`, waits until the body and every task in the scope have finished, and returns `"completed"`.
+- [`task.with_timeout`](#taskwith_timeout): Calls `body` and returns what it returns, but raises `evaluation deadline exceeded` when `seconds` run out first.
+- [`task.current_scope`](#taskcurrent_scope): Returns the scope of the task that is running, or `nil` outside a scope.
+- Types: [`Scope`](#type-scope), [`Handle`](#type-handle)
+
+## task.scope
+
+```luau
+task.scope(ctx: Context, body: (Scope) -> ()): "completed" | "cancelled"
+```
+
+Calls `body` with a new `Scope`, waits until the body and every task in the scope have finished, and returns `"completed"`. It returns `"cancelled"` when `scope.cancel` was called. When it returns, nothing from the scope is still running and everything it owned is released, the newest first.
+
+The body is a task itself, so it can wait. It returns no value. Store results in a local variable outside the scope, as the example does.
+
+An error that a task does not catch closes all other tasks in the scope, and `task.scope` raises it. The error can be a wrapped value: use `tostring` to read its message. A table passed to `error` does not come out as that table.
+
+A scope inside another scope stops the tasks of the outer one until it ends. Its own tasks cannot call `wait` on the outer scope.
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+-- Sleep.
+task.scope(ctx, function(scope)
+    scope.wait(0.05)
+end)
+print("slept")
+
+-- Run two tasks at the same time and collect their results.
+local lengths: {[string]: number} = {}
+local status = task.scope(ctx, function(scope)
+    for _, word in {"one", "three"} do
+        scope.spawn(function()
+            print("start", word)
+            scope.wait(0.01)
+            lengths[word] = #word
+        end)
+    end
+end)
+print(status, lengths.one, lengths.three)
+```
+
+Output:
+
+```text
+slept
+start	one
+start	three
+completed	3	5
+```
+
+Clean-up after a failure goes behind `pcall`:
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+fs.write(ctx, "job.lock", "")
+local ok, problem = pcall(function()
+    task.scope(ctx, function(scope)
+        scope.wait(0.01)
+        fs.read(ctx, "missing.txt")
+    end)
+end)
+fs.remove_file(ctx, "job.lock")
+
+print(ok, string.find(tostring(problem), "missing.txt", 1, true) ~= nil)
+print(fs.metadata(ctx, "job.lock"))
+```
+
+Output:
+
+```text
+false	true
+nil
+```
+
+## task.with_timeout
+
+```luau
+task.with_timeout<R...>(ctx: Context, seconds: number, body: () -> R...): R...
+```
+
+Calls `body` and returns what it returns, but raises `evaluation deadline exceeded` when `seconds` run out first. The limit covers waiting in a scope, child processes, `process.run`, reading standard input and Luau code that is still calculating. With 0 seconds the body does not run. Raises when `seconds` is negative or not finite.
+
+The body cannot catch the deadline and go on. If it uses `pcall` and returns normally after the time is up, `task.with_timeout` still raises. Inside another `task.with_timeout`, the earlier of the two deadlines counts.
+
+Put it around `task.scope`, not inside. Inside a scope, `body` cannot call `wait` on that scope, and the other tasks stop until it returns.
+
+An operation that does not check the deadline runs to its end first. On Windows, this includes reading standard input.
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+local ok, message = pcall(function()
+    task.with_timeout(ctx, 0.05, function()
+        task.scope(ctx, function(scope)
+            scope.wait(60)
+        end)
+    end)
+end)
+print(ok, message)
+
+local answer = task.with_timeout(ctx, 30, function()
+    return 6 * 7
+end)
+print(answer)
+```
+
+Output:
+
+```text
+false	evaluation deadline exceeded
+42
+```
+
+## task.current_scope
+
+```luau
+task.current_scope(): Scope?
+```
+
+Returns the scope of the task that is running, or `nil` outside a scope. In nested scopes it returns the inner one. It also returns `nil` inside a coroutine that the task created with `coroutine.create` or `coroutine.wrap`. Most scripts pass `scope` as an argument and do not need this function.
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+local function pause(seconds: number)
+    local scope = task.current_scope()
+    if scope ~= nil then
+        scope.wait(seconds)
+    else
+        task.scope(ctx, function(own)
+            own.wait(seconds)
+        end)
+    end
+end
+
+pause(0.01)
+print(task.current_scope())
+task.scope(ctx, function(scope)
+    pause(0.01)
+    print(task.current_scope() == scope)
+end)
+```
+
+Output:
+
+```text
+nil
+true
+```
+
+## Types
+
+### type Scope
+
+What `task.scope` passes to its body. Its functions are called with a dot. After the scope ends or is cancelled, starting a task raises `task scope is closed`.
+
+Type name in a script: `task.Scope`.
+
+- `read Scope.spawn(callback: () -> ()): Handle`: starts a task and runs it at once, until it first waits or finishes. Then `spawn` returns and the caller goes on. An error before the first wait is raised by `spawn` itself, where the caller can catch it. A later error ends the scope.
+- `read Scope.defer(callback: () -> ()): Handle`: starts a task on the next turn, after the current task waits or finishes. It does not run at the end of the scope.
+- `read Scope.delay(seconds: number, callback: () -> ()): Handle`: starts a task after `seconds`. The scope stays open until then, unless the task is cancelled. Raises when `seconds` is negative or not finite. Tasks that are due at the same time run in the order in which they were scheduled.
+- `read Scope.wait(seconds: number?): number`: lets other tasks run, continues after at least `seconds`, and returns the seconds that passed. Default 0, which gives the others one turn. Raises when `seconds` is negative or not finite, and when the caller is not a task of this scope. It does not work in a coroutine that the task made itself, or inside `task.with_timeout` called from the task.
+- `read Scope.cancel(): boolean`: asks the scope to end and returns `true`, or returns `false` when it was already cancelled or has ended. Waiting tasks never continue. The task that called it runs on until it waits or finishes.
+- `read Scope.resource_owner(): unknown`: returns the value that ties a resource to this scope. Modules such as `@fino/process` use it, and scripts do not need it. Raises when the scope is closed and when the caller is not a task of this scope.
+
+### type Handle
+
+A started task, from `spawn`, `defer` or `delay` of a `Scope`. It gives no result and cannot be waited for: `task.scope` waits for all tasks.
+
+Type name in a script: `task.Handle`.
+
+- `read Handle.cancel(): boolean`: stops a task that is waiting or has not started, and returns `true`. The rest of the task never runs. Returns `false` when the task has finished, was already cancelled, or is running now.
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+local status = task.scope(ctx, function(scope)
+    local reminder = scope.delay(60, function()
+        print("this is never printed")
+    end)
+    scope.spawn(function()
+        print("spawn runs first")
+    end)
+    scope.defer(function()
+        print("defer runs after the body waits")
+    end)
+    print("body")
+    scope.wait()
+    print(reminder.cancel(), reminder.cancel())
+
+    scope.delay(60, function()
+        print("this is never printed either")
+    end)
+    scope.cancel()
+end)
+print(status)
+```
+
+Output:
+
+```text
+spawn runs first
+body
+defer runs after the body waits
+true	false
+cancelled
+```
+
+## Short type names
+
+The signatures on this page write these types out in full.
+
+- `task.Status` = `"completed" | "cancelled"`
+
+## Context types
+
+`ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
+
+- `Context`: `ctx.task.now`, `ctx.task.wait_until`, `ctx.task.with_resources`, `ctx.task.with_timeout`, `ctx.task.events`

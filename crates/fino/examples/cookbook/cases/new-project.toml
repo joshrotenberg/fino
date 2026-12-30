@@ -1,0 +1,93 @@
+job = "Files and directories"
+
+[[case]]
+name = "fills in contents and names"
+args = ["template", "work/tea-shop"]
+stdout = "created work/tea-shop with 4 files\n"
+[case.files]
+"work/" = ""
+"template/README.md" = "# {{name}}\n\nRun {{name}} --help. {{other}} stays.\n"
+"template/src/{{name}}/main.txt" = "plain"
+"template/{{name}}.toml" = "name = \"{{name}}\""
+"template/.github/ci.yml" = "key: ${{ secrets.KEY }}"
+"template/empty/" = ""
+"template/.git/HEAD" = "ref"
+[case.after]
+"work/tea-shop/README.md" = "# tea-shop\n\nRun tea-shop --help. {{other}} stays.\n"
+"work/tea-shop/src/tea-shop/main.txt" = "plain"
+"work/tea-shop/tea-shop.toml" = "name = \"tea-shop\""
+"work/tea-shop/.github/ci.yml" = "key: ${{ secrets.KEY }}"
+"work/tea-shop/empty/" = ""
+
+[[case]]
+name = "keeps the executable bit and bytes that are not text"
+platforms = ["linux", "macos"]
+args = ["template", "app"]
+files = { "template/run.sh" = "#!/bin/sh\necho {{name}}\n", "template/logo.bin" = { base64 = "AP8K" } }
+setup = [["chmod", "+x", "template/run.sh"]]
+stdout = "created app with 2 files\n"
+after = { "app/run.sh" = "#!/bin/sh\necho app\n", "app/logo.bin" = { base64 = "AP8K" } }
+
+[[case]]
+name = "destination inside the template"
+args = [".", "app"]
+files = { "a.txt" = "{{name}}" }
+stdout = "created app with 1 files\n"
+after = { "app/a.txt" = "app" }
+
+[[case]]
+name = "destination that exists"
+args = ["template", "app"]
+files = { "template/a.txt" = "a", "app/mine.txt" = "mine" }
+status = 1
+stderr_contains = "fs.mkdir"
+
+[[case]]
+name = "missing template"
+args = ["nowhere", "app"]
+status = 1
+stderr_contains = "nowhere"
+
+[[case]]
+name = "name with a space"
+args = ["template", "my app"]
+status = 2
+stderr = "the project name must be letters, digits, - and _, not \"my app\"\n"
+
+[[case]]
+name = "symlink in the template"
+platforms = ["linux", "macos"]
+args = ["template", "app"]
+files = { "template/a.txt" = "a" }
+setup = [["ln", "-s", "a.txt", "template/z"]]
+status = 1
+stderr_contains = "template/z is a symlink"
+
+[[case]]
+name = "two names that become equal"
+args = ["template", "app"]
+files = { "template/app" = "1", "template/{{name}}" = "2" }
+status = 1
+stderr_contains = "would both become app{sep}app"
+
+[[case]]
+name = "read-only file with the name in it"
+platforms = ["linux", "macos"]
+args = ["template", "app"]
+files = { "template/a.txt" = "a", "template/b.txt" = "{{name}}" }
+setup = [["chmod", "444", "template/b.txt"]]
+status = 1
+stderr_contains = "template/b.txt is read-only"
+
+[[case]]
+name = "nested .git"
+args = ["template", "app"]
+files = { "template/lib/a.txt" = "a", "template/lib/.git/HEAD" = "ref" }
+stdout = "created app with 1 files\n"
+after = { "app/lib/a.txt" = "a" }
+
+[[case]]
+name = "usage"
+args = ["template"]
+status = 2
+stderr = "usage: new-project.luau TEMPLATE DESTINATION\n"

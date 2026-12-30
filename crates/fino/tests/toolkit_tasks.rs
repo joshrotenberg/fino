@@ -8,6 +8,14 @@ use std::{
 use fino::mlua::{Function, Lua, LuaString, Table};
 use serde_json::{Value, json};
 
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[path = "support/relocation.rs"]
+mod relocation;
+
 fn task_file() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/toolkit-tasks.luau")
 }
@@ -217,7 +225,7 @@ fn the_composed_task_runs_in_both_relocated_bundle_formats() -> io::Result<()> {
     let build = tempfile::tempdir()?;
     let install = tempfile::tempdir()?;
     let runner = build.path().join(format!("fino{EXE_SUFFIX}"));
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner)?;
+    relocation::copy_runner(&runner)?;
     copy_task_sources(build.path())?;
 
     let mut apps = Vec::new();

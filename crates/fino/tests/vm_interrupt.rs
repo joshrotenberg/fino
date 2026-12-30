@@ -14,7 +14,7 @@ use std::{
 };
 
 use fino::{
-    DeadlineExceeded, InterruptHandle, Interrupted,
+    DeadlineExceeded, InterruptHandle, Interrupted, ScriptExit,
     mlua::{self, Function, Lua, chunk::Compiler, ffi},
 };
 
@@ -152,6 +152,109 @@ end"#
     Ok(())
 }
 
+/// Run the function that `source` returns. It gets `leave`, which exits with
+/// status 7, and `reached`.
+fn exit_status(host: &Host, source: &str) -> mlua::Result<(u8, Vec<String>)> {
+    let ctx = fino::standard_context(&host.lua, host.interrupt.clone())?;
+    let exit: Function = ctx.get::<mlua::Table>("process")?.get("exit")?;
+    let leave = host
+        .lua
+        .load("local exit = ... return function() exit(7) end")
+        .call::<Function>(exit)?;
+    let reached = Rc::new(RefCell::new(Vec::new()));
+    let record = reached.clone();
+    let reached_now = host.lua.create_function(move |_, step: String| {
+        record.borrow_mut().push(step);
+        Ok(())
+    })?;
+    let script: Function = host.lua.load(source).eval()?;
+    let started = Instant::now();
+    let error = host
+        .interrupt
+        .run(|| script.call::<()>((leave, reached_now)))
+        .unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let status = ScriptExit::from_error(&error).expect("exit").status();
+    // The callback goes away again once no exit is recorded.
+    host.interrupt
+        .run(|| host.lua.load("return 7").eval::<i64>())?;
+    assert!(!callback_is_set(&host.lua));
+    let reached = reached.borrow().clone();
+    Ok((status, reached))
+}
+
+#[test]
+fn a_swallowed_exit_is_raised_again_in_native_and_interpreted_loops() -> mlua::Result<()> {
+    let host = host()?;
+    // Swallow an ordinary error first and report how the function goes on.
+    // Luau looks up a global in the interpreter here and stays there, so the
+    // native case uses locals only.
+    for (swallow, native) in [
+        ("resume(create(failing))", native_codegen()),
+        ("pcall(failing)", false),
+    ] {
+        let source = format!(
+            r#"--!native
+            local probe, resume, create = native_probe, coroutine.resume, coroutine.create
+            local function failing() error("ordinary") end
+            return function(leave, reached)
+                local failing = failing
+                {swallow}
+                reached(if probe() then "native" else "interpreted")
+                failing = leave
+                {swallow}
+                local total = 0
+                while true do total += 1 end
+            end"#
+        );
+        let (status, reached) = exit_status(&host, &source)?;
+        assert_eq!(status, 7);
+        let expected = if native { "native" } else { "interpreted" };
+        assert_eq!(reached, [expected], "{swallow}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_exit_is_raised_again_each_time_it_is_swallowed() -> mlua::Result<()> {
+    let host = host()?;
+    let source = r#"
+        return function(leave, reached)
+        local function inner()
+            pcall(leave)
+            reached("after the first")
+        end
+        local function outer()
+            pcall(inner)
+            reached("after the second")
+        end
+        pcall(outer)
+        reached("after the third")
+        end"#;
+    let (status, reached) = exit_status(&host, source)?;
+    assert_eq!(status, 7);
+    assert!(reached.is_empty(), "{reached:?}");
+    Ok(())
+}
+
+#[test]
+fn an_exit_recorded_before_the_vm_is_connected_is_still_raised() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let interrupt = InterruptHandle::default();
+    let ctx = fino::standard_context(&lua, interrupt.clone())?;
+    let exit: Function = ctx.get::<mlua::Table>("process")?.get("exit")?;
+    let error = interrupt
+        .run(|| {
+            assert!(exit.call::<()>(7).is_err());
+            interrupt.install_vm_hook(&lua);
+            assert!(lua.load("while true do end").exec().is_err());
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(ScriptExit::from_error(&error).expect("exit").status(), 7);
+    Ok(())
+}
+
 #[test]
 fn a_deadline_lands_in_busy_native_code_and_again_after_it_is_caught() -> mlua::Result<()> {
     let Host {
@@ -187,19 +290,35 @@ end"#
         ))
         .eval()?;
     let limit = Duration::from_millis(60);
-    let deadline = Instant::now() + limit;
-    let error = interrupt
-        .run_until(deadline, || busy.call::<String>(()))
-        .unwrap_err();
-    assert!(
-        error.downcast_ref::<DeadlineExceeded>().is_some(),
-        "{error}"
-    );
     let native = native_codegen();
-    assert_eq!(
-        entered.try_iter().collect::<Vec<_>>(),
-        [(1, native), (2, native)]
-    );
+    let expected = [(1, native), (2, native)];
+    let mut attempts = 0;
+    let deadline = loop {
+        attempts += 1;
+        caught.borrow_mut().clear();
+        let deadline = Instant::now() + limit;
+        let error = interrupt
+            .run_until(deadline, || busy.call::<String>(()))
+            .unwrap_err();
+        assert!(
+            error.downcast_ref::<DeadlineExceeded>().is_some(),
+            "{error}"
+        );
+        assert!(Instant::now() >= deadline, "delivered before the deadline");
+        let stages: Vec<_> = entered.try_iter().collect();
+        if stages == expected && caught.borrow().len() == 2 {
+            break deadline;
+        }
+        // A busy machine can pause this thread outside `spin`. The next error
+        // then arrives there, before the stage or its catch is recorded. Try
+        // again.
+        assert!(
+            stages.iter().all(|stage| expected.contains(stage)),
+            "{stages:?}"
+        );
+        assert!(attempts < 20, "never reached both stages: {stages:?}");
+        assert_eq!(interrupt.run(|| lua.load("return 7").eval::<i64>())?, 7);
+    };
     let caught = caught.borrow();
     assert_eq!(caught.len(), 2);
     assert!(caught[0] >= deadline, "delivered before the deadline");
@@ -209,8 +328,11 @@ end"#
         "first delivery {late:?} late"
     );
     // A caught expiry is raised again once Luau has had time to unwind.
+    // Measure the least time from the deadline: this thread can be paused
+    // between the first error and its record in `caught`.
+    let earliest = deadline + Duration::from_millis(25);
+    assert!(caught[1] >= earliest, "redelivered too soon");
     let again = caught[1] - caught[0];
-    assert!(again >= Duration::from_millis(25), "redelivered {again:?}");
     assert!(again < Duration::from_secs(2), "redelivered {again:?}");
     assert_eq!(interrupt.run(|| lua.load("return 7").eval::<i64>())?, 7);
     assert!(!callback_is_set(&lua));
@@ -427,4 +549,42 @@ mod cli {
         assert_eq!(exit_within(&mut cli, Duration::from_millis(300))?, None);
         interrupted(cli)
     }
+}
+
+/// With the callback installed all the time, mlua 0.12.3 raised the running
+/// frame's stack limit a little at each host error the frame caught. A loop
+/// stopped with "stack overflow" after about 45,000 of them.
+#[test]
+fn a_loop_keeps_catching_host_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("catching.luau"),
+        r#"local json = require("@fino/json")
+local base64 = require("@fino/base64")
+local function catch(count: number, fail: (string) -> unknown, input: string)
+    for index = 1, count do
+        local ok, message = pcall(fail, input)
+        local text = tostring(message)
+        assert(not ok and not string.find(text, "stack overflow", 1, true), `{index}: {text}`)
+    end
+end
+catch(100000, json.decode, "[1,")
+catch(20000, base64.decode, "!!!")
+print("caught")
+"#,
+    )
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(dir.path())
+        .arg("catching.luau")
+        .output()
+        .unwrap();
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).trim_end(),
+            String::from_utf8_lossy(&output.stderr).as_ref(),
+        ),
+        (Some(0), "caught", "")
+    );
 }

@@ -6,7 +6,9 @@ use crate::InterruptHandle;
 
 const MAX_PATTERN_BYTES: usize = 4 * 1024;
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
-const COMPILED_SIZE_LIMIT: usize = 1024 * 1024;
+const MAX_COMPILED_SIZE: u64 = 4 * 1024 * 1024;
+// Retain the prior 1 MiB compiled-size ceiling at the largest input.
+const SEARCH_SIZE_BUDGET: u64 = 1024 * 1024 * MAX_TEXT_BYTES as u64;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let exports = lua.create_table()?;
@@ -34,11 +36,19 @@ fn find(lua: &Lua, (pattern, text): (Value, Value)) -> mlua::Result<Option<Table
     let text = text
         .to_str()
         .map_err(|_| Error::runtime("regex.find: text must be valid UTF-8"))?;
+    let compiled_size = MAX_COMPILED_SIZE.min(SEARCH_SIZE_BUDGET / text.len().max(1) as u64);
     let re = RegexBuilder::new(&pattern)
-        .size_limit(COMPILED_SIZE_LIMIT)
+        .size_limit(compiled_size as usize)
         .build();
     InterruptHandle::check_active()?;
-    let re = re.map_err(|error| Error::runtime(format!("regex.find: {error}")))?;
+    let re = re.map_err(|error| {
+        let hint = if matches!(error, ::regex::Error::CompiledTooBig(_)) {
+            " If ASCII is sufficient, try a narrower class such as [A-Za-z0-9_]."
+        } else {
+            ""
+        };
+        Error::runtime(format!("regex.find: {error}{hint}"))
+    })?;
     let found = re.find(&text);
     InterruptHandle::check_active()?;
     let Some(found) = found else {

@@ -6,7 +6,9 @@ mod check;
 mod csv;
 mod data_tables;
 mod environment;
+mod errors;
 mod event_loop;
+mod exit;
 mod fs;
 mod gzip;
 mod hash;
@@ -29,11 +31,13 @@ mod process;
 mod regex;
 mod repl;
 mod repl_text;
+mod seconds;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 mod stdlib;
 mod task_clock;
 mod task_resources;
+mod task_scheduler;
 mod task_worker;
 mod tcp;
 mod time;
@@ -47,6 +51,8 @@ pub use check::{
     file_report as check_file_report, inline_report as check_inline_report,
 };
 pub use environment::environment;
+pub use errors::shorten_caught_errors;
+pub use exit::ScriptExit;
 #[cfg(feature = "lua-conversion")]
 pub use fino_convert as lua_conversion;
 pub use fs::{bounded_file_reader, disk_filesystem, filesystem};
@@ -61,6 +67,7 @@ pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
 pub use process::ProcessError;
 pub use repl::{Repl, ReplInput};
+pub use stdlib::{standard_module_compiler, use_prebuilt_standard_modules};
 pub use tcp::TcpError;
 
 /// A runnable file. A top-level script is a callable chunk that takes
@@ -212,10 +219,15 @@ pub struct HttpLimits {
     /// How long a listener keeps a connection that is between requests.
     pub server_idle_timeout: Duration,
     /// How long a listener keeps a peer that takes no response bytes,
-    /// counted from the last bytes it took.
+    /// counted from the last bytes its system took. That system reports
+    /// room a step of its receive window at a time, so a client that reads
+    /// less than a step in this time, about 200 kB on loopback, can be
+    /// closed like one that reads nothing.
     pub server_write_timeout: Duration,
     /// Response bytes one listener holds for peers that have not taken them
-    /// yet, across all its connections. Writers wait while it is reached.
+    /// yet, across all its connections. No writer waits for it: a listener
+    /// that needs more room closes the peers that have gone longest without
+    /// taking anything.
     pub server_output_buffer: usize,
 }
 

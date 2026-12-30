@@ -2,6 +2,8 @@
 
 `@fino/http` provides a typed HTTP/1.1 client for HTTP and HTTPS and a plain HTTP loopback listener. Both use the task scope for cleanup. The CLI supplies the provider at `ctx.http`. Rust embedders grant that capability explicitly with `fino::install_http(&lua, &ctx)`.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local http = require("@fino/http")
 local task = require("@fino/task")
@@ -37,12 +39,14 @@ The example waits for the client to acknowledge the first response bytes before 
 
 The listener speaks HTTP/1.1 on the VM's own thread. `accept()` and a writer that is waiting for a slow peer sleep until the listener has work for them, so an idle server uses no CPU.
 
-- Connections persist. A peer can send further requests on the same connection, and pipelined requests are answered in order. `Connection: close` and HTTP/1.0 without `Connection: keep-alive` close the connection after the response, and so does a peer that ends its side after a request. An idle connection closes after 60 seconds. Every status line says `HTTP/1.1`, also to an HTTP/1.0 peer.
+- Connections persist. A peer can send further requests on the same connection, and pipelined requests are answered in order. `Connection: close` and HTTP/1.0 without `Connection: keep-alive` close the connection after the response, and so does a peer that ends its side after a request. An idle connection closes after 60 seconds. A client that reads a response up to the end of the connection sends `Connection: close`, or it waits for that. Every status line says `HTTP/1.1`, also to an HTTP/1.0 peer.
+- `headers` lists the request's fields in the order they arrived, with names in lower case. A name that is repeated has an entry at each of its places.
+- `accept()` returns the requests that wait in the order they arrived, at most one at a time from each connection. When it has handed out requests for five milliseconds, the next call waits for one turn of the event loop even if more are there. Timers that are due, the script's other tasks and new connections run in that turn, also while clients send their next requests ahead without pause.
 - The listener adds a `Date` field unless the handler sets one.
-- A response whose writer closes before its task next waits is sent whole, with a `Content-Length`. A response that is still open when the task waits, or that grows past 64 KiB, is sent in chunks as each part is written. An HTTP/1.0 peer gets an unchunked body that ends when the connection closes. A response to `HEAD`, and one with status 204 or 304, carries no body.
-- `write(data)` waits while the peer holds more than 256 KiB of unread response, and returns `false` once the peer has gone. A peer that takes no response bytes for sixty seconds is closed. The time runs from the last bytes the peer took, so a slow reader is kept however long the response takes. A client that limits its rate may read in bursts several seconds apart, which is why the limit is not shorter. The listener takes a connection's next request only after it has sent the previous response, so a peer that pipelines requests without reading holds one response in memory. A peer that disconnects before its request is accepted is dropped without reaching `accept()`.
-- Each listener keeps up to 16,384 connections open. Further peers wait in the operating system's backlog until a connection closes. A Rust host chooses another bound with `fino::install_http_with_limits(&lua, &ctx, None, HttpLimits::default().with_server_connections(256))`. `HttpLimits` also sets the read, idle and write timeouts. A listener holds up to 256 MiB of response bytes that its peers have not taken yet, counted across its connections, plus at most one write of 256 KiB. While it holds that much, `write` waits on every connection until peers take their responses or are closed by the write timeout. `HttpLimits::with_server_output_buffer` sets another amount.
-- A request has ten seconds to deliver its head and ten more for its body. The listener answers what it cannot accept and closes the connection: 400 for malformed or ambiguously framed requests, 408 for a body that arrives too slowly, 413 for a body over 1 MiB, 414 for a target over 65,534 bytes, and 431 for a head over about 400 KiB or more than 100 header fields. A handler that drops an exchange without responding leaves its peer with a 503. The listener learns of a dropped exchange from Luau's collector. Once a request has waited a second or two for its response, the listener runs the collector in slices of about a millisecond until it has been through the heap twice, and again at doubling intervals up to a minute while a request still waits. Other work runs between the slices. A slice lasts longer only for the collector's largest single step, which is marking one very large table. A response that has started never causes this, however long it stays open. If its writer is dropped without `close()`, the body ends when the VM next collects on its own.
+- A response whose writer closes before its task next waits is sent whole, with a `Content-Length`. When several requests have arrived together, their responses are sent together: a finished response leaves when the response to the last waiting request finishes, or when the script's tasks next wait, whichever comes first. A handler that computes for long without waiting therefore holds back the finished responses of the requests that arrived with its own. A response that finishes with no request waiting is sent at once, and closing the listener sends those that are finished. A response that is still open when the task waits, or that grows past 64 KiB, is sent in chunks as each part is written. An HTTP/1.0 peer gets an unchunked body that ends when the connection closes. A response to `HEAD`, and one with status 204 or 304, carries no body.
+- `write(data)` waits while the peer holds more than 256 KiB of unread response, and returns `false` once the peer has gone. A peer that takes no response bytes for sixty seconds is closed. The time runs from the last bytes the peer's system took, which is all the listener can see of what the client reads. That system makes its room known a step at a time: on Linux a full segment or a sixteenth of its receive buffer, which on loopback with default buffers comes to 100 to 200 kB, and to more for a client that reads in bursts. A peer that takes a step within each write timeout is kept however long its response takes. One that is slower looks the same as one that reads nothing and is closed. At the default a steady reader of 10 kB a second is kept, and one of 2 kB a second can be closed. A host with slower clients sets a longer time with `HttpLimits::with_server_write_timeout`. The listener takes a connection's next request only after it has sent the previous response, so a peer that pipelines requests without reading holds one response in memory. A peer that disconnects before its request is accepted is dropped without reaching `accept()`.
+- Each listener keeps up to 16,384 connections open. Further peers wait in the operating system's backlog until a connection closes. The listener asks the system for a backlog of 1,024 peers that it has not accepted yet, and the system may allow fewer, as `net.core.somaxconn` sets on Linux. Peers beyond the backlog have their connection attempts retried or refused by the system. A Rust host chooses another bound with `fino::install_http_with_limits(&lua, &ctx, None, HttpLimits::default().with_server_connections(256))`. `HttpLimits` also sets the read, idle and write timeouts. A listener holds up to 256 MiB of response bytes that its peers have not taken yet, counted across its connections. No writer waits for that room: `write` waits for its own peer and for no other, and a write that the peer's socket takes at once never waits. The fuller the listener is, the less it holds for a peer that has stopped taking its response: 256 KiB times the share of the limit that is free. Slow readers, however many, then leave room for peers that read. Finished responses that are held to leave together count toward the limit, and are sent early when it is reached. A response that is still being written then is sent in chunks. When a response still needs room that the listener does not have, it closes the connections that have gone longest without taking anything, as the write timeout would have later, and `write` returns `false` to their handlers. `HttpLimits::with_server_output_buffer` sets another amount. A limit under 128 KiB can be smaller than one write that a socket refuses, which closes that peer.
+- A request has ten seconds to deliver its head and ten more for its body. The listener answers what it cannot accept and closes the connection: 400 for malformed requests and for one with both `Content-Length` and `Transfer-Encoding`, 408 for a body that arrives too slowly, 413 for a body over 1 MiB, 414 for a target over 65,534 bytes, and 431 for a head over about 400 KiB or more than 100 header fields. A handler that drops an exchange without responding leaves its peer with a 503. A response whose writer is dropped without `close()`, as when its handler fails after responding, ends where it was. The listener learns of a dropped exchange from Luau's collector. Once Luau has left an exchange untouched for a second or two, with no response to a request or no write to an open response, the listener runs the collector in slices of about a millisecond until it has been through the heap twice. Other work runs between the slices. A slice lasts longer only for the collector's largest single step, which is marking one very large table. An exchange that is still open after a run was not dropped before it, so each run doubles its wait for the next, up to a minute, and the wait is at least eight times as long as the run took. A run serves every open exchange, so a thousand idle streams cost what one does: on a 500 MB heap about a third of a second of CPU a run, five runs in the first eighty seconds and one a minute after that. When a run for new exchanges finds nothing dropped, the listener takes it that handlers need the time, and leaves new exchanges alone twice as long until a run finds something or no exchange is open. A response that has stayed open through several runs can take up to about two minutes to end once its writer is dropped.
 
 [Listener tests](../crates/fino/tests/http_server.rs)
 
@@ -58,6 +62,8 @@ HTTPS uses TLS 1.2 or 1.3, offers HTTP/1.1 through ALPN, and verifies the certif
 
 A custom bundle must contain at least one certificate. A malformed certificate rejects the bundle during CLI context creation or host installation.
 
+<!-- sample: skip="it needs a local HTTPS server and its certificate" -->
+
 ```sh
 FINO_HTTP_CA_FILE=/path/to/ca.pem fino crates/fino/examples/https-client.luau https://localhost:8443/start
 ```
@@ -65,6 +71,14 @@ FINO_HTTP_CA_FILE=/path/to/ca.pem fino crates/fino/examples/https-client.luau ht
 The test creates its own CA and uses a DNS certificate in the CLI and an IP certificate in an embedded host. Its loopback server redirects before streaming binary bytes. [Runnable Luau fixture](../crates/fino/examples/https-client.luau) · [HTTPS tests](../crates/fino/tests/http_loopback/tls.rs)
 
 ## Redirects
+
+<!-- before
+local http = require("@fino/http")
+local server = http.listen(ctx, scope)
+scope.spawn(function() server.accept().respond(204).close() end)
+local url = server.url
+-->
+<!-- sample: wrap=scope -->
 
 ```luau
 local response = http.request(ctx, scope, url, {max_redirects = 2})
@@ -79,6 +93,11 @@ local response = http.request(ctx, scope, url, {max_redirects = 2})
 The same HTTP provider grants `http.websocket(ctx, scope, url)` and `http.listen_websocket(ctx, scope, port?)`. The client accepts `ws://` and `wss://` URLs with the same [hostname resolution](#hostname-resolution) as HTTP. Their default ports are 80 and 443. The secure client applies the [HTTPS trust settings](#https-trust), including `FINO_HTTP_CA_FILE` in the CLI and `install_http_with_ca` in a Rust host. It verifies the certificate against the URL hostname or IP before sending the upgrade request. The task deadline covers lookup, connection, TLS, and upgrade. Certificate and TLS negotiation failures raise a typed `tls` error. Upgrade failures, including redirect responses, raise `websocket_handshake`. [Opening handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-4.1)
 
 The dedicated plain WebSocket listener binds `127.0.0.1`. Omit the port or pass zero to allocate one, then use its `url` and call `accept()` for a socket after its WebSocket handshake.
+
+<!-- before
+local http = require("@fino/http")
+-->
+<!-- sample: wrap=scope -->
 
 ```luau
 local listener = http.listen_websocket(ctx, scope)
@@ -105,6 +124,17 @@ assert(socket.receive() == nil)
 
 `@fino/sse` reads one event stream through the same HTTP provider and task scope. `sse.open(ctx, scope, url, options?)` takes the standard HTTP request options, defaults to GET, and sets `Accept: text/event-stream` if the caller has supplied no Accept header. A successful stream needs status 200, a single `text/event-stream` Content-Type, and absent or identity Content-Encoding. Status 204 returns an empty stream. Invalid responses raise an error and release the response.
 
+<!-- before
+local server = require("@fino/http").listen(ctx, scope)
+scope.spawn(function()
+    local writer = server.accept().respond(200, {{name = "content-type", value = "text/event-stream"}})
+    writer.write("event: tick\nid: 1\ndata: one\n\n")
+    writer.close()
+end)
+local url = server.url
+-->
+<!-- sample: wrap=scope -->
+
 ```luau
 local sse = require("@fino/sse")
 local stream = sse.open(ctx, scope, url)
@@ -116,7 +146,7 @@ end
 ```
 
 - `next()` yields for one event or returns `nil` at EOF. A stream supports one pending read. Cancelling that reader task allows another task in the same scope to continue from the buffered data. Each event exposes `event` (default `"message"`), `data`, and the current `id`. The decoder handles split UTF-8, an initial BOM, LF, CRLF, and CR. It replaces malformed UTF-8, joins multiline data with newlines, and discards the unfinished event at EOF.
-- `last_event_id()` exposes the ID committed by the last complete event block. `retry_ms()` exposes the latest valid retry interval as an exact Luau integer, up to `2^53 - 1`. Callers can use these values to open another stream, including passing `Last-Event-ID` in the request headers.
+- `last_event_id()` exposes the ID committed by the last complete event block. `retry()` exposes the latest valid retry interval in seconds, or `nil` when the server sent none. The protocol sends whole milliseconds, up to `2^53 - 1`. `scope.wait(stream.retry() or 3)` waits before the next attempt. Callers can use these values to open another stream, including passing `Last-Event-ID` in the request headers.
 - `close()` releases the HTTP response and discards buffered event data. The owning scope also releases the response on a deadline or cancellation. The decoder limits each raw line and the assembled data buffer to 1 MiB, including the newlines between data fields.
 
 [Event-stream specification](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation) · [CLI and embedding fixture](../crates/fino/examples/sse-loopback.luau)
@@ -125,14 +155,18 @@ end
 
 From the repository root, start the service in one terminal. The bundled TOML config selects `Cargo.lock`. To sample another file, set `file` to a path relative to the server's working directory or an absolute path. The service requests a [bounded binary read](filesystem-operations.md#bounded-binary-reads) with the same 16 MiB limit as SHA-256.
 
+<!-- sample: checkout background capture="service:http://[0-9.:]+" -->
+
 ```sh
 fino crates/fino/examples/checksum-stream/server.luau crates/fino/examples/checksum-stream/service.toml
 ```
 
-The service prints its loopback URL. In a second terminal, pass that URL to the client. Replace `PORT` with the port printed by the service.
+The service prints its loopback URL. In a second terminal, set `service` to that URL and pass it to the client.
+
+<!-- sample: checkout -->
 
 ```sh
-fino crates/fino/examples/checksum-stream/client.luau http://127.0.0.1:PORT
+fino crates/fino/examples/checksum-stream/client.luau "$service"
 ```
 
 `GET /watch` samples the file every 100 ms and streams JSON records as `checksum` events. The client validates each record's byte count and lowercase SHA-256 digest. After two samples it cancels the request scope, then calls `GET /snapshot` in a fresh scope and reads one record through EOF. The service handles one request at a time. It accepts the snapshot request after a write on the watch connection reports that the client disconnected. If the first sample cannot be read or hashed, the service returns HTTP 503. If a later sample fails, it closes the watch at EOF. Restoring the source makes the next request usable on the same listener. If a queued caller has already disconnected, the service prints `peer disconnected before response` and accepts the next request. Press Ctrl-C in the service terminal to stop listening.

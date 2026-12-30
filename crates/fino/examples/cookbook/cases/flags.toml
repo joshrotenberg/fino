@@ -1,0 +1,46 @@
+job = "Testing, MCP and small tools"
+
+[[case]]
+name = "options before the name"
+args = ["--shout", "--times", "2", "fino"]
+stdout = "HELLO, FINO\nHELLO, FINO\n"
+
+[[case]]
+name = "help"
+args = ["--help"]
+stdout = "usage: flags.luau [--shout] [--times N] NAME\n"
+
+[[case]]
+name = "unknown option"
+args = ["--bogus", "fino"]
+status = 2
+stderr = "unknown option --bogus\nusage: flags.luau [--shout] [--times N] NAME\n"
+
+[[case]]
+name = "missing name"
+status = 2
+stderr = "usage: flags.luau [--shout] [--times N] NAME\n"
+
+[[case]]
+name = "negative count"
+args = ["--times", "-1", "fino"]
+status = 2
+stderr = "--times needs a non-negative whole number\nusage: flags.luau [--shout] [--times N] NAME\n"
+
+[[case]]
+name = "fractional count"
+args = ["--times", "1.5", "fino"]
+status = 2
+stderr = "--times needs a non-negative whole number\nusage: flags.luau [--shout] [--times N] NAME\n"
+
+[[case]]
+name = "infinite count"
+args = ["--times", "1e999", "fino"]
+status = 2
+stderr = "--times needs a non-negative whole number\nusage: flags.luau [--shout] [--times N] NAME\n"
+
+[[case]]
+name = "count that is not a number"
+args = ["--times", "many", "fino"]
+status = 2
+stderr = "--times needs a non-negative whole number\nusage: flags.luau [--shout] [--times N] NAME\n"

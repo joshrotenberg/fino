@@ -1,0 +1,47 @@
+job = "Git"
+commands = ["git"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "two authors, a binary file and a commit without changes"
+files = { "a.txt" = "1\n2\n3\n", "b.bin" = { base64 = "AAECAwA=" } }
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "add", "."],
+    ["git", "commit", "--quiet", "--author", "Zoë Ada <z@example.com>", "-m", "first"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "second"],
+    ["sh", "-c", "printf '1\n4\n' > a.txt"],
+    ["git", "commit", "--quiet", "-a", "-m", "third"],
+]
+stdout = """
+commits    added  removed  author
+      2        1        2  Cook
+      1        3        0  Zoë Ada
+"""
+
+[[case]]
+name = "range"
+files = { "a.txt" = "1\n" }
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "add", "."],
+    ["git", "commit", "--quiet", "-m", "first"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "second"],
+]
+args = ["HEAD~1..HEAD"]
+stdout = """
+commits    added  removed  author
+      1        0        0  Cook
+"""
+
+[[case]]
+name = "unknown revision"
+setup = [["git", "init", "--quiet"]]
+args = ["v9"]
+status = 1
+stderr_contains = "git log failed: fatal: bad revision 'v9'"
+
+[[case]]
+name = "outside a repository"
+status = 1
+stderr_contains = "git log failed: fatal: not a git repository"

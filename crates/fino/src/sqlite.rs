@@ -2,6 +2,8 @@
 
 #[cfg(unix)]
 mod owned;
+#[cfg(windows)]
+mod private_directory;
 
 use std::{
     str,
@@ -16,47 +18,111 @@ use mlua::{
     AnyUserData, Error, Function, Lua, MultiValue, Table, UserData, UserDataMethods, Value,
 };
 use rusqlite::{
-    OpenFlags, Statement,
+    ErrorCode, OpenFlags, Statement, TransactionBehavior,
     config::DbConfig,
     hooks::{AuthAction, AuthContext, Authorization},
     params_from_iter,
     types::{Value as SqlValue, ValueRef},
 };
 
-use crate::{InterruptHandle, fs::path_string};
+use crate::{InterruptHandle, fs::path_string, seconds};
 
 pub use rusqlite::Connection;
 
 const MAX_EXACT_INTEGER: i64 = (1 << 53) - 1;
+const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const BUSY_STEP_LIMIT: u64 = 25;
+
+/// Options for [`with_connection_with_options`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConnectionOptions {
+    busy_timeout: Option<Duration>,
+    // Private: a Rust host sets this on its connection before handing it over.
+    synchronous: Option<Synchronous>,
+}
+
+/// The `synchronous` levels a script may ask for. `off` is not one of them,
+/// because a power loss can then corrupt the file.
+#[derive(Clone, Copy, Debug)]
+enum Synchronous {
+    Normal,
+    Full,
+}
+
+impl ConnectionOptions {
+    /// Replace the connection's busy handler with one that waits for a held
+    /// lock up to `timeout`, and stops earlier at the active Fino deadline or
+    /// on an interrupt. Zero fails at once.
+    #[must_use]
+    pub fn busy_timeout(mut self, timeout: Duration) -> Self {
+        self.busy_timeout = Some(timeout);
+        self
+    }
+}
+
+/// SQLite calls this each time a lock is held elsewhere. `count` restarts at
+/// zero for every lock wait, so the budget covers one wait and not the connection.
+fn bounded_busy_handler(budget: Duration) -> impl FnMut(i32) -> bool + Send + 'static {
+    let mut started = Instant::now();
+    move |count| {
+        let now = Instant::now();
+        if count == 0 {
+            started = now;
+        }
+        let remaining = budget.saturating_sub(now.saturating_duration_since(started));
+        if remaining.is_zero() || InterruptHandle::check_active().is_err() {
+            return false;
+        }
+        let step =
+            Duration::from_millis(u64::from(count.unsigned_abs()).min(BUSY_STEP_LIMIT - 1) + 1);
+        std::thread::sleep(InterruptHandle::bound_wait(step.min(remaining)));
+        // A deadline or interrupt that arrived during the sleep ends the wait.
+        // The caller reports it through `sql_result`.
+        InterruptHandle::check_active().is_ok()
+    }
+}
 
 struct Database {
     connection: Connection,
     script: Arc<AtomicBool>,
+    /// An owned file keeps the journal mode its lock table was built for.
+    fixed_journal: bool,
 }
 
 impl Database {
-    fn new(mut connection: Connection) -> mlua::Result<Self> {
+    fn new(connection: Connection) -> mlua::Result<Self> {
+        Self::with_options(connection, ConnectionOptions::default())
+    }
+
+    fn with_options(mut connection: Connection, options: ConnectionOptions) -> mlua::Result<Self> {
         InterruptHandle::check_active()?;
         check_idle(&connection)?;
-        let schemas = {
-            let mut statement = connection
-                .prepare("PRAGMA database_list")
+        // The schema probes below read the file and can meet a held lock.
+        if let Some(budget) = options.busy_timeout {
+            connection
+                .busy_handler(Some(bounded_busy_handler(budget)))
                 .map_err(Error::external)?;
-            statement
-                .query_map([], |row| row.get::<_, String>(1))
-                .map_err(Error::external)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(Error::external)?
+        }
+        let schemas = {
+            let mut statement = sql_result(connection.prepare("PRAGMA database_list"))?;
+            let names = sql_result(statement.query_map([], |row| row.get::<_, String>(1)))?;
+            sql_result(names.collect::<rusqlite::Result<Vec<_>>>())?
         };
         for schema in schemas {
-            let journal: String = connection
-                .pragma_query_one(Some(&schema), "journal_mode")
-                .map_err(Error::external)?;
+            let journal: String =
+                sql_result(connection.pragma_query_one(Some(&schema), "journal_mode"))?;
             if journal.eq_ignore_ascii_case("off") {
                 return Err(Error::runtime(format!(
                     "SQLite schema {schema:?} requires a rollback journal"
                 )));
             }
+        }
+        // Fixed host SQL. The authorizer that refuses script pragmas is set below.
+        if let Some(level) = options.synchronous {
+            sql_result(connection.execute_batch(match level {
+                Synchronous::Normal => "PRAGMA main.synchronous = NORMAL",
+                Synchronous::Full => "PRAGMA main.synchronous = FULL",
+            }))?;
         }
         connection
             .set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
@@ -96,7 +162,11 @@ impl Database {
                 }),
             )
             .map_err(Error::external)?;
-        Ok(Self { connection, script })
+        Ok(Self {
+            connection,
+            script,
+            fixed_journal: false,
+        })
     }
 }
 
@@ -126,46 +196,84 @@ impl UserData for Database {
             check_idle(&db.connection)?;
             query(lua, &db.connection, &db.script, &sql, args)
         });
-        methods.add_method_mut("transaction", |lua, db, callback: Function| {
-            InterruptHandle::check_active()?;
+        methods.add_method("user_version", |_, db, ()| {
             check_idle(&db.connection)?;
-            let tx = db.connection.transaction().map_err(Error::external)?;
-            let result = lua.scope(|scope| {
-                let methods = lua.create_table()?;
-                methods.raw_set(
-                    "execute",
-                    scope.create_function(
-                        |_, (_, sql, args): (Value, String, Option<Table>)| {
-                            check_transaction(&tx)?;
-                            execute(&tx, &db.script, &sql, args)
-                        },
-                    )?,
-                )?;
-                methods.raw_set(
-                    "execute_many",
-                    scope.create_function(|_, (_, sql, rows): (Value, String, Table)| {
-                        check_transaction(&tx)?;
-                        execute_many(&tx, &db.script, &sql, rows)
-                    })?,
-                )?;
-                methods.raw_set(
-                    "query",
-                    scope.create_function(
-                        |lua, (_, sql, args): (Value, String, Option<Table>)| {
-                            check_transaction(&tx)?;
-                            query(lua, &tx, &db.script, &sql, args)
-                        },
-                    )?,
-                )?;
-                methods.set_readonly(true);
-                callback.call::<MultiValue>(methods)
-            });
-            let value = result?;
-            InterruptHandle::check_active()?;
-            check_transaction(&tx)?;
-            tx.commit().map_err(Error::external)?;
-            Ok(value)
+            user_version(&db.connection)
         });
+        methods.add_method("journal_mode", |_, db, ()| {
+            check_idle(&db.connection)?;
+            journal_mode(&db.connection)
+        });
+        methods.add_method("set_journal_mode", |_, db, mode: Value| {
+            check_idle(&db.connection)?;
+            if db.fixed_journal {
+                return Err(Error::runtime(
+                    "SQLite journal mode is fixed on an owned file",
+                ));
+            }
+            set_journal_mode(&db.connection, &mode)
+        });
+        methods.add_method_mut(
+            "transaction",
+            |lua, db, (callback, options): (Function, Option<Table>)| {
+                InterruptHandle::check_active()?;
+                check_idle(&db.connection)?;
+                // Without a mode a Rust host keeps the default it set on its connection.
+                let tx = sql_result(match transaction_mode(options)? {
+                    Some(behavior) => db.connection.transaction_with_behavior(behavior),
+                    None => db.connection.transaction(),
+                })?;
+                let result = lua.scope(|scope| {
+                    let methods = lua.create_table()?;
+                    methods.raw_set(
+                        "execute",
+                        scope.create_function(
+                            |_, (_, sql, args): (Value, String, Option<Table>)| {
+                                check_transaction(&tx)?;
+                                execute(&tx, &db.script, &sql, args)
+                            },
+                        )?,
+                    )?;
+                    methods.raw_set(
+                        "execute_many",
+                        scope.create_function(|_, (_, sql, rows): (Value, String, Table)| {
+                            check_transaction(&tx)?;
+                            execute_many(&tx, &db.script, &sql, rows)
+                        })?,
+                    )?;
+                    methods.raw_set(
+                        "query",
+                        scope.create_function(
+                            |lua, (_, sql, args): (Value, String, Option<Table>)| {
+                                check_transaction(&tx)?;
+                                query(lua, &tx, &db.script, &sql, args)
+                            },
+                        )?,
+                    )?;
+                    methods.raw_set(
+                        "user_version",
+                        scope.create_function(|_, _: Value| {
+                            check_transaction(&tx)?;
+                            user_version(&tx)
+                        })?,
+                    )?;
+                    methods.raw_set(
+                        "set_user_version",
+                        scope.create_function(|_, (_, version): (Value, Value)| {
+                            check_transaction(&tx)?;
+                            set_user_version(&tx, &version)
+                        })?,
+                    )?;
+                    methods.set_readonly(true);
+                    callback.call::<MultiValue>(methods)
+                });
+                let value = result?;
+                InterruptHandle::check_active()?;
+                check_transaction(&tx)?;
+                sql_result(tx.commit())?;
+                Ok(value)
+            },
+        );
     }
 }
 
@@ -190,6 +298,162 @@ fn sql_result<T>(result: rusqlite::Result<T>) -> mlua::Result<T> {
         InterruptHandle::check_active()?;
     }
     result.map_err(Error::external)
+}
+
+// The functions below run fixed host SQL with the script flag clear, so the
+// authorizer that refuses every script PRAGMA does not apply. No script text
+// reaches these statements. Each names `main`, because an unqualified
+// journal-mode change also applies to attached databases.
+
+fn user_version(connection: &Connection) -> mlua::Result<i32> {
+    InterruptHandle::check_active()?;
+    sql_result(connection.query_row("PRAGMA main.user_version", [], |row| row.get(0)))
+}
+
+fn set_user_version(connection: &Connection, version: &Value) -> mlua::Result<()> {
+    InterruptHandle::check_active()?;
+    let version = match *version {
+        Value::Integer(n) => i32::try_from(n).ok(),
+        Value::Number(n)
+            if n.fract() == 0.0 && n >= f64::from(i32::MIN) && n <= f64::from(i32::MAX) =>
+        {
+            Some(n as i32)
+        }
+        _ => None,
+    }
+    .ok_or_else(|| {
+        Error::runtime("SQLite user_version must be a whole number from -2147483648 to 2147483647")
+    })?;
+    // A pragma value cannot be a bound parameter. This one is a checked integer.
+    sql_result(connection.execute_batch(&format!("PRAGMA main.user_version = {version}")))
+}
+
+fn journal_mode(connection: &Connection) -> mlua::Result<String> {
+    InterruptHandle::check_active()?;
+    let mode: String =
+        sql_result(connection.query_row("PRAGMA main.journal_mode", [], |row| row.get(0)))?;
+    Ok(mode.to_ascii_lowercase())
+}
+
+fn set_journal_mode(connection: &Connection, mode: &Value) -> mlua::Result<()> {
+    InterruptHandle::check_active()?;
+    // Both modes keep rollback and crash recovery. "off" has no rollback and
+    // "memory" can corrupt the file when a commit is interrupted.
+    let (wanted, sql) = match mode {
+        Value::String(mode) if mode == "delete" => ("delete", "PRAGMA main.journal_mode = DELETE"),
+        Value::String(mode) if mode == "wal" => ("wal", "PRAGMA main.journal_mode = WAL"),
+        _ => {
+            return Err(Error::runtime(
+                "SQLite journal mode must be \"delete\" or \"wal\"",
+            ));
+        }
+    };
+    let mut statement = sql_result(connection.prepare(sql))?;
+    let mut rows = sql_result(statement.query([]))?;
+    // Step to completion before trusting the reported mode: the first row can
+    // arrive before SQLite reports that the switch failed.
+    let mut reported = None;
+    while let Some(row) = sql_result(rows.next())? {
+        reported = Some(sql_result(row.get::<_, String>(0))?.to_ascii_lowercase());
+    }
+    match reported.as_deref() {
+        Some(mode) if mode == wanted => Ok(()),
+        Some(mode) => Err(Error::runtime(format!(
+            "SQLite journal mode is {mode:?}, not {wanted:?}"
+        ))),
+        None => Err(Error::runtime("SQLite reported no journal mode")),
+    }
+}
+
+fn check_options(options: &Table, operation: &str, known: &[&str]) -> mlua::Result<()> {
+    for pair in options.pairs::<Value, Value>() {
+        let (key, _) = pair?;
+        let name = match &key {
+            Value::String(name) => name.to_string_lossy(),
+            other => format!("of type {}", other.type_name()),
+        };
+        if !known.contains(&name.as_str()) {
+            return Err(Error::runtime(format!(
+                "{operation}: unknown option {name}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn open_options(options: Option<Table>, operation: &str) -> mlua::Result<ConnectionOptions> {
+    let defaults = ConnectionOptions::default().busy_timeout(DEFAULT_BUSY_TIMEOUT);
+    let Some(options) = options else {
+        return Ok(defaults);
+    };
+    if !options.raw_get::<Value>("busy_timeout_ms")?.is_nil() {
+        return Err(Error::runtime(format!(
+            "{operation}: busy_timeout_ms was replaced by busy_timeout, in seconds"
+        )));
+    }
+    check_options(&options, operation, &["busy_timeout", "synchronous"])?;
+    let synchronous = match options.raw_get::<Value>("synchronous")? {
+        Value::Nil => None,
+        Value::String(level) if level == "normal" => Some(Synchronous::Normal),
+        Value::String(level) if level == "full" => Some(Synchronous::Full),
+        _ => {
+            return Err(Error::runtime(format!(
+                "{operation}: synchronous must be \"normal\" or \"full\""
+            )));
+        }
+    };
+    let defaults = ConnectionOptions {
+        synchronous,
+        ..defaults
+    };
+    // The host deadline still bounds a very long wait.
+    match options.raw_get::<Value>("busy_timeout")? {
+        Value::Nil => Ok(defaults),
+        value => seconds::zero_or_more(&value)
+            .map(|timeout| defaults.busy_timeout(timeout))
+            .ok_or_else(|| {
+                Error::runtime(format!(
+                    "{operation}: busy_timeout must be a finite number of seconds, zero or greater"
+                ))
+            }),
+    }
+}
+
+fn transaction_mode(options: Option<Table>) -> mlua::Result<Option<TransactionBehavior>> {
+    let Some(options) = options else {
+        return Ok(None);
+    };
+    check_options(&options, "db:transaction", &["mode"])?;
+    match options.raw_get::<Value>("mode")? {
+        Value::Nil => Ok(None),
+        Value::String(mode) if mode == "deferred" => Ok(Some(TransactionBehavior::Deferred)),
+        Value::String(mode) if mode == "immediate" => Ok(Some(TransactionBehavior::Immediate)),
+        _ => Err(Error::runtime(
+            "db:transaction: mode must be \"deferred\" or \"immediate\"",
+        )),
+    }
+}
+
+/// Classify a caught error as a SQLite lock failure, by the primary result
+/// code. `busy`: another connection holds the lock, and retrying the whole
+/// call is reasonable. `locked`: a conflict inside one connection or between
+/// shared-cache connections. Any other value returns `nil`.
+pub fn failure(lua: &Lua, value: Value) -> mlua::Result<Option<Table>> {
+    let Value::Error(error) = value else {
+        return Ok(None);
+    };
+    let Some(cause) = error.downcast_ref::<rusqlite::Error>() else {
+        return Ok(None);
+    };
+    let kind = match cause.sqlite_error_code() {
+        Some(ErrorCode::DatabaseBusy) => "busy",
+        Some(ErrorCode::DatabaseLocked) => "locked",
+        _ => return Ok(None),
+    };
+    let details =
+        lua.create_table_from([("kind", kind.to_owned()), ("message", cause.to_string())])?;
+    details.set_readonly(true);
+    Ok(Some(details))
 }
 
 fn check_statement(mut sql: &str) -> mlua::Result<()> {
@@ -406,17 +670,40 @@ fn decode(lua: &Lua, value: ValueRef<'_>) -> mlua::Result<Value> {
 /// Consume a host-supplied connection and expose it for one synchronous call.
 /// Fino replaces the connection's authorizer and progress hooks. The
 /// connection closes when the scope ends, and escaped Lua handles expire.
+/// The connection keeps its busy handler, so its lock waits are not bounded
+/// by the Fino deadline. Use [`with_connection_with_options`] for that.
 pub fn with_connection<R>(
     lua: &Lua,
     connection: Connection,
     use_connection: impl FnOnce(AnyUserData) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
-    let mut database = Database::new(connection)?;
+    with_connection_with_options(
+        lua,
+        connection,
+        ConnectionOptions::default(),
+        use_connection,
+    )
+}
+
+/// [`with_connection`] with opt-in settings. A busy timeout replaces the
+/// connection's busy handler with one bounded by the active Fino deadline.
+pub fn with_connection_with_options<R>(
+    lua: &Lua,
+    connection: Connection,
+    options: ConnectionOptions,
+    use_connection: impl FnOnce(AnyUserData) -> mlua::Result<R>,
+) -> mlua::Result<R> {
+    let mut database = Database::with_options(connection, options)?;
     lua.scope(|scope| use_connection(scope.create_userdata_ref_mut(&mut database)?))
 }
 
-fn with_reader(lua: &Lua, connection: Connection, callback: Function) -> mlua::Result<MultiValue> {
-    let db = Database::new(connection)?;
+fn with_reader(
+    lua: &Lua,
+    connection: Connection,
+    options: ConnectionOptions,
+    callback: Function,
+) -> mlua::Result<MultiValue> {
+    let db = Database::with_options(connection, options)?;
     lua.scope(|scope| {
         let reader = lua.create_table()?;
         reader.raw_set(
@@ -424,6 +711,14 @@ fn with_reader(lua: &Lua, connection: Connection, callback: Function) -> mlua::R
             scope.create_function(|lua, (_, sql, args): (Table, String, Option<Table>)| {
                 query(lua, &db.connection, &db.script, &sql, args)
             })?,
+        )?;
+        reader.raw_set(
+            "user_version",
+            scope.create_function(|_, _: Value| user_version(&db.connection))?,
+        )?;
+        reader.raw_set(
+            "journal_mode",
+            scope.create_function(|_, _: Value| journal_mode(&db.connection))?,
         )?;
         reader.set_readonly(true);
         callback.call::<MultiValue>(reader)
@@ -494,7 +789,31 @@ fn snapshot_destination_in(
     ))
 }
 
-fn snapshot_destination() -> std::io::Result<(Connection, tempfile::TempDir)> {
+/// SQLite creates the database and its sidecars in the private directory and they
+/// inherit its access control list.
+#[cfg(windows)]
+fn snapshot_destination_in(
+    parent: &std::path::Path,
+) -> std::io::Result<(Connection, private_directory::PrivateDirectory)> {
+    let workspace = private_directory::PrivateDirectory::create_in(parent)?;
+    let connection = Connection::open_with_flags_and_vfs(
+        workspace.path().join("snapshot.db"),
+        OpenFlags::default(),
+        // The default file system layer limits the path to 1040 bytes.
+        c"win32-longpath",
+    )
+    .map_err(std::io::Error::other)?;
+    // SQLite puts the files for large sorts and temporary tables directly in the
+    // temporary directory, where they inherit its permissions. Keep that data in
+    // memory. Scripts cannot run a PRAGMA to change this.
+    connection
+        .pragma_update(None, "temp_store", "MEMORY")
+        .map_err(std::io::Error::other)?;
+    Ok((connection, workspace))
+}
+
+/// The second value removes the workspace on drop. Drop the connection first.
+fn snapshot_destination() -> std::io::Result<(Connection, impl Sized)> {
     #[cfg(unix)]
     {
         // Match the default Unix SQLite VFS search order while creating a real,
@@ -508,7 +827,11 @@ fn snapshot_destination() -> std::io::Result<(Connection, tempfile::TempDir)> {
         let defaults = ["/var/tmp", "/usr/tmp", "/tmp"].map(PathBuf::from);
         snapshot_destination_in(configured.chain(defaults))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        snapshot_destination_in(&std::env::temp_dir())
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let workspace = tempfile::tempdir()?;
         let connection = Connection::open(workspace.path().join("snapshot.db"))
@@ -585,25 +908,32 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     ] {
         provider.raw_set(
             method,
-            lua.create_function(move |lua, (path, callback): (Value, Function)| {
-                InterruptHandle::check_active()?;
-                let operation = if method == "with_open" {
-                    "sqlite.with_open"
-                } else {
-                    "sqlite.with_read_only"
-                };
-                let path = path_string(&path, operation)?;
-                if path.is_empty() || path.starts_with("file:") {
-                    return Err(Error::runtime("SQLite opener expects a path or :memory:"));
-                }
-                let connection =
-                    Connection::open_with_flags(&*path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-                        .map_err(Error::external)?;
-                if flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
-                    return with_reader(lua, connection, callback);
-                }
-                with_connection(lua, connection, |db| callback.call::<MultiValue>(db))
-            })?,
+            lua.create_function(
+                move |lua, (path, callback, options): (Value, Function, Option<Table>)| {
+                    InterruptHandle::check_active()?;
+                    let operation = if method == "with_open" {
+                        "sqlite.with_open"
+                    } else {
+                        "sqlite.with_read_only"
+                    };
+                    let path = path_string(&path, operation)?;
+                    if path.is_empty() || path.starts_with("file:") {
+                        return Err(Error::runtime("SQLite opener expects a path or :memory:"));
+                    }
+                    let options = open_options(options, operation)?;
+                    let connection = Connection::open_with_flags(
+                        &*path,
+                        flags | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    )
+                    .map_err(Error::external)?;
+                    if flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                        return with_reader(lua, connection, options, callback);
+                    }
+                    with_connection_with_options(lua, connection, options, |db| {
+                        callback.call::<MultiValue>(db)
+                    })
+                },
+            )?,
         )?;
     }
     #[cfg(unix)]
@@ -638,12 +968,15 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
             })
         })?,
     )?;
+    provider.raw_set("failure", lua.create_function(failure)?)?;
     provider.set_readonly(true);
     ctx.raw_set("sqlite", provider)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use super::*;
 
     #[cfg(unix)]
@@ -687,6 +1020,110 @@ mod tests {
             Some(shared.canonicalize()?.as_path())
         );
         assert!(snapshot_destination_in([missing].into_iter()).is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn snapshot_accepts_a_parent_beyond_the_usual_path_limit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        // Longer than MAX_PATH and than the limit of SQLite's default layer.
+        let parent = root
+            .path()
+            .canonicalize()?
+            .join(["d".repeat(200).as_str(); 6].join("\\"));
+        std::fs::create_dir_all(&parent)?;
+        for mode in ["DELETE", "WAL"] {
+            let (database, workspace) = snapshot_destination_in(&parent)?;
+            database.query_row(&format!("PRAGMA journal_mode={mode}"), [], |_| Ok(()))?;
+            database.execute_batch("CREATE TABLE data(i); INSERT INTO data VALUES(1)")?;
+            assert!(workspace.path().join("snapshot.db").exists());
+            drop(database);
+            drop(workspace);
+            assert_eq!(std::fs::read_dir(&parent)?.count(), 0, "{mode}");
+        }
+        Ok(())
+    }
+
+    /// Runs a script against the provider with a function that reads the
+    /// setting on the connection the script holds. Script SQL cannot read it.
+    fn with_level_probe(script: &str, path: &std::path::Path) -> mlua::Result<()> {
+        let lua = Lua::new();
+        let ctx = lua.create_table()?;
+        install(&lua, &ctx)?;
+        let level = lua.create_function(|_, db: AnyUserData| {
+            db.borrow_scoped::<Database, _>(|db| {
+                sql_result(
+                    db.connection
+                        .query_row("PRAGMA main.synchronous", [], |row| row.get::<_, i64>(0)),
+                )
+            })?
+        })?;
+        lua.load(script)
+            .call::<()>((ctx, path.to_str().unwrap(), level))
+    }
+
+    #[test]
+    fn synchronous_is_full_by_default_and_follows_the_open_option()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        with_level_probe(
+            r#"
+            local ctx, path, level = ...
+            local NORMAL, FULL = 1, 2
+            local cases = {
+                {nil, FULL}, {{}, FULL}, {{busy_timeout = 0.01}, FULL},
+                {{synchronous = "normal"}, NORMAL}, {{synchronous = "full"}, FULL},
+                {{synchronous = "normal", busy_timeout = 0.01}, NORMAL},
+            }
+            for _, mode in {"delete", "wal"} do
+                for index, case in cases do
+                    ctx.sqlite.with_open(path, function(db)
+                        db:set_journal_mode(mode)
+                        db:transaction(function(tx) tx:set_user_version(index) end)
+                        assert(level(db) == case[2], `{mode} case {index}: {level(db)}`)
+                    end, case[1])
+                end
+            end
+            -- The setting belongs to the connection. The file does not keep it.
+            ctx.sqlite.with_open(path, function(db) assert(level(db) == FULL) end)
+            ctx.sqlite.with_open(":memory:", function(db) assert(level(db) == NORMAL) end, {synchronous = "normal"})
+            ctx.sqlite.with_read_only(path, function(db) assert(db:user_version() == 6) end, {synchronous = "normal"})
+        "#,
+            &root.path().join("level.sqlite3"),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn script_sql_cannot_read_or_change_synchronous() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        with_level_probe(
+            r#"
+            local ctx, path, level = ...
+            local refused = {
+                "PRAGMA synchronous", "PRAGMA synchronous = OFF", "PRAGMA synchronous = 0",
+                "PRAGMA main.synchronous = NORMAL",
+            }
+            ctx.sqlite.with_open(path, function(db)
+                local function check(handle)
+                    for _, sql in refused do
+                        for _, method in {"execute", "query"} do
+                            local ok, err = pcall(function() handle[method](handle, sql) end)
+                            assert(not ok and string.find(tostring(err), "not authorized", 1, true), `{method} {sql}: {err}`)
+                        end
+                    end
+                    local ok, err = pcall(function() handle:query("SELECT * FROM pragma_synchronous") end)
+                    assert(not ok and string.find(tostring(err), "not authorized", 1, true), tostring(err))
+                end
+                check(db)
+                db:transaction(check)
+                assert(level(db) == 2, level(db))
+            end)
+        "#,
+            &root.path().join("refused.sqlite3"),
+        )?;
         Ok(())
     }
 
@@ -748,6 +1185,164 @@ mod tests {
             )?;
         }
         assert!(second > 10);
+        Ok(())
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Stop {
+        Deadline,
+        Interrupt,
+    }
+
+    /// Runs `db:transaction` until its lock wait is stopped, and returns the
+    /// error. Fino's own busy handler does the waiting. A wrapper around it
+    /// records the calls SQLite makes and requests the interrupt from inside
+    /// the first one, so no timing decides where the interrupt lands.
+    ///
+    /// The callback marks its first and last step. A handler call before the
+    /// first comes from BEGIN, and one after the last comes from COMMIT.
+    fn stop_a_lock_wait(
+        database: &mut Database,
+        waits_in_commit: bool,
+        stop: Stop,
+    ) -> mlua::Result<Error> {
+        // Without the deadline or the interrupt, the wait would last this long.
+        let budget = Duration::from_secs(60);
+        let mut wait = bounded_busy_handler(budget);
+        let steps = Arc::new(AtomicUsize::new(0));
+        let waits = Arc::new(AtomicUsize::new(0));
+        let misplaced = Arc::new(AtomicUsize::new(0));
+        let expected_steps = if waits_in_commit { 2 } else { 0 };
+        let interrupt = InterruptHandle::default();
+        {
+            let (steps, waits, misplaced) = (steps.clone(), waits.clone(), misplaced.clone());
+            let interrupt = interrupt.clone();
+            database
+                .connection
+                .busy_handler(Some(move |count| {
+                    waits.fetch_add(1, Ordering::Relaxed);
+                    if steps.load(Ordering::Relaxed) != expected_steps {
+                        misplaced.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if stop == Stop::Interrupt {
+                        assert!(interrupt.request());
+                    }
+                    wait(count)
+                }))
+                .map_err(Error::external)?;
+        }
+
+        let lua = Lua::new();
+        let mark = {
+            let steps = steps.clone();
+            lua.create_function(move |_, ()| {
+                steps.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            })?
+        };
+        let work = lua
+            .load(
+                r#"
+                local db, mark = ...
+                db:transaction(function(tx)
+                    mark()
+                    tx:execute("INSERT INTO visits VALUES ('script')")
+                    mark()
+                end, {mode = "immediate"})
+            "#,
+            )
+            .into_function()?;
+        let started = Instant::now();
+        let result = lua.scope(|scope| {
+            let db = scope.create_userdata_ref_mut(database)?;
+            let run = || work.call::<()>((db, mark));
+            match stop {
+                Stop::Deadline => interrupt.run_until(Instant::now() + Duration::from_secs(1), run),
+                Stop::Interrupt => interrupt.run(run),
+            }
+        });
+
+        let waits = waits.load(Ordering::Relaxed);
+        assert!(started.elapsed() < budget / 2, "the wait was not cut short");
+        assert!(waits > 0, "SQLite never waited for the lock");
+        assert_eq!(misplaced.load(Ordering::Relaxed), 0, "waited elsewhere");
+        assert_eq!(steps.load(Ordering::Relaxed), expected_steps);
+        if stop == Stop::Interrupt {
+            assert_eq!(waits, 1, "the wait went on after the interrupt");
+        }
+        Ok(result.unwrap_err())
+    }
+
+    fn assert_stopped_by(error: &Error, stop: Stop) {
+        let expected = match stop {
+            Stop::Deadline => error.downcast_ref::<crate::DeadlineExceeded>().is_some(),
+            Stop::Interrupt => error.downcast_ref::<crate::Interrupted>().is_some(),
+        };
+        assert!(expected, "{stop:?}: {error}");
+    }
+
+    /// The stopped connection is still open, and holds no transaction or lock.
+    fn assert_rolled_back(database: &Database, other: &Connection) -> rusqlite::Result<()> {
+        assert!(database.connection.is_autocommit());
+        other.busy_timeout(Duration::ZERO)?;
+        other.execute_batch("BEGIN EXCLUSIVE")?;
+        let rows: i64 = other.query_row(
+            "SELECT count(*) FROM visits WHERE name = 'script'",
+            [],
+            |row| row.get(0),
+        )?;
+        other.execute_batch("ROLLBACK")?;
+        assert_eq!(rows, 0);
+        // The connection works again once the lock is free.
+        database
+            .connection
+            .execute("INSERT INTO visits VALUES ('after')", [])?;
+        Ok(())
+    }
+
+    fn visits(journal: &str) -> Result<(tempfile::TempDir, Database, Connection), Error> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("visits.sqlite3");
+        let other = Connection::open(&path).map_err(Error::external)?;
+        other
+            .pragma_update(None, "journal_mode", journal)
+            .and_then(|()| other.execute_batch("CREATE TABLE visits (name TEXT NOT NULL)"))
+            .map_err(Error::external)?;
+        let database = Database::new(Connection::open(&path).map_err(Error::external)?)?;
+        Ok((root, database, other))
+    }
+
+    #[test]
+    fn a_deadline_or_interrupt_ends_a_lock_wait_inside_begin_immediate()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for journal in ["DELETE", "WAL"] {
+            for stop in [Stop::Deadline, Stop::Interrupt] {
+                let (_root, mut database, other) = visits(journal)?;
+                other.execute_batch("BEGIN IMMEDIATE")?;
+                let error = stop_a_lock_wait(&mut database, false, stop)?;
+                assert_stopped_by(&error, stop);
+                other.execute_batch("ROLLBACK")?;
+                assert_rolled_back(&database, &other)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_deadline_or_interrupt_ends_a_lock_wait_inside_commit_and_rolls_back()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for stop in [Stop::Deadline, Stop::Interrupt] {
+            // In rollback-journal mode an open reader lets a writer begin and
+            // write, and blocks its commit.
+            let (_root, mut database, other) = visits("DELETE")?;
+            other.execute_batch("BEGIN; SELECT count(*) FROM visits")?;
+            let error = stop_a_lock_wait(&mut database, true, stop)?;
+            assert_stopped_by(&error, stop);
+            // The reader still holds its lock, so the rollback did not wait for it.
+            assert!(database.connection.is_autocommit());
+            other.execute_batch("ROLLBACK")?;
+            assert_rolled_back(&database, &other)?;
+        }
         Ok(())
     }
 }

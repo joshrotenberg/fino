@@ -120,6 +120,15 @@ local function run(ctx: host.Context & mcp.Context, args: mcp.Args)
         assert(not ok and failure.kind == "protocol" and failure.code == -32602)
         local validShape, shapeError = pcall(client.call_tool, "bad_shape", {})
         assert(not validShape and assert(mcp.failure(ctx, shapeError)).kind == "protocol")
+        assert(assert(client.call_tool("number", {text = "1e15"}).structuredContent).value == 1e15)
+        for _, text in {"9007199254740993", "123456789012345678901", "-123456789012345678901"} do
+            local exact, unsafe = pcall(client.call_tool, "number", {text = text})
+            assert(not exact, text)
+            assert(string.find(tostring(unsafe), "integer exceeds the safe Luau range") ~= nil)
+            local listed, unlisted = pcall(client.list_tools)
+            assert(not listed, text)
+            assert(string.find(tostring(unlisted), "integer exceeds the safe Luau range") ~= nil)
+        end
         local completed, timeout = pcall(client.call_tool, "pending", {})
         assert(not completed and assert(mcp.failure(ctx, timeout)).kind == "timeout")
         assert(assert(client.call_tool("fast", {}).structuredContent).value == 42)
@@ -127,7 +136,7 @@ local function run(ctx: host.Context & mcp.Context, args: mcp.Args)
         assert(seen == 1)
         return true
     end, {
-        timeout_ms = 900,
+        timeout = 0.9,
         on_progress = function(event: mcp.Progress)
             if event.message == "burst" then
                 assert(event.progress > burst)

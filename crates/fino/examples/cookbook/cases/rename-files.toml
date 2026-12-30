@@ -1,0 +1,28 @@
+job = "Files and directories"
+
+[[case]]
+name = "shows the plan and changes nothing"
+args = [".", "%.jpeg$", ".jpg"]
+files = { "a.jpeg" = "a", "b.png" = "b" }
+stdout = "a.jpeg -> a.jpg\n1 files to rename (add --write)\n"
+
+[[case]]
+name = "renames with --write"
+args = ["--write", "photos", "^IMG_(%d+)", "trip-%1"]
+files = { "photos/IMG_01.jpg" = "a", "photos/IMG_02.jpg" = "b", "photos/notes.txt" = "c" }
+stdout = "IMG_01.jpg -> trip-01.jpg\nIMG_02.jpg -> trip-02.jpg\nrenamed 2 files\n"
+after = { "photos/trip-01.jpg" = "a", "photos/trip-02.jpg" = "b" }
+gone = ["photos/IMG_01.jpg", "photos/IMG_02.jpg"]
+
+[[case]]
+name = "two files with the same new name"
+args = ["--write", ".", "%d", ""]
+files = { "a1.txt" = "1", "a2.txt" = "2" }
+status = 1
+stderr_contains = "a2.txt would replace a.txt"
+
+[[case]]
+name = "usage"
+args = ["."]
+status = 2
+stderr = "usage: rename-files.luau [--write] DIRECTORY PATTERN REPLACEMENT\n"

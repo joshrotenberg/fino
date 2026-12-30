@@ -2,13 +2,14 @@
 local http = require("@fino/http")
 local parser = require("@fino/sse-parser")
 local task = require("@fino/task-types")
+local check = require("@fino/context-check").check
 
 export type Event = parser.Event
 export type Stream = {
     read next: () -> Event?,
     read close: () -> (),
     read last_event_id: () -> string,
-    read retry_ms: () -> number?,
+    read retry: () -> number?,
 }
 
 local function requestOptions(options: http.RequestOptions?): http.RequestOptions
@@ -48,6 +49,7 @@ local function headerProblem(headers: http.Headers): string?
 end
 
 local function open(ctx: http.Context, scope: task.Scope, url: string, options: http.RequestOptions?): Stream
+    check(ctx, "http", "sse.open", true)
     local response = http.request(ctx, scope, url, requestOptions(options))
     if response.status ~= 200 and response.status ~= 204 then
         response.close()
@@ -108,7 +110,9 @@ local function open(ctx: http.Context, scope: task.Scope, url: string, options: 
         end,
         close = close,
         last_event_id = function(): string return decoder:last_event_id() end,
-        retry_ms = function(): number? return decoder:retry_ms() end,
+        retry = function(): number? return decoder:retry() end,
+        -- Not in the type, so the checker reports it too.
+        retry_ms = function() error("retry_ms was replaced by retry, in seconds", 2) end,
     })
 end
 

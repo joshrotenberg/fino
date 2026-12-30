@@ -1,0 +1,40 @@
+job = "Text and data formats"
+
+[[case]]
+name = "keeps the named fields"
+args = ["a", "c"]
+stdin = '[{"a":1,"b":2,"c":null},{"a":3}]'
+stdout_json = '[{"a":1,"c":null},{"a":3}]'
+
+[[case]]
+name = "no fields"
+status = 2
+stderr = "usage: json-reshape.luau FIELD [FIELD ...] < input.json\n"
+
+[[case]]
+name = "array inside the array"
+args = ["a"]
+stdin = '[{"a":1},[]]'
+status = 1
+stderr_contains = "row 2 is not a JSON object"
+
+[[case]]
+name = "number inside the array"
+args = ["a"]
+stdin = '[{"a":1},2]'
+status = 1
+stderr_contains = "row 2 is not a JSON object"
+
+[[case]]
+name = "object instead of an array"
+args = ["a"]
+stdin = '{"a":1}'
+status = 1
+stderr_contains = "input must be a JSON array"
+
+[[case]]
+name = "input over the limit"
+args = ["a"]
+stdin = { repeat = "                ", times = 1048577 }
+status = 1
+stderr_contains = "input is larger than 16 MiB"

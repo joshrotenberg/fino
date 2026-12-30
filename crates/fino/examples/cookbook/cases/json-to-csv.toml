@@ -1,0 +1,46 @@
+job = "Text and data formats"
+
+[[case]]
+name = "chosen columns in the order given"
+args = ["items.json", "price", "name", "sold"]
+stdout = "\"price\",\"name\",\"sold\"\r\n\"4.5\",\"Tea, \"\"green\"\"\",\"true\"\r\n\"\",\"mug\",\"\"\r\n"
+files = { "items.json" = '[{"name":"Tea, \"green\"","price":4.5,"sold":true,"id":1},{"name":"mug","price":null}]' }
+
+[[case]]
+name = "no items"
+args = ["items.json", "name"]
+files = { "items.json" = "[]" }
+stdout = "\"name\"\r\n"
+
+[[case]]
+name = "column that no item has"
+args = ["items.json", "name", "prize"]
+files = { "items.json" = '[{"name":"tea","price":4.5}]' }
+status = 1
+stderr_contains = "items.json: no item has the key prize"
+
+[[case]]
+name = "nested value"
+args = ["items.json", "tags"]
+files = { "items.json" = '[{"tags":"a"},{"tags":["a","b"]}]' }
+status = 1
+stderr_contains = "items.json: item 2: tags is a list or object"
+
+[[case]]
+name = "object instead of an array"
+args = ["items.json", "name"]
+files = { "items.json" = '{"name":"tea"}' }
+status = 1
+stderr_contains = "items.json: the document must be a JSON array"
+
+[[case]]
+name = "byte order mark"
+args = ["a.json", "a"]
+files = { "a.json" = "\uFEFF[{\"a\":1}]" }
+stdout = "\"a\"\r\n\"1\"\r\n"
+
+[[case]]
+name = "usage"
+args = ["items.json"]
+status = 2
+stderr = "usage: json-to-csv.luau FILE COLUMN [COLUMN ...]\n"

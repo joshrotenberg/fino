@@ -1,0 +1,4 @@
+# Check text out with LF on every platform. Tests compare source text.
+* text=auto eol=lf
+# The notices copy license texts byte for byte, and some of them have CRLF line ends.
+release/notices/*.txt -text

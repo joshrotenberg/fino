@@ -1,0 +1,36 @@
+job = "Processes and pipelines"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "both streams, a split line and no last newline"
+args = ["web=echo one; echo oops >&2; printf 'tw'; sleep 0.1; printf 'o\n\nend'"]
+stdout = "web: one\nweb: oops\nweb: two\nweb: \nweb: end\n"
+
+[[case]]
+name = "two programs that run at the same time"
+# Each program waits for a file the other one makes.
+args = [
+    "a=: > a.up; while [ ! -e b.done ]; do sleep 0.05; done; echo second",
+    "b=while [ ! -e a.up ]; do sleep 0.05; done; echo first; sleep 0.2; : > b.done",
+]
+stdout = "b: first\na: second\n"
+after = { "a.up" = "", "b.done" = "" }
+timeout_s = 10
+
+[[case]]
+name = "one program fails and the other goes on"
+args = ["db=exit 7", "web=sleep 0.2; echo ready"]
+stdout = "web: ready\n"
+status = 1
+stderr = "failed: db (status 7)\n"
+
+[[case]]
+name = "argument without a name"
+args = ["npm run dev"]
+status = 2
+stderr = "\"npm run dev\" is not NAME=COMMAND_LINE\n"
+
+[[case]]
+name = "no programs"
+status = 2
+stderr = "usage: prefix-output.luau NAME=COMMAND_LINE ...\n"

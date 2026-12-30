@@ -1,4 +1,6 @@
 --!strict
+-- Static signature. The runtime implementation is `host` in src/stdlib.rs, so
+-- these imports are read by the type checker and never run.
 local env = require("@fino/env-types")
 local fs = require("@fino/fs-types")
 local http = require("@fino/http")
@@ -14,6 +16,7 @@ export type Context = env.Context
     & fs.Context
     & fs.BoundedReadContext
     & fs.WriteContext
+    & fs.WriteNewContext
     & fs.RemoveFileContext
     & fs.SymlinkContext
     & fs.ReadLinkContext
@@ -44,6 +47,8 @@ export type Context = env.Context
     & process.SpawnContext
     & process.PipelineContext
     & process.PtyContext
+    & process.ExitContext
+    & process.IdentityContext
     & sqlite.Context
     & task.Context
     & tcp.Context

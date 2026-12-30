@@ -1,5 +1,6 @@
 --!strict
 local task = require("@fino/task-types")
+local check = require("@fino/context-check").check
 
 export type Address = {read ip: string, read port: number}
 export type ConnectOptions = {read tls: boolean?, read ttl: number?}
@@ -154,6 +155,7 @@ local function streamHandle(scope: task.Scope, socket: PendingStream): Stream
 end
 
 local function connect(ctx: Context, scope: task.Scope, host: string, port: number, options: ConnectOptions?): Stream
+    check(ctx, "tcp", "tcp.connect", true)
     local provider = assert(ctx.tcp, "host does not provide TCP")
     local dial = assert(provider.connect, "host does not provide TCP connections")
     assert(options == nil or type(options) == "table", "TCP connect options must be a table")
@@ -184,6 +186,7 @@ local function connect(ctx: Context, scope: task.Scope, host: string, port: numb
 end
 
 local function listen(ctx: Context, scope: task.Scope, port: number?): Listener
+    check(ctx, "tcp", "tcp.listen", true)
     local provider = assert(ctx.tcp, "host does not provide TCP")
     local bind = assert(provider.listen, "host does not provide TCP listeners")
     local listener = bind(scope.resource_owner(), port)

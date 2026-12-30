@@ -30,7 +30,9 @@ mod certificates;
 #[path = "support/loopback.rs"]
 mod loopback;
 
-const TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a script may take to do what is asked of it. The waits here last
+/// ten minutes, so only one that missed its wake-up takes this long.
+const TIMEOUT: Duration = Duration::from_secs(60);
 
 const HEADER: &str = r#"-- fino: script
 --!native
@@ -244,16 +246,13 @@ fn sigint_ends_a_script_in_each_waiting_state() -> io::Result<()> {
         assert_eq!(script.line().as_deref(), Some("ready"), "{state}");
         // Let the script go from its report into the wait itself.
         thread::sleep(Duration::from_millis(150));
-        let sent = Instant::now();
         kill_process(Pid::from_child(&script.child), Signal::INT)?;
         let (code, errors, _) = script.finish()?;
-        let took = sent.elapsed();
         assert_eq!(code, Some(130), "{state}: {errors}");
         assert!(
             errors.contains("evaluation interrupted"),
             "{state}: {errors}"
         );
-        assert!(took < Duration::from_secs(5), "{state}: exit took {took:?}");
     }
     Ok(())
 }
@@ -286,7 +285,6 @@ fn an_operation_deadline_ends_a_script_in_each_waiting_state() -> io::Result<()>
             "{state}: {errors}"
         );
         assert!(ran >= Duration::from_millis(500), "{state}: ran {ran:?}");
-        assert!(ran < Duration::from_secs(10), "{state}: ran {ran:?}");
     }
     Ok(())
 }

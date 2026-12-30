@@ -1,0 +1,85 @@
+job = "Git"
+
+[[case]]
+name = "good subject with a scope and a body"
+args = ["msg"]
+files = { "msg" = "\nfeat(api)!: add trees: and more\n\nWhy.\n# comment\n" }
+
+[[case]]
+name = "72 characters that are not ASCII"
+args = ["msg"]
+files = { "msg" = "fix: ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n" }
+
+[[case]]
+name = "comment in place of the blank line"
+args = ["msg"]
+files = { "msg" = "docs: explain\n# Please enter the commit message\n" }
+
+[[case]]
+name = "merge commit"
+args = ["msg"]
+files = { "msg" = "Merge branch 'main' into topic.\n" }
+
+[[case]]
+name = "every problem at once"
+args = ["msg"]
+files = { "msg" = "feature: this subject is much longer than the limit of seventy-two characters allows.\nbody\n" }
+status = 1
+stderr = """
+feature: this subject is much longer than the limit of seventy-two characters allows.
+  - "feature" is not one of build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test
+  - the subject has 85 characters, and the limit is 72
+  - remove the period at the end of the subject
+  - leave the second line blank
+the commit message needs a change
+"""
+
+[[case]]
+name = "no type"
+args = ["msg"]
+files = { "msg" = "Fix the bug\n" }
+status = 1
+stderr = "Fix the bug\n  - write the subject as type(scope): text or type: text\nthe commit message needs a change\n"
+
+[[case]]
+name = "empty scope"
+args = ["msg"]
+files = { "msg" = "fix(): the bug\n" }
+status = 1
+stderr = "fix(): the bug\n  - write the subject as type(scope): text or type: text\nthe commit message needs a change\n"
+
+[[case]]
+name = "only comments"
+args = ["msg"]
+files = { "msg" = "\n# Please enter the commit message\n" }
+status = 1
+stderr = "the commit message is empty\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: commit-message-check.luau MESSAGE_FILE\n"
+
+[[case]]
+name = "message with the diff of git commit -v"
+args = ["msg"]
+files = { "msg" = "fix: verbose\n# On branch main\n# ------------------------ >8 ------------------------\n# Do not modify the line above.\ndiff --git a/a b/a\n+two\n" }
+
+[[case]]
+name = "real hook with git commit -v"
+platforms = ["linux", "macos"]
+args = ["msg"]
+files = { "msg" = "fix: x\n", "a.txt" = "one\n" }
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "add", "a.txt"],
+    ["sh", "-c", "mkdir -p .git/hooks; printf '#!/bin/sh\nexec \"%s\" \"%s\" \"$1\"\n' \"$0\" \"$1\" > .git/hooks/commit-msg; chmod +x .git/hooks/commit-msg", "{fino}", "{script}"],
+    ["sh", "-c", "GIT_EDITOR='sh -c \"{ echo fix: verbose; tail -n +2 \\\"\\$0\\\"; } > m; mv m \\\"\\$0\\\"\"' git commit --quiet -v"],
+]
+
+[[case]]
+name = "scope with a space, which the changelog cannot read"
+args = ["msg"]
+files = { "msg" = "fix(a b): the bug\n" }
+status = 1
+stderr = "fix(a b): the bug\n  - write the subject as type(scope): text or type: text\nthe commit message needs a change\n"

@@ -1,0 +1,96 @@
+job = "Reports and encoding"
+
+[[case]]
+name = "writes the list"
+args = ["dist"]
+stdout = "2 files in dist{sep}SHA256SUMS\n"
+[case.files]
+"dist/app one.txt" = "abc"
+"dist/lib/empty.bin" = ""
+[case.after]
+"dist/SHA256SUMS" = """
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  app one.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  lib/empty.bin
+"""
+
+[[case]]
+name = "writes the list again without the list itself"
+args = ["dist/"]
+files = { "dist/a.txt" = "abc", "dist/SHA256SUMS" = "old\n" }
+stdout = "1 files in dist{sep}SHA256SUMS\n"
+after = { "dist/SHA256SUMS" = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a.txt\n" }
+
+[[case]]
+name = "verifies the current directory"
+args = ["--check", "."]
+stdout = "a.txt: OK\nlib/b.txt: OK\n"
+[case.files]
+"a.txt" = "abc"
+"lib/b.txt" = "abc"
+"SHA256SUMS" = """
+BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD *a.txt
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  lib/b.txt
+"""
+
+[[case]]
+name = "changed and missing files"
+args = ["--check", "dist"]
+stdout = "a.txt: FAILED\nb.txt: MISSING\nc.txt: OK\n"
+status = 1
+stderr = "2 of 3 files do not match dist{sep}SHA256SUMS\n"
+[case.files]
+"dist/a.txt" = "abd"
+"dist/c.txt" = "abc"
+"dist/SHA256SUMS" = """
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a.txt
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  b.txt
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  c.txt
+"""
+
+[[case]]
+name = "damaged list"
+args = ["--check", "dist"]
+files = { "dist/SHA256SUMS" = "abc  a.txt\n" }
+status = 2
+stderr = "dist{sep}SHA256SUMS:1: expected a SHA-256 digest and a file name\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: checksums.luau [--check] DIRECTORY\n"
+
+[[case]]
+name = "empty list"
+args = ["--check", "dist"]
+files = { "dist/SHA256SUMS" = "", "dist/a.txt" = "abc" }
+status = 2
+stderr = "dist{sep}SHA256SUMS is empty\n"
+
+[[case]]
+name = "goes on after a file that is too large"
+args = ["--check", "dist"]
+stdout = "a.bin: TOO LARGE (over 16 MiB)\nb.txt: OK\n"
+status = 1
+stderr = "1 of 2 files do not match dist{sep}SHA256SUMS\n"
+[case.files]
+"dist/a.bin" = { repeat = "0123456789abcdef", times = 1048577 }
+"dist/b.txt" = "abc"
+"dist/SHA256SUMS" = """
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a.bin
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  b.txt
+"""
+
+[[case]]
+name = "backslash in a name"
+platforms = ["linux", "macos"]
+args = ["dist"]
+files = { "dist/a\\b" = "abc" }
+stdout = "1 files in dist/SHA256SUMS\n"
+after = { "dist/SHA256SUMS" = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a\\b\n" }
+
+[[case]]
+name = "missing list"
+args = ["--check", "dist"]
+files = { "dist/a.txt" = "a\n" }
+status = 2
+stderr = "dist{sep}SHA256SUMS is not a file\n"

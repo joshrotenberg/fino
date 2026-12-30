@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use mlua::{AnyUserData, Lua, MultiValue, Table, Value};
 
-use crate::InterruptHandle;
+use crate::{InterruptHandle, ScriptExit, seconds};
 
 const DEFAULT_OUTPUT: usize = 1024 * 1024;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -16,6 +16,10 @@ enum Operation {
     Spawn,
     Pipeline,
     Pty,
+    Exit,
+    #[cfg(not(unix))]
+    ParentId,
+    Alive,
 }
 
 impl Operation {
@@ -25,6 +29,10 @@ impl Operation {
             Self::Spawn => "ctx.process.spawn",
             Self::Pipeline => "ctx.process.pipeline",
             Self::Pty => "ctx.process.spawn_pty",
+            Self::Exit => "ctx.process.exit",
+            #[cfg(not(unix))]
+            Self::ParentId => "ctx.process.parent_id",
+            Self::Alive => "ctx.process.alive",
         }
     }
 
@@ -173,12 +181,15 @@ impl Request {
                     }
                     request.limit = limit as usize;
                 }
-                "timeout_ms" if op == Operation::Run => match value {
-                    Value::Integer(ms) if ms > 0 => {
-                        request.timeout = Some(Duration::from_millis(ms as u64));
-                    }
-                    _ => return Err(op.invalid("timeout_ms must be a positive integer")),
-                },
+                "timeout" if op == Operation::Run => {
+                    let timeout = seconds::positive(&value).ok_or_else(|| {
+                        op.invalid("timeout must be a finite number of seconds greater than 0")
+                    })?;
+                    request.timeout = Some(timeout);
+                }
+                "timeout_ms" if op == Operation::Run => {
+                    return Err(op.invalid(seconds::REPLACED));
+                }
                 "stdout" if op == Operation::Run => {
                     request.stdout = OutputMode::parse(value, "stdout")?
                 }
@@ -330,6 +341,7 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
     let run_interrupt = interrupt.clone();
     let spawn_interrupt = interrupt.clone();
     let pipeline_interrupt = interrupt.clone();
+    let exit_interrupt = interrupt.clone();
     module.raw_set(
         "run",
         lua.create_function(move |lua, args: MultiValue| {
@@ -370,7 +382,91 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
             },
         )?,
     )?;
+    module.raw_set(
+        "exit",
+        lua.create_function(move |_, (status, message): (Value, Value)| {
+            Err::<(), _>(exit_interrupt.exit(script_exit(status, message)?))
+        })?,
+    )?;
+    module.raw_set("id", lua.create_function(|_, ()| Ok(std::process::id()))?)?;
+    module.raw_set("parent_id", lua.create_function(|_, ()| parent_id())?)?;
+    module.raw_set(
+        "alive",
+        lua.create_function(|_, pid: Value| process_alive(process_id(&pid)?))?,
+    )?;
     Ok(module)
+}
+
+fn script_exit(status: Value, message: Value) -> mlua::Result<ScriptExit> {
+    let op = Operation::Exit;
+    let status = match status {
+        Value::Integer(status) => u8::try_from(status).ok(),
+        // Negative zero arrives as a float.
+        Value::Number(0.0) => Some(0),
+        _ => None,
+    }
+    .ok_or_else(|| op.invalid("status must be an integer between 0 and 255"))?;
+    let message = match message {
+        Value::Nil => None,
+        Value::String(message) => Some(message.as_bytes().to_vec()),
+        _ => return Err(op.invalid("message must be a string")),
+    };
+    Ok(ScriptExit::new(status, message))
+}
+
+/// The upper bound is a POSIX `pid_t` and a Windows process id respectively.
+#[cfg(not(windows))]
+const MAX_PROCESS_ID: i64 = i32::MAX as i64;
+#[cfg(windows)]
+const MAX_PROCESS_ID: i64 = u32::MAX as i64;
+
+/// Reject zero and negative values, which address process groups in `kill(2)`.
+fn process_id(value: &Value) -> mlua::Result<i64> {
+    match *value {
+        Value::Integer(pid) if (1..=MAX_PROCESS_ID).contains(&pid) => Ok(pid),
+        _ => Err(Operation::Alive.invalid(format!(
+            "pid must be a whole number between 1 and {MAX_PROCESS_ID}"
+        ))),
+    }
+}
+
+/// `None` when the parent is outside the caller's PID namespace.
+#[cfg(unix)]
+fn parent_id() -> mlua::Result<Option<i32>> {
+    Ok(rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get()))
+}
+
+#[cfg(unix)]
+fn process_alive(pid: i64) -> mlua::Result<bool> {
+    use rustix::{io::Errno, process::Pid};
+    let pid = i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .expect("validated process id");
+    match rustix::process::test_kill_process(pid) {
+        // The process exists, but the caller may not signal it.
+        Ok(()) | Err(Errno::PERM) => Ok(true),
+        Err(Errno::SRCH) => Ok(false),
+        Err(error) => Err(mlua::Error::external(
+            ProcessError::io("io", error.into()).for_operation(Operation::Alive),
+        )),
+    }
+}
+
+#[cfg(not(unix))]
+fn parent_id() -> mlua::Result<Option<i32>> {
+    Err(mlua::Error::external(
+        ProcessError::new("unsupported", "parent process lookup requires Unix")
+            .for_operation(Operation::ParentId),
+    ))
+}
+
+#[cfg(not(unix))]
+fn process_alive(_: i64) -> mlua::Result<bool> {
+    Err(mlua::Error::external(
+        ProcessError::new("unsupported", "process liveness lookup requires Unix")
+            .for_operation(Operation::Alive),
+    ))
 }
 
 fn pipeline_requests(stages: Value, options: Value) -> mlua::Result<Vec<Request>> {
@@ -489,10 +585,19 @@ mod unix {
         if remaining.is_zero() {
             return Err(ProcessError::new(
                 "timeout",
-                format!("exceeded {} ms deadline", timeout.as_millis()),
+                format!("exceeded {} s deadline", seconds_text(timeout)),
             ));
         }
         Ok(Some(TICK.min(remaining)))
+    }
+
+    /// Print the digits that the script wrote. `as_secs_f64` turns 1.118 into
+    /// 1.1179999999999999.
+    fn seconds_text(duration: Duration) -> String {
+        format!("{}.{:09}", duration.as_secs(), duration.subsec_nanos())
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
     }
 
     struct OwnedChild {
@@ -851,6 +956,14 @@ mod unix {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn a_deadline_prints_the_digits_of_its_seconds() {
+            for seconds in ["10", "0.5", "1.118", "0.000000001"] {
+                let timeout = Duration::from_secs_f64(seconds.parse().unwrap());
+                assert_eq!(seconds_text(timeout), seconds);
+            }
+        }
 
         #[test]
         fn completion_observed_on_the_final_poll_takes_precedence() {

@@ -1,0 +1,67 @@
+job = "System"
+platforms = ["linux", "macos"]
+
+# lsof and kill are stand-ins in every case, so no real process is ever signalled.
+[[case]]
+name = "shows the process and signals nothing"
+args = ["3000"]
+stdout = "node (process 411) listens on port 3000\nadd --signal TERM to stop it\n"
+[case.stubs]
+lsof = '[ "$*" = "-nP -iTCP:3000 -sTCP:LISTEN -Fpc" ] && printf "p411\ncnode\nf23\n"'
+kill = "echo called >&2; exit 1"
+
+[[case]]
+name = "signals each process once"
+args = ["--signal", "TERM", "8080"]
+stdout = """
+nginx: worker (process 20) listens on port 8080
+nginx (process 21) listens on port 8080
+sent TERM to process 20
+sent TERM to process 21
+"""
+after = { "signals" = "-s TERM 20\n-s TERM 21\n" }
+[case.stubs]
+lsof = 'printf "p20\ncnginx: worker\nf6\nf7\np21\ncnginx\nf6\n"'
+kill = 'echo "$*" >> signals'
+
+[[case]]
+name = "nothing listens"
+args = ["--signal", "KILL", "3000"]
+status = 1
+stderr = "no process of yours listens on port 3000\n"
+stubs = { lsof = "exit 1", kill = "echo called > signals" }
+
+[[case]]
+name = "lsof fails"
+args = ["3000"]
+status = 2
+stderr = "lsof failed: lsof: no permission\n"
+stubs = { lsof = 'echo "lsof: no permission" >&2; exit 1', kill = "echo called > signals" }
+
+[[case]]
+name = "process that cannot be signalled"
+args = ["--signal", "TERM", "3000"]
+stdout = "node (process 411) listens on port 3000\n"
+status = 1
+stderr = "cannot signal process 411: not permitted\n"
+stubs = { lsof = 'printf "p411\ncnode\n"', kill = 'echo "not permitted" >&2; exit 1' }
+
+[[case]]
+name = "signal without a name"
+args = ["--signal", "3000"]
+status = 2
+stderr = "NAME must be a signal such as TERM or KILL\n"
+stubs = { lsof = "exit 1", kill = "echo called > signals" }
+
+[[case]]
+name = "port out of range"
+args = ["70000"]
+status = 2
+stderr = "PORT must be a whole number from 1 to 65535\n"
+stubs = { lsof = "exit 1", kill = "echo called > signals" }
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: kill-port.luau [--signal NAME] PORT\n"
+stubs = { lsof = "exit 1", kill = "echo called > signals" }

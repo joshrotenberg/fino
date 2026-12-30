@@ -1,0 +1,107 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "appends events and refuses the rest"
+args = ["events.jsonl"]
+env = { WEBHOOK_TOKEN = "s3cret" }
+files = { "events.jsonl" = "{\"n\":0}\n" }
+stop = true
+stdout_matches = 'saving webhooks from http://127\.0\.0\.1:\d+ to events\.jsonl'
+after = { "events.jsonl" = "{\"n\":0}\n{\"n\":1}\n{   \"n\": 2 }\n" }
+[[case.client]]
+path = "/"
+method = "POST"
+headers = { x-webhook-token = "s3cret" }
+body = '{"n":1}'
+response = "saved\n"
+[[case.client]]
+path = "/"
+method = "POST"
+headers = { x-webhook-token = "s3cret" }
+body = "{\n  \"n\": 2\n}"
+response = "saved\n"
+[[case.client]]
+path = "/"
+method = "POST"
+headers = { x-webhook-token = "guess" }
+body = '{"n":3}'
+status = 401
+response = "wrong or missing x-webhook-token\n"
+[[case.client]]
+path = "/"
+method = "POST"
+body = '{"n":4}'
+status = 401
+response = "wrong or missing x-webhook-token\n"
+[[case.client]]
+path = "/"
+method = "POST"
+headers = { x-webhook-token = "s3cret" }
+body = "n=5"
+status = 400
+response = "json.decode: expected ident at line 1 column 2\n"
+[[case.client]]
+path = "/"
+status = 405
+response = "send a POST\n"
+
+[[case]]
+name = "creates the file"
+args = ["events.jsonl"]
+env = { WEBHOOK_TOKEN = "s3cret" }
+stop = true
+stdout_matches = 'saving webhooks from http://127\.0\.0\.1:\d+ to events\.jsonl'
+after = { "events.jsonl" = "[]\n" }
+[[case.client]]
+path = "/"
+method = "POST"
+headers = { x-webhook-token = "s3cret" }
+body = "[]"
+response = "saved\n"
+
+[[case]]
+name = "file that cannot be written"
+args = ["missing/events.jsonl"]
+env = { WEBHOOK_TOKEN = "s3cret" }
+stop = true
+stdout_matches = 'saving webhooks from http://127\.0\.0\.1:\d+ to missing/events\.jsonl'
+stderr_contains = "missing/events.jsonl"
+[[case.client]]
+path = "/"
+method = "POST"
+headers = { x-webhook-token = "s3cret" }
+body = "[]"
+status = 500
+response = "not saved\n"
+
+[[case]]
+name = "no token"
+args = ["events.jsonl"]
+status = 2
+stderr = "set WEBHOOK_TOKEN to the token that the sender uses\n"
+
+[[case]]
+name = "old file without a last line break"
+args = ["events.jsonl"]
+env = { WEBHOOK_TOKEN = "s3cret" }
+files = { "events.jsonl" = "{\"old\":1}" }
+stop = true
+stdout_matches = 'saving webhooks from http://127\.0\.0\.1:\d+ to events\.jsonl'
+after = { "events.jsonl" = "{\"old\":1}\n{\"n\":1}\n" }
+[[case.client]]
+path = "/"
+method = "POST"
+headers = { x-webhook-token = "s3cret" }
+body = '{"n":1}'
+response = "saved\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: webhook-receiver.luau FILE [PORT]\n"
+
+[[case]]
+name = "port out of range"
+args = ["events.jsonl", "70000"]
+status = 2
+stderr = "PORT must be a whole number from 0 to 65535\n"

@@ -1,5 +1,6 @@
 --!strict
 local task = require("@fino/task-types")
+local check = require("@fino/context-check").check
 
 export type Args = {string}
 export type StreamMode = "capture" | "inherit"
@@ -8,7 +9,7 @@ export type RunOptions = {
     env: {[string]: string | false}?,
     input: string?,
     max_output: number?,
-    timeout_ms: number?,
+    timeout: number?,
     stdout: StreamMode?,
     stderr: StreamMode?,
 }
@@ -81,7 +82,12 @@ export type Pipeline = {
     read read_stderr: (stage: number, size: number?) -> string?,
     read wait: () -> {ExitStatus},
 }
-export type PtyOptions = SpawnOptions & {rows: number?, columns: number?}
+export type PtyOptions = {
+    cwd: string?,
+    env: {[string]: string | false}?,
+    rows: number?,
+    columns: number?,
+}
 export type Pty = {
     read pid: number,
     read signal: (SignalName) -> boolean,
@@ -100,10 +106,21 @@ type LivePty = LiveControl & {
 export type PtyContext = {
     read process: {read spawn_pty: ((owner: unknown, Args, PtyOptions?) -> LivePty)?},
 }
+export type ExitContext = {
+    read process: {read exit: ((status: number, message: string?) -> never)?},
+}
+export type IdentityContext = {
+    read process: {
+        read id: (() -> number)?,
+        read parent_id: (() -> number?)?,
+        read alive: ((pid: number) -> boolean)?,
+    },
+}
 
 local POLL_INTERVAL = 0.005
 
 local function run(ctx: Context, argv: Args, options: RunOptions?): RunResult
+    check(ctx, "process", "process.run")
     return ctx.process.run(argv, options)
 end
 
@@ -129,6 +146,7 @@ local function shellArgv(source: string, args: Args?): Args
 end
 
 local function shell(ctx: Context, source: string, args: Args?, options: RunOptions?): RunResult
+    check(ctx, "process", "process.shell")
     return run(ctx, shellArgv(source, args), options)
 end
 
@@ -211,14 +229,17 @@ local function childHandle(scope: task.Scope, pipes: LivePipes): Child
 end
 
 local function spawn(ctx: SpawnContext, scope: task.Scope, argv: Args, options: SpawnOptions?): Child
+    check(ctx, "process", "process.spawn")
     return childHandle(scope, ctx.process.spawn(scope.resource_owner(), argv, options))
 end
 
 local function spawnShell(ctx: SpawnContext, scope: task.Scope, source: string, args: Args?, options: SpawnOptions?): Child
+    check(ctx, "process", "process.spawn_shell")
     return spawn(ctx, scope, shellArgv(source, args), options)
 end
 
 local function pipeline(ctx: PipelineContext, scope: task.Scope, stages: {Args}, options: SpawnOptions?): Pipeline
+    check(ctx, "process", "process.pipeline")
     local children: {Child} = {}
     local pids: {number} = {}
     for index, pipes in ctx.process.pipeline(scope.resource_owner(), stages, options) do
@@ -254,6 +275,7 @@ local function pipeline(ctx: PipelineContext, scope: task.Scope, stages: {Args},
 end
 
 local function spawnPty(ctx: PtyContext, scope: task.Scope, argv: Args, options: PtyOptions?): Pty
+    check(ctx, "process", "process.spawn_pty")
     local open = assert(ctx.process.spawn_pty, "process provider does not support pseudoterminals")
     local terminal = open(scope.resource_owner(), argv, options)
     return table.freeze({
@@ -277,4 +299,41 @@ local function spawnPty(ctx: PtyContext, scope: task.Scope, argv: Args, options:
     })
 end
 
-return {run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline, spawn_pty = spawnPty}
+-- End the script with a status from 0 to 255. A message goes to stderr as one line, without a
+-- traceback. Task scopes, open files and databases close first. The caller does not get control
+-- back, and pcall does not stop it: the code after that pcall does not run either.
+local function exit(ctx: ExitContext, status: number, message: string?): never
+    check(ctx, "process", "process.exit")
+    local leave = assert(ctx.process.exit, "process provider does not support exit")
+    return leave(status, message)
+end
+
+-- The process id of the program running this script. In an embedded VM, that is the host.
+local function id(ctx: IdentityContext): number
+    check(ctx, "process", "process.id")
+    local lookup = assert(ctx.process.id, "process provider does not support process id lookup")
+    return lookup()
+end
+
+-- The process id of the parent. It is nil when the parent is outside this process's PID namespace.
+-- After the parent exits, the system assigns another one. Raises an unsupported error on Windows.
+local function parentId(ctx: IdentityContext): number?
+    check(ctx, "process", "process.parent_id")
+    local lookup = assert(ctx.process.parent_id, "process provider does not support parent process lookup")
+    return lookup()
+end
+
+-- Whether a process with this id exists now, including one of another user. The system reuses ids,
+-- so true does not prove that it is the process you saw earlier. An exited child counts as alive
+-- until its parent reaps it. A pid that is not a positive whole number in the system's range raises
+-- an error. Raises an unsupported error on Windows.
+local function alive(ctx: IdentityContext, pid: number): boolean
+    check(ctx, "process", "process.alive")
+    local lookup = assert(ctx.process.alive, "process provider does not support process liveness lookup")
+    return lookup(pid)
+end
+
+return {
+    run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline, spawn_pty = spawnPty,
+    id = id, parent_id = parentId, alive = alive, exit = exit,
+}

@@ -11,6 +11,8 @@ Shipped Luau modules such as [`@fino/array`](../crates/fino/stdlib/array.luau) a
 3. `NativeModule::initialize` calls `crate::toml::module(lua)` in [`src/toml.rs`](../crates/fino/src/toml.rs) to build the VM's read-only export table. The encoder lives in [`src/toml/encode.rs`](../crates/fino/src/toml/encode.rs).
 4. Run `cargo test --locked -p fino --test toml` from the repository root. [`tests/toml.rs`](../crates/fino/tests/toml.rs) checks and runs the strict [decode](../crates/fino/examples/runtime-compat/fino-toml.luau) and [encode](../crates/fino/examples/runtime-compat/fino-toml-encode.luau) compatibility fixtures through the CLI and in a caller-owned VM. The [pinned comparisons](runtime-compatibility.md#toml-decoding) cover decoding and encoding with Lune and record that TOML is unavailable in the tested Lute release.
 
+A module function that takes the script context starts with `check` from [`stdlib/context-check.luau`](../crates/fino/stdlib/context-check.luau), so a call without the context names the function and the caller's line. [`tests/missing_context.rs`](../crates/fino/tests/missing_context.rs) calls every function of the modules it lists without a context and checks that the error names it. Add a new module to that list. Pass `optional` to `check` where the module reports a missing capability itself.
+
 ## Proposing a namespace
 
 Ship a new namespace when a real Luau workflow or a pinned compatibility requirement benefits from an API that Fino can support over time. Start with the caller. A short script and its expected result are enough to open the discussion. [Open a namespace proposal](https://github.com/joshrotenberg/fino/issues/new?template=namespace-proposal.yml)
@@ -35,6 +37,8 @@ The CLI already grants its disk filesystem to scripts, so it grants this namespa
 
 For a Rust host, build the filesystem table in the caller's Lua VM and install it once before compiling or loading application code. Supply `read(path)` and `list(path)` with the shape used by `ctx.fs`. The installed namespace holds those two functions for the VM lifetime. A host can implement a rooted, in-memory or recording provider. It can leave the import unavailable by omitting the grant.
 
+<!-- sample: source=crates/fino/tests/docs/embedding.rs -->
+
 ```rust
 use fino::{Namespaces, mlua::Lua};
 
@@ -50,9 +54,11 @@ Use `check_inline_with_namespaces` for inline source and `bundle::build_with_nam
 
 ## Captured Lune processes
 
-`@lune/process.exec(program, args?, options?)` maps to the host's existing `ctx.process.run` provider. It accepts a dense string argument array, `cwd`, a string-to-string `env` overlay, and one-shot `stdio.stdin` as a byte string or buffer. Omit `stdio`, pass `"default"`, or use the `"default"` mode for stdout and stderr in a capture table. It returns `ok`, `code`, `stdout`, and `stderr`. Nonzero exits return a result. Launch and provider failures raise. Following Lune 0.11.2, a signal exit has `ok = true` and `code = 0`.
+`@lune/process.exec(program, args?, options?)` maps to the host's existing `ctx.process.run` provider. It accepts a dense string argument array, `cwd`, a string-to-string `env` overlay, and one-shot `stdio.stdin` as a byte string or buffer. Omit `stdio`, pass `"default"`, or use the `"default"` mode for stdout and stderr in a capture table. It returns `ok`, `code`, `stdout`, and `stderr`. Nonzero exits return a result. Launch and provider failures raise. Following Lune 0.11.2, a signal exit has `ok = true` and `code = 0` when captured stderr is empty. If captured stderr contains any bytes, it has `ok = false` and `code = 1`. Use `@fino/process.run` to detect a signal.
 
 Fino's CLI grants the namespace to the entry and its imports through its standard subprocess provider. The standard provider runs on Unix and requires UTF-8 argv, cwd and environment strings without NUL bytes. Its 16 MiB input ceiling and 1 MiB combined stdout and stderr limit apply to this adapter. Exceeding either raises a provider error. The pinned comparison ran on macOS arm64. Embedded hosts can supply a provider on other platforms. Shell selection, forwarded or inherited streams, deadlines as options, and live handles are outside this captured subset. The native process API exposes scope-owned live operations and configurable capture options.
+
+<!-- sample: source=crates/fino/tests/docs/embedding.rs -->
 
 ```rust
 let ctx = fino::standard_context(&lua, interrupt)?;

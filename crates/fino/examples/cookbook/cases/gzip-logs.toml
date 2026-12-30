@@ -1,0 +1,104 @@
+job = "Reports and encoding"
+
+[[case]]
+name = "lists the files"
+args = ["logs"]
+files = { "logs/web app.log" = "one\n", "logs/db.log" = "two\n", "logs/notes.txt" = "" }
+stdout = "logs{sep}db.log\nlogs{sep}web app.log\n2 files to compress (add --write)\n"
+
+[[case]]
+name = "compresses and removes the originals"
+args = ["--write", "logs"]
+stdout_matches = 'logs.empty\.log: 0 -> \d+ bytes\nlogs.web\.log: 8000 -> \d\d bytes'
+changed = ["logs/empty.log.gz", "logs/web.log.gz"]
+gone = ["logs/empty.log", "logs/web.log"]
+verify = { run = ["{fino}", "-e", "local ctx = ... local gzip = require('@fino/gzip') print(#gzip.decompress(ctx.fs.read('logs/empty.log.gz')), gzip.decompress(ctx.fs.read('logs/web.log.gz')) == string.rep('GET / 200\\n', 800))"], stdout = "0\ttrue\n" }
+[case.files]
+"logs/empty.log" = ""
+"logs/web.log" = { repeat = "GET / 200\n", times = 800 }
+
+[[case]]
+name = "log larger than one part"
+args = ["--write", "logs"]
+stdout_matches = 'logs.web\.log: 6000000 -> \d+ bytes'
+changed = ["logs/web.log.gz"]
+gone = ["logs/web.log"]
+[case.files]
+"logs/web.log" = { repeat = "GET / 200\n", times = 600000 }
+
+[[case]]
+name = "nothing to compress"
+args = ["--write", "logs"]
+files = { "logs/notes.txt" = "" }
+
+[[case]]
+name = "compressed file that exists does not stop the other logs"
+args = ["--write", "logs"]
+files = { "logs/a.log" = "new\n", "logs/a.log.gz" = "old", "logs/b.log" = "new\n" }
+stdout_matches = 'logs.b\.log: 4 -> \d+ bytes'
+changed = ["logs/b.log.gz"]
+gone = ["logs/b.log"]
+status = 1
+stderr = "logs{sep}a.log: logs{sep}a.log.gz exists already\n1 of 2 logs cannot be compressed\n"
+
+[[case]]
+name = "counts the logs that failed"
+args = ["logs"]
+files = { "logs/a.log" = "new\n", "logs/a.log.gz" = "old", "logs/b.log" = "new\n" }
+stdout = "logs{sep}b.log\n1 files to compress (add --write)\n"
+status = 1
+stderr = "logs{sep}a.log: logs{sep}a.log.gz exists already\n1 of 2 logs cannot be compressed\n"
+
+[[case]]
+name = "missing directory"
+args = ["logs"]
+status = 1
+stderr_contains = "logs"
+
+[[case]]
+name = "private log stays private, and gzip can read the result"
+platforms = ["linux", "macos"]
+args = ["--write", "logs"]
+setup = [["chmod", "600", "logs/web.log"]]
+stdout_matches = 'logs.web\.log: 6000000 -> \d+ bytes'
+changed = ["logs/web.log.gz"]
+gone = ["logs/web.log"]
+verify = { run = ["sh", "-c", "ls -l logs/web.log.gz | cut -c 1-10; gzip -dc logs/web.log.gz | wc -c | tr -d ' '; gzip -dc logs/web.log.gz | sort -u"], stdout = "-rw-------\n6000000\nGET / 200\n" }
+[case.files]
+"logs/web.log" = { repeat = "GET / 200\n", times = 600000 }
+
+[[case]]
+name = "hidden log, which the shell pattern leaves out"
+args = ["logs"]
+files = { "logs/.hidden.log" = "one\n" }
+stdout = "0 files to compress (add --write)\n"
+
+[[case]]
+name = "log that is read-only, before another one"
+platforms = ["linux", "macos"]
+args = ["--write", "logs"]
+files = { "logs/a.log" = "one\n", "logs/b.log" = "two\n" }
+setup = [["chmod", "440", "logs/a.log"]]
+stdout_matches = 'logs.a\.log: 4 -> \d+ bytes\nlogs.b\.log: 4 -> \d+ bytes'
+changed = ["logs/a.log.gz", "logs/b.log.gz"]
+gone = ["logs/a.log", "logs/b.log"]
+verify = { run = ["sh", "-c", "ls -l logs/a.log.gz | cut -c 1-10; gzip -dc logs/a.log.gz logs/b.log.gz"], stdout = "-r--r-----\none\ntwo\n" }
+
+# The first run is killed as soon as there is a .gz file, or after 1 s. The second one must not find an unfinished
+# file. A machine that is done sooner gets its log back.
+[[case]]
+name = "run that was killed"
+platforms = ["linux", "macos"]
+args = ["--write", "logs"]
+setup = [["sh", "-c", "\"$0\" \"$1\" --write logs & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do test -e logs/web.log.gz || sleep 0.05; done; kill -9 $!; wait $!; test -e logs/web.log || gzip -d logs/web.log.gz", "{fino}", "{script}"]]
+stdout_matches = 'logs.web\.log: 20000000 -> \d+ bytes'
+changed = ["logs/web.log.gz"]
+gone = ["logs/web.log"]
+[case.files]
+"logs/web.log" = { repeat = "GET / 200\n", times = 2000000 }
+
+[[case]]
+name = "usage"
+args = ["--write"]
+status = 2
+stderr = "usage: gzip-logs.luau [--write] DIRECTORY\n"

@@ -1,0 +1,34 @@
+job = "Text and data formats"
+
+[[case]]
+name = "fills names and keeps the rest"
+args = ["app.tmpl"]
+env = { APP_IMAGE = "shop:1.2 %1", APP_NOTE = "" }
+files = { "app.tmpl" = "image: ${APP_IMAGE}\r\ncost: $5 $APP_IMAGE ${}\nnote: [${APP_NOTE}] ${APP_IMAGE}" }
+stdout = "image: shop:1.2 %1\r\ncost: $5 $APP_IMAGE ${}\nnote: [] shop:1.2 %1"
+
+[[case]]
+name = "missing names"
+args = ["app.tmpl"]
+env = { APP_IMAGE = "shop" }
+files = { "app.tmpl" = "${APP_IMAGE}\n${APP_HOST}:${APP_PORT}\n" }
+status = 1
+stderr = "app.tmpl:2: APP_HOST is not set\napp.tmpl:2: APP_PORT is not set\n"
+
+[[case]]
+name = "missing name that is there twice"
+args = ["app.tmpl"]
+files = { "app.tmpl" = "${APP_HOST} ${APP_HOST}\n" }
+status = 1
+stderr = "app.tmpl:1: APP_HOST is not set\n"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 2
+stderr = "usage: fill-template.luau TEMPLATE > OUTPUT\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: fill-template.luau TEMPLATE > OUTPUT\n"

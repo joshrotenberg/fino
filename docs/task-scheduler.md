@@ -2,6 +2,8 @@
 
 A plain Luau script can use `@fino/task` with the CLI or a caller-owned VM. `task.scope(ctx, body)` runs the body and its scheduled work, then returns `"completed"` or `"cancelled"`. The scope's tasks share the VM and run cooperatively.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local task = require("@fino/task")
 local status = task.scope(ctx, function(scope)
@@ -25,6 +27,8 @@ end)
 
 `fino::standard_context` supplies a monotonic clock in `ctx.task`. A Rust host can supply the same two functions. `now()` returns non-negative seconds on a monotonic timeline and `wait_until(deadline)` waits or advances to that point. Both functions may raise an error to interrupt the scope. The scheduler's ordering stays the same with either clock.
 
+<!-- sample: checkout -->
+
 ```sh
 cargo run --locked -p fino -- crates/fino/examples/task-scope.luau
 cargo test --locked -p fino --test task_scheduler
@@ -33,6 +37,17 @@ cargo test --locked -p fino --test task_scheduler
 The fixture cancels a running scope with sleeping work and a queued timer. A second scope runs past both original deadlines. The fake host advances directly to times 1, 2, 3 and 5, so the test checks ordering and cleanup without wall-clock sleeps. [Runnable fixture](../crates/fino/examples/task-scope.luau) · [Fake clock and host interrupt tests](../crates/fino/tests/task_scheduler.rs)
 
 A scope keeps its timers in deadline order and its runnable tasks in a queue, so the cost of resuming a task does not grow with the number of tasks that are waiting.
+
+The queues and the loop that resumes tasks are native code. A task costs its coroutine and a small record, and its `cancel()` handle only when the caller of `spawn`, `defer` or `delay` uses the result. The scheduler looks `now`, `wait_until` and the `events` functions of a custom clock up each time it calls them. [Scheduler core](../crates/fino/src/task_scheduler.rs) · [Comparison with the earlier Luau scheduler on random programs](../crates/fino/tests/task_differential.rs)
+
+What the functions of a custom clock may do:
+
+- `wait_until` and `events.wait` may yield, to whatever runs the script in a coroutine.
+- `events.disarm`, `events.pass` and the cleanup of a cancelled task run in the coroutine that calls `cancel()`. In a task they may call `scope.wait`, and the task that is being cancelled stays as it was until they return. If it ran on in the meantime, `cancel()` applies to whatever it waits for by then. If they raise, the task is not cancelled, and `cancel()` can be called again.
+- `now` and `events.arm` must return without yielding. A yield in them raises `attempt to yield across metamethod/C-call boundary`, and `scope.wait` in them raises an error too.
+- `events.wait` must return how many slots it stored, as a number.
+
+A task that `spawn` starts runs on the native stack of its caller. Luau allows about 200 levels of tasks that spawn one another and then raises `C stack overflow`. Each `pcall(scope.spawn, callback)` or `xpcall(scope.spawn, handler, callback)` counts twice, so such calls nest about 100 levels deep. `pcall(function() scope.spawn(callback) end)` counts once.
 
 The standard host also gives each scope a Rust resource owner. It runs cleanup after the Luau scheduler returns or unwinds. A custom clock can continue to use timers with just its clock functions. [Scope-owned child handles](live-child.md)
 
@@ -52,6 +67,12 @@ The loop holds three descriptors per VM thread, and a watched interrupt handle h
 
 `task.with_timeout(ctx, seconds, body)` applies a monotonic deadline to a synchronous callback and returns its values. Nested calls use the earliest deadline. A zero duration expires before the body runs. To time work that yields through `scope.wait`, place the deadline around the task scope.
 
+<!-- before
+local process = require("@fino/process")
+local task = require("@fino/task")
+-->
+<!-- sample: wrap=ctx fails=1 -->
+
 ```luau
 task.with_timeout(ctx, 2, function()
     return task.scope(ctx, function(scope)
@@ -61,6 +82,13 @@ task.with_timeout(ctx, 2, function()
 end)
 ```
 
-The standard host checks the deadline during Luau execution, scheduler waits, and process I/O. On Unix the CLI and REPL also check it during script input waits. Expiry raises `evaluation deadline exceeded`. Wrap a task scope with the deadline to release that scope's resources before the error reaches the caller. A per-command `process.run` timeout set with `timeout_ms` carries that process's partial captured output.
+<!-- sample: stderr -->
 
-The Rust boundary is `InterruptHandle::run_until(Instant, body)`. Deadlines are cooperative. Fino's providers check expiry while waiting, and embedders can install the handle's VM hook to deliver the error in CPU-bound Luau. The hook leaves the VM's interrupt callback unset, so busy Luau pays nothing for a deadline that has not expired. A timer thread sets the callback at the deadline, and `InterruptHandle::request` sets it from any thread or signal handler. A script may be asleep in its event loop instead, so both also end that sleep: the timer wakes the loop of the deadline's thread, and on Unix a request writes one byte to a descriptor the loop watches. `request` uses atomics and that one non-blocking write, takes no lock, allocates nothing and preserves `errno`. After an expiry the hook allows time for error unwinding and raises the error again when a callback catches it and continues. A caught interrupt is raised again by the next request. An expired operation also rejects a successful return. Providers can use `InterruptHandle::active_deadline()` on the evaluation thread when choosing their own wait limits. [Runnable CLI and REPL fixture](../crates/fino/examples/shared-deadline.luau) · [Deadline and cleanup tests](../crates/fino/tests/shared_deadline.rs)
+```text
+evaluation deadline exceeded
+...
+```
+
+The standard host checks the deadline during Luau execution, scheduler waits, and process I/O. On Unix the CLI and REPL also check it during script input waits. Expiry raises `evaluation deadline exceeded`. Wrap a task scope with the deadline to release that scope's resources before the error reaches the caller. A per-command `process.run` timeout set with `timeout` carries that process's partial captured output.
+
+The Rust boundary is `InterruptHandle::run_until(Instant, body)`. Deadlines are cooperative. Fino's providers check expiry while waiting, and embedders can install the handle's VM hook to deliver the error in CPU-bound Luau. The hook leaves the VM's interrupt callback unset, so busy Luau pays nothing for a deadline that has not expired. A timer thread sets the callback at the deadline, and `InterruptHandle::request` sets it from any thread or signal handler. A script may be asleep in its event loop instead, so both also end that sleep: the timer wakes the loop of the deadline's thread, and on Unix a request writes one byte to a descriptor the loop watches. A script's `process.exit` sets the callback as well, until the operation ends. `request` uses atomics and that one non-blocking write, takes no lock, allocates nothing and preserves `errno`. After an expiry the hook allows time for error unwinding and raises the error again when a callback catches it and continues. A caught interrupt is raised again by the next request. An expired operation also rejects a successful return. Providers can use `InterruptHandle::active_deadline()` on the evaluation thread when choosing their own wait limits. [Runnable CLI and REPL fixture](../crates/fino/examples/shared-deadline.luau) · [Deadline and cleanup tests](../crates/fino/tests/shared_deadline.rs)

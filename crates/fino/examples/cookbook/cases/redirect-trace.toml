@@ -1,0 +1,62 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "every form of location"
+args = ["{http}/start"]
+stdout = """
+301 {http}/start
+302 http://localhost:{http_port}/docs/old?x=1
+307 http://localhost:{http_port}/docs/new
+303 http://localhost:{http_port}/docs/new?lang=en
+308 http://localhost:{http_port}/a
+200 http://127.0.0.1:{http_port}/end
+"""
+[[case.http]]
+path = "/start"
+status = 301
+headers = { location = "http://localhost:{http_port}/docs/old?x=1#top" }
+[[case.http]]
+path = "/docs/old?x=1"
+status = 302
+headers = { location = "new" }
+[[case.http]]
+path = "/docs/new"
+status = 307
+headers = { location = "?lang=en" }
+[[case.http]]
+path = "/docs/new?lang=en"
+status = 303
+headers = { location = "/a" }
+[[case.http]]
+path = "/a"
+status = 308
+headers = { location = "//127.0.0.1:{http_port}/end" }
+[[case.http]]
+path = "/end"
+
+[[case]]
+name = "no redirect"
+args = ["{http}/a"]
+http = [{ path = "/a", status = 404 }]
+stdout = "404 {http}/a\n"
+
+[[case]]
+name = "loop"
+args = ["{http}/a"]
+http = [{ path = "/a", status = 302, headers = { location = "/a" } }]
+status = 1
+stdout = { repeat = "302 {http}/a\n", times = 11 }
+stderr_contains = "stopped after 10 redirects"
+
+[[case]]
+name = "chain that ends at a closed port"
+args = ["{http}/a"]
+http = [{ path = "/a", status = 302, headers = { location = "http://127.0.0.1:{closed_port}/" } }]
+status = 1
+stdout = "302 {http}/a\n"
+stderr_contains = "refused"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: redirect-trace.luau URL\n"

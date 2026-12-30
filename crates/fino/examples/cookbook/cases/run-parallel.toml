@@ -1,0 +1,58 @@
+job = "Processes and pipelines"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "one at a time, with spaces and a blank line"
+args = ["1", "greet", "--loud"]
+stdin = "ada\n\ngrace hopper"
+stdout = "--loud ada\n--loud grace hopper\n"
+stubs = { greet = 'echo "$1 $2"' }
+
+[[case]]
+name = "two at the same time"
+args = ["2", "meet"]
+stdin = "a\nb\n"
+timeout_s = 10
+after = { "a.here" = "", "b.here" = "" }
+# Each run waits for the other, so this ends only when both run together.
+stubs = { meet = ': > "$1.here"; while [ ! -e a.here ] || [ ! -e b.here ]; do sleep 0.05; done' }
+
+[[case]]
+name = "no input"
+args = ["4", "false"]
+
+[[case]]
+name = "keeps going after a failure"
+args = ["1", "build"]
+stdin = "one\ntwo\nthree\n"
+stdout = "built one\ncannot build two\nbuilt three\n"
+status = 1
+stderr = "failed with status 3: two\n1 of 3 runs failed\n"
+stubs = { build = '[ "$1" != two ] || { echo "cannot build two" >&2; exit 3; }; echo "built $1"' }
+
+[[case]]
+name = "command that does not exist"
+args = ["1", "no-such-command"]
+stdin = "one\n"
+stdout_matches = '.*no-such-command.*not found'
+status = 1
+stderr = "failed with status 127: one\n1 of 1 runs failed\n"
+
+[[case]]
+name = "N of zero"
+args = ["0", "echo"]
+status = 2
+stderr = "N must be a positive whole number\n"
+
+[[case]]
+name = "no command"
+args = ["2"]
+status = 2
+stderr = "usage: run-parallel.luau N COMMAND [ARG ...] < LINES\n"
+
+[[case]]
+name = "never more than N at the same time"
+args = ["2", "count"]
+stdin = "a\nb\nc\nd\n"
+# Each run counts the runs that are active, itself included, and prints a number over 2.
+stubs = { count = 'mkdir "on.$1"; sleep 0.2; n=0; for run in on.*; do n=$((n + 1)); done; [ "$n" -le 2 ] || echo "$n at once"; sleep 0.2; rmdir "on.$1"' }

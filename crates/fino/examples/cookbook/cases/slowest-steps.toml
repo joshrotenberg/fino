@@ -1,0 +1,41 @@
+job = "Concurrency and time"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "slowest first"
+args = ["steps.txt"]
+files = { "steps.txt" = "# build\nquick: echo hi\n\nslow one: sleep 0.4; echo a: b\nmiddle: sleep 0.2\n" }
+stdout_matches = '''hi
+a: b
+ +\d\.\d\d s  slow one
+ +\d\.\d\d s  middle
+ +\d\.\d\d s  quick
+'''
+
+[[case]]
+name = "stops at a failed step"
+args = ["steps.txt"]
+files = { "steps.txt" = "lint: sleep 0.2\ntest: exit 3\ndeploy: echo no\n" }
+status = 3
+stdout_matches = ' +\d\.\d\d s  lint\n +\d\.\d\d s  test'
+stderr = "step test failed with status 3\n"
+
+[[case]]
+name = "line without a command"
+args = ["steps.txt"]
+files = { "steps.txt" = "lint: echo no\n\ntest\n" }
+status = 2
+stderr = "steps.txt:3: expected NAME: SHELL COMMAND\n"
+
+[[case]]
+name = "empty file"
+args = ["steps.txt"]
+files = { "steps.txt" = "" }
+status = 2
+stderr = "steps.txt has no steps\n"
+
+[[case]]
+name = "missing file"
+args = ["steps.txt"]
+status = 1
+stderr_contains = "steps.txt"

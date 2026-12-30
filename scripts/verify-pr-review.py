@@ -286,7 +286,7 @@ def verify(fino, scratch, sqlite):
         env = {**os.environ, "TMPDIR": str(checkout), "FINO_REVIEW_TEST_SPEC": json.dumps(spec),
                "FINO_HISTORY_TEST": history, "FINO_DIRTY_FILE": str(checkout / "introduced-by-peer")}
         result = subprocess.run(
-            [fino, entry, *prefix, location, "29", base, requested_head, reviewer, "1500" if mode == "timeout" else "5000"],
+            [fino, entry, *prefix, location, "29", base, requested_head, reviewer, "1.5" if mode == "timeout" else "5"],
             cwd=caller, env=env, capture_output=True, text=True, timeout=12,
         )
         if launches:
@@ -330,7 +330,7 @@ def verify(fino, scratch, sqlite):
     run("findings", expected_error="checkout must be clean", launches=False)
     git(checkout, "restore", "--", changed.name)
     run("findings", requested_head="1" * 40, expected_error="checkout HEAD is", launches=False)
-    run("timeout", expected_error="exceeded 1500 ms deadline")
+    run("timeout", expected_error="exceeded 1.5 s deadline")
     assert run("clear")["outcome"] == "clear"
     assert git(checkout, "status", "--porcelain") == ""
     if sqlite:

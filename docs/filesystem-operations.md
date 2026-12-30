@@ -2,6 +2,8 @@
 
 The disk-backed `@fino/fs` provider supports whole-file byte writes and metadata from the CLI and a caller-owned Rust VM.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local fs = require("@fino/fs")
 
@@ -12,9 +14,11 @@ assert(info.kind == "file" and info.size == 3)
 
 - `fs.write(ctx, path, contents)` creates or replaces a regular file in an existing directory. It rejects read-only destinations, directories, and final symlinks detected at lookup. The disk provider stages the bytes in a sibling `.fino-write-*` file and publishes the complete file by rename. Watchers may see the staging file. The durability of a recent write across a crash follows the host filesystem's buffering and sync policy.
 - On Unix, new files use ordinary file permissions filtered by the umask. Replacement installs a new inode and copies the previous file's basic read, write, and execute bits. Existing open handles and hard links keep referring to the old file, where its special mode bits, extended attributes, and ACLs remain. The host filesystem sets the new file's ownership and inherited attributes. On Windows, replacement follows the destination's sharing rules.
-- `fs.metadata(ctx, path)` returns `nil` for a missing path and raises for other filesystem errors. The result has `kind` and `readonly`, `size` in bytes for a regular file, and `modified` in seconds since the Unix epoch when the filesystem supplies a modification time. Metadata describes a final symlink itself, including a dangling link. On Unix, `readonly` means every file write bit is clear.
+- `fs.metadata(ctx, path)` returns `nil` for a missing path and raises for other filesystem errors. The result has `kind` and `readonly`, `size` in bytes for a regular file, and `modified` in seconds since the Unix epoch when the filesystem supplies a modification time. Metadata describes a final symlink itself, including a dangling link. On Unix, `mode` contains the nine owner, group, and other permission bits, and `readonly` means every file write bit is clear. Windows and hosts without mode information omit `mode`.
 
 Use `fino::disk_filesystem(&lua)` for the disk provider. An embedding host can supply the same `write(path, contents)` and `metadata(path)` functions on its own `ctx.fs` table. The read-only provider callback and Lune filesystem compatibility API keep their existing contracts. [Provider types](../crates/fino/stdlib/fs-types.luau) · [Rust and CLI tests](../crates/fino/tests/filesystem_write.rs)
+
+<!-- sample: checkout -->
 
 ```sh
 demo=$(mktemp -d)
@@ -23,15 +27,41 @@ cargo run --locked -p fino -- crates/fino/examples/fs-write.luau "$demo/report.b
 
 The script expects a new path. It replaces its initial file with a three-byte binary payload and prints `file 3 bytes`. The integration test runs the same script from the CLI and from Rust with disk and virtual providers. [Runnable script](../crates/fino/examples/fs-write.luau)
 
+## Creating a file with a mode
+
+<!-- sample: files="app.log" -->
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local gzip = require("@fino/gzip")
+local host = require("@fino/host")
+local ctx = host.arguments(...)
+
+local info = assert(fs.metadata(ctx, "app.log"))
+assert(info.kind == "file", "expected a regular source file")
+local mode = assert(info.mode, "expected Unix mode")
+fs.write_new(ctx, "app.log.gz", gzip.compress(fs.read(ctx, "app.log")), mode)
+```
+
+`fs.write_new(ctx, path, contents, mode)` publishes a complete new regular file in an existing directory. The mode is an integer from 0 through 511. For example, `0x180` requests owner read and write (0600). An existing entry raises an error, including a final or dangling symlink. If two writers race, at most one publishes at that path.
+
+On Linux and macOS the provider supplies the mode when opening a staging file in the destination directory. The kernel can restrict it through umask or, on Linux, the POSIX default ACL. Before writing any bytes, the provider verifies the opened file's permission bits and on macOS also requires that its extended ACL is absent or empty. Other disk platforms raise an unsupported error before creation. [Linux creation permissions](https://www.man7.org/linux/man-pages/man2/open.2.html), [macOS filesystem security](https://developer.apple.com/library/archive/documentation/OpenSource/Conceptual/ShellScripting/ShellScriptSecurity.html)
+
+Use a trusted destination parent and a filesystem that enforces the documented mode and ACL rules. The OS resolves earlier path components normally. The example checks the source type and assumes the source path and its permissions stay stable between the metadata lookup and the read. The contract covers data written by the operation and initial permissions, with durability subject to the host filesystem. Embedders can supply the separate `ctx.fs.write_new(path, contents, mode)` provider capability. [CLI and embedding tests](../crates/fino/tests/filesystem_mode.rs)
+
 ## Option tables
 
-On disk, `mkdir` accepts `parents`, `rmdir` accepts `recursive`, and `copy_file`, `copy_dir`, and `move_file` accept `overwrite`. Each option is a boolean that defaults to `false`. The disk provider rejects any other key before changing the filesystem, even when the table also contains the documented option.
+On disk, `mkdir` accepts `parents`, `rmdir` accepts `recursive`, and `copy_file`, `copy_dir`, and `move_file` accept `overwrite`. Each option is a boolean that defaults to `false`. The disk provider rejects any other key before changing the filesystem, even when the table also contains the documented option. `fino check` reports the same keys in a table literal. [Checked options](check-diagnostics.md#option-keys-and-module-functions)
 
 ## Bounded binary reads
 
 `fs.read_bounded(ctx, path, maxBytes)` returns all bytes through the first EOF as a Luau string, including NUL and invalid UTF-8. An input exactly at the effective limit succeeds. A larger input raises an error and yields no partial result. Zero accepts an empty input. The disk provider requires a UTF-8 path and a non-negative, exactly representable integer limit up to `2^53 - 1`. The effective limit is the smaller of that value and Luau’s 1 GiB string ceiling. When the caller allows more than 1 GiB, overflow identifies the VM ceiling.
 
 The provider opens the path once and checks the bytes as it reads them. It probes up to one extra byte to detect overflow, even when the source grows or has no known length. It requests up to 32 KiB per read and grows its collection buffer on demand up to the effective limit. Returning a successful Luau string also copies the collected bytes into the VM. A synchronous underlying open or read can block. The provider checks cancellation between reads.
+
+<!-- sample: wrap=ctx files="artifact.bin" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -41,6 +71,8 @@ local bytes = fs.read_bounded(ctx, "artifact.bin", 16 * 1024 * 1024)
 An embedded host can install `fino::disk_filesystem(&lua)` or supply `ctx.fs.read_bounded(path, maxBytes)` under the narrow `fs-types.BoundedReadContext`. A custom implementation must enforce the cap while obtaining the bytes. For a Rust-backed source, install the callback returned by `fino::bounded_file_reader(&lua, open)`. Its opener returns an `io::Read` positioned at the start of the source. It can open a file, a streaming reader, or a cursor over bytes already owned by the host. [Provider and growth tests](../crates/fino/tests/filesystem_read_bounded.rs)
 
 ## File copy
+
+<!-- sample: wrap=ctx files="report.csv,archive/" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -54,6 +86,8 @@ fs.copy_file(ctx, "report.csv", "archive/report.csv", {overwrite = true})
 The disk provider stages the copy in a sibling file and publishes the completed file. Overwrite replaces the destination entry, so publication never writes through a final symlink and self-copy with overwrite preserves the bytes. On Unix the copy uses the source's basic read, write, and execute bits. Durability across a crash follows the filesystem's buffering and sync policy. The provider checks for interruption before starting the synchronous copy. Embedded callers can use the disk provider or supply the narrow `CopyFileContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_copy_file.rs)
 
 ## Directory copy
+
+<!-- sample: wrap=ctx files="report/" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -70,6 +104,8 @@ Copies preserve the owner, group, and other permission bits for regular files an
 The disk provider supports macOS, Linux, and Android. It requires native exclusive rename and, for replacements, native exchange support from the filesystem. A Rust host can supply its own `ctx.fs.copy_dir(source, destination, options?)` function on any platform. [Compatibility results](runtime-compatibility.md#directory-copy)
 
 ## File move
+
+<!-- sample: wrap=ctx files="draft.csv,reports/" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -88,6 +124,8 @@ The default requires filesystem support for exclusive rename. Fino uses the host
 
 ## Symbolic links
 
+<!-- sample: wrap=ctx files="links/" -->
+
 ```luau
 local fs = require("@fino/fs")
 
@@ -101,6 +139,8 @@ assert(fs.read_link(ctx, "links/reports") == "../reports")
 
 ## Hard links
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local fs = require("@fino/fs")
 
@@ -112,6 +152,8 @@ fs.hard_link(ctx, "reports/final.csv", "archive/final.csv")
 Both names refer to the same file. In-place writes are visible through either name, and removing one name leaves the other in place. Fino's `fs.write` publishes a replacement file by rename, so the other hard links keep referring to the previous file. On Windows, Fino uses the native hard-link operation. Native Windows behavior remains to be qualified. Embedders can supply the narrow `HardLinkContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_hard_links.rs) · [Windows symlink rules](https://learn.microsoft.com/en-us/windows/win32/fileio/symbolic-link-effects-on-file-systems-functions#createhardlink-and-createhardlinktransacted)
 
 ## File removal
+
+<!-- sample: wrap=ctx files="reports/,reports/draft.csv" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -129,6 +171,8 @@ The CLI supplies the disk provider. Embedded callers can use `fino::disk_filesys
 
 `@fino/path` works on UTF-8 strings using the host OS's path rules. These operations use path components and require no filesystem access.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local path = require("@fino/path")
 
@@ -145,6 +189,8 @@ The CLI supplies these functions in `ctx.path`. A caller-owned VM can use `fino:
 
 ## Directory creation
 
+<!-- sample: wrap=ctx files="reports/" -->
+
 ```luau
 local fs = require("@fino/fs")
 
@@ -156,6 +202,8 @@ fs.mkdir(ctx, "reports/archive", {parents = true})
 The CLI provides `ctx.fs.mkdir` on its disk-backed context. Embedded callers can use `fino::disk_filesystem(&lua)` or supply `mkdir(path, options?)` on their own `ctx.fs` table. The Luau wrapper accepts the narrow `MkdirContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_mkdir.rs)
 
 ## Directory removal
+
+<!-- sample: wrap=ctx files="scratch/empty/,scratch/reports/" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -172,6 +220,11 @@ The disk provider checks for an interrupt before starting and performs the remov
 
 `fs.walk(ctx, directory, maxDepth?)` returns a lazy iterator of entries with `path`, `name`, `kind`, and `depth`. It starts with the root's children at depth one and yields directories before their descendants, with siblings in name order. Omit the limit to walk the entire tree or pass a non-negative integer. Zero yields no entries. The iterator treats provider-reported symlinks as leaves.
 
+<!-- before
+local fs = require("@fino/fs")
+-->
+<!-- sample: wrap=ctx files="src/,src/main.luau" -->
+
 ```luau
 for entry in fs.walk(ctx, "src", 2) do
     print(entry.depth, entry.kind, entry.path)
@@ -183,6 +236,8 @@ Each directory is listed as traversal reaches it. A missing root fails on the fi
 ## Scoped temporary paths
 
 `fs.temp_dir(ctx, scope, parent?)` creates an empty directory and `fs.temp_file(ctx, scope, parent?)` creates an empty file. Each returns an absolute path under the resolved parent. Supply an existing parent directory or omit it to use the system temporary directory. The disk provider resolves symlinks in that parent before allocating a path.
+
+<!-- sample: wrap=ctx -->
 
 ```luau
 local fs = require("@fino/fs")

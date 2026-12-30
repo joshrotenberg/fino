@@ -1,0 +1,53 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "one open and one closed"
+args = ["{closed_port}", "{http_port}"]
+stdout = "{http_port}\n"
+
+[[case]]
+name = "range"
+args = ["{http_port}-{http_port}"]
+stdout = "{http_port}\n"
+
+[[case]]
+name = "nothing open"
+args = ["{closed_port}"]
+status = 1
+stderr = "none of 1 ports are open\n"
+
+[[case]]
+name = "name instead of a port"
+args = ["{http_port}", "postgres"]
+status = 2
+stderr = "\"postgres\" is not a port or a range such as 8000-8010\n"
+
+[[case]]
+name = "range that runs backwards"
+args = ["9000-8000"]
+status = 2
+stderr = "\"9000-8000\" is not a port or a range such as 8000-8010\n"
+
+[[case]]
+name = "no ports"
+status = 2
+stderr = "usage: port-scan.luau PORT|FIRST-LAST [...]\n"
+
+[[case]]
+name = "port given twice"
+args = ["{http_port}", "{http_port}"]
+stdout = "{http_port}\n"
+
+[[case]]
+name = "last port of a range"
+platforms = ["linux", "macos"]
+args = ["{http_port}"]
+setup = [["sh", "-c", "\"$0\" \"$1\" \"$(($2 - 2))-$2\" | grep -qx \"$2\"", "{fino}", "{script}", "{http_port}"]]
+stdout = "{http_port}\n"
+
+# Nothing listens on these reserved ports. The count shows that the whole range was used.
+[[case]]
+name = "range with nothing open"
+args = ["1-3"]
+status = 1
+stderr = "none of 3 ports are open\n"
