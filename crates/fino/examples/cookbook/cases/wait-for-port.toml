@@ -16,3 +16,23 @@ name = "no port"
 args = ["127.0.0.1"]
 status = 1
 stderr_contains = "usage: wait-for-port.luau"
+
+# The queue of this port is full, so an attempt to connect gets no answer at all.
+[[case]]
+name = "port that never answers"
+args = ["127.0.0.1", "{stalled_port}", "0.5"]
+status = 1
+stderr_contains = "did not accept a connection in 0.5 s"
+timeout_s = 10
+
+[[case]]
+name = "port out of range"
+args = ["127.0.0.1", "70000", "0.3"]
+status = 1
+stderr_contains = "PORT must be a whole number from 1 to 65535"
+
+[[case]]
+name = "negative timeout"
+args = ["127.0.0.1", "{http_port}", "-1"]
+status = 1
+stderr_contains = "TIMEOUT_SECONDS must be more than 0"
