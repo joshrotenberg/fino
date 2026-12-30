@@ -17,6 +17,9 @@ enum Operation {
     Pipeline,
     Pty,
     Exit,
+    #[cfg(not(unix))]
+    ParentId,
+    Alive,
 }
 
 impl Operation {
@@ -27,6 +30,9 @@ impl Operation {
             Self::Pipeline => "ctx.process.pipeline",
             Self::Pty => "ctx.process.spawn_pty",
             Self::Exit => "ctx.process.exit",
+            #[cfg(not(unix))]
+            Self::ParentId => "ctx.process.parent_id",
+            Self::Alive => "ctx.process.alive",
         }
     }
 
@@ -379,6 +385,12 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
             Err::<(), _>(exit_interrupt.exit(script_exit(status, message)?))
         })?,
     )?;
+    module.raw_set("id", lua.create_function(|_, ()| Ok(std::process::id()))?)?;
+    module.raw_set("parent_id", lua.create_function(|_, ()| parent_id())?)?;
+    module.raw_set(
+        "alive",
+        lua.create_function(|_, pid: Value| process_alive(process_id(&pid)?))?,
+    )?;
     Ok(module)
 }
 
@@ -397,6 +409,61 @@ fn script_exit(status: Value, message: Value) -> mlua::Result<ScriptExit> {
         _ => return Err(op.invalid("message must be a string")),
     };
     Ok(ScriptExit::new(status, message))
+}
+
+/// The upper bound is a POSIX `pid_t` and a Windows process id respectively.
+#[cfg(not(windows))]
+const MAX_PROCESS_ID: i64 = i32::MAX as i64;
+#[cfg(windows)]
+const MAX_PROCESS_ID: i64 = u32::MAX as i64;
+
+/// Reject zero and negative values, which address process groups in `kill(2)`.
+fn process_id(value: &Value) -> mlua::Result<i64> {
+    match *value {
+        Value::Integer(pid) if (1..=MAX_PROCESS_ID).contains(&pid) => Ok(pid),
+        _ => Err(Operation::Alive.invalid(format!(
+            "pid must be a whole number between 1 and {MAX_PROCESS_ID}"
+        ))),
+    }
+}
+
+/// `None` when the parent is outside the caller's PID namespace.
+#[cfg(unix)]
+fn parent_id() -> mlua::Result<Option<i32>> {
+    Ok(rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get()))
+}
+
+#[cfg(unix)]
+fn process_alive(pid: i64) -> mlua::Result<bool> {
+    use rustix::{io::Errno, process::Pid};
+    let pid = i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .expect("validated process id");
+    match rustix::process::test_kill_process(pid) {
+        // The process exists, but the caller may not signal it.
+        Ok(()) | Err(Errno::PERM) => Ok(true),
+        Err(Errno::SRCH) => Ok(false),
+        Err(error) => Err(mlua::Error::external(
+            ProcessError::io("io", error.into()).for_operation(Operation::Alive),
+        )),
+    }
+}
+
+#[cfg(not(unix))]
+fn parent_id() -> mlua::Result<Option<i32>> {
+    Err(mlua::Error::external(
+        ProcessError::new("unsupported", "parent process lookup requires Unix")
+            .for_operation(Operation::ParentId),
+    ))
+}
+
+#[cfg(not(unix))]
+fn process_alive(_: i64) -> mlua::Result<bool> {
+    Err(mlua::Error::external(
+        ProcessError::new("unsupported", "process liveness lookup requires Unix")
+            .for_operation(Operation::Alive),
+    ))
 }
 
 fn pipeline_requests(stages: Value, options: Value) -> mlua::Result<Vec<Request>> {

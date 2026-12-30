@@ -1,5 +1,6 @@
 --!strict
 local types = require("@fino/task-types")
+local check = require("@fino/context-check").check
 
 type Callback = () -> ()
 export type Handle = types.Handle
@@ -183,6 +184,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
 end
 
 local function runScope(ctx: types.Context, body: (Scope) -> ()): Status
+    check(ctx, "task", "task.scope")
     local withResources = ctx.task.with_resources
     if withResources == nil then
         return driveScope(ctx, body, nil)
@@ -193,6 +195,7 @@ local function runScope(ctx: types.Context, body: (Scope) -> ()): Status
 end
 
 local function withTimeout<R...>(ctx: types.Context, seconds: number, body: () -> (R...)): (R...)
+    check(ctx, "task", "task.with_timeout")
     local run = assert(ctx.task.with_timeout, "task host does not support operation deadlines")
     return run(seconds, body)
 end

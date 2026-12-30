@@ -11,7 +11,7 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 ## Quickstart
 
-Build from the checkout root with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
+Build from the checkout root with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support. A build for another target needs that toolchain for the host as well, because the build compiles the standard modules with a host copy of Luau.
 
 ```sh
 cargo +1.100.1 build --locked -p fino --bin fino --features mcp,sqlite
@@ -35,7 +35,7 @@ The planned 0.1.0 archives target macOS 15 arm64 and Ubuntu 24.04 Linux x86-64 w
 
 ## Preview limitations
 
-- The strict checker can accept unknown keys in inline filesystem option tables. The disk provider rejects them at runtime before changing any files or directories. [Filesystem options](docs/filesystem-operations.md#option-tables)
+- `fino check` reports an unknown key only in an option table written where the checker knows its type, such as the call itself. Most providers reject an unknown key when the script runs, but `tcp.connect` and the `mcp` functions ignore it. [Checked options](docs/check-diagnostics.md#option-keys-and-module-functions)
 - The CSV decoder accepts unterminated quoted fields and can treat later records as part of the same field. Validate input separately when your workflow must reject malformed CSV. [CSV codec](#encode-and-decode-csv)
 
 ## Run a script
@@ -203,7 +203,7 @@ A prebuilt Fino runner can package a script for its own platform. Give the build
 
 With `fino` on `PATH`, [build and relocate a two-file Luau program](docs/standalone.md) without a checkout.
 
-From a release build, try line-total with the runner and inputs copied outside the checkout.
+From a release build, try line-total with the runner and inputs copied outside the checkout. A runner built with `--profile dist` (in `target/dist`) is a third smaller, and so is each executable it builds.
 
 ```sh
 cargo build --release --locked

@@ -4,6 +4,14 @@ use std::{ffi::c_void, slice};
 struct Source {
     data: *const u8,
     size: usize,
+    standard_name: *const u8,
+    standard_name_size: usize,
+}
+
+pub(super) struct Input<'a> {
+    pub text: &'a str,
+    /// The import path of a standard module, which its diagnostics name.
+    pub standard_name: Option<&'static str>,
 }
 
 pub(super) struct Diagnostic {
@@ -71,13 +79,18 @@ extern "C" fn collect(
     });
 }
 
-pub(super) fn analyze(sources: &[&str], roots: &[usize]) -> (bool, Vec<Diagnostic>) {
+pub(super) fn analyze(sources: &[Input<'_>], roots: &[usize]) -> (bool, Vec<Diagnostic>) {
     debug_assert!(roots.iter().all(|&root| root < sources.len()));
     let sources: Vec<_> = sources
         .iter()
-        .map(|source| Source {
-            data: source.as_ptr(),
-            size: source.len(),
+        .map(|source| {
+            let standard_name = source.standard_name.unwrap_or_default();
+            Source {
+                data: source.text.as_ptr(),
+                size: source.text.len(),
+                standard_name: standard_name.as_ptr(),
+                standard_name_size: standard_name.len(),
+            }
         })
         .collect();
     let mut diagnostics = Vec::new();
