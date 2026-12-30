@@ -55,6 +55,8 @@ runner in the place of the `release` one while the tests run:
 ```sh
 cargo +1.100.1 test --locked --release -p fino --features mcp,sqlite --no-run \
   --message-format=json > /path/to/test-artifacts.json
+cargo +1.100.1 build --locked -p fino --features mcp,sqlite --examples
+export CARGO="$(rustup which --toolchain 1.100.1 cargo)" RUSTUP_TOOLCHAIN=1.100.1
 python3 release/runner_tests.py --runner target/dist/fino --artifacts /path/to/test-artifacts.json
 ```
 
