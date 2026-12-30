@@ -45,14 +45,14 @@ status = 1
 stderr_contains = "usage:"
 ```
 
-Each case runs in its own empty directory. A case fails when stdout differs, when the exit status differs, when stderr has text the case does not mention, or when the script creates, changes or removes a file the case does not mention. Files under `.git` are not compared.
+Each case runs in its own empty directory. A case fails when stdout differs, when the exit status differs, when stderr has text the case does not mention, or when the script creates, changes or removes a file the case does not mention. Files under `.git` are not compared, so check a change to a repository with `verify`.
 
 ## Script keys
 
 | Key | Meaning |
 | --- | --- |
 | `job` | Section of the cookbook README. The list is in [cookbook-index.luau](../../../../../scripts/cookbook-index.luau). |
-| `platforms` | `["linux", "macos"]` for a script that needs Unix. The default is all three, with `"windows"`. |
+| `platforms` | `["linux", "macos"]` for a script that needs Unix. The default is all three, with `"windows"`. The list needs `linux` or `macos`, because the required CI jobs run there. |
 | `commands` | Programs that must be on `PATH`. The test fails when one is missing. |
 | `features` | `sqlite` or `mcp`. A build without the feature skips the script. |
 | `never_fails` | Why the script has no failure case. |
@@ -63,15 +63,15 @@ Each case runs in its own empty directory. A case fails when stdout differs, whe
 | Key | Meaning |
 | --- | --- |
 | `name` | Shown in failures. |
-| `platforms` | Limits one case. |
+| `platforms` | Limits one case. An empty list is an error. |
 | `args`, `stdin`, `env` | What the script receives. |
 | `files` | Files to create. End a name with `/` for an empty directory. |
 | `modified` | Modification times, such as `{ "a.txt" = "2026-01-02T03:04:05Z" }`. |
 | `setup` | Commands to run first, such as `[["git", "init", "--quiet"], ["{fino}", "{script}", "x.db"]]`. They must succeed. |
-| `stubs` | Stand-in programs placed first on `PATH`. The value is the body of a `sh` script. Unix only. |
+| `stubs` | Stand-in programs placed first on `PATH`. The key is a plain file name. The value is the body of a `sh` script. Unix only. |
 | `http` | Replies of a local server at `{http}`. |
 | `client`, `stop` | Requests to a script that serves HTTP. |
-| `timeout_s` | Default 60. |
+| `timeout_s` | Default 60. The limit for the script, and for each `setup` and `verify` command. At the limit the harness kills the program and the programs it started. |
 
 Git sees a fixed author `Cook <cook@example.com>`, a fixed date of 2026-01-02 03:04:05 UTC and the default branch `main`, so commit hashes are stable. `HOME` is an empty directory, `TZ` is `UTC` and `LC_ALL` is `C`.
 
@@ -87,13 +87,22 @@ Git sees a fixed author `Cook <cook@example.com>`, a fixed date of 2026-01-02 03
 | `after` | New or changed files and their exact content. End a name with `/` for a directory. |
 | `after_links` | Symlinks and their targets. |
 | `gone` | Files or directories the script removes. |
-| `changed` | Files the script writes whose content is not compared, such as a database. |
+| `changed` | Files the script writes whose content is not compared, such as a database. Each one has to be new or different after the run. |
+| `verify` | A command to run after the script, and its exact output. |
+
+`verify` checks a result that is not plain text, such as a database or a Git repository. It runs once in the case directory, after the files are compared, and has to succeed.
+
+```toml
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\n" }
+```
+
+Use `["{fino}", "-e", "..."]` to read a file with Fino.
 
 ## Text values
 
 `stdin`, `stdout`, `files`, `after` and HTTP bodies take a string, `{ base64 = "..." }` for bytes, or `{ repeat = "text", times = 1000 }`.
 
-These names are replaced in every text value, argument and header: `{dir}` is the case directory, `{script}` the script, `{cookbook}` its directory, `{fino}` the runner, `{sep}` the path separator, `{http}` the URL of the local server without a final slash, `{http_port}` its port (it always listens on 127.0.0.1), and `{closed_port}` a port with nothing listening.
+These names are replaced in every text value, argument and header: `{dir}` is the case directory, `{script}` the script, `{cookbook}` its directory, `{fino}` the runner, `{sep}` the path separator, `{http}` the URL of the local server without a final slash, `{http_port}` its port (it always listens on 127.0.0.1), `{closed_port}` a port with nothing listening, and `{stalled_port}` a port where an attempt to connect gets no answer on Linux and macOS.
 
 ## HTTP
 

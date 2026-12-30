@@ -232,11 +232,12 @@ impl Analyzer {
         } else {
             CycleMode::Checked
         };
+        // Spans below are in the Luau text, which conversion can make longer.
         let diagnostic = |code, span, message| {
             CheckDiagnostic::error(code, message, None).with_span(
                 path,
                 &module.original,
-                span,
+                module.original_span(span),
                 Underline::Span,
             )
         };
@@ -394,6 +395,7 @@ impl SourceMap {
             Some((staged, original)) if end && offset > staged.start => original.end,
             Some((_, original)) => original.start,
         };
+        let emitted = self.source.original_offset(emitted);
         self.source
             .original
             .is_char_boundary(emitted)

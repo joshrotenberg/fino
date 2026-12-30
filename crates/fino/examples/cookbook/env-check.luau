@@ -13,7 +13,8 @@ local actualFile, exampleFile = argv[1] or ".env", argv[2] or ".env.example"
 local function keys(file: string): {string}
     local found: {string} = {}
     for number, line in fs.read_lines(ctx, file) do
-        local text = string.gsub(line, "^%s*export%s+", "")
+        -- Some Windows editors put a byte order mark before the first line.
+        local text = string.gsub(string.gsub(line, "^\239\187\191", ""), "^%s*export%s+", "")
         if string.match(text, "^%s*$") == nil and string.match(text, "^%s*#") == nil then
             local key = string.match(text, "^%s*([%w_]+)%s*=")
             table.insert(found, key or error(`{file}:{number}: expected KEY=VALUE`))

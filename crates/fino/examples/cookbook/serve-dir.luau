@@ -10,7 +10,6 @@ local io = require("@fino/io")
 local path = require("@fino/path")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
-
 local root = argv[1] or "."
 local port = tonumber(argv[2] or "0") or error("PORT must be a number")
 local TYPES = {css = "text/css", html = "text/html", js = "text/javascript", json = "application/json",
@@ -20,10 +19,9 @@ local function reply(target: string): (number, string, string)
     local name = string.gsub(string.gsub(target, "%?.*$", ""), "%%(%x%x)", function(code)
         return string.char(tonumber(code, 16) :: number)
     end)
-    for _, part in string.split(name, "/") do
-        if part == ".." or string.find(part, "\\", 1, true) then
-            return 403, "text/plain", "forbidden\n"
-        end
+    -- A target without a slash in front, such as `GET .`, would name a parent directory.
+    if string.sub(name, 1, 1) ~= "/" or string.find(name .. "/", "/../", 1, true) or string.find(name, "\\", 1, true) then
+        return 403, "text/plain", "forbidden\n"
     end
     local file = path.join(ctx, root, "." .. name)
     local metadata = fs.metadata(ctx, file)
@@ -40,17 +38,23 @@ local function reply(target: string): (number, string, string)
     return 404, "text/plain", "not found\n"
 end
 
+local function answer(exchange: http.Exchange)
+    local ok, status, kind, body = pcall(reply, exchange.target)
+    if not ok then
+        io.write_error_line(ctx, `{exchange.target}: {status}`)
+        status, kind, body = 500, "text/plain", "cannot read this path\n"
+    end
+    local writer = exchange.respond(status, {{name = "content-type", value = kind}})
+    writer.write(body)
+    writer.close()
+end
 assert(fs.list(ctx, root))
 task.scope(ctx, function(scope)
     local server = http.listen(ctx, scope, port)
     io.write_line(ctx, `serving {root} at {server.url}/`)
     while true do
         local exchange = server.accept()
-        scope.spawn(function()
-            local status, kind, body = reply(exchange.target)
-            local writer = exchange.respond(status, {{name = "content-type", value = kind}})
-            writer.write(body)
-            writer.close()
-        end)
+        -- An error that leaves a task ends the server, and respond raises when the client has gone.
+        scope.spawn(function() pcall(answer, exchange) end)
     end
 end)

@@ -38,6 +38,41 @@ status = 404
 path = "/fine"
 
 [[case]]
+name = "fragments, emphasis, tables and escaped ampersands"
+args = ["a.md"]
+stdout = "3 links work\n"
+[case.files]
+"a.md" = "{http}/page#one {http}/page#two **{http}/bold**\n|{http}/query?a=1&amp;b=2|\n"
+[[case.http]]
+path = "/page"
+[[case.http]]
+path = "/bold"
+[[case.http]]
+path = "/query?a=1&b=2"
+
+[[case]]
+name = "a slow link does not hide the others"
+args = ["--timeout", "1", "a.md"]
+files = { "a.md" = "{http}/hangs {http}/gone {http}/fine" }
+status = 1
+stdout = "{http}/hangs: no answer in 1 s\n{http}/gone: status 404\n"
+stderr_contains = "2 of 3 links are broken"
+[[case.http]]
+path = "/hangs"
+delay_ms = 3000
+[[case.http]]
+path = "/gone"
+status = 404
+[[case.http]]
+path = "/fine"
+
+[[case]]
+name = "timeout that is not a number"
+args = ["--timeout", "soon", "a.md"]
+status = 1
+stderr_contains = "usage: link-check.luau"
+
+[[case]]
 name = "no files"
 status = 1
 stderr_contains = "usage: link-check.luau"

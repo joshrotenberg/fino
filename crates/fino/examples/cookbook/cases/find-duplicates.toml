@@ -29,6 +29,20 @@ stdout = """
 "photos/a.bin" = { base64 = "AP8K" }
 "photos/b.bin" = { base64 = "AP8K" }
 
+# hash.sha256 takes at most 16 MiB, and these files have 2 bytes more.
+[[case]]
+name = "files over 16 MiB"
+args = ["disk"]
+stdout = """
+16777218 bytes
+  disk{sep}a.img
+  disk{sep}b.img
+1 sets of duplicates, 16777218 bytes to save
+"""
+[case.files]
+"disk/a.img" = { repeat = "ab", times = 8388609 }
+"disk/b.img" = { repeat = "ab", times = 8388609 }
+
 [[case]]
 name = "missing directory"
 args = ["nowhere"]

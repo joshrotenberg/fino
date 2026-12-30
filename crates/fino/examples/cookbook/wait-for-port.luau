@@ -14,17 +14,16 @@ local address = argv[1] or error(usage)
 local port = tonumber(argv[2]) or error(usage)
 local timeout = tonumber(argv[3] or "30") or error(usage)
 
-local ready = false
-task.scope(ctx, function(scope)
-    local waited = 0
-    while not ready and waited <= timeout do
-        ready = pcall(function()
-            tcp.connect(ctx, scope, address, port).close()
-        end)
-        if not ready then
-            waited += scope.wait(0.1)
+assert(port % 1 == 0 and port >= 1 and port <= 65535, "PORT must be a whole number from 1 to 65535")
+assert(timeout > 0 and timeout < math.huge, "TIMEOUT_SECONDS must be more than 0")
+
+-- The deadline is around the scope, so it also ends an attempt that gets no answer.
+local ready = pcall(task.with_timeout, ctx, timeout, function()
+    task.scope(ctx, function(scope)
+        while not pcall(function() tcp.connect(ctx, scope, address, port).close() end) do
+            scope.wait(0.1)
         end
-    end
+    end)
 end)
 if not ready then
     error(`{address}:{port} did not accept a connection in {timeout} s`)

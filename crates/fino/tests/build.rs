@@ -11,8 +11,12 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-/// Luau's native print and the piped REPL write through text-mode stdout,
-/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+#[path = "support/relocation.rs"]
+mod relocation;
+
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
 fn lf(stdout: &[u8]) -> Vec<u8> {
     if cfg!(windows) {
         String::from_utf8_lossy(stdout)
@@ -58,7 +62,7 @@ fn verify_relocation(options: &[&str]) {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
     let runner = root.join(format!("prebuilt-fino{EXE_SUFFIX}"));
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner).unwrap();
+    relocation::copy_runner(&runner).unwrap();
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/line-total");
     let script_dir = root.join("line-total");
     fs::create_dir(&script_dir).unwrap();
@@ -89,10 +93,7 @@ workspace.total
     let args = ["-i", ENTRY, "coffee"];
     let expected_edit = run(&runner, root, &args, edit);
     assert_success(&expected_edit);
-    assert_eq!(
-        lf(&expected_edit.stdout),
-        b"coffee 18.00\ntrue\n27\ntrue\n24\n"
-    );
+    assert_eq!(expected_edit.stdout, b"coffee 18.00\ntrue\n27\ntrue\n24\n");
     let unfinished = b"do\n";
     let expected_error = run(&runner, root, &args, unfinished);
     assert!(!expected_error.status.success());
@@ -147,7 +148,7 @@ workspace.total
     assert_success(&lookup);
     assert!(lookup.stderr.is_empty(), "{lookup:?}");
     assert_eq!(
-        String::from_utf8(lf(&lookup.stdout)).unwrap(),
+        String::from_utf8(lookup.stdout).unwrap(),
         concat!(
             "coffee 18.00\n",
             "refresh (1 parameter)\nmain.luau:5\n",
@@ -211,7 +212,7 @@ fn relocated_bundles_resolve_external_tools_at_launch() {
 
     let project = tempfile::tempdir().unwrap();
     let runner = project.path().join("prebuilt-fino");
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner).unwrap();
+    relocation::copy_runner(&runner).unwrap();
     fs::write(
         project.path().join("main.luau"),
         r#"--!strict
@@ -291,7 +292,7 @@ exit 7
 fn relocated_bundles_preserve_bytes_from_a_static_module() {
     let project = tempfile::tempdir().unwrap();
     let runner = project.path().join(format!("prebuilt-fino{EXE_SUFFIX}"));
-    fs::copy(env!("CARGO_BIN_EXE_fino"), &runner).unwrap();
+    relocation::copy_runner(&runner).unwrap();
     let entry = project.path().join("entry.luau");
     fs::write(
         &entry,

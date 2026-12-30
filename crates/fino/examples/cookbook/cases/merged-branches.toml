@@ -23,6 +23,63 @@ setup = [
 ]
 args = ["--delete", "main"]
 stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\n" }
+
+[[case]]
+name = "detached HEAD"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "fix/typo"],
+    ["git", "checkout", "--quiet", "--detach"],
+]
+args = ["--delete"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "for-each-ref", "--format=%(refname)"], stdout = "refs/heads/main\n" }
+
+[[case]]
+name = "keeps the local branch of a remote base"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "trunk"],
+    ["git", "branch", "fix/typo"],
+    ["git", "update-ref", "refs/remotes/origin/trunk", "HEAD"],
+    ["git", "checkout", "--quiet", "-b", "work"],
+]
+args = ["--delete", "origin/trunk"]
+stdout = "deleted fix/typo (2026-01-02)\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\ntrunk\nwork\n" }
+
+[[case]]
+name = "keeps main when the base is HEAD"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "checkout", "--quiet", "-b", "work"],
+]
+args = ["--delete", "HEAD"]
+stdout = "no merged branches to delete\n"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\nwork\n" }
+
+# "done" is merged into release but not into the branch that is checked out.
+[[case]]
+name = "keeps a branch that git does not want to delete"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "branch", "also-done"],
+    ["git", "checkout", "--quiet", "-b", "done"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "second"],
+    ["git", "branch", "release"],
+    ["git", "branch", "early", "main"],
+    ["git", "checkout", "--quiet", "main"],
+]
+args = ["--delete", "release"]
+stdout = "deleted also-done (2026-01-02)\ndeleted early (2026-01-02)\n"
+status = 1
+stderr_contains = "git kept done"
+verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "done\nmain\nrelease\n" }
 
 [[case]]
 name = "nothing to list"

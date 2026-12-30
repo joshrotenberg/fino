@@ -1,24 +1,31 @@
 //! Runs every cookbook script against its manifest. The manifest format is described in `examples/cookbook/cases/README.md`.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{Read, Write as _};
-use std::net::TcpListener;
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde::Deserialize;
+use socket2::{Domain, Socket, Type};
 
 use super::http::{self, Request, Route, Server};
 
 const FINO: &str = env!("CARGO_BIN_EXE_fino");
 const PLATFORMS: [&str; 3] = ["linux", "macos", "windows"];
+/// Scripts that may leave out both Linux and macOS, where the required CI jobs run.
+/// A name goes here only after a review of why the script needs Windows.
+const WINDOWS_ONLY: &[&str] = &[];
+/// How long the output of a finished program may stay open.
+const OUTPUT_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,6 +88,16 @@ struct Case {
     gone: Vec<String>,
     #[serde(default)]
     changed: Vec<String>,
+    verify: Option<Verify>,
+}
+
+/// A command that looks at the result after the run.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Verify {
+    run: Vec<String>,
+    #[serde(default)]
+    stdout: Content,
 }
 
 fn default_timeout() -> u64 {
@@ -149,7 +166,12 @@ fn supports(platforms: Option<&Vec<String>>, platform: &str) -> bool {
     platforms.is_none_or(|names| names.iter().any(|name| name == platform))
 }
 
-fn validate(manifest: &Manifest) -> Result<(), String> {
+/// A stub is one file in the stub directory, so its name has no directory part.
+fn is_file_name(name: &str) -> bool {
+    !["", ".", ".."].contains(&name) && !name.contains(['/', '\\', ':'])
+}
+
+fn validate(script: &str, manifest: &Manifest) -> Result<(), String> {
     for feature in &manifest.features {
         if !["mcp", "sqlite"].contains(&feature.as_str()) {
             return Err(format!("unknown feature {feature:?}"));
@@ -161,11 +183,48 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
             return Err(format!("unknown platform {name:?}"));
         }
     }
+    if manifest.cases.is_empty() {
+        return Err("there is no case".into());
+    }
+    if let Some(names) = &manifest.platforms {
+        if names.is_empty() {
+            return Err("platforms is empty, so no case would run".into());
+        }
+        if !names.iter().any(|name| name == "linux" || name == "macos")
+            && !WINDOWS_ONLY.contains(&script)
+        {
+            return Err(
+                "platforms needs linux or macos, because the required CI jobs run there".into(),
+            );
+        }
+    }
     let mut names = BTreeSet::new();
     for case in &manifest.cases {
         let fail = |message: &str| Err(format!("case {:?}: {message}", case.name));
         if !names.insert(&case.name) {
             return fail("another case has the same name");
+        }
+        if case.platforms.as_ref().is_some_and(Vec::is_empty) {
+            return fail("platforms is empty, so the case would never run");
+        }
+        if let Some(name) = case.stubs.keys().find(|name| !is_file_name(name)) {
+            return fail(&format!("the stub name {name:?} is not a plain file name"));
+        }
+        if let Some(name) = case.changed.iter().find(|name| {
+            case.after.contains_key(*name)
+                || case.after_links.contains_key(*name)
+                || case.gone.contains(name)
+        }) {
+            return fail(&format!(
+                "{name:?} is in changed and also in after, after_links or gone"
+            ));
+        }
+        if case
+            .verify
+            .as_ref()
+            .is_some_and(|verify| verify.run.is_empty())
+        {
+            return fail("verify needs a command in run");
         }
         let outputs = [
             case.stdout.is_some(),
@@ -216,7 +275,7 @@ fn load(root: &Path, name: &str) -> Result<Script, String> {
     }
     let manifest: Manifest =
         toml::from_str(&read(&source)?).map_err(|error| format!("cases/{name}.toml: {error}"))?;
-    validate(&manifest).map_err(|error| format!("cases/{name}.toml: {error}"))?;
+    validate(name, &manifest).map_err(|error| format!("cases/{name}.toml: {error}"))?;
     Ok(Script {
         name: name.to_owned(),
         path,
@@ -421,12 +480,57 @@ struct Place {
     home: PathBuf,
     stubs: PathBuf,
     http: String,
-    closed_port: u16,
+    /// Bound but not listening, so no other program can take the port.
+    closed: Socket,
+    stalled: OnceCell<Stalled>,
+}
+
+/// A port that never completes a connection, because its queue is full.
+struct Stalled {
+    listener: Socket,
+    _queue: Vec<TcpStream>,
+}
+
+impl Stalled {
+    fn new() -> std::io::Result<Self> {
+        let listener = bound_socket()?;
+        listener.listen(1)?;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port_of(&listener)));
+        let mut queue = Vec::new();
+        while queue.len() < 16 {
+            match TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
+                Ok(stream) => queue.push(stream),
+                Err(_) => break,
+            }
+        }
+        Ok(Self {
+            listener,
+            _queue: queue,
+        })
+    }
+}
+
+fn bound_socket() -> std::io::Result<Socket> {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+    socket.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())?;
+    Ok(socket)
+}
+
+fn port_of(socket: &Socket) -> u16 {
+    let address = socket.local_addr().expect("the socket is bound");
+    address.as_socket().expect("an IPv4 address").port()
 }
 
 impl Place {
     fn expand(&self, text: &str) -> String {
         let port = self.http.rsplit(':').next().unwrap();
+        let mut text = text.to_owned();
+        if text.contains("{stalled_port}") {
+            let stalled = self
+                .stalled
+                .get_or_init(|| Stalled::new().expect("a local port"));
+            text = text.replace("{stalled_port}", &port_of(&stalled.listener).to_string());
+        }
         text.replace("{dir}", &self.work.to_string_lossy())
             .replace("{script}", &self.script.to_string_lossy())
             .replace("{cookbook}", &self.root.to_string_lossy())
@@ -434,7 +538,7 @@ impl Place {
             .replace("{sep}", std::path::MAIN_SEPARATOR_STR)
             .replace("{http}", &format!("http://{}", self.http))
             .replace("{http_port}", port)
-            .replace("{closed_port}", &self.closed_port.to_string())
+            .replace("{closed_port}", &port_of(&self.closed).to_string())
     }
 
     /// A command that cannot see the user's Git configuration, home or locale.
@@ -457,6 +561,8 @@ impl Place {
             .env("LC_ALL", "C")
             .env("TZ", "UTC")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // The temporary directory can be inside a repository.
+            .env("GIT_CEILING_DIRECTORIES", self.work.parent().unwrap())
             .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"))
             .env("GIT_AUTHOR_DATE", "2026-01-02T03:04:05Z")
             .env("GIT_COMMITTER_DATE", "2026-01-02T03:04:05Z");
@@ -499,20 +605,7 @@ fn prepare(place: &Place, case: &Case) -> Result<(), String> {
         write_stub(&place.stubs.join(name), body)?;
     }
     for argv in &case.setup {
-        let argv: Vec<String> = argv.iter().map(|value| place.expand(value)).collect();
-        let (program, args) = argv.split_first().ok_or("a setup command is empty")?;
-        let output = place
-            .command(program, case)?
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| format!("setup command {program}: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "setup command {argv:?} failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
+        run_step(place, case, "setup", argv)?;
     }
     for (name, stamp) in &case.modified {
         let format = &time::format_description::well_known::Rfc3339;
@@ -525,6 +618,38 @@ fn prepare(place: &Place, case: &Case) -> Result<(), String> {
             .map_err(|error| format!("modified {name}: {error}"))?;
     }
     Ok(())
+}
+
+/// Runs a command of the manifest, which has to succeed, and returns its output.
+fn run_step(place: &Place, case: &Case, key: &str, argv: &[String]) -> Result<Vec<u8>, String> {
+    let argv: Vec<String> = argv.iter().map(|value| place.expand(value)).collect();
+    let fail = |message: String| Err(format!("{key} command {argv:?} {message}"));
+    let Some((program, args)) = argv.split_first() else {
+        return fail("is empty".into());
+    };
+    let mut command = place.command(program, case)?;
+    command.args(args);
+    let program = match Program::start(command, Vec::new()) {
+        Ok(program) => program,
+        Err(error) => return fail(format!("did not start: {error}")),
+    };
+    let finished = program.finish(Instant::now() + Duration::from_secs(case.timeout_s));
+    if finished.timed_out {
+        return fail(format!(
+            "was still running after {} s, so it was stopped",
+            case.timeout_s
+        ));
+    }
+    if finished.status != Some(0) {
+        return fail(format!(
+            "failed: {}",
+            String::from_utf8_lossy(&finished.stderr)
+        ));
+    }
+    match finished.problems.first() {
+        Some(problem) => fail(format!("finished, but {problem}")),
+        None => Ok(finished.stdout),
+    }
 }
 
 #[cfg(unix)]
@@ -573,10 +698,8 @@ fn run_case(root: &Path, script: &Script, case: &Case) -> Result<(), String> {
         home: base.join("home"),
         stubs: base.join("stubs"),
         http: server.address(),
-        closed_port: TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .map_err(text)?
-            .port(),
+        closed: bound_socket().map_err(text)?,
+        stalled: OnceCell::new(),
     };
     for dir in [&place.work, &place.home, &place.stubs] {
         fs::create_dir(dir).map_err(text)?;
@@ -623,13 +746,22 @@ fn run_case(root: &Path, script: &Script, case: &Case) -> Result<(), String> {
         }
         _ => {}
     }
-    compare_files(
-        case,
-        before,
-        &snapshot(&place.work)?,
-        &expand,
-        &mut problems,
-    )?;
+    let after = snapshot(&place.work)?;
+    compare_files(case, &before, &after, &expand, &mut problems)?;
+    if let Some(verify) = &case.verify {
+        match run_step(&place, case, "verify", &verify.run) {
+            Ok(actual) => {
+                let expected = verify.stdout.bytes(&expand)?;
+                if expected != actual {
+                    problems.push(format!(
+                        "verify output differs (- expected, + actual)\n{}",
+                        diff_bytes(&expected, &actual)
+                    ));
+                }
+            }
+            Err(problem) => problems.push(problem),
+        }
+    }
     problems.extend(server.finish());
     if problems.is_empty() {
         Ok(())
@@ -646,61 +778,55 @@ struct Finished {
     problems: Vec<String>,
 }
 
-fn execute(
-    mut command: Command,
-    case: &Case,
-    expand: &dyn Fn(&str) -> String,
-) -> Result<Finished, String> {
-    let input = case.stdin.bytes(expand)?;
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(case.timeout_s);
-    let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let output = Mutex::new(Vec::new());
-    thread::scope(|scope| {
-        // A script that rejects its arguments can exit before reading stdin.
-        scope.spawn(move || {
+/// A running child whose output is read in the background.
+struct Program {
+    child: Child,
+    stdout: Arc<Mutex<Vec<u8>>>,
+    stderr: Arc<Mutex<Vec<u8>>>,
+    /// Disconnects when both output streams have ended.
+    open: mpsc::Receiver<()>,
+}
+
+impl Program {
+    fn start(mut command: Command, input: Vec<u8>) -> Result<Self, String> {
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        // These threads are not joined. A process that outlives the child can keep a
+        // pipe open, and waiting for it would stop the whole suite.
+        let mut stdin = child.stdin.take().unwrap();
+        thread::spawn(move || {
+            // A script that rejects its arguments can exit before reading stdin.
             let _ = stdin.write_all(&input);
         });
-        let reader = scope.spawn(|| {
-            let mut buffer = [0; 8192];
-            while let Ok(count) = stdout.read(&mut buffer) {
-                if count == 0 {
-                    break;
-                }
-                output.lock().unwrap().extend_from_slice(&buffer[..count]);
-            }
-        });
-        let errors = scope.spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = stderr.read_to_end(&mut bytes);
-            bytes
-        });
+        let (sender, open) = mpsc::channel();
+        let stdout = collect(child.stdout.take().unwrap(), sender.clone());
+        let stderr = collect(child.stderr.take().unwrap(), sender);
+        Ok(Self {
+            child,
+            stdout,
+            stderr,
+            open,
+        })
+    }
+
+    /// Waits for the child, or kills it and everything it started at the deadline.
+    fn finish(mut self, deadline: Instant) -> Finished {
         let mut problems = Vec::new();
-        if !case.client.is_empty() {
-            match wait_for_url(&output, &mut child, deadline) {
-                Some(address) => problems = http::send_all(&address, &case.client, expand),
-                None => problems.push("the script printed no http://127.0.0.1 URL".into()),
-            }
-            if case.stop {
-                let _ = child.kill();
-            }
-        }
         let mut timed_out = false;
         let status = loop {
-            match child.try_wait() {
+            match self.child.try_wait() {
                 Ok(Some(status)) => break status.code(),
                 Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
                 Ok(None) => {
                     timed_out = true;
-                    let _ = child.kill();
-                    break child.wait().ok().and_then(|status| status.code());
+                    kill_tree(&mut self.child);
+                    break self.child.wait().ok().and_then(|status| status.code());
                 }
                 Err(error) => {
                     problems.push(error.to_string());
@@ -708,25 +834,108 @@ fn execute(
                 }
             }
         };
-        reader.join().unwrap();
-        let stderr = errors.join().unwrap();
-        Ok(Finished {
+        if self.open.recv_timeout(OUTPUT_GRACE) == Err(mpsc::RecvTimeoutError::Timeout) {
+            problems.push("a process it started still holds the output open".into());
+            kill_tree(&mut self.child);
+        }
+        let take = |bytes: &Mutex<Vec<u8>>| std::mem::take(&mut *bytes.lock().unwrap());
+        Finished {
             status,
             timed_out,
-            stdout: std::mem::take(&mut *output.lock().unwrap()),
-            stderr,
+            stdout: take(&self.stdout),
+            stderr: take(&self.stderr),
             problems,
-        })
+        }
+    }
+}
+
+fn collect(mut stream: impl Read + Send + 'static, open: mpsc::Sender<()>) -> Arc<Mutex<Vec<u8>>> {
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let output = Arc::clone(&bytes);
+    thread::spawn(move || {
+        let mut buffer = [0; 8192];
+        while let Ok(count) = stream.read(&mut buffer) {
+            if count == 0 {
+                break;
+            }
+            output.lock().unwrap().extend_from_slice(&buffer[..count]);
+        }
+        drop(open);
+    });
+    bytes
+}
+
+/// Kills the process group of `child` and the groups of its descendants. Fino gives
+/// each program it starts a group of its own, so the first group is not enough.
+#[cfg(unix)]
+fn kill_tree(child: &mut Child) {
+    use rustix::process::{Pid, Signal, kill_process_group};
+
+    let root = i32::try_from(child.id()).unwrap();
+    let mut groups = BTreeSet::from([root]);
+    // A stopped script cannot start another program between the listing and the kill.
+    let _ = kill_process_group(Pid::from_raw(root).unwrap(), Signal::STOP);
+    let listing = Command::new("ps")
+        .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="])
+        .output();
+    if let Ok(listing) = listing {
+        let text = String::from_utf8_lossy(&listing.stdout).into_owned();
+        let rows: Vec<Vec<i32>> = text
+            .lines()
+            .map(|line| line.split_whitespace().flat_map(str::parse).collect())
+            .collect();
+        let mut tree = BTreeSet::from([root]);
+        let mut size = 0;
+        while tree.len() > size {
+            size = tree.len();
+            for row in &rows {
+                if let [pid, parent, group] = row[..]
+                    && tree.contains(&parent)
+                {
+                    tree.insert(pid);
+                    groups.insert(group);
+                }
+            }
+        }
+    }
+    for group in groups.into_iter().filter_map(Pid::from_raw) {
+        let _ = kill_process_group(group, Signal::KILL);
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_tree(child: &mut Child) {
+    let _ = child.kill();
+}
+
+fn execute(
+    command: Command,
+    case: &Case,
+    expand: &dyn Fn(&str) -> String,
+) -> Result<Finished, String> {
+    let mut program = Program::start(command, case.stdin.bytes(expand)?)?;
+    let deadline = Instant::now() + Duration::from_secs(case.timeout_s);
+    let mut problems = Vec::new();
+    if !case.client.is_empty() {
+        match wait_for_url(&mut program, deadline) {
+            Some(address) => problems = http::send_all(&address, &case.client, expand),
+            None => problems.push("the script printed no http://127.0.0.1 URL".into()),
+        }
+        if case.stop {
+            kill_tree(&mut program.child);
+        }
+    }
+    let mut finished = program.finish(deadline);
+    problems.append(&mut finished.problems);
+    Ok(Finished {
+        problems,
+        ..finished
     })
 }
 
-fn wait_for_url(
-    output: &Mutex<Vec<u8>>,
-    child: &mut std::process::Child,
-    deadline: Instant,
-) -> Option<String> {
+fn wait_for_url(program: &mut Program, deadline: Instant) -> Option<String> {
     while Instant::now() < deadline {
-        let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+        let text = String::from_utf8_lossy(&program.stdout.lock().unwrap()).into_owned();
         if let Some((_, rest)) = text.split_once("http://127.0.0.1:") {
             let port: String = rest.chars().take_while(char::is_ascii_digit).collect();
             // The character after the port shows that the number is complete.
@@ -734,7 +943,7 @@ fn wait_for_url(
                 return Some(format!("127.0.0.1:{port}"));
             }
         }
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        if matches!(program.child.try_wait(), Ok(Some(_))) {
             return None;
         }
         thread::sleep(Duration::from_millis(5));
@@ -794,11 +1003,12 @@ fn compare_stdout(
 
 fn compare_files(
     case: &Case,
-    mut expected: BTreeMap<String, Entry>,
+    before: &BTreeMap<String, Entry>,
     actual: &BTreeMap<String, Entry>,
     expand: &dyn Fn(&str) -> String,
     problems: &mut Vec<String>,
 ) -> Result<(), String> {
+    let mut expected = before.clone();
     let mut place = |name: &str, entry: Entry| {
         let mut parent = name;
         while let Some((dir, _)) = parent.rsplit_once('/') {
@@ -824,12 +1034,18 @@ fn compare_files(
         }
         expected.retain(|path, _| path != name && !path.starts_with(&below));
     }
+    for name in &case.changed {
+        match actual.get(name) {
+            None => problems.push(format!("{name}: the script should have written it")),
+            Some(found) if before.get(name) == Some(found) => problems.push(format!(
+                "{name}: listed in changed, but the script did not change it"
+            )),
+            Some(_) => {}
+        }
+    }
     let names: BTreeSet<&String> = expected.keys().chain(actual.keys()).collect();
     for name in names {
         if case.changed.contains(name) {
-            if actual.get(name).is_none() {
-                problems.push(format!("{name}: the script should have written it"));
-            }
             continue;
         }
         match (expected.get(name), actual.get(name)) {

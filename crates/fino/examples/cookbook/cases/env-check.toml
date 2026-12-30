@@ -30,3 +30,8 @@ stderr_contains = ".env:2: expected KEY=VALUE"
 name = "no file"
 status = 1
 stderr_contains = ".env"
+
+[[case]]
+name = "byte order mark"
+files = { ".env" = "\uFEFFHOST=a\n", ".env.example" = "HOST=\n" }
+stdout = ".env has all 1 keys\n"
