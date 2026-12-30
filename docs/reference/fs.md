@@ -608,13 +608,14 @@ Example:
 -- fino: script
 local fs = require("@fino/fs")
 local host = require("@fino/host")
+local path = require("@fino/path")
 local task = require("@fino/task")
 local ctx = host.arguments(...)
 
 local kept = ""
 task.scope(ctx, function(scope)
     kept = fs.temp_dir(ctx, scope)
-    fs.write(ctx, kept .. "/part.txt", "data")
+    fs.write(ctx, path.join(ctx, kept, "part.txt"), "data")
     print(#fs.list(ctx, kept))
 end)
 print(fs.metadata(ctx, kept) == nil)
@@ -827,8 +828,8 @@ A directory watch from `fs.watch`. It works until its scope ends.
 
 Type name in a script: `types.Watch`, after `local types = require("@fino/fs-watch")`.
 
-- `Watch.poll(): boolean`: returns `true` when something changed since the last call to `poll` or `next`, without waiting.
-- `Watch.next(): ()`: waits until something changes. Other tasks in the scope keep running. It has no time limit of its own, so put `task.with_timeout` around the scope to add one.
+- `read Watch.poll(): boolean`: returns `true` when something changed since the last call to `poll` or `next`, without waiting.
+- `read Watch.next(): ()`: waits until something changes. Other tasks in the scope keep running. It has no time limit of its own, so put `task.with_timeout` around the scope to add one.
 
 ## Short type names
 

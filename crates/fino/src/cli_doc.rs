@@ -156,6 +156,7 @@ fn entries(page: &str) -> Vec<Entry<'_>> {
             && let Some(member) = line.strip_prefix("- `")
         {
             let ty = entries[section].name.clone();
+            let member = member.strip_prefix("read ").unwrap_or(member);
             let member = member
                 .strip_prefix(ty.as_str())
                 .map_or(member, |member| &member[1..]);
@@ -171,23 +172,44 @@ fn entries(page: &str) -> Vec<Entry<'_>> {
     entries
 }
 
+/// The entry with this name. A type also has the members of the types that its
+/// text says it includes.
+fn lookup(page: &str, name: &str) -> Option<Vec<String>> {
+    fn search<'a>(entries: &'a [Entry<'a>], name: &str) -> Option<&'a Entry<'a>> {
+        let named = |name: &str| entries.iter().find(|entry| entry.name == name);
+        named(name).or_else(|| {
+            let (ty, member) = name.split_once('.')?;
+            named(ty)?.lines.iter().find_map(|line| {
+                let included = line
+                    .strip_prefix("It also has every member of `")?
+                    .strip_suffix("`.")?;
+                search(entries, &format!("{included}.{member}"))
+            })
+        })
+    }
+    let entries = entries(page);
+    let entry = search(&entries, name)?;
+    Some(entry.lines.iter().map(|line| (*line).to_owned()).collect())
+}
+
 fn find(query: &str) -> Result<String, String> {
     if let Some(page) = page(query) {
         return Ok(plain(page.lines()));
     }
-    let name = query.strip_prefix("@fino/").unwrap_or(query);
-    let split = name.split_once('.').map(|(module, entry)| {
-        // `Connection:query` is how a page writes a method.
-        (module, entry.replace(':', "."))
-    });
-    if let Some((module, entry)) = &split
+    // `Connection:query` is how a page writes a method.
+    let name = query
+        .strip_prefix("@fino/")
+        .unwrap_or(query)
+        .replace(':', ".");
+    let split = name.split_once('.');
+    if let Some((module, entry)) = split
         && let Some(page) = page(module)
-        && let Some(entry) = entries(page).into_iter().find(|found| found.name == *entry)
+        && let Some(lines) = lookup(page, entry)
     {
-        return Ok(plain(entry.lines.into_iter()));
+        return Ok(plain(lines.iter().map(String::as_str)));
     }
     let mut message = format!("no documentation for {query:?}");
-    let closest = suggestions(name);
+    let closest = suggestions(&name);
     if !closest.is_empty() {
         let _ = write!(message, ", closest: {}", closest.join(", "));
     }

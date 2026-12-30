@@ -100,4 +100,4 @@ Not described yet.
 
 Type name in a script: `toml.DateTime`.
 
-- `text: string`
+- `read text: string`

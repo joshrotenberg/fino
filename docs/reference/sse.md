@@ -32,10 +32,10 @@ Not described yet.
 
 Type name in a script: `sse.Stream`.
 
-- `Stream.next(): Event?`
-- `Stream.close(): ()`
-- `Stream.last_event_id(): string`
-- `Stream.retry_ms(): number?`
+- `read Stream.next(): Event?`
+- `read Stream.close(): ()`
+- `read Stream.last_event_id(): string`
+- `read Stream.retry_ms(): number?`
 
 ### type Event
 
@@ -43,9 +43,9 @@ Not described yet.
 
 Type name in a script: `sse.Event`.
 
-- `event: string`
-- `data: string`
-- `id: string`
+- `read event: string`
+- `read data: string`
+- `read id: string`
 
 ## Types from other modules
 

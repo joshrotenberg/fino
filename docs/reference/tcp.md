@@ -42,8 +42,8 @@ Not described yet.
 
 Type name in a script: `tcp.ConnectOptions`.
 
-- `tls: boolean?`
-- `ttl: number?`
+- `read tls: boolean?`
+- `read ttl: number?`
 
 ### type Stream
 
@@ -51,12 +51,12 @@ Not described yet.
 
 Type name in a script: `tcp.Stream`.
 
-- `local_address: Address`
-- `remote_address: Address`
-- `Stream.read(size: number?): string?`
-- `Stream.write(data: string): ()`
-- `Stream.shutdown_write(): ()`
-- `Stream.close(): ()`
+- `read local_address: Address`
+- `read remote_address: Address`
+- `read Stream.read(size: number?): string?`
+- `read Stream.write(data: string): ()`
+- `read Stream.shutdown_write(): ()`
+- `read Stream.close(): ()`
 
 ### type Address
 
@@ -64,8 +64,8 @@ Not described yet.
 
 Type name in a script: `tcp.Address`.
 
-- `ip: string`
-- `port: number`
+- `read ip: string`
+- `read port: number`
 
 ### type Listener
 
@@ -73,9 +73,9 @@ Not described yet.
 
 Type name in a script: `tcp.Listener`.
 
-- `address: Address`
-- `Listener.accept(): Stream`
-- `Listener.close(): ()`
+- `read address: Address`
+- `read Listener.accept(): Stream`
+- `read Listener.close(): ()`
 
 ## Types from other modules
 

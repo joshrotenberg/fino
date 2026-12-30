@@ -45,12 +45,12 @@ Not described yet.
 
 Type name in a script: `task.Scope`.
 
-- `Scope.spawn(arg1: () -> ()): Handle`
-- `Scope.defer(arg1: () -> ()): Handle`
-- `Scope.delay(seconds: number, arg2: () -> ()): Handle`
-- `Scope.wait(seconds: number?): number`
-- `Scope.cancel(): boolean`
-- `Scope.resource_owner(): unknown`
+- `read Scope.spawn(arg1: () -> ()): Handle`
+- `read Scope.defer(arg1: () -> ()): Handle`
+- `read Scope.delay(seconds: number, arg2: () -> ()): Handle`
+- `read Scope.wait(seconds: number?): number`
+- `read Scope.cancel(): boolean`
+- `read Scope.resource_owner(): unknown`
 
 ### type Handle
 
@@ -58,7 +58,7 @@ Not described yet.
 
 Type name in a script: `task.Handle`.
 
-- `Handle.cancel(): boolean`
+- `read Handle.cancel(): boolean`
 
 ## Short type names
 

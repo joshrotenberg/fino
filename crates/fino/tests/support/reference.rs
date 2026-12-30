@@ -367,8 +367,16 @@ enum Local {
 }
 
 /// The names in `Module::named` and the source each one loads.
-fn sources() -> Vec<(String, String)> {
-    let registry = read_text(&crate_dir().join("src/stdlib.rs"));
+pub fn sources(registry: &str) -> Vec<(String, String)> {
+    let variants: BTreeSet<&str> = registry
+        .split_once("enum Module {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .expect("src/stdlib.rs: enum Module")
+        .0
+        .lines()
+        .map(|line| line.trim().trim_end_matches(','))
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '/']))
+        .collect();
     let mut names = Vec::new();
     let mut sources = BTreeMap::new();
     for line in registry.lines().map(str::trim) {
@@ -393,10 +401,11 @@ fn sources() -> Vec<(String, String)> {
             }
         }
     }
+    let found: BTreeSet<&str> = names.iter().map(|(_, variant)| variant.as_str()).collect();
     assert!(
-        names.len() >= 40,
-        "src/stdlib.rs: found only {} modules",
-        names.len()
+        found == variants,
+        "src/stdlib.rs: Module::named and enum Module differ, or an entry is not on one line: {:?}",
+        found.symmetric_difference(&variants).collect::<Vec<_>>()
     );
     names
         .into_iter()
@@ -415,7 +424,7 @@ struct Declarations {
 
 impl Declarations {
     fn load() -> Self {
-        let mut waiting = sources();
+        let mut waiting = sources(&read_text(&crate_dir().join("src/stdlib.rs")));
         let mut declarations = Self {
             modules: BTreeMap::new(),
         };
@@ -1140,6 +1149,27 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
         let Part::Fence(fence) = part else {
             continue;
         };
+        // Anything else would be shown to the reader without a test.
+        let allowed: &[&str] = match fence.language.as_str() {
+            "luau" => &["args", "features", "platforms", "no-run"],
+            "text" => &["file", "stdin", "stderr"],
+            other => {
+                problems.push(format!(
+                    "{place}: use a ```luau or ```text block, not ```{other}"
+                ));
+                continue;
+            }
+        };
+        if let Some(key) = fence
+            .attributes
+            .keys()
+            .find(|key| !allowed.contains(&key.as_str()))
+        {
+            problems.push(format!(
+                "{place}: a ```{} block takes no {key}",
+                fence.language
+            ));
+        }
         if let Some(path) = fence.get("file") {
             files.push((path.to_owned(), fence.text.clone()));
         } else if fence.get("stdin").is_some() {
@@ -1190,14 +1220,86 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
     examples
 }
 
+/// The examples in prose that has no headings, and the mistakes in them.
+pub fn examples_in(name: &str, text: &str) -> (Vec<Example>, Vec<String>) {
+    let mut problems = Vec::new();
+    let examples = examples(name, "", &parse_prose(name, text).intro, &mut problems);
+    (examples, problems)
+}
+
 // Pages -----------------------------------------------------------------
 
-/// A type that only the prose file states, for the checker to confirm.
+/// A script that proves something a page says about types.
 #[derive(Debug)]
 #[allow(dead_code, reason = "the generator does not run the checker")]
 pub struct Stated {
     pub name: String,
     pub source: String,
+    /// Whether `fino check` must accept the script or refuse it.
+    pub accepted: bool,
+}
+
+/// Scripts that hold only when `text` is the type of `export`, or the result
+/// type of a function with `params` parameters. Assignment in one direction
+/// accepts a type that is too wide, and in the other one that is too narrow.
+/// The checker accepts `any` everywhere, so the last script must fail.
+pub fn stated_checks(
+    name: &str,
+    spec: &str,
+    requires: &[(String, String)],
+    export: &str,
+    params: Option<usize>,
+    text: &str,
+) -> Result<Vec<Stated>, String> {
+    if let Some(word) = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .find(|word| ["any", "unknown"].contains(word))
+    {
+        return Err(format!(
+            "{name}: state the exact type, `{word}` tells the reader nothing"
+        ));
+    }
+    let mut head = String::from("--!strict\n");
+    for (alias, spec) in requires {
+        head.push_str(&format!("local {alias} = require(\"{spec}\")\n"));
+    }
+    head.push_str(&format!("local documented = require(\"{spec}\")\n"));
+    // An `any` parameter would silence a mismatch in the result.
+    let whole = |result: &str| match params {
+        Some(count) => format!("({}) -> ({result})", vec!["never"; count].join(", ")),
+        None => result.to_owned(),
+    };
+    let assign = |ty: &str| {
+        format!(
+            "{head}local stated: {} = documented.{export}\nreturn {{stated = stated}}\n",
+            whole(ty)
+        )
+    };
+    let value = match params {
+        Some(count) => {
+            let names: Vec<_> = (1..=count).map(|index| format!("_{index}")).collect();
+            format!(
+                "function({}): {text}\n    return result()\nend",
+                names.join(", ")
+            )
+        }
+        None => "result()".to_owned(),
+    };
+    let reverse = format!(
+        "{head}local function result(): {text}\n    return error(\"not called\")\nend\nlocal reverse: typeof(documented.{export}) = {value}\nreturn {{reverse = reverse}}\n"
+    );
+    Ok([
+        (assign(text), true),
+        (reverse, true),
+        (assign("never"), false),
+    ]
+    .into_iter()
+    .map(|(source, accepted)| Stated {
+        name: name.to_owned(),
+        source,
+        accepted,
+    })
+    .collect())
 }
 
 #[derive(Default)]
@@ -1473,11 +1575,7 @@ impl Builder<'_> {
             }
             return None;
         };
-        let mut source = String::from("--!strict\n");
-        for (alias, spec) in &self.module.requires {
-            source.push_str(&format!("local {alias} = require(\"{spec}\")\n"));
-        }
-        let (stated, ty) = match &export.ty {
+        let (stated, params) = match &export.ty {
             Some(Ty::Function {
                 generics, params, ..
             }) => (
@@ -1486,19 +1584,21 @@ impl Builder<'_> {
                     params: params.clone(),
                     result: Box::new(self.parse_stated(&text)),
                 },
-                // An `any` parameter would silence a mismatch in the result.
-                format!("({}) -> ({text})", vec!["never"; params.len()].join(", ")),
+                Some(params.len()),
             ),
-            _ => (self.parse_stated(&text), text),
+            _ => (self.parse_stated(&text), None),
         };
-        source.push_str(&format!(
-            "local documented = require(\"{}\")\nlocal stated: {ty} = documented.{}\nreturn {{stated = stated}}\n",
-            self.module.spec, export.name
-        ));
-        self.stated.push(Stated {
-            name: place,
-            source,
-        });
+        match stated_checks(
+            &place,
+            &self.module.spec,
+            &self.module.requires,
+            &export.name,
+            params,
+            &text,
+        ) {
+            Ok(checks) => self.stated.extend(checks),
+            Err(problem) => self.problems.push(problem),
+        }
         Some(stated)
     }
 
@@ -1547,6 +1647,68 @@ impl Builder<'_> {
             }
             _ => {}
         }
+    }
+
+    /// List what each context type needs and say where a script gets it.
+    fn context_section(&mut self, contexts: &[TypeId]) -> String {
+        let mut host = Vec::new();
+        let id = TypeId {
+            module: "@fino/host".to_owned(),
+            name: "Context".to_owned(),
+        };
+        self.capabilities(&Ty::Ref(id), &mut host);
+        let mut lists = [String::new(), String::new()];
+        let mut services = BTreeSet::new();
+        for id in contexts {
+            let label = self.label(id);
+            let mut parts = Vec::new();
+            self.capabilities(&Ty::Ref(id.clone()), &mut parts);
+            let outside: Vec<_> = parts.iter().filter(|part| !host.contains(part)).collect();
+            for part in &outside {
+                services.extend(part.split('.').nth(1).map(str::to_owned));
+            }
+            // The checker confirms which of the two lists is right.
+            if self.declarations.definition(id).exported {
+                let place = format!("{}.{label}", self.alias);
+                self.stated.push(Stated {
+                    source: format!(
+                        "--!strict\nlocal host = require(\"@fino/host\")\nlocal documented = require(\"{}\")\nreturn function(ctx: host.Context): documented.{}\n    return ctx\nend\n",
+                        id.module, id.name
+                    ),
+                    name: place,
+                    accepted: outside.is_empty(),
+                });
+            }
+            let list: Vec<_> = parts.iter().map(|part| format!("`{part}`")).collect();
+            lists[usize::from(!outside.is_empty())]
+                .push_str(&format!("- `{label}`: {}\n", list.join(", ")));
+        }
+        let [satisfied, other] = lists;
+        let mut out = String::from("## Context types\n\n");
+        if !satisfied.is_empty() {
+            out.push_str(&format!("`ctx` is the first value from `host.arguments(...)`. It satisfies {} of these types. A program that embeds Fino can pass a table with only the listed parts.\n\n{satisfied}\n", if other.is_empty() { "all" } else { "the first group" }));
+        }
+        for service in &services {
+            let source = match service.as_str() {
+                "agent" => {
+                    "The `fino` command does not supply it, only a program that embeds Fino can."
+                }
+                "mcp" => "`fino --mcp` adds it when the script runs.",
+                _ => {
+                    self.problems.push(format!(
+                        "{}: host.Context has no {service}, say in context_section where it comes from",
+                        self.module.spec
+                    ));
+                    ""
+                }
+            };
+            out.push_str(&format!("`host.Context`, the type of `ctx` from `host.arguments(...)`, has no `{service}` field. {source}\n\n"));
+        }
+        if !other.is_empty() {
+            out.push_str(&format!("These types need it. A strict script names one with a cast, such as `ctx :: {}.Context`.\n\n{other}\n",
+                self.alias));
+        }
+        out
     }
 
     fn definition_block(&self, id: &TypeId) -> String {
@@ -1626,6 +1788,7 @@ impl Builder<'_> {
                     .position(|member| member.name == *name)
                     .map(|index| described.remove(index));
                 let given = member.as_ref().and_then(|member| member.params.as_deref());
+                let read = if entry.read { "read " } else { "" };
                 let head = if let Ty::Function {
                     generics,
                     params,
@@ -1635,13 +1798,13 @@ impl Builder<'_> {
                     let method = matches!(params.first(), Some((_, Ty::Ref(first))) if first == id);
                     let params = self.name_params(&place, &params[usize::from(method)..], given);
                     let path = format!("{label}{}{name}", if method { ':' } else { '.' });
-                    self.signature(&path, generics, &params, result)
+                    read.to_owned() + &self.signature(&path, generics, &params, result)
                 } else {
                     if given.is_some() {
                         self.problems
                             .push(format!("{place}: only functions have parameters"));
                     }
-                    format!("{name}: {}", entry.ty.text(&|id| self.label(id)))
+                    entry.prefix(&|id| self.label(id)) + &entry.ty.text(&|id| self.label(id))
                 };
                 match member {
                     Some(member) => out.push_str(&format!("- `{head}`: {}\n", member.text)),
@@ -1824,14 +1987,8 @@ impl Builder<'_> {
             }
         }
         if !contexts.is_empty() {
-            out.push_str("## Context types\n\n`ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.\n\n");
-            for id in &contexts {
-                let mut parts = Vec::new();
-                self.capabilities(&Ty::Ref(id.clone()), &mut parts);
-                let parts: Vec<_> = parts.iter().map(|part| format!("`{part}`")).collect();
-                out.push_str(&format!("- `{}`: {}\n", self.label(id), parts.join(", ")));
-            }
-            out.push('\n');
+            let context = self.context_section(&contexts);
+            out.push_str(&context);
         }
         if !providers.is_empty() {
             out.push_str("A program that embeds Fino supplies values of these types through its own `ctx`. Scripts do not use them.\n\n");
@@ -2003,6 +2160,11 @@ pub fn build() -> Reference {
             ));
         }
     }
+    let (intro, _) = INDEX.split_once("\n## Modules").expect("the module list");
+    let intro = intro.trim_start().trim_start_matches("# Module reference");
+    let (examples, problems) = examples_in("README", intro);
+    reference.examples.extend(examples);
+    reference.problems.extend(problems);
     reference.problems.sort();
     reference.pages.insert(
         "README.md".to_owned(),
@@ -2028,8 +2190,8 @@ How to read a signature:
 - `T?` means the value can be `nil`. Leave out a trailing parameter of such a type when you do not need it.
 - `{T}` is an array of `T`, and `{[string]: T}` is a table with string keys.
 - `()` as a result means the function returns nothing.
-- `read` before a field means scripts can read it but not assign it.
-- `Child.wait()` is called with a dot on the value you hold, such as `child.wait()`. `Connection:query(...)` is called with a colon, such as `db:query(...)`.
+- `read` before a field or function means scripts can use it but not assign to it.
+- `Child.wait()` is called with a dot on the value you hold, such as `child.wait()`. `Connection:query(...)` is called with a colon, such as `db:query(...)`. `fino doc` accepts both forms: `fino doc sqlite.Connection:query`.
 
 Functions that reach outside the script take `ctx` first. A script gets it from `@fino/host`:
 
@@ -2041,6 +2203,12 @@ local host = require("@fino/host")
 local ctx, argv = host.arguments(...)
 
 print(#fs.list(ctx, argv[1] or "."))
+```
+
+In a directory that holds only this script it prints:
+
+```text
+1
 ```
 
 A function reports a failure by raising an error. `pcall` catches it. The error is not always a string: `tostring(err)` gives its message, which can be followed by a stack trace, and `string.split(tostring(err), "\n")[1]` gives the first line.

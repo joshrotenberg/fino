@@ -77,7 +77,7 @@ Not described yet.
 
 Type name in a script: `sqlite.Null`.
 
-- `kind: "null"`
+- `read kind: "null"`
 
 ### type Integer
 
@@ -85,8 +85,8 @@ Not described yet.
 
 Type name in a script: `sqlite.Integer`.
 
-- `kind: "integer"`
-- `decimal: string`
+- `read kind: "integer"`
+- `read decimal: string`
 
 ### type Connection
 
@@ -96,7 +96,7 @@ Type name in a script: `sqlite.Connection`.
 
 It also has every member of `Statements`.
 
-- `Connection:transaction<R...>(arg1: (Transaction) -> R...): R...`
+- `read Connection:transaction<R...>(arg1: (Transaction) -> R...): R...`
 
 ### type Statements
 
@@ -104,8 +104,8 @@ Not described yet.
 
 Type name in a script: `sqlite.Statements`.
 
-- `Statements:execute(arg1: string, arg2: {Value}?): number`
-- `Statements:query(arg1: string, arg2: {Value}?): Result`
+- `read Statements:execute(arg1: string, arg2: {Value}?): number`
+- `read Statements:query(arg1: string, arg2: {Value}?): Result`
 
 ### type Transaction
 
@@ -115,7 +115,7 @@ Type name in a script: `sqlite.Transaction`.
 
 It also has every member of `Statements`.
 
-- `Transaction:execute_many(arg1: string, arg2: {{Value}}): number`
+- `read Transaction:execute_many(arg1: string, arg2: {{Value}}): number`
 
 ### type Value
 
@@ -142,7 +142,7 @@ Not described yet.
 
 Type name in a script: `sqlite.Reader`.
 
-- `Reader:query(arg1: string, arg2: {Value}?): Result`
+- `read Reader:query(arg1: string, arg2: {Value}?): Result`
 
 ## Short type names
 

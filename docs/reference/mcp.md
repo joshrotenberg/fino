@@ -76,8 +76,8 @@ Not described yet.
 
 Type name in a script: `mcp.Settings`.
 
-- `timeout_ms: number?`
-- `on_progress: ((Progress) -> ())?`
+- `read timeout_ms: number?`
+- `read on_progress: ((Progress) -> ())?`
 
 ### type Tool
 
@@ -129,7 +129,9 @@ The signatures on this page write these types out in full.
 
 ## Context types
 
-`ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
+`host.Context`, the type of `ctx` from `host.arguments(...)`, has no `mcp` field. `fino --mcp` adds it when the script runs.
+
+These types need it. A strict script names one with a cast, such as `ctx :: mcp.Context`.
 
 - `Context`: `ctx.mcp.with_stdio`, `ctx.mcp.failure`
 - `HttpContext`: `ctx.mcp.with_http`, `ctx.mcp.failure`

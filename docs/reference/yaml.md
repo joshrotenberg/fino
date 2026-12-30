@@ -46,7 +46,7 @@ Not described yet.
 
 Type name in a script: `yaml.Null`.
 
-- `kind: "null"`
+- `read kind: "null"`
 
 ### type Mapping
 

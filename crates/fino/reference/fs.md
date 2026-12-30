@@ -406,13 +406,14 @@ Creates an empty directory and returns its absolute path. When `scope` ends, Fin
 -- fino: script
 local fs = require("@fino/fs")
 local host = require("@fino/host")
+local path = require("@fino/path")
 local task = require("@fino/task")
 local ctx = host.arguments(...)
 
 local kept = ""
 task.scope(ctx, function(scope)
     kept = fs.temp_dir(ctx, scope)
-    fs.write(ctx, kept .. "/part.txt", "data")
+    fs.write(ctx, path.join(ctx, kept, "part.txt"), "data")
     print(#fs.list(ctx, kept))
 end)
 print(fs.metadata(ctx, kept) == nil)

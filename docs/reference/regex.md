@@ -27,6 +27,6 @@ Not described yet.
 
 Type name in a script: `regex.Match`.
 
-- `start: number`
-- `finish: number`
-- `text: string`
+- `read start: number`
+- `read finish: number`
+- `read text: string`

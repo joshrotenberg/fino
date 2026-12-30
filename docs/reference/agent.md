@@ -27,13 +27,13 @@ Not described yet.
 
 Type name in a script: `agent.Provider`.
 
-- `Provider.start(arg1: Request): Run`
-- `Provider.spawn(arg1: Request): (Session, Run)`
-- `Provider.list_sessions(): {Session}`
-- `Provider.follow_up(arg1: string, arg2: Turn): FollowUp`
-- `Provider.read_events(arg1: string, arg2: number): EventPage`
-- `Provider.interrupt(arg1: string): Interrupt`
-- `Provider.release(arg1: string): Release`
+- `read Provider.start(arg1: Request): Run`
+- `read Provider.spawn(arg1: Request): (Session, Run)`
+- `read Provider.list_sessions(): {Session}`
+- `read Provider.follow_up(arg1: string, arg2: Turn): FollowUp`
+- `read Provider.read_events(arg1: string, arg2: number): EventPage`
+- `read Provider.interrupt(arg1: string): Interrupt`
+- `read Provider.release(arg1: string): Release`
 
 ### type Request
 
@@ -43,7 +43,7 @@ Type name in a script: `agent.Request`.
 
 It also has every member of `Turn`.
 
-- `profile: string?`
+- `read profile: string?`
 
 ### type Run
 
@@ -51,8 +51,8 @@ Not described yet.
 
 Type name in a script: `agent.Run`.
 
-- `id: string`
-- `session_id: string?`
+- `read id: string`
+- `read session_id: string?`
 
 ### type Session
 
@@ -60,9 +60,9 @@ Not described yet.
 
 Type name in a script: `agent.Session`.
 
-- `id: string`
-- `provider: string`
-- `active_run_id: string?`
+- `read id: string`
+- `read provider: string`
+- `read active_run_id: string?`
 
 ### type Turn
 
@@ -70,8 +70,8 @@ Not described yet.
 
 Type name in a script: `agent.Turn`.
 
-- `prompt: string`
-- `timeout_ms: number?`
+- `read prompt: string`
+- `read timeout_ms: number?`
 
 ### type FollowUp
 
@@ -92,8 +92,8 @@ Not described yet.
 
 Type name in a script: `agent.EventPage`.
 
-- `events: {Event}`
-- `cursor: number`
+- `read events: {Event}`
+- `read cursor: number`
 
 ### type Interrupt
 
@@ -144,6 +144,8 @@ Type name in a script: `agent.Outcome`.
 
 ## Context types
 
-`ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
+`host.Context`, the type of `ctx` from `host.arguments(...)`, has no `agent` field. The `fino` command does not supply it, only a program that embeds Fino can.
+
+These types need it. A strict script names one with a cast, such as `ctx :: agent.Context`.
 
 - `Context`: `ctx.agent.start`, `ctx.agent.spawn`, `ctx.agent.list_sessions`, `ctx.agent.follow_up`, `ctx.agent.read_events`, `ctx.agent.interrupt`, `ctx.agent.release`

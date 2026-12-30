@@ -10,8 +10,8 @@ How to read a signature:
 - `T?` means the value can be `nil`. Leave out a trailing parameter of such a type when you do not need it.
 - `{T}` is an array of `T`, and `{[string]: T}` is a table with string keys.
 - `()` as a result means the function returns nothing.
-- `read` before a field means scripts can read it but not assign it.
-- `Child.wait()` is called with a dot on the value you hold, such as `child.wait()`. `Connection:query(...)` is called with a colon, such as `db:query(...)`.
+- `read` before a field or function means scripts can use it but not assign to it.
+- `Child.wait()` is called with a dot on the value you hold, such as `child.wait()`. `Connection:query(...)` is called with a colon, such as `db:query(...)`. `fino doc` accepts both forms: `fino doc sqlite.Connection:query`.
 
 Functions that reach outside the script take `ctx` first. A script gets it from `@fino/host`:
 
@@ -23,6 +23,12 @@ local host = require("@fino/host")
 local ctx, argv = host.arguments(...)
 
 print(#fs.list(ctx, argv[1] or "."))
+```
+
+In a directory that holds only this script it prints:
+
+```text
+1
 ```
 
 A function reports a failure by raising an error. `pcall` catches it. The error is not always a string: `tostring(err)` gives its message, which can be followed by a stack trace, and `string.split(tostring(err), "\n")[1]` gives the first line.

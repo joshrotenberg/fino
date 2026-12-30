@@ -70,10 +70,10 @@ Not described yet.
 
 Type name in a script: `http.Response`.
 
-- `status: number`
-- `headers: {Header}`
-- `Response.read(size: number?): string?`
-- `Response.close(): ()`
+- `read status: number`
+- `read headers: {Header}`
+- `read Response.read(size: number?): string?`
+- `read Response.close(): ()`
 
 ### type Header
 
@@ -90,9 +90,9 @@ Not described yet.
 
 Type name in a script: `http.Server`.
 
-- `url: string`
-- `Server.accept(): Exchange`
-- `Server.close(): ()`
+- `read url: string`
+- `read Server.accept(): Exchange`
+- `read Server.close(): ()`
 
 ### type Exchange
 
@@ -100,11 +100,11 @@ Not described yet.
 
 Type name in a script: `http.Exchange`.
 
-- `method: string`
-- `target: string`
-- `headers: {Header}`
-- `body: string`
-- `Exchange.respond(status: number, headers: {Header}?): Writer`
+- `read method: string`
+- `read target: string`
+- `read headers: {Header}`
+- `read body: string`
+- `read Exchange.respond(status: number, headers: {Header}?): Writer`
 
 ### type Writer
 
@@ -112,8 +112,8 @@ Not described yet.
 
 Type name in a script: `http.Writer`.
 
-- `Writer.write(data: string): boolean`
-- `Writer.close(): ()`
+- `read Writer.write(data: string): boolean`
+- `read Writer.close(): ()`
 
 ### type WebSocket
 
@@ -121,9 +121,9 @@ Not described yet.
 
 Type name in a script: `http.WebSocket`.
 
-- `WebSocket.send(data: string, binary: boolean?): ()`
-- `WebSocket.receive(): WebSocketMessage?`
-- `WebSocket.close(): ()`
+- `read WebSocket.send(data: string, binary: boolean?): ()`
+- `read WebSocket.receive(): WebSocketMessage?`
+- `read WebSocket.close(): ()`
 
 ### type WebSocketMessage
 
@@ -131,8 +131,8 @@ Not described yet.
 
 Type name in a script: `http.WebSocketMessage`.
 
-- `type: "text" | "binary"`
-- `data: string`
+- `read type: "text" | "binary"`
+- `read data: string`
 
 ### type WebSocketListener
 
@@ -140,9 +140,9 @@ Not described yet.
 
 Type name in a script: `http.WebSocketListener`.
 
-- `url: string`
-- `WebSocketListener.accept(): WebSocket`
-- `WebSocketListener.close(): ()`
+- `read url: string`
+- `read WebSocketListener.accept(): WebSocket`
+- `read WebSocketListener.close(): ()`
 
 ## Short type names
 

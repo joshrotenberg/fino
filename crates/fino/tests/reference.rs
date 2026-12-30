@@ -12,7 +12,10 @@ use std::{
 #[path = "support/reference.rs"]
 mod reference;
 
-use reference::{Example, PENDING, REGENERATE, Reference, pages_dir, read_text, slug};
+use reference::{
+    Example, PENDING, REGENERATE, Reference, Stated, examples_in, pages_dir, read_text, slug,
+    sources, stated_checks,
+};
 
 const FINO: &str = env!("CARGO_BIN_EXE_fino");
 
@@ -89,22 +92,115 @@ fn every_name_is_described_unless_its_module_is_pending() {
 
 #[test]
 fn types_stated_in_the_prose_pass_the_checker() {
+    for stated in &built().stated {
+        // Without the feature, `fino check` refuses the module itself.
+        if stated.source.contains("@fino/mcp") && !cfg!(feature = "mcp") {
+            continue;
+        }
+        if let Err(error) = try_stated(stated) {
+            panic!("{}\n{}\n{error}", stated.name, stated.source);
+        }
+    }
+}
+
+fn try_stated(stated: &Stated) -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
-    for (index, stated) in built().stated.iter().enumerate() {
-        let file = format!("stated-{index}.luau");
-        fs::write(dir.path().join(&file), &stated.source).unwrap();
-        let output = Command::new(FINO)
-            .args(flags(stated.source.contains("@fino/mcp")))
-            .args(["check", &file])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}\n{}",
-            stated.name,
-            stated.source,
-            text(&output.stderr)
+    fs::write(dir.path().join("stated.luau"), &stated.source).unwrap();
+    let output = Command::new(FINO)
+        .args(flags(stated.source.contains("@fino/mcp")))
+        .args(["check", "stated.luau"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = text(&output.stderr);
+    // A script that must fail has to fail for its types.
+    let expected = if stated.accepted {
+        output.status.success()
+    } else {
+        !output.status.success() && stderr.contains("TypeError")
+    };
+    if expected {
+        return Ok(());
+    }
+    let wanted = if stated.accepted { "accept" } else { "refuse" };
+    Err(format!("the checker should {wanted} this:\n{stderr}"))
+}
+
+#[test]
+fn a_stated_type_must_be_exact() {
+    let check = |ty: &str| -> Result<(), String> {
+        stated_checks("fs.temp_dir", "@fino/fs", &[], "temp_dir", Some(3), ty)?
+            .iter()
+            .try_for_each(try_stated)
+    };
+    assert_eq!(check("string"), Ok(()));
+    for wrong in [
+        "number",
+        "string | number",
+        "string?",
+        "any",
+        "unknown",
+        "{any}",
+    ] {
+        assert!(check(wrong).is_err(), "{wrong} passed");
+    }
+}
+
+#[test]
+fn a_registry_entry_on_several_lines_is_not_lost() {
+    let registry = "enum Module {\n    Env,\n    Fs,\n}\n\
+        \"@fino/env\" => Some(Self::Env),\n\
+        \"@fino/fs\" => Some(Self::Fs),\n\
+        Self::Env => \"return 1\",\n\
+        Self::Fs => \"return 2\",\n";
+    assert_eq!(sources(registry).len(), 2);
+    let wrapped = registry.replace("=> Some(Self::Fs),", "=> {\n    Some(Self::Fs)\n}");
+    let error = std::panic::catch_unwind(|| sources(&wrapped)).unwrap_err();
+    let message = error.downcast::<String>().unwrap();
+    assert!(message.contains("[\"Fs\"]"), "{message}");
+}
+
+#[test]
+fn a_block_that_no_test_reads_is_refused() {
+    let output = "```text\n1\n```\n";
+    let script = "```luau\n--!strict\nprint(1)\n```\n";
+    let (examples, problems) = examples_in("fs", &format!("{script}\n{output}"));
+    assert_eq!((examples.len(), problems), (1, Vec::new()));
+    for fence in ["lua", "", "sh", "json", "text args=1", "luau stderr"] {
+        let extra = format!("{script}\n{output}\n```{fence}\nprint(1)\n```\n");
+        let (_, problems) = examples_in("fs", &extra);
+        assert!(!problems.is_empty(), "```{fence} was accepted");
+    }
+    assert!(
+        built()
+            .examples
+            .iter()
+            .any(|example| example.module == "README")
+    );
+}
+
+#[test]
+fn pages_say_which_fields_and_contexts_a_script_gets() {
+    let page = |name: &str| &built().pages[name];
+    for (name, bullet) in [
+        ("process.md", "- `read pid: number`: "),
+        ("process.md", "- `read Child.write(data: string): ()`: "),
+        ("process.md", "- `timeout_ms: number?`: "),
+    ] {
+        assert!(page(name).contains(bullet), "{name}: {bullet}");
+    }
+    let satisfied = "It satisfies all of these types.";
+    for (name, expected) in [
+        ("process.md", satisfied),
+        ("fs.md", satisfied),
+        ("agent.md", "only a program that embeds Fino can."),
+        ("mcp.md", "`fino --mcp` adds it when the script runs."),
+    ] {
+        assert!(page(name).contains(expected), "{name}: {expected}");
+        assert_eq!(
+            page(name).contains(satisfied),
+            expected == satisfied,
+            "{name}"
         );
     }
 }
@@ -279,13 +375,25 @@ fn fino_doc_prints_one_entry() {
     assert!(child.starts_with("type Child\n----------\n"), "{child}");
     let write = doc(&["process.Child.write"]).1;
     assert!(
-        write.starts_with("- `Child.write(data: string): ()`: "),
+        write.starts_with("- `read Child.write(data: string): ()`: "),
         "{write}"
     );
     assert!(child.contains(write.lines().next().unwrap()), "{child}");
     let option = doc(&["process.RunOptions.timeout_ms"]).1;
     assert!(option.starts_with("- `timeout_ms: number?`: "), "{option}");
     assert!(option.lines().all(|line| line.len() <= 80), "{option}");
+
+    // The pages write methods with a colon, and types include other types.
+    let query = doc(&["sqlite.Statements.query"]);
+    assert!(
+        query.1.starts_with("- `read Statements:query("),
+        "{query:?}"
+    );
+    assert_eq!(doc(&["sqlite.Statements:query"]), query);
+    assert_eq!(doc(&["sqlite.Connection:query"]), query);
+    let cwd = doc(&["process.SpawnOptions.cwd"]);
+    assert_eq!(cwd.0, Some(0));
+    assert_eq!(doc(&["process.PtyOptions.cwd"]), cwd);
 }
 
 #[test]
@@ -298,6 +406,7 @@ fn fino_doc_suggests_a_name_and_rejects_other_arguments() {
         ("process.spwan", "process.spawn", process),
         ("spawn_shell", "process.spawn_shell", list),
         ("process.child", "process.Child", process),
+        ("process.Child:wiat", "process.Child.wait", process),
     ] {
         let (status, stdout, stderr) = doc(&[query]);
         assert_eq!((status, stdout.as_str()), (Some(1), ""), "{query}");

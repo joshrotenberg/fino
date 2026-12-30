@@ -33,9 +33,11 @@ Runs a program, waits for it to exit and returns the result. By default it captu
 Raises when the program cannot be started, passes a limit or runs out of time. The first line of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
 
 - `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
-- `timeout`: `timeout_ms` ran out. Fino killed the program and every process in its group.
-- `output-limit`: the captured output passed `max_output`. Fino killed the program and every process in its group. The output captured so far is lost.
-- `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited.
+- `timeout`: `timeout_ms` ran out. If the program was still running, Fino killed it and every process in its group.
+- `output-limit`: the captured output passed `max_output`. If the program was still running, Fino killed it and every process in its group. The output captured so far is lost.
+- `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited. That process keeps running.
+
+Once the program itself has exited, Fino does not stop the processes that it left in the background, whichever of these errors is raised. `process.shell(ctx, "sleep 60 & exit 0", nil, {timeout_ms = 100})` raises `timeout`, and the `sleep` runs on. End the command with `wait` to keep the program alive until its background processes finish. Then a timeout stops them too.
 
 A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
@@ -126,7 +128,7 @@ process.spawn(
 
 Starts a program and returns at once with a `Child`, so that the script can write to it and read from it while it runs. All three standard streams are pipes.
 
-The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and its process group if they are still running. Call `child.wait()` first to let it finish. Read both output streams of a program that writes a lot, because a full pipe stops it.
+The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and every process in its group. Call `child.wait()` first to let the child finish. After `child.wait()` has returned, Fino kills nothing: a background process that the child left behind keeps running. Read both output streams of a program that writes a lot, because a full pipe stops it.
 
 Example (Unix only):
 
@@ -250,7 +252,7 @@ process.spawn_pty(
 ): Pty
 ```
 
-Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does.
+Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does. The terminal closes with the scope, and that ends a background process which does not ignore the hangup signal `HUP`.
 
 Example (Linux and macOS only):
 
@@ -323,13 +325,13 @@ A running program from `process.spawn` or `process.spawn_shell`. Its functions w
 
 Type name in a script: `process.Child`.
 
-- `pid: number`: the process ID.
-- `Child.signal(name: SignalName): boolean`: sends a signal to the program and its process group. Returns `true` when the signal was sent and `false` when the program is already gone. The names have no `SIG` in front.
-- `Child.write(data: string): ()`: sends bytes to standard input, and waits while the pipe is full. Raises when the input is closed.
-- `Child.close_stdin(): ()`: closes standard input, which tells the program that there is no more.
-- `Child.read_stdout(size: number?): string?`: waits for output and returns the next piece, or `nil` when the program has closed the stream. A piece has at most `size` bytes, from 1 to 8192, and is not a whole line. Default 8192.
-- `Child.read_stderr(size: number?): string?`: the same for standard error.
-- `Child.wait(): ExitStatus`: waits for the program to exit and returns its status. A failure status is not an error.
+- `read pid: number`: the process ID.
+- `read Child.signal(name: SignalName): boolean`: sends a signal to the program and its process group. Returns `true` when the signal was sent and `false` when the program is already gone. The names have no `SIG` in front.
+- `read Child.write(data: string): ()`: sends bytes to standard input, and waits while the pipe is full. Raises when the input is closed.
+- `read Child.close_stdin(): ()`: closes standard input, which tells the program that there is no more.
+- `read Child.read_stdout(size: number?): string?`: waits for output and returns the next piece, or `nil` when the program has closed the stream. A piece has at most `size` bytes, from 1 to 8192, and is not a whole line. Default 8192.
+- `read Child.read_stderr(size: number?): string?`: the same for standard error.
+- `read Child.wait(): ExitStatus`: waits for the program to exit and returns its status. A failure status is not an error.
 
 ### type SignalName
 
@@ -366,13 +368,13 @@ Running programs from `process.pipeline`. Stages count from 1. Its functions fol
 
 Type name in a script: `process.Pipeline`.
 
-- `pids: {number}`: the process ID of each stage.
-- `Pipeline.signal(stage: number, name: SignalName): boolean`: sends a signal to one stage and its process group, as `Child.signal` does.
-- `Pipeline.write(data: string): ()`: sends bytes to standard input of the first stage.
-- `Pipeline.close_stdin(): ()`: closes standard input of the first stage.
-- `Pipeline.read_stdout(size: number?): string?`: returns the next piece of output from the last stage, or `nil` at the end.
-- `Pipeline.read_stderr(stage: number, size: number?): string?`: returns the next piece of standard error from one stage, or `nil` at the end.
-- `Pipeline.wait(): {ExitStatus}`: waits for every stage and returns their statuses in stage order.
+- `read pids: {number}`: the process ID of each stage.
+- `read Pipeline.signal(stage: number, name: SignalName): boolean`: sends a signal to one stage and its process group, as `Child.signal` does.
+- `read Pipeline.write(data: string): ()`: sends bytes to standard input of the first stage.
+- `read Pipeline.close_stdin(): ()`: closes standard input of the first stage.
+- `read Pipeline.read_stdout(size: number?): string?`: returns the next piece of output from the last stage, or `nil` at the end.
+- `read Pipeline.read_stderr(stage: number, size: number?): string?`: returns the next piece of standard error from one stage, or `nil` at the end.
+- `read Pipeline.wait(): {ExitStatus}`: waits for every stage and returns their statuses in stage order.
 
 ### type PtyOptions
 
@@ -391,12 +393,12 @@ A program in its own terminal, from `process.spawn_pty`. Its functions follow th
 
 Type name in a script: `process.Pty`.
 
-- `pid: number`: the process ID.
-- `Pty.signal(name: SignalName): boolean`: sends a signal to the program and its process group, as `Child.signal` does.
-- `Pty.write(data: string): ()`: types bytes into the terminal. End a line with `\n`. `string.char(3)` is Ctrl-C.
-- `Pty.read(size: number?): string?`: waits for output and returns the next piece, or `nil` when every program has closed the terminal. A piece has at most `size` bytes, from 1 to 8192. Default 8192.
-- `Pty.resize(rows: number, columns: number): ()`: changes the size of the terminal. Both numbers go from 1 to 65535.
-- `Pty.wait(): ExitStatus`: waits for the program to exit and returns its status.
+- `read pid: number`: the process ID.
+- `read Pty.signal(name: SignalName): boolean`: sends a signal to the program and its process group, as `Child.signal` does.
+- `read Pty.write(data: string): ()`: types bytes into the terminal. End a line with `\n`. `string.char(3)` is Ctrl-C.
+- `read Pty.read(size: number?): string?`: waits for output and returns the next piece, or `nil` when every program has closed the terminal. A piece has at most `size` bytes, from 1 to 8192. Default 8192.
+- `read Pty.resize(rows: number, columns: number): ()`: changes the size of the terminal. Both numbers go from 1 to 65535.
+- `read Pty.wait(): ExitStatus`: waits for the program to exit and returns its status.
 
 ## Short type names
 
