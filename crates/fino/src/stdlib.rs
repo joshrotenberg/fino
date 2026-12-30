@@ -10,6 +10,10 @@ pub(crate) fn unknown_module(spec: &str) -> String {
     format!("unknown standard module {spec:?}")
 }
 
+mod compiler;
+
+pub use compiler::standard_module_compiler;
+
 /// Set on a VM by [`use_prebuilt_standard_modules`].
 struct Prebuilt;
 
@@ -28,9 +32,9 @@ static BYTECODE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/stdlib_b
 /// that code only passes its arguments on to the host. A module that starts
 /// with `--!native` keeps its native code.
 ///
-/// The bytecode is what mlua's default compiler makes of the sources with
-/// type information level 1, so tracebacks name the same chunks, functions
-/// and lines. Leave this out for a VM whose compiler has to produce something
+/// The bytecode is what [`standard_module_compiler`] makes of the sources, so
+/// tracebacks name the same chunks, functions and lines. Give the VM that
+/// compiler. Leave this out for a VM whose compiler has to produce something
 /// else for these modules, such as the local names a debugger reads.
 ///
 /// Call this only on a VM that has native code generation enabled, and leave
@@ -374,7 +378,7 @@ mod tests {
     fn the_build_compiled_each_source_file_as_the_vm_would() {
         let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/stdlib")).unwrap();
         assert_eq!(BYTECODE.len(), files.count());
-        let compiler = Compiler::new().set_type_info_level(1);
+        let compiler = standard_module_compiler();
         for (file, bytecode) in BYTECODE {
             let module = module_in(file);
             assert_eq!(module.bytecode(), Some(*bytecode), "{file}");

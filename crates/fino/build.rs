@@ -7,6 +7,9 @@ use std::{
 use luau0_src as _;
 use sha2::{Digest, Sha256};
 
+#[path = "src/stdlib/compiler.rs"]
+mod compiler;
+
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=../../Cargo.lock");
@@ -86,8 +89,8 @@ fn link_runner() {
 /// the sources, and writes the table that `src/stdlib.rs` includes.
 ///
 /// `build_analyzer` has checked that the lock file holds one Luau version, so
-/// mlua here is the compiler that the VM links. The options are the ones the
-/// `fino` command gives its VMs.
+/// mlua here is the compiler that the VM links, and the `fino` command gives
+/// its VMs the same options.
 fn compile_standard_modules() {
     println!("cargo::rerun-if-changed=stdlib");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -114,7 +117,7 @@ fn compile_standard_modules() {
     if env::var("CARGO_CFG_TARGET_ENDIAN").as_deref() != Ok(host) {
         sources.clear();
     }
-    let compiler = mlua::chunk::Compiler::new().set_type_info_level(1);
+    let compiler = compiler::standard_module_compiler();
     let mut table = String::from("&[\n");
     for source in sources {
         let name = source.file_name().unwrap().to_str().unwrap();

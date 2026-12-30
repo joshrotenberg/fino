@@ -398,7 +398,7 @@ fn with_vm<T>(
     execute: impl FnOnce(&Lua) -> Result<T, Box<dyn Error>>,
 ) -> Result<T, Box<dyn Error>> {
     let lua = Lua::new();
-    lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
+    lua.set_compiler(fino::standard_module_compiler());
     if interactive {
         cli_repl::install_print(&lua)?;
     }
