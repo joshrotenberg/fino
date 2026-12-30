@@ -236,7 +236,7 @@ fn pages_say_which_fields_and_contexts_a_script_gets() {
     for (name, bullet) in [
         ("process.md", "- `read pid: number`: "),
         ("process.md", "- `read Child.write(data: string): ()`: "),
-        ("process.md", "- `timeout_ms: number?`: "),
+        ("process.md", "- `timeout: number?`: "),
     ] {
         assert!(page(name).contains(bullet), "{name}: {bullet}");
     }
@@ -431,8 +431,8 @@ fn fino_doc_prints_one_entry() {
         "{write}"
     );
     assert!(child.contains(write.lines().next().unwrap()), "{child}");
-    let option = doc(&["process.RunOptions.timeout_ms"]).1;
-    assert!(option.starts_with("- `timeout_ms: number?`: "), "{option}");
+    let option = doc(&["process.RunOptions.timeout"]).1;
+    assert!(option.starts_with("- `timeout: number?`: "), "{option}");
     assert!(option.lines().all(|line| line.len() <= 80), "{option}");
 
     // The pages write methods with a colon, and types include other types.

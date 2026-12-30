@@ -78,7 +78,7 @@ Not described yet.
 
 Type name in a script: `mcp.Settings`.
 
-- `read timeout_ms: number?`
+- `read timeout: number?`
 - `read on_progress: ((Progress) -> ())?`
 
 ### type Tool

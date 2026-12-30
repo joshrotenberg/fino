@@ -37,11 +37,11 @@ Runs a program, waits for it to exit and returns the result. By default it captu
 Raises when the program cannot be started, passes a limit or runs out of time. The first line of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
 
 - `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
-- `timeout`: `timeout_ms` ran out. If the program was still running, Fino killed it and every process in its group.
+- `timeout`: the `timeout` option ran out. If the program was still running, Fino killed it and every process in its group.
 - `output-limit`: the captured output passed `max_output`. If the program was still running, Fino killed it and every process in its group. The output captured so far is lost.
 - `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited. That process keeps running.
 
-Once the program itself has exited, Fino does not stop the processes that it left in the background, whichever of these errors is raised. `process.shell(ctx, "sleep 60 & exit 0", nil, {timeout_ms = 100})` raises `timeout`, and the `sleep` runs on. End the command with `wait` to keep the program alive until its background processes finish. Then a timeout stops them too.
+Once the program itself has exited, Fino does not stop the processes that it left in the background, whichever of these errors is raised. `process.shell(ctx, "sleep 60 & exit 0", nil, {timeout = 0.1})` raises `timeout`, and the `sleep` runs on. End the command with `wait` to keep the program alive until its background processes finish. Then a timeout stops them too.
 
 A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
@@ -61,7 +61,7 @@ local missing = process.run(ctx, {"ls", "no-such-file"})
 print(missing.success, missing.status ~= 0, #assert(missing.stderr) > 0)
 
 local ok, message = pcall(function()
-    return process.run(ctx, {"sleep", "5"}, {timeout_ms = 50})
+    return process.run(ctx, {"sleep", "5"}, {timeout = 0.05})
 end)
 print(ok, string.split(tostring(message), "\n")[1])
 print(string.find(tostring(message), ": timeout: ", 1, true) ~= nil)
@@ -79,7 +79,7 @@ true	apple
 pear
 
 false	true	true
-false	ctx.process.run: timeout: exceeded 50 ms deadline
+false	ctx.process.run: timeout: exceeded 0.05 s deadline
 true
 false	ctx.process.run: spawn: "no-such-program": No such file or directory (os error 2)
 ```
@@ -482,7 +482,7 @@ Type name in a script: `process.RunOptions`.
 - `env: {[string]: string | false}?`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
 - `input: string?`: the bytes to send to standard input, up to 16 MiB. Default: empty.
 - `max_output: number?`: the most bytes to capture from both streams together, from 1 to 16777216. Default 1048576, which is 1 MiB.
-- `timeout_ms: number?`: the time limit in milliseconds, a whole number of 1 or more. Default: none.
+- `timeout: number?`: the time limit in seconds, a number above 0. Fractions are allowed. Default: none.
 - `stdout: ("capture" | "inherit")?`: `"capture"` returns the output in the result. `"inherit"` sends it straight to the script's own standard output, where it does not count toward `max_output`. Default `"capture"`.
 - `stderr: ("capture" | "inherit")?`: the same choice for standard error. Default `"capture"`.
 
