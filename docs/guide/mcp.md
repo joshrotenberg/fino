@@ -2,6 +2,8 @@
 
 Fino can serve tools over the [Model Context Protocol](https://modelcontextprotocol.io) and call tools of other servers.
 
+Every function, option and limit: [`mcp`](../reference/mcp.md) in the module reference.
+
 ## Write a tool
 
 A tool is a module that returns a description in `tool` and a function in `run`. The input and output are JSON Schemas. This one counts the words in a text.

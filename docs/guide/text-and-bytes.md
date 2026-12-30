@@ -2,6 +2,8 @@
 
 Luau's own `string` functions cover most text work: `string.split`, `string.find`, `string.gsub` with [Lua patterns](https://luau.org/library#string-library), `string.format`. The modules on this page add regular expressions, timestamps, Base64, gzip and checksums. They take strings and need no `ctx`.
 
+Every function, option and limit: [`regex`](../reference/regex.md), [`time`](../reference/time.md), [`base64`](../reference/base64.md), [`gzip`](../reference/gzip.md) and [`hash`](../reference/hash.md) in the module reference.
+
 ## Find a regular-expression match
 
 ```luau

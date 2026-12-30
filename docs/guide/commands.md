@@ -2,6 +2,8 @@
 
 `@fino/process` starts other programs. It works on macOS and Linux.
 
+Every function, option and limit: [`process`](../reference/process.md) in the module reference.
+
 ## Run a command and use its output
 
 Pass the program and its arguments as separate strings. Fino does not use a shell here, so spaces and special characters in an argument need no quoting.

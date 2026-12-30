@@ -2,6 +2,8 @@
 
 `@fino/sqlite` keeps data in an SQLite database file. It needs a Fino built with the `sqlite` feature, as in the [install steps](install.md).
 
+Every function, option and limit: [`sqlite`](../reference/sqlite.md) in the module reference.
+
 ## Store and read rows
 
 `sqlite.with_open` opens the file, or creates it, and calls your function with the connection. It closes the database afterwards and returns what your function returns.
