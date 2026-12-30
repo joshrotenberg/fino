@@ -114,13 +114,17 @@ impl InterruptHandle {
         }
         // If the observed operation finished, a delayed request must never
         // interrupt the next one. The handler does not acquire the owner lock.
+        // Recording the request and then waking the VM is one half of a
+        // handshake with the VM's callback, which clears its wake and then
+        // reads the request. Both halves need sequentially consistent
+        // ordering, or each side can miss the other's write.
         let mut state = start;
         while state / GENERATION_STEP == start / GENERATION_STEP {
             match self.0.active.compare_exchange_weak(
                 state,
                 state | REQUESTED | PENDING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
             ) {
                 Ok(_) => {
                     wake_vms(Arc::as_ptr(&self.0));
@@ -193,6 +197,8 @@ impl InterruptHandle {
             // Clear the callback before reading what is pending. Without the
             // timer, keep it set so an active deadline is polled as before.
             if !(TIMER_UNAVAILABLE.load(Ordering::Relaxed) && Self::active_deadline().is_some()) {
+                #[cfg(test)]
+                tests::queue_slow_stores();
                 hook.0.disarm();
             }
             handle.hook()
@@ -206,14 +212,15 @@ impl InterruptHandle {
         if guard.is_ok() {
             vm.attach(lua, Arc::as_ptr(&self.0));
             // A request made before the VM was connected is still to be delivered.
-            if self.0.active.load(Ordering::Acquire) & PENDING != 0 {
+            if self.0.active.load(Ordering::SeqCst) & PENDING != 0 {
                 vm.wake();
             }
         }
     }
 
     fn hook(&self) -> mlua::Result<mlua::VmState> {
-        if self.take_pending(self.0.active.load(Ordering::Acquire)) {
+        // The callback has cleared its wake. See `request` for the ordering.
+        if self.take_pending(self.0.active.load(Ordering::SeqCst)) {
             return Err(mlua::Error::external(Interrupted));
         }
         // Leave time for error unwinding, then redeliver if Lua caught the
@@ -424,7 +431,7 @@ impl VmHook {
         while let Err(head) = VM_HOOKS.compare_exchange_weak(
             node.next.load(Ordering::Relaxed),
             node,
-            Ordering::AcqRel,
+            Ordering::SeqCst,
             Ordering::Acquire,
         ) {
             node.next.store(head, Ordering::Relaxed);
@@ -439,18 +446,20 @@ impl VmHook {
         if !slot.is_null() {
             // SAFETY: `detach` clears `slot` and then waits for `waking` to
             // reach zero before the VM can free the callback table.
-            unsafe { (*slot).store(self.callback.load(Ordering::Acquire), Ordering::Release) };
+            unsafe { (*slot).store(self.callback.load(Ordering::Acquire), Ordering::SeqCst) };
         }
         self.waking.fetch_sub(1, Ordering::SeqCst);
     }
 
     /// Called by the VM thread inside the callback, before it reads what is
-    /// pending. A waker that sets the slot after this is seen at the next safepoint.
+    /// pending. The swap completes before that read, so a waker either set
+    /// the slot first and its request is read now, or sets it afterwards and
+    /// the callback runs again at the next safepoint.
     fn disarm(&self) {
         let slot = self.slot.load(Ordering::Acquire);
         if !slot.is_null() {
             // SAFETY: the VM is running this callback, so its slot is alive.
-            unsafe { (*slot).store(ptr::null_mut(), Ordering::Release) };
+            unsafe { (*slot).swap(ptr::null_mut(), Ordering::SeqCst) };
         }
     }
 
@@ -502,7 +511,9 @@ impl Drop for VmHookGuard {
 /// Wake the VMs connected to `owner`, or every connected VM when it is null.
 /// Called from signal handlers: atomics only, no locks and no allocation.
 fn wake_vms(owner: *const State) {
-    let mut node = VM_HOOKS.load(Ordering::Acquire);
+    // A VM being connected lists its hook and then reads the request, so
+    // this load follows the request under the same ordering.
+    let mut node = VM_HOOKS.load(Ordering::SeqCst);
     // SAFETY: nodes are leaked and stay valid for the process lifetime.
     while let Some(listed) = unsafe { node.as_ref() } {
         listed.waking.fetch_add(1, Ordering::SeqCst);
@@ -614,6 +625,26 @@ impl Drop for Alarm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        static SLOW_STORES: RefCell<(Vec<u8>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+    }
+
+    // Writes that miss the cache sit in the processor's store buffer for a
+    // while, and a later plain store waits behind them while later loads run
+    // ahead. A test fills the buffer here to hold that state open.
+    pub(super) fn queue_slow_stores() {
+        SLOW_STORES.with_borrow_mut(|(memory, at)| {
+            if memory.is_empty() {
+                return;
+            }
+            for _ in 0..48 {
+                *at = at.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let index = (*at >> 16) % memory.len();
+                memory[index] = 1;
+            }
+        });
+    }
 
     #[test]
     fn completion_settles_interrupts_before_releasing_ownership() {
@@ -766,6 +797,94 @@ mod tests {
         });
         assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
         assert!(lua.globals().get::<bool>("completed")?);
+        Ok(())
+    }
+
+    // The callback clears its slot and then reads the request. A requester
+    // records the request and then sets the slot. Each trial lines one
+    // request up against a callback that a needless wake started, and then
+    // stays quiet: a request lost between those steps leaves the loop with
+    // nothing to stop it, and the loop reports that instead of spinning on.
+    #[test]
+    fn a_request_racing_a_needless_wake_is_never_lost() -> mlua::Result<()> {
+        const TRIALS: u64 = 30_000;
+        let lua = mlua::Lua::new();
+        let handle = InterruptHandle::default();
+        handle.install_vm_hook(&lua);
+        SLOW_STORES.set((vec![1; 64 << 20], 0));
+        // The trial whose loop is running, and the last trial whose request
+        // has been recorded and its wake completed.
+        let running = Arc::new(AtomicU64::new(0));
+        let sent = Arc::new(AtomicU64::new(0));
+        let entered = lua.create_function({
+            let running = running.clone();
+            move |_, ()| {
+                running.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        })?;
+        let requested = lua.create_function({
+            let (running, sent) = (running.clone(), sent.clone());
+            move |_, ()| Ok(sent.load(Ordering::SeqCst) == running.load(Ordering::SeqCst))
+        })?;
+        let spin: mlua::Function = lua
+            .load(
+                r#"
+            local entered, requested = ...
+            return function()
+                entered()
+                local seen = 0
+                while seen < 2 do
+                    for _ = 1, 2000 do end
+                    if requested() then seen += 1 end
+                end
+            end
+        "#,
+            )
+            .call((entered, requested))?;
+        let done = Arc::new(AtomicBool::new(false));
+        let requester = thread::spawn({
+            let (handle, running, sent, done) =
+                (handle.clone(), running.clone(), sent.clone(), done.clone());
+            move || {
+                let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+                let mut trial = 0;
+                while !done.load(Ordering::Relaxed) {
+                    if running.load(Ordering::SeqCst) == trial {
+                        hint::spin_loop();
+                        continue;
+                    }
+                    trial = running.load(Ordering::SeqCst);
+                    random ^= random << 13;
+                    random ^= random >> 7;
+                    random ^= random << 17;
+                    // The callback reads the request some tens of nanoseconds
+                    // after a wake. Spread the request over that interval.
+                    wake_vms(ptr::null());
+                    for step in 0..(random >> 16) % 2048 {
+                        hint::black_box(step);
+                    }
+                    assert!(handle.request());
+                    sent.store(trial, Ordering::SeqCst);
+                }
+            }
+        });
+        let mut lost = Vec::new();
+        for trial in 0..TRIALS {
+            let completed = Cell::new(false);
+            let result = handle.run(|| {
+                spin.call::<()>(())?;
+                completed.set(true);
+                Ok(())
+            });
+            assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
+            if completed.get() {
+                lost.push(trial);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        requester.join().unwrap();
+        assert!(lost.is_empty(), "requests lost in trials {lost:?}");
         Ok(())
     }
 }
