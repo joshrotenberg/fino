@@ -988,67 +988,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn host_deadline_takes_priority_when_the_backup_is_also_stalled() {
-        let mut progress = BackupProgress {
-            furthest: 8,
-            advanced: Instant::now(),
-        };
-        let deadline = Instant::now() + Duration::from_millis(30);
-        let result = InterruptHandle::default().run_until(deadline, || {
-            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
-            progress.observe(8, progress.advanced + Duration::from_secs(5))
-        });
-        assert!(
-            result
-                .unwrap_err()
-                .downcast_ref::<crate::DeadlineExceeded>()
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn repeated_backup_prefixes_expire_while_forward_progress_extends_the_budget()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use rusqlite::backup::{Backup, StepResult};
-        let dir = tempfile::tempdir()?;
-        let file = dir.path().join("source.db");
-        let writer = Connection::open(&file)?;
-        writer.execute_batch(
-            "CREATE TABLE data(payload); INSERT INTO data VALUES(zeroblob(1048576))",
-        )?;
-        let source = Connection::open(file)?;
-        let mut target = Connection::open_in_memory()?;
-        let backup = Backup::new(&source, &mut target)?;
-        let start = Instant::now();
-        let mut progress = BackupProgress {
-            furthest: 0,
-            advanced: start,
-        };
-        for second in 0..=5 {
-            // A commit between each native step makes SQLite recopy the first eight pages.
-            writer.execute("UPDATE data SET rowid=rowid+1", [])?;
-            assert_eq!(backup.step(8)?, StepResult::More);
-            let step = backup.progress();
-            let result = progress.observe(
-                step.pagecount - step.remaining,
-                start + Duration::from_secs(second),
-            );
-            assert_eq!(result.is_err(), second == 5);
-        }
-        let mut second = 5;
-        while backup.step(8)? == StepResult::More {
-            second += 4;
-            let step = backup.progress();
-            progress.observe(
-                step.pagecount - step.remaining,
-                start + Duration::from_secs(second),
-            )?;
-        }
-        assert!(second > 10);
-        Ok(())
-    }
-
     /// Runs a script against the provider with a function that reads the
     /// setting on the connection the script holds. Script SQL cannot read it.
     fn with_level_probe(script: &str, path: &std::path::Path) -> mlua::Result<()> {
@@ -1127,6 +1066,67 @@ mod tests {
         "#,
             &root.path().join("refused.sqlite3"),
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn host_deadline_takes_priority_when_the_backup_is_also_stalled() {
+        let mut progress = BackupProgress {
+            furthest: 8,
+            advanced: Instant::now(),
+        };
+        let deadline = Instant::now() + Duration::from_millis(30);
+        let result = InterruptHandle::default().run_until(deadline, || {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            progress.observe(8, progress.advanced + Duration::from_secs(5))
+        });
+        assert!(
+            result
+                .unwrap_err()
+                .downcast_ref::<crate::DeadlineExceeded>()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn repeated_backup_prefixes_expire_while_forward_progress_extends_the_budget()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use rusqlite::backup::{Backup, StepResult};
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("source.db");
+        let writer = Connection::open(&file)?;
+        writer.execute_batch(
+            "CREATE TABLE data(payload); INSERT INTO data VALUES(zeroblob(1048576))",
+        )?;
+        let source = Connection::open(file)?;
+        let mut target = Connection::open_in_memory()?;
+        let backup = Backup::new(&source, &mut target)?;
+        let start = Instant::now();
+        let mut progress = BackupProgress {
+            furthest: 0,
+            advanced: start,
+        };
+        for second in 0..=5 {
+            // A commit between each native step makes SQLite recopy the first eight pages.
+            writer.execute("UPDATE data SET rowid=rowid+1", [])?;
+            assert_eq!(backup.step(8)?, StepResult::More);
+            let step = backup.progress();
+            let result = progress.observe(
+                step.pagecount - step.remaining,
+                start + Duration::from_secs(second),
+            );
+            assert_eq!(result.is_err(), second == 5);
+        }
+        let mut second = 5;
+        while backup.step(8)? == StepResult::More {
+            second += 4;
+            let step = backup.progress();
+            progress.observe(
+                step.pagecount - step.remaining,
+                start + Duration::from_secs(second),
+            )?;
+        }
+        assert!(second > 10);
         Ok(())
     }
 }
