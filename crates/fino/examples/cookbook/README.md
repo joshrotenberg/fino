@@ -13,7 +13,7 @@ A failed script exits with status 1 and prints the error with a stack traceback.
 | Script | What it does | Command | Replaces |
 | --- | --- | --- | --- |
 | [dir-summary](dir-summary.luau) | Walk a directory and total file sizes by extension. | `fino dir-summary.luau [DIRECTORY]` | a Python `os.walk` loop with a `Counter` keyed by `os.path.splitext` |
-| [find-duplicates](find-duplicates.luau) | List files with the same content, and the space the extra copies use. | `fino find-duplicates.luau [DIRECTORY]` | `find . -type f -exec sha256sum {} + \| sort \| uniq -w64 -D` (shell) |
+| [find-duplicates](find-duplicates.luau) | List files with the same content, and the space the extra copies use. | `fino find-duplicates.luau [DIRECTORY]` | `find . -type f -size +0 -exec sha256sum {} + \| sort \| uniq -w64 -D` (shell) |
 | [rename-files](rename-files.luau) | Rename the files in a directory with a Lua pattern, and show the plan first. | `fino rename-files.luau [--write] DIRECTORY PATTERN REPLACEMENT` | `rename -n 's/\.jpeg$/.jpg/' *.jpeg` (Perl) or a shell loop over `mv` |
 
 ## Text and data formats
@@ -38,14 +38,14 @@ A failed script exits with status 1 and prints the error with a stack traceback.
 | Script | What it does | Command | Replaces |
 | --- | --- | --- | --- |
 | [git-log](git-log.luau) | Wrap an external command and reshape its output as JSON. | `fino git-log.luau [COUNT]` | `git log -5 --format=%h%x09%an%x09%s \| jq -R 'split("\t")'` (shell) |
-| [merged-branches](merged-branches.luau) | List local branches already merged into a base branch, and delete them on request. | `fino merged-branches.luau [--delete] [BASE]` | `git branch --merged main \| grep -v main \| xargs git branch -d` (shell) |
+| [merged-branches](merged-branches.luau) | List local branches already merged into a base branch, and delete them on request. | `fino merged-branches.luau [--delete] [BASE]` | `git branch --merged main \| grep -vE '^[*+]\|main' \| xargs git branch -d` (shell) |
 
 ## HTTP and networking
 
 | Script | What it does | Command | Replaces |
 | --- | --- | --- | --- |
 | [http-fetch](http-fetch.luau) | Fetch a URL, check the status and print one field of the JSON body. | `fino http-fetch.luau URL FIELD` | `curl -fsS --max-time 10 URL \| jq -r .name` (shell) |
-| [link-check](link-check.luau) | Request every http link in Markdown files and list the broken ones. | `fino link-check.luau FILE [FILE ...]` | `grep -oE 'https?://[^)>" ]+' *.md \| sort -u \| xargs -n1 curl -fsSIL` (shell) |
+| [link-check](link-check.luau) | Request every http link in Markdown files and list the broken ones. | `fino link-check.luau [--timeout SECONDS] FILE [FILE ...]` | `grep -ohE 'https?://[^)>" ]+' *.md \| sort -u \| xargs -n1 curl -fsSIL` (shell) |
 | [serve-dir](serve-dir.luau) | Serve a directory over HTTP on this machine, with an index of its files. | `fino serve-dir.luau [DIRECTORY] [PORT]` | `python3 -m http.server --bind 127.0.0.1 8000` (Python) |
 
 ## Concurrency and time
