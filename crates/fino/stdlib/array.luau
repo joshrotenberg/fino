@@ -15,6 +15,9 @@ local function map<T, U>(f: (T) -> U, values: {T}): {U}
 end
 
 local function filter<T>(predicate: (T) -> unknown, values: {T}): {T}
+    if type(values) ~= "table" then
+        error("array.filter second argument must be a table, got " .. type(values), 2)
+    end
     local result: {T} = {}
     for index = 1, rawlen(values) do
         local value = values[index]
@@ -26,6 +29,9 @@ local function filter<T>(predicate: (T) -> unknown, values: {T}): {T}
 end
 
 local function groupBy<T, K>(keyFor: (T) -> K, values: {T}): {[K]: {T}}
+    if type(values) ~= "table" then
+        error("array.group_by second argument must be a table, got " .. type(values), 2)
+    end
     local groups: {[K]: {T}} = {}
     for index = 1, rawlen(values) do
         local value = values[index]
