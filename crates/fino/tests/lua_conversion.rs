@@ -160,7 +160,8 @@ mod enabled {
     fn library_fill_ins_run_and_library_writes_are_reported_at_their_source() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
-        // Luau already has both members, so neither statement assigns anything.
+        // Luau already has these members, so no statement assigns anything,
+        // in a block or a function body either.
         fs::write(
             root.join("legacy.lua"),
             "-- fino: lua51\n\
@@ -168,6 +169,9 @@ mod enabled {
              table.unpack = table.unpack or unpack\n\
              ;(count)({})\n\
              table.getn = (table.getn or function(t) return #t end)\n\
+             do table.sort = table.sort end\n\
+             local function patch() os.time = os.time or error('no clock') end\n\
+             patch()\n\
              return {amount = table.getn({table.unpack({4, 5, 6})})}\n",
         )
         .unwrap();
@@ -313,6 +317,81 @@ mod enabled {
             error.contains("hint: if the table is a builtin library"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn positions_after_a_guarded_fill_in_are_those_of_the_lua_source() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let lines = [
+            "-- fino: lua51",
+            "table.unpack = table.unpack or function(t) local inside = 1 return t end; local same = 1",
+            "local unused = 1",
+            "do os.time = os.time end",
+            "local other = 2",
+            "return {}",
+        ];
+        fs::write(root.join("legacy.lua"), lines.join("\n") + "\n").unwrap();
+        // Inside a guarded statement, after it on its line, after one guard
+        // and after two.
+        let unused =
+            [(2, "inside"), (2, "same"), (3, "unused"), (5, "other")].map(|(line, name)| {
+                let column = lines[line - 1].find(&format!("local {name}")).unwrap() + 7;
+                (line, column, name)
+            });
+        let output = run(root, &["check", "legacy.lua"]);
+        assert_success(&output);
+        let shown = String::from_utf8_lossy(&output.stderr);
+        for (line, column, name) in unused {
+            let expected = format!(
+                "legacy.lua:{line}:{column}: LocalUnused: Variable '{name}' is never used; \
+                 prefix with '_' to silence\n{}\n{}^\n",
+                lines[line - 1],
+                " ".repeat(column - 1)
+            );
+            assert!(shown.contains(&expected), "{expected}\n{shown}");
+        }
+        let output = run(root, &["check", "--json", "legacy.lua"]);
+        assert_success(&output);
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let diagnostics = report["diagnostics"].as_array().unwrap();
+        let ranges: Vec<Value> = diagnostics
+            .iter()
+            .inspect(|diagnostic| assert!(diagnostic["range"].is_object(), "{diagnostic}"))
+            .filter(|diagnostic| diagnostic["code"] == "LocalUnused")
+            .map(|diagnostic| diagnostic["range"].clone())
+            .collect();
+        let expected: Vec<Value> = unused
+            .iter()
+            .map(|(line, column, name)| {
+                json!({
+                    "start": {"line": line, "column": column},
+                    "end": {"line": line, "column": column + name.len()},
+                })
+            })
+            .collect();
+        assert_eq!(ranges, expected);
+
+        // An import that cannot be resolved is reported where the Lua names it.
+        let mut lines = lines;
+        lines[4] = "local helper = require(\"./missing\")";
+        fs::write(root.join("legacy.lua"), lines.join("\n") + "\n").unwrap();
+        fs::write(root.join("main.luau"), "return require('./legacy.lua')\n").unwrap();
+        for args in [
+            &["check", "main.luau"][..],
+            &["build", "main.luau", "-o", "app"],
+            &["build", "--bytecode", "main.luau", "-o", "app"],
+        ] {
+            let output = run(root, args);
+            assert!(!output.status.success(), "{args:?}: {output:?}");
+            let shown = String::from_utf8_lossy(&output.stderr);
+            let expected = format!(
+                "legacy.lua:5:24: module \"./missing\" not found\n{}\n{}^^^^^^^^^^^\n",
+                lines[4],
+                " ".repeat(23)
+            );
+            assert!(shown.contains(&expected), "{args:?}: {shown}");
+        }
     }
 
     #[test]

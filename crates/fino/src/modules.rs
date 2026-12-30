@@ -136,7 +136,7 @@ pub(crate) struct ModuleSource {
     pub original: String,
     script: Option<ScriptStyle>,
     #[cfg(feature = "lua-conversion")]
-    converted: Option<String>,
+    converted: Option<fino_convert::ConvertedModule>,
 }
 
 #[derive(Clone, Copy)]
@@ -211,17 +211,32 @@ impl ModuleSource {
         })
     }
 
+    /// Report a problem at a span of [`Self::luau`].
     pub fn diagnostic(&self, path: &Path, span: Range<usize>, message: &str) -> String {
-        source_diagnostic(path, &self.original, span, message)
+        source_diagnostic(path, &self.original, self.original_span(span), message)
             .unwrap_or_else(|| format!("{}: {message}", path.display()))
     }
 
     pub fn luau(&self) -> &str {
         #[cfg(feature = "lua-conversion")]
         if let Some(converted) = &self.converted {
-            return converted;
+            return &converted.luau;
         }
         &self.original
+    }
+
+    /// The place in `original` that an offset in [`Self::luau`] stands for.
+    /// Conversion from Lua can add text, which moves what follows it.
+    pub fn original_offset(&self, offset: usize) -> usize {
+        #[cfg(feature = "lua-conversion")]
+        if let Some(converted) = &self.converted {
+            return converted.source_offset(offset);
+        }
+        offset
+    }
+
+    pub fn original_span(&self, span: Range<usize>) -> Range<usize> {
+        self.original_offset(span.start)..self.original_offset(span.end)
     }
 
     pub fn is_script(&self) -> bool {
@@ -269,13 +284,11 @@ fn convert_for_loading(
     path: &Path,
     source: &str,
     dialect: fino_convert::Dialect,
-) -> Result<String, String> {
-    fino_convert::convert_module(&path.to_string_lossy(), source, dialect)
-        .map(|converted| converted.luau)
-        .map_err(|error| {
-            source_diagnostic(path, source, error.span, &error.message)
-                .unwrap_or_else(|| format!("{}: {}", path.display(), error.message))
-        })
+) -> Result<fino_convert::ConvertedModule, String> {
+    fino_convert::convert_module(&path.to_string_lossy(), source, dialect).map_err(|error| {
+        source_diagnostic(path, source, error.span, &error.message)
+            .unwrap_or_else(|| format!("{}: {}", path.display(), error.message))
+    })
 }
 
 pub(crate) fn source_diagnostic(

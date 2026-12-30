@@ -448,18 +448,37 @@ fn unsupported(library: &str, name: &str, token: &Token) -> Option<Diagnostic> {
     })
 }
 
-/// Check the statements that run whenever the module loads. Returns the
-/// fill-ins to guard, each as its extent and the member it fills in, and the
-/// first assignment that cannot work. Statements inside functions and
-/// branches may never run, so those are left to fail at runtime if they do.
+/// Every fill-in, as its extent and the member it fills in.
+#[derive(Default)]
+struct FillIns(Vec<(Range<usize>, String)>);
+
+impl Visitor for FillIns {
+    fn visit_assignment(&mut self, assignment: &Assignment) {
+        if let Some((library, name)) = fills_in_existing_member(assignment)
+            && let Some(start) = assignment.start_position()
+            && let Some(end) = assignment.end_position()
+        {
+            self.0
+                .push((start.bytes()..end.bytes(), format!("{library}.{name}")));
+        }
+    }
+}
+
+/// Returns the fill-ins to guard, outermost first, and the first assignment
+/// that cannot work.
 ///
-/// A fill-in is guarded whatever its library's name refers to. The module
-/// may run after another module has put a table of its own under that name,
-/// and then the member can be missing.
+/// A fill-in is guarded wherever it is and whatever its library's name
+/// refers to. The module may run after another module has put a table of its
+/// own under that name, and then the member can be missing.
+///
+/// Other writes are checked in the statements that run whenever the module
+/// loads. Those inside functions and branches may never run, so they are
+/// left to fail at runtime if they do.
 pub(crate) fn check(ast: &Ast) -> (Vec<(Range<usize>, String)>, Option<Diagnostic>) {
+    let mut guarded = FillIns::default();
+    guarded.visit_ast(ast);
     let rebound = Rebound::find(ast);
     let mut shadowed = Vec::new();
-    let mut guarded = Vec::new();
     let mut diagnostic = None;
     for statement in ast.nodes().stmts() {
         let start = statement.start_position().map_or(0, |start| start.bytes());
@@ -480,10 +499,7 @@ pub(crate) fn check(ast: &Ast) -> (Vec<(Range<usize>, String)>, Option<Diagnosti
                 continue;
             }
             Stmt::Assignment(assignment) => {
-                if let Some((library, name)) = fills_in_existing_member(assignment)
-                    && let Some(end) = assignment.end_position()
-                {
-                    guarded.push((start..end.bytes(), format!("{library}.{name}")));
+                if fills_in_existing_member(assignment).is_some() {
                     continue;
                 }
                 assignment
@@ -503,5 +519,5 @@ pub(crate) fn check(ast: &Ast) -> (Vec<(Range<usize>, String)>, Option<Diagnosti
             diagnostic = unsupported(library, name, token);
         }
     }
-    (guarded, diagnostic)
+    (guarded.0, diagnostic)
 }

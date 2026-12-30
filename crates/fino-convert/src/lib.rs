@@ -39,9 +39,39 @@ impl FromStr for Dialect {
 pub struct ConvertedModule {
     pub luau: String,
     pub source_map: SourceMap,
+    /// The text that conversion added, in source order: where in the source
+    /// each piece went in, and how many bytes it is. Everything else in
+    /// `luau` is as long as the source text it replaces.
+    #[serde(skip)]
+    pub insertions: Vec<(usize, usize)>,
 }
 
-/// Current lowerings preserve line numbers and byte offsets outside rewritten tokens.
+impl ConvertedModule {
+    /// The offset in the source that an offset in `luau` stands for. An
+    /// offset inside added text stands for the place where the text went in.
+    pub fn source_offset(&self, generated: usize) -> usize {
+        source_offset(&self.insertions, generated)
+    }
+}
+
+/// [`ConvertedModule::source_offset`] for a module's `insertions` alone.
+pub fn source_offset(insertions: &[(usize, usize)], generated: usize) -> usize {
+    let mut added = 0;
+    for &(at, length) in insertions {
+        if generated < at + added {
+            break;
+        }
+        if generated < at + added + length {
+            return at;
+        }
+        added += length;
+    }
+    generated - added
+}
+
+/// Lowerings preserve line numbers. They preserve byte offsets as well,
+/// except after a guard added around a library fill-in. Map an offset in the
+/// generated text back with [`ConvertedModule::source_offset`].
 #[derive(Debug, Serialize)]
 pub struct SourceMap {
     pub path: String,
@@ -139,9 +169,15 @@ pub fn convert_module(
     // when the member is missing. Luau's own library has it and is read-only.
     // The guard keeps every line where it was. It goes in last and from the
     // end of the source, so that the offsets used above still hold.
-    for (statement, member) in guarded.into_iter().rev() {
-        luau.insert_str(statement.end, " end");
-        luau.insert_str(statement.start, &format!("if not {member} then "));
+    let mut insertions = Vec::new();
+    for (statement, member) in guarded {
+        insertions.push((statement.start, format!("if not {member} then ")));
+        // The space keeps `end` apart from a statement that follows directly.
+        insertions.push((statement.end, " end ".to_owned()));
+    }
+    insertions.sort_by_key(|(at, _)| *at);
+    for (at, text) in insertions.iter().rev() {
+        luau.insert_str(*at, text);
     }
     parse(&luau, LuaVersion::luau(), "unsupported Luau syntax")?;
     Ok(ConvertedModule {
@@ -152,6 +188,10 @@ pub fn convert_module(
             generated_end: source.lines().count().max(1),
             original_start: 1,
         },
+        insertions: insertions
+            .into_iter()
+            .map(|(at, text)| (at, text.len()))
+            .collect(),
     })
 }
 
@@ -571,60 +611,109 @@ mod tests {
         let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
         assert_eq!(
             result.luau,
-            "if not table.unpack then table.unpack = table.unpack or unpack end -- 5.1\n\
-             if not table.getn then table.getn = table.getn or function(t)\r\n  return #t\nend end\n\
-             if not math.pow then math[\"pow\"] = math[\"pow\"] or function(a, b) return a ^ b end end;\n\
+            "if not table.unpack then table.unpack = table.unpack or unpack end  -- 5.1\n\
+             if not table.getn then table.getn = table.getn or function(t)\r\n  return #t\nend end \n\
+             if not math.pow then math[\"pow\"] = math[\"pow\"] or function(a, b) return a ^ b end end ;\n\
              return table.unpack"
         );
-        // Every statement stays on the lines it had.
+        // Every statement stays on the lines it had, and every offset in the
+        // result maps back to where its text is in the source.
         assert_eq!(
             result.luau.matches('\n').count(),
             source.matches('\n').count()
         );
+        let added: usize = result.insertions.iter().map(|(_, length)| length).sum();
+        assert_eq!(result.luau.len(), source.len() + added);
+        assert_eq!(result.insertions.len(), 6);
+        for text in [
+            "table.unpack =",
+            "-- 5.1",
+            "table.getn =",
+            "return #t",
+            "math[",
+            "a ^ b",
+            "return table",
+        ] {
+            let generated = result.luau.find(text).unwrap();
+            assert_eq!(
+                result.source_offset(generated),
+                source.find(text).unwrap(),
+                "{text}"
+            );
+        }
+        // An offset inside a guard stands for the place the guard went in.
+        assert_eq!(result.source_offset(0), 0);
+        assert_eq!(result.source_offset(3), 0);
+        let after = result.luau.find(" end  -- 5.1").unwrap();
+        assert_eq!(
+            result.source_offset(after + 2),
+            source.find(" -- 5.1").unwrap()
+        );
+        assert_eq!(result.source_offset(result.luau.len()), source.len());
         for (source, luau) in [
             (
                 "table.unpack = (table.unpack or unpack)",
-                "if not table.unpack then table.unpack = (table.unpack or unpack) end",
+                "if not table.unpack then table.unpack = (table.unpack or unpack) end ",
             ),
             (
                 "table.unpack = table.unpack or unpack or error()",
-                "if not table.unpack then table.unpack = table.unpack or unpack or error() end",
+                "if not table.unpack then table.unpack = table.unpack or unpack or error() end ",
             ),
             (
                 "os.time = os.time",
-                "if not os.time then os.time = os.time end",
+                "if not os.time then os.time = os.time end ",
             ),
             (
                 "table -- old\n.unpack = table.unpack\n  or unpack",
-                "if not table.unpack then table -- old\n.unpack = table.unpack\n  or unpack end",
+                "if not table.unpack then table -- old\n.unpack = table.unpack\n  or unpack end ",
             ),
             // What follows a guarded statement stays a statement of its own.
             (
                 "local f = print\ntable.unpack = table.unpack or unpack\n;(f)('side')",
-                "local f = print\nif not table.unpack then table.unpack = table.unpack or unpack end\n;(f)('side')",
+                "local f = print\nif not table.unpack then table.unpack = table.unpack or unpack end \n;(f)('side')",
             ),
             (
                 "#!/usr/bin/lua\n-- fino: lua51\nos.time = os.time\nos.clock = os.clock",
-                "              \n-- fino: aot  \nif not os.time then os.time = os.time end\n\
-                 if not os.clock then os.clock = os.clock end",
+                "              \n-- fino: aot  \nif not os.time then os.time = os.time end \n\
+                 if not os.clock then os.clock = os.clock end ",
             ),
             // The guard is right whatever the name refers to when the module
             // runs, so nothing about the module has to be known to add it.
             (
                 "table = {}\ntable.unpack = table.unpack or unpack",
-                "table = {}\nif not table.unpack then table.unpack = table.unpack or unpack end",
+                "table = {}\nif not table.unpack then table.unpack = table.unpack or unpack end ",
             ),
             (
                 "local table = {}\ntable.unpack = table.unpack or 1",
-                "local table = {}\nif not table.unpack then table.unpack = table.unpack or 1 end",
+                "local table = {}\nif not table.unpack then table.unpack = table.unpack or 1 end ",
             ),
             (
                 "rawset(_G, 'table', {})\ntable.unpack = table.unpack or unpack",
-                "rawset(_G, 'table', {})\nif not table.unpack then table.unpack = table.unpack or unpack end",
+                "rawset(_G, 'table', {})\nif not table.unpack then table.unpack = table.unpack or unpack end ",
             ),
             (
                 "local t = getfenv(); t.os = {}\nos.time = os.time",
-                "local t = getfenv(); t.os = {}\nif not os.time then os.time = os.time end",
+                "local t = getfenv(); t.os = {}\nif not os.time then os.time = os.time end ",
+            ),
+            // A fill-in in a block or a function body runs too, when its
+            // block or function does.
+            (
+                "do table.sort = table.sort end",
+                "do if not table.sort then table.sort = table.sort end  end",
+            ),
+            (
+                "local function patch()\n  os.time = os.time or 1\nend",
+                "local function patch()\n  if not os.time then os.time = os.time or 1 end \nend",
+            ),
+            (
+                "table.getn = table.getn or function() os.time = os.time end",
+                "if not table.getn then table.getn = table.getn or function() \
+                 if not os.time then os.time = os.time end  end end ",
+            ),
+            // Statements with nothing between them stay apart.
+            (
+                "os.time=(os.time)os.clock=os.clock",
+                "if not os.time then os.time=(os.time) end if not os.clock then os.clock=os.clock end ",
             ),
         ] {
             let result = convert_module("legacy.lua", source, Dialect::Lua51).unwrap();
