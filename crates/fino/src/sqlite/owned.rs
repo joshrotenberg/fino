@@ -57,7 +57,9 @@ impl FileLock {
             pager
                 .pragma_update(None, "locking_mode", "EXCLUSIVE")
                 .map_err(Error::external)?;
-            super::Database::new(pager)?
+            let mut database = super::Database::new(pager)?;
+            database.fixed_journal = true;
+            database
         };
         let result = callback(&mut database)?;
         check_identity(&database.connection, self.identity, path)?;
@@ -264,7 +266,7 @@ pub(super) fn with_owned(
         sidecars(path, false, Some(&copy))?;
         // Recovery happens only on the private copy until the caller accepts the receipt.
         let preview = Connection::open(&copy).map_err(Error::external)?;
-        super::with_reader(lua, preview, validate)?;
+        super::with_reader(lua, preview, Default::default(), validate)?;
     } else {
         sidecars(path, true, None)?;
     }
