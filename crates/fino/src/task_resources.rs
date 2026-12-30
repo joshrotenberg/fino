@@ -5,7 +5,9 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use mlua::{Error, ErrorContext, Function, Lua, UserData, Value};
+use mlua::{Error, ErrorContext, Function, Lua, MultiValue, UserData};
+
+use crate::scoped_call;
 
 type Cleanup = Box<dyn FnOnce() -> mlua::Result<()> + Send>;
 
@@ -93,12 +95,12 @@ impl Drop for CloseOnDrop {
     }
 }
 
-pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<Value> {
+pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<MultiValue> {
     let owner = CloseOnDrop(ResourceOwner(Arc::new(Mutex::new(Some(
         Resources::default(),
     )))));
     let token = lua.create_userdata(owner.0.clone())?;
-    let result = run.call::<Value>(token);
+    let result = scoped_call::call::<MultiValue>(lua, &run, token);
     match (result, owner.0.close()) {
         (Err(error), Err(cleanup)) => Err(error.context(format!("task scope cleanup: {cleanup}"))),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),

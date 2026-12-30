@@ -26,6 +26,7 @@ use std::{
 use fino::{
     Entry, InlineLanguage, InterruptHandle, Interrupted, LoadedFile,
     mlua::{self, ErrorContext, Function, Lua, Table, Value},
+    scoped_call,
 };
 
 const USAGE: &str = "\
@@ -464,7 +465,9 @@ fn run_in_vm(
     let argv = arguments(lua, args)?;
     if let Some(input) = input {
         let workspace = match function {
-            Some(function) => interrupt.run(|| function.call::<Value>((&ctx, &argv)))?,
+            Some(function) => {
+                interrupt.run(|| scoped_call::call::<Value>(lua, &function, (&ctx, &argv)))?
+            }
             None => Value::Nil,
         };
         let exports = exports.map_or_else(|| lua.create_table(), Ok)?;
@@ -482,7 +485,7 @@ fn run_in_vm(
         cli_repl::install_print(lua)?;
         let tostring: Function = lua.globals().raw_get("tostring")?;
         let text = interrupt.run(|| {
-            let value: Value = function.call((ctx, argv))?;
+            let value: Value = scoped_call::call(lua, &function, (ctx, argv))?;
             interrupt.check()?;
             if value.is_nil() {
                 return Ok(None);
@@ -496,7 +499,7 @@ fn run_in_vm(
             stdout.flush()?;
         }
     } else {
-        interrupt.run(|| function.call::<()>((ctx, argv)))?;
+        interrupt.run(|| scoped_call::call::<()>(lua, &function, (ctx, argv)))?;
     }
     Ok(())
 }
@@ -612,7 +615,7 @@ fn run_project_plan(
                 let execute = || {
                     let entry = fino::load_entry(lua, file)?;
                     let (function, _) = entry_function(lua, file, entry, select)?;
-                    function.call::<()>((&ctx, arguments(lua, args)?))
+                    scoped_call::call::<()>(lua, &function, (&ctx, arguments(lua, args)?))
                 };
                 execute().with_context(|_| format!("project task {name:?}"))?;
             }

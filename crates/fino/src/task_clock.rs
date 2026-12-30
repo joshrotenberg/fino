@@ -5,7 +5,7 @@ use std::{
 
 use mlua::{Error, Function, Lua, MultiValue, Table, Value};
 
-use crate::InterruptHandle;
+use crate::{InterruptHandle, scoped_call};
 
 const MAX_SLEEP: Duration = Duration::from_millis(10);
 
@@ -18,11 +18,11 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
     let clock = lua.create_table()?;
     clock.raw_set(
         "with_resources",
-        lua.create_function(crate::task_resources::with_resources)?,
+        scoped_call::function(lua, crate::task_resources::with_resources)?,
     )?;
     clock.raw_set(
         "with_timeout",
-        lua.create_function(move |_, (seconds, callback): (Value, Function)| {
+        scoped_call::function(lua, move |lua, (seconds, callback): (Value, Function)| {
             let invalid = || Error::runtime("task timeout must be a finite, non-negative duration");
             let seconds = match seconds {
                 Value::Integer(seconds) => seconds as f64,
@@ -31,7 +31,9 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
             };
             let duration = Duration::try_from_secs_f64(seconds).map_err(|_| invalid())?;
             let deadline = Instant::now().checked_add(duration).ok_or_else(invalid)?;
-            timed_interrupt.run_until(deadline, || callback.call::<MultiValue>(()))
+            timed_interrupt.run_until(deadline, || {
+                scoped_call::call::<MultiValue>(lua, &callback, ())
+            })
         })?,
     )?;
     clock.raw_set(

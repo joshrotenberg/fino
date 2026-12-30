@@ -28,6 +28,8 @@ mod process;
 mod regex;
 mod repl;
 mod repl_text;
+#[doc(hidden)]
+pub mod scoped_call;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 mod stdlib;

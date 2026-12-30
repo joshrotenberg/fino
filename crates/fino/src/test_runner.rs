@@ -299,7 +299,7 @@ fn run_suite(
             {
                 continue;
             }
-            let result = case.call::<()>(ctx.clone());
+            let result = fino::scoped_call::call::<()>(lua, &case, ctx.clone());
             interrupt.check()?;
             let outcome = match result {
                 Ok(()) => {
