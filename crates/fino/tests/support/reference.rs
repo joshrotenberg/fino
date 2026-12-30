@@ -20,32 +20,7 @@ use full_moon::{
 /// Modules whose prose is not finished. Remove a module here when every entry
 /// is written. The test fails if a listed module is complete.
 #[allow(dead_code, reason = "only the test reads this")]
-pub const PENDING: &[&str] = &[
-    "@fino/agent",
-    "@fino/array",
-    "@fino/base64",
-    "@fino/csv",
-    "@fino/env",
-    "@fino/gzip",
-    "@fino/hash",
-    "@fino/host",
-    "@fino/http",
-    "@fino/io",
-    "@fino/jsonrpc",
-    "@fino/mcp",
-    "@fino/path",
-    "@fino/regex",
-    "@fino/sqlite",
-    "@fino/sse",
-    "@fino/task",
-    "@fino/tcp",
-    "@fino/test",
-    "@fino/time",
-    "@fino/toml",
-    "@fino/yaml",
-    "@lune/fs",
-    "@lune/process",
-];
+pub const PENDING: &[&str] = &[];
 
 pub const REGENERATE: &str = "cargo run --locked -p fino --example reference";
 
