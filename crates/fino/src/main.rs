@@ -388,6 +388,7 @@ fn with_vm<T>(
 ) -> Result<T, Box<dyn Error>> {
     let lua = Lua::new();
     lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
+    fino::freeze_builtins(&lua)?;
     if interactive {
         cli_repl::install_print(&lua)?;
     }
@@ -480,7 +481,7 @@ fn run_in_vm(
     };
     if print_result {
         cli_repl::install_print(lua)?;
-        let tostring: Function = lua.globals().raw_get("tostring")?;
+        let tostring: Function = lua.globals().get("tostring")?;
         let text = interrupt.run(|| {
             let value: Value = function.call((ctx, argv))?;
             interrupt.check()?;

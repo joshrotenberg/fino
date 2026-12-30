@@ -75,6 +75,19 @@ Use `fino ./-name.luau` to run a dash-named script explicitly. On a direct run, 
 
 In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the chunk without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](crates/fino/tests/script.rs)
 
+### Builtins are read-only
+
+`fino` freezes Luau's builtin libraries and functions before it loads a script. Luau can then call a builtin such as `math.floor` directly, keep its imports as constants and run top-level loops as native code. A script that tries to replace a builtin gets an error at the assignment.
+
+| Statement | Result |
+| --- | --- |
+| `math.floor = f` or `rawset(string, "trim", f)` | `attempt to modify a readonly table` |
+| `_G.math = t` or `_G.type = f` | `cannot assign to the builtin global 'math': Fino's builtins are read-only` |
+| `x = 5`, `math = t` or `print = f` in a module | Sets that module's own global |
+| `_G.x = 5` or `_G.print = f` | Sets a global that every module reads |
+
+The frozen names are the libraries `bit32`, `buffer`, `coroutine`, `debug`, `math`, `os`, `string`, `table`, `utf8` and `vector`, and the functions `assert`, `error`, `gcinfo`, `getfenv`, `getmetatable`, `ipairs`, `newproxy`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `typeof`, `unpack` and `xpcall`. They live in a read-only table behind `_G`. `_G.math` still reads the library, while `pairs(_G)` and `rawget(_G, name)` see only the other globals. `rawset(_G, name, value)` on a frozen name is not reported, and loaded modules keep using the builtin. To change what a builtin does, wrap it in a module and import the wrapper. [CLI and embedding tests](crates/fino/tests/builtins.rs)
+
 ### Evaluate inline and save a script
 
 `fino -e` runs a Luau chunk and prints its first non-nil result. Use a first line of `#!/usr/bin/env fino` to run the same code as a script file.
@@ -212,6 +225,8 @@ cargo run --locked --example embed
 ```
 
 The example creates a table in its own Luau VM, loads the Fino module once with `fino::load_module(&lua, path)`, and saves its exported `refresh` function. The host changes the row quantity from 4 to 6 between calls. It prints `tea 18.00` and `tea 27.00`. Both calls return the original table. The host controls its VM’s native codegen and can opt into the same process provider as the CLI through `fino::standard_context`. [Rust example](crates/fino/examples/embed.rs)
+
+A host VM keeps Luau's writable builtins, and modules in it look every builtin up at run time. Call `fino::freeze_builtins(&lua)` after installing your globals to run modules at the speed of the `fino` command under [the same rules](#builtins-are-read-only). Your later changes to other globals still reach loaded modules.
 
 On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
 

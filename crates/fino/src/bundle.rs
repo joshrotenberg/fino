@@ -468,11 +468,8 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
             }) {
                 introspection::remember(lua, &environment, &chunk_name, source)?;
             }
-            lua.load(content)
-                .set_mode(mode)
-                .set_name(chunk_name)
-                .set_environment(environment)
-                .into_function()?
+            let chunk = lua.load(content).set_mode(mode).set_name(chunk_name);
+            modules::load_chunk(lua, chunk, &environment)?
         };
         let record = &records[id];
         record.raw_set("name", module.name.as_str())?;
