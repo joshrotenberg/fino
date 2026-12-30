@@ -16,10 +16,9 @@ A file can export functions instead of using the comment. `fino FILE` calls the 
 A script ends with one of these exit statuses:
 
 - 0 when it reaches its end or returns. A returned value does not change the status, and only a script with a `#!` line prints it.
-- 1 when it raises an error that nothing catches. The message and a stack trace go to standard error. To report a failure, call `error("message", 0)`.
+- 1 when it raises an error that nothing catches. The message and a stack trace go to standard error.
 - 130 when it is interrupted with Ctrl-C on Unix.
-
-A script cannot choose another status, and there is no `os.exit`.
+- The status that it passes to `process.exit(ctx, status, message)`, which can also print a message without a stack trace. [`process`](process.md) describes it. There is no `os.exit`.
 
 ## arguments
 

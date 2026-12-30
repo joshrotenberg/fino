@@ -118,7 +118,7 @@ pears	4
 
 Writes `text` to standard error as it is, without a line ending. Use it for messages and progress that must not mix with the output of the script. The text is sent at once. Raises when `text` is not a string or when standard error is closed.
 
-Writing to standard error does not make the script fail. Its exit status stays 0 unless an error is raised.
+Writing to standard error does not make the script fail. Its exit status stays 0 unless an error is raised or the script calls `process.exit`.
 
 ```luau
 --!strict

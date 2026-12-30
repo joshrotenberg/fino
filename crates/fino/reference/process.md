@@ -1,6 +1,6 @@
 Run other programs, pass them input and read their output.
 
-`process.id` works everywhere. The other functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
+`process.exit` ends the script with a status of your choice. `process.id` and `process.exit` work everywhere. The other functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
 
 Choose by what you need. `process.run` starts a program, waits for it and returns its output. `process.shell` does the same for a line of shell code. `process.spawn` starts a program that keeps running while the script talks to it. A program that exits with a failure is a normal result: check `result.success`. An error is raised only when the program cannot start, passes a limit or a deadline, or when an argument is invalid.
 
@@ -290,6 +290,52 @@ print((pcall(process.id, fake)))
 ```text
 true	false
 false
+```
+
+## exit
+
+Ends the script with an exit status, a whole number from 0 to 255. `message` goes to standard error, without a stack trace, and with a line break added unless it ends in one. Nothing runs after the call, also when `status` is 0.
+
+A script that reaches its end exits with 0 and one that raises an error exits with 1, so use `process.exit` for another status, or to report a failure without a stack trace.
+
+Task scopes around the call close first, as they do for an error: their tasks and programs stop and their connections close. Open SQLite transactions roll back.
+
+`pcall` does not stop an exit. The code after that `pcall` does not run either, so do not put clean-up there. Use a `task.scope` for it.
+
+For the type checker, a bare call is not the end of a function. Write `return process.exit(...)`, or `value or process.exit(...)`, when the code after it relies on a value that is not `nil`, as the example does.
+
+Under `fino test`, an exit fails the test that calls it, whatever its status, and the next test runs.
+
+Raises when `status` or `message` is not valid.
+
+```luau status=2
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+
+local function count(text: string?): number
+    local number = tonumber(text or "")
+    if number == nil then
+        return process.exit(ctx, 2, "usage: example.luau COUNT")
+    end
+    return number
+end
+
+print("start")
+pcall(function()
+    print(string.rep("fino ", count(argv[1])))
+end)
+print("this line does not run")
+```
+
+```text
+start
+```
+
+```text stderr
+usage: example.luau COUNT
 ```
 
 ## type RunOptions

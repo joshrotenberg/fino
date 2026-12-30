@@ -1,6 +1,6 @@
 Read environment variables.
 
-A script can read variables by name. It cannot list them and cannot change its own. To give a program other variables, use the `env` option of `process.run` or `process.spawn`.
+A script can read variables by name and list their names. It cannot change its own. To give a program other variables, use the `env` option of `process.run` or `process.spawn`.
 
 ## get
 
@@ -24,5 +24,31 @@ print(path ~= nil and path ~= "")
 
 ```text
 8080
+true
+```
+
+## names
+
+Returns the names of all environment variables as a sorted array. It does not return their values: pass a name to `env.get` for that. The order is the byte order of the names, so capital letters come first.
+
+Raises when a name in the environment is empty, contains `=` or is not UTF-8. A program that embeds Fino can leave this function out, and then the call raises too.
+
+```luau
+--!strict
+-- fino: script
+local env = require("@fino/env")
+local host = require("@fino/host")
+local ctx = host.arguments(...)
+
+local names = env.names(ctx)
+print(table.find(names, "PATH") ~= nil)
+for _, name in names do
+    if string.sub(name, 1, 7) == "MY_APP_" then
+        print(name, env.get(ctx, name))
+    end
+end
+```
+
+```text
 true
 ```

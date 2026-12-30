@@ -357,9 +357,10 @@ A connection that can only read, from `with_read_only` and the `validate` callba
 
 ## type OpenOptions
 
-Options for `sqlite.with_open` and `sqlite.with_read_only`. An unknown key raises an error. `fino check` refuses a plain `{}` here in strict mode, so leave out empty options or write `local options: sqlite.OpenOptions = {}` first.
+Options for `sqlite.with_open` and `sqlite.with_read_only`. An unknown key raises an error. `fino check` refuses a plain `{}` here in strict mode, so leave out empty options or write `local options: sqlite.OpenOptions = {}` first. Do the same for a table with both options, because the checker can miss a wrong value in a table that is written in the call.
 
 - `busy_timeout_ms`: how long a statement waits for a lock that another connection holds, in milliseconds. `0` does not wait. Default 5000.
+- `synchronous`: how often SQLite waits until the disk has the data. Default `"full"`. `"normal"` waits less often. Use it with the journal mode `"wal"`: the file stays consistent, but a power loss or a crash of the system can undo the last commits. A crash of the script alone loses no commit. In the journal mode `"delete"`, a power loss can in rare cases damage the file. The setting belongs to the connection, so pass it each time.
 
 ## type TransactionOptions
 

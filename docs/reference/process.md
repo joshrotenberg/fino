@@ -8,7 +8,7 @@ Run other programs, pass them input and read their output.
 local process = require("@fino/process")
 ```
 
-`process.id` works everywhere. The other functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
+`process.exit` ends the script with a status of your choice. `process.id` and `process.exit` work everywhere. The other functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
 
 Choose by what you need. `process.run` starts a program, waits for it and returns its output. `process.shell` does the same for a line of shell code. `process.spawn` starts a program that keeps running while the script talks to it. A program that exits with a failure is a normal result: check `result.success`. An error is raised only when the program cannot start, passes a limit or a deadline, or when an argument is invalid.
 
@@ -23,6 +23,7 @@ A program is given as an array of its name and arguments. No shell reads them, s
 - [`process.id`](#processid): Returns the process ID of the program that runs the script.
 - [`process.parent_id`](#processparent_id): Returns the process ID of the parent, which is the program that started this one.
 - [`process.alive`](#processalive): Returns whether a process with this ID exists now.
+- [`process.exit`](#processexit): Ends the script with an exit status, a whole number from 0 to 255.
 - Types: [`RunOptions`](#type-runoptions), [`RunResult`](#type-runresult), [`SpawnOptions`](#type-spawnoptions), [`Child`](#type-child), [`SignalName`](#type-signalname), [`ExitStatus`](#type-exitstatus), [`Pipeline`](#type-pipeline), [`PtyOptions`](#type-ptyoptions), [`Pty`](#type-pty)
 
 ## process.run
@@ -413,6 +414,62 @@ true	false
 false
 ```
 
+## process.exit
+
+```luau
+process.exit(ctx: ExitContext, status: number, message: string?): never
+```
+
+Ends the script with an exit status, a whole number from 0 to 255. `message` goes to standard error, without a stack trace, and with a line break added unless it ends in one. Nothing runs after the call, also when `status` is 0.
+
+A script that reaches its end exits with 0 and one that raises an error exits with 1, so use `process.exit` for another status, or to report a failure without a stack trace.
+
+Task scopes around the call close first, as they do for an error: their tasks and programs stop and their connections close. Open SQLite transactions roll back.
+
+`pcall` does not stop an exit. The code after that `pcall` does not run either, so do not put clean-up there. Use a `task.scope` for it.
+
+For the type checker, a bare call is not the end of a function. Write `return process.exit(...)`, or `value or process.exit(...)`, when the code after it relies on a value that is not `nil`, as the example does.
+
+Under `fino test`, an exit fails the test that calls it, whatever its status, and the next test runs.
+
+Raises when `status` or `message` is not valid.
+
+Example (ends with exit status 2):
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+
+local function count(text: string?): number
+    local number = tonumber(text or "")
+    if number == nil then
+        return process.exit(ctx, 2, "usage: example.luau COUNT")
+    end
+    return number
+end
+
+print("start")
+pcall(function()
+    print(string.rep("fino ", count(argv[1])))
+end)
+print("this line does not run")
+```
+
+Output:
+
+```text
+start
+```
+
+Standard error:
+
+```text
+usage: example.luau COUNT
+```
+
 ## Types
 
 ### type RunOptions
@@ -564,6 +621,7 @@ type Scope = {
 - `PipelineContext`: `ctx.process.pipeline`
 - `PtyContext`: `ctx.process.spawn_pty`
 - `IdentityContext`: `ctx.process.id`, `ctx.process.parent_id`, `ctx.process.alive`
+- `ExitContext`: `ctx.process.exit`
 
 A program that embeds Fino supplies values of these types through its own `ctx`. Scripts do not use them.
 

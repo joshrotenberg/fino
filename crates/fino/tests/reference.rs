@@ -195,6 +195,9 @@ fn a_block_that_no_test_reads_is_refused() {
         "luau platforms=unix",
         "luau platforms=unix reason=\"\"",
         "luau reason=\"why\"",
+        "luau status=0",
+        "luau status=256",
+        "text status=2",
     ] {
         let extra = format!("{script}\n{output}\n```{fence}\nprint(1)\n```\n");
         let (_, problems) = examples_in("fs", &extra);
@@ -320,12 +323,13 @@ fn try_example(example: &Example) -> Result<(), String> {
     args.extend(example.args.iter().map(String::as_str));
     let output = fino(dir.path(), example, &args);
     let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
-    if output.status.success() && stdout == example.stdout && stderr == example.stderr {
+    let status = output.status.code() == Some(example.status.into());
+    if status && stdout == example.stdout && stderr == example.stderr {
         return Ok(());
     }
     Err(format!(
-        "{}\nexpected output:\n{}\nactual output:\n{stdout}\nexpected standard error:\n{}\nactual standard error:\n{stderr}",
-        output.status, example.stdout, example.stderr
+        "{}, expected status {}\nexpected output:\n{}\nactual output:\n{stdout}\nexpected standard error:\n{}\nactual standard error:\n{stderr}",
+        output.status, example.status, example.stdout, example.stderr
     ))
 }
 

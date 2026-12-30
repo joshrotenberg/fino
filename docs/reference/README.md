@@ -54,7 +54,7 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [jsonrpc](jsonrpc.md): Encode, decode and validate JSON-RPC 2.0 messages. Exports `encode`, `decode`.
 - [mcp](mcp.md): Call tools on Model Context Protocol servers. Exports `with_stdio`, `with_http`, `failure`.
 - [path](path.md): Join, normalize and split file paths as text, without touching the disk. Exports `join`, `normalize`, `basename`, `dirname`.
-- [process](process.md): Run other programs, pass them input and read their output. Exports `run`, `shell`, `spawn`, `spawn_shell`, `pipeline`, `spawn_pty`, `id`, `parent_id`, `alive`.
+- [process](process.md): Run other programs, pass them input and read their output. Exports `run`, `shell`, `spawn`, `spawn_shell`, `pipeline`, `spawn_pty`, `id`, `parent_id`, `alive`, `exit`.
 - [regex](regex.md): Search text with regular expressions. Exports `find`.
 - [sqlite](sqlite.md): Open, query and change SQLite databases. Exports `null`, `integer`, `with_open`, `with_snapshot`, `with_read_only`, `with_owned_file`, `failure`.
 - [sse](sse.md): Read a stream of server-sent events over HTTP. Exports `open`.

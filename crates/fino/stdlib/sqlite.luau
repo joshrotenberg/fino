@@ -19,7 +19,15 @@ export type Transaction = Statements & {
     read set_user_version: (Transaction, number) -> (),
 }
 -- busy_timeout_ms: how long to wait for a lock held elsewhere. Default 5000, 0 fails at once.
-export type OpenOptions = {read busy_timeout_ms: number?}
+-- synchronous: how often SQLite syncs the file to disk. Default "full".
+export type OpenOptions = {
+    read busy_timeout_ms: number?,
+    read synchronous: ("normal" | "full")?,
+}
+-- The checker rejects a literal that leaves out an optional field when the function has a generic pack (#302).
+-- The extra shapes let a call pass one option without naming the other. Their cost: in a literal that sets
+-- both, the checker accepts a wrong type for one of them. The call then raises an error.
+type OpenArgument = OpenOptions | {read busy_timeout_ms: number?} | {read synchronous: ("normal" | "full")?}
 -- mode "immediate" takes the write lock at the start, so a read followed by a write cannot fail on the lock upgrade.
 export type TransactionOptions = {read mode: ("deferred" | "immediate")?}
 -- busy: another connection holds the lock, retry the whole call. locked: a conflict inside one connection or a shared cache.
@@ -59,24 +67,24 @@ local function integer(decimal: string): Integer
     return table.freeze(value)
 end
 
-local function withOpen<R...>(ctx: Context, path: string, use: (Connection) -> (R...), options: OpenOptions?): (R...)
+local function withOpen<R...>(ctx: Context, path: string, use: (Connection) -> (R...), options: OpenArgument?): (R...)
     check(ctx, "sqlite", "sqlite.with_open", true)
     local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
     -- A provider written before the options existed takes exactly two arguments.
     if options == nil then
         return provider.with_open(path, use)
     end
-    return provider.with_open(path, use, options)
+    return provider.with_open(path, use, options :: OpenOptions)
 end
 
-local function withReadOnly<R...>(ctx: Context, path: string, use: (Reader) -> (R...), options: OpenOptions?): (R...)
+local function withReadOnly<R...>(ctx: Context, path: string, use: (Reader) -> (R...), options: OpenArgument?): (R...)
     check(ctx, "sqlite", "sqlite.with_read_only", true)
     local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
     local open = assert(provider.with_read_only, "host does not provide a read-only SQLite opener")
     if options == nil then
         return open(path, use)
     end
-    return open(path, use, options)
+    return open(path, use, options :: OpenOptions)
 end
 
 local function failure(ctx: Context, err: unknown): Failure?
