@@ -29,25 +29,35 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import fetch
-import page
-
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # so that `python3 -I scoreboard.py` finds the two modules beside it
+
+import fetch  # noqa: E402
+import page  # noqa: E402
+
 PROGRAMS = HERE / "programs"
 SUPPORT = HERE / "support"
+RESULTS_SCHEMA = 2  # version of results.json; the page reads only its own
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 KEY_VALUE = re.compile(r"(?<!\S)([a-z_]+)=(\S+)")
 
+# An HTTP run in which more than this share of the requests ended in a socket
+# error (failed connect, read or write, or a timeout) is a failure, not a throughput.
+HTTP_ERROR_LIMIT = 0.01
+
 GROUPS = [
     ("start", "Start", "A script that prints one line, started cold 200 times."),
-    ("http", "HTTP", "TechEmpower plaintext and JSON responses under wrk, two client threads, every response checked."),
+    ("http", "HTTP", "TechEmpower plaintext and JSON responses under wrk, two client threads, every response checked."
+                     f" A run with socket errors on more than {HTTP_ERROR_LIMIT:.0%} of its requests fails."),
     ("tasks", "Tasks", "Spawn N tasks that each yield to the scheduler twice."),
-    ("vm", "VM", "CPU-bound Luau: three micro loops and upstream Luau's own benchmark suite."),
+    ("vm", "VM", "CPU-bound Luau: three micro loops and upstream Luau's own benchmark suite."
+                 " A runtime needs every compared program of the suite to get a mean."),
     ("json", "JSON", "Decode and encode three nativejson-benchmark documents with the built-in JSON module."),
     ("io", "Files and processes", "Whole-file reads and writes, a large directory listing and process spawning."),
 ]
@@ -96,7 +106,7 @@ class Settings:
         return Settings(
             quick=True, reps=1, start_rounds=1, start_runs=10, start_warmup=3, rss_runs=3,
             http_seconds=2, http_warmup_seconds=0, http_runs=1, http_connections=[8, 64, 1024], http_threads=2,
-            task_reps=1, task_timeout=20.0, timeout=60.0,
+            task_reps=1, task_timeout=120.0, timeout=60.0,  # the tasks limit is the full run's
             bench_launches=1, bench_inner_runs=1, bench_timeout=30.0, json_iterations=1,
         )
 
@@ -225,21 +235,57 @@ def kill_group(process: subprocess.Popen) -> None:
             continue
 
 
+OUTPUT_LIMIT = 4 << 20  # bytes of a program's output that are kept
+
+
+class Capture(threading.Thread):
+    """Read a pipe to its end, keeping the first OUTPUT_LIMIT bytes. A program
+    that fails in a loop can print gigabytes; they are read and dropped."""
+
+    def __init__(self, pipe):
+        super().__init__(daemon=True)
+        self.pipe, self.chunks, self.size = pipe, [], 0
+        self.start()
+
+    def run(self) -> None:
+        for chunk in iter(lambda: self.pipe.read1(1 << 16), b""):
+            room = OUTPUT_LIMIT - self.size
+            if room > 0:
+                self.chunks.append(chunk[:room])
+            self.size += len(chunk)
+
+    def text(self) -> str:
+        self.join(timeout=5)
+        return ANSI.sub("", b"".join(self.chunks).decode("utf-8", "replace"))
+
+    def said(self, limit: int = 300) -> str:
+        """The output as one line for a failure message. When output was
+        dropped, the kept part ends mid-stream, so only its start is quoted."""
+        if self.size <= OUTPUT_LIMIT:
+            return tail(self.text(), limit)
+        return f"{tail(self.text()[:limit * 2 // 3], limit)} … ({self.size:,} bytes of output; only the start was kept)"
+
+
 def run_program(runtime: Runtime, script: Path, args: list, timeout: float, cwd: Path) -> Outcome:
     """Run one program to completion; parse `key=value` tokens from its output."""
     started = time.perf_counter()
     process = subprocess.Popen(runtime.argv(script, args), cwd=cwd, env=child_env(runtime), stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    capture = Capture(process.stdout)
     try:
-        raw, _ = process.communicate(timeout=timeout)
+        process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         kill_group(process)
-        process.communicate()
-        return Outcome("timeout", f"no result within {timeout:g} s", wall=timeout)
+        said = capture.said(200)
+        return Outcome("timeout", f"no result within {timeout:g} s" + (f"; it printed: {said}" if said else ""),
+                       wall=timeout)
+    finally:
+        if process.poll() is None:  # the harness itself is being stopped
+            kill_group(process)
     wall = time.perf_counter() - started
-    output = ANSI.sub("", raw.decode("utf-8", "replace"))
+    output = capture.text()
     if process.returncode != 0:
-        return Outcome("failed", f"exit {process.returncode}: {tail(output)}", wall, output=output)
+        return Outcome("failed", f"exit {process.returncode}: {capture.said()}", wall, output=output)
     return Outcome("ok", wall=wall, values=dict(KEY_VALUE.findall(output)), output=output)
 
 
@@ -288,13 +334,21 @@ class Row:
         self.samples: dict[str, list[float]] = {}
         self.cells: dict[str, dict] = {}
         self.extra: dict[str, dict[str, list[float]]] = {}
+        self.totals: dict[str, dict[str, float]] = {}
 
-    def add(self, runtime_id: str, value: float, **extra: float) -> None:
+    def add(self, runtime_id: str, value: float, totals: dict[str, float] | None = None, **extra: float) -> None:
+        """Record one sample. `extra` values are summarized by their median,
+        `totals` by their sum over the samples."""
         self.samples.setdefault(runtime_id, []).append(value)
         for name, number in extra.items():
             self.extra.setdefault(runtime_id, {}).setdefault(name, []).append(number)
+        for name, number in (totals or {}).items():
+            sums = self.totals.setdefault(runtime_id, {})
+            sums[name] = sums.get(name, 0) + number
 
     def mark(self, runtime_id: str, status: str, reason: str) -> None:
+        """Give the runtime no result on this row. Samples it already has are
+        dropped: a row is the median of a complete set of runs or nothing."""
         self.cells[runtime_id] = {"status": status, "reason": reason}
         self.samples.pop(runtime_id, None)
 
@@ -306,15 +360,13 @@ class Row:
             cell = {"status": "ok", **summarize(samples), "samples": samples}
             for name, numbers in self.extra.get(runtime_id, {}).items():
                 cell[name] = statistics.median(numbers)
+            cell.update(self.totals.get(runtime_id, {}))
+            if "socket_errors" in cell:
+                cell["socket_error_rate"] = socket_error_rate(cell["responses"], cell["socket_errors"])
             self.cells[runtime_id] = cell
         for runtime in runtimes:
             cell = self.cells.setdefault(runtime.id, {"status": "unsupported", "reason": "not measured"})
-            expected = expectation_for(expectations, self.id, runtime)
-            if expected is not None:
-                if cell["status"] in ("failed", "timeout"):
-                    cell["expected"] = expected["reason"]
-                elif cell["status"] == "ok":
-                    cell["unexpected_pass"] = expected["reason"]
+            judge_expectation(cell, expectation_for(expectations, self.id, runtime))
         result = {"id": self.id, "group": self.group, "title": self.title, "unit": self.unit, "better": self.better,
                   "detail": self.detail, "cells": self.cells}
         rank(result, runtimes)
@@ -322,6 +374,8 @@ class Row:
 
 
 def expectation_for(expectations: list[dict], row_id: str, runtime: Runtime) -> dict | None:
+    """The manifest's expected-failure entry for this row and runtime, if any.
+    An entry for `fino` covers every Fino column."""
     names = {runtime.id, "fino" if runtime.role == "fino" else runtime.id}
     for entry in expectations:
         if entry["runtime"] in names and fnmatch.fnmatchcase(row_id, entry["row"]):
@@ -329,17 +383,54 @@ def expectation_for(expectations: list[dict], row_id: str, runtime: Runtime) -> 
     return None
 
 
+def expectation_matches(entry: dict, status: str, reason: str) -> bool:
+    """True when a failure is the one the entry describes: the same outcome
+    (`status`, when the entry names one) and a reason that contains the
+    entry's `match` regular expression (when it has one)."""
+    if "status" in entry and entry["status"] != status:
+        return False
+    return "match" not in entry or re.search(entry["match"], reason) is not None
+
+
+def judge_expectation(cell: dict, entry: dict | None) -> None:
+    """Label a cell against its expected-failure entry.
+
+    `expected`: it failed the way the entry says. `expected_differs`: it
+    failed, but not that way, so the failure counts as unexpected.
+    `unexpected_pass`: the entry is there and the cell has a result."""
+    if entry is None:
+        return
+    if cell["status"] in ("failed", "timeout"):
+        known = expectation_matches(entry, cell["status"], cell.get("reason", ""))
+        cell["expected" if known else "expected_differs"] = entry["reason"]
+    elif cell["status"] == "ok":
+        cell["unexpected_pass"] = entry["reason"]
+
+
+def is_unexpected(cell: dict) -> bool:
+    """A failure or a timeout that the manifest does not list as known."""
+    return cell["status"] in ("failed", "timeout") and "expected" not in cell
+
+
 def rank(row: dict, runtimes: list[Runtime]) -> None:
     """Compute the leader, each cell's distance from it and the noise flags.
 
+    Only cells with a result are ranked. A cell that failed or timed out has
+    no median, is never the leader and gets no distance; nothing about it
+    changes how the other cells are ranked against each other.
+
     The leader is the best median among Fino and the contenders; reference
-    columns are compared with it but cannot lead. `vs_first` is how many
-    times worse than the leader a cell is (1.0 for the leader, below 1.0 for
-    a reference column that beats it). Two cells are "within noise" of each
-    other when their spreads overlap.
+    columns are compared with it but cannot lead. `leaders` lists every Fino
+    or contender column whose median equals the best one, so a tie shows more
+    than one first place; `leader` is the first of them in column order.
+    `vs_first` is how many times worse than the leader a cell is (1.0 for
+    the leader, below 1.0 for a reference column that beats it). Two cells
+    are "within noise" of each other when their spreads overlap.
     """
     lower = row["better"] == "lower"
-    ok = {rid: cell for rid, cell in row["cells"].items() if cell["status"] == "ok"}
+    order = [runtime.id for runtime in runtimes]
+    ok = {rid: row["cells"][rid] for rid in order + sorted(set(row["cells"]) - set(order))
+          if rid in row["cells"] and row["cells"][rid]["status"] == "ok"}
     roles = {runtime.id: runtime.role for runtime in runtimes}
 
     def best(candidates: list[str]) -> str | None:
@@ -347,13 +438,16 @@ def rank(row: dict, runtimes: list[Runtime]) -> None:
             return None
         return (min if lower else max)(candidates, key=lambda rid: ok[rid]["median"])
 
-    leader = best([rid for rid in ok if roles.get(rid) in ("fino", "contender")])
+    contenders = [rid for rid in ok if roles.get(rid) in ("fino", "contender")]
+    leader = best(contenders)
     row["leader"] = leader
+    row["leaders"] = []
     row["leader_overall"] = best(list(ok))
     row["within_noise"] = None
     if leader is None:
         return
     first = ok[leader]
+    row["leaders"] = [rid for rid in contenders if ok[rid]["median"] == first["median"]]
     contested = False
     judged = first["n"] >= 2
     for rid, cell in ok.items():
@@ -361,7 +455,7 @@ def rank(row: dict, runtimes: list[Runtime]) -> None:
             ratio = cell["median"] / first["median"] if lower else first["median"] / cell["median"]
             cell["vs_first"] = ratio
             cell["within_5pct"] = ratio <= 1.05
-        if rid == leader:
+        if rid in row["leaders"]:
             continue
         if cell["n"] >= 2 and first["n"] >= 2:
             overlap = cell["low"] <= first["high"] and first["low"] <= cell["high"]
@@ -389,6 +483,7 @@ class Context:
     rows: list[Row] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    unexpected_passes: list[str] = field(default_factory=list)
     unsupported: dict = field(default_factory=dict)
     upstream: dict | None = None
     upstream_filter: str | None = None
@@ -404,7 +499,10 @@ class Context:
 
 
 def plural(number: int, noun: str) -> str:
-    return f"{number:,} {noun}" if number == 1 else f"{number:,} {noun}{'es' if noun.endswith('s') else 's'}"
+    """`1 run`, `3 runs`, `7 launches`, `5 passes`."""
+    if number == 1:
+        return f"{number:,} {noun}"
+    return f"{number:,} {noun}{'es' if noun.endswith(('s', 'x', 'z', 'ch', 'sh')) else 's'}"
 
 
 def rotated(items: list, by: int) -> list:
@@ -549,6 +647,27 @@ HTTP_TESTS = {
     "plaintext": ("Plaintext", "text/plain"),
     "json": ("JSON", "application/json"),
 }
+
+def socket_error_rate(responses: float, errors: float) -> float:
+    """Socket errors as a share of the requests wrk attempted."""
+    attempted = responses + errors
+    return errors / attempted if attempted else 0.0
+
+
+def socket_errors(result: dict) -> tuple[int, str | None]:
+    """Count the socket errors of one wrk run. Returns (errors, problem); the
+    problem is set when they are above HTTP_ERROR_LIMIT, and the run then
+    counts as a failure instead of a throughput."""
+    kinds = {"connect": result["connect_errors"], "read": result["read_errors"],
+             "write": result["write_errors"], "timeout": result["timeouts"]}
+    errors = sum(kinds.values())
+    share = socket_error_rate(result["responses"], errors)
+    if share <= HTTP_ERROR_LIMIT:
+        return errors, None
+    listed = ", ".join(f"{number:,} {kind}" for kind, number in kinds.items() if number)
+    rate = result["responses"] / (result["duration_us"] / 1e6)
+    return errors, (f"{errors:,} socket errors ({listed}) against {result['responses']:,} responses: {share:.1%} of the"
+                    f" requests, above the {HTTP_ERROR_LIMIT:.0%} limit; the {rate:,.0f} req/s it reached is not ranked")
 
 
 def free_port() -> int:
@@ -710,10 +829,13 @@ def http_once(ctx: Context, wrk: str, runtime: Runtime, script: Path, test: str,
         problem, _ = check_response(server.port, test)
         if problem:
             return f"after the run: {problem}"
-        errors = result["connect_errors"] + result["read_errors"] + result["write_errors"] + result["timeouts"]
+        errors, problem = socket_errors(result)
+        if problem:
+            return problem
         row.add(runtime.id, result["responses"] / (result["duration_us"] / 1e6),
+                totals={"socket_errors": errors, "responses": result["responses"]},
                 p50_seconds=result["p50_us"] / 1e6, p99_seconds=result["p99_us"] / 1e6,
-                socket_errors=float(errors), server_rss_bytes=server.peak_rss() or 0.0)
+                server_rss_bytes=server.peak_rss() or 0.0)
         return None
     except (OSError, RuntimeError, http.client.HTTPException, subprocess.TimeoutExpired) as error:
         return f"{type(error).__name__}: {error}"
@@ -941,86 +1063,142 @@ def group_upstream(ctx: Context) -> None:
     summarize_upstream(ctx, row, programs, suite_runtimes, samples, failures, index["held_back"])
 
 
-def summarize_upstream(ctx: Context, row: Row, programs: list[str], suite_runtimes: list[Runtime],
-                       samples: dict, failures: dict, held_back: int) -> None:
-    """Turn per-program samples into the suite row and the per-program table.
+SUITE_ROW = "luau-bench:"  # prefix of a suite program in an expected-failure entry
 
-    A program "runs standalone" when the stock `luau` CLI completes it (when
-    that reference is absent: when any runtime does). Only those programs
-    count. The suite row is the geometric mean of the per-benchmark medians
-    over the benchmarks that every suite runtime completed, so each column
-    is a mean over the same set."""
-    ids = [runtime.id for runtime in suite_runtimes]
-    reference = "luau" if "luau" in ids else None
-    standalone, excluded = [], {}
+
+def suite_summary(ids: list[str], reference: str | None, programs: list[str], samples: dict, failures: dict,
+                  not_compared: set[str]) -> dict:
+    """Turn per-program samples into the suite cells and the per-benchmark table.
+
+    `samples[program][runtime][benchmark]` is a list of seconds for a runtime
+    that completed the program; `failures[program][runtime]` is
+    `{"status": "failed" | "timeout", "reason": ...}` for one that did not.
+
+    Which programs are compared is settled without looking at how the ranked
+    runtimes did:
+
+    - A program "runs standalone" unless the stock `luau` CLI fails it. A
+      timeout of the reference is not evidence that the program needs a
+      harness, so such a program stays in and the reference has a timeout.
+      Without the reference, a program is dropped only when every runtime
+      failed it and none merely timed out.
+    - `not_compared` holds the standalone programs the manifest lists as a
+      known failure of some runtime. They are run and reported, and left out
+      of the mean for every runtime alike.
+
+    A runtime is ranked only if it completed every compared program, with the
+    same benchmarks as the reference. Its cell is then the geometric mean of
+    its per-benchmark medians over all compared benchmarks, so every ranked
+    column is a mean over the same set. A runtime that failed or timed out
+    on any compared program gets no mean: its cell says how many programs it
+    did not complete. Failing can therefore never improve a column's place.
+    """
+    standalone, not_standalone = [], {}
     for path in programs:
+        outcomes = failures.get(path, {})
         if reference is not None:
-            runs = reference in samples[path]
-            why = failures[path].get(reference, {}).get("reason", "")
+            dropped = outcomes.get(reference, {}).get("status") == "failed"
+            why = outcomes.get(reference, {}).get("reason", "")
         else:
-            runs = bool(samples[path])
-            why = "no runtime completed it"
-        if runs:
+            dropped = bool(ids) and all(outcomes.get(rid, {}).get("status") == "failed" for rid in ids)
+            why = "every runtime failed it"
+        if dropped:
+            not_standalone[path] = why
+        else:
             standalone.append(path)
-        else:
-            excluded[path] = why
+    compared = [path for path in standalone if path not in not_compared]
 
-    benchmarks = []  # one entry per (program, description)
+    benchmarks = []  # one entry per (program, benchmark name)
     failed: dict[str, dict[str, dict]] = {rid: {} for rid in ids}
     for path in standalone:
-        expected = sorted(samples[path][reference]) if reference else sorted(
-            {name for per_runtime in samples[path].values() for name in per_runtime})
+        done = {rid: per for rid, per in samples.get(path, {}).items() if rid in ids and rid not in failures.get(path, {})}
+        if reference in done:
+            names = sorted(done[reference])
+        else:
+            names = sorted({name for per_runtime in done.values() for name in per_runtime})
         for rid in ids:
-            if rid in failures[path]:
-                failed[rid][path] = failures[path][rid]
-            elif rid in samples[path] and sorted(samples[path][rid]) != expected:
+            if rid in failures.get(path, {}):
+                failed[rid][path] = dict(failures[path][rid])
+            elif rid not in done:
+                failed[rid][path] = {"status": "failed", "reason": "was not run"}
+            elif sorted(done[rid]) != names:
                 failed[rid][path] = {"status": "failed", "reason": "reported a different set of benchmarks"}
-                del samples[path][rid]
-        for description in expected:
-            cells = {}
-            for rid in ids:
-                if rid in samples[path] and description in samples[path][rid]:
-                    cells[rid] = summarize(samples[path][rid][description])
-            benchmarks.append({"program": path, "name": description, "cells": cells})
+                del done[rid]
+        for name in names:
+            cells = {rid: summarize(done[rid][name]) for rid in ids if rid in done}
+            benchmarks.append({"program": path, "name": name, "compared": path in compared, "cells": cells})
 
-    common = [entry for entry in benchmarks if all(rid in entry["cells"] for rid in ids)]
+    in_mean = [entry for entry in benchmarks if entry["compared"]]
+    cells = {}
+    for rid in ids:
+        missed = [path for path in compared if path in failed[rid]]
+        counts = {"programs_compared": len(compared), "programs_missed": len(missed),
+                  "programs_passed": len(standalone) - len(failed[rid]), "programs_failed": len(failed[rid])}
+        if missed:
+            timeouts = sum(1 for path in missed if failed[rid][path]["status"] == "timeout")
+            parts = [text for text in (f"{timeouts} timed out" if timeouts else "",
+                                       f"{len(missed) - timeouts} failed" if len(missed) - timeouts else "") if text]
+            listed = ", ".join(missed[:5]) + (" ..." if len(missed) > 5 else "")
+            cells[rid] = {"status": "timeout" if timeouts == len(missed) else "failed",
+                          "reason": f"did not complete {len(missed)} of the {len(compared)} compared programs"
+                                    f" ({', '.join(parts)}), so it has no mean: {listed}", **counts}
+        elif not in_mean:
+            cells[rid] = {"status": "skipped", "reason": "no program to compare", **counts}
+        else:
+            def geomean(key: str) -> float:
+                return math.exp(sum(math.log(max(entry["cells"][rid][key], 1e-9)) for entry in in_mean) / len(in_mean))
+            cells[rid] = {"status": "ok", "n": min(entry["cells"][rid]["n"] for entry in in_mean),
+                          "median": geomean("median"), "low": geomean("low"), "high": geomean("high"),
+                          "min": geomean("min"), "max": geomean("max"), **counts}
+    return {"standalone": standalone, "not_standalone": not_standalone, "compared": compared,
+            "not_compared": [path for path in standalone if path in not_compared],
+            "benchmarks": benchmarks, "benchmarks_in_mean": len(in_mean), "failed": failed, "cells": cells}
 
-    def geomean(rid: str, key: str) -> float:
-        return math.exp(sum(math.log(max(entry["cells"][rid][key], 1e-9)) for entry in common) / len(common))
 
-    row.detail = (f"geometric mean over the {len(common)} benchmarks every Luau runtime completed,"
-                  f" of {len(benchmarks)} from {len(standalone)} standalone programs;"
-                  f" {plural(ctx.settings.bench_launches, 'launch')} of {plural(ctx.settings.bench_inner_runs, 'run')} each")
+def summarize_upstream(ctx: Context, row: Row, programs: list[str], suite_runtimes: list[Runtime],
+                       samples: dict, failures: dict, held_back: int) -> None:
+    """Fill the suite row and the page's per-program tables from the samples,
+    and report every failure the manifest does not list as known."""
+    ids = [runtime.id for runtime in suite_runtimes]
+    reference = "luau" if "luau" in ids else None
+    known = [entry for entry in ctx.manifest.get("expected_failures", []) if entry["row"].startswith(SUITE_ROW)]
+    not_compared = {path for path in programs
+                    if any(fnmatch.fnmatchcase(SUITE_ROW + path, entry["row"]) for entry in known)}
+    summary = suite_summary(ids, reference, programs, samples, failures, not_compared)
+    if reference is None:
+        ctx.notes.append("The stock luau CLI was not in this run, so the programs that run standalone were taken to"
+                         " be those at least one runtime did not fail.")
+
+    row.detail = (f"geometric mean over {summary['benchmarks_in_mean']} benchmarks from the {len(summary['compared'])}"
+                  f" compared programs; {plural(ctx.settings.bench_launches, 'launch')} of"
+                  f" {plural(ctx.settings.bench_inner_runs, 'run')} each")
+    for rid, cell in summary["cells"].items():
+        row.cells[rid] = cell
+
+    # Failures on compared programs already make the suite cell a failure.
+    # The programs left out of the mean are judged one by one here.
     for runtime in suite_runtimes:
-        rid = runtime.id
-        if not common:
-            row.mark(rid, "failed" if failed[rid] else "skipped", "no benchmark was completed by every runtime")
-            continue
-        runs = min(entry["cells"][rid]["n"] for entry in common)
-        row.cells[rid] = {"status": "ok", "n": runs, "median": geomean(rid, "median"), "low": geomean(rid, "low"),
-                          "high": geomean(rid, "high"), "min": geomean(rid, "min"), "max": geomean(rid, "max"),
-                          "programs_passed": len(standalone) - len(failed[rid]), "programs_failed": len(failed[rid])}
-
-    known = [entry for entry in ctx.manifest.get("expected_failures", [])]
-    unexpected = {}
-    for runtime in suite_runtimes:
-        for path, failure in failed[runtime.id].items():
-            expected = expectation_for(known, f"luau-bench:{path}", runtime)
-            if expected is not None:
-                failure["expected"] = expected["reason"]
-            elif failure["status"] == "failed":
-                unexpected.setdefault(runtime.id, []).append(path)
-    for rid, paths in unexpected.items():
-        ctx.problems.append(f"{rid} failed {len(paths)} Luau benchmark programs unexpectedly: {', '.join(paths[:5])}"
-                            + (" ..." if len(paths) > 5 else ""))
+        for path in summary["not_compared"]:
+            entry = expectation_for(known, SUITE_ROW + path, runtime)
+            failure = summary["failed"][runtime.id].get(path)
+            if failure is None:
+                if entry is not None:
+                    ctx.unexpected_passes.append(f"{SUITE_ROW}{path} / {runtime.id}: listed as a known failure"
+                                                 f" ({entry['reason']}), but it completed")
+                continue
+            judge_expectation(failure, entry)
+            if is_unexpected(failure):
+                ctx.problems.append(f"{SUITE_ROW}{path} / {runtime.id}: {failure['status']}: {failure['reason']}")
     ctx.upstream = {
         "tag": "0.748", "source": ctx.manifest["data"]["luau-bench"]["url"],
         "directories": list(fetch.UPSTREAM_BENCH_DIRS),
-        "held_back_files": held_back, "programs_found": len(programs), "programs_standalone": len(standalone),
-        "benchmarks": len(benchmarks), "benchmarks_in_mean": len(common),
+        "held_back_files": held_back, "programs_found": len(programs),
+        "programs_standalone": len(summary["standalone"]), "programs_compared": len(summary["compared"]),
+        "not_compared": summary["not_compared"],
+        "benchmarks": len(summary["benchmarks"]), "benchmarks_in_mean": summary["benchmarks_in_mean"],
         "launches": ctx.settings.bench_launches, "inner_runs": ctx.settings.bench_inner_runs,
-        "reference": reference, "runtimes": ids, "not_standalone": excluded,
-        "failed": failed, "results": benchmarks,
+        "reference": reference, "runtimes": ids, "not_standalone": summary["not_standalone"],
+        "failed": summary["failed"], "results": summary["benchmarks"],
     }
 
 
@@ -1109,6 +1287,10 @@ def main(argv: list[str]) -> int:
     args = parse_args(argv)
     if args.render:
         results = json.loads(args.render.read_text())
+        if results.get("schema") != RESULTS_SCHEMA:
+            log(f"{args.render} has schema {results.get('schema')}; this version reads schema {RESULTS_SCHEMA}."
+                " Measure again to get a page.")
+            return 2
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "index.html").write_text(page.render(results))
         log(f"wrote {args.out / 'index.html'}")
@@ -1116,6 +1298,18 @@ def main(argv: list[str]) -> int:
 
     settings = build_settings(args)
     manifest = json.loads((HERE / "manifest.json").read_text())
+    selected = args.only.split(",") if args.only else [group[0] for group in GROUPS]
+    unknown = set(selected) - {group[0] for group in GROUPS}
+    if unknown:
+        log(f"unknown group(s): {', '.join(sorted(unknown))}")
+        return 2
+    unknown = set(args.runtimes.split(",") if args.runtimes else []) - set(manifest["runtimes"])
+    if unknown:
+        log(f"unknown runtime(s): {', '.join(sorted(unknown))}")
+        return 2
+    # Leave through the `finally` blocks when asked to stop, so that partial
+    # downloads, the work directory and running servers are cleaned up.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     machine = machine_info()
     started = datetime.datetime.now(datetime.timezone.utc)
     _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -1123,6 +1317,9 @@ def main(argv: list[str]) -> int:
     resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
 
     cache = args.cache.resolve()
+    stale = fetch.clean_stale(cache)
+    if stale:
+        log(f"removed {plural(stale, 'leftover')} of an interrupted run from the cache")
     runtimes, described = resolve_runtimes(manifest, args, cache)
     if not runtimes:
         log("no runtime is present; nothing to measure")
@@ -1132,31 +1329,26 @@ def main(argv: list[str]) -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="work-", dir=args.out.resolve()))
-    SCRUB.extend([str(work) + "/", str(HERE) + "/"])
-    stage = work / "programs"
-    shutil.copytree(PROGRAMS, stage)
-    aliases = {}
-    for entry in described:
-        aliases.update(entry.get("aliases", {}))
-    (stage / ".luaurc").write_text(json.dumps({"aliases": aliases}, indent=2))
-
-    ctx = Context(settings, runtimes, manifest, cache, work, stage, args.offline)
-    ctx.upstream_filter = args.upstream_filter
-    ctx.unsupported = json.loads((PROGRAMS / "unsupported.json").read_text())
-    for runtime in runtimes:
-        # Ask each runtime which language version it embeds.
-        script = find_program(runtime, stage, "probe")
-        if script is not None:
-            probe = run_program(runtime, script, [], settings.timeout, stage)
-            runtime.info["embeds"] = probe.values.get("version", "").replace("_", " ")
-    selected = args.only.split(",") if args.only else [group[0] for group in GROUPS]
-    unknown = set(selected) - {group[0] for group in GROUPS}
-    if unknown:
-        log(f"unknown group(s): {', '.join(sorted(unknown))}")
-        return 2
-    runners = {"start": group_start, "http": group_http, "tasks": group_tasks, "vm": group_vm,
-               "json": group_json, "io": group_io}
     try:
+        SCRUB.extend([str(work) + "/", str(HERE) + "/"])
+        stage = work / "programs"
+        shutil.copytree(PROGRAMS, stage)
+        aliases = {}
+        for entry in described:
+            aliases.update(entry.get("aliases", {}))
+        (stage / ".luaurc").write_text(json.dumps({"aliases": aliases}, indent=2))
+
+        ctx = Context(settings, runtimes, manifest, cache, work, stage, args.offline)
+        ctx.upstream_filter = args.upstream_filter
+        ctx.unsupported = json.loads((PROGRAMS / "unsupported.json").read_text())
+        for runtime in runtimes:
+            # Ask each runtime which language version it embeds.
+            script = find_program(runtime, stage, "probe")
+            if script is not None:
+                probe = run_program(runtime, script, [], settings.timeout, stage)
+                runtime.info["embeds"] = probe.values.get("version", "").replace("_", " ")
+        runners = {"start": group_start, "http": group_http, "tasks": group_tasks, "vm": group_vm,
+                   "json": group_json, "io": group_io}
         for group_id, title, _ in GROUPS:
             if group_id in selected:
                 log(f"group {group_id}: {title}")
@@ -1173,15 +1365,19 @@ def main(argv: list[str]) -> int:
 
     expectations = manifest.get("expected_failures", [])
     rows = [row.finish(runtimes, expectations) for row in ctx.rows]
-    failures = []
+    failures, passes = [], []
     for row in rows:
         for runtime_id, cell in row["cells"].items():
-            if cell["status"] == "failed" and "expected" not in cell:
-                failures.append(f"{row['id']} / {runtime_id}: {cell['reason']}")
+            if is_unexpected(cell):
+                failures.append(f"{row['id']} / {runtime_id}: {cell['status']}: {cell['reason']}")
+            if "unexpected_pass" in cell:
+                passes.append(f"{row['id']} / {runtime_id}: listed as a known failure ({cell['unexpected_pass']}),"
+                              " but it has a result")
     failures.extend(ctx.problems)
+    passes.extend(ctx.unexpected_passes)
     finished = datetime.datetime.now(datetime.timezone.utc)
     results = {
-        "schema": 1,
+        "schema": RESULTS_SCHEMA,
         "generated_at": finished.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "duration_seconds": round((finished - started).total_seconds()),
         "mode": "quick" if settings.quick else "full",
@@ -1196,14 +1392,20 @@ def main(argv: list[str]) -> int:
         "references": manifest["references"],
         "held_back_rule": manifest["held_back"],
         "notes": ctx.notes,
+        "http_error_limit": HTTP_ERROR_LIMIT,
         "unexpected_failures": failures,
+        "unexpected_passes": passes,
     }
     (args.out / "results.json").write_text(json.dumps(results, indent=1, default=str) + "\n")
     (args.out / "index.html").write_text(page.render(results))
     log(f"wrote {args.out / 'results.json'} and {args.out / 'index.html'}")
     print(page.text_table(results))
+    if passes:
+        log(f"{plural(len(passes), 'known failure')} did not happen; remove them from expected_failures in manifest.json:")
+        for line in passes:
+            log(f"  {line}")
     if failures:
-        log(f"{len(failures)} unexpected failure(s):")
+        log(f"{plural(len(failures), 'unexpected failure')} (failures and timeouts that manifest.json does not list):")
         for failure in failures:
             log(f"  {failure}")
         return 1

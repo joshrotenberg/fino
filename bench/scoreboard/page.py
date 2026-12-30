@@ -31,6 +31,13 @@ def number(value: float, digits: int = 3) -> str:
     return f"{value:,.{decimals}f}"
 
 
+def percent(share: float) -> str:
+    """A share as a percentage that never rounds a non-zero value to zero."""
+    if 0 < share < 0.0001:
+        return "under 0.01%"
+    return f"{share * 100:.2f}%" if share < 0.1 else f"{share * 100:.0f}%"
+
+
 def quantity(value: float, unit: str) -> str:
     if unit == "s":
         if value < 1e-3:
@@ -75,13 +82,25 @@ def column_title(runtime: dict) -> str:
     return f"Fino ({runtime['label']})" if runtime["role"] == "fino" else runtime["name"]
 
 
+def first_word(row: dict) -> str:
+    """The badge of a first place; `row["leaders"]` has more than one entry when medians tie."""
+    return "1st (tie)" if len(row["leaders"]) > 1 else "1st"
+
+
+def outcome(cell: dict) -> str:
+    """`failed (known)`, `timeout (unexpected)`, ... for a cell without a result."""
+    if cell["status"] not in ("failed", "timeout"):
+        return cell["status"]
+    return f"{cell['status']} ({'known' if 'expected' in cell else 'unexpected'})"
+
+
 def standing(row: dict, runtime_id: str, names: dict[str, str]) -> str:
     """Words for a cell's place relative to the row's leader."""
     cell = row["cells"][runtime_id]
     if row["leader"] is None or "vs_first" not in cell:
         return ""
-    if runtime_id == row["leader"]:
-        return "1st"
+    if runtime_id in row["leaders"]:
+        return first_word(row)
     ratio = cell["vs_first"]
     word = "slower" if row["better"] == "lower" else "lower"
     if row["unit"] == "bytes":
@@ -111,12 +130,12 @@ def text_table(results: dict) -> str:
             cell = row["cells"].get(runtime["id"], {"status": "unsupported"})
             if cell["status"] == "ok":
                 text = quantity(cell["median"], row["unit"])
-                if runtime["id"] == row["leader"]:
+                if runtime["id"] in row["leaders"]:
                     text += " *"
             elif cell["status"] == "unsupported":
                 text = "-"
             else:
-                text = cell["status"]
+                text = outcome(cell)
             line.append(text)
         lines.append(line)
     widths = [max(len(line[index]) for line in lines) for index in range(len(header))]
@@ -124,7 +143,7 @@ def text_table(results: dict) -> str:
     for line in lines:
         out.append("  ".join(text.ljust(widths[index]) if index == 0 else text.rjust(widths[index])
                              for index, text in enumerate(line)).rstrip())
-    out.append("* = first among Fino and the contenders")
+    out.append("* = first among Fino and the contenders; a failed or timed-out cell is never ranked")
     return "\n".join(out)
 
 
@@ -198,6 +217,7 @@ td.first .place span { background: var(--first-bg); border-radius: 4px; padding:
 td.problem .value { color: var(--bad); }
 td.known .value { color: var(--warn); }
 td.quiet .value { color: var(--muted); font-weight: 400; }
+td .more.alert { color: var(--warn); }
 .bar { display: block; height: 4px; border-radius: 2px; background: var(--bar-track); margin: 5px 0 3px auto; width: 100%; }
 .bar i { display: block; height: 100%; border-radius: 2px; background: var(--bar); }
 .noise { display: inline-block; font-size: 12px; color: var(--warn); border: 1px solid currentColor; border-radius: 4px;
@@ -242,9 +262,9 @@ def cell_html(row: dict, runtime: dict, names: dict[str, str], first_reference: 
     status = cell["status"]
     if status == "ok":
         place = standing(row, runtime["id"], names)
-        if runtime["id"] == row["leader"]:
+        if runtime["id"] in row["leaders"]:
             classes.append("first")
-            place = "<span>1st</span>"
+            place = f"<span>{first_word(row)}</span>"
         else:
             place = escape(place)
         spread = ""
@@ -257,20 +277,24 @@ def cell_html(row: dict, runtime: dict, names: dict[str, str], first_reference: 
         if "p50_seconds" in cell:
             more.append(f"p50 {quantity(cell['p50_seconds'], 's')}")
             more.append(f"p99 {quantity(cell['p99_seconds'], 's')}")
-            if cell.get("socket_errors"):
-                more.append(f"{cell['socket_errors']:,.0f} socket errors")
-        if "programs_failed" in cell:
-            total = cell["programs_passed"] + cell["programs_failed"]
-            more.append(f"{cell['programs_passed']} of {total} programs run")
+        if "programs_compared" in cell:
+            more.append(f"all {cell['programs_compared']} compared programs")
         if cell["n"] >= 2:
             more.append(interval(cell["low"], cell["high"], row["unit"]))
         if cell.get("within_noise_of_first"):
             more.append("within noise of 1st")
+        alerts = []
+        if cell.get("socket_errors"):
+            noun = "socket error" if cell["socket_errors"] == 1 else "socket errors"
+            alerts.append(f"{cell['socket_errors']:,.0f} {noun} ({percent(cell['socket_error_rate'])})")
+        if "unexpected_pass" in cell:
+            alerts.append("listed as a known failure, but passed")
         share = 100.0
         if "vs_first" in cell:
             share = max(2.0, min(100.0, 100.0 / cell["vs_first"]))
         bar = f'<span class="bar" aria-hidden="true"><i style="width:{share:.1f}%"></i></span>'
         extra = "".join(f'<span class="more">{escape(text)}</span>' for text in more)
+        extra += "".join(f'<span class="more alert">{escape(text)}</span>' for text in alerts)
         body = (f'<span class="value">{escape(quantity(cell["median"], row["unit"]))}</span>{bar}'
                 f'<span class="place">{place}</span>{extra}')
         title = f"{names[runtime['id']]}: median {quantity(cell['median'], row['unit'])}; {spread}"
@@ -283,14 +307,12 @@ def cell_html(row: dict, runtime: dict, names: dict[str, str], first_reference: 
         classes.append("quiet" if status == "skipped" else "known" if known else "problem")
         if status == "skipped":
             note, mark = cell.get("reason", ""), ""
-        elif known:
-            note, mark = "known, see below", "✕ "
-        elif status == "timeout":
-            note, mark = cell.get("reason", ""), "✕ "
         else:
-            note, mark = "unexpected, see below", "✕ "
+            note, mark = "not ranked; " + ("known, see below" if known else "unexpected, see below"), "✕ "
+        if cell.get("programs_missed"):
+            note = f"{cell['programs_missed']} of {cell['programs_compared']} programs not completed; {note}"
         body = f'<span class="value">{mark}{status}</span><span class="more">{escape(note)}</span>'
-        title = f"{names[runtime['id']]}: {cell.get('expected') or cell.get('reason', '')}"
+        title = f"{names[runtime['id']]}: {cell.get('reason', '')}"
     class_attribute = f' class="{" ".join(classes)}"' if classes else ""
     return f'<td{class_attribute} title="{escape(title, quote=True)}">{body}</td>'
 
@@ -332,16 +354,22 @@ def failure_list(results: dict, runtimes: list[dict], names: dict[str, str]) -> 
             cell = row["cells"].get(runtime["id"], {})
             if cell.get("status") not in ("failed", "timeout"):
                 continue
-            kind = "known" if "expected" in cell else cell["status"] if cell["status"] == "timeout" else "unexpected"
-            reason = cell.get("expected") or cell.get("reason", "")
+            reason = escape(cell.get("reason", "")[:400])
+            if "expected" in cell:
+                reason += f'<br><small>Known: {escape(cell["expected"])}</small>'
+            elif "expected_differs" in cell:
+                reason += ('<br><small>Not the failure the manifest lists for this cell, which is:'
+                           f' {escape(cell["expected_differs"])}</small>')
             lines.append(f'<tr><td>{escape(row["title"])}</td><td>{escape(names[runtime["id"]])}</td>'
-                         f'<td>{escape(cell["status"] if kind == "timeout" else cell["status"] + " (" + kind + ")")}</td><td>{escape(reason[:400])}</td></tr>')
+                         f'<td>{escape(outcome(cell))}</td><td>{reason}</td></tr>')
     if not lines:
         return ""
     return ('<h2>Failures and timeouts</h2><p class="muted">A cell without a result is a failure or a timeout, never a'
-            ' silent gap. Known failures are listed in <code>manifest.json</code> with their reason; any other failure'
-            ' makes the command exit non-zero.</p><div class="scroll"><table class="plain"><thead><tr>'
-            '<th scope="col">Row</th><th scope="col">Runtime</th><th scope="col">Outcome</th><th scope="col">Reason</th>'
+            ' silent gap, and it is never ranked. A failure is known when <code>manifest.json</code> lists it and what'
+            ' happened matches the listed outcome and message. Any other failure or timeout makes the command exit'
+            ' non-zero.</p><div class="scroll"><table class="plain"><thead><tr>'
+            '<th scope="col">Row</th><th scope="col">Runtime</th><th scope="col">Outcome</th>'
+            '<th scope="col">What happened</th>'
             f'</tr></thead><tbody>{"".join(lines)}</tbody></table></div>')
 
 
@@ -357,7 +385,7 @@ def tiles(results: dict, runtimes: list[dict], names: dict[str, str]) -> str:
             if cell.get("status") != "ok" or "vs_first" not in cell:
                 continue
             measured += 1
-            if row["leader"] == runtime["id"]:
+            if runtime["id"] in row["leaders"]:
                 first += 1
             elif cell.get("within_5pct"):
                 near += 1
@@ -376,7 +404,7 @@ def tiles(results: dict, runtimes: list[dict], names: dict[str, str]) -> str:
             out.append(f'<div class="tile"><small>{label}: furthest from first</small><b>{number(worst[0])}×</b>'
                        f'<small>{escape(worst[1])}</small></div>')
         out.append(f'<div class="tile"><small>{label}: no result</small><b>{not_ok}</b>'
-                   f'<small>rows that failed or timed out</small></div>')
+                   f'<small>rows that failed or timed out; they are not ranked</small></div>')
     return f'<div class="tiles">{"".join(out)}</div>' if out else ""
 
 
@@ -389,7 +417,10 @@ def distance_table(results: dict, runtimes: list[dict], names: dict[str, str]) -
     lines = []
     for row in results["rows"]:
         leader = row["leader"]
-        first = "no result" if leader is None else f"{names[leader]}, {quantity(row['cells'][leader]['median'], row['unit'])}"
+        first = "no result"
+        if leader is not None:
+            holders = ", ".join(names[rid] for rid in row["leaders"])
+            first = f"{holders}, {quantity(row['cells'][leader]['median'], row['unit'])}"
         cells = []
         for runtime in finos:
             cell = row["cells"].get(runtime["id"], {"status": "unsupported"})
@@ -400,7 +431,7 @@ def distance_table(results: dict, runtimes: list[dict], names: dict[str, str]) -
             elif cell["status"] == "unsupported":
                 text = "n/a"
             else:
-                text = cell["status"]
+                text = outcome(cell) + (", not ranked" if cell["status"] in ("failed", "timeout") else "")
             cells.append(f'<td class="num">{escape(text)}</td>')
         lines.append(f'<tr><td>{escape(row["title"])}</td><td>{escape(first)}</td>{"".join(cells)}</tr>')
     return (f'<h2>Fino\'s distance from first</h2><div class="scroll"><table class="plain"><thead><tr>{head}</tr></thead>'
@@ -412,23 +443,32 @@ def luau_bench(results: dict, names: dict[str, str]) -> str:
     if not suite:
         return ""
     ids = [runtime_id for runtime_id in suite["runtimes"] if runtime_id in names]
+    left_out = suite["not_compared"]
+    compared = suite["programs_compared"]
     out = ['<h2>Luau benchmark suite</h2>',
            f'<p>{suite["programs_found"]} programs from <code>bench/tests</code>, <code>bench/micro_tests</code> and'
            f' <code>bench/gc</code> of luau-lang/luau at tag {escape(suite["tag"])} were tried;'
            f' {suite["programs_standalone"]} run standalone'
-           + (f' under the stock <code>luau</code> CLI' if suite["reference"] else '')
-           + f' and report {suite["benchmarks"]} benchmarks, of which {suite["benchmarks_in_mean"]} completed on every'
-           f' Luau runtime and enter the geometric mean. {suite["held_back_files"]} upstream bench files are held back'
-           f' and were never unpacked or read.</p>']
+           + (' under the stock <code>luau</code> CLI' if suite["reference"] else '')
+           + f'. {compared} of them are compared: their {suite["benchmarks_in_mean"]} benchmarks enter the geometric'
+           ' mean, and a runtime that fails or times out on any of them has no mean and is not ranked.'
+           + (f' {len(left_out)} more are run and reported but left out of the mean for every runtime, because'
+              ' <code>manifest.json</code> lists them as a known failure of some runtime: '
+              + ", ".join(f"<code>{escape(program)}</code>" for program in left_out) + '.' if left_out else '')
+           + f' {suite["held_back_files"]} upstream bench files are held back; they were never written to disk or'
+           ' read.</p>']
     rows = []
     for runtime_id in ids:
         failed = suite["failed"].get(runtime_id, {})
         known = sum(1 for failure in failed.values() if "expected" in failure)
         timeouts = sum(1 for failure in failed.values() if failure["status"] == "timeout")
+        missed = sum(1 for program in failed if program not in left_out)
         rows.append(f'<tr><td>{escape(names[runtime_id])}</td><td class="num">{suite["programs_standalone"] - len(failed)}</td>'
-                    f'<td class="num">{len(failed)}</td><td class="num">{timeouts}</td><td class="num">{known}</td></tr>')
+                    f'<td class="num">{len(failed)}</td><td class="num">{missed}</td><td class="num">{timeouts}</td>'
+                    f'<td class="num">{known}</td></tr>')
     out.append('<div class="scroll"><table class="plain"><thead><tr><th scope="col">Runtime</th>'
-               '<th scope="col" class="num">Programs run</th><th scope="col" class="num">Not completed</th>'
+               '<th scope="col" class="num">Programs completed</th><th scope="col" class="num">Not completed</th>'
+               '<th scope="col" class="num">of which compared</th>'
                '<th scope="col" class="num">of which timeouts</th><th scope="col" class="num">of which known</th>'
                f'</tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
     head = '<th scope="col">Program</th><th scope="col">Benchmark</th>' + "".join(
@@ -446,21 +486,28 @@ def luau_bench(results: dict, names: dict[str, str]) -> str:
             else:
                 text = quantity(cell["median"], "s")
                 cells.append(f'<td class="num">{"<b>" + text + "</b>" if cell["median"] == best else text}</td>')
-        lines.append(f'<tr><td><code>{escape(entry["program"])}</code></td><td>{escape(entry["name"])}</td>{"".join(cells)}</tr>')
+        aside = "" if entry["compared"] else " <small>not in the mean</small>"
+        lines.append(f'<tr><td><code>{escape(entry["program"])}</code>{aside}</td><td>{escape(entry["name"])}</td>'
+                     f'{"".join(cells)}</tr>')
     out.append(f'<details><summary>All {len(suite["results"])} benchmarks (median time; fastest in bold)</summary>'
                f'<div class="scroll"><table class="plain"><thead><tr>{head}</tr></thead><tbody>{"".join(lines)}'
                '</tbody></table></div></details>')
     failures = []
     for runtime_id in ids:
         for program, failure in sorted(suite["failed"].get(runtime_id, {}).items()):
-            reason = failure.get("expected") or failure["reason"]
-            failures.append(f'<tr><td>{escape(names[runtime_id])}</td><td><code>{escape(program)}</code></td>'
-                            f'<td>{escape(failure["status"])}{" (known)" if "expected" in failure else ""}</td>'
-                            f'<td>{escape(reason[:240])}</td></tr>')
+            reason = escape(failure["reason"][:240])
+            if "expected" in failure:
+                reason += f'<br><small>Known: {escape(failure["expected"])}</small>'
+            elif "expected_differs" in failure:
+                reason += ('<br><small>Not the failure the manifest lists, which is:'
+                           f' {escape(failure["expected_differs"])}</small>')
+            where = "" if program not in left_out else " <small>not in the mean</small>"
+            failures.append(f'<tr><td>{escape(names[runtime_id])}</td><td><code>{escape(program)}</code>{where}</td>'
+                            f'<td>{escape(outcome(failure))}</td><td>{reason}</td></tr>')
     if failures:
         out.append(f'<details><summary>{len(failures)} programs a runtime did not complete</summary><div class="scroll">'
                    '<table class="plain"><thead><tr><th scope="col">Runtime</th><th scope="col">Program</th>'
-                   f'<th scope="col">Outcome</th><th scope="col">Reason</th></tr></thead><tbody>{"".join(failures)}'
+                   f'<th scope="col">Outcome</th><th scope="col">What happened</th></tr></thead><tbody>{"".join(failures)}'
                    '</tbody></table></div></details>')
     if suite["not_standalone"]:
         items = "".join(f'<li><code>{escape(program)}</code>: {escape(reason[:200])}</li>'
@@ -509,12 +556,16 @@ def method(results: dict) -> str:
         ' <b>1st</b> is the best median among Fino and the contenders; reference columns are compared with it but do'
         ' not lead. “Within 5%” means the median is at most 1.05 times worse than first. “Within noise” means the'
         ' spread overlaps the leader\'s.',
+        'A runtime that fails or times out in any run of a row has no result on that row and is not ranked there;'
+        ' the runs it did complete are discarded. On the Luau benchmark suite that holds for every compared program.',
         'A cell is a time only if the program\'s answer was checked: the hello text, the numeric results, every HTTP'
         ' response, the JSON round trip against the input, the bytes on disk, the entry and process counts.',
         f'HTTP follows the TechEmpower FrameworkBenchmarks plaintext and JSON serialization requirements'
         f' (<code>{escape(techempower["repository"])}</code> at <code>{escape(techempower["commit"][:12])}</code>):'
         ' fixed body, Content-Type, Server and Date headers, Content-Length or Transfer-Encoding, and a JSON object'
-        ' built per request. The load is wrk without pipelining, from the same machine.',
+        ' built per request. The load is wrk without pipelining, from the same machine. Socket errors (failed'
+        ' connects, reads and writes, and timeouts) are shown in the cell; a run in which they exceed'
+        f' {results["http_error_limit"]:.0%} of the requests is a failure.',
         f'Run counts (launches × runs): single-program rows {settings["reps"]}; start'
         f' {settings["start_rounds"]}×{settings["start_runs"]}; HTTP {settings["http_runs"]}×{settings["http_seconds"]} s;'
         f' tasks {settings["task_reps"]}, with a {settings["task_timeout"]:g} s limit; Luau suite'
@@ -537,8 +588,16 @@ def render(results: dict) -> str:
                        f' {results["machine"]["cores"]} cores when the run started; treat every number as noisy.</div>')
     if results["unexpected_failures"]:
         items = "".join(f"<li>{escape(text[:400])}</li>" for text in results["unexpected_failures"])
-        banners.append(f'<div class="banner bad"><b>{len(results["unexpected_failures"])} unexpected failures.</b>'
+        count = len(results["unexpected_failures"])
+        what = "unexpected failure or timeout" if count == 1 else "unexpected failures or timeouts"
+        banners.append(f'<div class="banner bad"><b>{count} {what}.</b> The command exited non-zero.'
                        f'<ul>{items}</ul></div>')
+    passes = results["unexpected_passes"]
+    if passes:
+        items = "".join(f"<li>{escape(text[:400])}</li>" for text in passes)
+        what = "1 known failure" if len(passes) == 1 else f"{len(passes)} known failures"
+        banners.append(f'<div class="banner"><b>{what} did not happen.</b> Remove what is listed here from'
+                       f' <code>expected_failures</code> in <code>manifest.json</code>.<ul>{items}</ul></div>')
     absent = [runtime for runtime in results["runtimes"] if runtime["status"] != "present"]
     if absent:
         items = "".join(f'<li>{escape(runtime["name"])} {escape(runtime.get("version", ""))}:'

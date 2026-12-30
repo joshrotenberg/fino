@@ -250,31 +250,49 @@
     {
       "row": "http-*",
       "runtime": "seal",
+      "status": "failed",
+      "match": "server exited .*\\(exit 101\\)|server exited with 101",
       "reason": "Seal 0.8.3's server closes each connection after one response without saying `Connection: close`, and exits with code 101 when a client disconnects first; wrk cannot complete a run"
     },
     {
       "row": "tasks-1000000",
       "runtime": "lune",
-      "reason": "Lune 0.11.2 stops with `out of Lua stack` while a million spawned tasks are pending"
+      "match": "out of Lua stack",
+      "reason": "Lune 0.11.2 reports `out of Lua stack` in each task once about a million are pending, and none of them finishes"
+    },
+    {
+      "row": "tasks-1000000",
+      "runtime": "fino",
+      "status": "timeout",
+      "match": "no result within",
+      "reason": "the time Fino's task scope takes grows with the square of the number of pending tasks at f9ac92e (4,000 tasks: 1.5 s; 16,000: about 50 s), so a million do not finish within the limit. Remove this entry when the scheduler is linear"
     },
     {
       "row": "json-twitter-*",
       "runtime": "fino",
+      "status": "failed",
+      "match": "outside the safe JSON integer range",
       "reason": "@fino/json refuses integers outside the exact double range (2^53), and twitter.json has 18-digit tweet ids"
     },
     {
       "row": "luau-bench:bench/tests/vibemark67/git.lua",
       "runtime": "lune",
+      "status": "failed",
+      "match": "git:26: attempt to call a nil value",
       "reason": "`rawget(_G, \"bit32\")` is nil in Lune, so the program falls back to `load`, which Luau does not have"
     },
     {
       "row": "luau-bench:bench/tests/vibemark67/git.lua",
       "runtime": "seal",
+      "status": "failed",
+      "match": "git\\.luau\\\"\\]:26: attempt to call a nil value",
       "reason": "`rawget(_G, \"bit32\")` is nil in Seal, so the program falls back to `load`, which Luau does not have"
     },
     {
       "row": "luau-bench:bench/micro_tests/test_SqrtSum_sqrt_getfenv.lua",
       "runtime": "lute",
+      "status": "failed",
+      "match": "test_SqrtSum_sqrt_getfenv\\.luau:7: attempt to call a nil value",
       "reason": "Lute has no `getfenv`"
     }
   ]
