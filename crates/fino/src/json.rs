@@ -163,7 +163,7 @@ impl Serialize for Encoded<'_> {
             Value::Boolean(value) => serializer.serialize_bool(*value),
             Value::Integer(i) => {
                 number(*i as f64).map_err(S::Error::custom)?;
-                serializer.serialize_i64(*i)
+                serializer.serialize_i64(i64::from(*i))
             }
             Value::Number(n) => {
                 let n = number(*n).map_err(S::Error::custom)?;

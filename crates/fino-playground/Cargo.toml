@@ -1,0 +1,45 @@
+[workspace]
+
+[package]
+name = "fino-playground"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "fino-playground"
+path = "../fino/src/playground.rs"
+
+[features]
+default = ["check"]
+check = []
+lua-conversion = []
+mcp = []
+
+[dependencies]
+base64 = "0.23"
+csv = "1.4"
+flate2 = "1"
+full_moon = { version = "3.1.0", features = ["luau"] }
+mlua = { version = "=0.12.3", features = ["luau"] }
+mlua-sys = "=0.14.0"
+regex = "1"
+saphyr-parser = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+time = { version = "0.3", features = ["formatting", "parsing"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+toml_parser = { version = "1.1", default-features = false, features = ["alloc"] }
+toml_writer = { version = "1.2", default-features = false }
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
