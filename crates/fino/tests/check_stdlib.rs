@@ -4,8 +4,15 @@ use serde_json::Value;
 
 /// Check one file and return its error messages with their line and column.
 fn errors(source: &str) -> Vec<(u64, u64, String)> {
+    errors_with_modules(source, &[])
+}
+
+fn errors_with_modules(source: &str, modules: &[(&str, &str)]) -> Vec<(u64, u64, String)> {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("entry.luau"), source).unwrap();
+    for (path, module) in modules {
+        fs::write(dir.path().join(path), module).unwrap();
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(dir.path())
         .args(["check", "--json", "entry.luau"])
@@ -357,7 +364,11 @@ json:encode("extra")
 print(path.join(ctx, "a", pair()))
 print(path.join(ctx, "a", (pair())))
 process.run(ctx, argv)
-process.run(ctx, argv, nil, "extra")"#,
+process.run(ctx, argv, nil, "extra")
+local function spread(...: string)
+    print(path.join(ctx, "a", "b", "extra", ...))
+end
+spread("another")"#,
     );
     let messages: Vec<_> = diagnostics
         .iter()
@@ -369,6 +380,7 @@ process.run(ctx, argv, nil, "extra")"#,
             "Function from '@fino/json' takes at most 1 argument, got 2 (including the receiver).",
             "Function from '@fino/path' takes at most 3 arguments, got 4.",
             "Function from '@fino/process' takes at most 3 arguments, got 4.",
+            "Function from '@fino/path' takes at most 3 arguments, got at least 4.",
         ]
     );
 }
@@ -399,6 +411,9 @@ do
 end
 local typed: typeof(path.join) = own
 print(typed(ctx, "a", "b", "extra"))
+local overloaded: typeof(path.join) & ((typeof(ctx), string, string, string) -> string) = path.join
+print(overloaded(ctx, "a", "b", "extra"))
+lune.exec("unused", {}, nil, "extra")
 local rebound = path.join
 rebound = own
 print(rebound(ctx, "a", "b", "extra"))
@@ -422,4 +437,37 @@ end
 print(path.join(ctx, "a", "b", "extra"))"#,
     );
     assert_eq!(diagnostics, []);
+}
+
+#[test]
+fn escaped_standard_exports_may_be_replaced_in_the_script_or_an_import() {
+    let entry = r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local path = require("@fino/path")
+local ctx = host.arguments(...)
+local function own(_ctx: unknown, _base: string, child: string, extra: string?): string
+    return extra or child
+end
+"#;
+    let call = r#"print(path.join(ctx, "a", "b", "extra"))"#;
+    let local_write = r#"local alias: any = path
+local write = rawset
+write(alias, "join", own)"#;
+    assert_eq!(errors(&format!("{entry}{local_write}\n{call}")), []);
+
+    let patch = r#"--!strict
+local path = require("@fino/path")
+path.join = function(_ctx: unknown, _base: string, child: string, extra: string?): string
+    return extra or child
+end
+return {}
+"#;
+    assert_eq!(
+        errors_with_modules(
+            &format!("{entry}require('./patch')\n{call}"),
+            &[("patch.luau", patch)],
+        ),
+        []
+    );
 }

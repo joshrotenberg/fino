@@ -27,6 +27,7 @@ struct Finding
     std::optional<Luau::Location> literal;
     Luau::Location key;
     std::string message;
+    std::optional<Luau::ModuleName> callImport = std::nullopt;
 };
 
 // The longest part of a key that a message shows. No accepted name is as long.
@@ -181,7 +182,7 @@ struct CallBindings : Luau::AstVisitor
         return true;
     }
 
-    const Luau::ModuleInfo* import(const Luau::AstExpr* expr, const Luau::RequireTraceResult& imports, bool stableOnly) const
+    const Luau::ModuleInfo* import(const Luau::AstExpr* expr, const Luau::RequireTraceResult& imports, bool stableOnly, bool allowIndex = true) const
     {
         if (requireAssigned)
             return nullptr;
@@ -197,10 +198,12 @@ struct CallBindings : Luau::AstVisitor
                     return nullptr;
                 expr = initializer->second;
             }
+            else if (auto* assertion = expr->as<Luau::AstExprTypeAssertion>(); assertion && !stableOnly)
+                expr = assertion->expr;
             else if (expr->is<Luau::AstExprCall>())
                 return imports.exprs.find(expr);
             else
-                expr = receiver(expr, stableOnly);
+                expr = allowIndex ? receiver(expr, stableOnly) : nullptr;
         }
         return nullptr;
     }
@@ -220,31 +223,54 @@ inline std::optional<size_t> arity(Luau::TypePackId pack, bool allowHidden)
     return head.size();
 }
 
+// Interface types can be copies but retain the export's definition location.
+inline bool isModuleExport(const Luau::Frontend& frontend, const Luau::TableType& table)
+{
+    auto module = frontend.moduleResolver.getModule(table.definitionModuleName);
+    auto exported = module ? Luau::first(module->returnType) : std::nullopt;
+    auto* exportedTable = exported ? Luau::get<Luau::TableType>(Luau::follow(*exported)) : nullptr;
+    return exportedTable && exportedTable->definitionModuleName == table.definitionModuleName
+        && exportedTable->definitionLocation == table.definitionLocation;
+}
+
+using MutableModules = std::unordered_set<Luau::ModuleName>;
+
 struct StandardChecks : Luau::AstVisitor
 {
+    const Luau::Frontend& frontend;
     const Luau::Module& module;
     const StandardModules& standard;
     const Luau::RequireTraceResult& imports;
     const CallBindings& bindings;
-    std::unordered_set<Luau::ModuleName> writtenModules;
+    MutableModules& mutableModules;
     std::vector<Finding>& findings;
 
-    StandardChecks(const Luau::Module& module, const StandardModules& standard, const Luau::RequireTraceResult& imports,
-        const CallBindings& bindings, std::vector<Finding>& findings)
-        : module(module), standard(standard), imports(imports), bindings(bindings), findings(findings)
+    StandardChecks(const Luau::Frontend& frontend, const Luau::Module& module, const StandardModules& standard,
+        const Luau::RequireTraceResult& imports, const CallBindings& bindings, MutableModules& mutableModules,
+        std::vector<Finding>& findings)
+        : frontend(frontend), module(module), standard(standard), imports(imports), bindings(bindings),
+          mutableModules(mutableModules), findings(findings)
     {
         for (const auto* base : bindings.writtenReceivers)
-        {
-            if (auto* imported = bindings.import(base, imports, false))
-                writtenModules.insert(imported->name);
-            if (const auto* type = module.astTypes.find(base))
-                if (const auto* table = Luau::get<Luau::TableType>(Luau::follow(*type)); table && standard.count(table->definitionModuleName))
-                    writtenModules.insert(table->definitionModuleName);
-        }
+            markMutable(base, true);
+    }
+
+    void markMutable(const Luau::AstExpr* expr, bool isWrite)
+    {
+        if (const auto* imported = bindings.import(expr, imports, false, isWrite); imported && standard.count(imported->name))
+            mutableModules.insert(imported->name);
+        if (const auto* type = module.astTypes.find(expr))
+            if (const auto* table = Luau::get<Luau::TableType>(Luau::follow(*type)); table
+                && standard.count(table->definitionModuleName) && isModuleExport(frontend, *table))
+                mutableModules.insert(table->definitionModuleName);
     }
 
     bool visit(Luau::AstExprCall* call) override
     {
+        // A function can mutate a module table passed to it, as rawset does.
+        for (const auto* arg : call->args)
+            markMutable(arg, false);
+
         // The original call type can also be a callable table's metamethod.
         // That call convention adds another implicit argument.
         const auto* callee = module.astTypes.find(call->func);
@@ -261,7 +287,7 @@ struct StandardChecks : Luau::AstVisitor
 
         const auto* imported = bindings.import(call->func, imports, true);
         const auto origin = imported ? standard.find(imported->name) : standard.end();
-        if (origin == standard.end() || origin->second.rfind("@fino/", 0) != 0 || writtenModules.count(origin->first))
+        if (origin == standard.end() || origin->second.rfind("@fino/", 0) != 0)
             return true;
 
         const auto maximum = arity(function->argTypes, true);
@@ -269,6 +295,7 @@ struct StandardChecks : Luau::AstVisitor
             return true;
         const size_t implicit = call->self ? 1 : 0;
         size_t actual = call->args.size + implicit;
+        bool open = false;
         if (call->args.size)
         {
             const auto* last = call->args.data[call->args.size - 1];
@@ -276,10 +303,8 @@ struct StandardChecks : Luau::AstVisitor
             {
                 const auto* pack = module.astTypePacks.find(last);
                 const auto expanded = pack ? arity(*pack, false) : std::nullopt;
-                if (!expanded)
-                    return true;
-                actual += *expanded;
-                --actual;
+                open = !expanded;
+                actual = actual - 1 + expanded.value_or(0);
             }
         }
         if (actual <= *maximum)
@@ -289,8 +314,8 @@ struct StandardChecks : Luau::AstVisitor
         if (call->args.size && *maximum >= implicit)
             location = call->args.data[std::min(*maximum - implicit, call->args.size - 1)]->location;
         findings.push_back({std::nullopt, location, "Function from '" + origin->second + "' takes at most "
-            + std::to_string(*maximum) + (*maximum == 1 ? " argument, got " : " arguments, got ") + std::to_string(actual)
-            + (call->self ? " (including the receiver)." : ".")});
+            + std::to_string(*maximum) + (*maximum == 1 ? " argument, got " : " arguments, got ")
+            + (open ? "at least " : "") + std::to_string(actual) + (call->self ? " (including the receiver)." : "."), origin->first});
         return true;
     }
 
@@ -348,12 +373,7 @@ inline std::optional<std::string> missingExport(const Luau::Frontend& frontend, 
     if (!table)
         return std::nullopt;
     auto origin = standard.find(table->definitionModuleName);
-    auto module = origin == standard.end() ? nullptr : frontend.moduleResolver.getModule(origin->first);
-    auto exported = module ? Luau::first(module->returnType) : std::nullopt;
-    auto* exportedTable = exported ? Luau::get<Luau::TableType>(Luau::follow(*exported)) : nullptr;
-    // The error holds a copy of the export, with the same origin.
-    if (exportedTable && exportedTable->definitionModuleName == table->definitionModuleName &&
-        exportedTable->definitionLocation == table->definitionLocation)
+    if (origin != standard.end() && isModuleExport(frontend, *table))
         return "Module '" + origin->second + "' has no '" + shown(key) + "'." + suggestion(key, propertyNames(*table));
     return std::nullopt;
 }

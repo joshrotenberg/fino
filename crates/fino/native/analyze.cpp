@@ -120,6 +120,8 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
         if (sources[i].standardNameSize)
             standard.emplace(fileName(i), std::string(sources[i].standardName, sources[i].standardNameSize));
     std::unordered_map<Luau::ModuleName, std::vector<fino::Finding>> findings;
+    // A standard export table loaded by one module is shared by its importers.
+    fino::MutableModules mutableModules;
     Luau::Frontend frontend(Luau::SolverMode::New, &files, &config, options);
     frontend.options.customModuleCheck = [&](const Luau::SourceModule& source, const Luau::Module& module)
     {
@@ -130,7 +132,7 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
             return;
         fino::CallBindings bindings;
         source.root->visit(&bindings);
-        fino::StandardChecks checks{module, standard, imports->second, bindings, findings[source.name]};
+        fino::StandardChecks checks{frontend, module, standard, imports->second, bindings, mutableModules, findings[source.name]};
         source.root->visit(&checks);
     };
     Luau::registerBuiltinGlobals(frontend, frontend.globals);
@@ -164,6 +166,8 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
         }
         for (const auto& finding : moduleFindings)
         {
+            if (finding.callImport && mutableModules.count(*finding.callImport))
+                continue;
             report.diagnostic(name, finding.key, "TypeError", finding.message);
             passed = false;
         }
