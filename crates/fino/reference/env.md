@@ -41,7 +41,7 @@ local host = require("@fino/host")
 local ctx = host.arguments(...)
 
 local names = env.names(ctx)
-print(table.find(names, "PATH") ~= nil)
+print(#names > 0)
 for _, name in names do
     if string.sub(name, 1, 7) == "MY_APP_" then
         print(name, env.get(ctx, name))
