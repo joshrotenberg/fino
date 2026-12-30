@@ -60,6 +60,36 @@ Fino now exits `0` and writes this report to stdout.
 {"ok":true,"diagnostics":[]}
 ```
 
+## Option keys and module functions
+
+Luau accepts a table with extra fields where a table type is expected. Fino's checker is stricter about the option tables of its standard modules, because the providers behind them do not accept other keys. An unknown key is an error in strict and nonstrict files, including files with no mode line.
+
+```luau
+process.run(ctx, argv, {timeout = 1000})
+```
+
+```text
+main.luau:6:25: TypeError: Unknown option 'timeout'. Did you mean 'timeout_ms'? Accepted options: cwd, env, input, max_output, stderr, stdout, timeout_ms
+```
+
+The check covers a table literal with a known option type: a call argument, a nested option table, an annotated local such as `local options: process.RunOptions = {...}`, a return value with an annotated type, and either branch of an `if` expression. The check does not cover:
+
+- A table that is stored in an unannotated variable first, or passed through `pcall`, `table.freeze` or another function. A strict file still gets the analyzer's general type error for most of these. In a nonstrict file the provider reports the key at run time.
+- Computed keys such as `{[name] = 1}`.
+- A context or module value typed as `any`.
+- Files with `--!nocheck`.
+- Record types that are not option tables, such as an HTTP header or an agent request.
+
+Cast the literal with `:: any` to skip the check, for a host whose provider accepts more keys.
+
+In a strict file, a name that a standard module does not export is reported with the module and the closest export.
+
+```text
+main.luau:5:3: TypeError: Module '@fino/io' has no 'write_lin'. Did you mean 'write_line'?
+```
+
+[Diagnostic tests](../crates/fino/tests/check_stdlib.rs)
+
 ## Diagnostic fields and Rust API
 
 Each diagnostic carries `severity`, `code`, and `message`. A known source file adds `path`, and an authored source location adds `range`. A failed file open reports the path alongside the error details. The message contains the analyzer's complete diagnostic text, including any continuation lines.

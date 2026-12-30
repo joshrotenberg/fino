@@ -35,7 +35,7 @@ The planned 0.1.0 archives target macOS 15 arm64 and Ubuntu 24.04 Linux x86-64 w
 
 ## Preview limitations
 
-- The strict checker can accept unknown keys in inline filesystem option tables. The disk provider rejects them at runtime before changing any files or directories. [Filesystem options](docs/filesystem-operations.md#option-tables)
+- `fino check` reports an unknown key only in an option table written where the checker knows its type, such as the call itself. In a nonstrict file, a table built elsewhere is checked by the provider when the script runs. [Checked options](docs/check-diagnostics.md#option-keys-and-module-functions)
 - The CSV decoder accepts unterminated quoted fields and can treat later records as part of the same field. Validate input separately when your workflow must reject malformed CSV. [CSV codec](#encode-and-decode-csv)
 
 ## Run a script
