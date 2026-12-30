@@ -4,7 +4,7 @@ A script gets its arguments, environment variables and input through `ctx` and `
 
 ## Read positional arguments
 
-`argv` is an array of strings. A missing argument is `nil`. Check the arguments first and stop with a usage line when they are wrong.
+`argv` is an array of strings. A missing argument is `nil`. Check the arguments first. When they are wrong, `process.exit` prints a usage line and ends the script with status 2.
 
 <!-- sample: file=repeat.luau -->
 
@@ -12,11 +12,12 @@ A script gets its arguments, environment variables and input through `ctx` and `
 --!strict
 -- fino: script
 local host = require("@fino/host")
-local _ctx, argv = host.arguments(...)
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
 
 local usage = "usage: fino repeat.luau TEXT COUNT"
-local text = argv[1] or error(usage, 0)
-local count = tonumber(argv[2]) or error(usage, 0)
+local text = argv[1] or process.exit(ctx, 2, usage)
+local count = tonumber(argv[2]) or process.exit(ctx, 2, usage)
 for _ = 1, count do
     print(text)
 end
@@ -33,9 +34,9 @@ tea
 tea
 ```
 
-Arguments are always strings. `tonumber` returns `nil` for text that is not a number, so `or error(...)` covers a missing and a malformed value.
+Arguments are always strings. `tonumber` returns `nil` for text that is not a number, so `or process.exit(...)` covers a missing and a malformed value.
 
-<!-- sample: fails=1 -->
+<!-- sample: fails=2 -->
 
 ```sh
 fino repeat.luau tea many
@@ -44,9 +45,7 @@ fino repeat.luau tea many
 <!-- sample: stderr -->
 
 ```text
-runtime error: usage: fino repeat.luau TEXT COUNT
-stack traceback:
-...
+usage: fino repeat.luau TEXT COUNT
 ```
 
 ## Parse flags
@@ -59,7 +58,8 @@ Fino has no flag parser, and it passes every argument after the script name thro
 --!strict
 -- fino: script
 local host = require("@fino/host")
-local _ctx, argv = host.arguments(...)
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
 
 local usage = "usage: fino search.luau [--ignore-case] [--limit N] TEXT"
 local ignore_case = false
@@ -76,16 +76,16 @@ while index <= #argv do
         ignore_case = true
     elseif argument == "--limit" then
         index += 1
-        limit = tonumber(argv[index]) or error("--limit needs a number\n" .. usage, 0)
+        limit = tonumber(argv[index]) or process.exit(ctx, 2, "--limit needs a number\n" .. usage)
     elseif string.sub(argument, 1, 2) == "--" then
-        error(`unknown option {argument}\n{usage}`, 0)
+        process.exit(ctx, 2, `unknown option {argument}\n{usage}`)
     else
         table.insert(words, argument)
     end
     index += 1
 end
 if #words ~= 1 then
-    error(usage, 0)
+    process.exit(ctx, 2, usage)
 end
 print(words[1], ignore_case, limit)
 ```
@@ -102,7 +102,7 @@ tea	true	3
 usage: fino search.luau [--ignore-case] [--limit N] TEXT
 ```
 
-A plain `return` ends the script early with exit status 0. [Larger example](../../crates/fino/examples/cookbook/flags.luau)
+A plain `return` ends the script early with exit status 0. [Exit with a status](errors.md#exit-with-a-status) [Larger example](../../crates/fino/examples/cookbook/flags.luau)
 
 ## Read environment variables
 

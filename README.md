@@ -72,7 +72,7 @@ fino shopping.luau "milk"
 - `-- fino: script` marks a file that receives values from Fino.
 - `argv` holds the arguments, and `argv[1]` is the first.
 - `ctx` gives the script access to files, processes and the network. Pass it to the functions that need it.
-- An error that nothing catches is printed to standard error, and the exit status is 1.
+- An error that nothing catches is printed to standard error, and the exit status is 1. [`process.exit`](docs/guide/errors.md#exit-with-a-status) chooses another status.
 
 Turn the script into one executable that runs without Fino.
 

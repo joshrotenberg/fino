@@ -88,6 +88,50 @@ PASS store.test.luau::writes the file
 1 passed, 0 failed, 0 suite errors
 ```
 
+## Test code that exits
+
+A call of [`process.exit`](errors.md#exit-with-a-status) fails the test that made it, with any status, and the next test runs. To test code that exits, pass it a context with your own `process.exit` function that raises an error.
+
+<!-- sample: file=limit.test.luau -->
+
+```luau
+--!strict
+local process = require("@fino/process")
+local test = require("@fino/test")
+
+local function parse_limit(ctx: process.ExitContext, text: string): number
+    return tonumber(text) or process.exit(ctx, 2, "the limit is not a number")
+end
+
+local fake: process.ExitContext = {
+    process = {
+        exit = function(status: number, message: string?): never
+            error(`exit {status}: {message}`, 0)
+        end,
+    },
+}
+
+return {
+    ["rejects a word"] = function()
+        test.equal(parse_limit(fake, "3"), 3)
+        test.throws(function()
+            parse_limit(fake, "many")
+        end, "exit 2: the limit is not a number")
+    end,
+}
+```
+
+```sh
+fino test limit.test.luau
+```
+
+<!-- sample: output -->
+
+```text
+PASS limit.test.luau::rejects a word
+1 passed, 0 failed, 0 suite errors
+```
+
 ## Options, reports and exit status
 
 `fino test` discovers `*.test.luau` files recursively from the nearest project manifest, or from the current directory when no manifest exists. The scan skips symlinks and `.git`. Pass a directory to search there or a `.luau` file to run just that suite. Relative CLI paths resolve from your current directory. With a manifest, the tests themselves run from the project root. Each test file returns a table of named functions. A function receives the standard CLI context, and it passes if it returns without raising an error. Suites get fresh VMs, and cases within a suite share their VM. [Example suite](../../crates/fino/examples/reference-project/tests/lines.test.luau)

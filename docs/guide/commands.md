@@ -107,6 +107,33 @@ false	sh exited with status 3: broken
 false	ctx.process.run: spawn: "no-such-program": No such file or directory (os error 2)
 ```
 
+To end your script with the status of the program, pass the status on to `process.exit`.
+
+<!-- sample: file=wrapper.luau -->
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+local result = process.run(ctx, {"sh", "-c", "exit 3"}, {stdout = "inherit", stderr = "inherit"})
+if not result.success then
+    process.exit(ctx, result.status)
+end
+```
+
+```sh
+fino wrapper.luau || echo "status $?"
+```
+
+<!-- sample: output -->
+
+```text
+status 3
+```
+
 ## Set a directory, variables or a time limit
 
 ```luau

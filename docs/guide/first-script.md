@@ -82,12 +82,10 @@ This version keeps a guest list. It reads the list when the file exists, adds a 
 -- fino: script
 local fs = require("@fino/fs")
 local host = require("@fino/host")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local name = argv[1]
-if name == nil then
-    error("usage: fino guests.luau NAME", 0)
-end
+local name = argv[1] or process.exit(ctx, 2, "usage: fino guests.luau NAME")
 
 local guests: {string} = {}
 if fs.metadata(ctx, "guests.txt") ~= nil then
@@ -121,18 +119,39 @@ This script reads the whole file and writes it back, which is fine while one per
 
 Run the script without a name.
 
-<!-- sample: fails=1 -->
+<!-- sample: fails=2 -->
 
 ```sh
 fino guests.luau
 ```
 
-Fino prints the error to standard error and exits with status 1.
+`process.exit` prints its message to standard error and ends the script with status 2.
 
 <!-- sample: stderr -->
 
 ```text
-runtime error: usage: fino guests.luau NAME
+usage: fino guests.luau NAME
+```
+
+A failure that the script does not expect is an error. Here `guests.txt` is a directory.
+
+```sh
+rm guests.txt
+mkdir guests.txt
+```
+
+<!-- sample: fails=1 -->
+
+```sh
+fino guests.luau Ada
+```
+
+Fino prints the error with a list of the calls that led to it, and exits with status 1.
+
+<!-- sample: stderr -->
+
+```text
+runtime error: fs.read "guests.txt": Is a directory (os error 21)
 stack traceback:
 ...
 ```

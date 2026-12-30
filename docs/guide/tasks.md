@@ -82,6 +82,12 @@ Fino resolves `file` relative to the manifest directory. Use trusted project fil
 
 Fino resolves the selected dependency graph before running any code. It reports missing dependencies and cycles, runs dependencies in the order they are declared, and runs each task once per invocation. Tasks share one VM and host context, start from the manifest directory, and stop at the first raised error. Only the selected task gets the literal command-line arguments. Dependencies get an empty array, and groups take no arguments. [Integration tests](../../crates/fino/tests/project_tasks.rs)
 
+### End a task early
+
+A task that calls [`process.exit`](errors.md#exit-with-a-status) with status 0 is complete, and the run continues with the next task. Another status ends the run with that status.
+
+### Watch a task
+
 <!-- sample: same-directory background wait="--help|--|two words" -->
 
 ```sh

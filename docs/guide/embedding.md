@@ -36,6 +36,10 @@ On Apple Silicon, the discount helper was executing natively immediately before 
 
 In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the script without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](../../crates/fino/tests/script.rs)
 
+## Receive an exit
+
+When a script calls [`process.exit`](errors.md#exit-with-a-status), a Rust host gets a `fino::ScriptExit` error value with the status and the message. The host process does not end. Call the script inside `InterruptHandle::run`, which returns the exit even when the script caught it. To stop the script at its next call after it catches one, install the handle's VM hook. [Tests](../../crates/fino/tests/script_exit.rs)
+
 ## Freeze the builtins
 
 A host VM keeps Luau's writable builtins, and modules in it look every builtin up at run time. Call `fino::freeze_builtins(&lua)` to run modules at the speed of the `fino` command under [the same rules](builtins.md). Add your own members to a builtin library before the call. Do not replace an existing builtin before it, because Luau's direct calls would still run the original. The global table keeps its contents and any metatable you gave it, and your later changes to it still reach loaded modules, except for the builtins' names as described there. `fino::restore_builtins(&lua)` puts the builtins back under their names, for a host that runs separate requests in one VM. If a metatable you gave a library supplies a member through `__index`, a module reads that member once, when it loads. Modules in a VM that is in mlua's sandbox mode keep looking builtins up at run time.

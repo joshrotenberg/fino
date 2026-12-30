@@ -52,8 +52,9 @@ The traceback lists the calls that led to the error, innermost first. The last l
 | 1 | An error was not caught, the script could not start, or `fino check` found an error. |
 | 2 | `fino test` selected no test, or its arguments are wrong. |
 | 130 | You pressed Ctrl-C (Unix). |
+| Another number | The script chose it with [`process.exit`](#exit-with-a-status). |
 
-A script cannot choose another status. There is no `os.exit`. Return early to end with 0, and raise an error to end with 1. A shell sees the difference.
+Return early to end with 0, and raise an error to end with 1. A shell sees the difference.
 
 ```sh
 if fino backup.luau 2> /dev/null; then
@@ -69,6 +70,53 @@ fi
 starting
 backup failed
 ```
+
+## Exit with a status
+
+`process.exit(ctx, status, message)` ends the script with a status from 0 to 255. It writes the message to standard error without a traceback. Use it for a failure that you expect, such as a wrong argument. The message is optional.
+
+<!-- sample: file=stars.luau -->
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+
+local function count(text: string?): number
+    return tonumber(text) or process.exit(ctx, 2, "usage: fino stars.luau COUNT")
+end
+print(string.rep("*", count(argv[1])))
+```
+
+```sh
+fino stars.luau 5
+fino stars.luau || echo "status $?"
+```
+
+<!-- sample: output -->
+
+```text
+*****
+status 2
+```
+
+<!-- sample: stderr -->
+
+```text
+usage: fino stars.luau COUNT
+```
+
+Things to know:
+
+- `pcall` does not stop an exit. The function that caught it ends at its next call, loop step or return, so code that cleans up after a `pcall` does not run.
+- Task scopes close first. Their programs, connections and temporary files are released, and open SQLite transactions roll back. Put resources in a [task scope](concurrency.md) to release them on every path.
+- A message gets a newline if it does not end in one. A status that is not an integer from 0 to 255, or a message that is not a string, raises an ordinary error.
+- `fino check` does not treat a bare call as the end of a branch. Write `return process.exit(...)` or `value or process.exit(...)` when the code after it depends on that.
+- In the `-i` prompt, an exit ends Fino. `fino repl --stdio` reports it as an error and keeps the session. A tool that `fino mcp serve` runs cannot exit. The call fails and the server continues.
+
+An exit also has rules in [project tasks](tasks.md#end-a-task-early), in [tests](testing.md#test-code-that-exits) and in [Rust hosts](embedding.md#receive-an-exit). [CLI and embedding tests](../../crates/fino/tests/script_exit.rs)
 
 ## Raise an error
 
@@ -131,7 +179,7 @@ When you only want to know whether a file exists, `fs.metadata(ctx, path)` retur
 
 ## Report several problems and then fail
 
-Write problems to standard error as you find them, and raise one error at the end so that the exit status is 1.
+Write problems to standard error as you find them, and exit with status 1 at the end.
 
 <!-- sample: file=lint-names.luau -->
 
@@ -140,6 +188,7 @@ Write problems to standard error as you find them, and raise one error at the en
 -- fino: script
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local problems = 0
@@ -150,7 +199,7 @@ for _, name in argv do
     end
 end
 if problems > 0 then
-    error(`{problems} of {#argv} names are not valid`, 0)
+    process.exit(ctx, 1, `{problems} of {#argv} names are not valid`)
 end
 ```
 
@@ -165,9 +214,7 @@ fino lint-names.luau "a b" c "d e"
 ```text
 a b: the name has a space
 d e: the name has a space
-runtime error: 2 of 3 names are not valid
-stack traceback:
-...
+2 of 3 names are not valid
 ```
 
 ## Failed commands and HTTP statuses are not errors
