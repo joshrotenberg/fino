@@ -12,6 +12,8 @@ indent_width = 4
 
 From the project root, run this with StyLua 2.6.0 installed.
 
+<!-- sample: skip="it needs StyLua, a separate program" -->
+
 ```sh
 stylua --config-path stylua.toml --no-editorconfig --verify --check --output-format unified .
 ```
@@ -29,6 +31,8 @@ Omit `--check --output-format unified` to write formatting changes. Prefer unifi
 The local verifier runs StyLua against temporary copies of Fino's file-summary example with intentional spacing changes. Check-only mode leaves the bytes intact. Write mode preserves the shebang, strict checking directives, and Fino script marker. Fino type-checks the entry and its imports and prints the same report before and after formatting. A second formatting check passes. The verifier also exercises malformed input in unified and JSON modes.
 
 The local run verified the official `stylua-macos-aarch64.zip` against SHA-256 `dab9b66d340ca5ffc8225211f1dcf89b84783e09b8cbec8c518497eba81f3c42`. Unpack that release or use the corresponding binary for your platform. The verifier checks the binary's version. Run it from the Fino checkout with the installed runner or a local build. [StyLua v2.6.0 assets](https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.6.0)
+
+<!-- sample: skip="it needs StyLua, a separate program" -->
 
 ```sh
 python3 crates/fino/examples/file-summary/verify-format.py \
