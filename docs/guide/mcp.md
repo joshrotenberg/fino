@@ -72,6 +72,82 @@ fino --mcp count-words.luau "three small words"
 {"words":3}
 ```
 
+## Serve several tools
+
+Name several files after `--root DIRECTORY` to serve all of them. A call may take five seconds. Set `timeout_ms` in the description of a tool for another limit, from 1 to 1,800,000 milliseconds. This tool may take a minute.
+
+<!-- sample: file=shout.luau -->
+
+```luau
+--!strict
+type Args = {text: string}
+
+return {
+    tool = {
+        name = "shout",
+        description = "Return the text in capital letters.",
+        timeout_ms = 60000,
+        input = {
+            type = "object",
+            properties = {text = {type = "string"}},
+            required = {"text"},
+            additionalProperties = false,
+        },
+        output = {
+            type = "object",
+            properties = {text = {type = "string"}},
+            required = {"text"},
+            additionalProperties = false,
+        },
+    },
+    run = function(args: Args)
+        return {text = string.upper(args.text)}
+    end,
+}
+```
+
+A client has a limit of its own, ten seconds for each call. The last argument of `mcp.with_stdio` raises it.
+
+<!-- sample: file=two-tools.luau mcp -->
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local json = require("@fino/json")
+local mcp = require("@fino/mcp")
+local context = host.arguments(...)
+local ctx = context :: host.Context & mcp.Context
+
+local server = {
+    command = "fino",
+    args = {"--mcp", "mcp", "serve", "--root", ".", "word-count.luau", "shout.luau"},
+}
+local settings: mcp.Settings = {timeout_ms = 60000}
+local results = mcp.with_stdio(ctx, server, function(client)
+    return {
+        client.call_tool("word_count", {text = "green tea"}),
+        client.call_tool("shout", {text = "green tea"}),
+    }
+end, settings)
+for _, result in results do
+    print(json.encode(result.structuredContent))
+end
+```
+
+```sh
+fino --mcp two-tools.luau
+```
+
+<!-- sample: output -->
+
+```text
+{"words":2}
+{"text":"GREEN TEA"}
+```
+
+Each tool handles one call at a time. Calls to different tools can run at the same time. [Example with several tools](../../crates/fino/examples/mcp-multi-tool)
+
 ## Discover and call MCP tools over stdio
 
 Build with the optional `mcp` Cargo feature, then pass `--mcp` before the script or `check` subcommand to enable the `@fino/mcp` import. The file-summary example starts a Unix stdio server, discovers `file_summary` and its schemas, and calls it with a filename.
@@ -88,7 +164,7 @@ fino --mcp check "$example/client.luau"
 fino --mcp "$example/client.luau" fino "$fixture" "$example/tool.luau" notes.txt
 ```
 
-The client prints the discovered definition and a result whose `structuredContent` has 18 bytes, 3 lines and 4 words. The stdio launcher can also be used directly as `fino --mcp mcp serve --root DIRECTORY TOOL`. It loads one local module exporting `tool` (name, description, input schema, and output schema) and `run(args, ctx)`. The example's filesystem provider reads one regular file by basename from the configured root, with a 1 MiB limit and symlink traversal disabled. The launcher gives each tool invocation a five-second Luau execution deadline and sends script output and handler diagnostics to stderr. [Luau client](../../crates/fino/examples/mcp-file-summary/client.luau) · [Tool](../../crates/fino/examples/mcp-file-summary/tool.luau)
+The client prints the discovered definition and a result whose `structuredContent` has 18 bytes, 3 lines and 4 words. The stdio launcher can also be used directly as `fino --mcp mcp serve --root DIRECTORY TOOL [TOOL ...]`. It loads local modules that each export `tool` (name, description, input schema, output schema and an optional `timeout_ms`) and `run(args, ctx)`. The example's filesystem provider reads one regular file by basename from the configured root, with a 1 MiB limit and symlink traversal disabled. The launcher stops the Luau code of a call after the `timeout_ms` of the tool, or after five seconds without it, and sends script output and handler diagnostics to stderr. [Luau client](../../crates/fino/examples/mcp-file-summary/client.luau) · [Tool](../../crates/fino/examples/mcp-file-summary/tool.luau)
 
 Use `mcp.with_stdio(ctx, {command = executable, args = argv}, callback)`. The callback gets `list_tools()` and `call_tool(name, arguments)`. The server validates inputs and structured results against the tool's schemas. A tool failure is returned in the result's `isError` field. Provider and protocol failures raise a script error. After catching one with `pcall`, `mcp.failure(ctx, err)` returns a kind, message, and the JSON-RPC error code when available. A Rust host can downcast to `fino::mcp::McpError`.
 

@@ -44,7 +44,7 @@ A script that reads arguments, files or the network starts with the same few lin
 --!strict
 -- fino: script
 local host = require("@fino/host")
-local ctx, argv = host.arguments(...)
+local _ctx, argv = host.arguments(...)
 
 local name = argv[1] or "world"
 print("hello, " .. name)
@@ -67,7 +67,7 @@ What the first lines do:
 - `--!strict` turns on full type checking for `fino check`.
 - `-- fino: script` marks the file as a script that receives values from Fino. Without the marker the script still runs, but `...` is empty. Keep it above other comments, or it has no effect. [Scripts and modules](scripts.md) has the exact rule.
 - `require` loads a module. Names that start with `@fino/` are part of the binary.
-- `host.arguments(...)` returns two values. `argv` is the list of arguments, and `argv[1]` is the first one, because Luau counts from 1. `ctx` is the context: the script's access to files, processes, the network and the terminal.
+- `host.arguments(...)` returns two values. `argv` is the list of arguments, and `argv[1]` is the first one, because Luau counts from 1. The other value is the context: the script's access to files, processes, the network and the terminal. This script does not use it, and the underscore in `_ctx` tells `fino check` so. Other scripts call it `ctx`.
 
 Pass `ctx` as the first argument to every standard library function that touches the outside world, such as `fs.read(ctx, path)`. Functions that only compute, such as `json.decode(text)`, do not take it.
 

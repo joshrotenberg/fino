@@ -29,6 +29,8 @@ The script expects a new path. It replaces its initial file with a three-byte bi
 
 ## Creating a file with a mode
 
+<!-- sample: files="app.log" -->
+
 ```luau
 --!strict
 -- fino: script

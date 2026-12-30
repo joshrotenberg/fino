@@ -196,7 +196,39 @@ print(result.stdout)
 IT'S SAFE; REALLY
 ```
 
-The status of a shell pipeline is the status of its last command. If an earlier command fails, `success` is still `true`. When that matters, use `process.pipeline`, which starts the programs without a shell and reports each one.
+The status of a shell pipeline is the status of its last command. If an earlier command fails, `success` is still `true`. When that matters, run the line with `bash` and `set -o pipefail`. The word after the line is a name for messages, and the values start at `"$1"` as before.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+print("shell", process.shell(ctx, "false | cat").success)
+
+local function pipeline(source: string, args: {string}): process.RunResult
+    local argv = {"bash", "-c", "set -o pipefail; " .. source, "pipeline"}
+    table.move(args, 1, #args, #argv + 1, argv)
+    return process.run(ctx, argv)
+end
+
+print(pipeline([[printf '%s\n' "$@" | sort | head -n 1]], {"pear", "fig"}).stdout)
+local result = pipeline([[cat "$1" | sort]], {"missing.txt"})
+print(result.success, result.stderr)
+```
+
+<!-- sample: output -->
+
+```text
+shell	true
+fig
+
+false	cat: missing.txt: No such file or directory
+
+```
+
+`process.pipeline` starts the programs without a shell and reports each one. This function also collects what each program writes to standard error. Keep that part when you copy it: a program that writes much there stops until someone reads it.
 
 ```luau
 --!strict
@@ -206,39 +238,55 @@ local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx = host.arguments(...)
 
-print("shell", process.shell(ctx, "false | cat").success)
-
 local function run_pipeline(stages: {{string}}): string
-    local parts: {string} = {}
+    local output: {string} = {}
+    local errors: {string} = {}
+    local statuses: {process.ExitStatus} = {}
     task.scope(ctx, function(scope)
         local pipeline = process.pipeline(ctx, scope, stages)
         pipeline.close_stdin()
+        for index in stages do
+            errors[index] = ""
+            scope.spawn(function()
+                local chunk = pipeline.read_stderr(index)
+                while chunk ~= nil do
+                    errors[index] ..= chunk
+                    chunk = pipeline.read_stderr(index)
+                end
+            end)
+        end
         for chunk in pipeline.read_stdout do
-            table.insert(parts, chunk)
+            table.insert(output, chunk)
         end
-        for index, exit in pipeline.wait() do
-            if not exit.success then
-                error(`{stages[index][1]} failed`, 0)
-            end
-        end
+        statuses = pipeline.wait()
     end)
-    return table.concat(parts)
+    for index, status in statuses do
+        if not status.success then
+            error(`{stages[index][1]} failed: {errors[index]}`, 0)
+        end
+    end
+    return table.concat(output)
 end
 
 print(run_pipeline({{"printf", "b\\na\\n"}, {"sort"}}))
-local ok, reason = pcall(run_pipeline, {{"false"}, {"cat"}})
-print(ok, string.split(tostring(reason), "\n")[1])
+local noisy = {"sh", "-c", "head -c 200000 /dev/zero >&2; echo done"}
+print(run_pipeline({noisy, {"cat"}}))
+print(pcall(run_pipeline, {{"cat", "missing.txt"}, {"sort"}}))
 ```
 
 <!-- sample: output -->
 
 ```text
-shell	true
 a
 b
 
-false	runtime error: false failed
+done
+
+false	cat failed: cat: missing.txt: No such file or directory
+
 ```
+
+Both forms count a program as failed when a later one stops reading early, as in `yes | head -n 1`.
 
 [Live child handles](../live-child.md) explains pipelines, how to talk to a program while it runs, and terminals.
 

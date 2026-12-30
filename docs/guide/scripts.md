@@ -188,7 +188,22 @@ hello, Ada
 hello, --help
 ```
 
-Every argument reaches the script, also `--help`. The file name must end in `.luau` or `.lua`. To call the script by a shorter name, [build an executable](build.md). A file with a `#!` line gets `ctx` and `argv` even without the marker. Write the marker too, because [project tasks](tasks.md) need it.
+Every argument reaches the script, also `--help`. The file name must end in `.luau` or `.lua`. A file with a `#!` line gets `ctx` and `argv` even without the marker, also as a [project task](tasks.md).
+
+A symbolic link gives the script a shorter name. Put the link in a directory on your `PATH` to call it from anywhere.
+
+```sh
+ln -s greet.luau greet
+./greet Grace
+```
+
+<!-- sample: output -->
+
+```text
+hello, Grace
+```
+
+To give the script to someone who has no Fino, [build an executable](build.md).
 
 ## Names that start with a dash
 

@@ -88,10 +88,12 @@ fino build shopping.luau -o shopping
 | Task | Guide |
 | --- | --- |
 | Read arguments, flags, environment variables and standard input | [Arguments, environment, input and output](docs/guide/arguments.md) |
+| Split a script into modules, or make it a command | [Scripts and modules](docs/guide/scripts.md) |
 | Read, write, copy and search files | [Files and directories](docs/guide/files.md) |
 | Run other programs | [Run commands](docs/guide/commands.md) |
 | Run several commands at once, wait and set time limits | [Run things at the same time](docs/guide/concurrency.md) |
 | Read and write data | [JSON](docs/guide/json.md), [CSV](docs/guide/csv.md), [TOML and YAML](docs/guide/toml-yaml.md) |
+| Search text and work with dates | [Text, time and bytes](docs/guide/text-and-bytes.md) |
 | Call an API or serve one locally | [HTTP requests and servers](docs/guide/http.md) |
 | Keep data in a database | [SQLite](docs/guide/sqlite.md) |
 | Catch errors and set the exit status | [Errors and exit status](docs/guide/errors.md) |

@@ -12,7 +12,7 @@ A script gets its arguments, environment variables and input through `ctx` and `
 --!strict
 -- fino: script
 local host = require("@fino/host")
-local ctx, argv = host.arguments(...)
+local _ctx, argv = host.arguments(...)
 
 local usage = "usage: fino repeat.luau TEXT COUNT"
 local text = argv[1] or error(usage, 0)
@@ -59,7 +59,7 @@ Fino has no flag parser, and it passes every argument after the script name thro
 --!strict
 -- fino: script
 local host = require("@fino/host")
-local ctx, argv = host.arguments(...)
+local _ctx, argv = host.arguments(...)
 
 local usage = "usage: fino search.luau [--ignore-case] [--limit N] TEXT"
 local ignore_case = false

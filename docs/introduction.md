@@ -46,4 +46,4 @@ fino count.luau notes
 - The [cookbook](cookbook.md) lists small finished scripts to copy.
 - [Check scripts](guide/checking.md), [test them](guide/testing.md), group them into [project tasks](guide/tasks.md) and [build one executable](guide/build.md).
 
-Fino's test suite runs or checks the examples in this book, except a few that need another program, an account or a long build. The installation commands are one of them. Fino is in development before its first release, so names can still change.
+Fino's test suite runs or checks the examples in this book, except a few that need another program, an account, an optional feature or a long build. The installation commands are one of them. Fino is in development before its first release, so names can still change.

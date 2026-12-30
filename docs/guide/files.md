@@ -38,6 +38,29 @@ print(#fs.read_lines(ctx, "todo.txt"))
 
 `fs.read_lines` removes LF and CRLF line endings and keeps blank lines.
 
+On macOS and Linux, `fs.write_new` creates a file only if nothing has that name, and sets who may read it. `0x180` is mode 600: only you can read and write the file.
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local ctx = host.arguments(...)
+
+fs.write_new(ctx, "token.txt", "secret\n", 0x180)
+print(string.format("%o", assert(assert(fs.metadata(ctx, "token.txt")).mode)))
+print((pcall(fs.write_new, ctx, "token.txt", "other\n", 0x180)))
+```
+
+<!-- sample: output -->
+
+```text
+600
+false
+```
+
+[Creating a file with a mode](../filesystem-operations.md#creating-a-file-with-a-mode)
+
 ## Add to a file from several runs
 
 Reading, adding and writing back loses lines when two runs overlap, for example in a log that a scheduled job writes. Both read the same old text, and the last one to write wins. No error is raised. Let the shell append instead. It adds the line at the end without reading the file.

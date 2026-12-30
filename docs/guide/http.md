@@ -191,10 +191,31 @@ API_TOKEN=secret fino order.luau "$url"
 201	ordered green tea
 ```
 
+## Put a value in a URL
+
+Escape each value before you join it to the URL. A space, `&` or `#` would otherwise change the meaning of the rest.
+
+```luau
+--!strict
+local function escape(value: string): string
+    return (string.gsub(value, "[^%w%-._~]", function(byte)
+        return string.format("%%%02X", string.byte(byte))
+    end))
+end
+
+print("http://127.0.0.1:8080/search?q=" .. escape("tea & cakes, 5 €"))
+```
+
+<!-- sample: output -->
+
+```text
+http://127.0.0.1:8080/search?q=tea%20%26%20cakes%2C%205%20%E2%82%AC
+```
+
 ## Things to know
 
 - Fino sends no `User-Agent` header. Some servers refuse a request without one.
-- A query string is part of the URL. Fino has no function to encode one, so escape special characters yourself.
+- A query string is part of the URL, and Fino has no function to encode one. Use the function in [Put a value in a URL](#put-a-value-in-a-url).
 - `http.request` raises when it gets no response, for example because the host name is unknown. Use `pcall` to handle that. [Errors](errors.md)
 - The server listens on `127.0.0.1` only, so other machines cannot reach it.
 - Fino does not use the `HTTP_PROXY` and `HTTPS_PROXY` variables.

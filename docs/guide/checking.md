@@ -41,6 +41,8 @@ Start every script with `--!strict`. Then the checker infers types everywhere an
 
 `fino FILE` does not run the checker. A script with a type error still starts, and fails only when it reaches the mistake. Run `fino check` first, for example in CI.
 
+## Check several files in CI
+
 `fino check` takes one file. To check several, loop over them and remember a failure. Without `status`, the loop would report only the result of the last file. Save this as `check-all.sh`.
 
 <!-- sample: file=check-all.sh -->
