@@ -27,6 +27,10 @@ fn the_cli_rejects_assignments_to_builtins() {
             "attempt to modify a readonly table",
         ),
         (
+            "function string.trim(text) return text end",
+            "cannot add 'trim' to the builtin library 'string': Fino's builtins are read-only",
+        ),
+        (
             "rawset(string, 'trim', function() end)",
             "attempt to modify a readonly table",
         ),
