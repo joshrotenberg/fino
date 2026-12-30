@@ -12,7 +12,7 @@ The command downloads the runtimes pinned in [manifest.json](manifest.json), che
 - `results.json` holds every sample, the medians and spreads, the machine description, and the computed rankings.
 - `index.html` is a self-contained page (inline CSS and script, no remote resources, light and dark) with the table, the leader of each row and Fino's distance from first.
 
-It also prints the table as plain text. The exit status is non-zero when a present runtime fails a row and the failure is not listed under `expected_failures` in the manifest.
+It also prints the table as plain text. The exit status is non-zero when a present runtime fails or times out on any row, or on any program of the Luau benchmark suite, unless `expected_failures` in the manifest lists that failure. [Failures and timeouts](#failures-and-timeouts) has the rules.
 
 ## Run it
 
@@ -20,17 +20,23 @@ You need Linux on x86-64, Python 3.10 or later (standard library only), [hyperfi
 
 | Command | What it does | Time on a 4-core machine |
 | --- | --- | --- |
-| `scoreboard.py --fino main=PATH --quick` | Smoke test: one short run per cell | about 7 minutes |
+| `scoreboard.py --fino main=PATH --quick` | Smoke test: one short run per cell | about 11 minutes with Fino at f9ac92e; 5 of them are the tasks rows, where Fino and Lune run into the 120 s limit |
 | `scoreboard.py --fino main=PATH` | The full run described below | about 2 hours (estimated from the smoke test; HTTP alone is about 55 minutes) |
 
 - Pass `--fino LABEL=PATH` once per Fino build to compare. Each build gets its own column.
 - `--only start,http,tasks,vm,json,io` selects row groups, and `--runtimes lune,zune` selects pinned runtimes.
 - `--upstream-filter REGEX` runs a subset of the Luau benchmark suite.
-- Results go to `--out` (default `bench/scoreboard/out`) and downloads are kept in `--cache` (default `bench/scoreboard/.cache`). Both defaults are ignored by Git. `--offline` uses the cache only.
+- Results go to `--out` (default `bench/scoreboard/out`) and downloads are kept in `--cache` (default `bench/scoreboard/.cache`). Both defaults are ignored by Git. `--offline` uses the cache only. Use a cache directory from one run at a time.
 - `--render results.json` rebuilds the page without measuring.
 - `scoreboard.py --help` lists the run counts and durations you can override, such as `--http-seconds` and `--reps`.
 
 Use a quiet machine for numbers you intend to quote. The page records the load average at the start and at the end of the run and says so when the machine was busy.
+
+The ranking, the suite summary, the expected-failure matching and the fetch filter have self-tests that need no runtime and no network:
+
+```sh
+python3 -m unittest discover -s bench/scoreboard
+```
 
 ## How rows are defined
 
@@ -40,43 +46,89 @@ A program prints `key=value` tokens. The harness reads its metric from them and 
 
 | Group | Rows | Measured | Checked |
 | --- | --- | --- | --- |
-| Start | hello script, peak memory, executable size | `hyperfine -N --warmup 20`, 200 runs in 10 interleaved rounds of 20; peak resident size from GNU `time` | standard output is exactly `Hello, World!` |
-| HTTP | plaintext and JSON at 8, 64 and 1,024 connections | `wrk -t2 -d15s`, median of five runs, after a 2 s warm-up; requests per second, p50 and p99 latency | every response: status 200 and the exact body ([support/wrk_check.lua](support/wrk_check.lua)); headers before and after each run |
+| Start | hello script, peak memory, executable size | 200 timed starts per runtime, from ten `hyperfine -N --warmup 20 --runs 20` invocations; peak resident size from GNU `time` | standard output is exactly `Hello, World!` |
+| HTTP | plaintext and JSON at 8, 64 and 1,024 connections | `wrk -t2 -d15s`, median of five runs, after a 2 s warm-up; requests per second, p50 and p99 latency, socket errors | every response: status 200 and the exact body ([support/wrk_check.lua](support/wrk_check.lua)); headers before and after each run |
 | Tasks | spawn 16,000 and 1,000,000 tasks that each yield twice | in-script wall time, 120 s limit | the count of finished tasks |
 | VM | `fib(32)`, a 30,000,000-iteration loop, 10,000,000 `math.floor` calls, the Luau benchmark suite | in-script time | the numeric result |
 | JSON | decode and encode `canada.json`, `citm_catalog.json`, `twitter.json` | MB of input per second, five passes per launch | the re-encoded document equals the input |
 | Files and processes | write and read 100 MiB, list 10,000 files, spawn 200 processes | in-script time | size and SHA-256 of the file on disk, entry count, exit count |
 
-- **HTTP** follows the plaintext and JSON serialization requirements of [TechEmpower FrameworkBenchmarks](https://github.com/TechEmpower/FrameworkBenchmarks) at commit `57d92fbec6f8fd7431bc77326dd0484e60c96e20`: the fixed body, `Content-Type`, `Server` and `Date` headers, `Content-Length` or `Transfer-Encoding`, and a JSON object built for each request. The load profile is the scoreboard's own: wrk without pipelining.
-- **Tasks** use each runtime's zero-delay yield: `scope.wait()` in Fino, `task.wait()` in Lune, Lute and Zune, and an awaited `setImmediate` in Bun and Node.js.
+- **Start** does not run one `hyperfine --runs 200` per runtime. Ten rounds go through the runtimes in turn, and each round gives a runtime one `hyperfine -N --warmup 20 --runs 20`. The 200 times are pooled into one median. A runtime's starts are therefore spread over the whole measurement, and each round begins with its own 20 warm-up starts.
+- **HTTP** follows the plaintext and JSON serialization requirements of [TechEmpower FrameworkBenchmarks](https://github.com/TechEmpower/FrameworkBenchmarks) at commit `57d92fbec6f8fd7431bc77326dd0484e60c96e20`: the fixed body, `Content-Type`, `Server` and `Date` headers, `Content-Length` or `Transfer-Encoding`, and a JSON object built for each request. The load profile is the scoreboard's own: wrk without pipelining. A cell shows its socket errors (failed connects, reads and writes, and timeouts) with their share of the requests. A run in which that share is above 1% is a failure, so the cell is not ranked, and the failure message carries the throughput it reached.
+- **Tasks** yield with zero delay: the task goes to the back of the scheduler's queue and resumes on the next pass. The call differs by runtime because `task.wait()` is not that everywhere.
+
+  | Runtime | Yield | Why |
+  | --- | --- | --- |
+  | Fino | `scope.wait()` | resumes on the scheduler's next pass |
+  | Lute | `task.wait()` | the same; 200 in a row take 0.1 ms |
+  | Zune | `task.defer(coroutine.running())`, then `coroutine.yield()` | `task.wait()` sleeps about 0.1 ms |
+  | Lune | `task.defer(task.spawn, coroutine.running())`, then `coroutine.yield()` | `task.wait()` sleeps about 1 ms, and `task.defer` does not resume the thread that calls it |
+  | Bun, Node.js | an awaited `setImmediate` | one turn of the event loop |
+
+  The time runs from before the first spawn until the last task finishes.
 - **JSON** documents come from [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) at a pinned commit and are fetched at run time. The comparison allows what Lua tables cannot express: an empty array may come back as an empty object, and an object member whose value is `null` may be dropped. Numbers must agree to 12 significant digits.
-- **The Luau benchmark suite** is every program in `bench/tests`, `bench/micro_tests` and `bench/gc` of luau-lang/luau at tag 0.748 that imports `bench_support`, is not inside a resource directory, and runs to completion under the stock `luau` CLI. The row is the geometric mean of the per-benchmark medians, over the benchmarks that every Luau runtime completed. The page lists every benchmark and every program a runtime failed. Three mechanical changes are applied to the staged copies for all runtimes alike: files are staged as `.luau`, the `script and require(script.Parent.bench_support) or …` import becomes a plain relative `require`, and `bench_support` is the scoreboard's stand-in ([support/bench_support.luau](support/bench_support.luau)) so the harness controls the run count.
+
+### The Luau benchmark suite
+
+The suite is every program in `bench/tests`, `bench/micro_tests` and `bench/gc` of luau-lang/luau at tag 0.748 that imports `bench_support` and is not inside a resource directory. All of them are run on every Luau runtime. Which of them are compared is settled without looking at how the ranked runtimes did:
+
+- A program runs standalone unless the stock `luau` CLI fails it. A timeout of `luau` does not drop a program; it is a timeout of that column.
+- A standalone program that `expected_failures` lists for any runtime is run and reported, and left out of the mean for every runtime. These are programs that need a global some runtimes do not provide.
+- The rest are the compared programs.
+
+A runtime's cell is the geometric mean of its per-benchmark medians over all benchmarks of the compared programs. A runtime that fails or times out on any compared program has no mean: its cell shows the outcome and how many programs it did not complete, and it is not ranked. Every ranked column is thus a mean over the same benchmarks, and failing a slow program can never improve a column's place.
+
+Three mechanical changes are applied to the staged copies for all runtimes alike: files are staged as `.luau`, the `script and require(script.Parent.bench_support) or …` import becomes a plain relative `require`, and `bench_support` is the scoreboard's stand-in ([support/bench_support.luau](support/bench_support.luau)) so the harness controls the run count. The stand-in does not collect garbage between calls on any runtime. A full collection cannot be asked for everywhere: Lune and Seal reject `collectgarbage("collect")`, and Zune and Lute have no `collectgarbage`. A call may therefore pay for garbage the call before it made.
 
 ## Statistics
 
 - Within a row the runtimes take turns. Every repetition runs each runtime once before the next repetition starts, and the starting runtime rotates.
 - A cell is the median of its samples. Its spread is the interquartile range, or the full range below four samples.
-- The leader of a row is the best median among Fino and the contenders. Reference columns are compared with the leader and cannot lead.
+- The leader of a row is the best median among Fino and the contenders. Reference columns are compared with the leader and cannot lead. Columns with equal best medians share first place.
 - `vs_first` is how many times worse than the leader a cell is. `within_5pct` is `vs_first <= 1.05`.
 - Two cells are within noise of each other when their spreads overlap. A row is marked within noise when the leader's spread overlaps another contender's.
 - `results.json` records the CPU model, core count, kernel, memory and load averages.
 
 All of this is computed in `scoreboard.py` and stored in `results.json`. The page only displays it.
 
+## Failures and timeouts
+
+A runtime that fails or times out in any run of a row has no result on that row. The runs it completed before are discarded, the cell shows `failed` or `timeout`, and the cell is never ranked: it cannot lead, it has no distance from first, and the other columns are ranked as if it were absent.
+
+Every failure and every timeout makes the command exit with status 1, unless the manifest lists it under `expected_failures`:
+
+```json
+{
+  "row": "http-*",
+  "runtime": "seal",
+  "status": "failed",
+  "match": "server exited .*\\(exit 101\\)|server exited with 101",
+  "reason": "why this is known"
+}
+```
+
+- `row` is a row id with shell wildcards, or `luau-bench:<path>` for a suite program. `runtime` is a runtime id; `fino` covers every Fino column.
+- `status` (`failed` or `timeout`) and `match` (a regular expression searched in the recorded message) say which failure is known. A different failure on the same cell is unexpected. Give both where you can.
+- When a listed cell has a result, the page and the log say that a known failure did not happen. That does not change the exit status. Remove the entry.
+
 ## The held-back rule
 
 Some upstream bench files are reserved for a separate checker. A file is held back when the first byte of `sha256("fino-held-back-v1:" + path)` is below `0x33`, where `path` is relative to the luau repository root, in the form `bench/tests/base64.lua`.
 
-The fetch step applies the rule to member names while it streams the source archive. A held-back file is never written to disk, and the archive is deleted as soon as the other files are out. The scoreboard reports only how many files were held back. A program that needs a held-back module does not run standalone and is left out.
+The fetch step filters the luau source archive while it downloads. The archive is never written to disk, whole or in part, and neither is a held-back file: the rule runs on each member's name, and the bytes of a held-back member only pass through the decompressor on the way to the next member. The archive's SHA-256 is known only at its last byte, so the kept files go to a `.partial-<pid>` directory first. That directory becomes the cached tree when the digest matches the manifest and is deleted when it does not, or when the download is interrupted. The scoreboard reports only how many files were held back. A program that needs a held-back module does not run standalone and is left out.
 
-Do not unpack the luau source archive by other means when working on the scoreboard.
+Do not download or unpack the luau source archive by other means when working on the scoreboard.
+
+## The cache
+
+Downloads and unpacked trees are written under a temporary name and renamed into place when complete. Ctrl-C and `SIGTERM` remove the temporary name, and the next run removes what a killed run left. Each unpacked tree has a `<tree>.tree-sha256` file beside it with a digest of its paths and contents, taken when the verified archive was unpacked. A tree is used again only if it still has that digest; otherwise it is unpacked again from the archive, after the archive has been checked against the manifest again. The digest catches an interrupted unpack and accidental changes. It does not protect against someone who can write to the cache.
 
 ## Add a runtime
 
 1. Add an entry under `runtimes` in [manifest.json](manifest.json) with the release asset URL, the archive kind (`zip` or `tar`), the path of the binary inside it, the command template and `role` (`contender` or `reference`). Set `sha256` from the publisher's checksum file. If there is none, run the scoreboard once: the mismatch message prints the digest of the download.
 2. Add `programs/<row>/<runtime>.luau` for each row the runtime can do. Rows that are pure Luau already work through `luau.luau`.
 3. Record what it cannot do in `programs/unsupported.json`.
-4. Run `scoreboard.py --quick --runtimes <runtime>` and fix what fails. A failure that belongs to the runtime goes under `expected_failures` with its reason.
+4. Run `scoreboard.py --quick --runtimes <runtime>` and fix what fails. A failure that belongs to the runtime goes under `expected_failures` with its outcome, a `match` for its message and the reason.
 
 To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable": "the reason"`. A download or build that fails at run time is recorded the same way in `results.json`, and the scoreboard carries on with the runtimes it has.
 
@@ -88,4 +140,6 @@ To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable
 - In-script timers exclude process start, which has its own row.
 - LuaJIT is built from source with `make`, so its numbers depend on the local compiler.
 - The executable-size row counts only the main binary. Zune also ships its standard library as Luau source next to the binary.
+- Lune's tasks program cannot stop early at 1,000,000 tasks: every task reports `out of Lua stack` and the run waits for the 120 s limit. The harness keeps the first 4 MiB of a program's output and drops the rest.
+- Without the stock `luau` column (`--runtimes` without `luau`), the suite takes the standalone programs to be those at least one runtime did not fail.
 - The nightly workflow in `.github/workflows/scoreboard.yml` has not been run yet. Hosted runners are shared machines and will produce noisier numbers than a dedicated one.
