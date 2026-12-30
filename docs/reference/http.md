@@ -350,7 +350,7 @@ The server has these limits:
 - It holds up to 16,384 connections. Further clients wait.
 - A client has 10 seconds to send its headers and 10 more to send its body. A request body can have up to 1 MiB. Fino answers a late body with 408 and a larger one with 413, and the script does not see either request.
 - A connection stays open for further requests, and closes after 60 seconds without one. A client that reads a response to the end of the connection must send `Connection: close`.
-- A client that takes nothing of a response for 60 seconds is disconnected, and `write` returns `false`. So is one that takes less than about 200 kB a minute.
+- A client that takes nothing of a response for 60 seconds is disconnected, and `write` returns `false`. One that takes less than about 200 kB a minute can be as well.
 
 When the scope ends or `server.close` is called, Fino hands the finished responses to the system and closes every connection. A short response still arrives. A large one that the client has not read by then is cut off, even after `writer.close`, and so is a response that is not finished. No function waits until the client has everything.
 
