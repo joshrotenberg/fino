@@ -111,6 +111,18 @@ fn conversion_preserves_keys_and_checks_numeric_and_input_limits() -> mlua::Resu
     for (source, message) in [
         ("n = 9007199254740992", "line 1, column 5: integer exceeds"),
         ("n = -9007199254740992", "line 1, column 5: integer exceeds"),
+        (
+            "n = 99999999999999999999",
+            "line 1, column 5: integer exceeds",
+        ),
+        (
+            "n = 0xffffffffffffffffffff",
+            "line 1, column 5: integer exceeds",
+        ),
+        ("n = 0x", "line 1, column 5: invalid integer"),
+        ("n = 0o", "line 1, column 5: invalid integer"),
+        ("n = 0b", "line 1, column 5: invalid integer"),
+        ("n = 1_0\u{660}", "line 1, column 5: invalid integer"),
         ("n = 1e999", "line 1, column 5: float is out of range"),
         ("n = 1\nn = 2", "line 2, column 1"),
     ] {
