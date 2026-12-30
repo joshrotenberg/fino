@@ -27,6 +27,18 @@ mod tls;
 
 use peer_fixture::accept;
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const TRANSCRIPT: &str = concat!(
     "loopback streamed typed binary data\n",
     "deadline settled\n",
@@ -94,7 +106,7 @@ fn cli_streams_and_closes_expired_and_cancelled_http_connections() -> io::Result
     let disconnected = worker.join();
     assert!(output.status.success(), "{output:?}");
     disconnected.unwrap()?;
-    assert_eq!(output.stdout, TRANSCRIPT.as_bytes());
+    assert_eq!(lf(&output.stdout), TRANSCRIPT.as_bytes());
     Ok(())
 }
 

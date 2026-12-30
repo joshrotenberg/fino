@@ -10,6 +10,18 @@ use fino::mlua::{Function, Lua, Table, Value};
 #[path = "support/relocation.rs"]
 mod relocation;
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const SCRIPT: &str = r#"--!strict
 local json = require("@fino/json")
 return {
@@ -41,7 +53,7 @@ fn the_checker_and_cli_resolve_json() -> io::Result<()> {
     assert!(checked.stderr.is_empty(), "{checked:?}");
     let output = app(dir.path(), &["entry.luau"])?;
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, STDOUT);
+    assert_eq!(lf(&output.stdout), STDOUT);
 
     fs::write(
         &entry,
@@ -290,7 +302,7 @@ fn relocated_bundles_load_json_without_a_companion_module() -> io::Result<()> {
             .output()?;
         assert!(output.status.success(), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
-        assert_eq!(output.stdout, STDOUT);
+        assert_eq!(lf(&output.stdout), STDOUT);
     }
     Ok(())
 }
