@@ -110,6 +110,8 @@ PY
 
 The client reads `repl/started` and `repl/output` notifications, including the `updated` message from Luau’s `print`, while waiting for each result. It prints the two returned values.
 
+<!-- sample: output -->
+
 ```text
 41
 42

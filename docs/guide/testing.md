@@ -1,0 +1,159 @@
+# Test a project
+
+`fino test` finds files whose names end in `.test.luau` and runs the functions they return.
+
+## Write a test
+
+Put the code to test in a module.
+
+<!-- sample: file=slug.luau -->
+
+```luau
+--!strict
+local function slug(title: string): string
+    if title == "" then
+        error("the title is empty")
+    end
+    return (string.gsub(string.lower(title), "[^%w]+", "-"))
+end
+
+return slug
+```
+
+<!-- sample: file=slug.test.luau -->
+
+```luau
+--!strict
+local slug = require("./slug")
+local test = require("@fino/test")
+
+return {
+    ["replaces spaces"] = function()
+        test.equal(slug("Green Tea"), "green-tea")
+    end,
+    ["rejects an empty title"] = function()
+        test.throws(function()
+            slug("")
+        end, "the title is empty")
+    end,
+}
+```
+
+```sh
+fino test
+```
+
+<!-- sample: output -->
+
+```text
+PASS slug.test.luau::rejects an empty title
+PASS slug.test.luau::replaces spaces
+2 passed, 0 failed, 0 suite errors
+```
+
+`test.equal` compares with `==`, so two tables with the same content are not equal. Compare their fields, or encode a sorted form as text.
+
+## Test code that uses files
+
+A test function receives `ctx`, so it can work in a temporary directory.
+
+<!-- sample: file=store.test.luau -->
+
+```luau
+--!strict
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local task = require("@fino/task")
+local test = require("@fino/test")
+
+return {
+    ["writes the file"] = function(ctx: host.Context)
+        task.scope(ctx, function(scope)
+            local directory = fs.temp_dir(ctx, scope)
+            fs.write(ctx, directory .. "/note.txt", "tea")
+            test.equal(fs.read(ctx, directory .. "/note.txt"), "tea")
+        end)
+    end,
+}
+```
+
+```sh
+fino test store.test.luau
+```
+
+<!-- sample: output -->
+
+```text
+PASS store.test.luau::writes the file
+1 passed, 0 failed, 0 suite errors
+```
+
+## Options, reports and exit status
+
+`fino test` discovers `*.test.luau` files recursively from the nearest project manifest, or from the current directory when no manifest exists. The scan skips symlinks and `.git`. Pass a directory to search there or a `.luau` file to run just that suite. Relative CLI paths resolve from your current directory. With a manifest, the tests themselves run from the project root. Each test file returns a table of named functions. A function receives the standard CLI context, and it passes if it returns without raising an error. Suites get fresh VMs, and cases within a suite share their VM. [Example suite](../../crates/fino/examples/reference-project/tests/lines.test.luau)
+
+<!-- sample: file=order.test.luau -->
+
+```luau
+--!strict
+local test = require("@fino/test")
+
+return {
+    ["preserves order"] = function()
+        test.equal(table.concat({"tea", "coffee"}, ","), "tea,coffee")
+    end,
+    ["rejects a missing name"] = function()
+        test.throws(function() error("name required") end, "name required")
+    end,
+}
+```
+
+`equal(actual, expected)` uses Luau equality. `throws` checks that the callback raises and can match literal text in the error. Use `--filter TEXT` to select tests by a case-sensitive substring of `file::name`. The runner executes the top level of each discovered suite to find its cases and reports any suite load errors, even when the filter would skip all of its cases. Results are ordered by file and case name.
+
+`--json` writes a report to stdout on completion, with `passed`, `failed`, `tests`, and `suite_errors`. Each case has a `file`, `name`, and `status`, with an `error` on failure. Test logs from `print` and the standard I/O provider go to stderr. On Unix, stderr also receives native output and inherited subprocess logs. The exit status is `0` when all selected tests pass, `1` for a test or suite failure, and `2` when nothing matches or the command arguments or scan fail. On Unix, Ctrl-C exits with `130`.
+
+With `fino` on `PATH`, start at the checkout root and run one case from the line-count reference project's `src` directory.
+
+<!-- sample: checkout -->
+
+```sh
+(
+  cd crates/fino/examples/reference-project/src || exit 1
+  fino test --filter 'tests/lines.test.luau::counts the sample' --json
+)
+```
+
+Fino finds `../fino.toml` and reports the file relative to the project root. The filter spans the `::` separator and matches only `counts the sample file`.
+
+<!-- sample: output -->
+
+```json
+{"passed":1,"failed":0,"tests":[{"file":"tests/lines.test.luau","name":"counts the sample file","status":"passed"}],"suite_errors":[]}
+```
+
+Change `sample` to `Sample` to try a filter that matches zero cases. Fino exits with status `2` and prints `{"passed":0,"failed":0,"tests":[],"suite_errors":[]}`. With the original filter, omitting `--json` prints a `PASS` line followed by `1 passed, 0 failed, 0 suite errors`.
+
+The full line-count example checks the input in a dependency task and prints the count from a shared Luau module.
+
+<!-- sample: checkout -->
+
+```sh
+cd crates/fino/examples/reference-project
+fino tasks
+fino tasks run report
+fino check main.luau
+fino check tests/lines.test.luau
+fino test --json
+```
+
+The report prints `sample.txt: 2 lines`. Now start the watcher.
+
+<!-- sample: same-directory background wait="2 lines" -->
+
+```sh
+fino tasks watch report
+```
+
+While it is running, change the word `lines` in the output format in `main.luau` to `rows` and save. The task graph runs again and prints `sample.txt: 2 rows`. [Reference project](../../crates/fino/examples/reference-project)
+
+On Unix, use `fino debug --stdio` with a DAP client to launch the same `main.luau`. Set a breakpoint at `src/lines.luau:5`, inspect `breaks`, and continue to the report. [Debugger setup](../debugger-workflow.md#debug-the-project-with-fino)

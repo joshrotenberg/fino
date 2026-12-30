@@ -1,0 +1,113 @@
+# Rules for the README, the documentation site and the cookbook index.
+# Run from the repository root:
+#   mdbook-lint lint README.md docs crates/fino/examples/cookbook/README.md
+fail-on-warnings = true
+
+# MD013 (line length): a paragraph is one line in this repository, so that a
+# change to a sentence shows as one changed line. Editors and GitHub wrap it.
+# MD033 (inline HTML): the README logo switches with the color scheme, which
+# needs HTML. mdbook-lint 0.17.0 documents `allowed_elements` for this rule but
+# does not read it.
+#
+# CONTENT004 (heading capitals): headings here use sentence case, and the rule
+# counts names as capitals. It rejects "Install Fino" and "Convert Lua modules"
+# and has no option for a list of names.
+disabled-rules = ["MD013", "MD033", "CONTENT004"]
+
+ignore-paths = [
+    # Only an include. The included file is linted under its own path.
+    "docs/cookbook.md",
+    # Records and plans of the project. docs/guide/contributing.md links them.
+    "docs/agent-tooling-spec.md",
+    "docs/mcp-consumers.md",
+    "docs/pr-review-queue.md",
+    "docs/runtime-compatibility.md",
+    "docs/runtime-plan.md",
+    "docs/runtime-qualification.md",
+    # Guides of the earlier Fennel prototype. Remove these lines with the files.
+    "docs/agent-plugin-spike.md",
+    "docs/build-task.md",
+    "docs/cli-identity.md",
+    "docs/cli-reliability.md",
+    "docs/cli.md",
+    "docs/development-tasks.md",
+    "docs/embedding.md",
+    "docs/fennel-project-loading.md",
+    "docs/filesystem.md",
+    "docs/json.md",
+    "docs/local-running.md",
+    "docs/process-output.md",
+    "docs/process.md",
+    "docs/progress.md",
+    "docs/project-audit.md",
+    "docs/project-config.md",
+    "docs/projects.md",
+    "docs/quickstart.md",
+    "docs/report-json.md",
+    "docs/reporting.md",
+    "docs/runtime-reference.md",
+    "docs/schema-compatibility.md",
+    "docs/starter.md",
+    "docs/testing.md",
+    "docs/toml-diagnostics.md",
+    "docs/toml.md",
+    "docs/verification.md",
+]
+
+# `print` separates its values with tabs, and samples show its exact output.
+[MD010]
+code_blocks = false
+
+# The default list wants "http" and "json" in capitals, also in `http.request`
+# inside a sample comment and in file names such as json-get.luau.
+[MD044]
+names = ["JavaScript", "TypeScript", "LuaRocks", "macOS"]
+
+# The rule ignores case, so it would also report a file name such as todo.luau.
+[CONTENT001]
+markers = ["FIXME", "XXX"]
+include_defaults = false
+
+# Some generated reference pages only list the types of a module.
+[CONTENT003]
+min_words = 10
+
+# The site preprocessor adds docs/reference, so SUMMARY.md does not list it. The
+# other files are the ones above. This rule sees paths without `docs/`.
+[MDBOOK005]
+ignore_patterns = [
+    "reference/**",
+    "agent-tooling-spec.md",
+    "mcp-consumers.md",
+    "pr-review-queue.md",
+    "runtime-compatibility.md",
+    "runtime-plan.md",
+    "runtime-qualification.md",
+    "agent-plugin-spike.md",
+    "build-task.md",
+    "cli-identity.md",
+    "cli-reliability.md",
+    "cli.md",
+    "development-tasks.md",
+    "embedding.md",
+    "fennel-project-loading.md",
+    "filesystem.md",
+    "json.md",
+    "local-running.md",
+    "process-output.md",
+    "process.md",
+    "progress.md",
+    "project-audit.md",
+    "project-config.md",
+    "projects.md",
+    "quickstart.md",
+    "report-json.md",
+    "reporting.md",
+    "runtime-reference.md",
+    "schema-compatibility.md",
+    "starter.md",
+    "testing.md",
+    "toml-diagnostics.md",
+    "toml.md",
+    "verification.md",
+]

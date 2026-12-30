@@ -4,6 +4,11 @@
 
 `fino check -h` and `fino check --help` print usage, including after `--json`. To check a local source entry named `-h` or `--help`, pass its path as `./-h` or `./--help`. For example, `fino check --json ./--help` produces a diagnostic report for the entry.
 
+<!-- before
+printf 'print("ok")\n' > script.luau
+-->
+<!-- sample: -->
+
 ```sh
 fino check --json script.luau
 fino check --json -e 'local unused = 1; return 2'
@@ -12,6 +17,8 @@ fino check --json -e 'local unused = 1; return 2'
 ## Find and fix a type error
 
 With `fino` on your `PATH`, use a POSIX shell to create a strict Luau file in a scratch directory and check it.
+
+<!-- sample: fails=1 -->
 
 ```sh
 check_dir=$(mktemp -d) && (
@@ -27,6 +34,8 @@ LUA
 
 The quotes make `"42"` a string. The annotation on `count` requires a number. Fino exits `1` and points to the opening quote on stderr.
 
+<!-- sample: stderr -->
+
 ```text
 main.luau:2:23: TypeError: Expected this to be 'number', but got 'string'
 local count: number = "42"
@@ -35,9 +44,13 @@ local count: number = "42"
 
 Check the same file with `--json`. Fino still exits `1` and writes the diagnostic to stdout.
 
+<!-- sample: fails=1 -->
+
 ```sh
 (test -n "${check_dir:-}" && cd "$check_dir" && fino check --json main.luau)
 ```
+
+<!-- sample: output -->
 
 ```json
 {"ok":false,"diagnostics":[{"severity":"error","code":"TypeError","message":"Expected this to be 'number', but got 'string'","path":"main.luau","range":{"start":{"line":2,"column":23},"end":{"line":2,"column":27}}}]}
@@ -55,6 +68,8 @@ The range covers `"42"` on line 2, from column 23 up to but excluding column 27.
 ```
 
 Fino now exits `0` and writes this report to stdout.
+
+<!-- sample: output -->
 
 ```json
 {"ok":true,"diagnostics":[]}

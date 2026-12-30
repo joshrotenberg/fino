@@ -2,10 +2,12 @@
 
 `@fino/sqlite` supplies the Luau types and the `with_open` and `with_snapshot` helpers. A CLI built with `--features sqlite` grants the opener in its script context and links the SQLite source shipped by `rusqlite`. A Rust host can consume a connection it selected with `fino::sqlite::with_connection`. The host's normal context leaves the opener absent, so granting one database does not grant general file opens. The consuming API replaces that connection's authorizer and progress hooks and closes it when the callback finishes. Escaped connection and transaction handles expire at the end of their callbacks. [rusqlite connection API](https://docs.rs/rusqlite/0.43.0/rusqlite/struct.Connection.html)
 
+<!-- sample: checkout -->
+
 ```sh
 cargo run --locked --features sqlite -- check crates/fino/examples/sqlite.luau
 cargo run --locked --features sqlite -- crates/fino/examples/sqlite.luau :memory:
-cargo run --locked --features sqlite -- crates/fino/examples/sqlite.luau /path/to/new.sqlite3
+cargo run --locked --features sqlite -- crates/fino/examples/sqlite.luau new.sqlite3
 ```
 
 `with_open(ctx, path, callback, options)` accepts a file path or `:memory:`. The optional `options` table is described under [Share a database file with other processes](#share-a-database-file-with-other-processes). `db:execute` binds a dense positional parameter array and runs one statement without result columns. `db:query` binds the same kind of parameters and materializes a read-only statement's rows as `{columns, rows}`. Column names and row values are ordered, including duplicate column names. Statements use SQLite placeholders such as `?` and `?1`.
@@ -30,7 +32,6 @@ The same strict Luau fixture runs against in-memory and file-backed databases fr
 
 [Luau fixture](../crates/fino/examples/sqlite.luau) · [Tests](../crates/fino/tests/sqlite.rs) · [Networking and data epic #10](https://github.com/joshrotenberg/fino/issues/10)
 
-
 ## Share a database file with other processes
 
 Another connection can hold a lock the script needs. Three parts of the API cover that case.
@@ -47,6 +48,15 @@ Another connection can hold a lock the script needs. Three parts of the API cove
 | `"locked"` | `SQLITE_LOCKED` | A conflict inside one connection or between shared-cache connections. Waiting does not help. |
 
 A failure that leaves `db:transaction` has rolled the transaction back, so retry the whole `db:transaction` or `with_open` call and not the single statement.
+
+<!-- before
+local sqlite = require("@fino/sqlite")
+local database, name = "visits.db", "ada"
+sqlite.with_open(ctx, database, function(db)
+    db:execute("CREATE TABLE IF NOT EXISTS visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL)")
+end)
+-->
+<!-- sample: wrap=ctx -->
 
 ```luau
 local function visit(db: sqlite.Connection): number
@@ -70,6 +80,8 @@ Script SQL still cannot set these. `PRAGMA busy_timeout`, `BEGIN IMMEDIATE` and 
 
 The bounded wait holds for connections Fino opens and for host connections that opt in. `fino::sqlite::with_connection` leaves the host connection's busy handler in place, so its lock waits follow the host's setting and are not cut short by the Fino deadline. `fino::sqlite::with_connection_with_options` with `ConnectionOptions::default().busy_timeout(duration)` replaces the handler with the bounded one. `with_owned_file` and `with_snapshot` keep their own lock handling. A typed call that passes an empty options literal to these generic functions needs an annotation, such as `local options: sqlite.OpenOptions = {}`.
 
+<!-- sample: checkout -->
+
 ```sh
 cargo run --locked --features sqlite -- crates/fino/examples/sqlite-busy.luau visits.db ada
 ```
@@ -82,12 +94,13 @@ In write-ahead logging (WAL) mode, SQLite may create `-wal` and `-shm` sidecar f
 
 On POSIX, `sqlite.with_owned_file(ctx, path, validate, use)` runs a callback on a single, exclusively owned database connection. Passing `nil` for `validate` creates a new, private file. To reopen an existing file, supply a validation callback that receives a query-only reader on a private recovery copy. Validation runs before crash recovery can change the original. Use a stable path in a caller-controlled directory and access the owned file only through the supplied connection during the callback. The owner holds the ordinary POSIX SQLite lock across validation and every page commit. The lock ends when the scoped operation returns, including when an embedding host keeps an idle connection open.
 
-
 ## Batch an agent journal page
 
 `tx:execute_many(sql, rows)` prepares one statement and binds each row in order. It uses the same positional parameters and statement restrictions as `execute`. Pass a dense array of parameter arrays. The result is the change in SQLite's connection-wide row count during the batch, including writes from triggers and foreign key actions. An empty batch or a batch that only creates indexes returns zero. Let any batch error leave the transaction callback so Fino rolls back the batch and other writes in that callback together. If the callback catches an error and returns normally while the transaction is still active, earlier successful writes can commit. [SQLite total row count](https://www.sqlite.org/c3ref/total_changes.html)
 
 The journal fixture writes the page and its cursor in the same transaction. The failed run inserts one event before it hits a duplicate key. Its cursor update and that first insert roll back together. Each command below starts a new process. The source is synthetic and exposes stable cursors across restarts.
+
+<!-- sample: checkout keep-going -->
 
 ```sh
 cargo build --locked -p fino --features sqlite
@@ -106,6 +119,8 @@ target/debug/fino "$fixture" replay journal.sqlite3 # Cursor 4, events 1 through
 The live example uses an authenticated Codex CLI with paginated app-server history. Each checkpoint stores the last imported item ID with the provider’s next-page token and page size in the same transaction as the event batch. This includes the first checkpoint. A fresh process reopens the thread with `thread/resume` and continues the saved page traversal. Once a traversal ends, the next catch-up starts after the last item ID to pick up new events. For an older journal with only an item ID, the example checks the ordered prefix against provider history to recover its continuation. A primary key on the turn and item IDs rejects duplicate inserts. [Codex app-server protocol](https://developers.openai.com/codex/app-server#list-thread-items)
 
 Run it from the repository root with a Fino binary built with SQLite. The smoke was verified with Codex CLI 0.176.0. Only the seed and follow-up send model prompts.
+
+<!-- sample: skip="it needs an authenticated Codex CLI and sends prompts to a model" -->
 
 ```sh
 fixture=crates/fino/examples/sqlite-agent-journal-live.luau
@@ -127,10 +142,11 @@ The seed waits for the native turn to finish, commits just its first stored item
 
 [Live journal example](../crates/fino/examples/sqlite-agent-journal-live.luau)
 
-
 ### Kill Fino during a live turn
 
 This opt-in smoke runs Codex app-server separately on a temporary loopback WebSocket. It starts a real turn in a read-only scratch workspace and holds a shell command at a file gate. By default, the verifier sends Fino `SIGKILL` once it commits the first item. With `--before-first-checkpoint`, it kills Fino after it saves the thread and turn IDs, while the journal has zero items and a NULL cursor. Recovery then starts at the beginning of the turn. The tab-separated status output uses an empty field for an absent cursor. A fresh Fino process reconnects while the saved turn is still active. The verifier then opens the gate, waits for completion, and checks the catch-up.
+
+<!-- sample: skip="it needs an authenticated Codex CLI and sends prompts to a model" -->
 
 ```sh
 cargo build --locked -p fino --features sqlite

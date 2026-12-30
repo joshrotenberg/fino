@@ -2,6 +2,8 @@
 
 The disk-backed `@fino/fs` provider supports whole-file byte writes and metadata from the CLI and a caller-owned Rust VM.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local fs = require("@fino/fs")
 
@@ -15,6 +17,8 @@ assert(info.kind == "file" and info.size == 3)
 - `fs.metadata(ctx, path)` returns `nil` for a missing path and raises for other filesystem errors. The result has `kind` and `readonly`, `size` in bytes for a regular file, and `modified` in seconds since the Unix epoch when the filesystem supplies a modification time. Metadata describes a final symlink itself, including a dangling link. On Unix, `readonly` means every file write bit is clear.
 
 Use `fino::disk_filesystem(&lua)` for the disk provider. An embedding host can supply the same `write(path, contents)` and `metadata(path)` functions on its own `ctx.fs` table. The read-only provider callback and Lune filesystem compatibility API keep their existing contracts. [Provider types](../crates/fino/stdlib/fs-types.luau) · [Rust and CLI tests](../crates/fino/tests/filesystem_write.rs)
+
+<!-- sample: checkout -->
 
 ```sh
 demo=$(mktemp -d)
@@ -33,6 +37,8 @@ On disk, `mkdir` accepts `parents`, `rmdir` accepts `recursive`, and `copy_file`
 
 The provider opens the path once and checks the bytes as it reads them. It probes up to one extra byte to detect overflow, even when the source grows or has no known length. It requests up to 32 KiB per read and grows its collection buffer on demand up to the effective limit. Returning a successful Luau string also copies the collected bytes into the VM. A synchronous underlying open or read can block. The provider checks cancellation between reads.
 
+<!-- sample: wrap=ctx files="artifact.bin" -->
+
 ```luau
 local fs = require("@fino/fs")
 local bytes = fs.read_bounded(ctx, "artifact.bin", 16 * 1024 * 1024)
@@ -41,6 +47,8 @@ local bytes = fs.read_bounded(ctx, "artifact.bin", 16 * 1024 * 1024)
 An embedded host can install `fino::disk_filesystem(&lua)` or supply `ctx.fs.read_bounded(path, maxBytes)` under the narrow `fs-types.BoundedReadContext`. A custom implementation must enforce the cap while obtaining the bytes. For a Rust-backed source, install the callback returned by `fino::bounded_file_reader(&lua, open)`. Its opener returns an `io::Read` positioned at the start of the source. It can open a file, a streaming reader, or a cursor over bytes already owned by the host. [Provider and growth tests](../crates/fino/tests/filesystem_read_bounded.rs)
 
 ## File copy
+
+<!-- sample: wrap=ctx files="report.csv,archive/" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -54,6 +62,8 @@ fs.copy_file(ctx, "report.csv", "archive/report.csv", {overwrite = true})
 The disk provider stages the copy in a sibling file and publishes the completed file. Overwrite replaces the destination entry, so publication never writes through a final symlink and self-copy with overwrite preserves the bytes. On Unix the copy uses the source's basic read, write, and execute bits. Durability across a crash follows the filesystem's buffering and sync policy. The provider checks for interruption before starting the synchronous copy. Embedded callers can use the disk provider or supply the narrow `CopyFileContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_copy_file.rs)
 
 ## Directory copy
+
+<!-- sample: wrap=ctx files="report/" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -70,6 +80,8 @@ Copies preserve the owner, group, and other permission bits for regular files an
 The disk provider supports macOS, Linux, and Android. It requires native exclusive rename and, for replacements, native exchange support from the filesystem. A Rust host can supply its own `ctx.fs.copy_dir(source, destination, options?)` function on any platform. [Compatibility results](runtime-compatibility.md#directory-copy)
 
 ## File move
+
+<!-- sample: wrap=ctx files="draft.csv,reports/" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -88,6 +100,8 @@ The default requires filesystem support for exclusive rename. Fino uses the host
 
 ## Symbolic links
 
+<!-- sample: wrap=ctx files="links/" -->
+
 ```luau
 local fs = require("@fino/fs")
 
@@ -101,6 +115,8 @@ assert(fs.read_link(ctx, "links/reports") == "../reports")
 
 ## Hard links
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local fs = require("@fino/fs")
 
@@ -112,6 +128,8 @@ fs.hard_link(ctx, "reports/final.csv", "archive/final.csv")
 Both names refer to the same file. In-place writes are visible through either name, and removing one name leaves the other in place. Fino's `fs.write` publishes a replacement file by rename, so the other hard links keep referring to the previous file. On Windows, Fino uses the native hard-link operation. Native Windows behavior remains to be qualified. Embedders can supply the narrow `HardLinkContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_hard_links.rs) · [Windows symlink rules](https://learn.microsoft.com/en-us/windows/win32/fileio/symbolic-link-effects-on-file-systems-functions#createhardlink-and-createhardlinktransacted)
 
 ## File removal
+
+<!-- sample: wrap=ctx files="reports/,reports/draft.csv" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -129,6 +147,8 @@ The CLI supplies the disk provider. Embedded callers can use `fino::disk_filesys
 
 `@fino/path` works on UTF-8 strings using the host OS's path rules. These operations use path components and require no filesystem access.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local path = require("@fino/path")
 
@@ -145,6 +165,8 @@ The CLI supplies these functions in `ctx.path`. A caller-owned VM can use `fino:
 
 ## Directory creation
 
+<!-- sample: wrap=ctx files="reports/" -->
+
 ```luau
 local fs = require("@fino/fs")
 
@@ -156,6 +178,8 @@ fs.mkdir(ctx, "reports/archive", {parents = true})
 The CLI provides `ctx.fs.mkdir` on its disk-backed context. Embedded callers can use `fino::disk_filesystem(&lua)` or supply `mkdir(path, options?)` on their own `ctx.fs` table. The Luau wrapper accepts the narrow `MkdirContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_mkdir.rs)
 
 ## Directory removal
+
+<!-- sample: wrap=ctx files="scratch/empty/,scratch/reports/" -->
 
 ```luau
 local fs = require("@fino/fs")
@@ -172,6 +196,11 @@ The disk provider checks for an interrupt before starting and performs the remov
 
 `fs.walk(ctx, directory, maxDepth?)` returns a lazy iterator of entries with `path`, `name`, `kind`, and `depth`. It starts with the root's children at depth one and yields directories before their descendants, with siblings in name order. Omit the limit to walk the entire tree or pass a non-negative integer. Zero yields no entries. The iterator treats provider-reported symlinks as leaves.
 
+<!-- before
+local fs = require("@fino/fs")
+-->
+<!-- sample: wrap=ctx files="src/,src/main.luau" -->
+
 ```luau
 for entry in fs.walk(ctx, "src", 2) do
     print(entry.depth, entry.kind, entry.path)
@@ -183,6 +212,8 @@ Each directory is listed as traversal reaches it. A missing root fails on the fi
 ## Scoped temporary paths
 
 `fs.temp_dir(ctx, scope, parent?)` creates an empty directory and `fs.temp_file(ctx, scope, parent?)` creates an empty file. Each returns an absolute path under the resolved parent. Supply an existing parent directory or omit it to use the system temporary directory. The disk provider resolves symlinks in that parent before allocating a path.
+
+<!-- sample: wrap=ctx -->
 
 ```luau
 local fs = require("@fino/fs")

@@ -2,6 +2,8 @@
 
 A plain Luau script can use `@fino/task` with the CLI or a caller-owned VM. `task.scope(ctx, body)` runs the body and its scheduled work, then returns `"completed"` or `"cancelled"`. The scope's tasks share the VM and run cooperatively.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local task = require("@fino/task")
 local status = task.scope(ctx, function(scope)
@@ -25,6 +27,8 @@ end)
 
 `fino::standard_context` supplies a monotonic clock in `ctx.task`. A Rust host can supply the same two functions. `now()` returns non-negative seconds on a monotonic timeline and `wait_until(deadline)` waits or advances to that point. Both functions may raise an error to interrupt the scope. The scheduler's ordering stays the same with either clock.
 
+<!-- sample: checkout -->
+
 ```sh
 cargo run --locked -p fino -- crates/fino/examples/task-scope.luau
 cargo test --locked -p fino --test task_scheduler
@@ -37,6 +41,12 @@ The standard host also gives each scope a Rust resource owner. It runs cleanup a
 ## Operation deadlines
 
 `task.with_timeout(ctx, seconds, body)` applies a monotonic deadline to a synchronous callback and returns its values. Nested calls use the earliest deadline. A zero duration expires before the body runs. To time work that yields through `scope.wait`, place the deadline around the task scope.
+
+<!-- before
+local process = require("@fino/process")
+local task = require("@fino/task")
+-->
+<!-- sample: wrap=ctx fails=1 -->
 
 ```luau
 task.with_timeout(ctx, 2, function()
