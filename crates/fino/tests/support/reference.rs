@@ -27,6 +27,8 @@ pub const REGENERATE: &str = "cargo run --locked -p fino --example reference";
 /// Aliases no longer than this are shown as the type they stand for.
 const SHORT_ALIAS: usize = 30;
 const WIDTH: usize = 90;
+/// Stands for the type of a parameter that the declaration leaves out.
+const UNTYPED: &str = "(no type)";
 
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -153,11 +155,21 @@ impl Scope<'_> {
         }
     }
 
+    fn read_only(&self, access: Option<&TokenReference>) -> bool {
+        access.is_some_and(|token| match name(token).as_str() {
+            "read" => true,
+            other => panic!("{}: unsupported access {other}", self.spec),
+        })
+    }
+
     fn ty(&self, info: &TypeInfo) -> Ty {
         match info {
             TypeInfo::Array {
                 access, type_info, ..
-            } => Ty::Array(access.is_some(), Box::new(self.ty(type_info))),
+            } => Ty::Array(
+                self.read_only(access.as_ref()),
+                Box::new(self.ty(type_info)),
+            ),
             TypeInfo::Basic(token) => self.named(token),
             TypeInfo::String(token) | TypeInfo::Boolean(token) => Ty::Text(name(token)),
             TypeInfo::Callback {
@@ -207,7 +219,7 @@ impl Scope<'_> {
                 fields
                     .iter()
                     .map(|field| TypeEntry {
-                        read: field.access().is_some(),
+                        read: self.read_only(field.access()),
                         key: match field.key() {
                             TypeFieldKey::Name(token) => Key::Name(name(token)),
                             TypeFieldKey::IndexSignature { inner, .. } => {
@@ -246,7 +258,7 @@ impl Scope<'_> {
                     _ => "...".to_owned(),
                 };
                 let ty = specifier.map_or_else(
-                    || Ty::Text("any".to_owned()),
+                    || Ty::Text(UNTYPED.to_owned()),
                     |specifier| self.ty(specifier.type_info()),
                 );
                 (Some(name), ty)
@@ -927,6 +939,7 @@ impl Fence {
 #[derive(Default)]
 struct Prose {
     internal: bool,
+    problems: Vec<String>,
     intro: Vec<Part>,
     sections: Vec<(String, Section)>,
 }
@@ -999,8 +1012,24 @@ fn attributes(info: &str, file: &str) -> BTreeMap<String, String> {
     result
 }
 
+/// Whether Markdown shows a line as code, or as raw text, that is not in a
+/// block which `parse_prose` reads. The tests would not see it.
+fn hidden_code(line: &str) -> bool {
+    let content = line.trim_start_matches(|c: char| {
+        c.is_ascii_whitespace() || c.is_ascii_digit() || "-+*>.)".contains(c)
+    });
+    line.starts_with("    ")
+        || line.contains('\t')
+        || ["```", "~~~", "<pre", "<code"]
+            .iter()
+            .any(|start| content.starts_with(start))
+}
+
 fn parse_prose(file: &str, text: &str) -> Prose {
     let mut prose = Prose::default();
+    let hidden = |line: &str| {
+        format!("{file}: write code as a ```luau or ```text block that is not indented: {line}")
+    };
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
         if line.is_empty() {
@@ -1061,6 +1090,9 @@ fn parse_prose(file: &str, text: &str) -> Prose {
                 text,
             })
         } else {
+            if hidden_code(line) {
+                prose.problems.push(hidden(line));
+            }
             let in_type = prose
                 .sections
                 .last()
@@ -1073,6 +1105,9 @@ fn parse_prose(file: &str, text: &str) -> Prose {
                     && !next.starts_with("## ")
                     && !(is_member && next.starts_with("- "))
             }) {
+                if hidden_code(next) {
+                    prose.problems.push(hidden(next));
+                }
                 if is_member {
                     paragraph.push(' ');
                     paragraph.push_str(next.trim_start());
@@ -1200,13 +1235,19 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
     if open {
         problems.push(no_output);
     }
+    if !files.is_empty() || !stdin.is_empty() {
+        problems.push(format!(
+            "{place}: an input block must come before the example that uses it"
+        ));
+    }
     examples
 }
 
 /// The examples in prose that has no headings, and the mistakes in them.
 pub fn examples_in(name: &str, text: &str) -> (Vec<Example>, Vec<String>) {
-    let mut problems = Vec::new();
-    let examples = examples(name, "", &parse_prose(name, text).intro, &mut problems);
+    let mut prose = parse_prose(name, text);
+    let mut problems = std::mem::take(&mut prose.problems);
+    let examples = examples(name, "", &prose.intro, &mut problems);
     (examples, problems)
 }
 
@@ -1499,6 +1540,14 @@ impl Builder<'_> {
             )),
             _ => {}
         }
+        for (index, (name, ty)) in params.iter().enumerate() {
+            if *ty == Ty::Text(UNTYPED.to_owned()) && !self.prose.internal {
+                let name = name.clone().unwrap_or_else(|| (index + 1).to_string());
+                self.missing.push(format!(
+                    "{place}: the declaration gives parameter {name} no type"
+                ));
+            }
+        }
         params
             .iter()
             .enumerate()
@@ -1774,6 +1823,9 @@ impl Builder<'_> {
                     .iter()
                     .position(|member| member.name == *name)
                     .map(|index| described.remove(index));
+                let written = member
+                    .as_ref()
+                    .is_some_and(|member| !member.text.is_empty());
                 let given = member.as_ref().and_then(|member| member.params.as_deref());
                 let read = if entry.read { "read " } else { "" };
                 let head = if let Ty::Function {
@@ -1794,8 +1846,10 @@ impl Builder<'_> {
                     entry.prefix(&|id| self.label(id)) + &entry.ty.text(&|id| self.label(id))
                 };
                 match member {
-                    Some(member) => out.push_str(&format!("- `{head}`: {}\n", member.text)),
-                    None => {
+                    Some(member) if written => {
+                        out.push_str(&format!("- `{head}`: {}\n", member.text));
+                    }
+                    _ => {
                         self.missing.push(place);
                         out.push_str(&format!("- `{head}`\n"));
                     }
@@ -1840,14 +1894,12 @@ impl Builder<'_> {
     fn page(&mut self) -> String {
         let spec = self.module.spec.clone();
         let internal = self.prose.internal;
-        let label = |id: &TypeId| self.label(id);
         let mut out = format!(
             "<!-- Generated from crates/fino/reference/{0}.md and the declarations in crates/fino/stdlib. Do not edit. Run: {REGENERATE} -->\n\n# {1}\n\n",
             slug(&spec),
             title(&spec),
         );
         let mut order: Vec<TypeId> = Vec::new();
-        let _ = label;
         match self.prose.intro.split_first() {
             Some((Part::Prose(summary), more)) => out.push_str(&format!(
                 "{summary}\n\n```luau\nlocal {} = require(\"{spec}\")\n```\n\n{}",
@@ -2078,6 +2130,29 @@ impl Builder<'_> {
     }
 }
 
+/// What a module with this source and prose still needs.
+#[allow(dead_code, reason = "only the test calls this")]
+pub fn missing_in(source: &str, prose: &str) -> Vec<String> {
+    let declarations = Declarations {
+        modules: BTreeMap::new(),
+    };
+    let module = parse_module(&declarations, "@fino/sample", source).expect("no re-exports");
+    let declarations = Declarations {
+        modules: BTreeMap::from([("@fino/sample".to_owned(), module)]),
+    };
+    let mut builder = Builder {
+        declarations: &declarations,
+        module: &declarations.modules["@fino/sample"],
+        prose: &parse_prose("sample", prose),
+        alias: "sample".to_owned(),
+        missing: Vec::new(),
+        problems: Vec::new(),
+        stated: Vec::new(),
+    };
+    builder.page();
+    builder.missing
+}
+
 pub fn build() -> Reference {
     let declarations = Declarations::load();
     let mut reference = Reference::default();
@@ -2114,6 +2189,7 @@ pub fn build() -> Reference {
             .map(|export| format!("`{}`", export.name))
             .collect();
         let mut problems = builder.problems;
+        problems.extend(prose.problems.iter().cloned());
         if !builder.missing.is_empty() {
             reference.missing.insert(spec.clone(), builder.missing);
         }

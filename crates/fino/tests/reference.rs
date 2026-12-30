@@ -13,8 +13,8 @@ use std::{
 mod reference;
 
 use reference::{
-    Example, PENDING, REGENERATE, Reference, Stated, examples_in, pages_dir, read_text, slug,
-    sources, stated_checks,
+    Example, PENDING, REGENERATE, Reference, Stated, examples_in, missing_in, pages_dir, read_text,
+    slug, sources, stated_checks,
 };
 
 const FINO: &str = env!("CARGO_BIN_EXE_fino");
@@ -166,6 +166,25 @@ fn a_block_that_no_test_reads_is_refused() {
     let script = "```luau\n--!strict\nprint(1)\n```\n";
     let (examples, problems) = examples_in("fs", &format!("{script}\n{output}"));
     assert_eq!((examples.len(), problems), (1, Vec::new()));
+    for hidden in [
+        "- Decode it:\n\n  ```lua\n  print(1)\n  ```\n",
+        "- ```luau\n  print(1)\n  ```\n",
+        "Decode it:\n  ```luau\n  print(1)\n  ```\n",
+        "> ```luau\n> print(1)\n> ```\n",
+        "~~~lua\nprint(1)\n~~~\n",
+        "````luau\nprint(1)\n```\n",
+        "Decode it:\n\n    print(1)\n",
+        "Decode it:\n\n\tprint(1)\n",
+        "<pre>\nprint(1)\n</pre>\n",
+    ] {
+        let (_, problems) = examples_in("fs", &format!("{script}\n{output}\n{hidden}"));
+        assert!(!problems.is_empty(), "accepted:\n{hidden}");
+    }
+    for input in ["text file=a.txt", "text stdin"] {
+        let late = format!("{script}\n{output}\n```{input}\n1\n```\n");
+        let (_, problems) = examples_in("fs", &late);
+        assert!(!problems.is_empty(), "```{input} after the last example");
+    }
     for fence in [
         "lua",
         "",
@@ -185,6 +204,28 @@ fn a_block_that_no_test_reads_is_refused() {
             .iter()
             .any(|example| example.module == "README")
     );
+}
+
+#[test]
+fn a_declaration_or_member_without_details_is_reported() {
+    let source = "export type Size = {width: number}\n\
+        local function area(size: Size): number return size.width end\n\
+        return {area = area}\n";
+    let example = "```luau\n--!strict\nprint(1)\n```\n\n```text\n1\n```\n";
+    let prose = format!(
+        "Sizes.\n\n## area\n\nReturns it.\n\n{example}\n## type Size\n\nA size.\n\n- `width`: the width.\n"
+    );
+    assert_eq!(missing_in(source, &prose), Vec::<String>::new());
+    assert!(
+        missing_in(&source.replace("(size: Size)", "(size)"), &prose)
+            .contains(&"sample.area: the declaration gives parameter size no type".to_owned())
+    );
+    assert_eq!(
+        missing_in(source, &prose.replace("the width.", "")),
+        ["sample.Size.width"]
+    );
+    let write = source.replace("{width", "{write width");
+    assert!(std::panic::catch_unwind(|| missing_in(&write, &prose)).is_err());
 }
 
 #[test]

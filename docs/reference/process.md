@@ -255,7 +255,7 @@ process.spawn_pty(
 ): Pty
 ```
 
-Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does. The terminal closes with the scope, and that ends a background process which does not ignore the hangup signal `HUP`.
+Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does. A background process that the program leaves behind ends when the program exits or the scope ends, unless it ignores the hangup signal `HUP`.
 
 Example (Linux and macOS only, because the function works nowhere else):
 
@@ -459,7 +459,7 @@ A running program from `process.spawn` or `process.spawn_shell`. Its functions w
 Type name in a script: `process.Child`.
 
 - `read pid: number`: the process ID.
-- `read Child.signal(name: SignalName): boolean`: sends a signal to the program and its process group. Returns `true` when the signal was sent and `false` when the program is already gone. The names have no `SIG` in front.
+- `read Child.signal(name: SignalName): boolean`: sends a signal to the program and its process group. Returns `false` after `wait` has returned the status. A program that has exited can still give `true` before that, so do not use the result to test whether it is running. The names have no `SIG` in front.
 - `read Child.write(data: string): ()`: sends bytes to standard input, and waits while the pipe is full. Raises when the input is closed.
 - `read Child.close_stdin(): ()`: closes standard input, which tells the program that there is no more.
 - `read Child.read_stdout(size: number?): string?`: waits for output and returns the next piece, or `nil` when the program has closed the stream. A piece has at most `size` bytes, from 1 to 8192, and is not a whole line. Default 8192.

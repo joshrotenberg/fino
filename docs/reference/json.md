@@ -22,7 +22,7 @@ Encoding and decoding each work on whole documents up to 16 MiB. Nesting is limi
 json.encode(value: unknown): string
 ```
 
-Returns `value` as compact JSON text, without spaces or line breaks. A table with string keys becomes an object. A table with the keys `1` to `n` becomes an array. An empty table becomes `{}` unless it came from `json.array` or `json.decode`. A key with the value `nil` is absent from the table, so it is absent from the output.
+Returns `value` as compact JSON text, without spaces or line breaks. A table with string keys becomes an object. A table with the keys `1` to `n` becomes an array. An empty table becomes `{}`. It becomes `[]` when it came from `json.array`, or from a `[]` that `json.decode` read. A key with the value `nil` is absent from the table, so it is absent from the output.
 
 The order of object keys is not specified.
 

@@ -210,6 +210,337 @@ fn malformed_or_unsupported_values_are_reported() -> fino::mlua::Result<()> {
     Ok(())
 }
 
+/// A decoded document re-encoded, or the first line of the error.
+fn round_trip(
+    lua: &Lua,
+    decode: &Function,
+    encode: &Function,
+    source: &[u8],
+) -> Result<String, String> {
+    let text = lua.create_string(source).unwrap();
+    decode
+        .call::<Value>(text)
+        .and_then(|value| encode.call::<String>(value))
+        .map_err(|error| {
+            error
+                .to_string()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        })
+}
+
+#[test]
+fn decoding_keeps_its_results_and_messages_for_edge_documents() -> fino::mlua::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.luau");
+    fs::write(&entry, SCRIPT)?;
+    let lua = Lua::new();
+    let json: Table = fino::load_module(&lua, &entry)?.raw_get("json")?;
+    let encode: Function = json.raw_get("encode")?;
+    let decode: Function = json.raw_get("decode")?;
+
+    let deep_arrays = |depth| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    let deep_objects = |depth| format!("{}1{}", r#"{"a":"#.repeat(depth), "}".repeat(depth));
+    for (source, encoded) in [
+        // Numbers.
+        ("-0", "0"),
+        ("-0.0", "0"),
+        ("1E+2", "100"),
+        ("1.0", "1"),
+        ("5e-324", "5e-324"),
+        ("2.2250738585072014e-308", "2.2250738585072014e-308"),
+        ("1e-400", "0"),
+        ("0.30000000000000004", "0.30000000000000004"),
+        ("0.000001", "1e-6"),
+        ("123456789012345.6", "123456789012345.6"),
+        ("9007199254740991.0", "9007199254740991"),
+        ("9007199254740992e-1", "900719925474099.2"),
+        ("100000000000000000000e-5", "1000000000000000"),
+        // Text.
+        (r#""\ud83d\ude00""#, "\"\u{1f600}\""),
+        (
+            r#""\u00e9\u0000\/\b\f\n\r\t\"\\""#,
+            "\"\u{e9}\\u0000/\\b\\f\\n\\r\\t\\\"\\\\\"",
+        ),
+        ("[\"\u{7f}\", \"\u{2028}\"]", "[\"\u{7f}\",\"\u{2028}\"]"),
+        // Nesting.
+        (deep_arrays(127).as_str(), deep_arrays(127).as_str()),
+        (deep_objects(127).as_str(), deep_objects(127).as_str()),
+    ] {
+        let result = round_trip(&lua, &decode, &encode, source.as_bytes());
+        assert_eq!(result.as_deref(), Ok(encoded), "{source}");
+    }
+
+    let unsafe_integer = "number with no fractional part is outside the safe JSON integer range";
+    for (source, message) in [
+        ("1.5e300", unsafe_integer),
+        ("1e21", unsafe_integer),
+        ("123456789012345678", unsafe_integer),
+        ("9007199254740993.0", unsafe_integer),
+        ("1e400", "number out of range at line 1 column 5"),
+        ("-1e400", "number out of range at line 1 column 6"),
+        ("01", "invalid number at line 1 column 2"),
+        ("1.", "EOF while parsing a value at line 1 column 2"),
+        (".5", "expected value at line 1 column 1"),
+        ("+1", "expected value at line 1 column 1"),
+        ("NaN", "expected value at line 1 column 1"),
+        ("", "EOF while parsing a value at line 1 column 0"),
+        ("[1,]", "trailing comma at line 1 column 4"),
+        ("[1 2]", "expected `,` or `]` at line 1 column 4"),
+        (r#"{"a" 1}"#, "expected `:` at line 1 column 6"),
+        (r#"{"a":1,}"#, "trailing comma at line 1 column 8"),
+        ("{1:2}", "key must be a string at line 1 column 2"),
+        ("[", "EOF while parsing a list at line 1 column 1"),
+        (r#"{"a""#, "EOF while parsing an object at line 1 column 4"),
+        (r#""abc"#, "EOF while parsing a string at line 1 column 4"),
+        (r#""\x""#, "invalid escape at line 1 column 3"),
+        (
+            r#""\ud800""#,
+            "unexpected end of hex escape at line 1 column 8",
+        ),
+        (
+            r#""\udc00""#,
+            "lone leading surrogate in hex escape at line 1 column 7",
+        ),
+        (
+            r#""\ud800\u0041""#,
+            "lone leading surrogate in hex escape at line 1 column 13",
+        ),
+        (
+            "\"a\tb\"",
+            "control character (\\u0000-\\u001F) found while parsing a string at line 1 column 3",
+        ),
+        (
+            "[\n\"a\nb\"]",
+            "control character (\\u0000-\\u001F) found while parsing a string at line 3 column 0",
+        ),
+        ("[] {}", "trailing characters at line 1 column 4"),
+        ("\u{feff}[]", "expected value at line 1 column 1"),
+        (
+            deep_arrays(128).as_str(),
+            "recursion limit exceeded at line 1 column 128",
+        ),
+        (
+            deep_objects(128).as_str(),
+            "recursion limit exceeded at line 1 column 636",
+        ),
+    ] {
+        let result = round_trip(&lua, &decode, &encode, source.as_bytes());
+        let expected = format!("runtime error: json.decode: {message}");
+        assert_eq!(result, Err(expected), "{source}");
+    }
+
+    // Ill-formed UTF-8: a stray byte, an encoded surrogate, an overlong
+    // form and a code point past U+10FFFF.
+    for source in [
+        &b"\xff"[..],
+        b"\"\xed\xa0\x80\"",
+        b"\"\xc0\x80\"",
+        b"[\"\xf4\x90\x80\x80\"]",
+    ] {
+        assert_eq!(
+            round_trip(&lua, &decode, &encode, source),
+            Err("runtime error: json.decode: document must be valid UTF-8".to_owned()),
+            "{source:?}"
+        );
+    }
+
+    let first: Table = decode.call(r#"{"b":1,"a":2,"b":3}"#)?;
+    assert_eq!(first.raw_get::<i64>("b")?, 3);
+    assert_eq!(first.pairs::<String, i64>().count(), 2);
+    Ok(())
+}
+
+#[test]
+fn encoding_keeps_its_results_and_messages_for_edge_values() -> fino::mlua::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.luau");
+    fs::write(&entry, SCRIPT)?;
+    let lua = Lua::new();
+    let json: Table = fino::load_module(&lua, &entry)?.raw_get("json")?;
+    let outcome: Function = lua
+        .load(
+            r#"local json, source = ...
+            local value = loadstring("local json = ...; return " .. source)(json)
+            local ok, result = pcall(json.encode, value)
+            return if ok then result else "error: " .. string.match(tostring(result), "[^\n]*")"#,
+        )
+        .into_function()?;
+    let nested = |depth: usize| format!("{}{{}}{}", "{".repeat(depth), "}".repeat(depth));
+    for (source, expected) in [
+        ("2^53 - 1", "9007199254740991"),
+        ("-(2^53 - 1)", "-9007199254740991"),
+        ("-0", "0"),
+        ("1e15 + 0.5", "1000000000000000.5"),
+        ("1e-7", "1e-7"),
+        ("5e-324", "5e-324"),
+        ("0.1 + 0.2", "0.30000000000000004"),
+        (
+            r#""\0\1\31 \"\\/\127\226\128\168""#,
+            "\"\\u0000\\u0001\\u001f \\\"\\\\/\u{7f}\u{2028}\"",
+        ),
+        ("{{}, json.array(), json.null}", "[{},[],null]"),
+        ("{[1] = 1, [2] = 2, [3] = 3}", "[1,2,3]"),
+        (
+            nested(126).as_str(),
+            nested(126)
+                .replace('{', "[")
+                .replace('}', "]")
+                .replacen("[]", "{}", 1)
+                .as_str(),
+        ),
+        (
+            "2^53",
+            "error: runtime error: json.encode: number with no fractional part is outside the safe JSON integer range",
+        ),
+        (
+            "0/0",
+            "error: runtime error: json.encode: numbers must be finite",
+        ),
+        (
+            "-math.huge",
+            "error: runtime error: json.encode: numbers must be finite",
+        ),
+        (
+            "print",
+            "error: runtime error: json.encode: cannot encode function",
+        ),
+        (
+            "{1, nil, 3}",
+            "error: runtime error: json.encode: expected a dense array without extra fields",
+        ),
+        (
+            "{1, a = 2}",
+            "error: runtime error: json.encode: expected a dense array without extra fields",
+        ),
+        (
+            "{[1.5] = 1}",
+            "error: runtime error: json.encode: expected a string key or positive array index",
+        ),
+        (
+            "{[true] = 1}",
+            "error: runtime error: json.encode: expected a string key or positive array index",
+        ),
+        (
+            nested(127).as_str(),
+            "error: runtime error: json.encode: JSON nesting exceeds 127 levels",
+        ),
+    ] {
+        assert_eq!(
+            outcome.call::<String>((&json, source))?,
+            expected,
+            "{source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn documents_may_fill_the_size_limit_and_no_more() -> fino::mlua::Result<()> {
+    const LIMIT: usize = 16 * 1024 * 1024;
+
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.luau");
+    fs::write(&entry, SCRIPT)?;
+    let lua = Lua::new();
+    let json: Table = fino::load_module(&lua, &entry)?.raw_get("json")?;
+    let encode: Function = json.raw_get("encode")?;
+    let decode: Function = json.raw_get("decode")?;
+
+    let quoted = |length: usize| {
+        let mut text = vec![b'x'; length];
+        text[0] = b'"';
+        text[length - 1] = b'"';
+        lua.create_string(text)
+    };
+    let text: fino::mlua::LuaString = decode.call(quoted(LIMIT)?)?;
+    assert_eq!(text.as_bytes().len(), LIMIT - 2);
+    let encoded: fino::mlua::LuaString = encode.call(&text)?;
+    assert_eq!(encoded.as_bytes().len(), LIMIT);
+    drop((text, encoded));
+
+    let error = decode.call::<Value>(quoted(LIMIT + 1)?).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("runtime error: json.decode: document exceeds 16 MiB"),
+        "{error}"
+    );
+    let longer = lua.create_string(vec![b'x'; LIMIT - 1])?;
+    let error = encode.call::<Value>(longer).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("runtime error: json.encode: encoded document exceeds 16 MiB"),
+        "{error}"
+    );
+
+    // Escapes count at their encoded length, and so does whitespace.
+    let escaped = lua.create_string(vec![b'\n'; LIMIT / 2])?;
+    assert!(encode.call::<Value>(escaped).is_err());
+    let mut padded = vec![b' '; LIMIT];
+    padded[LIMIT - 2..].copy_from_slice(b"[]");
+    let empty: Table = decode.call(lua.create_string(&padded)?)?;
+    assert_eq!(encode.call::<String>(empty)?, "[]");
+    padded.push(b' ');
+    assert!(decode.call::<Value>(lua.create_string(&padded)?).is_err());
+    Ok(())
+}
+
+#[test]
+fn arrays_keep_their_shape_while_other_arrays_are_collected() -> fino::mlua::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.luau");
+    fs::write(&entry, SCRIPT)?;
+    let lua = Lua::new();
+    let json: Table = fino::load_module(&lua, &entry)?.raw_get("json")?;
+    // Each round decodes a thousand arrays and keeps ten of them, emptied.
+    let (round, check): (Function, Function) = lua
+        .load(
+            r#"local json = ...
+            local document = "[" .. string.rep("[1],", 999) .. "[1]]"
+            local kept, rounds = {}, 0
+            local function round()
+                rounds += 1
+                for index, row in json.decode(document) do
+                    if index % 100 == 0 then
+                        row[1] = nil
+                        table.insert(kept, row)
+                    end
+                end
+                table.insert(kept, json.array())
+            end
+            -- New tables reuse the memory of the collected arrays.
+            local function check()
+                local plain = table.create(2000)
+                for index = 1, 2000 do
+                    plain[index] = {}
+                end
+                for _, value in plain do
+                    assert(json.encode(value) == "{}" and not json.is_array(value))
+                end
+                assert(#kept == rounds * 11)
+                for _, array in kept do
+                    assert(json.encode(array) == "[]" and json.is_array(array))
+                end
+                local named = kept[#kept - 1]
+                named.name = true
+                assert(not pcall(json.encode, named))
+                named.name = nil
+            end
+            return round, check"#,
+        )
+        .call(&json)?;
+    for _ in 0..60 {
+        round.call::<()>(())?;
+        lua.gc_collect()?;
+        check.call::<()>(())?;
+    }
+    Ok(())
+}
+
 #[test]
 fn json_encode_shape_errors_have_one_runtime_prefix() -> fino::mlua::Result<()> {
     let source = r#"local json = require("@fino/json")
