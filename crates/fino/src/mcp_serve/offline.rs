@@ -137,7 +137,11 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     flag::register(SIGINT, cancelled.clone())?;
     flag::register(SIGTERM, cancelled.clone())?;
     // SAFETY: the handler only stores to an atomic.
-    unsafe { signal_hook::low_level::register(SIGTERM, crate::note_termination) }?;
+    unsafe {
+        signal_hook::low_level::register(SIGTERM, || {
+            crate::note_termination(Duration::ZERO);
+        })
+    }?;
     let budget = Budget {
         deadline: Some(Instant::now() + STARTUP),
         cancelled: Some(&cancelled),

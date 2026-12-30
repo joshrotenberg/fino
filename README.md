@@ -77,7 +77,7 @@ In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for
 
 ### Exit with a status
 
-A script that finishes exits with status 0. A script that raises an uncaught error exits with status 1 and prints the error with a stack traceback. Ctrl-C exits with 130. SIGTERM exits with 143. Both release what the script's scopes own first, such as temporary directories and child processes. To choose another status, or to report an expected failure without a traceback, call `process.exit(ctx, status, message?)` from `@fino/process`.
+A script that finishes exits with status 0. A script that raises an uncaught error exits with status 1 and prints the error with a stack traceback. Ctrl-C exits with 130. SIGTERM exits with 143. Both release what the script's scopes own first, such as temporary directories and child processes. A script can catch the interruption from Ctrl-C and go on. SIGTERM ends it, and a second one a second or more later ends Fino at once, for a native call that does not return. To choose another status, or to report an expected failure without a traceback, call `process.exit(ctx, status, message?)` from `@fino/process`.
 
 ```luau
 --!strict

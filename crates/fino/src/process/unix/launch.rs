@@ -6,6 +6,7 @@
 //! the kernel starts it directly on macOS. A `Command` still describes the
 //! program, its arguments, environment and working directory.
 use std::{
+    ffi::OsStr,
     io,
     mem::MaybeUninit,
     os::{
@@ -13,6 +14,8 @@ use std::{
         unix::process::ExitStatusExt,
     },
     process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus},
+    ptr,
+    sync::atomic::AtomicI32,
 };
 
 use rustix::process::{Pid, WaitId, WaitIdOptions, WaitOptions, waitid, waitpid};
@@ -121,7 +124,7 @@ pub(super) fn spawn(command: &Command, stdio: [Stdio; 3], group: Group) -> io::R
             }
         };
     }
-    let process = start(command, &child, group, &entry)?;
+    let process = start(command, command.get_program(), &child, group, entry.group())?;
     let [stdin, stdout, stderr] = parent;
     Ok(Child {
         process,
@@ -131,6 +134,27 @@ pub(super) fn spawn(command: &Command, stdio: [Stdio; 3], group: Group) -> io::R
         stdout: stdout.map(Into::into),
         stderr: stderr.map(Into::into),
     })
+}
+
+/// Start the guard in a new process group. Its stdin is the pipe that ends with
+/// Fino, and its stdout is the shared table.
+pub(super) fn spawn_guard(
+    command: &Command,
+    name: &OsStr,
+    ended: OwnedFd,
+    table: OwnedFd,
+) -> io::Result<Pid> {
+    static GROUP: AtomicI32 = AtomicI32::new(0);
+    let null = std::fs::File::options().write(true).open("/dev/null")?;
+    let stdio = [ended, table, null.into()].map(|file| above_stdio(file).map(Some));
+    let [stdin, stdout, stderr] = stdio;
+    start(
+        command,
+        name,
+        &[stdin?, stdout?, stderr?],
+        Group::Own,
+        &GROUP,
+    )
 }
 
 /// Keep a child's descriptor clear of 0 to 2, which are replaced one by one.
@@ -161,7 +185,7 @@ impl SignalsBlocked {
 impl Drop for SignalsBlocked {
     fn drop(&mut self) {
         // SAFETY: restores the mask this thread had.
-        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &self.0, std::ptr::null_mut()) };
+        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &self.0, ptr::null_mut()) };
     }
 }
 
@@ -170,9 +194,36 @@ pub(super) fn unblock_signals() {
     // SAFETY: the set is written before it is read.
     unsafe {
         libc::sigemptyset(none.as_mut_ptr());
-        libc::pthread_sigmask(libc::SIG_SETMASK, none.as_ptr(), std::ptr::null_mut());
+        libc::pthread_sigmask(libc::SIG_SETMASK, none.as_ptr(), ptr::null_mut());
     }
 }
+
+/// Drop the host's handlers in a forked process before its signals are
+/// unblocked. Ignored signals stay ignored, apart from SIGPIPE, which Rust
+/// programs ignore and their children should not.
+pub(super) fn default_signals() {
+    for signal in 1..=LAST_SIGNAL {
+        let mut action = MaybeUninit::<libc::sigaction>::uninit();
+        // SAFETY: a failed query leaves `action` unread. The process has its
+        // own table of handlers.
+        unsafe {
+            if libc::sigaction(signal, ptr::null(), action.as_mut_ptr()) != 0 {
+                continue;
+            }
+            let handler = action.assume_init_ref().sa_sigaction;
+            if handler == libc::SIG_DFL || handler == libc::SIG_IGN && signal != libc::SIGPIPE {
+                continue;
+            }
+            libc::signal(signal, libc::SIG_DFL);
+        }
+    }
+}
+
+/// Real-time signals included, where there are any.
+#[cfg(target_os = "linux")]
+const LAST_SIGNAL: libc::c_int = 64;
+#[cfg(not(target_os = "linux"))]
+const LAST_SIGNAL: libc::c_int = 31;
 
 #[cfg(target_os = "linux")]
 use linux::start;
@@ -187,13 +238,16 @@ mod exec {
     use std::{
         collections::BTreeMap,
         env,
-        ffi::{CString, OsStr, c_char},
+        ffi::{CStr, CString, OsStr, c_char},
         io,
         os::unix::ffi::{OsStrExt, OsStringExt},
-        path::Path,
+        path::{Path, PathBuf},
         process::Command,
         ptr,
+        sync::atomic::{AtomicPtr, Ordering},
     };
+
+    pub(super) const SHELL: &CStr = c"/bin/sh";
 
     /// What `execvp` searches when the child has no PATH.
     const DEFAULT_PATH: &str = "/bin:/usr/bin";
@@ -202,13 +256,16 @@ mod exec {
         /// Paths to try in turn. A name without a slash has one per PATH entry.
         pub(super) programs: Vec<CString>,
         pub(super) directory: Option<CString>,
+        /// `/bin/sh`, a gap for the program's path, and the arguments. A
+        /// script without a `#!` line runs with all of it, and everything
+        /// else from the second pointer on, which holds `argv[0]`.
         pub(super) arguments: Strings,
         pub(super) environment: Strings,
     }
 
     /// Owned strings with the null-terminated pointer array that exec reads.
     pub(super) struct Strings {
-        pointers: Vec<*const c_char>,
+        pointers: Vec<AtomicPtr<c_char>>,
         _owned: Vec<CString>,
     }
 
@@ -216,8 +273,8 @@ mod exec {
         pub(super) fn new(owned: Vec<CString>) -> Self {
             let pointers = owned
                 .iter()
-                .map(|text| text.as_ptr())
-                .chain([ptr::null()])
+                .map(|text| AtomicPtr::new(text.as_ptr().cast_mut()))
+                .chain([AtomicPtr::new(ptr::null_mut())])
                 .collect();
             Self {
                 pointers,
@@ -226,7 +283,22 @@ mod exec {
         }
 
         pub(super) fn as_ptr(&self) -> *const *const c_char {
-            self.pointers.as_ptr()
+            self.pointers.as_ptr().cast()
+        }
+    }
+
+    impl Exec {
+        /// The program's own arguments, `argv[0]` included.
+        pub(super) fn direct(&self) -> *const *const c_char {
+            // SAFETY: `new` puts at least two strings in the array.
+            unsafe { self.arguments.as_ptr().add(1) }
+        }
+
+        /// The arguments that make `/bin/sh` run `program`. This replaces
+        /// what `direct` returns, and allocates nothing.
+        pub(super) fn through_shell(&self, program: &CStr) -> *const *const c_char {
+            self.arguments.pointers[1].store(program.as_ptr().cast_mut(), Ordering::Relaxed);
+            self.arguments.as_ptr()
         }
     }
 
@@ -235,7 +307,7 @@ mod exec {
     }
 
     impl Exec {
-        pub(super) fn new(command: &Command) -> io::Result<Self> {
+        pub(super) fn new(command: &Command, name: &OsStr) -> io::Result<Self> {
             let mut environment: Vec<_> = env::vars_os().collect();
             if command.get_envs().len() > 0 {
                 let mut changed: BTreeMap<_, _> = environment.into_iter().collect();
@@ -257,7 +329,7 @@ mod exec {
                     .map_or(OsStr::new(DEFAULT_PATH), |(_, path)| path);
                 candidates(program, path, command.get_current_dir())?
             };
-            let arguments = [program]
+            let arguments = [OsStr::from_bytes(SHELL.to_bytes()), name]
                 .into_iter()
                 .chain(command.get_args())
                 .map(text)
@@ -292,14 +364,13 @@ mod exec {
     ) -> io::Result<Vec<CString>> {
         env::split_paths(path)
             .map(|entry| {
-                let entry = if entry.is_absolute() {
-                    entry
-                } else {
-                    let mut base = env::current_dir()?;
+                let mut base = PathBuf::new();
+                if entry.is_relative() {
+                    // A deleted working directory leaves the path relative.
+                    base.extend(env::current_dir().ok());
                     base.extend(directory);
-                    base.join(entry)
-                };
-                text(entry.join(program).as_os_str())
+                }
+                text(base.join(entry).join(program).as_os_str())
             })
             .collect()
     }
@@ -321,46 +392,46 @@ mod exec {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{
-        ffi::{c_int, c_void},
+        ffi::{OsStr, c_int, c_void},
         io,
         mem::MaybeUninit,
         os::fd::{AsRawFd, OwnedFd},
         process::Command,
-        ptr,
         sync::atomic::{AtomicI32, Ordering},
     };
 
     use rustix::process::{Pid, WaitOptions, waitpid};
 
     use super::{
-        Entry, Group, SignalsBlocked,
-        exec::{Exec, try_next},
+        Group, SignalsBlocked, default_signals,
+        exec::{Exec, SHELL, try_next},
         unblock_signals,
     };
 
     const STACK: usize = 64 * 1024;
 
-    struct Launch<'a> {
+    struct Launch {
         exec: Exec,
         stdio: [Option<c_int>; 3],
         group: Group,
-        entry: &'a AtomicI32,
+        id: &'static AtomicI32,
         error: AtomicI32,
     }
 
     pub(super) fn start(
         command: &Command,
+        name: &OsStr,
         stdio: &[Option<OwnedFd>; 3],
         group: Group,
-        entry: &Entry,
+        id: &'static AtomicI32,
     ) -> io::Result<Pid> {
         let launch = Launch {
-            exec: Exec::new(command)?,
+            exec: Exec::new(command, name)?,
             stdio: stdio
                 .each_ref()
                 .map(|file| file.as_ref().map(AsRawFd::as_raw_fd)),
             group,
-            entry: entry.group(),
+            id,
             error: AtomicI32::new(0),
         };
         let mut stack = vec![MaybeUninit::<u128>::uninit(); STACK / size_of::<u128>()];
@@ -386,9 +457,7 @@ mod linux {
             0 => Ok(process),
             error => {
                 // The guard must not signal this ID once it is reaped.
-                entry
-                    .group()
-                    .store(super::super::guard::RESERVED, Ordering::SeqCst);
+                id.store(super::super::guard::RESERVED, Ordering::SeqCst);
                 let _ = rustix::io::retry_on_intr(|| waitpid(Some(process), WaitOptions::empty()));
                 Err(io::Error::from_raw_os_error(error))
             }
@@ -398,7 +467,7 @@ mod linux {
     extern "C" fn child(launch: *mut c_void) -> c_int {
         // SAFETY: `start` passes its `Launch`, which outlives this call.
         unsafe {
-            let launch = &*launch.cast::<Launch<'_>>();
+            let launch = &*launch.cast::<Launch>();
             let error = execute(launch);
             launch.error.store(error, Ordering::SeqCst);
             libc::_exit(127)
@@ -415,7 +484,7 @@ mod linux {
     ///
     /// Runs in the child, which shares the parent's memory: system calls only,
     /// with no lock and no allocation.
-    unsafe fn execute(launch: &Launch<'_>) -> c_int {
+    unsafe fn execute(launch: &Launch) -> c_int {
         // SAFETY: every pointer comes from `launch`.
         unsafe {
             default_signals();
@@ -428,7 +497,7 @@ mod linux {
             }
             // The guard cannot act before this child calls exec, because the
             // child holds the pipe too. From here on it knows the group.
-            launch.entry.store(libc::getpid(), Ordering::SeqCst);
+            launch.id.store(libc::getpid(), Ordering::SeqCst);
             for (target, source) in launch.stdio.iter().enumerate() {
                 if let Some(source) = source
                     && libc::dup2(*source, target as c_int) == -1
@@ -446,13 +515,16 @@ mod linux {
             }
             unblock_signals();
             let mut result = libc::ENOENT;
+            let environment = launch.exec.environment.as_ptr();
             for program in &launch.exec.programs {
-                libc::execve(
-                    program.as_ptr(),
-                    launch.exec.arguments.as_ptr(),
-                    launch.exec.environment.as_ptr(),
-                );
-                let error = errno();
+                libc::execve(program.as_ptr(), launch.exec.direct(), environment);
+                let mut error = errno();
+                if error == libc::ENOEXEC && launch.group == Group::Session {
+                    // Like execvp, which a terminal program has always used.
+                    let arguments = launch.exec.through_shell(program);
+                    libc::execve(SHELL.as_ptr(), arguments, environment);
+                    error = errno();
+                }
                 if !try_next(error) {
                     return error;
                 }
@@ -467,52 +539,26 @@ mod linux {
             result
         }
     }
-
-    /// Drop the host's handlers before signals are unblocked, because they
-    /// would run in shared memory. Ignored signals stay ignored, apart from
-    /// SIGPIPE, which Rust programs ignore and their children should not.
-    ///
-    /// # Safety
-    ///
-    /// Runs in the child, which has its own table of handlers.
-    unsafe fn default_signals() {
-        for signal in 1..=libc::SIGRTMAX() {
-            let mut action = MaybeUninit::<libc::sigaction>::uninit();
-            // SAFETY: a failed query leaves `action` unread.
-            unsafe {
-                if libc::sigaction(signal, ptr::null(), action.as_mut_ptr()) != 0 {
-                    continue;
-                }
-                let handler = action.assume_init_ref().sa_sigaction;
-                if handler == libc::SIG_DFL || handler == libc::SIG_IGN && signal != libc::SIGPIPE {
-                    continue;
-                }
-                libc::signal(signal, libc::SIG_DFL);
-            }
-        }
-    }
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
     use std::{
-        ffi::{CString, c_int},
+        ffi::{CStr, OsStr, c_char, c_int},
         io,
         mem::MaybeUninit,
         os::fd::{AsRawFd, OwnedFd},
         process::Command,
-        sync::atomic::Ordering,
+        sync::atomic::{AtomicI32, Ordering},
     };
 
     use rustix::process::Pid;
 
     use super::{
-        Entry, Group,
-        exec::{Exec, Strings, try_next},
+        Group,
+        exec::{Exec, SHELL, try_next},
         portable,
     };
-
-    const SHELL: &std::ffi::CStr = c"/bin/sh";
 
     fn checked(result: c_int) -> io::Result<()> {
         match result {
@@ -604,52 +650,43 @@ mod macos {
 
     pub(super) fn start(
         command: &Command,
+        name: &OsStr,
         stdio: &[Option<OwnedFd>; 3],
         group: Group,
-        entry: &Entry,
+        id: &'static AtomicI32,
     ) -> io::Result<Pid> {
         if group == Group::Session {
             // posix_spawn cannot give the child a controlling terminal.
-            return portable::start(command, stdio, group, entry);
+            return portable::start(command, name, stdio, group, id);
         }
-        let exec = Exec::new(command)?;
+        let exec = Exec::new(command, name)?;
         let actions = Actions::new(&exec, stdio)?;
         let attributes = Attributes::new()?;
         // SAFETY: every pointer is valid for the call. The kernel writes the
         // child's ID into the guard's table before the call returns, and a
         // killed process still finishes its system call.
-        let spawn = |program: &CString, arguments: &Strings| unsafe {
+        let spawn = |program: &CStr, arguments: *const *const c_char| unsafe {
             libc::posix_spawn(
-                entry.group().as_ptr(),
+                id.as_ptr(),
                 program.as_ptr(),
                 &actions.0,
                 &attributes.0,
-                arguments.as_ptr().cast(),
+                arguments.cast(),
                 exec.environment.as_ptr().cast(),
             )
         };
         let mut result = libc::ENOENT;
         for program in &exec.programs {
-            let mut error = spawn(program, &exec.arguments);
+            let mut error = spawn(program, exec.direct());
             if error == libc::ENOEXEC {
                 // Like posix_spawnp, run a script without a #! line with sh.
-                let arguments = [SHELL.to_owned(), program.clone()]
-                    .into_iter()
-                    .map(Ok)
-                    .chain(command.get_args().map(|argument| {
-                        use std::os::unix::ffi::OsStrExt;
-                        CString::new(argument.as_bytes()).map_err(io::Error::from)
-                    }))
-                    .collect::<io::Result<_>>()?;
-                error = spawn(&SHELL.to_owned(), &Strings::new(arguments));
+                error = spawn(SHELL, exec.through_shell(program));
             }
             if error == 0 {
-                let process = entry.group().load(Ordering::SeqCst);
+                let process = id.load(Ordering::SeqCst);
                 return Ok(Pid::from_raw(process).expect("spawned process ID"));
             }
-            entry
-                .group()
-                .store(super::super::guard::RESERVED, Ordering::SeqCst);
+            id.store(super::super::guard::RESERVED, Ordering::SeqCst);
             if !try_next(error) {
                 return checked(error).map(|()| unreachable!());
             }
@@ -669,25 +706,27 @@ mod macos {
 #[cfg(not(target_os = "linux"))]
 mod portable {
     use std::{
+        ffi::OsStr,
         io,
         os::{fd::OwnedFd, unix::process::CommandExt},
         process::{Command, Stdio},
-        sync::atomic::Ordering,
+        sync::atomic::{AtomicI32, Ordering},
     };
 
     use rustix::process::{Pid, getpid, ioctl_tiocsctty, setpgid, setsid};
 
-    use super::{Entry, Group};
+    use super::Group;
 
     pub(super) fn start(
         command: &Command,
+        name: &OsStr,
         stdio: &[Option<OwnedFd>; 3],
         group: Group,
-        entry: &Entry,
+        id: &'static AtomicI32,
     ) -> io::Result<Pid> {
         // A hook cannot be removed from a command, so use one per child.
         let mut launch = Command::new(command.get_program());
-        launch.args(command.get_args());
+        launch.arg0(name).args(command.get_args());
         if let Some(directory) = command.get_current_dir() {
             launch.current_dir(directory);
         }
@@ -708,7 +747,6 @@ mod portable {
             .stdin(stream(stdin)?)
             .stdout(stream(stdout)?)
             .stderr(stream(stderr)?);
-        let id = entry.group();
         // SAFETY: Command installs fd 0 before this hook. It makes system
         // calls and stores one integer, without allocation or locking.
         unsafe {

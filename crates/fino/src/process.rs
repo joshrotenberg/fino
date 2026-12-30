@@ -546,6 +546,14 @@ use unix::{
     live::{spawn, spawn_pipeline},
 };
 
+/// What the `fino` program does for the process that stops its children when it
+/// is killed. A Rust host needs none of this.
+#[cfg(unix)]
+#[doc(hidden)]
+pub mod child_guard {
+    pub use super::unix::guard::{enter, finish};
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;
@@ -562,7 +570,7 @@ mod unix {
 
     use launch::{Child, Group, Stdio};
 
-    mod guard;
+    pub(super) mod guard;
     mod launch;
     pub(super) mod live;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -573,6 +581,7 @@ mod unix {
     const TICK: Duration = Duration::from_millis(10);
     const KILL_PAUSE: Duration = Duration::from_millis(1);
     const KILL_ROUNDS: u32 = 250;
+    const EXIT_ROUNDS: u32 = 100;
 
     fn poll_interval(
         complete: bool,
@@ -643,9 +652,21 @@ mod unix {
                 // macOS can reject a group signal when its only remaining
                 // member is a zombie. Try the group first while the PID is
                 // owned, then accept EPERM if the child has already exited.
-                Err(rustix::io::Errno::PERM) if matches!(self.has_exited(), Ok(true)) => Ok(false),
+                Err(rustix::io::Errno::PERM) if self.exits_soon() => Ok(false),
                 Err(error) => Err(error),
             }
+        }
+
+        /// macOS already rejects a group signal while the child is on its way
+        /// out, a moment before the child can be waited for.
+        fn exits_soon(&self) -> bool {
+            for _ in 0..EXIT_ROUNDS {
+                if !matches!(self.has_exited(), Ok(false)) || cfg!(target_os = "linux") {
+                    break;
+                }
+                std::thread::sleep(KILL_PAUSE);
+            }
+            matches!(self.has_exited(), Ok(true))
         }
 
         /// Kill the whole group. Call this before the direct child is reaped,

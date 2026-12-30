@@ -253,14 +253,116 @@ assert(process.shell(ctx, source, {fifo, "hold"}).success)"#;
 
 #[test]
 fn sigterm_ends_a_script_that_catches_its_interruption() -> io::Result<()> {
-    let mut fixture = Fixture::new()?;
-    let body = "pcall(process.shell, ctx, family, {fifo})\nerror(\"after\")";
-    let fino = fixture.command(body)?.spawn()?;
-    fixture.wait_for(b"r");
+    for body in [
+        "pcall(process.shell, ctx, family, {fifo})\nerror(\"after\")",
+        "while true do pcall(process.shell, ctx, family, {fifo}) end",
+        "pcall(process.shell, ctx, family, {fifo})\n\
+         while true do pcall(function() while true do end end) end",
+    ] {
+        let mut fixture = Fixture::new()?;
+        let fino = fixture.command(body)?.spawn()?;
+        fixture.wait_for(b"r");
+        signal(&fino, Signal::TERM);
+        let output = fino.wait_with_output()?;
+        assert_eq!(output.status.code(), Some(143), "{body}: {output:?}");
+        fixture.assert_no_child_left(body);
+    }
+    Ok(())
+}
+
+// Opening a FIFO that nobody writes to does not return. `timeout` and similar
+// tools signal twice in a row, which counts once.
+#[test]
+fn a_second_sigterm_ends_a_native_call_that_does_not_return() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let blocked = fixture.root.path().join("blocked");
+    assert!(Command::new("mkfifo").arg(&blocked).status()?.success());
+    let mut fino = fixture
+        .command("print(\"ready\")\nfs.read(ctx, \"blocked\")")?
+        .spawn()?;
+    let mut line = String::new();
+    BufReader::new(fino.stdout.take().unwrap()).read_line(&mut line)?;
+    assert_eq!(line, "ready\n");
+    thread::sleep(Duration::from_millis(100));
     signal(&fino, Signal::TERM);
-    let output = fino.wait_with_output()?;
-    assert_eq!(output.status.code(), Some(143), "{output:?}");
-    fixture.assert_no_child_left("pcall");
+    signal(&fino, Signal::TERM);
+    thread::sleep(Duration::from_millis(1_200));
+    assert!(fino.try_wait()?.is_none());
+    signal(&fino, Signal::TERM);
+    assert_eq!(fino.wait()?.code(), Some(143));
+    Ok(())
+}
+
+#[test]
+fn an_ignored_sigterm_stays_ignored() -> io::Result<()> {
+    let output = Command::new("/bin/sh")
+        .args(["-c", "trap '' TERM; exec \"$1\" -e \"$2\"", "sh"])
+        .arg(env!("CARGO_BIN_EXE_fino"))
+        .arg(
+            "local ctx = ... local p = require(\"@fino/process\") \
+             p.shell(ctx, \"kill -TERM $1\", {tostring(p.id(ctx))}) print(\"finished\")",
+        )
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"finished\n");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_guard_holds_little_memory_and_ends_with_the_script() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let body = r#"local data = buffer.create(64 * 1024 * 1024)
+buffer.fill(data, 0, 1)
+process.run(ctx, {"/bin/true"})
+buffer.fill(data, 0, 2)
+local source = [[
+for pid in $(cat /proc/$1/task/$1/children); do
+    if test "$(cat /proc/$pid/comm)" = child-guard; then
+        echo $pid $(awk '/^Private_Dirty/ {print $2}' /proc/$pid/smaps_rollup)
+    fi
+done
+]]
+print(process.shell(ctx, source, {tostring(process.id(ctx))}).stdout)"#;
+    let output = fixture.command(body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let (guard, memory) = text.trim().split_once(' ').expect(&text);
+    let memory: u64 = memory.parse().unwrap();
+    assert!(memory < 32 * 1024, "the guard holds {memory} KiB");
+    assert!(!Path::new("/proc").join(guard).exists(), "guard {guard}");
+    Ok(())
+}
+
+#[test]
+fn a_terminal_runs_a_script_without_an_interpreter_line() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new()?;
+    let script = fixture.root.path().join("plain");
+    fs::write(&script, "echo \"$0 $1\"\n")?;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+    let body = r#"task.scope(ctx, function(scope)
+    local terminal = process.spawn_pty(ctx, scope, {"./plain", "argument"})
+    print(terminal.read())
+    terminal.wait()
+end)"#;
+    let output = fixture.command(body)?.output()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("plain argument"), "{output:?}");
+    Ok(())
+}
+
+#[test]
+fn a_deleted_working_directory_does_not_stop_the_path_search() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let body = r#"fs.rmdir(ctx, "gone")
+print(process.run(ctx, {"echo", "found"}, {env = {PATH = "/usr/bin:/bin:"}}).stdout)"#;
+    let mut fino = fixture.command(&body.replace("\"gone\"", "args[1] .. \"-gone\""))?;
+    let gone = PathBuf::from(format!("{}-gone", fixture.fifo.display()));
+    fs::create_dir(&gone)?;
+    let output = fino.current_dir(gone).output()?;
+    assert_eq!(output.stdout, b"found\n\n", "{output:?}");
     Ok(())
 }
 
