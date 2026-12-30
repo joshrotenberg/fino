@@ -18,13 +18,12 @@ description = "Run everything."
 depends = ["hello"]
 ```
 
-A script that runs as a task needs the `-- fino: script` marker or a `#!` line.
+A task runs a script with `ctx` and the arguments after the task name.
 
 <!-- sample: file=hello.luau -->
 
 ```luau
 --!strict
--- fino: script
 local host = require("@fino/host")
 local _ctx, argv = host.arguments(...)
 print("hello, " .. (argv[1] or "world"))
@@ -78,7 +77,7 @@ task = "finish"
 depends = ["check", "count"]
 ```
 
-Fino resolves `file` relative to the manifest directory. Use trusted project files. Paths may include parent components, and Fino rejects absolute paths. A file can be a module or a script with the `-- fino: script` marker or a `#!` line. A plain script runs and then fails with `expected a module export table, got nil`. A module runs its `main` by default. Set `task` to select an export from its `tasks` table. A task with dependencies can omit `file` to act as a group.
+Fino resolves `file` relative to the manifest directory. Use trusted project files. Paths may include parent components, and Fino rejects absolute paths. A file can be a [script](scripts.md#scripts) or a module. A module runs its `main` by default. Set `task` to select an export from its `tasks` table. A task with dependencies can omit `file` to act as a group.
 
 Fino resolves the selected dependency graph before running any code. It reports missing dependencies and cycles, runs dependencies in the order they are declared, and runs each task once per invocation. Tasks share one VM and host context, start from the manifest directory, and stop at the first raised error. Only the selected task gets the literal command-line arguments. Dependencies get an empty array, and groups take no arguments. [Integration tests](../../crates/fino/tests/project_tasks.rs)
 
@@ -102,7 +101,7 @@ Keep generated source files outside the project directory to prevent builds from
 
 ## Compose named tasks
 
-A module can hold several entry points in a `tasks` table. `fino task FILE NAME` runs one of them without a manifest.
+A module can hold several entry points in a `tasks` table. `fino task FILE NAME` runs one of them without a manifest. The file itself is loaded as a module, so its `...` is empty and the function gets `ctx` and `argv`.
 
 The toolkit task file publishes three named tasks. `files` lists the immediate regular files in one directory. `stats` summarizes explicit file paths in argument order. `report` passes the list of paths from `files` to `stats`. A standalone build runs the same composed report as its default entry. [Task file](../../crates/fino/examples/toolkit-tasks.luau)
 

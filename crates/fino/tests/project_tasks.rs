@@ -335,3 +335,30 @@ fn a_failed_dependency_stops_later_initializers_and_groups_take_no_arguments() {
     assert_success(&success);
     assert_eq!(lf(&success.stdout), b"first\ninitializer\nlater\n");
 }
+
+#[test]
+fn a_plain_script_runs_once_for_each_task_that_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(
+        dir.join("fino.toml"),
+        "version = 1\n[tasks.first]\nfile = 'plain.luau'\n\
+         [tasks.second]\nfile = 'plain.luau'\ndepends = ['first']\n\
+         [tasks.named]\nfile = 'plain.luau'\ntask = 'named'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("plain.luau"),
+        "local ctx, argv = ...\nprint(type(ctx), argv and #argv)",
+    )
+    .unwrap();
+
+    let output = run(dir, &["tasks", "run", "second", "a", "b"]);
+    assert_success(&output);
+    assert_eq!(lf(&output.stdout), b"table\t0\ntable\t2\n");
+
+    // A named task is an export, so its file is a module.
+    let named = run(dir, &["tasks", "run", "named"]);
+    assert_error(&named, "expected a module export table, got nil");
+    assert_eq!(lf(&named.stdout), b"nil\tnil\n");
+}

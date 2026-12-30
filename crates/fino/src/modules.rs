@@ -572,7 +572,14 @@ pub(crate) fn load_inline(
     source.map_err(Error::runtime)?.function(lua, &id, &files)
 }
 
-pub(crate) fn prepare_entry(lua: &Lua, path: &Path) -> mlua::Result<PreparedEntry> {
+/// Load an entry file. With `run_args`, the runner is about to run this file:
+/// an unmarked Luau chunk gets them as its `...`. Without them the file is a
+/// module like any other, and its chunk gets nothing.
+pub(crate) fn prepare_entry(
+    lua: &Lua,
+    path: &Path,
+    run_args: Option<MultiValue>,
+) -> mlua::Result<PreparedEntry> {
     let id = ModuleId::file(path).map_err(Error::runtime)?;
     let files = SourceFiles::for_vm(lua, id.as_ref())?;
     let key = files.cache_key(&id);
@@ -581,7 +588,11 @@ pub(crate) fn prepare_entry(lua: &Lua, path: &Path) -> mlua::Result<PreparedEntr
     if luau {
         let cache = ModuleCache::for_vm(lua)?;
         {
-            let state = cache.borrow::<ModuleCache>()?;
+            let mut state = cache.borrow_mut::<ModuleCache>()?;
+            if run_args.is_some() && state.values.get(&key).is_some_and(Value::is_nil) {
+                // Two project tasks can name one plain script. Each runs it.
+                state.values.remove(&key);
+            }
             if let Some(module) = state.values.get(&key) {
                 return Ok(PreparedEntry::Export {
                     value: module.clone(),
@@ -601,7 +612,7 @@ pub(crate) fn prepare_entry(lua: &Lua, path: &Path) -> mlua::Result<PreparedEntr
                 print_result: source.prints_result(),
             });
         }
-        entry_source = Some(source);
+        entry_source = Some((source, run_args.unwrap_or_default()));
     }
     let value = eval_module(lua, &id, &files, entry_source)?;
     Ok(PreparedEntry::Export { value, luau })
@@ -626,7 +637,7 @@ fn eval_module(
     lua: &Lua,
     id: &ModuleId,
     files: &SourceFiles,
-    entry_source: Option<Arc<ModuleSource>>,
+    entry: Option<(Arc<ModuleSource>, MultiValue)>,
 ) -> mlua::Result<Value> {
     let path = id.as_ref();
     let key = files.cache_key(id);
@@ -642,7 +653,10 @@ fn eval_module(
         state.active.push(key.clone());
     }
     let _loading = Loading(&cache);
-    let source = entry_source.map_or_else(|| files.read(id), Ok);
+    let (source, args) = match entry {
+        Some((source, args)) => (Ok(source), args),
+        None => (files.read(id), MultiValue::new()),
+    };
     crate::InterruptHandle::check_active()?;
     let source = source.map_err(Error::runtime)?;
     let export = if let Some(native) = id.native() {
@@ -657,7 +671,7 @@ fn eval_module(
                 .flatten();
             source.function(lua, id, files)?
         };
-        let mut values: MultiValue = function.call(())?;
+        let mut values: MultiValue = function.call(args)?;
         if values.len() > 1 {
             return Err(Error::runtime(format!(
                 "{}: module must return a single export",

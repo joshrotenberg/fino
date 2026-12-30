@@ -34,7 +34,7 @@ On Apple Silicon, the discount helper was executing natively immediately before 
 
 ## Run a script from Rust
 
-In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the script without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](../../crates/fino/tests/script.rs)
+In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a file with the [`-- fino: script` marker](scripts.md#mark-a-file-as-a-script) or a `#!` line. Any other file is a module: the loader runs it without arguments and expects a table. A script is compiled without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](../../crates/fino/tests/script.rs)
 
 ## Receive an exit
 
