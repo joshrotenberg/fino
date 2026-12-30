@@ -14,7 +14,7 @@ use std::{
 
 use fino::mlua::{Function, Lua, LuaSerdeExt, Table, Value};
 use rustix::fs::{self, CWD, FileType, Mode, OFlags};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::Value as Json;
 use tokio::{
     net::TcpListener,
@@ -38,7 +38,7 @@ const SERVE_USAGE: &str =
     "Usage: fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL [TOOL ...]
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT";
 const TOOL_DEADLINE: Duration = Duration::from_secs(5);
-const MAX_TIMEOUT_MS: u64 = 1_800_000;
+const MAX_TIMEOUT: Duration = Duration::from_secs(1800);
 const STDIO_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 1024 * 1024;
 
@@ -50,7 +50,10 @@ struct Definition {
     #[serde(skip_serializing_if = "Option::is_none")]
     output: Option<Json>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    timeout_ms: Option<u64>,
+    timeout: Option<f64>,
+    // The name that took milliseconds. Read only to report it.
+    #[serde(default, rename = "timeout_ms", skip_serializing)]
+    replaced_timeout: Option<IgnoredAny>,
 }
 
 impl Definition {
@@ -74,13 +77,18 @@ impl Definition {
         }
         let definition: Self = lua.from_value(Value::Table(tool))?;
         let handler = module.raw_get("run")?;
-        if definition
-            .timeout_ms
-            .is_some_and(|ms| !(1..=MAX_TIMEOUT_MS).contains(&ms))
-        {
-            return Err(
-                format!("tool timeout_ms must be an integer from 1 to {MAX_TIMEOUT_MS}").into(),
-            );
+        if definition.replaced_timeout.is_some() {
+            return Err("tool timeout_ms was replaced by timeout, in seconds".into());
+        }
+        if definition.timeout.is_some_and(|seconds| {
+            !Duration::try_from_secs_f64(seconds)
+                .is_ok_and(|timeout| !timeout.is_zero() && timeout <= MAX_TIMEOUT)
+        }) {
+            return Err(format!(
+                "tool timeout must be a number of seconds greater than 0 and at most {}",
+                MAX_TIMEOUT.as_secs()
+            )
+            .into());
         }
         tower_mcp::tool::check_schema(&definition.input)
             .map_err(|e| format!("tool input schema: {e}"))?;
@@ -92,7 +100,7 @@ impl Definition {
     }
 
     fn call_deadline(&self) -> Duration {
-        self.timeout_ms.map_or(TOOL_DEADLINE, Duration::from_millis)
+        self.timeout.map_or(TOOL_DEADLINE, Duration::from_secs_f64)
     }
 }
 

@@ -30,6 +30,7 @@ mod regex;
 mod repl;
 mod repl_text;
 pub mod scoped_call;
+mod seconds;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 mod stdlib;

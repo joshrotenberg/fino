@@ -127,7 +127,7 @@ local function run(ctx: host.Context & mcp.Context, args: mcp.Args)
         assert(seen == 1)
         return true
     end, {
-        timeout_ms = 900,
+        timeout = 0.9,
         on_progress = function(event: mcp.Progress)
             if event.message == "burst" then
                 assert(event.progress > burst)

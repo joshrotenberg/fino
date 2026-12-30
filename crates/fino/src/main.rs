@@ -1,5 +1,6 @@
 #[cfg(unix)]
 mod cli_debug;
+mod cli_doc;
 mod cli_input;
 #[cfg(unix)]
 mod cli_output;
@@ -43,6 +44,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino check [--json] [--lang luau] -e SOURCE
        fino convert [--json] --from lua51|lua54 FILE
        fino build [--bytecode] FILE -o APP
+       fino doc [MODULE | MODULE.NAME]
        fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
        fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT
@@ -161,6 +163,7 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             return Err("MCP is only available for direct script runs".into());
         }
         Some("convert") => convert(rest)?,
+        Some("doc") => cli_doc::run(rest)?,
         Some("build") => build(rest, namespaces)?,
         Some("tasks") => project_tasks(rest, mcp)?,
         Some("repl") if rest == ["--stdio"] || rest == ["--stdio", "--jsonrpc"] => {
@@ -722,7 +725,27 @@ fn cli_context(
         input.install(lua, &io)?;
     }
     ctx.raw_set("io", io)?;
-    ctx.raw_set("env", fino::environment(lua, |name| env::var_os(name))?)?;
+    let environment = fino::environment(lua, |name| env::var_os(name))?;
+    environment.raw_set(
+        "names",
+        lua.create_function(|lua, ()| {
+            let mut names = Vec::new();
+            for (name, _) in env::vars_os() {
+                let name = name.into_string().map_err(|_| {
+                    mlua::Error::runtime("env.names: environment contains a non-UTF-8 name")
+                })?;
+                // Windows stores per-drive working directories as entries like =C:.
+                if cfg!(windows)
+                    && matches!(name.as_bytes(), [b'=', b'A'..=b'Z' | b'a'..=b'z', b':'])
+                {
+                    continue;
+                }
+                names.push(name);
+            }
+            lua.create_sequence_from(names)
+        })?,
+    )?;
+    ctx.raw_set("env", environment)?;
     #[cfg(feature = "sqlite")]
     fino::sqlite::install(lua, &ctx)?;
     #[cfg(feature = "mcp")]

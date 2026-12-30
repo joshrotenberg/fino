@@ -23,7 +23,7 @@ use tower_mcp::{
 
 use crate::{
     DeadlineExceeded, InlineLanguage, InterruptHandle, Interrupted, Namespaces, check,
-    namespaces::McpEnabled, scoped_call,
+    namespaces::McpEnabled, scoped_call, seconds,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -146,6 +146,7 @@ fn with_stdio(
     callback: Function,
 ) -> mlua::Result<MultiValue> {
     let config = SessionOptions::read(settings)?;
+    check_keys(&options, "option", &["args", "command"])?;
     let command = options
         .raw_get::<String>("command")
         .map_err(|e| McpError::lua("invalid", e))?;
@@ -189,7 +190,7 @@ fn with_http(
     if timeout > HTTP_REQUEST_LIMIT {
         return Err(McpError::lua(
             "invalid",
-            "HTTP timeout_ms cannot exceed 30000",
+            "HTTP timeout cannot exceed 30 seconds",
         ));
     }
     with_client(lua, interrupt, config, callback, async move {
@@ -201,6 +202,27 @@ fn with_http(
             .map_err(|error| tower_mcp::Error::Transport(error.to_string()))?;
         Ok(HttpClientTransport::with_client(url.to_string(), client))
     })
+}
+
+/// Reject a key that would otherwise have no effect.
+fn check_keys(table: &Table, what: &str, accepted: &[&str]) -> mlua::Result<()> {
+    for pair in table.pairs::<Value, Value>() {
+        let (key, _) = pair?;
+        let name = match &key {
+            Value::String(name) => name.to_string_lossy(),
+            other => format!("of type {}", other.type_name()),
+        };
+        if accepted.contains(&name.as_str()) {
+            continue;
+        }
+        let message = if name == "timeout_ms" && accepted.contains(&"timeout") {
+            seconds::REPLACED.to_owned()
+        } else {
+            format!("unknown {what} {name}, expected {}", accepted.join(" or "))
+        };
+        return Err(McpError::lua("invalid", message));
+    }
+    Ok(())
 }
 
 struct SessionOptions {
@@ -216,18 +238,18 @@ impl SessionOptions {
                 on_progress: None,
             });
         };
-        let timeout = match settings.raw_get::<Value>("timeout_ms")? {
+        check_keys(settings, "setting", &["on_progress", "timeout"])?;
+        let timeout = match settings.raw_get::<Value>("timeout")? {
             Value::Nil => REQUEST_TIMEOUT,
-            Value::Integer(ms) if ms > 0 => Duration::from_millis(ms as u64),
-            _ => {
-                return Err(McpError::lua(
+            value => seconds::positive(&value).ok_or_else(|| {
+                McpError::lua(
                     "invalid",
-                    "timeout_ms must be a positive integer",
-                ));
-            }
+                    "timeout must be a finite number of seconds greater than 0",
+                )
+            })?,
         };
         if Instant::now().checked_add(timeout).is_none() {
-            return Err(McpError::lua("invalid", "timeout_ms is too large"));
+            return Err(McpError::lua("invalid", "timeout is too large"));
         }
         Ok(Self {
             timeout,
@@ -415,7 +437,7 @@ impl Requests<'_> {
         let mut future = std::pin::pin!(future);
         let deadline = Instant::now()
             .checked_add(self.timeout)
-            .ok_or_else(|| McpError::lua("invalid", "timeout_ms is too large"))?;
+            .ok_or_else(|| McpError::lua("invalid", "timeout is too large"))?;
         let inherits = InterruptHandle::active_deadline().is_some_and(|parent| parent <= deadline);
         let mut progress = progress.as_mut().zip(token).map(|(progress, token)| {
             progress.incoming.mark_unchanged();
