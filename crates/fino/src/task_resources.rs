@@ -7,7 +7,10 @@ use std::{
 
 use mlua::{Error, ErrorContext, Function, Lua, UserData, Value};
 
-type Cleanup = Box<dyn FnOnce() -> mlua::Result<()> + Send>;
+use crate::event_loop::WakeQueue;
+
+// Cleanups run on the VM thread, so they can hold that thread's loop sources.
+type Cleanup = Box<dyn FnOnce() -> mlua::Result<()>>;
 
 #[derive(Default)]
 struct Resources {
@@ -16,7 +19,7 @@ struct Resources {
 }
 
 #[derive(Clone)]
-pub(crate) struct ResourceOwner(Arc<Mutex<Option<Resources>>>);
+pub(crate) struct ResourceOwner(Arc<Mutex<Option<Resources>>>, Arc<WakeQueue>);
 
 pub(crate) struct Registration {
     owner: Weak<Mutex<Option<Resources>>>,
@@ -39,16 +42,27 @@ impl Drop for Registration {
 impl UserData for ResourceOwner {}
 
 impl ResourceOwner {
+    fn new() -> mlua::Result<Self> {
+        let queue = WakeQueue::new()
+            .map_err(|error| Error::runtime(format!("task scope event loop: {error}")))?;
+        Ok(Self(Arc::new(Mutex::new(Some(Resources::default()))), queue))
+    }
+
+    /// The scope's fired host events, in the order they fired.
+    pub(crate) fn wake_queue(&self) -> &Arc<WakeQueue> {
+        &self.1
+    }
+
     pub(crate) fn register(
         &self,
-        cleanup: impl FnOnce() -> mlua::Result<()> + Send + 'static,
+        cleanup: impl FnOnce() -> mlua::Result<()> + 'static,
     ) -> mlua::Result<()> {
         self.add(cleanup).map(|_| ())
     }
 
     pub(crate) fn track(
         &self,
-        cleanup: impl FnOnce() -> mlua::Result<()> + Send + 'static,
+        cleanup: impl FnOnce() -> mlua::Result<()> + 'static,
     ) -> mlua::Result<Registration> {
         let id = self.add(cleanup)?;
         Ok(Registration {
@@ -57,10 +71,7 @@ impl ResourceOwner {
         })
     }
 
-    fn add(
-        &self,
-        cleanup: impl FnOnce() -> mlua::Result<()> + Send + 'static,
-    ) -> mlua::Result<u64> {
+    fn add(&self, cleanup: impl FnOnce() -> mlua::Result<()> + 'static) -> mlua::Result<u64> {
         let mut state = self.0.lock().unwrap();
         let resources = state
             .as_mut()
@@ -94,9 +105,7 @@ impl Drop for CloseOnDrop {
 }
 
 pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<Value> {
-    let owner = CloseOnDrop(ResourceOwner(Arc::new(Mutex::new(Some(
-        Resources::default(),
-    )))));
+    let owner = CloseOnDrop(ResourceOwner::new()?);
     let token = lua.create_userdata(owner.0.clone())?;
     let result = run.call::<Value>(token);
     match (result, owner.0.close()) {
@@ -112,7 +121,7 @@ mod tests {
 
     #[test]
     fn released_registrations_leave_only_live_resources_in_cleanup_order() -> mlua::Result<()> {
-        let owner = ResourceOwner(Arc::new(Mutex::new(Some(Resources::default()))));
+        let owner = ResourceOwner::new()?;
         let observed = Arc::new(Mutex::new(Vec::new()));
         let first = observed.clone();
         owner.register(move || {
