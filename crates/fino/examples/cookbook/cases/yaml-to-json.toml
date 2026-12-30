@@ -1,0 +1,59 @@
+job = "Text and data formats"
+
+[[case]]
+name = "maps, lists and null"
+args = ["ci.yml"]
+stdout_json = '{"name":"demo","released":"2026-01-02","on":["push"],"env":null,"jobs":{"test":{"steps":[{"run":"make\nmake test\n"},{"run":null}]}},"version":"1.10"}'
+[case.files]
+"ci.yml" = """
+name: demo # comment
+released: 2026-01-02
+on: [push]
+env:
+version: "1.10"
+jobs:
+  test:
+    steps:
+      - run: |
+          make
+          make test
+      - run: ~
+"""
+
+[[case]]
+name = "single value"
+args = ["a.yml"]
+files = { "a.yml" = "null\n" }
+stdout = "null\n"
+
+[[case]]
+name = "warns about an empty list"
+args = ["a.yml"]
+files = { "a.yml" = "jobs:\n  - needs: []\n" }
+stdout_json = '{"jobs":[{"needs":{}}]}'
+stderr_contains = "warning: jobs.0.needs is empty and is written as {}"
+
+[[case]]
+name = "repeated key"
+args = ["ci.yml"]
+files = { "ci.yml" = "a: 1\nb: 2\na: 3\n" }
+status = 1
+stderr_contains = "ci.yml:3:1: duplicate mapping key"
+
+[[case]]
+name = "list that is never closed"
+args = ["ci.yml"]
+files = { "ci.yml" = "a: 1\nb: [1\n" }
+status = 1
+stderr_contains = "ci.yml:3:1: while parsing a flow sequence"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 1
+stderr_contains = "usage: yaml-to-json.luau"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: yaml-to-json.luau FILE"

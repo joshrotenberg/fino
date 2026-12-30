@@ -1,0 +1,36 @@
+--!strict
+-- fino: script
+-- Print the largest files below a directory, with their size in bytes.
+-- Usage: fino largest-files.luau [DIRECTORY] [COUNT]
+-- Replaces: `find . -type f -printf '%s  %p\n' | sort -rn | head -n 10` (shell, with GNU find)
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx, argv = host.arguments(...)
+
+if #argv > 2 then error("usage: largest-files.luau [DIRECTORY] [COUNT]", 0) end
+local root = argv[1] or "."
+local count = tonumber(argv[2] or "10")
+if count == nil or count < 1 or count % 1 ~= 0 then
+    error(`COUNT must be a whole number from 1, not "{argv[2]}"`, 0)
+end
+
+type File = {path: string, size: number}
+
+local files: {File} = {}
+for entry in fs.walk(ctx, root) do
+    local metadata = if entry.kind == "file" then fs.metadata(ctx, entry.path) else nil
+    if metadata ~= nil then
+        table.insert(files, {path = entry.path, size = metadata.size or 0})
+    end
+end
+table.sort(files, function(a: File, b: File)
+    if a.size ~= b.size then
+        return a.size > b.size
+    end
+    return a.path < b.path
+end)
+
+for index = 1, math.min(count, #files) do
+    io.write_line(ctx, string.format("%12d  %s", files[index].size, files[index].path))
+end
