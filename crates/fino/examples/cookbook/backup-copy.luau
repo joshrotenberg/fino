@@ -3,6 +3,7 @@
 -- Copy a directory to a dated backup and keep only the newest backups.
 -- Older backups are listed, and deleted only with --prune. BACKUPS must exist, so that
 -- a backup disk that is not mounted gives an error. DATE is today unless it is given.
+-- A run that is killed can leave a `.fino-copy-dir-*` directory in BACKUPS: delete it by hand.
 -- Usage: fino backup-copy.luau [--prune] SOURCE BACKUPS KEEP [DATE]
 -- Replaces: `cp -a notes "backups/notes-$(date +%F)"; ls -d backups/notes-* | sort -r | tail -n +8 | xargs rm -rf` (shell)
 local fs = require("@fino/fs")
@@ -35,7 +36,6 @@ if not isDate(date) then
     error(`DATE must be a day such as 2026-01-31, not "{date}"`, 0)
 end
 local name = path.basename(ctx, source) or error(`"{argv[1]}" has no name to use for the backup`, 0)
-
 -- Only names this script writes count as backups. The dates sort as text.
 local found: {string} = {}
 for _, entry in fs.list(ctx, backups) do

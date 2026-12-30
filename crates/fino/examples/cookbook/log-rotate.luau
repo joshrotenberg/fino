@@ -2,6 +2,7 @@
 -- fino: script
 -- Rotate a log: FILE becomes FILE.1, FILE.1 becomes FILE.2, and only KEEP old logs stay.
 -- Nothing changes without --write. A program that has the log open goes on writing to FILE.1.
+-- A log over KEEP is deleted also when a lower number is free.
 -- Usage: fino log-rotate.luau [--write] FILE KEEP
 -- Replaces: `for n in 2 1; do [ -e app.log.$n ] && mv -f app.log.$n app.log.$((n + 1)); done; mv app.log app.log.1` (shell)
 local fs = require("@fino/fs")
@@ -42,7 +43,6 @@ for _, entry in fs.list(ctx, path.dirname(ctx, file)) do
         table.insert(numbers, assert(tonumber(digits)))
     end
 end
-
 -- The highest number goes first, so each name is free when the next log needs it.
 table.sort(numbers, function(a: number, b: number) return a > b end)
 for _, number in numbers do
