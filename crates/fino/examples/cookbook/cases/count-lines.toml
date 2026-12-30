@@ -39,3 +39,9 @@ name = "missing directory"
 args = ["nowhere"]
 status = 1
 stderr_contains = "nowhere"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 1
+stderr_contains = "usage: count-lines.luau"
