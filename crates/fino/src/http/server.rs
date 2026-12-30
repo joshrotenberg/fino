@@ -68,6 +68,8 @@ const STAGE_LIMIT: usize = 64 * 1024;
 // Writers wait while a connection holds this much unsent output.
 const HIGH_WATER: usize = 256 * 1024;
 const LOW_WATER: usize = 64 * 1024;
+// A body write shorter than this joins the writes around it in one chunk.
+const COALESCE: usize = 4096;
 const SCRATCH: usize = 16 * 1024;
 const RETAINED_BUFFER: usize = 16 * 1024;
 const LISTENER: usize = 0;
@@ -112,8 +114,11 @@ struct Connection {
     readable: bool,
     out: Vec<u8>,
     sent: usize,
-    /// Response body bytes written before the framing is chosen.
+    /// Response body bytes that are not framed yet: all of them until the
+    /// framing is chosen, and afterwards short writes that share a chunk.
     stage: Vec<u8>,
+    /// The connection is in the list of those to flush before the next poll.
+    dirty: bool,
     keep_alive: bool,
     chunked: bool,
     /// The response has no body: a HEAD request or a 204 or 304 status.
@@ -149,6 +154,7 @@ impl Connection {
             out: Vec::new(),
             sent: 0,
             stage: Vec::new(),
+            dirty: false,
             keep_alive: true,
             chunked: false,
             bodiless: false,
@@ -171,6 +177,16 @@ impl Connection {
     fn blocked(&self) -> bool {
         self.sent < self.out.len()
     }
+
+    /// Frame the body bytes that waited to share a chunk.
+    fn frame(&mut self) {
+        if self.chunked {
+            push_chunk(&mut self.out, &self.stage);
+        } else {
+            self.out.extend_from_slice(&self.stage);
+        }
+        self.stage.clear();
+    }
 }
 
 struct State {
@@ -185,7 +201,8 @@ struct State {
     buffered: usize,
     /// Connections that stopped reading while the budget was spent.
     stalled: Vec<usize>,
-    /// Connections with streamed output to send before the next poll.
+    /// Connections with streamed output to send before the next poll. A
+    /// connection is listed once, whatever number of writes it took.
     dirty: Vec<usize>,
     flush_requested: bool,
     /// The listener stopped accepting at the connection limit.
@@ -468,7 +485,12 @@ impl Server {
     }
 
     fn request_flush(&self, state: &mut State, slot: usize) {
-        state.dirty.push(slot);
+        if let Some(connection) = state.connections[slot].as_mut()
+            && !connection.dirty
+        {
+            connection.dirty = true;
+            state.dirty.push(slot);
+        }
         if !state.flush_requested {
             state.flush_requested = true;
             self.event_loop.before_poll(self.index.get());
@@ -758,6 +780,13 @@ impl Server {
             let Some(connection) = state.connections[slot].as_mut() else {
                 return false;
             };
+            // Drop the bytes already sent once they outweigh the rest, so a
+            // response that is never quite caught up with stays small.
+            let sent = connection.sent;
+            if sent >= RETAINED_BUFFER && sent >= connection.out.len() - sent {
+                connection.out.drain(..sent);
+                connection.sent = 0;
+            }
             if connection.throttled && connection.unsent() <= LOW_WATER {
                 connection.throttled = false;
                 self.drained.notify_all();
@@ -1033,10 +1062,20 @@ impl Server {
                 return Written::Accepted(data.len());
             }
             self.commit(connection);
-        } else if connection.chunked {
-            push_chunk(&mut connection.out, data);
+        } else if data.len() < COALESCE {
+            // Short writes share a chunk, framed when enough have gathered
+            // or when the task waits.
+            connection.stage.extend_from_slice(data);
+            if connection.stage.len() >= STAGE_LIMIT {
+                connection.frame();
+            }
         } else {
-            connection.out.extend_from_slice(data);
+            connection.frame();
+            if connection.chunked {
+                push_chunk(&mut connection.out, data);
+            } else {
+                connection.out.extend_from_slice(data);
+            }
         }
         if connection.out.len() - connection.sent >= STAGE_LIMIT {
             if !self.send(state, slot) {
@@ -1092,6 +1131,7 @@ impl Server {
                 connection.stage.clear();
             }
             Phase::Streaming => {
+                connection.frame();
                 if connection.chunked {
                     connection.out.extend_from_slice(b"0\r\n\r\n");
                 }
@@ -1276,16 +1316,27 @@ impl Handler for Server {
         }
         self.reap(state);
         state.flush_requested = false;
-        for slot in std::mem::take(&mut state.dirty) {
+        let mut dirty = std::mem::take(&mut state.dirty);
+        for slot in dirty.drain(..) {
             let Some(connection) = state.connections.get_mut(slot).and_then(Option::as_mut) else {
                 continue;
             };
-            if connection.phase == Phase::Staged {
-                self.commit(connection);
+            // The slot may have passed to another connection since.
+            if !std::mem::take(&mut connection.dirty) {
+                continue;
+            }
+            match connection.phase {
+                Phase::Staged => self.commit(connection),
+                Phase::Streaming => connection.frame(),
+                _ => {}
             }
             if connection.sent < connection.out.len() {
                 self.send(state, slot);
             }
+        }
+        // Keep the list's storage for the next turn.
+        if state.dirty.is_empty() {
+            state.dirty = dirty;
         }
     }
 }

@@ -71,6 +71,16 @@ task.scope(ctx, function(scope)
                 end
                 writer.close()
                 report(`{target} {sent}`)
+            elseif string.sub(target, 1, 7) == "/lines/" then
+                -- Many short writes, with no wait between them.
+                local writer = exchange.respond(200)
+                local line = string.rep("z", 29) .. "\n"
+                for _ = 1, tonumber(string.sub(target, 8)) :: number do
+                    if not writer.write(line) then
+                        break
+                    end
+                end
+                writer.close()
             elseif target == "/idle" then
                 local before = cpu()
                 scope.wait(1)
@@ -191,6 +201,8 @@ struct Reply {
     status: u16,
     head: String,
     body: Vec<u8>,
+    /// How many chunks carried the body, when it was chunked.
+    chunks: usize,
 }
 
 impl Reply {
@@ -228,6 +240,7 @@ fn reply_to(peer: &mut BufReader<TcpStream>, method: &str) -> io::Result<Reply> 
         status,
         head,
         body: Vec::new(),
+        chunks: 0,
     };
     if method == "HEAD" || matches!(status, 100 | 204 | 304) {
         return Ok(reply);
@@ -246,6 +259,7 @@ fn reply_to(peer: &mut BufReader<TcpStream>, method: &str) -> io::Result<Reply> 
             if size == 0 {
                 break;
             }
+            reply.chunks += 1;
             reply.body.extend_from_slice(&chunk[..size]);
         }
     } else {
@@ -768,6 +782,23 @@ fn slow_steady_readers_finish_and_only_a_peer_that_takes_nothing_is_closed() {
             "/bytes/40 true"
         ]
     );
+    service.stop();
+}
+
+#[test]
+fn short_writes_share_chunks() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /lines/100000 HTTP/1.1\r\nHost: x\r\n\r\n");
+    let lines = reply(&mut peer);
+    assert_eq!(lines.body.len(), 3_000_000);
+    assert!(
+        lines
+            .body
+            .chunks(30)
+            .all(|line| line == [&[b'z'; 29][..], b"\n"].concat())
+    );
+    assert!(lines.chunks < 1000, "{} chunks", lines.chunks);
     service.stop();
 }
 
