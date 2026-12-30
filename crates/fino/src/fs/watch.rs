@@ -7,7 +7,7 @@ use mlua::{AnyUserData, Error, Function, Lua, Value};
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::{path_error, path_string};
-use crate::task_resources::ResourceOwner;
+use crate::{event_loop::Signal, task_resources::ResourceOwner};
 
 #[derive(Default)]
 struct Pending {
@@ -18,7 +18,7 @@ struct Pending {
 pub(super) fn begin(
     lua: &Lua,
     (owner, path, recursive): (AnyUserData, Value, Option<bool>),
-) -> mlua::Result<Function> {
+) -> mlua::Result<(Function, Signal)> {
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let path = path_string(&path, "fs.watch")?;
     let directory =
@@ -38,6 +38,9 @@ pub(super) fn begin(
     // runs on the watcher thread and never enters the Lua VM.
     let pending = Arc::new(Mutex::new(Pending::default()));
     let events = pending.clone();
+    // Wakes the task that waits for the next change.
+    let noticed = Signal::default();
+    let notice = noticed.clone();
     let slot = Arc::new(Mutex::new(None::<RecommendedWatcher>));
     let cleanup = slot.clone();
     owner.register(move || {
@@ -64,6 +67,8 @@ pub(super) fn begin(
                     pending.error.get_or_insert_with(|| error.to_string());
                 }
             }
+            drop(pending);
+            notice.notify_all();
         },
         config,
     )
@@ -86,7 +91,7 @@ pub(super) fn begin(
         Ok(std::mem::take(&mut pending.changed))
     })?;
     *slot.lock().unwrap() = Some(watcher);
-    Ok(poll)
+    Ok((poll, noticed))
 }
 
 #[cfg(test)]

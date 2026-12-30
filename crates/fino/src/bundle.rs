@@ -814,6 +814,8 @@ mod tests {
         let marked =
             "--!strict\n--!native\nlocal probe = probe\nreturn function() return probe(1) end";
         assert!(!runs_native(plain, true)?);
+        let function = "local probe = probe\nreturn @native function() return probe(1) end";
+        assert_eq!(runs_native(function, true)?, native_supported());
         assert_eq!(runs_native(marked, true)?, native_supported());
         assert_eq!(runs_native(plain, false)?, native_supported());
 

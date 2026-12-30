@@ -53,6 +53,39 @@ id, title
 - One call runs one statement.
 - SQLite has no boolean type. Store `1` and `0`.
 
+## Give callback options a type
+
+`sqlite.with_open` and `sqlite.with_read_only` use a generic type pack to preserve every value returned by the callback. Luau's checker can reject an options literal that omits an optional field when you pass it directly to a function with a generic type pack. Assign the literal to a local variable annotated with the options record type, then pass that variable. In SQLite, use `sqlite.OpenOptions`. This checks the option names and values and lets you leave out fields you do not need. [Checker limit #302](https://github.com/joshrotenberg/fino/issues/302)
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local options: sqlite.OpenOptions = {busy_timeout = 0}
+
+local write_version: number, write_label: string = sqlite.with_open(ctx, "options.db", function(db)
+    db:execute("CREATE TABLE IF NOT EXISTS items (name TEXT)")
+    return db:user_version(), "writer"
+end, options)
+
+local read_version: number, read_label: string = sqlite.with_read_only(ctx, "options.db", function(db)
+    return db:user_version(), "reader"
+end, options)
+
+print(write_label, write_version)
+print(read_label, read_version)
+```
+
+<!-- sample: output -->
+
+```text
+writer	0
+reader	0
+```
+
 ## Change several things together
 
 A transaction saves all of its changes or none. An error inside it undoes them.

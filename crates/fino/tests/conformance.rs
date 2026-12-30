@@ -29,16 +29,7 @@ const MAX_SAFE_INTEGER: i128 = (1 << 53) - 1;
 /// A case, the reason, and text that the deviation has to contain.
 type Known = &'static [(&'static str, &'static str, &'static str)];
 
-const WHOLE: &str = "a whole number beyond 2^53 - 1 is rejected, also with an exponent";
-const UNSAFE: &str = "outside the safe JSON integer range";
-
-const KNOWN_JSON: Known = &[
-    ("y_number.json", WHOLE, UNSAFE),
-    ("y_number_real_capital_e.json", WHOLE, UNSAFE),
-    ("y_number_real_exponent.json", WHOLE, UNSAFE),
-    ("y_number_real_fraction_exponent.json", WHOLE, UNSAFE),
-    ("y_object_extreme_numbers.json", WHOLE, UNSAFE),
-];
+const KNOWN_JSON: Known = &[];
 
 /// JSONTestSuite leaves these to the implementation. Fino accepts them and
 /// rejects every other `i_` file.

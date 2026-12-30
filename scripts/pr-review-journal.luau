@@ -34,7 +34,7 @@ local function execute(ctx: host.Context, command: {string}, options: process.Sp
     local id: string? = nil
     local errorTail = ""
     local status: process.ExitStatus? = nil
-    task.with_timeout(ctx, timeout / 1000, function()
+    task.with_timeout(ctx, timeout, function()
         task.scope(ctx, function(scope)
             local child = process.spawn(ctx, scope, command, options)
             scope.spawn(function()

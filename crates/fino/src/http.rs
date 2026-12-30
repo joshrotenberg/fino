@@ -15,7 +15,7 @@ use crate::{network::Resolver, task_resources::ResourceOwner, task_worker::Worke
 
 mod client;
 mod endpoint;
-mod server;
+pub(crate) mod server;
 pub(crate) mod sse;
 pub(crate) mod tls;
 mod websocket;
@@ -150,23 +150,45 @@ fn listen_port(port: Value) -> mlua::Result<u16> {
     }
 }
 
+// Peers the system holds for a listener that has not accepted them yet. The
+// standard library asks for 128, and a peer beyond that has its connection
+// attempt dropped and repeats it a second later.
+const BACKLOG: i32 = 1024;
+
 fn bind_loopback(port: u16) -> mlua::Result<TcpListener> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .map_err(|error| HttpError::lua("listen", error))?;
+    // Listening again only changes the backlog. Where the system does not
+    // allow that, the listener keeps the one it has.
+    let _ = socket2::SockRef::from(&listener).listen(BACKLOG);
     listener
         .set_nonblocking(true)
         .map_err(|error| HttpError::lua("listen", error))?;
     Ok(listener)
 }
 
-pub(crate) fn module(lua: &Lua, trust: Option<Arc<rustls::ClientConfig>>) -> mlua::Result<Table> {
-    module_with_resolver(lua, trust, Resolver::default())
+pub(crate) fn module(
+    lua: &Lua,
+    trust: Option<Arc<rustls::ClientConfig>>,
+    limits: crate::HttpLimits,
+) -> mlua::Result<Table> {
+    provider(lua, trust, Resolver::default(), limits)
 }
 
+#[cfg(test)]
 pub(crate) fn module_with_resolver(
     lua: &Lua,
     trust: Option<Arc<rustls::ClientConfig>>,
     resolver: Resolver,
+) -> mlua::Result<Table> {
+    provider(lua, trust, resolver, crate::HttpLimits::default())
+}
+
+fn provider(
+    lua: &Lua,
+    trust: Option<Arc<rustls::ClientConfig>>,
+    resolver: Resolver,
+    limits: crate::HttpLimits,
 ) -> mlua::Result<Table> {
     let provider = lua.create_table()?;
     let slots = Arc::new(Semaphore::new(WORKER_LIMIT));
@@ -188,7 +210,7 @@ pub(crate) fn module_with_resolver(
     let listeners = slots.clone();
     provider.raw_set(
         "listen",
-        lua.create_function(move |lua, args| server::listen(lua, &listeners, args))?,
+        lua.create_function(move |lua, args| server::listen(lua, &listeners, limits, args))?,
     )?;
     let sockets = slots.clone();
     provider.raw_set(
