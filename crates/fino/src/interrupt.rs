@@ -11,16 +11,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::{ScriptExit, stdlib};
+
 const REQUESTED: u64 = 1;
 const PENDING: u64 = 2;
-const GENERATION_STEP: u64 = 4;
+const EXITING: u64 = 4;
+const GENERATION_STEP: u64 = 8;
 const DEADLINE_HOOK_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Default)]
 struct State {
     owner: Mutex<Owner>,
     // Zero when idle. The upper bits identify the operation, the lower bits
-    // record sticky cancellation and a request still to be delivered.
+    // record sticky cancellation, a request still to be delivered, and a
+    // script that has asked to exit.
     active: AtomicU64,
 }
 
@@ -28,6 +32,7 @@ struct State {
 struct Owner {
     thread: Option<ThreadId>,
     generation: u64,
+    exit: Option<ScriptExit>,
 }
 
 /// A thread-safe handle to request interruption of the current runtime operation.
@@ -159,8 +164,44 @@ impl InterruptHandle {
         }
     }
 
-    /// Check interruption and the caller's deadline in a cooperative callback.
+    /// Record that the script asked to exit and return the error to raise.
+    /// The first exit of an operation is kept. An operation that is already
+    /// interrupted stays interrupted.
+    pub(crate) fn exit(&self, exit: ScriptExit) -> mlua::Error {
+        let mut owner = self.0.owner.lock().unwrap();
+        if owner.thread != Some(thread::current().id()) {
+            // The host called the VM outside an operation. Only the error carries the exit.
+            return mlua::Error::external(exit);
+        }
+        if self.is_requested() {
+            return mlua::Error::external(Interrupted);
+        }
+        let exit = owner.exit.get_or_insert(exit).clone();
+        self.0.active.fetch_or(EXITING, Ordering::AcqRel);
+        mlua::Error::external(exit)
+    }
+
+    fn check_exit(&self) -> mlua::Result<()> {
+        if self.0.active.load(Ordering::Acquire) & EXITING != 0
+            && let Some(exit) = &self.0.owner.lock().unwrap().exit
+        {
+            return Err(mlua::Error::external(exit.clone()));
+        }
+        Ok(())
+    }
+
+    /// Take the exit a script asked for in the current operation. The
+    /// operation can then run more code. A host that calls several scripts in
+    /// one [`Self::run`] uses this to end only the script that asked.
+    pub fn take_exit(&self) -> Option<ScriptExit> {
+        let mut owner = self.0.owner.lock().unwrap();
+        self.0.active.fetch_and(!EXITING, Ordering::AcqRel);
+        owner.exit.take()
+    }
+
+    /// Check a script's exit, interruption and the caller's deadline in a cooperative callback.
     pub fn check(&self) -> mlua::Result<()> {
+        self.check_exit()?;
         let state = self.0.active.load(Ordering::Acquire);
         if state & REQUESTED != 0 {
             self.take_pending(state);
@@ -174,10 +215,17 @@ impl InterruptHandle {
     /// its existing interrupt hook and use the handle for process calls only.
     pub fn install_vm_hook(&self, lua: &mlua::Lua) {
         let handle = self.clone();
-        lua.set_interrupt(move |_| handle.hook());
+        lua.set_interrupt(move |lua| handle.hook(lua));
     }
 
-    fn hook(&self) -> mlua::Result<mlua::VmState> {
+    fn hook(&self, lua: &mlua::Lua) -> mlua::Result<mlua::VmState> {
+        // Raise a script's exit again at every safepoint, so a function that
+        // caught it stops at its next call, loop step or return. The shipped
+        // modules catch an error only to restore their own state and pass it
+        // on, so they are left to finish that.
+        if self.0.active.load(Ordering::Acquire) & EXITING != 0 && !in_standard_chunk(lua) {
+            self.check_exit()?;
+        }
         if self.take_pending(self.0.active.load(Ordering::Acquire)) {
             return Err(mlua::Error::external(Interrupted));
         }
@@ -230,7 +278,10 @@ impl InterruptHandle {
         f: impl FnOnce() -> mlua::Result<T>,
     ) -> mlua::Result<T> {
         let operation = self.enter(deadline)?;
-        let result = f()?;
+        let result = f();
+        // An exit replaces a successful return and any later error.
+        self.check_exit()?;
+        let result = result?;
         operation.finish()?;
         Ok(result)
     }
@@ -245,6 +296,7 @@ impl InterruptHandle {
                 .checked_add(GENERATION_STEP)
                 .ok_or_else(|| mlua::Error::runtime("interrupt generation exhausted"))?;
             owner.thread = Some(thread);
+            owner.exit = None;
             self.0.active.store(owner.generation, Ordering::Release);
         } else if owner.thread != Some(thread) {
             return Err(mlua::Error::runtime(
@@ -275,6 +327,16 @@ impl InterruptHandle {
     }
 }
 
+fn in_standard_chunk(lua: &mlua::Lua) -> bool {
+    lua.inspect_stack(0, |frame| {
+        frame
+            .source()
+            .source
+            .is_some_and(|name| stdlib::is_standard_chunk(&name))
+    })
+    .unwrap_or(false)
+}
+
 struct Operation {
     handle: InterruptHandle,
     previous: Option<Active>,
@@ -303,6 +365,7 @@ impl Drop for Operation {
             let mut owner = self.handle.0.owner.lock().unwrap();
             self.handle.0.active.store(0, Ordering::Release);
             owner.thread = None;
+            owner.exit = None;
         }
     }
 }
@@ -332,6 +395,7 @@ mod tests {
 
     #[test]
     fn nested_operations_share_the_owner_and_concurrent_operations_are_rejected() {
+        let lua = mlua::Lua::new();
         let handle = InterruptHandle::default();
         let result = handle.run(|| {
             handle.run(|| Ok(()))?;
@@ -350,7 +414,7 @@ mod tests {
                     .unwrap();
             });
             // A clone can observe the interrupt without consuming the owner's delivery.
-            assert!(handle.hook().is_err());
+            assert!(handle.hook(&lua).is_err());
             assert!(handle.is_requested());
             Ok(())
         });
@@ -394,6 +458,7 @@ mod tests {
 
     #[test]
     fn deadline_delivery_leaves_time_to_unwind_and_rearms_the_hook() {
+        let lua = mlua::Lua::new();
         let at = Instant::now();
         let deadline = Deadline {
             at,
@@ -410,17 +475,18 @@ mod tests {
         let error = operation.finish().unwrap_err();
         assert!(error.downcast_ref::<DeadlineExceeded>().is_some());
         drop(operation);
-        assert!(matches!(handle.hook(), Ok(mlua::VmState::Continue)));
+        assert!(matches!(handle.hook(&lua), Ok(mlua::VmState::Continue)));
     }
 
     #[test]
     fn an_interrupt_takes_precedence_at_an_expired_deadline() {
+        let lua = mlua::Lua::new();
         let handle = InterruptHandle::default();
         let operation = handle.enter(Some(Instant::now())).unwrap();
         assert!(handle.request());
         assert!(
             handle
-                .hook()
+                .hook(&lua)
                 .err()
                 .unwrap()
                 .downcast_ref::<Interrupted>()
@@ -433,6 +499,29 @@ mod tests {
                 .downcast_ref::<Interrupted>()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn the_first_of_an_interrupt_and_an_exit_ends_the_operation() {
+        let handle = InterruptHandle::default();
+        let exit = |status| ScriptExit::new(status, None);
+        let result = handle.run::<()>(|| {
+            let first = handle.exit(exit(3));
+            assert!(handle.request());
+            handle.exit(exit(4));
+            assert_eq!(ScriptExit::from_error(&first), Some(&exit(3)));
+            Err(mlua::Error::runtime("later failure"))
+        });
+        let error = result.unwrap_err();
+        assert_eq!(ScriptExit::from_error(&error), Some(&exit(3)), "{error}");
+
+        let result = handle.run(|| {
+            assert!(handle.request());
+            assert!(handle.exit(exit(3)).downcast_ref::<Interrupted>().is_some());
+            Ok(())
+        });
+        assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
+        assert!(handle.run(|| Ok(())).is_ok());
     }
 
     #[test]

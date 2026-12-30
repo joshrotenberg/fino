@@ -90,6 +90,9 @@ type LivePty = LiveControl & {
 export type PtyContext = {
     read process: {read spawn_pty: ((owner: unknown, Args, PtyOptions?) -> LivePty)?},
 }
+export type ExitContext = {
+    read process: {read exit: ((status: number, message: string?) -> never)?},
+}
 
 local POLL_INTERVAL = 0.005
 
@@ -254,4 +257,12 @@ local function spawnPty(ctx: PtyContext, scope: task.Scope, argv: Args, options:
     })
 end
 
-return {run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline, spawn_pty = spawnPty}
+-- End the script with a status from 0 to 255. A message goes to stderr as one line, without a
+-- traceback. Task scopes, open files and databases close first. The caller does not get control
+-- back, and pcall does not stop it: the code after that pcall does not run either.
+local function exit(ctx: ExitContext, status: number, message: string?): never
+    local leave = assert(ctx.process.exit, "process provider does not support exit")
+    return leave(status, message)
+end
+
+return {run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline, spawn_pty = spawnPty, exit = exit}

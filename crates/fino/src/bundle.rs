@@ -22,6 +22,7 @@ const MAGIC: &[u8; 8] = b"FINOAPP\x01";
 
 // Records, environments and cache references all belong to the VM's garbage
 // collector. A failed initializer remains retryable and nil is cacheable.
+pub(crate) const LOADER_NAME: &str = "=Fino bundle loader";
 const LOADER: &str = r#"
 local pack, concat, pcall, error, tostring = table.pack, table.concat, pcall, error, tostring
 local stack = {}
@@ -436,7 +437,7 @@ fn load_parsed(lua: &Lua, manifest: Manifest, mut bytes: &[u8]) -> mlua::Result<
     let (make_require, load_module): (Function, Function) = lua
         .load(support)
         .set_mode(mode)
-        .set_name("=Fino bundle loader")
+        .set_name(LOADER_NAME)
         .call(())?;
 
     let records: Vec<Table> = (0..manifest.modules.len())

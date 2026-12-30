@@ -6,6 +6,11 @@ pub(crate) fn is_standard_path(spec: &str) -> bool {
     spec.starts_with("@fino/") || spec.starts_with("@lune/")
 }
 
+/// Whether a chunk name belongs to a shipped module or the bundle loader.
+pub(crate) fn is_standard_chunk(name: &str) -> bool {
+    name.strip_prefix('@').is_some_and(is_standard_path) || name == crate::bundle::LOADER_NAME
+}
+
 pub(crate) fn unknown_module(spec: &str) -> String {
     format!("unknown standard module {spec:?}")
 }

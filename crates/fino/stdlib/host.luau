@@ -44,6 +44,7 @@ export type Context = env.Context
     & process.SpawnContext
     & process.PipelineContext
     & process.PtyContext
+    & process.ExitContext
     & sqlite.Context
     & task.Context
     & tcp.Context

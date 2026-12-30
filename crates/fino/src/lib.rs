@@ -6,6 +6,7 @@ mod check;
 mod csv;
 mod data_tables;
 mod environment;
+mod exit;
 mod fs;
 mod gzip;
 mod hash;
@@ -46,6 +47,7 @@ pub use check::{
     file_report as check_file_report, inline_report as check_inline_report,
 };
 pub use environment::environment;
+pub use exit::ScriptExit;
 #[cfg(feature = "lua-conversion")]
 pub use fino_convert as lua_conversion;
 pub use fs::{bounded_file_reader, disk_filesystem, filesystem};
