@@ -4,12 +4,15 @@
 #include "Luau/Frontend.h"
 #include "Luau/StringUtils.h"
 #include "Luau/Type.h"
+#include "Luau/TypePack.h"
 
 #include <algorithm>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Checks that need to know which modules belong to Fino's standard library.
@@ -21,7 +24,7 @@ using StandardModules = std::map<Luau::ModuleName, std::string>;
 
 struct Finding
 {
-    Luau::Location literal;
+    std::optional<Luau::Location> literal;
     Luau::Location key;
     std::string message;
 };
@@ -124,19 +127,175 @@ inline const Luau::TableType* optionTable(Luau::TypeId expected, const StandardM
     return endsWith(*table->name, "Options") || *table->name == "Settings" ? table : nullptr;
 }
 
-// Reports unknown keys in option table literals. The expected types are only
-// available until the analyzer finishes the module.
-struct OptionLiterals : Luau::AstVisitor
+inline const Luau::AstExpr* receiver(const Luau::AstExpr* expr, bool literalOnly)
+{
+    if (auto* field = expr->as<Luau::AstExprIndexName>())
+        return field->expr;
+    if (auto* field = expr->as<Luau::AstExprIndexExpr>(); field && (!literalOnly || field->index->is<Luau::AstExprConstantString>()))
+        return field->expr;
+    return nullptr;
+}
+
+// A function's type can come from an annotation on a different value. Trace
+// immutable local aliases back to an actual require before trusting its type.
+struct CallBindings : Luau::AstVisitor
+{
+    std::unordered_map<const Luau::AstLocal*, const Luau::AstExpr*> initializers;
+    std::unordered_set<const Luau::AstLocal*> assigned;
+    std::vector<const Luau::AstExpr*> writtenReceivers;
+    bool requireAssigned = false;
+
+    bool visit(Luau::AstStatLocal* statement) override
+    {
+        for (size_t i = 0; i < std::min(statement->vars.size, statement->values.size); ++i)
+            initializers.emplace(statement->vars.data[i], statement->values.data[i]);
+        return true;
+    }
+
+    void recordWrite(const Luau::AstExpr* target)
+    {
+        if (auto* local = target->as<Luau::AstExprLocal>())
+            assigned.insert(local->local);
+        else if (auto* global = target->as<Luau::AstExprGlobal>(); global && global->name == "require")
+            requireAssigned = true;
+        else if (auto* base = receiver(target, false))
+            writtenReceivers.push_back(base);
+    }
+
+    bool visit(Luau::AstStatAssign* statement) override
+    {
+        for (const auto* target : statement->vars)
+            recordWrite(target);
+        return true;
+    }
+
+    bool visit(Luau::AstStatCompoundAssign* statement) override
+    {
+        recordWrite(statement->var);
+        return true;
+    }
+
+    bool visit(Luau::AstStatFunction* statement) override
+    {
+        recordWrite(statement->name);
+        return true;
+    }
+
+    const Luau::ModuleInfo* import(const Luau::AstExpr* expr, const Luau::RequireTraceResult& imports, bool stableOnly) const
+    {
+        if (requireAssigned)
+            return nullptr;
+
+        while (expr)
+        {
+            if (auto* group = expr->as<Luau::AstExprGroup>())
+                expr = group->expr;
+            else if (auto* local = expr->as<Luau::AstExprLocal>())
+            {
+                auto initializer = initializers.find(local->local);
+                if (initializer == initializers.end() || (stableOnly && assigned.count(local->local)))
+                    return nullptr;
+                expr = initializer->second;
+            }
+            else if (expr->is<Luau::AstExprCall>())
+                return imports.exprs.find(expr);
+            else
+                expr = receiver(expr, stableOnly);
+        }
+        return nullptr;
+    }
+};
+
+// Luau models ordinary functions as having a hidden variadic tail. Explicit
+// variadics and unresolved packs have no demonstrable upper bound.
+inline std::optional<size_t> arity(Luau::TypePackId pack, bool allowHidden)
+{
+    auto [head, tail] = Luau::flatten(pack);
+    if (tail)
+    {
+        auto* variadic = Luau::get<Luau::VariadicTypePack>(Luau::follow(*tail));
+        if (!allowHidden || !variadic || !variadic->hidden)
+            return std::nullopt;
+    }
+    return head.size();
+}
+
+struct StandardChecks : Luau::AstVisitor
 {
     const Luau::Module& module;
     const StandardModules& standard;
+    const Luau::RequireTraceResult& imports;
+    const CallBindings& bindings;
+    std::unordered_set<Luau::ModuleName> writtenModules;
     std::vector<Finding>& findings;
 
-    OptionLiterals(const Luau::Module& module, const StandardModules& standard, std::vector<Finding>& findings)
-        : module(module), standard(standard), findings(findings)
+    StandardChecks(const Luau::Module& module, const StandardModules& standard, const Luau::RequireTraceResult& imports,
+        const CallBindings& bindings, std::vector<Finding>& findings)
+        : module(module), standard(standard), imports(imports), bindings(bindings), findings(findings)
     {
+        for (const auto* base : bindings.writtenReceivers)
+        {
+            if (auto* imported = bindings.import(base, imports, false))
+                writtenModules.insert(imported->name);
+            if (const auto* type = module.astTypes.find(base))
+                if (const auto* table = Luau::get<Luau::TableType>(Luau::follow(*type)); table && standard.count(table->definitionModuleName))
+                    writtenModules.insert(table->definitionModuleName);
+        }
     }
 
+    bool visit(Luau::AstExprCall* call) override
+    {
+        // The original call type can also be a callable table's metamethod.
+        // That call convention adds another implicit argument.
+        const auto* callee = module.astTypes.find(call->func);
+        if (!callee || !Luau::get<Luau::FunctionType>(Luau::follow(*callee)))
+            return true;
+        const auto* type = module.astOriginalCallTypes.find(call->func);
+        const auto* function = type ? Luau::get<Luau::FunctionType>(Luau::follow(*type)) : nullptr;
+        if (!function || !function->definition || !function->definition->definitionModuleName)
+            return true;
+        const auto& definition = *function->definition->definitionModuleName;
+        const auto owningModule = standard.find(definition);
+        if (owningModule == standard.end() || owningModule->second.rfind("@fino/", 0) != 0)
+            return true;
+
+        const auto* imported = bindings.import(call->func, imports, true);
+        const auto origin = imported ? standard.find(imported->name) : standard.end();
+        if (origin == standard.end() || origin->second.rfind("@fino/", 0) != 0 || writtenModules.count(origin->first))
+            return true;
+
+        const auto maximum = arity(function->argTypes, true);
+        if (!maximum)
+            return true;
+        const size_t implicit = call->self ? 1 : 0;
+        size_t actual = call->args.size + implicit;
+        if (call->args.size)
+        {
+            const auto* last = call->args.data[call->args.size - 1];
+            if (last->is<Luau::AstExprCall>() || last->is<Luau::AstExprVarargs>())
+            {
+                const auto* pack = module.astTypePacks.find(last);
+                const auto expanded = pack ? arity(*pack, false) : std::nullopt;
+                if (!expanded)
+                    return true;
+                actual += *expanded;
+                --actual;
+            }
+        }
+        if (actual <= *maximum)
+            return true;
+
+        auto location = call->location;
+        if (call->args.size && *maximum >= implicit)
+            location = call->args.data[std::min(*maximum - implicit, call->args.size - 1)]->location;
+        findings.push_back({std::nullopt, location, "Function from '" + origin->second + "' takes at most "
+            + std::to_string(*maximum) + (*maximum == 1 ? " argument, got " : " arguments, got ") + std::to_string(actual)
+            + (call->self ? " (including the receiver)." : ".")});
+        return true;
+    }
+
+    // Report unknown keys using the literal's expected type, available until
+    // the analyzer finishes the module.
     bool visit(Luau::AstExprTable* literal) override
     {
         const Luau::TypeId* expected = module.astExpectedTypes.find(literal);
@@ -167,7 +326,7 @@ struct OptionLiterals : Luau::AstVisitor
 inline bool coveredByFinding(const Luau::TypeError& error, const std::vector<Finding>& findings)
 {
     return Luau::get_if<Luau::TypeMismatch>(&error.data) && std::any_of(findings.begin(), findings.end(), [&](const Finding& finding) {
-        return finding.literal == error.location;
+        return finding.literal && *finding.literal == error.location;
     });
 }
 

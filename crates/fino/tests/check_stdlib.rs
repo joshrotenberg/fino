@@ -317,3 +317,109 @@ fn a_missing_key_in_the_scripts_own_table_keeps_the_analyzer_text() {
         "Key 'writ' not found in table '{ read write: number }'"
     );
 }
+
+#[test]
+fn excess_arguments_name_the_standard_module_and_point_to_the_extra_value() {
+    let source = r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local path = require("@fino/path")
+local ctx = host.arguments(...)
+local paths = path
+local join = paths["join"]
+print(path.join(ctx, "a", "b", "extra"))
+print(join(ctx, "a", "b", "extra"))
+print(require("@fino/path").join(ctx, "a", "b", "extra"))
+"#;
+    let message = "Function from '@fino/path' takes at most 3 arguments, got 4.";
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(line, text)| {
+            text.find("\"extra\"")
+                .map(|column| (line as u64 + 1, column as u64 + 1, message.to_owned()))
+        })
+        .collect();
+    assert_eq!(errors(source), expected);
+}
+
+#[test]
+fn excess_argument_checks_count_receivers_and_fixed_expansions() {
+    let diagnostics = script_errors(
+        "--!strict",
+        r#"local path = require("@fino/path")
+local json = require("@fino/json")
+local function pair(): (string, string)
+    return "b", "c"
+end
+json:encode()
+json:encode("extra")
+print(path.join(ctx, "a", pair()))
+print(path.join(ctx, "a", (pair())))
+process.run(ctx, argv)
+process.run(ctx, argv, nil, "extra")"#,
+    );
+    let messages: Vec<_> = diagnostics
+        .iter()
+        .map(|(_, _, text)| text.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Function from '@fino/json' takes at most 1 argument, got 2 (including the receiver).",
+            "Function from '@fino/path' takes at most 3 arguments, got 4.",
+            "Function from '@fino/process' takes at most 3 arguments, got 4.",
+        ]
+    );
+}
+
+#[test]
+fn excess_argument_checks_leave_unproven_calls_to_luau() {
+    let diagnostics = script_errors(
+        "--!strict",
+        r#"local path = require("@fino/path")
+local function none(): ()
+end
+local function spread(...: string)
+    print(path.join(ctx, "a", "b", ...))
+end
+local function own(_context: unknown, base: string, _child: string): string
+    return base
+end
+print(path.join(ctx, "a", "b", none()))
+print(own(ctx, "a", "b", "extra"))
+local function collect(...: string)
+    return {...}
+end
+print(collect("a", "b", "c"))
+spread("c")
+do
+    local path = {join = own}
+    print(path.join(ctx, "a", "b", "extra"))
+end
+local typed: typeof(path.join) = own
+print(typed(ctx, "a", "b", "extra"))
+local rebound = path.join
+rebound = own
+print(rebound(ctx, "a", "b", "extra"))
+local function foreign(path: typeof(path))
+    print(path.join(ctx, "a", "b", "extra"))
+end
+foreign(path)"#,
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_replaced_standard_export_is_not_a_known_callee() {
+    let diagnostics = script_errors(
+        "--!strict",
+        r#"local path = require("@fino/path")
+local alias = path
+function alias.join(_ctx: unknown, base: string, _child: string): string
+    return base
+end
+print(path.join(ctx, "a", "b", "extra"))"#,
+    );
+    assert_eq!(diagnostics, []);
+}

@@ -120,14 +120,19 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
         if (sources[i].standardNameSize)
             standard.emplace(fileName(i), std::string(sources[i].standardName, sources[i].standardNameSize));
     std::unordered_map<Luau::ModuleName, std::vector<fino::Finding>> findings;
-    options.customModuleCheck = [&](const Luau::SourceModule& source, const Luau::Module& module)
+    Luau::Frontend frontend(Luau::SolverMode::New, &files, &config, options);
+    frontend.options.customModuleCheck = [&](const Luau::SourceModule& source, const Luau::Module& module)
     {
         if (module.mode == Luau::Mode::NoCheck || !source.root)
             return;
-        fino::OptionLiterals literals{module, standard, findings[source.name]};
-        source.root->visit(&literals);
+        const auto imports = frontend.requireTrace.find(source.name);
+        if (imports == frontend.requireTrace.end())
+            return;
+        fino::CallBindings bindings;
+        source.root->visit(&bindings);
+        fino::StandardChecks checks{module, standard, imports->second, bindings, findings[source.name]};
+        source.root->visit(&checks);
     };
-    Luau::Frontend frontend(Luau::SolverMode::New, &files, &config, options);
     Luau::registerBuiltinGlobals(frontend, frontend.globals);
     Luau::freeze(frontend.globals.globalTypes);
 
@@ -145,10 +150,10 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
             continue;
         }
 
-        const auto& unknownOptions = findings[name];
+        const auto& moduleFindings = findings[name];
         for (const auto& error : result->errors)
         {
-            if (error.moduleName == name && fino::coveredByFinding(error, unknownOptions))
+            if (error.moduleName == name && fino::coveredByFinding(error, moduleFindings))
                 continue;
             if (auto* syntax = Luau::get_if<Luau::SyntaxError>(&error.data))
                 report.diagnostic(error.moduleName, error.location, "SyntaxError", syntax->message);
@@ -157,7 +162,7 @@ bool analyze(const FinoSource* sources, size_t count, const size_t* roots, size_
             else
                 report.diagnostic(error.moduleName, error.location, "TypeError", Luau::toString(error, {&files}));
         }
-        for (const auto& finding : unknownOptions)
+        for (const auto& finding : moduleFindings)
         {
             report.diagnostic(name, finding.key, "TypeError", finding.message);
             passed = false;
