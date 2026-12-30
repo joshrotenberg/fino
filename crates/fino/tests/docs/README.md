@@ -7,7 +7,7 @@ cargo test --locked -p fino --features mcp,sqlite --test docs -- --nocapture
 FINO_DOCS_PAGE=guide/files cargo test --locked -p fino --features mcp,sqlite --test docs
 ```
 
-A block without a comment does the obvious thing: `luau` is type-checked and run, `sh` is run, and `json`, `jsonl` and `toml` are parsed. A comment directly above the fence changes that. It is invisible on GitHub and in the site.
+A block without a comment does the obvious thing: `luau` is type-checked and run, `sh` is run, and `json`, `jsonl` and `toml` are parsed. A comment above the fence, with only blank lines between them, changes that. It is invisible on GitHub and in the site.
 
 | Comment | Meaning |
 | --- | --- |

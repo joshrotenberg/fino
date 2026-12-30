@@ -88,7 +88,6 @@ cargo run --locked --features sqlite -- crates/fino/examples/sqlite-busy.luau vi
 
 [Shared database example](../crates/fino/examples/sqlite-busy.luau)
 
-
 ## Own a database file
 
 A script that creates and migrates its own file needs two settings that SQLite exposes only as PRAGMAs. Fino offers them as methods on the scoped handles. The host runs the fixed statement, and script SQL stays unable to run a `PRAGMA`.
@@ -101,6 +100,12 @@ A script that creates and migrates its own file needs two settings that SQLite e
 | `set_journal_mode(mode)` | connection | Sets it to `"delete"` or `"wal"`. |
 
 **Schema version.** `tx:set_user_version` exists only on the transaction, so a migration and its version commit or roll back together. If the callback fails, both are undone. After SQLite has rolled the transaction back, for example on a caught `OR ROLLBACK` conflict, both transaction methods raise an error instead of acting outside the transaction. A tool can open a file with `with_read_only`, read the version and refuse a file written by a newer release without holding write access.
+
+<!-- before
+local sqlite = require("@fino/sqlite")
+local path = "visits-schema.db"
+-->
+<!-- sample: wrap=ctx -->
 
 ```luau
 local SCHEMA = 2
