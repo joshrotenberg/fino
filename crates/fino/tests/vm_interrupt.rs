@@ -152,7 +152,8 @@ end"#
     Ok(())
 }
 
-/// Run a function that gets `leave`, which exits with status 7, and `reached`.
+/// Run the function that `source` returns. It gets `leave`, which exits with
+/// status 7, and `reached`.
 fn exit_status(host: &Host, source: &str) -> mlua::Result<(u8, Vec<String>)> {
     let ctx = fino::standard_context(&host.lua, host.interrupt.clone())?;
     let exit: Function = ctx.get::<mlua::Table>("process")?.get("exit")?;
@@ -166,7 +167,7 @@ fn exit_status(host: &Host, source: &str) -> mlua::Result<(u8, Vec<String>)> {
         record.borrow_mut().push(step);
         Ok(())
     })?;
-    let script: Function = host.lua.load(source).into_function()?;
+    let script: Function = host.lua.load(source).eval()?;
     let started = Instant::now();
     let error = host
         .interrupt
@@ -185,31 +186,31 @@ fn exit_status(host: &Host, source: &str) -> mlua::Result<(u8, Vec<String>)> {
 #[test]
 fn a_swallowed_exit_is_raised_again_in_native_and_interpreted_loops() -> mlua::Result<()> {
     let host = host()?;
-    for source in [
-        // `coroutine.resume` returns an error as a value, so its caller stays native.
-        r#"--!native
-        local leave, reached = ...
-        local total = 0
-        local worker = coroutine.create(leave)
-        reached(if native_probe() then "native" else "interpreted")
-        coroutine.resume(worker)
-        while true do total += 1 end"#,
-        // Luau finishes a function that caught an error in the interpreter.
-        r#"--!native
-        local leave, reached = ...
-        local total = 0
-        reached(if native_probe() then "native" else "interpreted")
-        pcall(leave)
-        while true do total += 1 end"#,
+    // Swallow an ordinary error first and report how the function goes on.
+    // Luau looks up a global in the interpreter here and stays there, so the
+    // native case uses locals only.
+    for (swallow, native) in [
+        ("resume(create(failing))", native_codegen()),
+        ("pcall(failing)", false),
     ] {
-        let (status, reached) = exit_status(&host, source)?;
+        let source = format!(
+            r#"--!native
+            local probe, resume, create = native_probe, coroutine.resume, coroutine.create
+            local function failing() error("ordinary") end
+            return function(leave, reached)
+                local failing = failing
+                {swallow}
+                reached(if probe() then "native" else "interpreted")
+                failing = leave
+                {swallow}
+                local total = 0
+                while true do total += 1 end
+            end"#
+        );
+        let (status, reached) = exit_status(&host, &source)?;
         assert_eq!(status, 7);
-        let expected = if native_codegen() {
-            "native"
-        } else {
-            "interpreted"
-        };
-        assert_eq!(reached, [expected]);
+        let expected = if native { "native" } else { "interpreted" };
+        assert_eq!(reached, [expected], "{swallow}");
     }
     Ok(())
 }
@@ -218,7 +219,7 @@ fn a_swallowed_exit_is_raised_again_in_native_and_interpreted_loops() -> mlua::R
 fn an_exit_is_raised_again_each_time_it_is_swallowed() -> mlua::Result<()> {
     let host = host()?;
     let source = r#"
-        local leave, reached = ...
+        return function(leave, reached)
         local function inner()
             pcall(leave)
             reached("after the first")
@@ -228,7 +229,8 @@ fn an_exit_is_raised_again_each_time_it_is_swallowed() -> mlua::Result<()> {
             reached("after the second")
         end
         pcall(outer)
-        reached("after the third")"#;
+        reached("after the third")
+        end"#;
     let (status, reached) = exit_status(&host, source)?;
     assert_eq!(status, 7);
     assert!(reached.is_empty(), "{reached:?}");
