@@ -39,6 +39,15 @@ fn times_round_trip_across_the_supported_utc_range() -> mlua::Result<()> {
     let module = fino::load_module(&lua, &path)?;
     let parse: Function = module.raw_get("parse_rfc3339")?;
     let format: Function = module.raw_get("format_rfc3339")?;
+    for (local_time, offset) in [
+        ("1970-01-01T01:30:00", "+01:30"),
+        ("1969-12-31T22:30:00", "-01:30"),
+    ] {
+        for (fraction, expected) in [("5", 500.0), ("25", 250.0), ("125", 125.0)] {
+            let input = format!("{local_time}.{fraction}{offset}");
+            assert_eq!(parse.call::<f64>(input.as_str())?, expected, "{input}");
+        }
+    }
     for (input, expected, canonical) in [
         (
             "0000-01-01T00:00:00Z",
@@ -46,7 +55,17 @@ fn times_round_trip_across_the_supported_utc_range() -> mlua::Result<()> {
             "0000-01-01T00:00:00Z",
         ),
         (
+            "0000-01-01T00:01:00.0+00:01",
+            -62_167_219_200_000,
+            "0000-01-01T00:00:00Z",
+        ),
+        (
             "9999-12-31T23:59:59.999Z",
+            253_402_300_799_999,
+            "9999-12-31T23:59:59.999Z",
+        ),
+        (
+            "9999-12-31T23:58:59.999-00:01",
             253_402_300_799_999,
             "9999-12-31T23:59:59.999Z",
         ),
@@ -76,7 +95,8 @@ fn times_round_trip_across_the_supported_utc_range() -> mlua::Result<()> {
         "9999-12-31T23:59:59-00:01",
         "1970-01-01T00:00:00.0001Z",
         "1970-01-01T00:00:00.0000Z",
-        "1970-01-01T00:00:00.1234+00:00",
+        "1970-01-01T00:00:00.1234+01:30",
+        "1970-01-01T00:00:00.1234-01:30",
         "2000-01-01T24:00:00Z",
         "1900-02-29T00:00:00Z",
         "2016-12-31T23:59:60Z",

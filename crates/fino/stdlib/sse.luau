@@ -2,6 +2,7 @@
 local http = require("@fino/http")
 local parser = require("@fino/sse-parser")
 local task = require("@fino/task-types")
+local check = require("@fino/context-check").check
 
 export type Event = parser.Event
 export type Stream = {
@@ -48,6 +49,7 @@ local function headerProblem(headers: http.Headers): string?
 end
 
 local function open(ctx: http.Context, scope: task.Scope, url: string, options: http.RequestOptions?): Stream
+    check(ctx, "http", "sse.open", true)
     local response = http.request(ctx, scope, url, requestOptions(options))
     if response.status ~= 200 and response.status ~= 204 then
         response.close()

@@ -25,7 +25,7 @@ The script expects a new path. It replaces its initial file with a three-byte bi
 
 ## Option tables
 
-On disk, `mkdir` accepts `parents`, `rmdir` accepts `recursive`, and `copy_file`, `copy_dir`, and `move_file` accept `overwrite`. Each option is a boolean that defaults to `false`. The disk provider rejects any other key before changing the filesystem, even when the table also contains the documented option.
+On disk, `mkdir` accepts `parents`, `rmdir` accepts `recursive`, and `copy_file`, `copy_dir`, and `move_file` accept `overwrite`. Each option is a boolean that defaults to `false`. The disk provider rejects any other key before changing the filesystem, even when the table also contains the documented option. `fino check` reports the same keys in a table literal. [Checked options](check-diagnostics.md#option-keys-and-module-functions)
 
 ## Bounded binary reads
 
