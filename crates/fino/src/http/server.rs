@@ -139,7 +139,7 @@ struct Connection {
 }
 
 impl Connection {
-    fn new(socket: TcpStream, deadline: Instant) -> Self {
+    fn new(socket: TcpStream, deadline: Option<Instant>) -> Self {
         Self {
             socket,
             phase: Phase::Head,
@@ -161,7 +161,7 @@ impl Connection {
             throttled: false,
             half_closed: false,
             writable: true,
-            deadline: Some(deadline),
+            deadline,
             stall: None,
             held: None,
             period: 0,
@@ -468,9 +468,12 @@ impl Server {
         EventLoop::token(self.index.get(), sub)
     }
 
-    /// Wake the loop for the earliest connection deadline, in batches.
-    fn watch(&self, state: &mut State, deadline: Instant) {
-        if state.sweep.is_none_or(|sweep| deadline < sweep) {
+    /// Wake the loop for the earliest connection deadline, in batches. A
+    /// limit too long for the clock gives no deadline, and nothing to watch.
+    fn watch(&self, state: &mut State, deadline: Option<Instant>) {
+        if let Some(deadline) = deadline
+            && state.sweep.is_none_or(|sweep| deadline < sweep)
+        {
             state.sweep = Some(deadline);
             self.arm_timer(state);
         }
@@ -546,7 +549,7 @@ impl Server {
                 state.free.push(slot);
                 continue;
             }
-            let deadline = Instant::now() + state.limits.server_read_timeout;
+            let deadline = after(state.limits.server_read_timeout);
             state.connections[slot] = Some(Box::new(Connection::new(socket, deadline)));
             state.live += 1;
             self.watch(state, deadline);
@@ -653,8 +656,8 @@ impl Server {
             state.buffered += count;
             if idle {
                 // The first bytes of a request start its read timeout.
-                let deadline = Instant::now() + state.limits.server_read_timeout;
-                connection.deadline = Some(deadline);
+                let deadline = after(state.limits.server_read_timeout);
+                connection.deadline = deadline;
                 self.watch(state, deadline);
             }
             self.advance(state, slot);
@@ -701,8 +704,8 @@ impl Server {
                     connection.phase = Phase::Body;
                     if !framing.is_empty() {
                         // The body has its own time to arrive.
-                        let deadline = Instant::now() + state.limits.server_read_timeout;
-                        connection.deadline = Some(deadline);
+                        let deadline = after(state.limits.server_read_timeout);
+                        connection.deadline = deadline;
                         self.watch(state, deadline);
                     }
                     let Some(connection) = state.connections[slot].as_mut() else {
@@ -773,9 +776,8 @@ impl Server {
             if progressed || connection.stall.is_none() {
                 connection.held = send_queue(&connection.socket);
                 connection.stall = after(state.limits.server_write_timeout);
-                if let Some(stall) = connection.stall {
-                    self.watch(state, stall);
-                }
+                let stall = connection.stall;
+                self.watch(state, stall);
             }
             let Some(connection) = state.connections[slot].as_mut() else {
                 return false;
@@ -805,10 +807,25 @@ impl Server {
             connection.phase = Phase::Lingering;
             let deadline = Instant::now() + LINGER_TIMEOUT;
             connection.deadline = Some(deadline);
-            self.watch(state, deadline);
+            self.watch(state, Some(deadline));
             self.read(state, slot);
             return state.connections[slot].is_some();
         }
+        if connection.phase == Phase::Head && connection.deadline.is_none() {
+            // The response has gone, so the wait for the next request
+            // starts: for the rest of one that has begun to arrive, or for
+            // the first bytes of another.
+            let deadline = after(if connection.input.len() > connection.start {
+                state.limits.server_read_timeout
+            } else {
+                state.limits.server_idle_timeout
+            });
+            connection.deadline = deadline;
+            self.watch(state, deadline);
+        }
+        let Some(connection) = state.connections[slot].as_mut() else {
+            return false;
+        };
         if connection.throttled && connection.unsent() <= LOW_WATER {
             connection.throttled = false;
             self.drained.notify_all();
@@ -1107,7 +1124,6 @@ impl Server {
     }
 
     fn complete(&self, state: &mut State, id: u64) {
-        let limits = state.limits;
         let Some((slot, connection)) = state.exchange(id) else {
             return;
         };
@@ -1143,19 +1159,14 @@ impl Server {
         if connection.stage.capacity() > RETAINED_BUFFER {
             connection.stage = Vec::new();
         }
-        if connection.keep_alive {
-            connection.phase = Phase::Head;
-            let wait = if connection.input.len() > connection.start {
-                limits.server_read_timeout
-            } else {
-                limits.server_idle_timeout
-            };
-            let deadline = Instant::now() + wait;
-            connection.deadline = Some(deadline);
-            self.watch(state, deadline);
+        // The wait for the next request starts when this response has gone.
+        // Until then the write timeout is the connection's only limit.
+        connection.deadline = None;
+        connection.phase = if connection.keep_alive {
+            Phase::Head
         } else {
-            connection.phase = Phase::Closing;
-        }
+            Phase::Closing
+        };
         if self.send(state, slot) {
             self.proceed(state, slot);
         }

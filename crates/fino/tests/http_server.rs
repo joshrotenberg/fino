@@ -713,6 +713,10 @@ fn a_peer_that_stops_reading_a_closing_response_is_closed() {
 /// Ask for `blocks` blocks of 10,000 bytes and take `rate` bytes a second
 /// in steady small reads. Returns the body bytes received and the time taken.
 fn trickle(addr: SocketAddr, blocks: usize, rate: usize) -> (usize, Duration) {
+    trickle_with(addr, blocks, rate, "Connection: close\r\n")
+}
+
+fn trickle_with(addr: SocketAddr, blocks: usize, rate: usize, field: &str) -> (usize, Duration) {
     let step = Duration::from_millis(50);
     // A receive buffer of a few reads, so the listener's side fills at once
     // and the peer's reads are all that lets the response move.
@@ -721,7 +725,7 @@ fn trickle(addr: SocketAddr, blocks: usize, rate: usize) -> (usize, Duration) {
     socket.connect(&addr.into()).unwrap();
     let mut peer = TcpStream::from(socket);
     peer.set_read_timeout(Some(TIMEOUT)).unwrap();
-    let request = format!("GET /bytes/{blocks} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    let request = format!("GET /bytes/{blocks} HTTP/1.1\r\nHost: x\r\n{field}\r\n");
     peer.write_all(request.as_bytes()).unwrap();
     let started = Instant::now();
     let mut buffer = vec![0; rate / 20];
@@ -782,6 +786,44 @@ fn slow_steady_readers_finish_and_only_a_peer_that_takes_nothing_is_closed() {
             "/bytes/40 true"
         ]
     );
+    service.stop();
+}
+
+#[test]
+fn the_wait_for_the_next_request_starts_when_the_response_has_gone() {
+    // Reading this response takes several idle and read timeouts.
+    let service = serve(
+        HttpLimits::default()
+            .with_server_read_timeout(Duration::from_millis(300))
+            .with_server_idle_timeout(Duration::from_millis(300)),
+    );
+    let (body, took) = trickle_with(service.addr, 60, 200_000, "");
+    assert_eq!(body, 600_000);
+    // The connection then idles out, which ends the peer's read.
+    assert!(took > Duration::from_secs(2), "{took:?}");
+    service.stop();
+}
+
+#[test]
+fn limits_too_long_for_the_clock_mean_no_limit() {
+    let service = serve(
+        HttpLimits::default()
+            .with_server_read_timeout(Duration::MAX)
+            .with_server_idle_timeout(Duration::MAX)
+            .with_server_write_timeout(Duration::MAX),
+    );
+    let mut peer = service.connect();
+    for _ in 0..2 {
+        send(
+            &mut peer,
+            b"POST /forever HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nok",
+        );
+        assert_eq!(reply(&mut peer).text(), "POST /forever 2:ok");
+    }
+    // A response larger than the socket takes at once waits on the peer.
+    send(&mut peer, b"GET /large HTTP/1.1\r\nHost: x\r\n\r\n");
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(reply(&mut peer).body.len(), 4 * 1024 * 1024);
     service.stop();
 }
 
