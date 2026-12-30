@@ -60,6 +60,7 @@ pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
 pub use process::ProcessError;
 pub use repl::{Repl, ReplInput};
+pub use stdlib::{standard_module_compiler, use_prebuilt_standard_modules};
 pub use tcp::TcpError;
 
 /// A runnable file. A top-level script is a callable chunk that takes

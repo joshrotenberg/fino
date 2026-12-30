@@ -370,8 +370,9 @@ fn run(
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
     with_runtime(interactive, |lua, interrupt| {
+        fino::use_prebuilt_standard_modules(lua);
         if !interactive && !matches!(program, Program::Inline(..)) {
-            cli_repl::install_batch_print(lua)?;
+            install_batch_print(lua)?;
         }
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
@@ -384,6 +385,16 @@ fn run(
             ctx,
         )
     })
+}
+
+/// Installs the batch printer in a VM that compiles to native code.
+fn install_batch_print(lua: &Lua) -> mlua::Result<()> {
+    // The printer is a few lines of Luau around a host call. Compiling them
+    // to native code costs each start about 0.2 ms and returns nothing.
+    lua.enable_jit(false);
+    let installed = cli_repl::install_batch_print(lua);
+    lua.enable_jit(true);
+    installed
 }
 
 fn with_runtime(
@@ -400,7 +411,7 @@ fn with_vm<T>(
     execute: impl FnOnce(&Lua) -> Result<T, Box<dyn Error>>,
 ) -> Result<T, Box<dyn Error>> {
     let lua = Lua::new();
-    lua.set_compiler(mlua::chunk::Compiler::new().set_type_info_level(1));
+    lua.set_compiler(fino::standard_module_compiler());
     fino::freeze_builtins(&lua)?;
     if interactive {
         cli_repl::install_print(&lua)?;
@@ -614,7 +625,8 @@ fn run_project_plan(
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
     with_vm(false, interrupt, |lua| {
-        cli_repl::install_batch_print(lua)?;
+        fino::use_prebuilt_standard_modules(lua);
+        install_batch_print(lua)?;
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;
         interrupt.run(|| {
