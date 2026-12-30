@@ -209,7 +209,7 @@ nil
 
 ### type Options
 
-The program that `mcp.with_stdio` starts.
+The program that `mcp.with_stdio` starts. An unknown key raises an error.
 
 Type name in a script: `mcp.Options`.
 
@@ -227,7 +227,7 @@ Type name in a script: `mcp.Client`.
 
 ### type Settings
 
-Optional settings for one connection.
+Optional settings for one connection. An unknown key raises an error.
 
 Type name in a script: `mcp.Settings`.
 
