@@ -42,12 +42,10 @@ local function wrong(run: any, status: number, known: {known_main.Known}?, label
 end
 
 return {
-    ["the committed list is valid and has one entry"] = function(ctx)
+    ["the committed list is valid and empty"] = function(ctx)
         local document = support.read_json(ctx, "known-main.json")
         test.equal(#known_main.known_problems(document), 0)
-        test.equal(#document.known, 1)
-        test.equal(document.known[1].row, "tasks-1000000")
-        test.equal(document.known[1].status, "timeout")
+        test.equal(#document.known, 0)
     end,
 
     ["a run with only the listed failures passes"] = function()
@@ -136,17 +134,17 @@ return {
             end)
             return code, table.concat(lines, "\n")
         end
-        local code, printed = run(real, results({TIMEOUT}), 1)
+        -- The committed list is empty, so the run may have no problem.
+        local code, printed = run(real, results({}), 0)
         test.equal(code, 0)
-        contains(printed, "Known failures of main (1):")
-        contains(printed, "| `tasks-1000000` |")
-        code, printed = run(real, results({}), 0)
+        contains(printed, "Known failures of main (0):")
+        code, printed = run(real, results({TIMEOUT}), 1)
         test.equal(code, 1)
-        contains(printed, "no longer fails")
+        contains(printed, "that known-main.json does not expect:")
+        contains(printed, "tasks-1000000")
         code, printed = run(real, nil, 1) -- the scoreboard left nothing behind
         test.equal(code, 1)
         contains(printed, "left no readable results.json")
-        contains(printed, "| `tasks-1000000` |")
     end,
 
     ["only known_main.luau reads the list"] = function(ctx)

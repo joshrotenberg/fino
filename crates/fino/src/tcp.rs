@@ -2,7 +2,9 @@ use std::{
     fmt,
     io::{self, Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
+    rc::Rc,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value};
@@ -12,6 +14,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use crate::{
     InterruptHandle,
+    event_loop::{Direction, Signal, Watch},
     network::{Resolver, Target},
     task_resources::{Registration, ResourceOwner},
     task_worker::WorkerSlot,
@@ -71,6 +74,8 @@ struct Connected {
 }
 
 struct OwnedSocket<T> {
+    // Declared first, so the watch ends before the socket closes.
+    watch: Option<Watch>,
     value: T,
     _permit: OwnedSemaphorePermit,
     _registration: Registration,
@@ -117,6 +122,7 @@ fn owned<T: Send + 'static>(
     owner: &ResourceOwner,
     value: T,
     permit: OwnedSemaphorePermit,
+    watch: Option<Watch>,
 ) -> mlua::Result<Handle<T>> {
     let handle: Handle<T> = Arc::new(Mutex::new(SocketState::Closed));
     let cleanup = Arc::downgrade(&handle);
@@ -127,6 +133,7 @@ fn owned<T: Send + 'static>(
         Ok(())
     })?;
     *handle.lock().unwrap() = SocketState::Open(OwnedSocket {
+        watch,
         value,
         _permit: permit,
         _registration: registration,
@@ -201,6 +208,39 @@ fn pending(error: &io::Error) -> bool {
     )
 }
 
+/// How long a listener at the stream limit waits before it looks again.
+const RETRY: Duration = Duration::from_millis(5);
+
+impl OwnedSocket<Connected> {
+    /// A read (`Direction::Read`) or a write, flush or shutdown
+    /// (`Direction::Write`) returned without finishing. The task now waits
+    /// for the socket in that direction. Make sure it is woken even if the
+    /// loop reported the socket's last change before the operation ran.
+    fn stalled(&self, error: &io::Error, direction: Direction) {
+        let Some(watch) = &self.watch else {
+            return;
+        };
+        match &self.value.stream {
+            // The kernel refused, so its next change is still to come.
+            Transport::Plain(_) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Transport::Plain(_) => watch.retry(),
+            // TLS can stop short of the socket's limit: a read handles a
+            // bounded number of records and a flush sends one buffer. Look at
+            // the socket in the direction this operation waits for. After the
+            // handshake a read needs only input and a write only room to
+            // send, and unread input such as a session ticket must not wake
+            // a writer.
+            Transport::Tls(_) => watch.recheck(|readable, writable| {
+                if direction == Direction::Read {
+                    readable
+                } else {
+                    writable
+                }
+            }),
+        }
+    }
+}
+
 fn stream_table(
     lua: &Lua,
     owner: &ResourceOwner,
@@ -210,7 +250,15 @@ fn stream_table(
     table.raw_set("local_address", address(lua, socket.value.local)?)?;
     table.raw_set("remote_address", address(lua, socket.value.remote)?)?;
     let encrypted = matches!(socket.value.stream, Transport::Tls(_));
-    let handle = owned(owner, socket.value, socket.permit)?;
+    let watch = match &socket.value.stream {
+        Transport::Plain(stream) => Watch::new(stream, Direction::Both),
+        Transport::Tls(stream) => Watch::new(stream.socket(), Direction::Both),
+    };
+    if let Some(watch) = &watch {
+        table.raw_set("readable", watch.readable())?;
+        table.raw_set("writable", watch.writable())?;
+    }
+    let handle = owned(owner, socket.value, socket.permit, watch)?;
 
     let read = handle.clone();
     let mut buffer = vec![0; CHUNK];
@@ -240,7 +288,10 @@ fn stream_table(
             };
             match result {
                 Ok(count) => lua.create_string(&buffer[..count]).map(Some),
-                Err(error) if pending(&error) => Ok(None),
+                Err(error) if pending(&error) => {
+                    socket.stalled(&error, Direction::Read);
+                    Ok(None)
+                }
                 Err(error) => {
                     let error = TcpError::new("read", error);
                     if encrypted {
@@ -286,7 +337,10 @@ fn stream_table(
             });
             match result {
                 Ok(count) => Ok(Some(count)),
-                Err(error) if pending(&error) => Ok(None),
+                Err(error) if pending(&error) => {
+                    socket.stalled(&error, Direction::Write);
+                    Ok(None)
+                }
                 Err(error) => Err(TcpError::lua("write", error)),
             }
         })?,
@@ -306,7 +360,10 @@ fn stream_table(
                 };
                 match stream.flush() {
                     Ok(()) => Ok(true),
-                    Err(error) if pending(&error) => Ok(false),
+                    Err(error) if pending(&error) => {
+                        socket.stalled(&error, Direction::Write);
+                        Ok(false)
+                    }
                     Err(error) => Err(TcpError::lua("write", error)),
                 }
             })?,
@@ -333,7 +390,10 @@ fn stream_table(
                     socket.value.write_closed = true;
                     Ok(true)
                 }
-                Err(error) if pending(&error) => Ok(false),
+                Err(error) if pending(&error) => {
+                    socket.stalled(&error, Direction::Write);
+                    Ok(false)
+                }
                 Err(error) => Err(TcpError::lua("shutdown", error)),
             }
         })?,
@@ -409,13 +469,14 @@ fn connect(
     let worker = WorkerSlot::new("fino-tcp", |error| TcpError::lua("runtime", error));
     let (send, ready) = oneshot::channel::<DialResult>();
     let ready = Arc::new(Mutex::new(Some(ready)));
+    let settled = Signal::default();
     let drop_ready = ready.clone();
     let stop_worker = worker.clone();
     let registration = owner.track(move || {
         drop_ready.lock().unwrap().take();
         stop_worker.close()
     })?;
-    let dial = Arc::new(Dial {
+    let dial = Rc::new(Dial {
         ready,
         worker: worker.clone(),
         registration: Mutex::new(Some(registration)),
@@ -443,14 +504,20 @@ fn connect(
         })?,
     )?;
     table.raw_set("close", lua.create_function(move |_, ()| dial.close())?)?;
+    table.raw_set("ready", settled.clone())?;
     table.set_readonly(true);
     InterruptHandle::check_active()?;
-    worker.start((), async move {
-        let result = open_stream(target, &resolver, trust.as_ref(), encrypted, ttl)
-            .await
-            .map(|value| Socket { value, permit });
-        let _ = send.send(result);
-    })?;
+    // The waiter is woken once the result is sent, and also if the worker
+    // is stopped or fails before it sends one.
+    worker.start(
+        (),
+        settled.notify_after(async move {
+            let result = open_stream(target, &resolver, trust.as_ref(), encrypted, ttl)
+                .await
+                .map(|value| Socket { value, permit });
+            let _ = send.send(result);
+        }),
+    )?;
     Ok(table)
 }
 
@@ -471,8 +538,12 @@ fn listen(
     let local = listener
         .local_addr()
         .map_err(|error| TcpError::lua("listen", error))?;
-    let handle = owned(&owner, listener, permit)?;
+    let watch = Watch::new(&listener, Direction::Read);
     let table = lua.create_table()?;
+    if let Some(watch) = &watch {
+        table.raw_set("ready", watch.readable())?;
+    }
+    let handle = owned(&owner, listener, permit, watch)?;
     table.raw_set("address", address(lua, local)?)?;
     let accept = handle.clone();
     let slots = slots.clone();
@@ -484,6 +555,10 @@ fn listen(
                 return Err(TcpError::lua("closed", "TCP listener is closed"));
             };
             let Ok(permit) = slots.clone().try_acquire_owned() else {
+                // A stream has to close first, which the loop does not report.
+                if let Some(watch) = &listener.watch {
+                    watch.retry_after(RETRY);
+                }
                 return Ok(None);
             };
             let (stream, remote) = match listener.value.accept() {
@@ -491,6 +566,11 @@ fn listen(
                 Err(error)
                     if pending(&error) || error.kind() == io::ErrorKind::ConnectionAborted =>
                 {
+                    if let (Some(watch), false) =
+                        (&listener.watch, error.kind() == io::ErrorKind::WouldBlock)
+                    {
+                        watch.retry();
+                    }
                     return Ok(None);
                 }
                 Err(error) => return Err(TcpError::lua("accept", error)),
