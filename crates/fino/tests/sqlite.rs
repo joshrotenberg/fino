@@ -1623,6 +1623,10 @@ fn strict_mode_keeps_multiple_returns_with_and_without_options_and_rejects_wrong
     local g: number, h: string = sqlite.with_read_only(ctx, path, function(db)
         return #db:query("SELECT 1").rows, "read"
     end, {busy_timeout_ms = 0})
+    -- One option without the other, in both openers.
+    sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = 250})
+    sqlite.with_open(ctx, path, function(db) end, {synchronous = "normal"})
+    sqlite.with_read_only(ctx, path, function(db) end, {synchronous = "full"})
     -- An empty options literal in a generic call needs the annotation.
     local defaults: sqlite.OpenOptions = {}
     local ok, err = pcall(sqlite.with_open, ctx, path, function(db) return 1, "x" end, defaults)
