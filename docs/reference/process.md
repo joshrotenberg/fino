@@ -515,8 +515,8 @@ Options for `process.spawn_pty`.
 
 Type name in a script: `process.PtyOptions`.
 
-It also has every member of `SpawnOptions`.
-
+- `cwd: string?`: the working directory of the program. Default: the directory of the script's own process.
+- `env: {[string]: string | false}?`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
 - `rows: number?`: the height of the terminal, from 1 to 65535. Default 24.
 - `columns: number?`: the width of the terminal, from 1 to 65535. Default 80.
 

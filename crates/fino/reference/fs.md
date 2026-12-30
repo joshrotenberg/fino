@@ -114,6 +114,34 @@ second
 
 ```
 
+## write_new
+
+Creates a file with the given permissions and contents. Use it for a file that others must not read, because `fs.write` cannot set permissions. It works on Linux and macOS and raises on other systems.
+
+`mode` is a whole number from 0 to 511 with the permission bits of Unix. They are usually written in base 8, which `tonumber` reads: `tonumber("600", 8)` lets only the owner read and write. The process can have a `umask` that removes some of the bits, but the file never gets more than `mode` allows.
+
+The file appears with all its contents at once. Raises when anything exists at the path, a symbolic link included, and when the directory does not exist.
+
+```luau platforms=unix
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local ctx = host.arguments(...)
+
+local private = assert(tonumber("600", 8))
+fs.write_new(ctx, "token.txt", "secret", private)
+
+local info = assert(fs.metadata(ctx, "token.txt"))
+print(info.mode == private)
+print((pcall(fs.write_new, ctx, "token.txt", "other", private)))
+```
+
+```text
+true
+false
+```
+
 ## remove_file
 
 Deletes one file. For a symbolic link, it deletes the link and leaves the target. Raises when the path is missing, is a directory or ends in a separator. Use `fs.rmdir` for directories.
@@ -538,11 +566,12 @@ Options for `fs.copy_dir`. Any other key raises an error.
 
 ## type Metadata
 
-What `fs.metadata` returns. It has only the members below. The owner, the group, the exact permissions, the creation time and the target of a link are not reported. `fs.read_link` gives the target of a link.
+What `fs.metadata` returns. It has only the members below. The owner, the group, the creation time and the target of a link are not reported. `fs.read_link` gives the target of a link.
 
 - `kind`: what the path is: `"file"`, `"directory"`, `"symlink"` or `"other"`.
 - `size`: the size in bytes of a regular file, and `nil` for anything else.
 - `readonly`: `true` when the file is marked read-only. On Unix this means that nobody has write permission. A `false` value does not promise that you may write.
+- `mode`: the permission bits on Unix as a number from 0 to 511, and `nil` on Windows. `string.format("%o", mode)` shows them in the usual form, such as `644`.
 - `links`: the number of hard links on Unix, and `nil` on Windows.
 - `modified`: the last modification time in seconds since 1970-01-01 UTC, with a fraction, or `nil` when the filesystem does not record it. `os.date` formats it.
 
