@@ -45,7 +45,7 @@ fn script_errors(mode: &str, body: &str) -> Vec<(u64, u64, String)> {
 
 #[test]
 fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
-    let run = "cwd, env, input, max_output, stderr, stdout, timeout";
+    let run = "cwd, env, grace, input, max_output, stderr, stdout, timeout";
     for (call, key, hint, accepted) in [
         (
             "process.run(ctx, argv, {timeout_ms = 1})",
@@ -69,25 +69,25 @@ fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
             "process.spawn(ctx, scope, argv, {cwdd = '.'})",
             "cwdd",
             " Did you mean 'cwd'?",
-            "cwd, env",
+            "cwd, env, grace",
         ),
         (
             "process.spawn_shell(ctx, scope, 'true', nil, {input = ''})",
             "input",
             "",
-            "cwd, env",
+            "cwd, env, grace",
         ),
         (
             "process.pipeline(ctx, scope, {argv}, {input = ''})",
             "input",
             "",
-            "cwd, env",
+            "cwd, env, grace",
         ),
         (
             "process.spawn_pty(ctx, scope, argv, {cwd = '.', row = 1})",
             "row",
             " Did you mean 'rows'?",
-            "columns, cwd, env, rows",
+            "columns, cwd, env, grace, rows",
         ),
         (
             "fs.mkdir(ctx, 'a', {parent = true})",
