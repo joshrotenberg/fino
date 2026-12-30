@@ -3,6 +3,7 @@
 -- List local branches already merged into a base branch, and delete them on request.
 -- It keeps main, master, the base itself, the local branch of a remote base, and what is checked out.
 -- A base given as a commit id names no branch, so no other branch is kept for it.
+-- Exits with 1 when git keeps a branch that should be deleted.
 -- Usage: fino merged-branches.luau [--delete] [BASE]
 -- Replaces: `git branch --merged main | grep -vE '^[*+]|main' | xargs git branch -d` (shell)
 local host = require("@fino/host")
@@ -47,7 +48,7 @@ for _, line in string.split(git("for-each-ref", `--merged={base}`, format, "refs
     end
 end
 if #refused > 0 then
-    error(`git kept {table.concat(refused, ", ")}: not merged into the upstream or into HEAD`)
+    process.exit(ctx, 1, `git kept {table.concat(refused, ", ")}: not merged into the upstream or into HEAD`)
 elseif count == 0 then
     io.write_line(ctx, `no merged branches to delete`)
 end

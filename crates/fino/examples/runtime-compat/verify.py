@@ -697,8 +697,22 @@ def check_rmdir(name, command, scratch):
     return len(expected.split())
 
 
+def unlink_follows_slash(scratch):
+    """Report whether this kernel removes the target of `link/`, as macOS 15 does."""
+    directory = Path(tempfile.mkdtemp(dir=scratch))
+    (directory / "target").write_bytes(b"target")
+    (directory / "link").symlink_to("target")
+    try:
+        os.unlink(f"{directory}/link/")
+    except OSError:
+        return False
+    return not (directory / "target").exists()
+
+
 def check_remove_file(name, command, scratch):
     destination = scratch / f"{name}-remove-file"
+    # Fino rejects the trailing slash itself. Lune and Lute leave it to the kernel.
+    follows = os.name == "posix" and name != "fino" and unlink_follows_slash(scratch)
     directory = destination / "directory"
     directory.mkdir(parents=True)
     (directory / "sentinel").write_bytes(b"directory")
@@ -719,8 +733,10 @@ def check_remove_file(name, command, scratch):
         ]:
             (destination / link).symlink_to(target, target_is_directory=target == "dir-target")
         args.append("links")
-        expected += " ok ok ok error error"
+        expected += f" ok ok ok {'ok' if follows else 'error'} error"
         removed.extend(["file-link", "dir-link", "dangling"])
+        if follows:
+            removed.append("file-target")
     result = run([*command, HERE / f"{name}-remove-file.luau", *args], cwd=destination)
     expect(f"{name} remove file", result, [expected])
     for path in [*removed, "missing"]:
@@ -730,7 +746,7 @@ def check_remove_file(name, command, scratch):
         raise SystemExit(f"{name} remove file altered the directory")
     if os.name == "posix":
         if (
-            (destination / "file-target").read_bytes() != b"\x00\xff\n"
+            (not follows and (destination / "file-target").read_bytes() != b"\x00\xff\n")
             or (destination / "dir-target/sentinel").read_bytes() != b"target"
             or (destination / "file-link-slash").readlink() != Path("file-target")
             or (destination / "dir-link-slash").readlink() != Path("dir-target")

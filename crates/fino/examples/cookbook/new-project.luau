@@ -10,16 +10,17 @@ local fs_walk = require("@fino/fs-walk")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 if #argv ~= 2 then
-    error("usage: new-project.luau TEMPLATE DESTINATION", 0)
+    process.exit(ctx, 2, "usage: new-project.luau TEMPLATE DESTINATION")
 end
 local template, destination = argv[1], argv[2]
-local name = path.basename(ctx, destination)
+local name = path.basename(ctx, destination) or ""
 -- The name ends up in file names and package files, so keep it plain.
-if name == nil or string.match(name, "^%w[%w_-]*$") == nil then
-    error(`the project name must be letters, digits, - and _, not "{name or destination}"`, 0)
+if string.match(name, "^%w[%w_-]*$") == nil then
+    process.exit(ctx, 2, `the project name must be letters, digits, - and _, not "{if name == "" then destination else name}"`)
 end
 local function fill(text: string): string
     return (string.gsub(text, "{{name}}", name))

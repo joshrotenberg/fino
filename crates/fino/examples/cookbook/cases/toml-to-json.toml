@@ -47,10 +47,10 @@ stderr_contains = "app.toml: json.encode"
 [[case]]
 name = "too many arguments"
 args = ["a", "b", "c"]
-status = 1
-stderr_contains = "usage: toml-to-json.luau"
+status = 2
+stderr = "usage: toml-to-json.luau FILE\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: toml-to-json.luau FILE"
+status = 2
+stderr = "usage: toml-to-json.luau FILE\n"

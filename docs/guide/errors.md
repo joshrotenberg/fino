@@ -174,7 +174,7 @@ using the defaults: fs.read "settings.txt": No such file or directory (os error 
 
 Errors from Fino's own functions are values whose `typeof` is `error`, not strings. `print` and string interpolation show their text. Call `tostring(err)` before you use one with a string function or `..`.
 
-To pass a caught error on, raise the same value with `error(err, 0)`. If nothing catches it, Fino prints its prefix and traceback.
+To pass a caught error on, raise the same value with `error(err, 0)`. If nothing catches it, Fino prints it with its traceback.
 
 To print the traceback of an error that you handle, use `xpcall`:
 

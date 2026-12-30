@@ -56,5 +56,5 @@ stdout = "{\"a\":1}\n"
 [[case]]
 name = "usage"
 args = ["level"]
-status = 1
-stderr_contains = "usage: jsonl-filter.luau FIELD VALUE"
+status = 2
+stderr = "usage: jsonl-filter.luau FIELD VALUE < events.jsonl\n"

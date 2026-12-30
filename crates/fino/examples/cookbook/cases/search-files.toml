@@ -27,11 +27,13 @@ stdout = "app{sep}.env:1:key=1\n"
 name = "no match prints nothing"
 args = ["key"]
 files = { "a.txt" = "lock\n" }
+status = 1
+stderr = ""
 
 [[case]]
 name = "missing directory"
 args = ["key", "nowhere"]
-status = 1
+status = 2
 stderr_contains = "nowhere"
 
 [[case]]
@@ -41,11 +43,11 @@ platforms = ["linux"]
 args = ["key", "d"]
 files = { "d/bad/" = "", "d/z.txt" = "key\n" }
 setup = [["sh", "-c", "touch \"$(printf 'd/bad/\\377')\""]]
-status = 1
+status = 2
 stdout = "d/z.txt:1:key\n"
-stderr_contains = "1 files or directories could not be read"
+stderr = "fs.list \"d/bad\": entry \"\\xFF\" has a non-UTF-8 name\n1 files or directories could not be read\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: search-files.luau"
+status = 2
+stderr = "usage: search-files.luau TEXT [DIRECTORY]\n"

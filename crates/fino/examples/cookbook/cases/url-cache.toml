@@ -37,11 +37,17 @@ changed = ["pages.db"]
 [[case]]
 name = "age that is not a number"
 args = ["pages.db", "{http}/page", "1h"]
-status = 1
-stderr_contains = "1h is not a number of seconds"
+status = 2
+stderr = "1h is not a number of seconds\n"
 
 [[case]]
 name = "no URL"
 args = ["pages.db"]
-status = 1
-stderr_contains = "usage: url-cache.luau"
+status = 2
+stderr = "usage: url-cache.luau DATABASE URL [MAX_AGE_SECONDS]\n"
+
+[[case]]
+name = "endless age"
+args = ["pages.db", "http://127.0.0.1:{closed_port}/", "inf"]
+status = 2
+stderr = "inf is not a number of seconds\n"

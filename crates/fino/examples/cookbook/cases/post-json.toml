@@ -42,5 +42,5 @@ stderr_contains = "cannot read stdin as JSON: json.decode: key must be a string 
 name = "no token"
 args = ["{http}/items"]
 stdin = "{}"
-status = 1
-stderr_contains = "set API_TOKEN to the bearer token"
+status = 2
+stderr = "set API_TOKEN to the bearer token\n"

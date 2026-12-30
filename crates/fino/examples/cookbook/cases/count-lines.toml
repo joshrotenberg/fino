@@ -43,7 +43,7 @@ files = { "d/bad/" = "", "d/z.txt" = "key\n" }
 setup = [["sh", "-c", "touch \"$(printf 'd/bad/\\377')\""]]
 status = 1
 stdout = ".txt           1 files        1 lines\ntotal          1 files        1 lines\n"
-stderr_contains = "1 files or directories could not be read"
+stderr = "fs.list \"d/bad\": entry \"\\xFF\" has a non-UTF-8 name\n1 files or directories could not be read\n"
 
 [[case]]
 name = "missing directory"
@@ -54,5 +54,5 @@ stderr_contains = "nowhere"
 [[case]]
 name = "too many arguments"
 args = ["a", "b", "c"]
-status = 1
-stderr_contains = "usage: count-lines.luau"
+status = 2
+stderr = "usage: count-lines.luau [DIRECTORY]\n"

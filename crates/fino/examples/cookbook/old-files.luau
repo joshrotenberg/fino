@@ -8,16 +8,17 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local delete = argv[1] == "--delete"
 if #argv ~= (if delete then 3 else 2) then
-    error("usage: old-files.luau [--delete] DIRECTORY DAYS", 0)
+    process.exit(ctx, 2, "usage: old-files.luau [--delete] DIRECTORY DAYS")
 end
-local root, days = argv[#argv - 1], tonumber(argv[#argv])
+local root, days = argv[#argv - 1], tonumber(argv[#argv]) or -1
 -- The comparison is written so that "nan" fails it too.
-if days == nil or not (days >= 0) then
-    error(`DAYS must be a number from 0, not "{argv[#argv]}"`, 0)
+if not (days >= 0) then
+    process.exit(ctx, 2, `DAYS must be a number from 0, not "{argv[#argv]}"`)
 end
 
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
@@ -29,7 +30,7 @@ end
 
 type File = {modified: number, line: string, path: string}
 local limit = os.time() - days * 86400
-local old: {File} = if isGit(root, 40) then error(`{root} belongs to Git`, 0) else {}
+local old: {File} = if isGit(root, 40) then process.exit(ctx, 2, `{root} belongs to Git`) else {}
 local function find(directory: string)
     for _, entry in fs.list(ctx, directory) do
         local child = path.join(ctx, directory, entry.name)

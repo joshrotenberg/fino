@@ -2,6 +2,7 @@
 -- fino: script
 -- Show the branch, changed files and unpushed commits of each repository in a directory.
 -- It does not fetch, so "behind" is as old as the last fetch.
+-- Exits with 1 when there is no repository or one is damaged.
 -- Usage: fino repos-status.luau [DIRECTORY]
 -- Replaces: `for d in ~/src/*/; do echo "$d"; git -C "$d" status -sb; done` (shell)
 local fs = require("@fino/fs")
@@ -56,5 +57,8 @@ for _, entry in fs.list(ctx, directory) do
     local summary = if #notes == 0 then "clean" else table.concat(notes, ", ")
     io.write_line(ctx, string.format("%-24s %-20s %s", entry.name, branch, summary))
 end
-assert(count > 0, `no Git repositories in {directory}`)
-assert(broken == 0, `git status failed in {broken} of {count} repositories`)
+if count == 0 then
+    process.exit(ctx, 1, `no Git repositories in {directory}`)
+elseif broken > 0 then
+    process.exit(ctx, 1, `git status failed in {broken} of {count} repositories`)
+end
