@@ -1,11 +1,12 @@
 //! Cooperative interruption, independent of signals or terminal ownership.
 use std::{
     cell::{Cell, RefCell},
-    fmt,
+    ffi::c_void,
+    fmt, hint, ptr,
     rc::Rc,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, ThreadId},
     time::{Duration, Instant},
@@ -15,6 +16,10 @@ const REQUESTED: u64 = 1;
 const PENDING: u64 = 2;
 const GENERATION_STEP: u64 = 4;
 const DEADLINE_HOOK_INTERVAL: Duration = Duration::from_millis(25);
+// Once a deadline has expired, the timer keeps waking the VM this often so a
+// caught expiry is raised again after DEADLINE_HOOK_INTERVAL.
+const DEADLINE_WAKE_INTERVAL: Duration = Duration::from_millis(5);
+const VM_HOOK_KEY: &str = "fino::interrupt_hook";
 
 #[derive(Default)]
 struct State {
@@ -109,15 +114,22 @@ impl InterruptHandle {
         }
         // If the observed operation finished, a delayed request must never
         // interrupt the next one. The handler does not acquire the owner lock.
+        // Recording the request and then waking the VM is one half of a
+        // handshake with the VM's callback, which clears its wake and then
+        // reads the request. Both halves need sequentially consistent
+        // ordering, or each side can miss the other's write.
         let mut state = start;
         while state / GENERATION_STEP == start / GENERATION_STEP {
             match self.0.active.compare_exchange_weak(
                 state,
                 state | REQUESTED | PENDING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
             ) {
-                Ok(_) => return true,
+                Ok(_) => {
+                    wake_vms(Arc::as_ptr(&self.0));
+                    return true;
+                }
                 Err(current) => state = current,
             }
         }
@@ -172,13 +184,69 @@ impl InterruptHandle {
 
     /// Connect this handle to an owned VM. An embedding application can keep
     /// its existing interrupt hook and use the handle for process calls only.
+    ///
+    /// The VM's interrupt callback stays unset while nothing is due, so Luau
+    /// safepoints cost one pointer test. A request for this handle and the
+    /// deadline timer set the callback, and its next call clears it again.
+    /// Replacing or removing the VM's interrupt through mlua disconnects the
+    /// handle. To remove it while another thread may still request an
+    /// interrupt or a deadline may expire, call [`Self::remove_vm_hook`].
     pub fn install_vm_hook(&self, lua: &mlua::Lua) {
+        let vm = Arc::new(VmHook::default());
         let handle = self.clone();
-        lua.set_interrupt(move |_| handle.hook());
+        let hook = VmHookGuard(vm.clone());
+        lua.set_interrupt(move |_| {
+            // Clear the callback before reading what is pending. Without the
+            // timer, keep it set so an active deadline is polled as before.
+            if !(timer_unavailable() && Self::active_deadline().is_some()) {
+                #[cfg(test)]
+                tests::queue_slow_stores();
+                hook.0.disarm();
+            }
+            handle.hook()
+        });
+        // Luau frees the callback slot when the VM closes. A value in its
+        // registry is collected before that, which detaches the slot in time.
+        // Without that guarantee the callback stays set and polls as before.
+        let guard = lua
+            .create_any_userdata(VmHookGuard(vm.clone()))
+            .and_then(|guard| lua.set_named_registry_value(VM_HOOK_KEY, guard));
+        if guard.is_ok() {
+            vm.attach(lua, Arc::as_ptr(&self.0));
+            // A request made before the VM was connected is still to be
+            // delivered. Without the timer, so is a deadline already running.
+            if self.0.active.load(Ordering::SeqCst) & PENDING != 0
+                || timer_unavailable() && Self::active_deadline().is_some()
+            {
+                vm.wake();
+            }
+        }
+    }
+
+    /// Disconnect this handle from a VM and remove the VM's interrupt
+    /// callback. Does nothing unless [`Self::install_vm_hook`] connected this
+    /// handle to the VM and that callback is still in place.
+    ///
+    /// `mlua::Lua::remove_interrupt` forgets the callback a moment before the
+    /// handle is disconnected. A request or an expired deadline that wakes
+    /// the VM in that moment makes mlua panic at the VM's next safepoint.
+    /// This method disconnects the handle first.
+    pub fn remove_vm_hook(&self, lua: &mlua::Lua) {
+        let Ok(guard) = lua.named_registry_value::<mlua::AnyUserData>(VM_HOOK_KEY) else {
+            return;
+        };
+        let Ok(guard) = guard.borrow::<VmHookGuard>() else {
+            return;
+        };
+        let connected = guard.0.owner.load(Ordering::Acquire).cast_const() == Arc::as_ptr(&self.0);
+        if connected && guard.0.detach() {
+            lua.remove_interrupt();
+        }
     }
 
     fn hook(&self) -> mlua::Result<mlua::VmState> {
-        if self.take_pending(self.0.active.load(Ordering::Acquire)) {
+        // The callback has cleared its wake. See `request` for the ordering.
+        if self.take_pending(self.0.active.load(Ordering::SeqCst)) {
             return Err(mlua::Error::external(Interrupted));
         }
         // Leave time for error unwinding, then redeliver if Lua caught the
@@ -251,10 +319,13 @@ impl InterruptHandle {
                 "interrupt handle already active on another thread",
             ));
         }
+        let mut alarm = None;
         let previous = ACTIVE.with_borrow_mut(|active| {
             let inherited = active.as_ref().and_then(|active| active.deadline.clone());
             let deadline = match deadline {
                 Some(at) if inherited.as_ref().is_none_or(|parent| at < parent.at) => {
+                    // An inherited deadline already has its caller's alarm.
+                    alarm = Some(at);
                     Some(Rc::new(Deadline {
                         at,
                         delivered: Cell::new(None),
@@ -271,6 +342,7 @@ impl InterruptHandle {
             handle: self.clone(),
             previous,
             owns,
+            _alarm: alarm.map(Alarm::set),
         })
     }
 }
@@ -279,6 +351,8 @@ struct Operation {
     handle: InterruptHandle,
     previous: Option<Active>,
     owns: bool,
+    // Declared last: the timer stops waking VMs once the scope is restored.
+    _alarm: Option<Alarm>,
 }
 
 impl Operation {
@@ -307,9 +381,314 @@ impl Drop for Operation {
     }
 }
 
+/// One VM's interrupt callback slot. A signal handler or the deadline timer
+/// stores the callback there, and the VM calls it at its next safepoint.
+#[derive(Default)]
+struct VmHook {
+    // Address of `lua_callbacks(L)->interrupt`. Null before the VM is
+    // attached and from the moment its callback or state goes away.
+    slot: AtomicPtr<AtomicPtr<c_void>>,
+    // mlua's entry point, which runs the closure given to `set_interrupt`.
+    callback: AtomicPtr<c_void>,
+    // The handle whose requests wake this VM. Only compared, never read through.
+    owner: AtomicPtr<State>,
+    // Wakers currently between loading `slot` and storing through it.
+    waking: AtomicUsize,
+    listed: AtomicBool,
+}
+
+// Hooks of live VMs. A signal handler walks this list, so nodes are only
+// ever added and are reused once their hook has been detached.
+struct VmHookNode {
+    hook: AtomicPtr<VmHook>,
+    waking: AtomicUsize,
+    next: AtomicPtr<VmHookNode>,
+}
+
+static VM_HOOKS: AtomicPtr<VmHookNode> = AtomicPtr::new(ptr::null_mut());
+
+impl VmHook {
+    fn attach(self: &Arc<Self>, lua: &mlua::Lua, owner: *const State) {
+        let mut slot = ptr::null_mut::<AtomicPtr<c_void>>();
+        // SAFETY: the closure reads one address from the VM's callback table.
+        // It calls nothing that can raise a Luau error or unwind.
+        let located = unsafe {
+            lua.exec_raw::<()>((), |state| {
+                slot = (&raw mut (*mlua::ffi::lua_callbacks(state)).interrupt).cast();
+            })
+        };
+        if located.is_err() || slot.is_null() {
+            return;
+        }
+        // SAFETY: the VM is alive and `Option<extern fn>` is one nullable
+        // pointer. Luau reads the slot with a plain load at each safepoint,
+        // so a store from another thread is seen at this or the next one.
+        // Upstream's own CLI sets this field from its signal handler.
+        let callback = unsafe { (*slot).swap(ptr::null_mut(), Ordering::AcqRel) };
+        if callback.is_null() {
+            return;
+        }
+        self.callback.store(callback, Ordering::Release);
+        self.owner.store(owner.cast_mut(), Ordering::Release);
+        self.slot.store(slot, Ordering::SeqCst);
+        self.list();
+    }
+
+    fn list(self: &Arc<Self>) {
+        let hook = Arc::as_ptr(self).cast_mut();
+        let mut node = VM_HOOKS.load(Ordering::Acquire);
+        // SAFETY: nodes are leaked and stay valid for the process lifetime.
+        while let Some(free) = unsafe { node.as_ref() } {
+            if free
+                .hook
+                .compare_exchange(ptr::null_mut(), hook, Ordering::SeqCst, Ordering::Relaxed)
+                .is_ok()
+            {
+                self.listed.store(true, Ordering::Release);
+                return;
+            }
+            node = free.next.load(Ordering::Acquire);
+        }
+        let node = Box::leak(Box::new(VmHookNode {
+            hook: AtomicPtr::new(hook),
+            waking: AtomicUsize::new(0),
+            next: AtomicPtr::new(VM_HOOKS.load(Ordering::Acquire)),
+        }));
+        while let Err(head) = VM_HOOKS.compare_exchange_weak(
+            node.next.load(Ordering::Relaxed),
+            node,
+            Ordering::SeqCst,
+            Ordering::Acquire,
+        ) {
+            node.next.store(head, Ordering::Relaxed);
+        }
+        self.listed.store(true, Ordering::Release);
+    }
+
+    /// Ask the VM to call back at its next safepoint. Uses only atomics.
+    fn wake(&self) {
+        self.waking.fetch_add(1, Ordering::SeqCst);
+        let slot = self.slot.load(Ordering::SeqCst);
+        if !slot.is_null() {
+            // SAFETY: `detach` clears `slot` and then waits for `waking` to
+            // reach zero before the VM can free the callback table.
+            unsafe { (*slot).store(self.callback.load(Ordering::Acquire), Ordering::SeqCst) };
+        }
+        self.waking.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Called by the VM thread inside the callback, before it reads what is
+    /// pending. The swap completes before that read, so a waker either set
+    /// the slot first and its request is read now, or sets it afterwards and
+    /// the callback runs again at the next safepoint.
+    fn disarm(&self) {
+        let slot = self.slot.load(Ordering::Acquire);
+        if !slot.is_null() {
+            // SAFETY: the VM is running this callback, so its slot is alive.
+            unsafe { (*slot).swap(ptr::null_mut(), Ordering::SeqCst) };
+        }
+    }
+
+    /// Forget the VM's slot. On return no waker can still write through it.
+    /// Returns whether the slot was still attached.
+    fn detach(&self) -> bool {
+        let attached = !self.slot.swap(ptr::null_mut(), Ordering::SeqCst).is_null();
+        while self.waking.load(Ordering::SeqCst) != 0 {
+            hint::spin_loop();
+        }
+        if !self.listed.swap(false, Ordering::AcqRel) {
+            return attached;
+        }
+        let hook = ptr::from_ref(self).cast_mut();
+        let mut node = VM_HOOKS.load(Ordering::Acquire);
+        // SAFETY: nodes are leaked and stay valid for the process lifetime.
+        while let Some(listed) = unsafe { node.as_ref() } {
+            if listed
+                .hook
+                .compare_exchange(hook, ptr::null_mut(), Ordering::SeqCst, Ordering::Relaxed)
+                .is_ok()
+            {
+                // The hook may be freed once no list walker still holds it.
+                while listed.waking.load(Ordering::SeqCst) != 0 {
+                    hint::spin_loop();
+                }
+                break;
+            }
+            node = listed.next.load(Ordering::Acquire);
+        }
+        attached
+    }
+}
+
+impl Drop for VmHook {
+    fn drop(&mut self) {
+        self.detach();
+    }
+}
+
+// Dropped with the closure when mlua replaces or removes the interrupt, and
+// with the registry value when the VM closes. Whichever comes first detaches.
+struct VmHookGuard(Arc<VmHook>);
+
+impl Drop for VmHookGuard {
+    fn drop(&mut self) {
+        self.0.detach();
+    }
+}
+
+/// Wake the VMs connected to `owner`, or every connected VM when it is null.
+/// Called from signal handlers: atomics only, no locks and no allocation.
+fn wake_vms(owner: *const State) {
+    // A VM being connected lists its hook and then reads the request, so
+    // this load follows the request under the same ordering.
+    let mut node = VM_HOOKS.load(Ordering::SeqCst);
+    // SAFETY: nodes are leaked and stay valid for the process lifetime.
+    while let Some(listed) = unsafe { node.as_ref() } {
+        listed.waking.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: `detach` unlists the hook and waits for `waking` to reach
+        // zero before the hook can be freed.
+        if let Some(hook) = unsafe { listed.hook.load(Ordering::SeqCst).as_ref() }
+            && (owner.is_null() || hook.owner.load(Ordering::Acquire).cast_const() == owner)
+        {
+            hook.wake();
+        }
+        listed.waking.fetch_sub(1, Ordering::SeqCst);
+        node = listed.next.load(Ordering::Acquire);
+    }
+}
+
+/// Wakes connected VMs when a deadline expires, so busy Luau pays nothing
+/// for a deadline until then.
+struct Timer {
+    alarms: Mutex<Alarms>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Alarms {
+    due: Vec<(u64, Instant)>,
+    last: u64,
+    // The time the timer thread sleeps until. None while it waits for an alarm.
+    waking_at: Option<Instant>,
+}
+
+// Set if the timer thread could not start. VMs then poll active deadlines.
+static TIMER_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+
+fn timer_unavailable() -> bool {
+    #[cfg(test)]
+    if tests::WITHOUT_TIMER.get() {
+        return true;
+    }
+    TIMER_UNAVAILABLE.load(Ordering::Relaxed)
+}
+
+impl Timer {
+    fn get() -> &'static Self {
+        static TIMER: OnceLock<Timer> = OnceLock::new();
+        static STARTED: OnceLock<()> = OnceLock::new();
+        let timer = TIMER.get_or_init(|| Self {
+            alarms: Mutex::default(),
+            changed: Condvar::new(),
+        });
+        STARTED.get_or_init(|| {
+            let started = thread::Builder::new()
+                .name("fino-deadline".to_owned())
+                .spawn(move || timer.run());
+            if started.is_err() {
+                TIMER_UNAVAILABLE.store(true, Ordering::Relaxed);
+            }
+        });
+        timer
+    }
+
+    fn run(&self) {
+        let mut alarms = self.alarms.lock().unwrap();
+        loop {
+            let now = Instant::now();
+            let mut expired = false;
+            for (_, at) in &mut alarms.due {
+                if *at <= now {
+                    *at = now + DEADLINE_WAKE_INTERVAL;
+                    expired = true;
+                }
+            }
+            if expired {
+                // The deadline belongs to a thread, whichever handle its VM uses.
+                wake_vms(ptr::null());
+            }
+            let next = alarms.due.iter().map(|&(_, at)| at).min();
+            alarms.waking_at = next;
+            alarms = match next {
+                Some(at) => {
+                    let wait = at.saturating_duration_since(now);
+                    self.changed.wait_timeout(alarms, wait).unwrap().0
+                }
+                None => self.changed.wait(alarms).unwrap(),
+            };
+        }
+    }
+}
+
+/// A deadline registered with the timer for as long as its scope is active.
+struct Alarm(u64);
+
+impl Alarm {
+    fn set(at: Instant) -> Self {
+        let timer = Timer::get();
+        if timer_unavailable() {
+            // Nothing will come for this deadline, so connected VMs poll it.
+            wake_vms(ptr::null());
+            return Self(0);
+        }
+        let mut alarms = timer.alarms.lock().unwrap();
+        alarms.last += 1;
+        let id = alarms.last;
+        alarms.due.push((id, at));
+        if alarms.waking_at.is_none_or(|waking_at| at < waking_at) {
+            alarms.waking_at = Some(at);
+            timer.changed.notify_one();
+        }
+        Self(id)
+    }
+}
+
+impl Drop for Alarm {
+    fn drop(&mut self) {
+        if self.0 == 0 {
+            return;
+        }
+        // The timer may wake once more for this alarm and find nothing due.
+        let mut alarms = Timer::get().alarms.lock().unwrap();
+        alarms.due.retain(|&(id, _)| id != self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        // Makes this thread behave as if the timer thread had failed to start.
+        pub(super) static WITHOUT_TIMER: Cell<bool> = const { Cell::new(false) };
+        static SLOW_STORES: RefCell<(Vec<u8>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+    }
+
+    // Writes that miss the cache sit in the processor's store buffer for a
+    // while, and a later plain store waits behind them while later loads run
+    // ahead. A test fills the buffer here to hold that state open.
+    pub(super) fn queue_slow_stores() {
+        SLOW_STORES.with_borrow_mut(|(memory, at)| {
+            if memory.is_empty() {
+                return;
+            }
+            for _ in 0..48 {
+                *at = at.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let index = (*at >> 16) % memory.len();
+                memory[index] = 1;
+            }
+        });
+    }
 
     #[test]
     fn completion_settles_interrupts_before_releasing_ownership() {
@@ -462,6 +841,115 @@ mod tests {
         });
         assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
         assert!(lua.globals().get::<bool>("completed")?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_vm_connected_inside_a_deadline_polls_it_without_the_timer() {
+        WITHOUT_TIMER.set(true);
+        let handle = InterruptHandle::default();
+        let completed = Cell::new(false);
+        let result = handle.run_until(Instant::now() + Duration::from_millis(50), || {
+            let lua = mlua::Lua::new();
+            handle.install_vm_hook(&lua);
+            lua.load("local stop = os.clock() + 5; while os.clock() < stop do end")
+                .exec()?;
+            completed.set(true);
+            Ok(())
+        });
+        let error = result.unwrap_err();
+        assert!(
+            error.downcast_ref::<DeadlineExceeded>().is_some(),
+            "{error}"
+        );
+        assert!(!completed.get(), "the loop ran past its deadline");
+    }
+
+    // The callback clears its slot and then reads the request. A requester
+    // records the request and then sets the slot. Each trial lines one
+    // request up against a callback that a needless wake started, and then
+    // stays quiet: a request lost between those steps leaves the loop with
+    // nothing to stop it, and the loop reports that instead of spinning on.
+    #[test]
+    fn a_request_racing_a_needless_wake_is_never_lost() -> mlua::Result<()> {
+        const TRIALS: u64 = 30_000;
+        let lua = mlua::Lua::new();
+        let handle = InterruptHandle::default();
+        handle.install_vm_hook(&lua);
+        SLOW_STORES.set((vec![1; 64 << 20], 0));
+        // The trial whose loop is running, and the last trial whose request
+        // has been recorded and its wake completed.
+        let running = Arc::new(AtomicU64::new(0));
+        let sent = Arc::new(AtomicU64::new(0));
+        let entered = lua.create_function({
+            let running = running.clone();
+            move |_, ()| {
+                running.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        })?;
+        let requested = lua.create_function({
+            let (running, sent) = (running.clone(), sent.clone());
+            move |_, ()| Ok(sent.load(Ordering::SeqCst) == running.load(Ordering::SeqCst))
+        })?;
+        let spin: mlua::Function = lua
+            .load(
+                r#"
+            local entered, requested = ...
+            return function()
+                entered()
+                local seen = 0
+                while seen < 2 do
+                    for _ = 1, 2000 do end
+                    if requested() then seen += 1 end
+                end
+            end
+        "#,
+            )
+            .call((entered, requested))?;
+        let done = Arc::new(AtomicBool::new(false));
+        let requester = thread::spawn({
+            let (handle, running, sent, done) =
+                (handle.clone(), running.clone(), sent.clone(), done.clone());
+            move || {
+                let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+                let mut trial = 0;
+                while !done.load(Ordering::Relaxed) {
+                    if running.load(Ordering::SeqCst) == trial {
+                        hint::spin_loop();
+                        continue;
+                    }
+                    trial = running.load(Ordering::SeqCst);
+                    random ^= random << 13;
+                    random ^= random >> 7;
+                    random ^= random << 17;
+                    // The callback reads the request some tens of nanoseconds
+                    // after a wake. Spread the request over that interval.
+                    wake_vms(ptr::null());
+                    for step in 0..(random >> 16) % 2048 {
+                        hint::black_box(step);
+                    }
+                    assert!(handle.request());
+                    sent.store(trial, Ordering::SeqCst);
+                }
+            }
+        });
+        let mut lost = Vec::new();
+        for trial in 0..TRIALS {
+            let completed = Cell::new(false);
+            let result = handle.run(|| {
+                spin.call::<()>(())?;
+                completed.set(true);
+                Ok(())
+            });
+            assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
+            if completed.get() {
+                lost.push(trial);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        requester.join().unwrap();
+        assert!(lost.is_empty(), "requests lost in trials {lost:?}");
         Ok(())
     }
 }
