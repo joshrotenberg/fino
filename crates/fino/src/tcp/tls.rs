@@ -47,11 +47,6 @@ impl Stream {
         &self.socket
     }
 
-    /// TLS records wait for the socket to accept them.
-    pub(super) fn wants_write(&self) -> bool {
-        self.session.wants_write()
-    }
-
     pub(super) fn flush(&mut self) -> io::Result<()> {
         if self.session.wants_write() && self.session.write_tls(&mut self.socket)? == 0 {
             return Err(io::ErrorKind::WriteZero.into());

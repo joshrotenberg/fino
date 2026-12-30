@@ -212,10 +212,11 @@ fn pending(error: &io::Error) -> bool {
 const RETRY: Duration = Duration::from_millis(5);
 
 impl OwnedSocket<Connected> {
-    /// An operation returned without finishing. Make sure a task that now
-    /// waits for the socket is woken, even if the loop reported the socket's
-    /// last change before the operation ran.
-    fn stalled(&self, error: &io::Error) {
+    /// A read (`Direction::Read`) or a write, flush or shutdown
+    /// (`Direction::Write`) returned without finishing. The task now waits
+    /// for the socket in that direction. Make sure it is woken even if the
+    /// loop reported the socket's last change before the operation ran.
+    fn stalled(&self, error: &io::Error, direction: Direction) {
         let Some(watch) = &self.watch else {
             return;
         };
@@ -223,11 +224,19 @@ impl OwnedSocket<Connected> {
             // The kernel refused, so its next change is still to come.
             Transport::Plain(_) if error.kind() == io::ErrorKind::WouldBlock => {}
             Transport::Plain(_) => watch.retry(),
-            // TLS stops short of the socket's limits. Look at the socket.
-            Transport::Tls(stream) => {
-                let flushing = stream.wants_write();
-                watch.recheck(|readable, writable| readable || (flushing && writable));
-            }
+            // TLS can stop short of the socket's limit: a read handles a
+            // bounded number of records and a flush sends one buffer. Look at
+            // the socket in the direction this operation waits for. After the
+            // handshake a read needs only input and a write only room to
+            // send, and unread input such as a session ticket must not wake
+            // a writer.
+            Transport::Tls(_) => watch.recheck(|readable, writable| {
+                if direction == Direction::Read {
+                    readable
+                } else {
+                    writable
+                }
+            }),
         }
     }
 }
@@ -246,16 +255,8 @@ fn stream_table(
         Transport::Tls(stream) => Watch::new(stream.socket(), Direction::Both),
     };
     if let Some(watch) = &watch {
-        // A TLS read can wait to write and a write to read, so one signal
-        // serves both directions.
-        let readable = watch.readable();
-        let writable = if encrypted {
-            readable.clone()
-        } else {
-            watch.writable()
-        };
-        table.raw_set("readable", readable)?;
-        table.raw_set("writable", writable)?;
+        table.raw_set("readable", watch.readable())?;
+        table.raw_set("writable", watch.writable())?;
     }
     let handle = owned(owner, socket.value, socket.permit, watch)?;
 
@@ -288,7 +289,7 @@ fn stream_table(
             match result {
                 Ok(count) => lua.create_string(&buffer[..count]).map(Some),
                 Err(error) if pending(&error) => {
-                    socket.stalled(&error);
+                    socket.stalled(&error, Direction::Read);
                     Ok(None)
                 }
                 Err(error) => {
@@ -337,7 +338,7 @@ fn stream_table(
             match result {
                 Ok(count) => Ok(Some(count)),
                 Err(error) if pending(&error) => {
-                    socket.stalled(&error);
+                    socket.stalled(&error, Direction::Write);
                     Ok(None)
                 }
                 Err(error) => Err(TcpError::lua("write", error)),
@@ -360,7 +361,7 @@ fn stream_table(
                 match stream.flush() {
                     Ok(()) => Ok(true),
                     Err(error) if pending(&error) => {
-                        socket.stalled(&error);
+                        socket.stalled(&error, Direction::Write);
                         Ok(false)
                     }
                     Err(error) => Err(TcpError::lua("write", error)),
@@ -390,7 +391,7 @@ fn stream_table(
                     Ok(true)
                 }
                 Err(error) if pending(&error) => {
-                    socket.stalled(&error);
+                    socket.stalled(&error, Direction::Write);
                     Ok(false)
                 }
                 Err(error) => Err(TcpError::lua("shutdown", error)),
@@ -506,13 +507,17 @@ fn connect(
     table.raw_set("ready", settled.clone())?;
     table.set_readonly(true);
     InterruptHandle::check_active()?;
-    worker.start((), async move {
-        let result = open_stream(target, &resolver, trust.as_ref(), encrypted, ttl)
-            .await
-            .map(|value| Socket { value, permit });
-        let _ = send.send(result);
-        settled.notify_all();
-    })?;
+    // The waiter is woken once the result is sent, and also if the worker
+    // is stopped or fails before it sends one.
+    worker.start(
+        (),
+        settled.notify_after(async move {
+            let result = open_stream(target, &resolver, trust.as_ref(), encrypted, ttl)
+                .await
+                .map(|value| Socket { value, permit });
+            let _ = send.send(result);
+        }),
+    )?;
     Ok(table)
 }
 
