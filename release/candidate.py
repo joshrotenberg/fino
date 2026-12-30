@@ -124,6 +124,18 @@ def smoke(install, scratch):
 
     (work / "plain.luau").write_text("--!strict\nlocal value: number = 42\nprint(value)\n")
     expect([runner, "plain.luau"], work, env, b"42\n")
+
+    # A stripped or relinked runner still has to unwind Luau errors and name their frames.
+    (work / "fails.luau").write_text('local function inner()\n    error("smoke failure")\nend\ninner()\n')
+    code, out, err = run([runner, "fails.luau"], work, env)
+    if (code != 1 or out or any(part not in err for part in
+                                (b"fails.luau:2: smoke failure\nstack traceback:\n",
+                                 b"fails.luau:2: in function 'inner'\n", b"fails.luau:4: in function"))):
+        raise ValueError(f"unexpected runtime error report: {code}, {out!r}, {err!r}")
+    document = '{"list":[1,2.5,"text",null,[],{"flag":true}]}'
+    (work / "json.luau").write_text(
+        f"local json = require('@fino/json')\nprint(json.encode(json.decode('{document}')))\n")
+    expect([runner, "json.luau"], work, env, f"{document}\n".encode())
     interactive(runner, work, env)
 
     copy_examples(work, [
