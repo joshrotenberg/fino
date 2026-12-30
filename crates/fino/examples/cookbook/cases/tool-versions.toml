@@ -28,22 +28,22 @@ FAIL no-such-tool not found (needs 1)
 FAIL sorter unknown (needs 2)
 """
 status = 1
-stderr_contains = "3 of 4 tools are missing or too old"
+stderr = "3 of 4 tools are missing or too old\n"
 stubs = { jq = "echo jq-1.7", node = "echo v18.9.0", sorter = "exit 1" }
 
 [[case]]
 name = "minimum that is not a version"
 args = ["git=new"]
-status = 1
-stderr_contains = "\"git=new\" is not NAME=MINIMUM, such as git=2.30"
+status = 2
+stderr = "\"git=new\" is not NAME=MINIMUM, such as git=2.30\n"
 
 [[case]]
 name = "no tools"
-status = 1
-stderr_contains = "usage: tool-versions.luau"
+status = 2
+stderr = "usage: tool-versions.luau NAME[=MINIMUM] ...\n"
 
 [[case]]
 name = "minimum with an empty part"
 args = ["git=2..3"]
-status = 1
-stderr_contains = "\"git=2..3\" is not NAME=MINIMUM"
+status = 2
+stderr = "\"git=2..3\" is not NAME=MINIMUM, such as git=2.30\n"

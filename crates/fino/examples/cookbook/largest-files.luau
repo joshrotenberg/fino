@@ -6,13 +6,14 @@
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-if #argv > 2 then error("usage: largest-files.luau [DIRECTORY] [COUNT]", 0) end
+if #argv > 2 then process.exit(ctx, 2, "usage: largest-files.luau [DIRECTORY] [COUNT]") end
 local root = argv[1] or "."
-local count = tonumber(argv[2] or "10")
-if count == nil or count < 1 or count % 1 ~= 0 then
-    error(`COUNT must be a whole number from 1, not "{argv[2]}"`, 0)
+local count = tonumber(argv[2] or "10") or 0
+if count < 1 or count % 1 ~= 0 then
+    process.exit(ctx, 2, `COUNT must be a whole number from 1, not "{argv[2]}"`)
 end
 
 type File = {path: string, size: number}

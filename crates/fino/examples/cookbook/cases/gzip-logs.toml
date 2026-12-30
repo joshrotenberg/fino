@@ -39,7 +39,7 @@ stdout_matches = 'logs.b\.log: 4 -> \d+ bytes'
 changed = ["logs/b.log.gz"]
 gone = ["logs/b.log"]
 status = 1
-stderr_contains = "a.log.gz exists already"
+stderr = "logs{sep}a.log: logs{sep}a.log.gz exists already\n1 of 2 logs cannot be compressed\n"
 
 [[case]]
 name = "counts the logs that failed"
@@ -47,7 +47,7 @@ args = ["logs"]
 files = { "logs/a.log" = "new\n", "logs/a.log.gz" = "old", "logs/b.log" = "new\n" }
 stdout = "logs{sep}b.log\n1 files to compress (add --write)\n"
 status = 1
-stderr_contains = "1 of 2 logs cannot be compressed"
+stderr = "logs{sep}a.log: logs{sep}a.log.gz exists already\n1 of 2 logs cannot be compressed\n"
 
 [[case]]
 name = "missing directory"
@@ -96,3 +96,9 @@ changed = ["logs/web.log.gz"]
 gone = ["logs/web.log"]
 [case.files]
 "logs/web.log" = { repeat = "GET / 200\n", times = 2000000 }
+
+[[case]]
+name = "usage"
+args = ["--write"]
+status = 2
+stderr = "usage: gzip-logs.luau [--write] DIRECTORY\n"

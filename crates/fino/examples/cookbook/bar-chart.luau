@@ -5,11 +5,12 @@
 -- Replaces: `awk -F, '{printf "%-12s ", $1; for (i = 0; i < $2; i++) printf "#"; print ""}'` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local width = tonumber(argv[1] or "40") or 0
 if width < 1 or width % 1 ~= 0 or width > 1000 then
-    error("WIDTH must be a whole number from 1 to 1000")
+    process.exit(ctx, 2, "WIDTH must be a whole number from 1 to 1000")
 end
 
 type Bar = {name: string, value: number, text: string}

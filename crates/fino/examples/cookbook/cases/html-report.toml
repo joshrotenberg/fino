@@ -46,8 +46,8 @@ stderr_contains = "line 1 column 15"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: html-report.luau"
+status = 2
+stderr = "usage: html-report.luau RESULTS.json\n"
 
 [[case]]
 name = "test file that could not run"

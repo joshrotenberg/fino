@@ -34,3 +34,8 @@ name = "nothing listening"
 args = ["http://127.0.0.1:{closed_port}/", "name"]
 status = 1
 stderr_contains = "refused"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: http-fetch.luau URL FIELD\n"

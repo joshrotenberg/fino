@@ -50,10 +50,10 @@ stderr_contains = "a.csv: runtime error: json.encode"
 [[case]]
 name = "too many arguments"
 args = ["a", "b", "c"]
-status = 1
-stderr_contains = "usage: csv-to-json.luau"
+status = 2
+stderr = "usage: csv-to-json.luau FILE\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: csv-to-json.luau FILE"
+status = 2
+stderr = "usage: csv-to-json.luau FILE\n"

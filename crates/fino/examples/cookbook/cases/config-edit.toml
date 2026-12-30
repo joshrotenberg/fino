@@ -79,3 +79,8 @@ args = ["app.toml"]
 files = { "app.toml" = "build = 0x10\n" }
 status = 1
 stderr_contains = "build must be written as plain decimal digits"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: config-edit.luau FILE\n"

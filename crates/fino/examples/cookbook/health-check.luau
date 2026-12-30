@@ -1,12 +1,13 @@
 --!strict
 -- fino: script
 -- Request several URLs at once and print the status and the time of each.
--- Fails when one does not answer with a 2xx status in time.
+-- Exits with 1 when one does not answer with a 2xx status in time, and 2 for wrong usage.
 -- Usage: fino health-check.luau [--timeout SECONDS] URL [URL ...]
 -- Replaces: `for u in URL ...; do curl -so /dev/null -m 5 -w '%{http_code} %{time_total} %{url}\n' "$u"; done` (shell)
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
@@ -14,12 +15,12 @@ local usage = "usage: health-check.luau [--timeout SECONDS] URL [URL ...]"
 local timeout = 5
 local urls = table.clone(argv)
 if urls[1] == "--timeout" then
-    timeout = tonumber(urls[2]) or error("--timeout needs a number of seconds", 0)
-    assert(timeout > 0 and timeout < math.huge, "--timeout must be more than 0")
+    timeout = tonumber(urls[2]) or process.exit(ctx, 2, "--timeout needs a number of seconds")
+    if not (timeout > 0 and timeout < math.huge) then process.exit(ctx, 2, "--timeout must be more than 0") end
     urls = table.move(urls, 3, #urls, 1, {})
 end
-assert(#urls > 0, usage)
-assert(#urls <= 32, "Fino opens at most 32 requests at once")
+if #urls == 0 then process.exit(ctx, 2, usage) end
+if #urls > 32 then process.exit(ctx, 2, "Fino opens at most 32 requests at once") end
 
 local results: {[number]: string} = {}
 local healthy = 0
@@ -55,5 +56,5 @@ for index, url in urls do
     io.write_line(ctx, `{url}  {results[index] or `no answer in {timeout} s`}`)
 end
 if healthy < #urls then
-    error(`{#urls - healthy} of {#urls} URLs are not healthy`, 0)
+    process.exit(ctx, 1, `{#urls - healthy} of {#urls} URLs are not healthy`)
 end
