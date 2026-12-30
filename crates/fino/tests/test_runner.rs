@@ -264,6 +264,18 @@ return {
         end
         test.equal(ring(2), ring(2))
         differs(ring(3), ring(2), ".next.value: expected 2 (number), got 3 (number)")
+        -- Rings of different lengths repeat only after every pair of nodes.
+        local function long_ring(length: number): any
+            local first: any = {}
+            local last = first
+            for _ = 2, length do
+                last.next = {}
+                last = last.next
+            end
+            last.next = first
+            return first
+        end
+        test.equal(long_ring(300), long_ring(301))
         local function shared(leaf: number): any
             local node: any = {leaf}
             for _ = 1, 60 do
@@ -302,11 +314,12 @@ return {
     ["deep paths are shortened"] = function()
         local function deep(value: number): any
             local node: any = {last = value}
-            for _ = 1, 1000 do
+            for _ = 1, 100000 do
                 node = {some_field = node}
             end
             return node
         end
+        test.equal(deep(1), deep(1))
         local found = message(deep(1), deep(2))
         assert(#found < 700, tostring(#found))
         contains(found, ".last: expected 2 (number), got 1 (number)")
