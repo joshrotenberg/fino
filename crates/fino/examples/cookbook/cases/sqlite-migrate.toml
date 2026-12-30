@@ -1,0 +1,75 @@
+job = "SQLite"
+features = ["sqlite"]
+
+[[case]]
+name = "applies in number order"
+args = ["app.db", "migrations"]
+stdout = """
+applied 1-users.sql
+applied 2-log.sql
+applied 10-email.sql
+3 applied, 0 already there
+"""
+changed = ["app.db"]
+[case.files]
+"migrations/README.md" = "not a migration\n"
+"migrations/1-users.sql" = "-- People who can sign in.\nCREATE TABLE users (\n  name TEXT\n);\nINSERT INTO users VALUES ('ada; admin');\n"
+"migrations/10-email.sql" = "ALTER TABLE users ADD COLUMN email TEXT;\n-- Nothing else.\n"
+"migrations/2-log.sql" = """
+CREATE TABLE log (name TEXT);
+CREATE TRIGGER added AFTER INSERT ON users BEGIN
+  INSERT INTO log VALUES (new.name);
+END;
+INSERT INTO users VALUES ('grace')
+"""
+
+[[case]]
+name = "skips what is already there"
+args = ["app.db", "migrations"]
+setup = [
+    ["{fino}", "{script}", "app.db", "old"],
+]
+stdout = "applied 2-email.sql\n1 applied, 1 already there\n"
+changed = ["app.db"]
+[case.files]
+"old/1-users.sql" = "CREATE TABLE users (name TEXT);\n"
+"migrations/1-users.sql" = "CREATE TABLE users (name TEXT);\n"
+"migrations/2-email.sql" = "ALTER TABLE users ADD COLUMN email TEXT;\n"
+
+[[case]]
+name = "names the statement that fails"
+args = ["app.db", "migrations"]
+files = { "migrations/1-users.sql" = "CREATE TABLE users (name TEXT);\nINSERT INTO user VALUES ('ada');\n" }
+status = 1
+stderr_contains = "1-users.sql, statement at line 2: "
+changed = ["app.db"]
+
+[[case]]
+name = "a failed file can be fixed and applied"
+args = ["app.db", "fixed"]
+setup = [["sh", "-c", "\"$0\" \"$1\" app.db broken 2>/dev/null || true", "{fino}", "{script}"]]
+platforms = ["linux", "macos"]
+stdout = "applied 1-users.sql\n1 applied, 0 already there\n"
+changed = ["app.db"]
+[case.files]
+"broken/1-users.sql" = "CREATE TABLE users (name TEXT);\nINSERT INTO user VALUES ('ada');\n"
+"fixed/1-users.sql" = "CREATE TABLE users (name TEXT);\nINSERT INTO users VALUES ('ada');\n"
+
+[[case]]
+name = "two files with one number"
+args = ["app.db", "migrations"]
+files = { "migrations/01-a.sql" = "SELECT 1;\n", "migrations/1-b.sql" = "SELECT 1;\n" }
+status = 1
+stderr_contains = "01-a.sql and 1-b.sql have the same number"
+
+[[case]]
+name = "file without a number"
+args = ["app.db", "migrations"]
+files = { "migrations/users.sql" = "SELECT 1;\n" }
+status = 1
+stderr_contains = "users.sql does not start with a number"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: sqlite-migrate.luau"

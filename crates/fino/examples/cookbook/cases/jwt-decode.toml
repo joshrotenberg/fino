@@ -1,0 +1,47 @@
+job = "Reports and encoding"
+
+[[case]]
+name = "expired"
+stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZGEiLCJuYW1lIjoiWm_Dqz8-fiIsImV4cCI6MTAwMDAwMDAwMH0.c2ln\n"
+stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n{\"sub\":\"ada\",\"name\":\"Zoë?>~\",\"exp\":1000000000}\nexpired at 2001-09-09T01:46:40Z\n"
+
+[[case]]
+name = "still valid, with a Bearer prefix"
+stdin = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjI1MzQwMjMwMDc5OS41fQ.c2ln\r\n"
+stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n{\"exp\":253402300799.5}\nexpires at 9999-12-31T23:59:59Z\n"
+
+[[case]]
+name = "without an expiry"
+stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZGEifQ.c2ln"
+stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n{\"sub\":\"ada\"}\ndoes not expire\n"
+
+[[case]]
+name = "two parts"
+stdin = "abc.def\n"
+status = 1
+stderr_contains = "has 3 parts with dots between them, this has 2"
+
+[[case]]
+name = "payload that is not JSON"
+stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aGVsbG8.c2ln\n"
+status = 1
+stderr_contains = "the payload is not valid"
+
+[[case]]
+name = "payload that is not Base64"
+stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.a*b.c2ln\n"
+status = 1
+stderr_contains = "the payload is not valid"
+
+[[case]]
+name = "exp that is not a number"
+stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOiJzb29uIn0.c2ln\n"
+stdout = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}\n{\"exp\":\"soon\"}\n"
+status = 1
+stderr_contains = "the exp claim is not a number"
+
+[[case]]
+name = "no input"
+stdin = ""
+status = 1
+stderr_contains = "no token on standard input"

@@ -1,0 +1,50 @@
+job = "Reports and encoding"
+
+[[case]]
+name = "escapes names and messages"
+args = ["results.json"]
+stdout = """
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Test report</title>
+<style>
+body { font-family: sans-serif; margin: 2em }
+td { padding: 0.2em 1em; vertical-align: top }
+.failed { background: #fdd }
+</style>
+<h1>1 of 3 tests failed</h1>
+<h2>/app/cart.test.ts</h2>
+<table>
+<tr class="passed"><td>passed</td><td>cart adds &quot;tea&quot;</td><td>2 ms</td></tr>
+<tr class="failed"><td>failed</td><td>cart a &lt; b &amp;&amp; c<pre>expected &lt;b&gt;1&lt;/b&gt;</pre></td><td>13 ms</td></tr>
+<tr class="pending"><td>pending</td><td>cart later</td><td></td></tr>
+</table>
+</html>
+"""
+[case.files]
+"results.json" = """
+{"numTotalTests":3,"numPassedTests":1,"numFailedTests":1,"testResults":[{"name":"/app/cart.test.ts","status":"failed","assertionResults":[
+{"fullName":"cart adds \\"tea\\"","status":"passed","duration":1.6,"failureMessages":[]},
+{"fullName":"cart a < b && c","status":"failed","duration":13,"failureMessages":["expected <b>1</b>"]},
+{"fullName":"cart later","status":"pending","duration":null,"failureMessages":[]}]}]}
+"""
+
+[[case]]
+name = "report of another tool"
+args = ["results.json"]
+files = { "results.json" = '{"passed":1}' }
+status = 1
+stderr_contains = 'results.json is not a Vitest or Jest report: it has no "testResults"'
+
+[[case]]
+name = "damaged JSON"
+args = ["results.json"]
+files = { "results.json" = '{"testResults":' }
+status = 1
+stderr_contains = "line 1 column 15"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: html-report.luau"

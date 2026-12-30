@@ -1,0 +1,44 @@
+job = "Reports and encoding"
+
+[[case]]
+name = "lists the files"
+args = ["logs"]
+files = { "logs/web app.log" = "one\n", "logs/db.log" = "two\n", "logs/notes.txt" = "" }
+stdout = "logs{sep}db.log\nlogs{sep}web app.log\n2 files to compress (add --write)\n"
+
+[[case]]
+name = "compresses and removes the originals"
+args = ["--write", "logs"]
+stdout_matches = 'logs.empty\.log: 0 -> \d+ bytes\nlogs.web\.log: 8000 -> \d\d bytes'
+changed = ["logs/empty.log.gz", "logs/web.log.gz"]
+gone = ["logs/empty.log", "logs/web.log"]
+[case.files]
+"logs/empty.log" = ""
+"logs/web.log" = { repeat = "GET / 200\n", times = 800 }
+
+[[case]]
+name = "log larger than one part"
+args = ["--write", "logs"]
+stdout_matches = 'logs.web\.log: 6000000 -> \d+ bytes'
+changed = ["logs/web.log.gz"]
+gone = ["logs/web.log"]
+[case.files]
+"logs/web.log" = { repeat = "GET / 200\n", times = 600000 }
+
+[[case]]
+name = "nothing to compress"
+args = ["--write", "logs"]
+files = { "logs/notes.txt" = "" }
+
+[[case]]
+name = "compressed file that exists"
+args = ["--write", "logs"]
+files = { "logs/a.log" = "new\n", "logs/b.log" = "new\n", "logs/b.log.gz" = "old" }
+status = 1
+stderr_contains = "b.log.gz exists already"
+
+[[case]]
+name = "missing directory"
+args = ["logs"]
+status = 1
+stderr_contains = "logs"

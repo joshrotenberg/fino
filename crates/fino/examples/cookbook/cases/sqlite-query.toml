@@ -1,0 +1,59 @@
+job = "SQLite"
+features = ["sqlite"]
+
+[[case]]
+name = "aligns the columns"
+args = ["shop.db", "SELECT name, price FROM items ORDER BY name"]
+files = { "items.csv" = "name,price\ntea,2.50\n\"crème brûlée\",12\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+stdout = """
+name          price
+------------  -----
+crème brûlée  12
+tea           2.50
+"""
+
+[[case]]
+name = "fills a value"
+args = ["shop.db", "SELECT price FROM items WHERE name = ?", "it's"]
+files = { "items.csv" = "name,price\nit's,3\ntea,2\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+stdout = "price\n-----\n3\n"
+
+[[case]]
+name = "null, bytes and large numbers"
+args = ["shop.db", "SELECT NULL AS a, x'00ff' AS b, 9223372036854775807 AS c, 1.5 AS d"]
+files = { "items.csv" = "name\ntea\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+stdout = """
+a     b          c                    d
+----  ---------  -------------------  ---
+NULL  <2 bytes>  9223372036854775807  1.5
+"""
+
+[[case]]
+name = "no rows"
+args = ["shop.db", "SELECT name FROM items WHERE name = 'none'"]
+files = { "items.csv" = "name\ntea\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+stdout = "name\n----\n"
+
+[[case]]
+name = "query that changes data"
+args = ["shop.db", "DELETE FROM items"]
+files = { "items.csv" = "name\ntea\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+status = 1
+stderr_contains = "query"
+
+[[case]]
+name = "missing database"
+args = ["shop.db", "SELECT 1"]
+status = 1
+stderr_contains = "unable to open database file"
+
+[[case]]
+name = "no query"
+args = ["shop.db"]
+status = 1
+stderr_contains = "usage: sqlite-query.luau"

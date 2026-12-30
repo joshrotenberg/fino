@@ -1,0 +1,36 @@
+job = "Testing, MCP and small tools"
+platforms = ["linux", "macos"]
+features = ["mcp"]
+command = ["--mcp", "mcp", "serve", "--root", "notes", "{script}"]
+never_fails = "A failed call is an MCP reply. The server still exits with status 0."
+
+[[case]]
+name = "finds lines"
+files = { "notes/todo.md" = "Buy tea\ncall Ada\ngreen TEA\n" }
+stdin = """
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cookbook","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_notes","arguments":{"file":"todo.md","text":"tea"}}}
+"""
+stdout_matches = '(?s)\{.*"id":1.*\}\n\{.*"structuredContent":\{"matches":\[\{[^}]*"Buy tea"[^}]*\},\{[^}]*"green TEA"[^}]*\}\]\}.*\}'
+
+[[case]]
+name = "finds nothing"
+files = { "notes/todo.md" = "" }
+stdin = """
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cookbook","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_notes","arguments":{"file":"todo.md","text":"tea"}}}
+"""
+stdout_matches = '(?s)\{.*"id":1.*\}\n\{.*"structuredContent":\{"matches":\[\]\}.*\}'
+
+[[case]]
+name = "file outside the root"
+files = { "notes/todo.md" = "tea\n", "secret.md" = "tea\n" }
+stdin = """
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cookbook","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_notes","arguments":{"file":"../secret.md","text":"tea"}}}
+"""
+stdout_matches = '(?s)\{.*"id":1.*\}\n\{.*"isError":true.*\}'
+stderr_contains = "expected one filename without a path"
