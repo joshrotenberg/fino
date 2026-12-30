@@ -2,7 +2,8 @@
 use std::{
     env::consts::EXE_SUFFIX,
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
     path::{MAIN_SEPARATOR_STR, Path},
     process::{Command, Output, Stdio},
 };
@@ -400,6 +401,55 @@ end)"#,
     assert!(!dir.path().join(&scratch).exists(), "{scratch}");
     let child = Pid::from_raw(read("child.pid").parse().unwrap()).unwrap();
     assert_eq!(test_kill_process(child), Err(Errno::SRCH));
+}
+
+#[test]
+fn a_finished_response_reaches_its_peer_before_the_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    // The first script exits at once. The second one catches the exit and
+    // then waits, with its listener and the kept connection still open.
+    for after in [
+        "process.exit(ctx, 3)",
+        "pcall(function() process.exit(ctx, 3) end)\nscope.wait(60)",
+    ] {
+        fs::write(
+            dir.path().join("main.luau"),
+            format!(
+                "{HEADER}local http = require('@fino/http')
+                task.scope(ctx, function(scope)
+                    local server = http.listen(ctx, scope)
+                    io.write_line(ctx, server.url)
+                    local response = server.accept().respond(200)
+                    response.write('goodbye')
+                    response.close()
+                    {after}
+                end)
+                local _ = {{fs, argv}} :: {{any}}"
+            ),
+        )
+        .unwrap();
+        check(dir.path(), "main.luau");
+        let mut child = Command::new(FINO)
+            .current_dir(dir.path())
+            .arg("main.luau")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut url = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut url)
+            .unwrap();
+        let address = url.trim().strip_prefix("http://").unwrap();
+        let mut peer = TcpStream::connect(address.trim_end_matches('/')).unwrap();
+        peer.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        peer.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{after}: {response}");
+        assert!(response.ends_with("goodbye"), "{after}: {response}");
+        assert_eq!(child.wait().unwrap().code(), Some(3), "{after}");
+    }
 }
 
 #[cfg(feature = "sqlite")]

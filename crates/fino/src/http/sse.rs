@@ -131,7 +131,10 @@ impl UserData for Decoder {
         methods.add_method("last_event_id", |_, decoder, ()| {
             Ok(decoder.last_id.clone())
         });
-        methods.add_method("retry_ms", |_, decoder, ()| Ok(decoder.retry_ms));
+        // The protocol sends milliseconds. A script takes seconds, as every wait does.
+        methods.add_method("retry", |_, decoder, ()| {
+            Ok(decoder.retry_ms.map(|millis| millis as f64 / 1000.0))
+        });
         methods.add_method_mut("discard", |_, decoder, ()| {
             *decoder = Self {
                 last_id: std::mem::take(&mut decoder.last_id),

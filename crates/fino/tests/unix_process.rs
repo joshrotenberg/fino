@@ -426,7 +426,7 @@ fn watch_rebuild_streams_then_times_out_and_runs_the_queued_edit_in_the_same_cli
     fino::check_file(&script).map_err(io::Error::other)?;
     let temp = watch_project("slow")?;
     let root = temp.path();
-    let mut cli = watch_rebuild(root, "3000", "2")?;
+    let mut cli = watch_rebuild(root, "3", "2")?;
     let observed: io::Result<_> = (|| {
         wait_for_output(&root.join("stdout"), b"child slow started\n")?;
         wait_for_output(&root.join("stderr"), b"slow\0\xff")?;
@@ -472,7 +472,7 @@ fn watch_rebuild_streams_then_times_out_and_runs_the_queued_edit_in_the_same_cli
 fn watch_rebuild_ctrl_c_reaps_the_child_and_a_new_watch_runs() -> io::Result<()> {
     let temp = watch_project("hold")?;
     let root = temp.path();
-    let mut cli = watch_rebuild(root, "15000", "0")?;
+    let mut cli = watch_rebuild(root, "15", "0")?;
     let observed: io::Result<_> = (|| {
         wait_for_output(&root.join("stdout"), b"child hold started\n")?;
         let child = wait_for_child(&root.join("hold.pid"))?;
@@ -487,7 +487,7 @@ fn watch_rebuild_ctrl_c_reaps_the_child_and_a_new_watch_runs() -> io::Result<()>
     assert_eq!(child_status, Err(rustix::io::Errno::SRCH));
 
     fs::write(root.join("src/deep/message.txt"), "final\n")?;
-    let mut cli = watch_rebuild(root, "5000", "0")?;
+    let mut cli = watch_rebuild(root, "5", "0")?;
     let restarted: io::Result<_> = (|| {
         wait_for_output(&root.join("stdout"), b"child final finished\n")?;
         wait_for_output(&root.join("stdout"), b"build 1 exit 0\n")?;
@@ -533,7 +533,7 @@ fn interrupted_inline_evaluation_does_not_print_its_return_value() -> io::Result
     Ok(())
 }
 
-fn stream_chain(root: &Path, timeout_ms: &str) -> io::Result<Child> {
+fn stream_chain(root: &Path, timeout: &str) -> io::Result<Child> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/process-deadline");
     for file in ["fino.toml", "stream.luau", "finish.luau"] {
         fs::copy(source.join(file), root.join(file))?;
@@ -550,7 +550,7 @@ printf '%s finished\n' "$1"
     Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(root)
         .args(["tasks", "run", "stream"])
-        .env("FINO_DEMO_TIMEOUT_MS", timeout_ms)
+        .env("FINO_DEMO_TIMEOUT", timeout)
         .stdout(fs::File::create(root.join("stdout"))?)
         .stderr(fs::File::create(root.join("stderr"))?)
         .spawn()
@@ -562,7 +562,7 @@ fn project_streams_output_before_the_child_exits() -> io::Result<()> {
     let root = temp.path();
     let hold = root.join("luau.hold");
     fs::write(&hold, "")?;
-    let mut cli = stream_chain(root, "15000")?;
+    let mut cli = stream_chain(root, "15")?;
     let observed = (|| {
         let language = "luau";
         wait_for(|| {
@@ -595,7 +595,7 @@ fn a_timeout_reaps_the_child_and_stops_the_chain() -> io::Result<()> {
     let root = temp.path();
     let hold = root.join(format!("{language}.hold"));
     fs::write(&hold, "")?;
-    let mut cli = stream_chain(root, "1200")?;
+    let mut cli = stream_chain(root, "1.2")?;
     let observed: io::Result<_> = (|| {
         let child = wait_for_child(&root.join(format!("{language}.pid")))?;
         let status = wait_for(|| cli.try_wait())?;

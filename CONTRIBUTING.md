@@ -116,4 +116,4 @@ Open a focused PR with the issue link, the behavior changed and the local checks
 fino scripts/pr-review.luau "$review_checkout" "$pr_number" "$base_sha" "$head_sha"
 ```
 
-The optional fifth and sixth script arguments override the Codex executable and the deadline in milliseconds. On success, record the JSON report’s base, head and findings or explicit clearance in the PR. A nonzero exit means the review did not complete. After substantive fixes, repeat at the new head. [Worked example and prerequisites](docs/agent-tooling-spec.md#run-an-independent-review)
+The optional fifth and sixth script arguments override the Codex executable and the deadline in seconds, at most 1800. On success, record the JSON report’s base, head and findings or explicit clearance in the PR. A nonzero exit means the review did not complete. After substantive fixes, repeat at the new head. [Worked example and prerequisites](docs/agent-tooling-spec.md#run-an-independent-review)

@@ -1,15 +1,18 @@
 //! Rust-owned cleanup around a Luau task scope.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
-    sync::{Arc, Mutex, Weak},
+    rc::{Rc, Weak},
+    sync::Arc,
 };
 
 use mlua::{Error, ErrorContext, Function, Lua, UserData, Value};
 
-use crate::errors::message;
+use crate::{errors::message, event_loop::WakeQueue};
 
-type Cleanup = Box<dyn FnOnce() -> mlua::Result<()> + Send>;
+// Cleanups run on the VM thread, so they can hold that thread's loop sources.
+type Cleanup = Box<dyn FnOnce() -> mlua::Result<()>>;
 
 #[derive(Default)]
 struct Resources {
@@ -18,10 +21,10 @@ struct Resources {
 }
 
 #[derive(Clone)]
-pub(crate) struct ResourceOwner(Arc<Mutex<Option<Resources>>>);
+pub(crate) struct ResourceOwner(Rc<RefCell<Option<Resources>>>, Arc<WakeQueue>);
 
 pub(crate) struct Registration {
-    owner: Weak<Mutex<Option<Resources>>>,
+    owner: Weak<RefCell<Option<Resources>>>,
     id: u64,
 }
 
@@ -29,8 +32,7 @@ impl Drop for Registration {
     fn drop(&mut self) {
         if let Some(owner) = self.owner.upgrade() {
             let removed = owner
-                .lock()
-                .unwrap()
+                .borrow_mut()
                 .as_mut()
                 .and_then(|resources| resources.cleanups.remove(&self.id));
             drop(removed);
@@ -41,29 +43,39 @@ impl Drop for Registration {
 impl UserData for ResourceOwner {}
 
 impl ResourceOwner {
+    fn new() -> mlua::Result<Self> {
+        let queue = WakeQueue::new();
+        Ok(Self(
+            Rc::new(RefCell::new(Some(Resources::default()))),
+            queue,
+        ))
+    }
+
+    /// The scope's fired host events, in the order they fired.
+    pub(crate) fn wake_queue(&self) -> &Arc<WakeQueue> {
+        &self.1
+    }
+
     pub(crate) fn register(
         &self,
-        cleanup: impl FnOnce() -> mlua::Result<()> + Send + 'static,
+        cleanup: impl FnOnce() -> mlua::Result<()> + 'static,
     ) -> mlua::Result<()> {
         self.add(cleanup).map(|_| ())
     }
 
     pub(crate) fn track(
         &self,
-        cleanup: impl FnOnce() -> mlua::Result<()> + Send + 'static,
+        cleanup: impl FnOnce() -> mlua::Result<()> + 'static,
     ) -> mlua::Result<Registration> {
         let id = self.add(cleanup)?;
         Ok(Registration {
-            owner: Arc::downgrade(&self.0),
+            owner: Rc::downgrade(&self.0),
             id,
         })
     }
 
-    fn add(
-        &self,
-        cleanup: impl FnOnce() -> mlua::Result<()> + Send + 'static,
-    ) -> mlua::Result<u64> {
-        let mut state = self.0.lock().unwrap();
+    fn add(&self, cleanup: impl FnOnce() -> mlua::Result<()> + 'static) -> mlua::Result<u64> {
+        let mut state = self.0.borrow_mut();
         let resources = state
             .as_mut()
             .ok_or_else(|| Error::runtime("task resource scope is closed"))?;
@@ -76,7 +88,7 @@ impl ResourceOwner {
     }
 
     fn close(&self) -> mlua::Result<()> {
-        let resources = self.0.lock().unwrap().take().unwrap_or_default();
+        let resources = self.0.borrow_mut().take().unwrap_or_default();
         let mut first_error = None;
         for cleanup in resources.cleanups.into_values().rev() {
             if let Err(error) = cleanup() {
@@ -96,9 +108,7 @@ impl Drop for CloseOnDrop {
 }
 
 pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<Value> {
-    let owner = CloseOnDrop(ResourceOwner(Arc::new(Mutex::new(Some(
-        Resources::default(),
-    )))));
+    let owner = CloseOnDrop(ResourceOwner::new()?);
     let token = lua.create_userdata(owner.0.clone())?;
     let result = run.call::<Value>(token);
     match (result, owner.0.close()) {
@@ -113,11 +123,13 @@ pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
     #[test]
     fn released_registrations_leave_only_live_resources_in_cleanup_order() -> mlua::Result<()> {
-        let owner = ResourceOwner(Arc::new(Mutex::new(Some(Resources::default()))));
+        let owner = ResourceOwner::new()?;
         let observed = Arc::new(Mutex::new(Vec::new()));
         let first = observed.clone();
         owner.register(move || {
@@ -132,7 +144,7 @@ mod tests {
             last.lock().unwrap().push(2);
             Ok(())
         })?;
-        assert_eq!(owner.0.lock().unwrap().as_ref().unwrap().cleanups.len(), 2);
+        assert_eq!(owner.0.borrow().as_ref().unwrap().cleanups.len(), 2);
         owner.close()?;
         assert_eq!(&*observed.lock().unwrap(), &[2, 1]);
         Ok(())
