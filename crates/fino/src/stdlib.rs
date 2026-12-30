@@ -74,8 +74,8 @@ static BYTECODE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/stdlib_b
 /// `@native` gets native code for those alone, which `@fino/http` and
 /// `@fino/task` do for what runs at each request and each task switch.
 ///
-/// A [bundle](crate::bundle) brings its own copy of these modules. The VM loads
-/// that copy, also without native code, and the same for the bundle loader.
+/// A [bundle](crate::bundle) brings its own copy of these modules. The VM treats
+/// that copy the same way, and runs the bundle loader without native code.
 ///
 /// The bytecode is what [`standard_module_compiler`] makes of the sources, so
 /// tracebacks name the same chunks, functions and lines. Give the VM that
