@@ -1,0 +1,62 @@
+job = "Processes and pipelines"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "comments, export, quotes and spaces"
+args = [".env", "sh", "-c", 'printf "[%s]\n" "$HOST" "$PORT" "$TITLE" "$RAW" "$LINK" "$EMPTY" "$KEPT" "$1"', "sh", "a b"]
+env = { HOST = "old", KEPT = "yes" }
+stdout = """
+[localhost]
+[8080]
+[It's a # test]
+[$HOME\\n]
+[http://x/#top]
+[]
+[yes]
+[a b]
+"""
+[case.files]
+".env" = """
+# local settings
+export HOST=localhost
+PORT = 8080   # the web port
+
+TITLE='replaced below' # the last one counts
+TITLE="It's a # test"
+RAW='$HOME\\n'
+LINK=http://x/#top
+EMPTY=
+"""
+
+[[case]]
+name = "line without a value"
+args = [".env", "touch", "ran"]
+files = { ".env" = "HOST=a\nPORT\n" }
+status = 1
+stderr_contains = ".env:2: expected NAME=VALUE"
+
+[[case]]
+name = "open quote"
+args = [".env", "touch", "ran"]
+files = { ".env" = "TITLE=\"My app\n" }
+status = 1
+stderr_contains = ".env:1: TITLE has no closing quote at the end"
+
+[[case]]
+name = "command that fails"
+args = [".env", "sh", "-c", "exit \"$CODE\""]
+files = { ".env" = "CODE=5\n" }
+status = 1
+stderr_contains = "sh failed with status 5"
+
+[[case]]
+name = "no file"
+args = [".env", "true"]
+status = 1
+stderr_contains = ".env"
+
+[[case]]
+name = "no command"
+args = [".env"]
+status = 1
+stderr_contains = "usage: load-env.luau"

@@ -1,0 +1,42 @@
+job = "Git"
+commands = ["git"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "clean, dirty, unpushed, behind and detached"
+args = ["src"]
+files = { "src/notes/a.txt" = "not a repository", "src/file.txt" = "x" }
+setup = [
+    ["git", "init", "--quiet", "--bare", "hub.git"],
+    ["git", "clone", "--quiet", "hub.git", "src/api"],
+    ["git", "-C", "src/api", "commit", "--quiet", "--allow-empty", "-m", "one"],
+    ["git", "-C", "src/api", "push", "--quiet", "-u", "origin", "HEAD"],
+    ["git", "clone", "--quiet", "hub.git", "src/my web"],
+    ["git", "-C", "src/api", "commit", "--quiet", "--allow-empty", "-m", "two"],
+    ["git", "-C", "src/api", "push", "--quiet"],
+    ["git", "clone", "--quiet", "hub.git", "src/same"],
+    ["git", "-C", "src/my web", "commit", "--quiet", "--allow-empty", "-m", "three"],
+    ["git", "-C", "src/my web", "fetch", "--quiet"],
+    ["sh", "-c", "echo x > 'src/my web/new file'; echo x > 'src/my web/other'"],
+    ["git", "init", "--quiet", "src/old"],
+    ["git", "-C", "src/old", "commit", "--quiet", "--allow-empty", "-m", "one"],
+    ["git", "-C", "src/old", "checkout", "--quiet", "--detach"],
+]
+stdout = """
+api                      main                 clean
+my web                   main                 2 changed, 1 to push, 1 behind
+old                      (detached)           no upstream
+same                     main                 clean
+"""
+
+[[case]]
+name = "no repositories"
+files = { "a/b.txt" = "x" }
+status = 1
+stderr_contains = "no Git repositories in ."
+
+[[case]]
+name = "directory that does not exist"
+args = ["src"]
+status = 1
+stderr_contains = "src"

@@ -1,0 +1,60 @@
+job = "Git"
+
+[[case]]
+name = "good subject with a scope and a body"
+args = ["msg"]
+files = { "msg" = "\nfeat(api)!: add trees: and more\n\nWhy.\n# comment\n" }
+
+[[case]]
+name = "72 characters that are not ASCII"
+args = ["msg"]
+files = { "msg" = "fix: ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n" }
+
+[[case]]
+name = "comment in place of the blank line"
+args = ["msg"]
+files = { "msg" = "docs: explain\n# Please enter the commit message\n" }
+
+[[case]]
+name = "merge commit"
+args = ["msg"]
+files = { "msg" = "Merge branch 'main' into topic.\n" }
+
+[[case]]
+name = "every problem at once"
+args = ["msg"]
+files = { "msg" = "feature: this subject is much longer than the limit of seventy-two characters allows.\nbody\n" }
+status = 1
+stderr_contains = """
+feature: this subject is much longer than the limit of seventy-two characters allows.
+  - "feature" is not one of build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test
+  - the subject has 85 characters, and the limit is 72
+  - remove the period at the end of the subject
+  - leave the second line blank
+"""
+
+[[case]]
+name = "no type"
+args = ["msg"]
+files = { "msg" = "Fix the bug\n" }
+status = 1
+stderr_contains = "write the subject as type(scope): text or type: text"
+
+[[case]]
+name = "empty scope"
+args = ["msg"]
+files = { "msg" = "fix(): the bug\n" }
+status = 1
+stderr_contains = "write the subject as type(scope): text or type: text"
+
+[[case]]
+name = "only comments"
+args = ["msg"]
+files = { "msg" = "\n# Please enter the commit message\n" }
+status = 1
+stderr_contains = "the commit message is empty"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: commit-message-check.luau"

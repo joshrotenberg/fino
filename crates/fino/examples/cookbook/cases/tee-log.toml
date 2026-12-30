@@ -1,0 +1,41 @@
+job = "Processes and pipelines"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "shows and saves both streams in order"
+args = ["build.log", "sh", "-c", "echo one; echo two >&2; echo \"$1\"", "sh", "a b"]
+stdout = "one\ntwo\na b\n"
+after = { "build.log" = "one\ntwo\na b\n" }
+
+[[case]]
+name = "replaces an old log"
+args = ["build.log", "true"]
+files = { "build.log" = "old\n" }
+after = { "build.log" = "" }
+
+[[case]]
+name = "more output than one pipe holds"
+args = ["build.log", "cat", "big.txt"]
+files = { "big.txt" = { repeat = "0123456789abcde\n", times = 20000 } }
+stdout = { repeat = "0123456789abcde\n", times = 20000 }
+after = { "build.log" = { repeat = "0123456789abcde\n", times = 20000 } }
+
+[[case]]
+name = "command that fails"
+args = ["build.log", "sh", "-c", "echo broken; exit 2"]
+stdout = "broken\n"
+after = { "build.log" = "broken\n" }
+status = 1
+stderr_contains = "sh failed with status 2, see build.log"
+
+[[case]]
+name = "log in a directory that does not exist"
+args = ["logs/build.log", "touch", "ran"]
+status = 1
+stderr_contains = "logs/build.log"
+
+[[case]]
+name = "no command"
+args = ["build.log"]
+status = 1
+stderr_contains = "usage: tee-log.luau"

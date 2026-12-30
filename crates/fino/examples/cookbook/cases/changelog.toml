@@ -1,0 +1,93 @@
+job = "Git"
+commands = ["git"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "groups the commits since the last tag"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: before the tag"],
+    ["git", "tag", "v1.0.0"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "fix(parser): accept a: b"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: add trees"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat(api)!: drop v1"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "fix: rename a key", "-m", "BREAKING CHANGE: old files need an edit"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "Update the logo"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "chore(deps): bump serde"],
+]
+stdout = """
+## Changes since v1.0.0
+
+### Breaking changes
+
+- rename a key (04e6a01)
+- **api:** drop v1 (8c82dc3)
+
+### Features
+
+- add trees (d6be37d)
+
+### Fixes
+
+- **parser:** accept a: b (ec36758)
+
+### Other
+
+- chore(deps): bump serde (8341384)
+- Update the logo (b08d799)
+"""
+
+[[case]]
+name = "since a given commit"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: two"],
+    ["git", "tag", "v1.0.0"],
+]
+args = ["HEAD~1"]
+stdout = """
+## Changes since HEAD~1
+
+### Features
+
+- two (3b51630)
+"""
+
+[[case]]
+name = "no tag yet"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "docs: start"],
+]
+stdout = """
+## All changes
+
+### Documentation
+
+- start (a2f7b8e)
+"""
+
+[[case]]
+name = "nothing new"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+    ["git", "tag", "v1.0.0"],
+]
+stdout = "## Changes since v1.0.0\n"
+
+[[case]]
+name = "unknown start"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+]
+args = ["v9"]
+status = 1
+stderr_contains = "v9..HEAD"
+
+[[case]]
+name = "outside a repository"
+status = 1
+stderr_contains = "git tag failed: fatal: not a git repository"
