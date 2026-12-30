@@ -44,6 +44,20 @@ status = 1
 stderr_contains = 'b.txt needs a folder "txt", but a file has that name'
 
 [[case]]
+name = "text after a dot that is not an extension"
+args = ["--write", "."]
+files = { "Dr. No notes" = "n", "a. " = "a" }
+platforms = ["linux", "macos"]
+stdout = "moved 0 files\n"
+
+[[case]]
+name = "directory in a repository's own data"
+args = ["--write", "p.git/hooks"]
+files = { "p.git/HEAD" = "ref: refs/heads/main", "p.git/objects/" = "", "p.git/hooks/pre-push.sample" = "x" }
+status = 1
+stderr_contains = "p.git/hooks belongs to Git"
+
+[[case]]
 name = "usage"
 status = 1
 stderr_contains = "usage: organize-by-type.luau"

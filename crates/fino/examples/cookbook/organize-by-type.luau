@@ -1,10 +1,11 @@
 --!strict
 -- fino: script
 -- Move the files of a directory into folders named after their extension.
--- Hidden files, files without an extension and subdirectories stay where they are.
+-- Hidden files, files without an extension and subdirectories stay where they are. An extension
+-- has letters, digits, `_`, `+` and `-` only, and the folder gets its name in lower case.
 -- Nothing is moved without --write, and no file is ever overwritten.
 -- Usage: fino organize-by-type.luau [--write] DIRECTORY
--- Replaces: `for f in *.*; do mkdir -p "${f##*.}" && mv -n "$f" "${f##*.}/"; done` (shell)
+-- Replaces: `for f in *.*; do [ -f "$f" ] && mkdir -p "${f##*.}" && mv -n "$f" "${f##*.}/"; done` (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -19,11 +20,20 @@ if #argv ~= 1 then
     error("usage: organize-by-type.luau [--write] DIRECTORY", 0)
 end
 local directory = argv[1]
+-- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
+local function isGit(directory: string, levels: number): boolean
+    local ok, head = pcall(fs.metadata, ctx, path.join(ctx, directory, "HEAD"))
+    return path.basename(ctx, directory) == ".git" or ok and head ~= nil and fs.metadata(ctx, path.join(ctx, directory, "objects")) ~= nil
+        or levels > 0 and isGit(path.join(ctx, directory, ".."), levels - 1)
+end
+if isGit(directory, 40) then
+    error(`{directory} belongs to Git`, 0)
+end
 
 -- Check the whole plan before the first move, so a clash leaves every file in place.
 local plan: {{name: string, folder: string}} = {}
 for _, entry in fs.list(ctx, directory) do
-    local extension = string.match(entry.name, "^[^.].*%.([^.]+)$")
+    local extension = string.match(entry.name, "^[^.].*%.([%w_+-]+)$")
     if entry.kind == "file" and extension ~= nil then
         local folder = string.lower(extension)
         local existing = fs.metadata(ctx, path.join(ctx, directory, folder))

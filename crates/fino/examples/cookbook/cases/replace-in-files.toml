@@ -42,6 +42,47 @@ status = 1
 stderr_contains = "OLD must not be empty"
 
 [[case]]
+name = "leaves .git, bare repositories and binary files alone"
+args = ["--write", ".", "**/*", "main", "trunk"]
+stdout = ".{sep}a.txt: 1\nreplaced 1 in 1 files\n"
+stderr_contains = "skipped .{sep}b.bin: it is a binary file\nskipped 4 files that belong to Git\n"
+after = { "a.txt" = "trunk" }
+[case.files]
+"a.txt" = "main"
+"b.bin" = { base64 = "bWFpbgA=" }
+"module/.git" = "gitdir: ../main"
+"p.git/HEAD" = "ref: refs/heads/main"
+"p.git/logs/HEAD" = "main"
+"p.git/objects/" = ""
+"p.git/refs/heads/x/main" = "main"
+
+[[case]]
+name = "directory inside a bare repository"
+args = ["--write", "p.git/refs", "**/*", "a", "b"]
+files = { "p.git/HEAD" = "ref: refs/heads/a", "p.git/objects/" = "", "p.git/refs/heads/a" = "a" }
+stdout = "replaced 0 in 0 files\n"
+stderr_contains = "skipped 1 files that belong to Git"
+
+[[case]]
+name = "keeps the index of a repository"
+platforms = ["linux", "macos"]
+args = ["--write", "r", "**/*", "docs", "manual"]
+files = { "r/docs/a.txt" = "a", "r/b.txt" = "docs" }
+setup = [["git", "-C", "r", "init", "--quiet"], ["git", "-C", "r", "add", "."]]
+stdout = "r/b.txt: 1\nreplaced 1 in 1 files\n"
+stderr_contains = "files that belong to Git"
+after = { "r/b.txt" = "manual" }
+
+[[case]]
+name = "read-only file stops it before the first change"
+platforms = ["linux", "macos"]
+args = ["--write", "src", "*", "foo", "foofoo"]
+files = { "src/a" = "foo", "src/b" = "foo", "src/c" = "foo" }
+setup = [["chmod", "444", "src/b"]]
+status = 1
+stderr_contains = "src/b is read-only, so no file was changed"
+
+[[case]]
 name = "usage"
 args = ["--write", "src", "*.txt", "a"]
 status = 1
