@@ -2302,7 +2302,7 @@ In a directory that holds only this script it prints:
 1
 ```
 
-A function reports a failure by raising an error. `pcall` catches it. The error is not always a string: `tostring(err)` gives its message, which can be followed by a stack trace, and `string.split(tostring(err), "\n")[1]` gives the first line.
+A function reports a failure by raising an error. `pcall` catches it. The error is not always a string: `tostring(err)` gives its message, and `print` shows it.
 
 Save an example as `example.luau`, check it with `fino check example.luau` and run it with `fino example.luau`.
 

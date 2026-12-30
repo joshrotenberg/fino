@@ -39,7 +39,7 @@ print(json.encode({"text", 1.5, true, json.null}))
 print(json.encode({}), json.encode(json.array()))
 
 local ok, message = pcall(json.encode, {1, 2, name = "mixed"})
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:
@@ -74,7 +74,7 @@ local release = json.decode('{"name": "fino", "tags": ["luau", "rust"]}') :: Rel
 print(release.name, #release.tags)
 
 local ok, message = pcall(json.decode, '{"name": }')
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:

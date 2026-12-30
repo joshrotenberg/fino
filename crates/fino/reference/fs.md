@@ -52,7 +52,7 @@ print(#fs.read_bounded(ctx, "small.txt", 6))
 local ok, message = pcall(function()
     return fs.read_bounded(ctx, "small.txt", 5)
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 ```text

@@ -37,13 +37,13 @@ print(missing.success, missing.status ~= 0, #assert(missing.stderr) > 0)
 local ok, message = pcall(function()
     return process.run(ctx, {"sleep", "5"}, {timeout = 0.05})
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 print(string.find(tostring(message), ": timeout: ", 1, true) ~= nil)
 
 local started, reason = pcall(function()
     return process.run(ctx, {"no-such-program"})
 end)
-print(started, string.split(tostring(reason), "\n")[1])
+print(started, reason)
 ```
 
 ```text
