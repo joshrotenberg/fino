@@ -3,7 +3,7 @@
 --     tasks COUNT YIELD
 --     tasks timer YIELD
 -- YIELD names one of the yields below. The scoreboard passes the one that
--- yields.json marks as chosen; yield_candidates.py measures all of them.
+-- yields.json marks as chosen; yield_candidates.luau measures all of them.
 -- With eight tasks or fewer the order of the steps is printed as well, which
 -- shows whether every yield really let the other tasks run.
 -- `timer` is the other probe: one task sets a 5 ms timer and then does
