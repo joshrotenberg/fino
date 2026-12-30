@@ -18,16 +18,16 @@ export type Transaction = Statements & {
     -- Commits or rolls back with the rest of the transaction.
     read set_user_version: (Transaction, number) -> (),
 }
--- busy_timeout_ms: how long to wait for a lock held elsewhere. Default 5000, 0 fails at once.
+-- busy_timeout: how many seconds to wait for a lock held elsewhere. Default 5, 0 fails at once.
 -- synchronous: how often SQLite syncs the file to disk. Default "full".
 export type OpenOptions = {
-    read busy_timeout_ms: number?,
+    read busy_timeout: number?,
     read synchronous: ("normal" | "full")?,
 }
 -- The checker rejects a literal that leaves out an optional field when the function has a generic pack (#302).
 -- The extra shapes let a call pass one option without naming the other. Their cost: in a literal that sets
 -- both, the checker accepts a wrong type for one of them. The call then raises an error.
-type OpenArgument = OpenOptions | {read busy_timeout_ms: number?} | {read synchronous: ("normal" | "full")?}
+type OpenArgument = OpenOptions | {read busy_timeout: number?} | {read synchronous: ("normal" | "full")?}
 -- mode "immediate" takes the write lock at the start, so a read followed by a write cannot fail on the lock upgrade.
 export type TransactionOptions = {read mode: ("deferred" | "immediate")?}
 -- busy: another connection holds the lock, retry the whole call. locked: a conflict inside one connection or a shared cache.

@@ -61,6 +61,7 @@ Raises when:
 - the input is larger than 5 MiB (5242880 bytes) or is not a string
 - the result would be larger than 4 MiB (4194304 bytes), so a small input that expands without end is stopped
 - the input is empty, is not gzip data or is cut off
+- other data follows the last member. The error is `gzip.decompress: trailing data after gzip stream`
 - the checksum does not match the contents
 - any other bytes follow the gzip data, zero bytes included
 

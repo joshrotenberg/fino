@@ -24,10 +24,9 @@ A file can export functions instead of using the comment. `fino FILE` calls the 
 A script ends with one of these exit statuses:
 
 - 0 when it reaches its end or returns. A returned value does not change the status, and only a script with a `#!` line prints it.
-- 1 when it raises an error that nothing catches. The message and a stack trace go to standard error. To report a failure, call `error("message", 0)`.
+- 1 when it raises an error that nothing catches. The message and a stack trace go to standard error.
 - 130 when it is interrupted with Ctrl-C on Unix.
-
-A script cannot choose another status, and there is no `os.exit`.
+- The status that it passes to `process.exit(ctx, status, message)`, which can also print a message without a stack trace. [`process`](process.md) describes it. There is no `os.exit`.
 
 - [`host.arguments`](#hostarguments): Returns the context and the arguments it was given, unchanged.
 
@@ -138,4 +137,4 @@ The signatures on this page write these types out in full.
 
 `ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
 
-- `Context`: `ctx.env.get`, `ctx.fs.read`, `ctx.fs.read_bounded`, `ctx.fs.write`, `ctx.fs.write_new`, `ctx.fs.remove_file`, `ctx.fs.symlink`, `ctx.fs.read_link`, `ctx.fs.hard_link`, `ctx.fs.copy_file`, `ctx.fs.copy_dir`, `ctx.fs.move_file`, `ctx.fs.mkdir`, `ctx.fs.rmdir`, `ctx.fs.metadata`, `ctx.fs.list`, `ctx.fs.glob`, `ctx.fs.watch`, `ctx.fs.temp_dir`, `ctx.fs.temp_file`, `ctx.http.request`, `ctx.http.listen`, `ctx.http.websocket`, `ctx.http.listen_websocket`, `ctx.io.read`, `ctx.io.read_line`, `ctx.io.write_line`, `ctx.io.write`, `ctx.io.write_error_line`, `ctx.io.write_error`, `ctx.path.join`, `ctx.path.normalize`, `ctx.path.basename`, `ctx.path.dirname`, `ctx.process.run`, `ctx.process.spawn`, `ctx.process.pipeline`, `ctx.process.spawn_pty`, `ctx.process.exit`, `ctx.process.id`, `ctx.process.parent_id`, `ctx.process.alive`, `ctx.sqlite.with_open`, `ctx.sqlite.with_snapshot`, `ctx.sqlite.with_read_only`, `ctx.sqlite.with_owned_file`, `ctx.sqlite.failure`, `ctx.task.now`, `ctx.task.wait_until`, `ctx.task.with_resources`, `ctx.task.with_timeout`, `ctx.tcp.connect`, `ctx.tcp.listen`
+- `Context`: `ctx.env.get`, `ctx.env.names`, `ctx.fs.read`, `ctx.fs.read_bounded`, `ctx.fs.write`, `ctx.fs.write_new`, `ctx.fs.remove_file`, `ctx.fs.symlink`, `ctx.fs.read_link`, `ctx.fs.hard_link`, `ctx.fs.copy_file`, `ctx.fs.copy_dir`, `ctx.fs.move_file`, `ctx.fs.mkdir`, `ctx.fs.rmdir`, `ctx.fs.metadata`, `ctx.fs.list`, `ctx.fs.glob`, `ctx.fs.watch`, `ctx.fs.temp_dir`, `ctx.fs.temp_file`, `ctx.http.request`, `ctx.http.listen`, `ctx.http.websocket`, `ctx.http.listen_websocket`, `ctx.io.read`, `ctx.io.read_line`, `ctx.io.write_line`, `ctx.io.write`, `ctx.io.write_error_line`, `ctx.io.write_error`, `ctx.path.join`, `ctx.path.normalize`, `ctx.path.basename`, `ctx.path.dirname`, `ctx.process.run`, `ctx.process.spawn`, `ctx.process.pipeline`, `ctx.process.spawn_pty`, `ctx.process.exit`, `ctx.process.id`, `ctx.process.parent_id`, `ctx.process.alive`, `ctx.sqlite.with_open`, `ctx.sqlite.with_snapshot`, `ctx.sqlite.with_read_only`, `ctx.sqlite.with_owned_file`, `ctx.sqlite.failure`, `ctx.task.now`, `ctx.task.wait_until`, `ctx.task.with_resources`, `ctx.task.with_timeout`, `ctx.tcp.connect`, `ctx.tcp.listen`

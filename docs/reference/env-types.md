@@ -13,7 +13,7 @@ local env_types = require("@fino/env-types")
 ### type Context
 
 ```luau
-type Context = {read env: {get: (string) -> string?}}
+type Context = {read env: {get: (string) -> string?, read names: (() -> {string})?}}
 ```
 
 The [env](env.md) page describes the types that its functions use.

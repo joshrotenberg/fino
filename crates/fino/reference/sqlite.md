@@ -23,7 +23,7 @@ Some limits apply to every connection:
 - A statement that changes data cannot return rows, so `RETURNING` does not work. Use `SELECT last_insert_rowid()` for the new id.
 - Foreign keys are enforced.
 - One statement takes at most 32766 parameters, and one string or blob holds at most 1000000000 bytes.
-- When another connection holds a lock, a statement waits up to 5 seconds and then raises `database is locked`. SQLite does not always wait: a transaction that has read and then writes, and `set_journal_mode`, can raise it at once. `busy_timeout_ms` in `sqlite.OpenOptions` changes this time. The whole script waits, including other tasks. `sqlite.failure` recognises the error.
+- When another connection holds a lock, a statement waits up to 5 seconds and then raises `database is locked`. SQLite does not always wait: a transaction that has read and then writes, and `set_journal_mode`, can raise it at once. `busy_timeout` in `sqlite.OpenOptions` changes this time. The whole script waits, including other tasks. `sqlite.failure` recognises the error.
 - `task.with_timeout` stops a statement that runs too long and a wait for a lock.
 - `scope.wait` from `task.scope` raises an error inside the callbacks of this module.
 
@@ -191,7 +191,7 @@ sqlite.with_open(ctx, "visits.db", function(db)
     db:transaction(function()
         -- The transaction holds the write lock, so a second connection cannot write.
         local ok, err = pcall(function()
-            sqlite.with_open(ctx, "visits.db", add, {busy_timeout_ms = 0})
+            sqlite.with_open(ctx, "visits.db", add, {busy_timeout = 0})
         end)
         local failure = sqlite.failure(ctx, err)
         print(ok, failure and failure.kind)
@@ -359,14 +359,14 @@ A connection that can only read, from `with_read_only` and the `validate` callba
 
 Options for `sqlite.with_open` and `sqlite.with_read_only`. An unknown key raises an error. `fino check` refuses a plain `{}` here in strict mode, so leave out empty options or write `local options: sqlite.OpenOptions = {}` first. Do the same for a table with both options, because the checker can miss a wrong value in a table that is written in the call.
 
-- `busy_timeout_ms`: how long a statement waits for a lock that another connection holds, in milliseconds. `0` does not wait. Default 5000.
+- `busy_timeout`: how long a statement waits for a lock that another connection holds, in seconds, with a fraction if you need one. `0` does not wait. Default 5.
 - `synchronous`: how often SQLite waits until the disk has the data. Default `"full"`. `"normal"` waits less often. Use it with the journal mode `"wal"`: the file stays consistent, but a power loss or a crash of the system can undo the last commits. A crash of the script alone loses no commit. In the journal mode `"delete"`, a power loss can in rare cases damage the file. The setting belongs to the connection, so pass it each time.
 
 ## type TransactionOptions
 
 Options for `Connection.transaction`. An unknown key raises an error.
 
-- `mode`: `"immediate"` takes the write lock at the start and waits for it up to `busy_timeout_ms`. Use it for a transaction that reads and then writes. `"deferred"` takes the lock at the first change. After a read, that change can fail at once with `database is locked`, whatever the timeout. Default `"deferred"`.
+- `mode`: `"immediate"` takes the write lock at the start and waits for it up to `busy_timeout`. Use it for a transaction that reads and then writes. `"deferred"` takes the lock at the first change. After a read, that change can fail at once with `database is locked`, whatever the timeout. Default `"deferred"`.
 
 ## type Failure
 

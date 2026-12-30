@@ -14,7 +14,7 @@ The module needs a `fino` that was built with the `mcp` feature, and the `--mcp`
 
 While a request waits for the server, the whole script waits. Other tasks do not run.
 
-On Unix, `fino --mcp mcp serve --root DIRECTORY TOOL...` turns Luau files into a server with one tool for each file, as the examples show. A file returns a `tool` table with the name, description and JSON Schema of the input, and a `run` function. `run` must return a table with string keys. It has five seconds for each call, or the number of milliseconds in the `timeout_ms` field of the `tool` table. A call that takes longer gives the client a result with `isError` set to `true`. The server reads standard input, or listens on a loopback address with `--http 127.0.0.1:0` after `serve`. The examples start `/proc/self/exe`, which on Linux is the `fino` that runs the script. Write `"fino"` instead when it is on your `PATH`.
+On Unix, `fino --mcp mcp serve --root DIRECTORY TOOL...` turns Luau files into a server with one tool for each file, as the examples show. A file returns a `tool` table with the name, description and JSON Schema of the input, and a `run` function. `run` must return a table with string keys. It has five seconds for each call, or the number of seconds in the `timeout` field of the `tool` table, at most 1800. A call that takes longer gives the client a result with `isError` set to `true`. The server reads standard input, or listens on a loopback address with `--http 127.0.0.1:0` after `serve`. The examples start `/proc/self/exe`, which on Linux is the `fino` that runs the script. Write `"fino"` instead when it is on your `PATH`.
 
 - [`mcp.with_stdio`](#mcpwith_stdio): Starts `options.command`, connects to it and calls `use` with a `Client`.
 - [`mcp.with_http`](#mcpwith_http): Connects to the server at `url` and calls `use` with a `Client`, as `mcp.with_stdio` does.
@@ -108,7 +108,7 @@ mcp.with_http<T>(
 
 Connects to the server at `url` and calls `use` with a `Client`, as `mcp.with_stdio` does. It uses the streamable HTTP transport of the protocol.
 
-`url` starts with `http://` or `https://` and has no user name, password or fragment. Fino does not follow redirects and does not use a proxy. There is no way to send your own headers, so a server that needs a token in a header cannot be used. `timeout_ms` can be at most 30000.
+`url` starts with `http://` or `https://` and has no user name, password or fragment. Fino does not follow redirects and does not use a proxy. There is no way to send your own headers, so a server that needs a token in a header cannot be used. `timeout` can be at most 30.
 
 File `words.luau`:
 
@@ -186,7 +186,7 @@ local function connect(command: string, args: mcp.Args)
     local ok, err = pcall(function()
         return mcp.with_stdio(ctx, {command = command, args = args}, function(client)
             return #client.list_tools()
-        end, {timeout_ms = 200})
+        end, {timeout = 0.2})
     end)
     local failure = mcp.failure(ctx, err)
     print(ok, if failure then failure.kind else "other")
@@ -231,7 +231,7 @@ Optional settings for one connection.
 
 Type name in a script: `mcp.Settings`.
 
-- `read timeout_ms: number?`: the time limit for each request in milliseconds, a whole number of 1 or more. It applies to the first exchange with the server, to each call of `list_tools` and to each call of `call_tool`, and not to the connection as a whole. Default 10000.
+- `read timeout: number?`: the time limit for each request in seconds. It is above 0 and can have a fraction. It applies to the first exchange with the server, to each call of `list_tools` and to each call of `call_tool`, and not to the connection as a whole. Default 10000.
 - `read on_progress: ((Progress) -> ())?`: a function that Fino calls when the server reports progress on the current `call_tool`. Updates that arrive close together can be merged, so that you see only the latest. An error in the function ends the call with that error. The function cannot use the same client: that raises an error of the kind `"busy"`.
 
 ### type Tool
@@ -272,7 +272,7 @@ Why an MCP operation failed.
 
 Type name in a script: `mcp.Failure`.
 
-- `kind: "connect" | "transport" | "protocol" | "timeout" | "deadline" | "interrupted" | "invalid" | "runtime" | "busy"`: what went wrong. `"connect"`: the connection could not be set up, for example because the program does not exist. `"transport"`: the connection broke, the program ended, or an HTTP server could not be reached. `"protocol"`: the server answered with an error or with a result that the protocol does not allow. `"timeout"`: a request took longer than `timeout_ms`. `"deadline"`: a time limit around the call ran out, such as that of `task.with_timeout`. `"interrupted"`: the script was asked to stop. `"invalid"`: an argument or a setting is wrong. `"busy"`: `on_progress` used the client. `"runtime"`: the program that embeds Fino cannot run a connection here.
+- `kind: "connect" | "transport" | "protocol" | "timeout" | "deadline" | "interrupted" | "invalid" | "runtime" | "busy"`: what went wrong. `"connect"`: the connection could not be set up, for example because the program does not exist. `"transport"`: the connection broke, the program ended, or an HTTP server could not be reached. `"protocol"`: the server answered with an error or with a result that the protocol does not allow. `"timeout"`: a request took longer than the `timeout` setting. `"deadline"`: a time limit around the call ran out, such as that of `task.with_timeout`. `"interrupted"`: the script was asked to stop. `"invalid"`: an argument or a setting is wrong. `"busy"`: `on_progress` used the client. `"runtime"`: the program that embeds Fino cannot run a connection here.
 - `code: number?`: the JSON-RPC error code from the server. Only the kind `"protocol"` can have one, and it can be `nil` there too.
 - `message: string`: a description for people.
 
