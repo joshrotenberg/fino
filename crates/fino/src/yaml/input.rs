@@ -3,7 +3,7 @@
 //! The scanner keeps every token of a flow collection that may still turn out
 //! to be a mapping key. It has no limit of its own and does not show how much
 //! it holds, so this input counts the tokens it starts.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use saphyr_parser::{Input, StrInput, input::SkipTabs};
 
@@ -39,6 +39,8 @@ pub(super) struct LimitedInput<'input> {
     text: StrInput<'input>,
     tokens: &'input ReadAhead,
     step: Cell<Step>,
+    /// Whether each open bracket is a list.
+    lists: RefCell<Vec<bool>>,
 }
 
 impl<'input> LimitedInput<'input> {
@@ -47,7 +49,24 @@ impl<'input> LimitedInput<'input> {
             text: StrInput::new(text),
             tokens,
             step: Cell::new(Step::Other),
+            lists: RefCell::default(),
         }
+    }
+
+    /// The most tokens that the scanner queues for the one that starts here. A
+    /// `:` also marks the key before it. In a list it makes a map of one pair,
+    /// which has a start and an end.
+    fn weight(&self) -> usize {
+        let mut lists = self.lists.borrow_mut();
+        match self.text.peek() {
+            open @ ('[' | '{') => lists.push(open == '['),
+            ']' | '}' => {
+                lists.pop();
+            }
+            ':' => return if lists.last() == Some(&true) { 4 } else { 2 },
+            _ => {}
+        }
+        1
     }
 }
 
@@ -86,7 +105,7 @@ impl Input for LimitedInput<'_> {
     #[inline]
     fn next_is_z(&self) -> bool {
         if self.step.replace(Step::Other) == Step::AtToken {
-            self.tokens.0.set(self.tokens.0.get() + 1);
+            self.tokens.0.set(self.tokens.0.get() + self.weight());
             if self.tokens.exceeded() {
                 return true;
             }

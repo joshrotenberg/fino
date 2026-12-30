@@ -161,6 +161,20 @@ fn a_collection_in_brackets_has_a_size_limit() -> mlua::Result<()> {
         assert!(error.contains("in brackets has too many items"), "{error}");
         assert!(error.contains(at), "{error}");
     }
+    // A map takes more of the limit, and a pair in a list is a map too.
+    let row = "{a: 1, b: 2},";
+    for (item, accepted) in [(row, 160_000), ("a: 1,", 285_000)] {
+        let source = |items| format!("[{}]", item.repeat(items));
+        assert_eq!(length(source(accepted))?, accepted);
+        let error = decode
+            .call::<Value>(source(accepted + 10_000))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("line 1, column 1: list or map in brackets has too many items"),
+            "{error}"
+        );
+    }
     // The limit is reached before the parser knows where this key starts.
     let error = decode
         .call::<Value>(format!("a: 1\n{}: 2", list(1_000_001)))

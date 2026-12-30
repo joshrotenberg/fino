@@ -46,7 +46,7 @@ Map keys are always strings: the key `1` is `"1"` and the key `true` is `"true"`
 
 The result has the type `yaml.Value`. In strict mode, check the type or cast the result, as the example does.
 
-Raises an error with the line and column for text that is not valid YAML, for the features listed above, for a repeated key or a key that is a list or map, for a list or map in brackets with too many items, for `.inf` and `.nan`, for numbers too large for a float, and for whole numbers beyond plus or minus 9007199254740991. Quote a larger number in the document to read it as text. A document that is empty or has only comments raises an error too, and so does text that is not UTF-8 or is too large.
+Raises an error with the line and column for text that is not valid YAML, for the features listed above, for a repeated key or a key that is a list or map, for a document or a list or map in brackets with too many items, for `.inf` and `.nan`, for numbers too large for a float, and for whole numbers beyond plus or minus 9007199254740991. Quote a larger number in the document to read it as text. A document that is empty or has only comments raises an error too, and so does text that is not UTF-8 or is too large.
 
 Example:
 
