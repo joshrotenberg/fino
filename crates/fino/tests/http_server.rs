@@ -24,12 +24,30 @@ task.scope(ctx, function(scope)
     local server = http.listen(ctx, scope)
     local padded = 0
     local cache = {}
+    local held = {}
     report("url " .. server.url)
     while true do
         local exchange = server.accept()
         if exchange.target == "/cancel" then
             report("cancelling")
             scope.cancel()
+            scope.wait()
+        elseif exchange.target == "/pair" then
+            -- One task answers two requests at once and waits for neither.
+            local first = exchange.respond(200)
+            first.write("one")
+            local other = server.accept().respond(200)
+            other.write("other")
+            other.close()
+            first.write(" two")
+            first.close()
+            continue
+        elseif exchange.target == "/shutdown" then
+            local writer = exchange.respond(200)
+            writer.write("bye")
+            writer.close()
+            server.close()
+            report("shut down")
             scope.wait()
         end
         scope.spawn(function()
@@ -50,6 +68,16 @@ task.scope(ctx, function(scope)
             elseif target == "/abandon" then
                 -- Nothing here answers. The exchange is simply forgotten.
                 exchange = nil :: any
+            elseif target == "/hold" then
+                -- Nothing here answers either, and the exchange lives on.
+                table.insert(held, exchange)
+            elseif target == "/error" then
+                -- The handler fails before it has responded.
+                pcall(function()
+                    local method = exchange.method
+                    exchange = nil :: any
+                    error(method)
+                end)
             elseif target == "/forget" then
                 -- The response starts, and then nothing keeps its writer.
                 exchange.respond(200).write("first")
@@ -145,6 +173,30 @@ task.scope(ctx, function(scope)
                 exchange.headers[1] = nil
                 local writer = exchange.respond(200)
                 writer.write(table.concat(parts, " "))
+                writer.close()
+            elseif target == "/apart" then
+                -- Whether this request's tables are its own and open to
+                -- changes, and whether changes to earlier ones have lasted.
+                local rows = {exchange.headers, table.unpack(exchange.headers)} :: {any}
+                local own = true
+                for _, row in rows do
+                    own = own and not table.isfrozen(row) and table.find(held, row) == nil
+                end
+                local lasting = true
+                for _, row in held do
+                    lasting = lasting and row.value == "changed"
+                end
+                local parts = {}
+                for _, row in rows do
+                    if row.name then
+                        table.insert(parts, `{row.name}={row.value}`)
+                    end
+                    row.name = "changed"
+                    row.value = "changed"
+                    table.insert(held, row)
+                end
+                local writer = exchange.respond(200)
+                writer.write(`{own} {lasting} {table.concat(parts, " ")}`)
                 writer.close()
             elseif target == "/work" then
                 -- The response is complete, and the task keeps the thread.
@@ -428,6 +480,108 @@ fn a_finished_response_leaves_before_its_handler_goes_on_working() {
     send(&mut other, b"GET /second HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(reply(&mut peer).status, 200);
     assert_eq!(reply(&mut other).text(), "GET /second 0:");
+    service.stop();
+}
+
+/// Send each request on its own connection while the server's thread is busy,
+/// so that they are all waiting when it next looks.
+fn arrive_together(service: &Service, targets: &[&str]) -> Vec<BufReader<TcpStream>> {
+    let mut busy = service.connect();
+    send(&mut busy, b"GET /work HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut busy).status, 200);
+    targets
+        .iter()
+        .map(|target| {
+            let mut peer = service.connect();
+            let request = format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n");
+            send(&mut peer, request.as_bytes());
+            peer
+        })
+        .collect()
+}
+
+#[test]
+fn a_batch_is_answered_whatever_becomes_of_each_of_its_requests() {
+    let service = serve(HttpLimits::default());
+    let mut peers = arrive_together(
+        &service,
+        &["/one", "/error", "/hold", "/stream", "/fail", "/last"],
+    );
+    let asked = Instant::now();
+    // The plain ones wait for none of the others.
+    for (index, body) in [(0, "GET /one 0:"), (5, "GET /last 0:")] {
+        let reply = reply(&mut peers[index]);
+        assert_eq!(reply.text(), body);
+        assert!(reply.field("content-length").is_some(), "{}", reply.head);
+    }
+    let stream = reply(&mut peers[3]);
+    assert_eq!((stream.text(), stream.chunks), ("firstsecond", 2));
+    assert_eq!(service.report(), "stream true");
+    let waited = asked.elapsed();
+    assert!(waited < Duration::from_secs(1), "took {waited:?}");
+    // The failed handlers' exchanges end once the collector has been by.
+    assert_eq!(reply(&mut peers[1]).status, 503);
+    assert_eq!(reply(&mut peers[4]).text(), "partial");
+    let waited = asked.elapsed();
+    assert!(waited < Duration::from_secs(5), "took {waited:?}");
+    // The exchange that a handler still holds stays open.
+    let pause = Duration::from_millis(100);
+    peers[2].get_ref().set_read_timeout(Some(pause)).unwrap();
+    let error = peers[2].read(&mut [0; 1]).unwrap_err();
+    assert!(would_wait(&error), "{error}");
+    service.stop();
+}
+
+fn would_wait(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+#[test]
+fn a_response_keeps_its_length_when_its_task_finishes_another_first() {
+    let service = serve(HttpLimits::default());
+    let mut peers = arrive_together(&service, &["/pair", "/other"]);
+    assert_eq!(reply(&mut peers[1]).text(), "other");
+    let first = reply(&mut peers[0]);
+    assert_eq!(first.field("content-length"), Some("7"), "{}", first.head);
+    assert_eq!(first.text(), "one two");
+    service.stop();
+}
+
+#[test]
+fn a_connection_that_ends_in_the_middle_of_a_batch_makes_way_for_another() {
+    let service = serve(HttpLimits::default().with_server_connections(8));
+    let mut peers = arrive_together(
+        &service,
+        &["/work", "/a", "/b", "/c", "/d", "/e", "/f", "/g"],
+    );
+    // The connection that kept the server busy has gone, and its place went
+    // to the last of these. Two more wait for a place.
+    let mut later: Vec<_> = (0..2)
+        .map(|_| {
+            let mut peer = service.connect();
+            send(&mut peer, b"GET /later HTTP/1.1\r\nHost: x\r\n\r\n");
+            peer
+        })
+        .collect();
+    // By now the server works on the first of the batch, with the others
+    // queued. Two of them reset their connections, which it finds out when
+    // it sends the responses, and their places pass to the peers that wait.
+    assert_eq!(reply(&mut peers[0]).status, 200);
+    for index in [4, 2] {
+        let peer = peers.remove(index).into_inner();
+        socket2::SockRef::from(&peer)
+            .set_linger(Some(Duration::ZERO))
+            .unwrap();
+    }
+    for (peer, target) in peers[1..].iter_mut().zip(["/a", "/c", "/e", "/f", "/g"]) {
+        assert_eq!(reply(peer).text(), format!("GET {target} 0:"));
+    }
+    for peer in &mut later {
+        assert_eq!(reply(peer).text(), "GET /later 0:");
+    }
     service.stop();
 }
 

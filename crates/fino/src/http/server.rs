@@ -247,6 +247,9 @@ struct State {
     /// Connections with streamed output to send before the next poll. A
     /// connection is listed once, whatever number of writes it took.
     dirty: Vec<usize>,
+    /// Those among them whose response is finished and waits only for the
+    /// others that will leave with it.
+    finished: Vec<usize>,
     flush_requested: bool,
     /// Response bytes held unsent across all connections.
     output: usize,
@@ -1389,7 +1392,22 @@ impl Server {
         }
     }
 
+    /// End a response, and send it with those held for it.
     fn complete(&self, state: &mut State, id: u64) {
+        self.end(state, id);
+        // Requests that arrived together are answered together. A response
+        // written while its peer is still asleep wakes that peer, which costs
+        // more than the write, and then every later response of the turn
+        // wakes it again. So while the handler has more requests to take,
+        // a finished response waits for the last of them, or for the loop's
+        // next turn if the handler stops to wait first.
+        if state.front().is_none() {
+            self.flush_finished(state);
+        }
+    }
+
+    /// Frame the end of a response and leave it for the next flush.
+    fn end(&self, state: &mut State, id: u64) {
         // The end of a response needs room like the rest of it.
         let more = state.exchange(id).map(|(_, connection)| {
             (connection.unsent() + FRAMING).saturating_sub(connection.counted)
@@ -1440,23 +1458,30 @@ impl Server {
         } else {
             Phase::Closing
         };
-        // Requests that arrived together are answered together. A response
-        // written while its peer is still asleep wakes that peer, which costs
-        // more than the write, and then every later response of the turn
-        // wakes it again. So while the handler has more requests to take,
-        // a finished response waits for the last of them, or for the loop's
-        // next turn if the handler stops to wait first.
         self.request_flush(state, slot);
-        if state.queue.is_empty() {
-            self.flush_dirty(state);
+        state.finished.push(slot);
+    }
+
+    /// Send the finished responses. One that its handler is still writing
+    /// waits for the loop's next turn, by when it may have its length.
+    fn flush_finished(&self, state: &mut State) {
+        // Nothing here ends another response, so the list stays as it is.
+        for index in 0..state.finished.len() {
+            let slot = state.finished[index];
+            // The slot may have passed to another connection since.
+            if matches!(&state.connections[slot], Some(connection) if connection.exchange == 0) {
+                self.forward(state, slot);
+            }
         }
+        state.finished.clear();
     }
 
     /// Send what the connections marked by `request_flush` have gathered.
     fn flush_dirty(&self, state: &mut State) {
-        let mut dirty = std::mem::take(&mut state.dirty);
-        for slot in dirty.drain(..) {
-            let Some(connection) = state.connections.get_mut(slot).and_then(Option::as_mut) else {
+        // Nothing here marks another connection, so the list stays as it is.
+        for index in 0..state.dirty.len() {
+            let slot = state.dirty[index];
+            let Some(connection) = state.connections[slot].as_mut() else {
                 continue;
             };
             // The slot may have passed to another connection since.
@@ -1468,14 +1493,19 @@ impl Server {
                 Phase::Streaming => connection.frame(),
                 _ => {}
             }
-            if connection.sent < connection.out.len() && self.send(state, slot) {
-                // A response that has gone makes way for the next request.
-                self.proceed(state, slot);
+            if connection.blocked() {
+                self.forward(state, slot);
             }
         }
-        // Keep the list's storage for the next turn.
-        if state.dirty.is_empty() {
-            state.dirty = dirty;
+        state.dirty.clear();
+        state.finished.clear();
+    }
+
+    /// Send what a connection has ready. A response that has gone makes way
+    /// for the connection's next request.
+    fn forward(&self, state: &mut State, slot: usize) {
+        if self.send(state, slot) {
+            self.proceed(state, slot);
         }
     }
 
@@ -1861,6 +1891,7 @@ pub(super) fn listen(
             buffered: 0,
             stalled: Vec::new(),
             dirty: Vec::new(),
+            finished: Vec::new(),
             flush_requested: false,
             output: 0,
             full: false,
