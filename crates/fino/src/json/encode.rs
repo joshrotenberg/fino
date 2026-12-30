@@ -1,0 +1,323 @@
+//! Luau values straight to JSON text, read off the raw Luau stack.
+//!
+//! Like the decoder, this writer only answers for values it fully accepts.
+//! On anything else it declines, and the caller reruns the reference path,
+//! which owns every error message and the order errors are found in. It needs
+//! no cycle detection: a cycle runs into the depth limit and declines.
+use std::os::raw::c_int;
+
+use mlua::{Error, Lua, Table, Value, ffi};
+use serde::Serializer as _;
+
+use super::{
+    MAX_BYTES, MAX_DEPTH, MAX_SAFE_INTEGER,
+    marks::{self, Slots},
+};
+use crate::InterruptHandle;
+
+/// Values encoded between two cancellation checks.
+const CHECK_INTERVAL: u32 = 4096;
+/// Slot of the log that marks arrays.
+const LOG: c_int = 1;
+
+const UNICODE: u8 = b'u';
+
+/// The escape letter serde_json writes after a backslash, or zero.
+static ESCAPES: [u8; 256] = {
+    let mut table = [0; 256];
+    let mut byte = 0;
+    while byte < 0x20 {
+        table[byte] = UNICODE;
+        byte += 1;
+    }
+    table[0x08] = b'b';
+    table[0x09] = b't';
+    table[0x0a] = b'n';
+    table[0x0c] = b'f';
+    table[0x0d] = b'r';
+    table[b'"' as usize] = b'"';
+    table[b'\\' as usize] = b'\\';
+    table
+};
+
+/// Whether a byte is ASCII that serde_json writes as it is.
+static PLAIN: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0;
+    while byte < 0x80 {
+        table[byte] = ESCAPES[byte] == 0;
+        byte += 1;
+    }
+    table
+};
+
+struct Encoder<'a> {
+    marks: &'a mut Slots,
+    out: Vec<u8>,
+    until_check: u32,
+    interrupted: Option<Error>,
+}
+
+/// Encode `value`. `None` means the reference path must decide.
+pub(super) fn encode(
+    lua: &Lua,
+    holder: &Table,
+    marks: &mut Slots,
+    value: &Value,
+) -> mlua::Result<Option<Vec<u8>>> {
+    let mut encoder = Encoder {
+        marks,
+        out: Vec::new(),
+        until_check: CHECK_INTERVAL,
+        interrupted: None,
+    };
+    let mut accepted = false;
+    // SAFETY: exec_raw locks this VM and runs the closure in a protected call
+    // whose stack holds the marks and the value. The closure owns
+    // nothing that needs dropping: the output lives in `encoder`, outside the
+    // call. It only reads: raw gets and raw iteration run no metamethods, and
+    // `lua_tolstring` is only applied to strings, so nothing is converted in
+    // place. Every index addresses a slot pushed by raw iteration below the
+    // room reserved with `lua_checkstack`.
+    unsafe {
+        lua.exec_raw::<()>((holder, value), |state| {
+            marks::open(state);
+            // Each nesting level holds one key and one value.
+            accepted = ffi::lua_checkstack(state, 2 * MAX_DEPTH as c_int + 8) != 0
+                && encoder.value(state, 2, 0);
+            ffi::lua_settop(state, 0);
+        })
+    }?;
+    if let Some(error) = encoder.interrupted {
+        return Err(error);
+    }
+    Ok(accepted.then_some(encoder.out))
+}
+
+impl Encoder<'_> {
+    unsafe fn value(&mut self, state: *mut ffi::lua_State, slot: c_int, depth: usize) -> bool {
+        self.until_check -= 1;
+        if self.until_check == 0 {
+            self.until_check = CHECK_INTERVAL;
+            if let Err(error) = InterruptHandle::check_active() {
+                self.interrupted = Some(error);
+                return false;
+            }
+        }
+        // SAFETY: see `encode`.
+        unsafe {
+            match ffi::lua_type(state, slot) {
+                ffi::LUA_TSTRING => return self.string(state, slot),
+                ffi::LUA_TNUMBER => {
+                    if !self.number(ffi::lua_tonumber(state, slot)) {
+                        return false;
+                    }
+                }
+                ffi::LUA_TBOOLEAN => {
+                    self.out
+                        .extend_from_slice(if ffi::lua_toboolean(state, slot) != 0 {
+                            b"true"
+                        } else {
+                            b"false"
+                        })
+                }
+                ffi::LUA_TLIGHTUSERDATA if ffi::lua_tolightuserdata(state, slot).is_null() => {
+                    self.out.extend_from_slice(b"null");
+                }
+                ffi::LUA_TTABLE => return self.table(state, slot, depth),
+                _ => return false,
+            }
+        }
+        self.out.len() <= MAX_BYTES
+    }
+
+    fn number(&mut self, number: f64) -> bool {
+        if !number.is_finite() {
+            return false;
+        }
+        // serde_json's own writers keep the digits identical to the
+        // reference path. Writing to a vector cannot fail.
+        let mut writer = serde_json::Serializer::new(&mut self.out);
+        let written = if number.fract() == 0.0 {
+            if number.abs() > MAX_SAFE_INTEGER as f64 {
+                return false;
+            }
+            writer.serialize_i64(number as i64)
+        } else {
+            writer.serialize_f64(number)
+        };
+        written.is_ok()
+    }
+
+    unsafe fn string(&mut self, state: *mut ffi::lua_State, slot: c_int) -> bool {
+        let mut length = 0;
+        // SAFETY: see `encode`. The slot holds a string, which the stack
+        // keeps alive while its bytes are read.
+        let bytes = unsafe {
+            let data = ffi::lua_tolstring(state, slot, &mut length);
+            std::slice::from_raw_parts(data.cast::<u8>(), length)
+        };
+        if length > MAX_BYTES - self.out.len().min(MAX_BYTES) {
+            return false;
+        }
+        self.out.reserve(length + 2);
+        self.out.push(b'"');
+        // Most strings, and nearly all keys, need neither escapes nor a
+        // UTF-8 check.
+        if bytes.iter().all(|&byte| PLAIN[usize::from(byte)]) {
+            self.out.extend_from_slice(bytes);
+            self.out.push(b'"');
+            return self.out.len() <= MAX_BYTES;
+        }
+        if std::str::from_utf8(bytes).is_err() {
+            return false;
+        }
+        let mut written = 0;
+        for (index, &byte) in bytes.iter().enumerate() {
+            let escape = ESCAPES[byte as usize];
+            if escape == 0 {
+                continue;
+            }
+            self.out.extend_from_slice(&bytes[written..index]);
+            if escape == UNICODE {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                let high = HEX[usize::from(byte >> 4)];
+                let low = HEX[usize::from(byte & 0xf)];
+                self.out
+                    .extend_from_slice(&[b'\\', b'u', b'0', b'0', high, low]);
+            } else {
+                self.out.extend_from_slice(&[b'\\', escape]);
+            }
+            written = index + 1;
+        }
+        self.out.extend_from_slice(&bytes[written..]);
+        self.out.push(b'"');
+        self.out.len() <= MAX_BYTES
+    }
+
+    unsafe fn table(&mut self, state: *mut ffi::lua_State, table: c_int, depth: usize) -> bool {
+        if depth >= MAX_DEPTH {
+            return false;
+        }
+        let (key, value) = (table + 1, table + 2);
+        // SAFETY: see `encode`. Raw iteration pushes a key and a value, which
+        // `lua_settop` removes before the next step.
+        unsafe {
+            let mut cursor = ffi::lua_rawiter(state, table, 0);
+            if cursor < 0 {
+                let marked = self.marked(state, table);
+                self.out
+                    .extend_from_slice(if marked { b"[]" } else { b"{}" });
+                return true;
+            }
+            match ffi::lua_type(state, key) {
+                ffi::LUA_TSTRING => {
+                    // A marked array that gained fields is an error.
+                    if self.marked(state, table) {
+                        return false;
+                    }
+                    self.out.push(b'{');
+                    loop {
+                        if !self.string(state, key) {
+                            return false;
+                        }
+                        self.out.push(b':');
+                        if !self.value(state, value, depth + 1) {
+                            return false;
+                        }
+                        ffi::lua_settop(state, table);
+                        cursor = ffi::lua_rawiter(state, table, cursor);
+                        if cursor < 0 {
+                            break;
+                        }
+                        if ffi::lua_type(state, key) != ffi::LUA_TSTRING {
+                            return false;
+                        }
+                        self.out.push(b',');
+                    }
+                    self.out.push(b'}');
+                }
+                ffi::LUA_TNUMBER => {
+                    // Elements normally arrive in order from the array part.
+                    let start = self.out.len();
+                    let mut index = 1.0;
+                    self.out.push(b'[');
+                    loop {
+                        if ffi::lua_tonumber(state, key) != index {
+                            self.out.truncate(start);
+                            ffi::lua_settop(state, table);
+                            return self.unordered_array(state, table, depth);
+                        }
+                        if !self.value(state, value, depth + 1) {
+                            return false;
+                        }
+                        ffi::lua_settop(state, table);
+                        cursor = ffi::lua_rawiter(state, table, cursor);
+                        if cursor < 0 {
+                            break;
+                        }
+                        if ffi::lua_type(state, key) != ffi::LUA_TNUMBER {
+                            return false;
+                        }
+                        self.out.push(b',');
+                        index += 1.0;
+                    }
+                    self.out.push(b']');
+                }
+                _ => return false,
+            }
+        }
+        self.out.len() <= MAX_BYTES
+    }
+
+    /// An array whose elements sit in the hash part, in no particular order.
+    unsafe fn unordered_array(
+        &mut self,
+        state: *mut ffi::lua_State,
+        table: c_int,
+        depth: usize,
+    ) -> bool {
+        let key = table + 1;
+        let mut count: c_int = 0;
+        let mut highest = 0.0;
+        // SAFETY: see `encode`.
+        unsafe {
+            let mut cursor = ffi::lua_rawiter(state, table, 0);
+            while cursor >= 0 {
+                if ffi::lua_type(state, key) != ffi::LUA_TNUMBER {
+                    return false;
+                }
+                let index = ffi::lua_tonumber(state, key);
+                if !(index >= 1.0 && index.fract() == 0.0) || count == c_int::MAX {
+                    return false;
+                }
+                count += 1;
+                highest = f64::max(highest, index);
+                ffi::lua_settop(state, table);
+                cursor = ffi::lua_rawiter(state, table, cursor);
+            }
+            // Dense means the indices are exactly 1 through `count`.
+            if highest != f64::from(count) {
+                return false;
+            }
+            self.out.push(b'[');
+            for index in 1..=count {
+                if index > 1 {
+                    self.out.push(b',');
+                }
+                ffi::lua_rawgeti_(state, table, index);
+                if !self.value(state, key, depth + 1) {
+                    return false;
+                }
+                ffi::lua_settop(state, table);
+            }
+        }
+        self.out.push(b']');
+        self.out.len() <= MAX_BYTES
+    }
+
+    unsafe fn marked(&mut self, state: *mut ffi::lua_State, table: c_int) -> bool {
+        // SAFETY: see `encode`. The lookup leaves the stack as it found it.
+        unsafe { self.marks.contains(state, LOG, table) }
+    }
+}

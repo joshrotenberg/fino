@@ -1,4 +1,9 @@
 //! JSON over ordinary Luau values, with private weak markers for empty arrays.
+//!
+//! Documents normally take the direct paths in `decode` and `encode`, which
+//! work on the raw Luau stack. Those decline anything they do not fully
+//! accept. The serde_json reference path below then produces the result or,
+//! far more often, the error message.
 use std::{cell::RefCell, collections::HashSet, ffi::c_void, io};
 
 use mlua::{Error, Lua, Table, Value};
@@ -10,31 +15,39 @@ use serde_json::Value as Json;
 
 use crate::{
     InterruptHandle,
-    data_tables::{Shape, array_copy, array_marks, shape},
+    data_tables::{Shape, array_values, shape},
 };
+
+mod decode;
+mod encode;
+mod marks;
+#[cfg(test)]
+mod tests;
 
 pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 127;
 pub(crate) const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
-    let arrays = array_marks(lua, "fino::json_arrays")?;
+    let arrays = marks::holder(lua)?;
     let exports = lua.create_table()?;
     exports.raw_set("null", Value::NULL)?;
     let marks = arrays.clone();
     exports.raw_set(
         "encode",
-        lua.create_function(move |lua, value: Value| lua.create_string(encode(&marks, value)?))?,
+        lua.create_function(move |lua, value: Value| {
+            lua.create_string(encode(lua, &marks, value)?)
+        })?,
     )?;
     let marks = arrays.clone();
     exports.raw_set(
         "is_array",
-        lua.create_function(move |_, value: Value| {
+        lua.create_function(move |lua, value: Value| {
             let Value::Table(table) = value else {
                 return Ok(false);
             };
-            let marked: Option<bool> = marks.raw_get(&table)?;
-            let array = matches!(shape(&table, marked.unwrap_or(false)), Ok(Shape::Array(_)));
+            let marked = marks::contains(lua, &marks, &table)?;
+            let array = matches!(shape(&table, marked), Ok(Shape::Array(_)));
             InterruptHandle::check_active()?;
             Ok(array)
         })?,
@@ -53,16 +66,22 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
             }
             let text = std::str::from_utf8(bytes.as_ref())
                 .map_err(|_| Error::runtime("json.decode: document must be valid UTF-8"))?;
-            let parsed = serde_json::from_str(text);
-            InterruptHandle::check_active()?;
-            let parsed = parsed.map_err(|error| Error::runtime(format!("json.decode: {error}")))?;
-            decode(lua, &marks, parsed)
+            let direct = marks::with(lua, &marks, |slots| {
+                decode::decode(lua, &marks, slots, text.as_bytes())
+            })?;
+            if let Some(value) = direct {
+                InterruptHandle::check_active()?;
+                return Ok(value);
+            }
+            reference_decode(lua, &marks, text)
         })?,
     )?;
     exports.raw_set(
         "array",
         lua.create_function(move |lua, value: Value| {
-            array_copy(lua, value, &arrays, "json.array")
+            let array = array_values(lua, value, "json.array")?;
+            marks::insert(lua, &arrays, &array)?;
+            Ok(array)
         })?,
     )?;
     exports.set_readonly(true);
@@ -71,16 +90,35 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
 
 /// Encode a Luau value using the same shape rules as `@fino/json`.
 pub fn encode_json(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
-    encode(&array_marks(lua, "fino::json_arrays")?, value)
+    encode(lua, &marks::holder(lua)?, value)
 }
 
 /// Convert parsed JSON to Luau, preserving the shape of empty arrays.
 pub fn json_to_luau(lua: &Lua, value: Json) -> mlua::Result<Value> {
-    decode(lua, &array_marks(lua, "fino::json_arrays")?, value)
+    decode(lua, &marks::holder(lua)?, value)
 }
 
-fn encode(arrays: &Table, value: Value) -> mlua::Result<Vec<u8>> {
+fn encode(lua: &Lua, arrays: &Table, value: Value) -> mlua::Result<Vec<u8>> {
+    let direct = marks::with(lua, arrays, |slots| {
+        encode::encode(lua, arrays, slots, &value)
+    })?;
+    if let Some(bytes) = direct {
+        InterruptHandle::check_active()?;
+        return Ok(bytes);
+    }
+    reference_encode(lua, arrays, value)
+}
+
+fn reference_decode(lua: &Lua, arrays: &Table, text: &str) -> mlua::Result<Value> {
+    let parsed = serde_json::from_str(text);
+    InterruptHandle::check_active()?;
+    let parsed = parsed.map_err(|error| Error::runtime(format!("json.decode: {error}")))?;
+    decode(lua, arrays, parsed)
+}
+
+fn reference_encode(lua: &Lua, arrays: &Table, value: Value) -> mlua::Result<Vec<u8>> {
     let state = Encoding {
+        lua,
         arrays,
         active: RefCell::default(),
     };
@@ -121,7 +159,7 @@ fn decode(lua: &Lua, arrays: &Table, value: Json) -> mlua::Result<Value> {
             for (index, item) in values.into_iter().enumerate() {
                 table.raw_set(index + 1, decode(lua, arrays, item)?)?;
             }
-            arrays.raw_set(&table, true)?;
+            marks::insert(lua, arrays, &table)?;
             Ok(Value::Table(table))
         }
         Json::Object(values) => {
@@ -135,6 +173,7 @@ fn decode(lua: &Lua, arrays: &Table, value: Json) -> mlua::Result<Value> {
 }
 
 struct Encoding<'a> {
+    lua: &'a Lua,
     arrays: &'a Table,
     active: RefCell<HashSet<*const c_void>>,
 }
@@ -198,9 +237,10 @@ impl Serialize for Encoded<'_> {
 
 impl Encoded<'_> {
     fn table<S: Serializer>(&self, table: &Table, serializer: S) -> Result<S::Ok, S::Error> {
-        let marked: Option<bool> = self.state.arrays.raw_get(table).map_err(S::Error::custom)?;
+        let marked =
+            marks::contains(self.state.lua, self.state.arrays, table).map_err(S::Error::custom)?;
         let depth = self.depth + 1;
-        let shape = shape(table, marked.unwrap_or(false)).map_err(|error| match error {
+        let shape = shape(table, marked).map_err(|error| match error {
             // `encode` already wraps the Serde error in a runtime error.
             Error::RuntimeError(message) => S::Error::custom(message),
             other => S::Error::custom(other),
