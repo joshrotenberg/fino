@@ -47,5 +47,5 @@ stderr_contains = 'the result would have the column "x_right" twice'
 [[case]]
 name = "usage"
 args = ["a.csv", "b.csv"]
-status = 1
-stderr_contains = "usage: csv-join.luau LEFT RIGHT KEY"
+status = 2
+stderr = "usage: csv-join.luau LEFT RIGHT KEY\n"

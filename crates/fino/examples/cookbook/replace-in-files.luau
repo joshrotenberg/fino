@@ -3,20 +3,22 @@
 -- Replace a text in every file that matches a glob, and show the counts first.
 -- OLD and NEW are plain text, so dots and slashes need no escapes. Binary files, `.git` and
 -- bare repositories are skipped. Every file is read and checked before the first one is written.
+-- Exits with 1 when no file matches, and 2 for wrong usage.
 -- Usage: fino replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW
 -- Replaces: `grep -rlI --exclude-dir=.git --include='*.md' OLD docs | xargs sed -i 's/OLD/NEW/g'` (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local write = argv[1] == "--write"
 if #argv ~= (if write then 5 else 4) then
-    error("usage: replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW", 0)
+    process.exit(ctx, 2, "usage: replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW")
 end
 local directory, glob, old, new = table.unpack(argv, if write then 2 else 1)
-if old == "" then error("OLD must not be empty", 0) end
+if old == "" then process.exit(ctx, 2, "OLD must not be empty") end
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
 local function isGit(place: string, levels: number): boolean
     local ok, head = pcall(fs.metadata, ctx, path.join(ctx, place, "HEAD"))
@@ -46,7 +48,7 @@ for _, file in files do
     end
 end
 if #files == 0 then
-    error(`no file in {directory} matches {glob}`, 0)
+    process.exit(ctx, 1, `no file in {directory} matches {glob}`)
 elseif git > 0 then
     io.write_error_line(ctx, `skipped {git} files that belong to Git`)
 end

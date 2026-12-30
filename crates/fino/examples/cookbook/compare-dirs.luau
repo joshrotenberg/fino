@@ -2,15 +2,17 @@
 -- fino: script
 -- List the files that are only in one of two directories or differ, and fail if there are any.
 -- Files are compared by content and links by their target. Empty directories are ignored.
+-- Exits with 1 when there are differences, and 2 for wrong usage.
 -- Usage: fino compare-dirs.luau LEFT RIGHT
 -- Replaces: `diff -rq LEFT RIGHT` (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-if #argv ~= 2 then error("usage: compare-dirs.luau LEFT RIGHT", 0) end
+if #argv ~= 2 then process.exit(ctx, 2, "usage: compare-dirs.luau LEFT RIGHT") end
 local left, right = argv[1], argv[2]
 -- The kind of everything below a directory that is not a directory, by relative path.
 local function kindsBelow(root: string): {[string]: string}
@@ -56,5 +58,5 @@ for _, file in files do
     io.write_line(ctx, differences[file])
 end
 if #files > 0 then
-    error(`{#files} differences`, 0)
+    process.exit(ctx, 1, `{#files} differences`)
 end

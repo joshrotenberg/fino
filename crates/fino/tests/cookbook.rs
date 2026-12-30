@@ -148,6 +148,30 @@ stderr_contains = "usage:"
     }
 
     #[test]
+    fn more_on_stderr_than_the_exact_text() {
+        let report = with_manifest(
+            "stderr_contains = \"usage:\"",
+            "stderr = \"usage: FROM TO\\n\"",
+        );
+        assert_reports(&report, "stderr is not \"usage: FROM TO\\n\"");
+        assert_reports(&report, "stack traceback:");
+        let script = SCRIPT.replace(
+            "assert(argv[1], \"usage: FROM TO\")",
+            "argv[1] or require(\"@fino/process\").exit(ctx, 2, \"usage: FROM TO\")",
+        );
+        let exact = MANIFEST.replace(
+            "status = 1\nstderr_contains = \"usage:\"",
+            "status = 2\nstderr = \"usage: FROM TO\\n\"",
+        );
+        assert_eq!(failures(&script, Some(&exact)), "");
+        let both = MANIFEST.replace("status = 1", "status = 1\nstderr = \"x\"");
+        assert_reports(
+            &failures(SCRIPT, Some(&both)),
+            "give only one of stderr and stderr_contains",
+        );
+    }
+
+    #[test]
     fn wrong_or_unlisted_files() {
         let report = with_manifest("\"ONE\\n\"", "\"TWO\\n\"");
         assert_reports(&report, "b.txt differs");
@@ -371,8 +395,8 @@ stdout = "fino\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage:"
+status = 2
+stderr = "usage: http-fetch.luau URL FIELD\n"
 "#;
         let report = failures(script, Some(manifest));
         assert_reports(&report, "the case has no reply for GET /other");

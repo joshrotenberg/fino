@@ -6,10 +6,11 @@
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local toml = require("@fino/toml")
 local ctx, argv = host.arguments(...)
 
-local file = assert(argv[1], "usage: config-edit.luau FILE")
+local file = argv[1] or process.exit(ctx, 2, "usage: config-edit.luau FILE")
 local text = fs.read(ctx, file)
 local build = toml.decode(text).build
 if type(build) ~= "number" or build % 1 ~= 0 or build < 0 or build >= 2 ^ 53 - 1 then

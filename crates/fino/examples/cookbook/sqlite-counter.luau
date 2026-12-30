@@ -6,11 +6,13 @@
 -- Replaces: `sqlite3 visits.db "INSERT ... ON CONFLICT DO UPDATE ..."` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local sqlite = require("@fino/sqlite")
 local ctx, argv = host.arguments(...)
 
 local usage = "usage: sqlite-counter.luau DATABASE NAME"
-local database, name = assert(argv[1], usage), assert(argv[2], usage)
+if #argv < 2 then process.exit(ctx, 2, usage) end
+local database, name = argv[1], argv[2]
 
 -- The schema version this script writes. A file starts at 0.
 local SCHEMA = 2

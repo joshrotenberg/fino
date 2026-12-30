@@ -43,3 +43,8 @@ args = ["prices.csv", "kind", "cost"]
 files = { "prices.csv" = "kind,price\n" }
 status = 1
 stderr_contains = "no column named cost"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: csv-group.luau FILE GROUP_COLUMN SUM_COLUMN\n"

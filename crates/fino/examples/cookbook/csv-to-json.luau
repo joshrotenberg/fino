@@ -9,9 +9,10 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-if #argv ~= 1 then error("usage: csv-to-json.luau FILE", 0) end
+if #argv ~= 1 then process.exit(ctx, 2, "usage: csv-to-json.luau FILE") end
 local file = argv[1]
 -- Reads the rows, and fails when a quoted field is never closed and swallows the rest of the file.
 local function read_rows(file: string): {{string}}

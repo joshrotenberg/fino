@@ -20,23 +20,23 @@ stderr_contains = "git log failed: fatal: not a git repository"
 [[case]]
 name = "count of zero"
 args = ["0"]
-status = 1
-stderr_contains = "COUNT must be a positive whole number"
+status = 2
+stderr = "COUNT must be a positive whole number\n"
 
 [[case]]
 name = "fractional count"
 args = ["1.5"]
-status = 1
-stderr_contains = "COUNT must be a positive whole number"
+status = 2
+stderr = "COUNT must be a positive whole number\n"
 
 [[case]]
 name = "infinite count"
 args = ["1e999"]
-status = 1
-stderr_contains = "COUNT must be a positive whole number"
+status = 2
+stderr = "COUNT must be a positive whole number\n"
 
 [[case]]
 name = "count that is not a number"
 args = ["x"]
-status = 1
-stderr_contains = "COUNT must be a positive whole number"
+status = 2
+stderr = "COUNT must be a positive whole number\n"

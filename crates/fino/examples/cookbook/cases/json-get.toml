@@ -23,21 +23,21 @@ name = "position after the last item"
 args = ["order.json", "items.1.name"]
 files = { "order.json" = '{"items":[{"name":"tea"}]}' }
 status = 1
-stderr_contains = "order.json: nothing at items.1\n"
+stderr = "order.json: nothing at items.1\n"
 
 [[case]]
 name = "name used on an array"
 args = ["order.json", "items.name"]
 files = { "order.json" = '{"items":[{"name":"tea"}]}' }
 status = 1
-stderr_contains = "order.json: nothing at items.name"
+stderr = "order.json: nothing at items.name\n"
 
 [[case]]
 name = "invalid JSON"
 args = ["order.json", "items"]
 files = { "order.json" = '{"items":' }
-status = 1
-stderr_contains = "order.json: runtime error: json.decode: EOF while parsing a value at line 1 column 9"
+status = 2
+stderr = "order.json: runtime error: json.decode: EOF while parsing a value at line 1 column 9\n"
 
 [[case]]
 name = "byte order mark"
@@ -48,5 +48,11 @@ stdout = "1\n"
 [[case]]
 name = "usage"
 args = ["order.json"]
-status = 1
-stderr_contains = "usage: json-get.luau FILE PATH"
+status = 2
+stderr = "usage: json-get.luau FILE PATH\n"
+
+[[case]]
+name = "missing file"
+args = ["order.json", "items"]
+status = 2
+stderr = "order.json is not a file\n"

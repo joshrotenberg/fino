@@ -24,5 +24,5 @@ stderr_contains = "a2.txt would replace a.txt"
 [[case]]
 name = "usage"
 args = ["."]
-status = 1
-stderr_contains = "usage: rename-files.luau"
+status = 2
+stderr = "usage: rename-files.luau [--write] DIRECTORY PATTERN REPLACEMENT\n"

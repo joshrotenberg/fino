@@ -8,15 +8,16 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 if #argv ~= 2 then
-    error("usage: split-file.luau FILE LINES", 0)
+    process.exit(ctx, 2, "usage: split-file.luau FILE LINES")
 end
 local file = argv[1]
-local size = tonumber(argv[2])
-if size == nil or size < 1 or size % 1 ~= 0 then
-    error(`LINES must be a whole number from 1, not "{argv[2]}"`, 0)
+local size = tonumber(argv[2]) or 0
+if size < 1 or size % 1 ~= 0 then
+    process.exit(ctx, 2, `LINES must be a whole number from 1, not "{argv[2]}"`)
 end
 
 -- Cut the text instead of joining lines, so that every byte and line ending stays the same.
