@@ -155,7 +155,7 @@ nil
 
 A connection to one server. Its functions work only until the callback ends and raise after that.
 
-- `list_tools`: asks the server for its tools and returns all of them. Fino follows the pages of a long list.
+- `list_tools`: asks the server for its tools and returns all of them. Fino follows the pages of a long list. Raises when a schema holds a number that `Result` does not allow.
 - `call_tool(name, arguments)`: calls a tool and returns its result. `arguments` is a table with string keys, or `{}` for none, and must be a value that `json.encode` accepts. A tool that fails, or a server that rejects the arguments, usually gives a result with `isError` set to `true`. Raises when the server answers with a protocol error, as `fino mcp serve` does for an unknown tool.
 
 ## type Options
@@ -195,7 +195,7 @@ A tool that a server offers.
 What a tool returned.
 
 - `isError`: `true` when the tool failed. The reason is in `content`. Otherwise `false` or `nil`.
-- `structuredContent`: the result as a table, or `nil` when the tool gives none. Its fields have the type `unknown`, so check or cast them.
+- `structuredContent`: the result as a table, or `nil` when the tool gives none. Its fields have the type `unknown`, so check or cast them. A result with an integer beyond plus or minus 9007199254740991, or with any whole number beyond 64 bits, raises an error.
 - `content`: the result as a list of parts for a language model. A text part has the fields `type = "text"` and `text`.
 
 ## type Failure
