@@ -16,20 +16,23 @@ fino check --json -e 'local unused = 1; return 2'
 
 ## Find and fix a type error
 
-With `fino` on your `PATH`, use a POSIX shell to create a strict Luau file in a scratch directory and check it.
-
-<!-- sample: fails=1 -->
+With `fino` on your `PATH`, use a POSIX shell to create a strict Luau file in a scratch directory.
 
 ```sh
-check_dir=$(mktemp -d) && (
-    cd "$check_dir" || exit 1
-    cat > main.luau <<'LUA'
+check_dir=$(mktemp -d)
+cat > "$check_dir/main.luau" <<'LUA'
 --!strict
 local count: number = "42"
 return count
 LUA
-    fino check main.luau
-)
+```
+
+Check it.
+
+<!-- sample: fails=1 -->
+
+```sh
+(cd "$check_dir" && fino check main.luau)
 ```
 
 The quotes make `"42"` a string. The annotation on `count` requires a number. Fino exits `1` and points to the opening quote on stderr.
@@ -81,12 +84,24 @@ Luau accepts a table with extra fields where a table type is expected. Fino's ch
 
 Most providers also reject the key when the script runs. `tcp.connect`, the `mcp` functions and the settings of `@fino/lua-wrapper-host` ignore it, so for them this check is the only warning. `tcp.connect(ctx, scope, host, port, {ssl = true})` connects without TLS, because the option is `tls`.
 
+<!-- before
+--!strict
+-- fino: script
+local process = require("@fino/process")
+local host = require("@fino/host")
+local ctx, argv = host.arguments(...)
+-->
+<!-- sample: name=main.luau check=1 -->
+
 ```luau
 process.run(ctx, argv, {timeout = 1000})
 ```
 
+<!-- sample: stderr -->
+
 ```text
 main.luau:6:25: TypeError: Unknown option 'timeout'. Did you mean 'timeout_ms'? Accepted options: cwd, env, input, max_output, stderr, stdout, timeout_ms
+...
 ```
 
 The check covers a table literal with a known option type: a call argument, a nested option table, an annotated local such as `local options: process.RunOptions = {...}`, a return value with an annotated type, and either branch of an `if` expression. The check does not cover:
@@ -101,8 +116,21 @@ Cast the literal with `:: any` to skip the check, for a host whose provider acce
 
 In a strict file, a name that a standard module does not export is reported with the module and the closest export.
 
+<!-- sample: name=main.luau check=1 -->
+
+```luau
+--!strict
+-- fino: script
+local io = require("@fino/io")
+local ctx = require("@fino/host").arguments(...)
+io.write_lin(ctx, "hello")
+```
+
+<!-- sample: stderr -->
+
 ```text
 main.luau:5:1: TypeError: Module '@fino/io' has no 'write_lin'. Did you mean 'write_line'?
+...
 ```
 
 [Diagnostic tests](../crates/fino/tests/check_stdlib.rs)

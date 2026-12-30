@@ -86,7 +86,7 @@ if fino is None:
     raise SystemExit("Install Fino and put it on PATH")
 runner = Path(fino).absolute()
 signal.signal(signal.SIGALRM, timed_out)
-with TemporaryDirectory(dir="/tmp") as cwd:
+with TemporaryDirectory() as cwd:
     proc = Popen([runner, "repl", "--stdio", "--jsonrpc"], cwd=cwd,
                  stdin=PIPE, stdout=PIPE)
     try:

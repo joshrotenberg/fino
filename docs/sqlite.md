@@ -152,16 +152,58 @@ On POSIX, `sqlite.with_owned_file(ctx, path, validate, use)` runs a callback on 
 
 The journal fixture writes the page and its cursor in the same transaction. The failed run inserts one event before it hits a duplicate key. Its cursor update and that first insert roll back together. Each command below starts a new process. The source is synthetic and exposes stable cursors across restarts.
 
-<!-- sample: checkout keep-going -->
+<!-- sample: checkout -->
 
 ```sh
 cargo build --locked -p fino --features sqlite
 fixture=crates/fino/examples/sqlite-agent-journal.luau
 target/debug/fino "$fixture" seed journal.sqlite3
-target/debug/fino "$fixture" fail journal.sqlite3   # Expected duplicate-key error
-target/debug/fino "$fixture" replay journal.sqlite3 # Cursor 2, events 1 and 2
-target/debug/fino "$fixture" resume journal.sqlite3 # Reads after cursor 2 and saves cursor 4
-target/debug/fino "$fixture" replay journal.sqlite3 # Cursor 4, events 1 through 4
+```
+
+<!-- sample: output -->
+
+```text
+saved cursor 2 from 0
+```
+
+The next run fails on the duplicate key.
+
+<!-- sample: checkout fails=1 -->
+
+```sh
+target/debug/fino "$fixture" fail journal.sqlite3
+```
+
+<!-- sample: stderr -->
+
+```text
+UNIQUE constraint failed: events.run_id, events.sequence
+stack traceback:
+...
+```
+
+The journal still has cursor 2 and events 1 and 2. A resumed run reads after cursor 2 and saves cursor 4.
+
+<!-- sample: checkout -->
+
+```sh
+target/debug/fino "$fixture" replay journal.sqlite3
+target/debug/fino "$fixture" resume journal.sqlite3
+target/debug/fino "$fixture" replay journal.sqlite3
+```
+
+<!-- sample: output -->
+
+```text
+cursor 2 running
+1 started
+2 text planning
+saved cursor 4 from 2
+cursor 4 succeeded
+1 started
+2 text planning
+3 text resumed
+4 finished succeeded
 ```
 
 [Runnable journal fixture](../crates/fino/examples/sqlite-agent-journal.luau) · [Cross-process test](../crates/fino/tests/sqlite.rs)

@@ -111,7 +111,15 @@ A status such as 404 is a normal result, so the script checks it.
 <!-- sample: fails=1 -->
 
 ```sh
-fino fetch.luau "$url/coffee" 2> error.txt
+fino fetch.luau "$url/coffee"
+```
+
+<!-- sample: stderr -->
+
+```text
+runtime error: http://127.0.0.1:.../coffee returned status 404
+stack traceback:
+...
 ```
 
 ## Follow redirects

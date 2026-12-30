@@ -130,15 +130,38 @@ If Git is still running when you press **Ctrl-C**, the REPL cancels the command 
 
 Set `stdout` or `stderr` to `"inherit"` to send that stream directly to the host's OS descriptor as the child writes. Each stream defaults to `"capture"`. The Luau task runs a shell command with a deadline, then the dependent task reports completion. [Luau script](../../crates/fino/examples/process-deadline/stream.luau)
 
-<!-- sample: checkout fails=1 -->
+<!-- sample: checkout -->
 
 ```sh
 cd crates/fino/examples/process-deadline
 fino tasks run stream
+```
+
+<!-- sample: output -->
+
+```text
+luau started
+luau finished
+chain finished
+```
+
+The child prints its start lines, waits a second, and prints its finish line before the next task. With a shorter deadline, the start lines still arrive live. The deadline stops that task and the command exits with status 1 before the completion task runs.
+
+<!-- sample: same-directory fails=1 -->
+
+```sh
 FINO_DEMO_TIMEOUT_MS=200 fino tasks run stream
 ```
 
-In the first run, the child prints its start lines, waits a second, and prints its finish line before the next task. In the second, the child's start lines still arrive live. The deadline stops that task and the command exits with status 1 before the completion task runs.
+<!-- sample: stderr -->
+
+```text
+luau stderr
+project task "luau"
+ctx.process.run: timeout: exceeded 200 ms deadline
+stack traceback:
+...
+```
 
 `timeout_ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](../../crates/fino/tests/unix_process.rs)
 

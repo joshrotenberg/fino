@@ -23,12 +23,12 @@ print(#lines)
 fino check total.luau
 ```
 
-The function is called `read_lines`, so the checker rejects the script. The report gives the file, line and column. The message continues with a list of the keys that exist, left out here.
+The function is called `read_lines`, so the checker rejects the script. The report gives the file, line and column, and the closest name.
 
 <!-- sample: stderr -->
 
 ```text
-total.luau:7:15: TypeError: Key 'read_line' not found in table ...
+total.luau:7:15: TypeError: Module '@fino/fs' has no 'read_line'. Did you mean 'read_lines'?
 local lines = fs.read_line(ctx, "prices.txt")
               ^
 ```
@@ -53,20 +53,55 @@ done
 exit "$status"
 ```
 
-The directory has the faulty `total.luau` and a correct script that is checked after it.
+Add a correct script that is checked after the faulty `total.luau`. The result is still a failure.
+
+```sh
+printf -- '--!strict\nprint("ok")\n' > zebra.luau
+```
 
 <!-- sample: fails=1 -->
 
 ```sh
-printf -- '--!strict\nprint("ok")\n' > zebra.luau
 sh check-all.sh
 ```
 
 <!-- sample: stderr -->
 
 ```text
-total.luau:7:15: TypeError: Key 'read_line' not found in table ...
+total.luau:7:15: TypeError: Module '@fino/fs' has no 'read_line'. Did you mean 'read_lines'?
+...
 ```
+
+## Find a wrong option
+
+A misspelled option in a call is an error too.
+
+<!-- sample: file=pause.luau check=1 -->
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+process.run(ctx, {"sleep", "1"}, {timeout = 1000})
+```
+
+<!-- sample: fails=1 -->
+
+```sh
+fino check pause.luau
+```
+
+<!-- sample: stderr -->
+
+```text
+pause.luau:7:35: TypeError: Unknown option 'timeout'. Did you mean 'timeout_ms'? Accepted options: cwd, env, input, max_output, stderr, stdout, timeout_ms
+...
+```
+
+The checker sees the options only where it knows the type of the table, such as in the call. If you build the table in a variable first, declare its type: `local options: process.RunOptions = {timeout_ms = 1000}`. Most modules also reject an unknown option when the script runs. `tcp.connect` and the `mcp` functions ignore it. With `{ssl = true}` in place of `{tls = true}`, `tcp.connect` connects without encryption. [Checked options](../check-diagnostics.md#option-keys-and-module-functions)
 
 ## Say what a value is
 
@@ -98,7 +133,4 @@ end
 
 [Check diagnostics](../check-diagnostics.md) describes the JSON report for editors and CI. [Editor definitions](../editor-definitions.md) sets up completion. A file that loads `@fino/mcp` needs `fino --mcp check FILE`.
 
-## Limits
-
-- The strict checker can accept unknown keys in inline filesystem option tables. The disk provider rejects them at runtime before changing any files or directories. [Filesystem options](../filesystem-operations.md#option-tables)
-- The runner embeds Luau 0.748 and its analyzer. [Analyzer contract](../runtime-plan.md#runtime-contracts)
+The runner embeds Luau 0.748 and its analyzer. [Analyzer contract](../runtime-plan.md#runtime-contracts)

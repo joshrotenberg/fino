@@ -49,6 +49,12 @@ assert(type(port) == "number")
 print(port + 1)
 ```
 
+<!-- sample: output -->
+
+```text
+8081
+```
+
 Local dates, local times, local date-times and offset date-times become strings with the exact spelling in the source, including fractional seconds and offsets. Integers must be within ±9,007,199,254,740,991. Floats use binary64 precision and accept TOML's explicit infinities and NaNs. A finite literal that overflows binary64 raises an error. Use `pcall` to catch decode errors. Syntax diagnostics include a 1-based line and column when the parser supplies a location. [CLI and embedding tests](../../crates/fino/tests/toml.rs) · [Pinned runtime comparison](../runtime-compatibility.md#toml-decoding)
 
 ## Write a configuration

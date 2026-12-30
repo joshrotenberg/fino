@@ -205,8 +205,6 @@ print(fs.metadata(ctx, kept) == nil)
 true
 ```
 
-## Limits
-
-The strict checker can accept unknown keys in inline filesystem option tables. The disk provider rejects them at runtime before changing any files or directories. [Filesystem options](../filesystem-operations.md#option-tables)
+`fino check` reports a misspelled option such as `{recursiv = true}` when the table is written in the call. The function also raises an error for it when the script runs, before it changes anything. [Find a wrong option](checking.md#find-a-wrong-option)
 
 [Example programs that read and summarize files](repository-examples.md)

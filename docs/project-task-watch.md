@@ -16,7 +16,7 @@ Paste this block to create two nested projects in a temporary directory. The par
     /*) ;;
     *) runner=$PWD/$runner ;;
   esac
-  demo=$(mktemp -d /tmp/fino-watch.XXXXXXXX)
+  demo=$(mktemp -d "${TMPDIR:-/tmp}/fino-watch.XXXXXXXX")
   trap 'rm -rf "${demo:?}"' 0
   trap 'exit 130' INT
 

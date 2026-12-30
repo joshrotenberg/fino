@@ -13,7 +13,7 @@ cargo +1.100.1 build --release --locked -p fino --bin fino --features mcp,sqlite
 
 The binary is `target/release/fino`. Copy it to a directory on your `PATH`, for example `~/.local/bin`. The rest of this book calls it `fino`.
 
-The binary needs no other files from the checkout. On Linux it uses the C and C++ libraries of the system: glibc, `libstdc++` and `libgcc_s`. It needs a glibc at least as new as the symbols it was linked against, so build on the oldest distribution you want to support. A debug build made on Ubuntu 24.04 needs glibc 2.39. Alpine Linux has no glibc, so such a build does not run there. Run `ldd` on the binary to list the libraries.
+The binary needs no other files from the checkout. On x86-64 Linux it uses two libraries of the system, `libc` and `libm`, which are parts of glibc. It needs a glibc about as new as that of the system it was built on. A debug build made on Ubuntu 24.04 asks for version 2.39, so it does not start on a distribution with an older one. Alpine Linux has no glibc, so such a build does not run there. Build on the oldest distribution you want to support, and run `ldd` on the binary to list the libraries.
 
 ```sh
 fino --version
