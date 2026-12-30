@@ -15,7 +15,8 @@ task.scope(ctx, function(scope)
         if exchange.target == "/json" then
             content_type, body = "application/json", json.encode({message = "Hello, World!"})
         end
-        -- Responding raises when the client has already gone; keep serving.
+        -- At f9ac92e, responding raises when the client has already gone, and an
+        -- uncaught error ends the server. Drop the pcall once it no longer raises.
         pcall(function()
             local writer = exchange.respond(200, {
                 {name = "content-type", value = content_type},
