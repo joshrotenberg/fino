@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import scoreboard
+import yield_candidates
 from scoreboard import Row, Runtime, rank, suite_summary
 
 
@@ -590,6 +591,71 @@ class LoadTest(unittest.TestCase):
         busy = scoreboard.cpu_seconds_busy()
         self.assertTrue(busy is None or busy > 0)
         self.assertGreaterEqual(scoreboard.cpu_seconds_own(), 0.0)
+
+
+class TaskYieldTest(unittest.TestCase):
+    YIELDS = json.loads((scoreboard.PROGRAMS / "tasks" / "yields.json").read_text())
+
+    def test_interleaved(self):
+        good = "a1,a2,a3,b1,b2,b3,c1,c2,c3".split(",")
+        self.assertTrue(scoreboard.interleaved(good, 3))
+        self.assertTrue(scoreboard.interleaved("a1,a2,a3,b3,b1,b2,c2,c3,c1".split(","), 3))  # any order within a step
+        # A yield that returns at once runs every task to its end before the next starts.
+        self.assertFalse(scoreboard.interleaved("a1,b1,c1,a2,b2,c2,a3,b3,c3".split(","), 3))
+        self.assertFalse(scoreboard.interleaved("a1,a2,a3,b1,c1,b2,b3,c2,c3".split(","), 3))
+        self.assertFalse(scoreboard.interleaved(good[:-1], 3))  # a task that never finished
+        self.assertFalse(scoreboard.interleaved(good + ["c3"], 3))
+        self.assertFalse(scoreboard.interleaved([""], 3))
+
+    def test_every_chosen_yield_is_a_candidate_that_may_win(self):
+        entries = {name: entry for name, entry in self.YIELDS.items() if name != "about"}
+        self.assertEqual(set(entries), {"fino", "lune", "lute", "zune", "bun", "node"})
+        for name, entry in entries.items():
+            self.assertIn(entry["chosen"], entry["candidates"], name)
+            self.assertNotIn(entry["chosen"], entry.get("excluded", {}), name)
+            self.assertLessEqual(set(entry.get("excluded", {})), set(entry["candidates"]), name)
+            self.assertEqual("note" in entry, not entry.get("zero_delay", True), name)
+
+    def test_every_program_implements_every_candidate(self):
+        files = {"fino": "fino.luau", "lune": "lune.luau", "lute": "lute.luau", "zune": "zune.luau", "bun": "js.mjs",
+                 "node": "js.mjs"}
+        for name, file in files.items():
+            source = (scoreboard.PROGRAMS / "tasks" / file).read_text()
+            for candidate in self.YIELDS[name]["candidates"]:
+                self.assertRegex(source, rf"(?m)^\s+{candidate}(: | = )", (name, candidate))
+
+    def test_the_fino_program_yields_the_documented_way(self):
+        self.assertEqual(self.YIELDS["fino"]["candidates"][self.YIELDS["fino"]["chosen"]], "scope.wait()")
+        source = (scoreboard.PROGRAMS / "tasks" / "fino.luau").read_text()
+        self.assertIn("wait = scope.wait,", source)
+        self.assertNotIn("coroutine.yield", source)
+
+    def test_task_yield(self):
+        choice = scoreboard.task_yield(self.YIELDS, runtime("fino-candidate", "fino"))
+        self.assertEqual((choice["name"], choice["code"], choice["zero_delay"]), ("wait", "scope.wait()", True))
+        lune = scoreboard.task_yield(self.YIELDS, runtime("lune"))
+        self.assertFalse(lune["zero_delay"])
+        self.assertTrue(lune["note"])
+        self.assertIsNone(scoreboard.task_yield(self.YIELDS, runtime("seal")))
+
+    def test_fastest(self):
+        fastest = yield_candidates.fastest
+        self.assertEqual(fastest({"wait": (0.036, 4.7), "defer": (0.023, 2.4)}), "defer")
+        # Within 5% at 16,000 tasks: the time at 1,000,000 decides.
+        self.assertEqual(fastest({"defer": (0.0232, 2.42), "deferSelf": (0.0242, 2.16), "wait": (0.036, 4.7)}), "deferSelf")
+        self.assertEqual(fastest({"a": (0.100, None), "b": (0.104, 3.0)}), "b")  # a did not finish a million
+        self.assertEqual(fastest({"a": (0.100, None), "b": (0.102, None)}), "a")
+        self.assertEqual(fastest({"a": (None, None), "b": (0.5, None)}), "b")
+        self.assertIsNone(fastest({"a": (None, None)}))
+        self.assertIsNone(fastest({}))
+
+    def test_a_choice_is_wrong_only_on_enough_launches(self):
+        beaten = yield_candidates.beaten
+        self.assertTrue(beaten({"low": 0.036, "n": 7}, {"low": 0.021, "n": 7}))
+        self.assertFalse(beaten({"low": 0.0208, "n": 7}, {"low": 0.0200, "n": 7}))  # within 5%
+        # One 55 s launch each on a shared machine: 9% apart is not evidence.
+        self.assertFalse(beaten({"low": 57.14, "n": 1}, {"low": 52.29, "n": 1}))
+        self.assertFalse(beaten({"low": None, "n": 0}, {"low": None, "n": 0}))  # neither finished
 
 
 class WordsTest(unittest.TestCase):

@@ -1,0 +1,68 @@
+{
+  "about": "The yields each tasks program offers, by name, and the one the scoreboard uses. `chosen` is the fastest candidate that goes through the runtime's scheduler, as yield_candidates.py measures it; README.md records the measurement. `excluded` candidates are measured but cannot be chosen, for the reason given. `zero_delay: false` with a `note` marks a runtime whose chosen yield is not a zero-delay one.",
+  "fino": {
+    "chosen": "wait",
+    "candidates": {
+      "wait": "scope.wait()",
+      "wait0": "scope.wait(0)"
+    }
+  },
+  "lune": {
+    "chosen": "wait",
+    "zero_delay": false,
+    "note": "task.wait() sleeps about 1 ms: Lune has no faster yield",
+    "candidates": {
+      "wait": "task.wait()",
+      "wait0": "task.wait(0)",
+      "defer_spawn": "task.defer(task.spawn, coroutine.running()) coroutine.yield()",
+      "defer_resume": "task.defer(coroutine.resume, coroutine.running()) coroutine.yield()",
+      "defer_self": "task.defer(coroutine.running()) coroutine.yield()"
+    }
+  },
+  "lute": {
+    "chosen": "defer_self",
+    "candidates": {
+      "wait": "task.wait()",
+      "wait0": "task.wait(0)",
+      "defer_self": "task.defer(coroutine.running()) coroutine.yield()",
+      "deferSelf": "task.deferSelf()"
+    }
+  },
+  "zune": {
+    "chosen": "defer_self",
+    "candidates": {
+      "wait": "task.wait()",
+      "wait0": "task.wait(0)",
+      "defer_self": "task.defer(coroutine.running()) coroutine.yield()",
+      "delay0": "task.delay(0, coroutine.running()) coroutine.yield()"
+    }
+  },
+  "bun": {
+    "chosen": "immediate",
+    "candidates": {
+      "microtask": "await null",
+      "immediate": "await new Promise((resolve) => setImmediate(resolve))",
+      "timeout0": "await new Promise((resolve) => setTimeout(resolve, 0))",
+      "next_tick": "await new Promise((resolve) => process.nextTick(resolve))",
+      "scheduler_yield": "await scheduler.yield()"
+    },
+    "excluded": {
+      "microtask": "microtask queue: no turn of the event loop",
+      "next_tick": "nextTick queue: no turn of the event loop"
+    }
+  },
+  "node": {
+    "chosen": "immediate",
+    "candidates": {
+      "microtask": "await null",
+      "immediate": "await new Promise((resolve) => setImmediate(resolve))",
+      "timeout0": "await new Promise((resolve) => setTimeout(resolve, 0))",
+      "next_tick": "await new Promise((resolve) => process.nextTick(resolve))",
+      "scheduler_yield": "await scheduler.yield()"
+    },
+    "excluded": {
+      "microtask": "microtask queue: no turn of the event loop",
+      "next_tick": "nextTick queue: no turn of the event loop"
+    }
+  }
+}

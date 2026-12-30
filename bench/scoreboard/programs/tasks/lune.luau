@@ -1,24 +1,44 @@
--- Spawn N tasks that each yield to the scheduler twice, then count them.
+-- Spawn COUNT tasks that each yield to the scheduler twice, then count them.
+--     tasks COUNT YIELD
+-- YIELD names one of the yields below. The scoreboard passes the one that
+-- yields.json marks as chosen; yield_candidates.py measures all of them.
+-- With eight tasks or fewer the order of the steps is printed as well, which
+-- shows whether every yield really let the other tasks run.
 local process = require("@lune/process")
 local task = require("@lune/task")
-local count = assert(tonumber(process.args[1]), "usage: tasks COUNT")
 
--- A zero-delay yield: go to the back of the scheduler's queue and come back
--- on its next pass. Lune's task.wait() is not one (it sleeps about 1 ms), and
--- task.defer does not resume the thread that calls it, so the resume is a
--- deferred task.spawn of this thread.
-local function yield()
-    task.defer(task.spawn, coroutine.running())
-    coroutine.yield()
-end
+local yields = {
+    wait = task.wait,
+    wait0 = function()
+        task.wait(0)
+    end,
+    defer_spawn = function()
+        task.defer(task.spawn, coroutine.running())
+        coroutine.yield()
+    end,
+    defer_resume = function()
+        task.defer(coroutine.resume, coroutine.running())
+        coroutine.yield()
+    end,
+    defer_self = function()
+        task.defer(coroutine.running())
+        coroutine.yield()
+    end,
+}
+local count = assert(tonumber(process.args[1]), "usage: tasks COUNT YIELD")
+local yield = assert(yields[process.args[2]], "usage: tasks COUNT YIELD")
 
+local trace = if count <= 8 then {} else nil
 local done = 0
 local finished
 local started = os.clock()
-for _ = 1, count do
+for index = 1, count do
     task.spawn(function()
+        if trace then table.insert(trace, "a" .. index) end
         yield()
+        if trace then table.insert(trace, "b" .. index) end
         yield()
+        if trace then table.insert(trace, "c" .. index) end
         done += 1
         if done == count then
             finished = os.clock()
@@ -29,3 +49,6 @@ while not finished do
     task.wait(0.001)
 end
 print(string.format("done=%d seconds=%.6f", done, finished - started))
+if trace then
+    print("order=" .. table.concat(trace, ","))
+end

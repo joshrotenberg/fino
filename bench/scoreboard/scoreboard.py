@@ -626,6 +626,7 @@ class Context:
     problems: list[str] = field(default_factory=list)
     load: Load = field(default_factory=Load)
     unsupported: dict = field(default_factory=dict)
+    task_yields: dict = field(default_factory=dict)
     upstream: dict | None = None
     upstream_filter: str | None = None
 
@@ -987,13 +988,55 @@ def http_once(ctx: Context, wrk: str, runtime: Runtime, script: Path, test: str,
 # Tasks, VM micro loops, JSON, files and processes
 
 
+def interleaved(order: list[str], count: int) -> bool:
+    """True when `order` is the trace of COUNT tasks that each made the steps
+    a, b and c, with every first step before any second one and every second
+    before any third. That is what a yield through the scheduler gives: at
+    each of its two yields a task lets all the others run."""
+    steps = sorted(f"{step}{index}" for step in "abc" for index in range(1, count + 1))
+    return sorted(order) == steps and [name[0] for name in order] == sorted(name[0] for name in order)
+
+
+def task_yield(yields: dict, runtime: Runtime) -> dict | None:
+    """The yield yields.json chooses for a runtime: {"name", "code", "zero_delay", "note"}."""
+    entry = yields.get("fino" if runtime.role == "fino" else runtime.id)
+    if entry is None:
+        return None
+    return {"name": entry["chosen"], "code": entry["candidates"][entry["chosen"]],
+            "zero_delay": entry.get("zero_delay", True), "note": entry.get("note", "")}
+
+
 def group_tasks(ctx: Context) -> None:
-    for count, label in ((16_000, "16,000"), (1_000_000, "1,000,000")):
-        row = ctx.row(f"tasks-{count}", "tasks", f"Spawn {label} tasks", "s", "lower",
-                      f"each task yields twice; in-script time, median of {plural(ctx.settings.task_reps, 'launch')},"
-                      f" {ctx.settings.task_timeout:g} s limit")
-        measure_program(ctx, "tasks", [count], [Metric(row, "seconds")], {"done": str(count)},
-                        ctx.settings.task_reps, ctx.settings.task_timeout)
+    yields = json.loads((PROGRAMS / "tasks" / "yields.json").read_text())
+    rows = [ctx.row(f"tasks-{count}", "tasks", f"Spawn {count:,} tasks", "s", "lower",
+                    f"each task yields twice; in-script time, median of {plural(ctx.settings.task_reps, 'launch')},"
+                    f" {ctx.settings.task_timeout:g} s limit") for count in (16_000, 1_000_000)]
+    chosen = {}
+    for runtime in ctx.runtimes:
+        script = find_program(runtime, ctx.stage, "tasks")
+        if script is None:
+            continue  # measure_program records why
+        choice = task_yield(yields, runtime)
+        if choice is None:
+            for row in rows:
+                row.mark(runtime.id, "failed", "programs/tasks/yields.json chooses no yield for this runtime")
+            continue
+        chosen[runtime.id] = choice["name"]
+        ctx.task_yields[runtime.id] = choice
+        if not choice["zero_delay"]:
+            for row in rows:
+                row.notes[runtime.id] = choice["note"]
+        # Three tasks, traced: the row is a time only if the yield is a real one.
+        trace = run_program(runtime, script, [3, choice["name"]], 30, ctx.stage)
+        order = trace.values.get("order", "").split(",")
+        if trace.status != "ok" or trace.values.get("done") != "3" or not interleaved(order, 3):
+            reason = trace.reason or f"with three tasks the steps ran in the order {trace.values.get('order', '(none printed)')}"
+            log(f"  tasks {runtime.id}: the yield `{choice['code']}` did not interleave the tasks: {reason}")
+            for row in rows:
+                row.mark(runtime.id, "failed", f"the yield `{choice['code']}` did not interleave three tasks: {reason}")
+    for row, count in zip(rows, (16_000, 1_000_000)):
+        measure_program(ctx, "tasks", lambda runtime: [count, chosen[runtime.id]], [Metric(row, "seconds")],
+                        {"done": str(count)}, ctx.settings.task_reps, ctx.settings.task_timeout)
 
 
 def group_vm(ctx: Context) -> None:
@@ -1459,6 +1502,19 @@ def build_settings(args) -> Settings:
     return settings
 
 
+def stage_programs(work: Path, described: list[dict]) -> Path:
+    """Copy the programs into the work directory, with a `.luaurc` that holds
+    the aliases the runtimes need, and return the copy."""
+    SCRUB.extend([str(work) + "/", str(HERE) + "/"])
+    stage = work / "programs"
+    shutil.copytree(PROGRAMS, stage)
+    aliases = {}
+    for entry in described:
+        aliases.update(entry.get("aliases", {}))
+    (stage / ".luaurc").write_text(json.dumps({"aliases": aliases}, indent=2))
+    return stage
+
+
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
     if args.render:
@@ -1514,14 +1570,7 @@ def main(argv: list[str]) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="work-", dir=args.out.resolve()))
     try:
-        SCRUB.extend([str(work) + "/", str(HERE) + "/"])
-        stage = work / "programs"
-        shutil.copytree(PROGRAMS, stage)
-        aliases = {}
-        for entry in described:
-            aliases.update(entry.get("aliases", {}))
-        (stage / ".luaurc").write_text(json.dumps({"aliases": aliases}, indent=2))
-
+        stage = stage_programs(work, described)
         ctx = Context(settings, runtimes, manifest, cache, work, stage, args.offline)
         ctx.upstream_filter = args.upstream_filter
         ctx.unsupported = json.loads((PROGRAMS / "unsupported.json").read_text())
@@ -1586,6 +1635,7 @@ def main(argv: list[str]) -> int:
         "references": manifest["references"],
         "held_back_rule": manifest["held_back"],
         "notes": ctx.notes,
+        "task_yields": ctx.task_yields,
         "http_error_limit": HTTP_ERROR_LIMIT,
         "unexpected_failures": failures,
     }

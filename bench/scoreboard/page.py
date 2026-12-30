@@ -638,6 +638,21 @@ def method(results: dict) -> str:
         f' tasks {settings["task_reps"]}, with a {settings["task_timeout"]:g} s limit; Luau suite'
         f' {settings["bench_launches"]}×{settings["bench_inner_runs"]}.',
     ]
+    yields = results.get("task_yields") or {}
+    if yields:
+        names = {runtime["id"]: column_title(runtime) for runtime in results["runtimes"]}
+        parts = []
+        for runtime_id, choice in yields.items():
+            caveat = f' ({escape(choice["note"])})' if not choice["zero_delay"] else ""
+            parts.append(f'{escape(names.get(runtime_id, runtime_id))} <code>{escape(choice["code"])}</code>{caveat}')
+        items.append('In the tasks rows every task yields to the scheduler twice. Each runtime uses the fastest yield'
+                     ' it offers that lets all the other tasks run, as measured by <code>yield_candidates.py</code>;'
+                     ' three traced tasks check that before the row is timed. ' + "; ".join(parts) + '.')
+    baselines = [runtime for runtime in results["runtimes"] if runtime.get("baseline")]
+    if baselines:
+        items.append(f'{escape(column_title(baselines[0]))} was named as the baseline with <code>--baseline</code>: a'
+                     ' reference build that is not under test. It alone among the Fino columns can have a known'
+                     ' failure.')
     items.extend(escape(note) for note in results["notes"])
     return f'<h2>Method</h2><ul>{"".join(f"<li>{item}</li>" for item in items)}</ul>'
 
