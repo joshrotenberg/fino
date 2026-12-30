@@ -58,3 +58,27 @@ stderr_contains = "the commit message is empty"
 name = "usage"
 status = 1
 stderr_contains = "usage: commit-message-check.luau"
+
+[[case]]
+name = "message with the diff of git commit -v"
+args = ["msg"]
+files = { "msg" = "fix: verbose\n# On branch main\n# ------------------------ >8 ------------------------\n# Do not modify the line above.\ndiff --git a/a b/a\n+two\n" }
+
+[[case]]
+name = "real hook with git commit -v"
+platforms = ["linux", "macos"]
+args = ["msg"]
+files = { "msg" = "fix: x\n", "a.txt" = "one\n" }
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "add", "a.txt"],
+    ["sh", "-c", "mkdir -p .git/hooks; printf '#!/bin/sh\nexec \"%s\" \"%s\" \"$1\"\n' \"$0\" \"$1\" > .git/hooks/commit-msg; chmod +x .git/hooks/commit-msg", "{fino}", "{script}"],
+    ["sh", "-c", "GIT_EDITOR='sh -c \"{ echo fix: verbose; tail -n +2 \\\"\\$0\\\"; } > m; mv m \\\"\\$0\\\"\"' git commit --quiet -v"],
+]
+
+[[case]]
+name = "scope with a space, which the changelog cannot read"
+args = ["msg"]
+files = { "msg" = "fix(a b): the bug\n" }
+status = 1
+stderr_contains = "write the subject as type(scope): text or type: text"

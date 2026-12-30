@@ -12,9 +12,13 @@ local ctx, argv = host.arguments(...)
 local file = assert(argv[1], "usage: commit-message-check.luau MESSAGE_FILE")
 local types = {"build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"}
 
--- Git removes comment lines and blank lines at the start after this hook, so skip them here.
+-- Git removes # comment lines and blank lines at the start after this hook, so skip them here.
 local lines: {string} = {}
 for _, line in fs.read_lines(ctx, file) do
+    -- With `git commit -v` the diff follows this line. It is not a part of the message.
+    if string.match(line, "^# %-+ >8 %-+$") then
+        break
+    end
     if string.sub(line, 1, 1) ~= "#" and (#lines > 0 or string.match(line, "%S")) then
         table.insert(lines, line)
     end
@@ -30,7 +34,7 @@ end
 
 local problems: {string} = {}
 local kind, middle, text = string.match(subject, "^(%a+)([^:]*): (.*)$")
-if kind == nil or not (string.match(middle or "", "^!?$") or string.match(middle or "", "^%([^()]+%)!?$")) then
+if kind == nil or not (string.match(middle or "", "^!?$") or string.match(middle or "", "^%([^()%s]+%)!?$")) then
     table.insert(problems, "write the subject as type(scope): text or type: text")
 else
     if table.find(types, kind) == nil then
@@ -50,7 +54,6 @@ end
 if string.match(lines[2] or "", "%S") then
     table.insert(problems, "leave the second line blank")
 end
-
 if #problems > 0 then
     io.write_error_line(ctx, `{subject}\n  - {table.concat(problems, "\n  - ")}`)
     error("the commit message needs a change", 0)
