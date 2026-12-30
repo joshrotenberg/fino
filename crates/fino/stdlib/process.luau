@@ -100,6 +100,13 @@ type LivePty = LiveControl & {
 export type PtyContext = {
     read process: {read spawn_pty: ((owner: unknown, Args, PtyOptions?) -> LivePty)?},
 }
+export type IdentityContext = {
+    read process: {
+        read id: (() -> number)?,
+        read parent_id: (() -> number?)?,
+        read alive: ((pid: number) -> boolean)?,
+    },
+}
 
 local POLL_INTERVAL = 0.005
 
@@ -277,4 +284,29 @@ local function spawnPty(ctx: PtyContext, scope: task.Scope, argv: Args, options:
     })
 end
 
-return {run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline, spawn_pty = spawnPty}
+-- The process id of the program running this script. In an embedded VM, that is the host.
+local function id(ctx: IdentityContext): number
+    local lookup = assert(ctx.process.id, "process provider does not support process id lookup")
+    return lookup()
+end
+
+-- The process id of the parent. It is nil when the parent is outside this process's PID namespace.
+-- After the parent exits, the system assigns another one. Raises an unsupported error on Windows.
+local function parentId(ctx: IdentityContext): number?
+    local lookup = assert(ctx.process.parent_id, "process provider does not support parent process lookup")
+    return lookup()
+end
+
+-- Whether a process with this id exists now, including one of another user. The system reuses ids,
+-- so true does not prove that it is the process you saw earlier. An exited child counts as alive
+-- until its parent reaps it. A pid that is not a positive whole number in the system's range raises
+-- an error. Raises an unsupported error on Windows.
+local function alive(ctx: IdentityContext, pid: number): boolean
+    local lookup = assert(ctx.process.alive, "process provider does not support process liveness lookup")
+    return lookup(pid)
+end
+
+return {
+    run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline, spawn_pty = spawnPty,
+    id = id, parent_id = parentId, alive = alive,
+}

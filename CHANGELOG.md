@@ -17,6 +17,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - A [cookbook](crates/fino/examples/cookbook) of ten everyday scripts.
 - `HttpLimits` and `install_http_with_limits` in the Rust embedding API. A host sets how many connections an `http.listen` server keeps, its read, idle and write timeouts, and how many response bytes it holds for peers that have not taken them. [HTTP](docs/http.md#the-listener)
 - An optional `events` table on a custom task clock, through which a provider wakes the task that waits for it. [Task scheduler](docs/task-scheduler.md)
+- `fino help` prints the usage text, like `fino --help`.
 
 ### Changed
 
