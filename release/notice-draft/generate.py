@@ -45,6 +45,7 @@ SOURCE_SUFFIXES = {".rs", ".c", ".cpp", ".cc", ".h", ".hpp", ".s", ".inc"}
 COPYRIGHT = re.compile(r"\bcopyright\s*(?:\(c\)|©|\d{4}|(?-i:[A-Z][a-z]))|©\s*\d{4}", re.I)
 LEGAL = re.compile(r"permission is hereby|redistribution and use|public domain|"
                    r"spdx-license-identifier|creativecommons.org/public-?domain", re.I)
+OWN_SOURCE_TERMS = re.compile(r"licensed under|copyright\s*:", re.I)
 LEADING_COMMENT = re.compile(r"\s*(/\*.*?\*/|(?:(?:[ \t]*(?://|# |; )[^\n]*)(?:\n|$))+)", re.S)
 ASM_DIRECTIVE = re.compile(r"\s*#[ \t]*(?:include|if|ifdef|ifndef|elif|else|endif|"
                            r"define|undef|pragma|error)\b[^\n]*(?:\n|$)")
@@ -97,11 +98,16 @@ def run(command, env):
     return subprocess.check_output(command, cwd=ROOT, env=env, text=True).strip()
 
 
-def verify_own_native_sources():
-    """Fino's own C++ needs no notice. Reject third-party code that is pasted into it."""
+def verify_own_native_sources(inputs):
+    """Fino's own C++ needs no notice. Reject third-party code that is added beside it."""
+    known = {path for entry in inputs["workspace"].values() for path in entry["checkout_inputs"]["paths"]}
+    for path in sorted((ROOT / "vendor").iterdir()):
+        name = path.relative_to(ROOT).as_posix()
+        if name not in known:
+            raise ValueError(f"{name} has no entry in inputs.json")
     for path in source_files(ROOT / "crates/fino/native"):
         text = path.read_text(encoding="utf-8")
-        if COPYRIGHT.search(text) or LEGAL.search(text):
+        if COPYRIGHT.search(text) or LEGAL.search(text) or OWN_SOURCE_TERMS.search(text):
             raise ValueError(f"third-party terms in {path.relative_to(ROOT)}: add a notice entry for them")
 
 
@@ -590,7 +596,7 @@ def main():
         inputs = json.loads((HERE / "inputs.json").read_bytes())
         for entry in inputs["workspace"].values():
             verify_native_sources(entry["checkout_inputs"])
-        verify_own_native_sources()
+        verify_own_native_sources(inputs)
         curated_texts = load_curated_texts()
         packages = {}
         results = {}

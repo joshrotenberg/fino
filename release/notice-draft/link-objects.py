@@ -65,21 +65,23 @@ def read_lld_map(path):
 
 ROOT = Path(__file__).resolve().parents[2]
 # The C++ sources that crates/fino/build.rs compiles into Fino's own package.
-FINO_NATIVE = {path.stem for tree in ("vendor/luau-analysis", "crates/fino/native")
-               for path in (ROOT / tree).rglob("*.cpp")}
+FINO_NATIVE = Counter(path.stem for tree in ("vendor/luau-analysis", "crates/fino/native")
+                      for path in (ROOT / tree).rglob("*.cpp"))
 
 
-def owner(name, cargo):
+def owner(name, cargo, unused):
     archive, sep, member = name.partition(".rlib(")
     if sep:
         path = archive + ".rlib"
         # Whole-program optimization links a copy without the Rust objects.
         package = cargo.get(path) or cargo.get(Path(path).name)
         if package:
-            source = member.removesuffix(".o)").partition("-")[2]
-            if (package.startswith("fino@") and not member.endswith(".rcgu.o)")
-                    and source not in FINO_NATIVE):
-                package += f"({member}"
+            if package.startswith("fino@") and not member.endswith(".rcgu.o)"):
+                # A second object of the same name comes from another source file.
+                source = member.removesuffix(".o)").partition("-")[2]
+                unused[source] -= 1
+                if unused[source] < 0:
+                    package += f"({member}"
             return "cargo", package
         if "/rustlib/" in path:
             return "rust-sysroot", Path(archive).name.split("-")[0].removeprefix("lib")
@@ -147,9 +149,10 @@ def main():
     with args.map.open("rb") as stream:
         apple = stream.readline().startswith(b"# Path:")
     objects, live = (read_apple_map if apple else read_lld_map)(args.map)
+    unused = FINO_NATIVE.copy()
     totals = defaultdict(lambda: [0, 0, 0])
     for index, name in objects.items():
-        counts = totals[owner(name, cargo)]
+        counts = totals[owner(name, cargo, unused)]
         counts[0] += 1
         counts[1] += index in live
         counts[2] += live[index]

@@ -20,9 +20,9 @@ Each lane retains its revision, runtime report, link map, native dependencies,
 and installed runner and standalone measurements. It fails when a linked package
 or static archive has no entry in the notices. On Linux the map names only the
 packages with C, C++ or assembly code; the generator requires a text for every
-package in the target graph and every procedural macro. After both lanes pass, the workflow verifies their
-archive digests and stores both archives and one `SHA256SUMS` as a workflow
-artifact. Windows has its own compatibility lane in the
+package in the target graph and every procedural macro. After both lanes pass,
+the workflow verifies their archive digests and stores both archives and one
+`SHA256SUMS` as a workflow artifact. Windows has its own compatibility lane in the
 [runtime qualification workflow](../.github/workflows/runtime-qualification.yml).
 
 ## Local rehearsal
