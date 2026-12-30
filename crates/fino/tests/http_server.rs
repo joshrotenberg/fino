@@ -23,6 +23,7 @@ local ctx = ...
 task.scope(ctx, function(scope)
     local server = http.listen(ctx, scope)
     local padded = 0
+    local cache = {}
     report("url " .. server.url)
     while true do
         local exchange = server.accept()
@@ -80,6 +81,43 @@ task.scope(ctx, function(scope)
                         break
                     end
                 end
+                writer.close()
+            elseif string.sub(target, 1, 6) == "/heap/" then
+                -- A live heap of small tables, as an application cache is,
+                -- about a megabyte to a bucket. The collector marks a table
+                -- in one step, so one table of them all would be one pause.
+                for bucket = 1, tonumber(string.sub(target, 7)) :: number do
+                    local items = {}
+                    for index = 1, 6000 do
+                        items[index] = {id = index, name = `item {bucket} {index}`, tags = {index, bucket}}
+                    end
+                    cache[bucket] = items
+                end
+                local writer = exchange.respond(200)
+                writer.write(tostring(collectgarbage("count") // 1024))
+                writer.close()
+            elseif string.sub(target, 1, 7) == "/gauge/" then
+                -- The most CPU the thread used between two turns of a task
+                -- that wakes every few milliseconds.
+                local worst = 0
+                local last = cpu()
+                local stop = os.clock() + tonumber(string.sub(target, 8)) :: number
+                while os.clock() < stop do
+                    scope.wait(0.003)
+                    local now = cpu()
+                    worst = math.max(worst, now - last)
+                    last = now
+                end
+                local writer = exchange.respond(200)
+                writer.write(tostring(worst))
+                writer.close()
+            elseif string.sub(target, 1, 7) == "/quiet/" then
+                -- The CPU the thread uses while this response stays open.
+                local writer = exchange.respond(200)
+                writer.write("cpu ")
+                local before = cpu()
+                scope.wait(tonumber(string.sub(target, 8)) :: number)
+                writer.write(tostring(cpu() - before))
                 writer.close()
             elseif target == "/idle" then
                 local before = cpu()
@@ -921,6 +959,57 @@ fn the_head_the_body_and_an_idle_connection_each_have_their_own_time() {
     assert_eq!(late.field("connection"), Some("close"));
     let waited = until_closed(&mut peer);
     assert!(waited < Duration::from_secs(5), "{waited:?}");
+    service.stop();
+}
+
+#[test]
+fn a_dropped_exchange_is_found_on_a_large_heap_without_a_pause() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /heap/300 HTTP/1.1\r\nHost: x\r\n\r\n");
+    let heap: usize = reply(&mut peer).text().parse().unwrap();
+    assert!(heap >= 200, "a heap of {heap} MB");
+
+    // Watch the thread's longest turn while an exchange is dropped.
+    let mut gauge = service.connect();
+    send(&mut gauge, b"GET /gauge/5 HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut dropped = service.connect();
+    let asked = Instant::now();
+    send(&mut dropped, b"GET /abandon HTTP/1.1\r\nHost: x\r\n\r\n");
+    // Other requests are served all the while.
+    let mut slowest = Duration::ZERO;
+    while asked.elapsed() < Duration::from_secs(4) {
+        let sent = Instant::now();
+        send(&mut peer, b"GET /meanwhile HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(reply(&mut peer).status, 200);
+        slowest = slowest.max(sent.elapsed());
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(reply(&mut dropped).status, 503);
+    let waited = asked.elapsed();
+    assert!(waited < Duration::from_secs(8), "{waited:?}");
+    // Collecting the whole heap at once takes the thread for far longer.
+    let worst: f64 = reply(&mut gauge).text().parse().unwrap();
+    assert!(
+        worst <= 0.05,
+        "one turn used {worst} s of CPU, a request waited {slowest:?}"
+    );
+    service.stop();
+}
+
+#[test]
+fn an_open_response_on_a_large_heap_costs_no_collection() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    send(&mut peer, b"GET /heap/300 HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut peer).status, 200);
+    // A stream held open is not a request waiting for its answer, so the
+    // listener leaves the collector alone. One pass over this heap would
+    // take several times the allowance.
+    send(&mut peer, b"GET /quiet/4 HTTP/1.1\r\nHost: x\r\n\r\n");
+    let quiet = reply(&mut peer);
+    let used: f64 = quiet.text().strip_prefix("cpu ").unwrap().parse().unwrap();
+    assert!(used <= 0.05, "an open response cost {used} s of CPU");
     service.stop();
 }
 

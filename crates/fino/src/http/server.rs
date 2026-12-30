@@ -52,10 +52,18 @@ pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 // small buffer makes a slow reader's progress show at short intervals, and
 // bounds what a peer that stops reading holds outside the process.
 const SEND_BUFFER: usize = 128 * 1024;
-// An exchange that stays unanswered this long may have been dropped by its
+// A request that stays unanswered this long may have been dropped by its
 // handler, which only the collector can tell. See `Server::collect`.
 const COLLECT_FIRST: Duration = Duration::from_secs(1);
 const COLLECT_LIMIT: Duration = Duration::from_secs(60);
+// The collector is then run in slices this long, this far apart. Nothing
+// waits on it for longer than a slice, or than the collector's largest single
+// step, which is the marking of the largest table.
+const COLLECT_SLICE: Duration = Duration::from_millis(1);
+const COLLECT_PAUSE: Duration = Duration::from_millis(3);
+// A value dropped while a cycle is under way can outlive that cycle, so the
+// slices go on until the collector has finished this many.
+const COLLECT_CYCLES: u8 = 2;
 const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 // Expired connections are collected in batches at most this often.
@@ -236,6 +244,10 @@ struct State {
     collect: Option<Instant>,
     collect_after: Duration,
     period: u32,
+    /// Cycles the collector has yet to finish for the listener, and when
+    /// its next slice runs.
+    cycles: u8,
+    slice: Option<Instant>,
     date: (u64, [u8; 29]),
     scratch: Box<[u8; SCRATCH]>,
     /// The listener's place among the provider's workers, until it closes.
@@ -518,7 +530,7 @@ impl Server {
     }
 
     fn arm_timer(&self, state: &State) {
-        let next = [state.sweep, state.accept_retry, state.collect]
+        let next = [state.sweep, state.accept_retry, state.collect, state.slice]
             .into_iter()
             .flatten()
             .min();
@@ -969,31 +981,35 @@ impl Server {
         }
     }
 
-    /// Find exchanges whose handler dropped them. Luau frees their guards
-    /// only when it collects, which an idle VM never does, so an exchange
-    /// that has stayed open for a whole period makes the listener ask for a
-    /// collection. The periods double while such an exchange stays open, so
-    /// a long response costs a collection ever more rarely.
+    /// Find requests whose handler dropped them unanswered. Luau frees
+    /// their guards only when it collects, which a VM that allocates little
+    /// rarely does, so a request that has waited for its response through a
+    /// whole period makes the listener run the collector, a slice at a time.
+    /// The periods double while such a request waits, so a handler that
+    /// takes long to respond costs this ever more rarely. A response that
+    /// has started is left to the VM's own collections: it is either a
+    /// stream the script holds open or one it dropped, and its peer has an
+    /// answer either way. Returns whether a request has waited.
     fn collect(&self, state: &mut State, now: Instant) -> bool {
         if !state.collect.is_some_and(|at| at <= now) {
             return false;
         }
         let period = state.period;
         state.period = period.wrapping_add(1);
-        let mut open = false;
+        let mut waiting = false;
         let mut lasting = false;
         for connection in state.connections.iter().flatten() {
-            if connection.exchange != 0 {
-                open = true;
+            if connection.phase == Phase::Pending {
+                waiting = true;
                 lasting |= connection.period != period;
             }
         }
         if lasting {
             state.collect_after = (state.collect_after * 2).min(COLLECT_LIMIT);
-        } else if !open {
+        } else if !waiting {
             state.collect_after = COLLECT_FIRST;
         }
-        state.collect = open.then(|| now + state.collect_after);
+        state.collect = waiting.then(|| now + state.collect_after);
         lasting
     }
 
@@ -1238,6 +1254,23 @@ impl Server {
     }
 }
 
+/// Run Luau's collector for one slice. Returns whether it finished a cycle.
+fn collect_slice(lua: &Lua) -> mlua::Result<bool> {
+    let started = Instant::now();
+    loop {
+        // Each step is a few kilobytes of work, so the clock is read only
+        // now and then.
+        for _ in 0..32 {
+            if lua.gc_step()? {
+                return Ok(true);
+            }
+        }
+        if started.elapsed() >= COLLECT_SLICE {
+            return Ok(false);
+        }
+    }
+}
+
 /// The moment `limit` from now, or none when that is beyond the clock.
 fn after(limit: Duration) -> Option<Instant> {
     Instant::now().checked_add(limit)
@@ -1348,14 +1381,26 @@ impl Handler for Server {
             let next = next.map(|next| next.max(now + SWEEP_INTERVAL));
             state.sweep = [state.sweep, next].into_iter().flatten().min();
         }
-        let collect = self.collect(state, now);
-        self.arm_timer(state);
-        if collect && let Some(lua) = self.lua.try_upgrade() {
-            // Dropped guards report through `abandoned`, which the flush
-            // before the next poll answers. Collect without the state lent.
-            drop(borrowed);
-            let _ = lua.gc_collect();
+        if self.collect(state, now) {
+            state.cycles = COLLECT_CYCLES;
+            state.slice = Some(now);
         }
+        let due = state.slice.is_some_and(|slice| slice <= now);
+        if !due {
+            return self.arm_timer(state);
+        }
+        // Dropped guards report through `abandoned`, which the flush before
+        // the next poll answers. The collector runs without the state lent.
+        drop(borrowed);
+        let finished = self.lua.try_upgrade().map(|lua| collect_slice(&lua));
+        let mut state = self.state.borrow_mut();
+        match finished {
+            Some(Ok(finished)) => state.cycles -= u8::from(finished),
+            // Without the collector there is nothing more to try.
+            Some(Err(_)) | None => state.cycles = 0,
+        }
+        state.slice = (state.cycles > 0 && !state.closed).then(|| Instant::now() + COLLECT_PAUSE);
+        self.arm_timer(&state);
     }
 
     fn flush(&self) {
@@ -1528,6 +1573,8 @@ pub(super) fn listen(
             collect: None,
             collect_after: COLLECT_FIRST,
             period: 0,
+            cycles: 0,
+            slice: None,
             date: (u64::MAX, [0; 29]),
             scratch: Box::new([0; SCRATCH]),
             permit: Some(permit),
