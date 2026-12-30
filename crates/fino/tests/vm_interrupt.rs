@@ -266,6 +266,48 @@ fn a_replaced_or_closed_vm_is_no_longer_woken() -> mlua::Result<()> {
 }
 
 #[test]
+fn a_handle_is_disconnected_while_requests_keep_coming() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let interrupt = InterruptHandle::default();
+    let other = InterruptHandle::default();
+    let count = lua
+        .load("local n = 0 for i = 1, 200 do n += i end return n")
+        .into_function()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let requester = thread::spawn({
+        let (interrupt, stop) = (interrupt.clone(), stop.clone());
+        move || {
+            while !stop.load(Ordering::Relaxed) {
+                interrupt.request();
+            }
+        }
+    });
+    let error = interrupt
+        .run(|| {
+            for _ in 0..20_000 {
+                interrupt.install_vm_hook(&lua);
+                // Only the handle that connected the VM disconnects it.
+                other.remove_vm_hook(&lua);
+                interrupt.remove_vm_hook(&lua);
+                assert!(!callback_is_set(&lua));
+                // The request is still pending, and nothing delivers it here.
+                assert_eq!(count.call::<f64>(())?, 20_100.0);
+                assert!(!callback_is_set(&lua));
+            }
+            Ok(())
+        })
+        .unwrap_err();
+    stop.store(true, Ordering::Relaxed);
+    requester.join().unwrap();
+    assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+    // A host callback set afterwards is left alone.
+    lua.set_interrupt(|_| Ok(mlua::VmState::Continue));
+    interrupt.remove_vm_hook(&lua);
+    assert!(callback_is_set(&lua));
+    Ok(())
+}
+
+#[test]
 fn requests_race_with_vms_that_open_and_close() -> mlua::Result<()> {
     let interrupt = InterruptHandle::default();
     let stop = Arc::new(AtomicBool::new(false));

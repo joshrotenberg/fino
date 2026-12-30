@@ -188,7 +188,9 @@ impl InterruptHandle {
     /// The VM's interrupt callback stays unset while nothing is due, so Luau
     /// safepoints cost one pointer test. A request for this handle and the
     /// deadline timer set the callback, and its next call clears it again.
-    /// Replacing or removing the VM's interrupt through mlua disconnects the handle.
+    /// Replacing or removing the VM's interrupt through mlua disconnects the
+    /// handle. To remove it while another thread may still request an
+    /// interrupt or a deadline may expire, call [`Self::remove_vm_hook`].
     pub fn install_vm_hook(&self, lua: &mlua::Lua) {
         let vm = Arc::new(VmHook::default());
         let handle = self.clone();
@@ -218,6 +220,27 @@ impl InterruptHandle {
             {
                 vm.wake();
             }
+        }
+    }
+
+    /// Disconnect this handle from a VM and remove the VM's interrupt
+    /// callback. Does nothing unless [`Self::install_vm_hook`] connected this
+    /// handle to the VM and that callback is still in place.
+    ///
+    /// `mlua::Lua::remove_interrupt` forgets the callback a moment before the
+    /// handle is disconnected. A request or an expired deadline that wakes
+    /// the VM in that moment makes mlua panic at the VM's next safepoint.
+    /// This method disconnects the handle first.
+    pub fn remove_vm_hook(&self, lua: &mlua::Lua) {
+        let Ok(guard) = lua.named_registry_value::<mlua::AnyUserData>(VM_HOOK_KEY) else {
+            return;
+        };
+        let Ok(guard) = guard.borrow::<VmHookGuard>() else {
+            return;
+        };
+        let connected = guard.0.owner.load(Ordering::Acquire).cast_const() == Arc::as_ptr(&self.0);
+        if connected && guard.0.detach() {
+            lua.remove_interrupt();
         }
     }
 
@@ -467,13 +490,14 @@ impl VmHook {
     }
 
     /// Forget the VM's slot. On return no waker can still write through it.
-    fn detach(&self) {
-        self.slot.store(ptr::null_mut(), Ordering::SeqCst);
+    /// Returns whether the slot was still attached.
+    fn detach(&self) -> bool {
+        let attached = !self.slot.swap(ptr::null_mut(), Ordering::SeqCst).is_null();
         while self.waking.load(Ordering::SeqCst) != 0 {
             hint::spin_loop();
         }
         if !self.listed.swap(false, Ordering::AcqRel) {
-            return;
+            return attached;
         }
         let hook = ptr::from_ref(self).cast_mut();
         let mut node = VM_HOOKS.load(Ordering::Acquire);
@@ -488,10 +512,11 @@ impl VmHook {
                 while listed.waking.load(Ordering::SeqCst) != 0 {
                     hint::spin_loop();
                 }
-                return;
+                break;
             }
             node = listed.next.load(Ordering::Acquire);
         }
+        attached
     }
 }
 
