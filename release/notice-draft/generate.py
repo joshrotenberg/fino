@@ -512,6 +512,19 @@ def write_draft(out, stem, target, draft, queries, checkout):
     (out / f"{stem}.source-map.json").write_bytes(json_bytes(result))
 
 
+def report(notices, draft):
+    """Print what a reviewer needs before the texts: digest, components and open questions."""
+    data = notices.read_bytes()
+    print(f"{notices.name}: {len(draft.texts)} texts, {len(data)} bytes, sha256 {digest(data)}")
+    print(data.partition(b"\n" + b"=" * 80)[0].decode())
+    print(f"Open questions for {notices.name}")
+    for key, row in sorted(draft.components.items()):
+        if row["role"] != "dev-only":
+            for gap in row["gaps"]:
+                print(f"  {key} [{row['role']}, {row.get('declared_license')}]: {gap}")
+    print()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", required=True, type=Path, help="installed Rust 1.100.1 root")
@@ -626,6 +639,8 @@ def main():
             except OSError:
                 out.rmdir()
                 raise
+        for stem, (_, draft, _) in results.items():
+            report(out / f"{stem}.txt", draft)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"notice draft failed: {exc}\n")
 
