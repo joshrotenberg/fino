@@ -2,6 +2,8 @@
 
 `@fino/http` provides a typed HTTP/1.1 client for HTTP and HTTPS and a plain HTTP loopback listener. Both use the task scope for cleanup. The CLI supplies the provider at `ctx.http`. Rust embedders grant that capability explicitly with `fino::install_http(&lua, &ctx)`.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local http = require("@fino/http")
 local task = require("@fino/task")
@@ -45,6 +47,8 @@ HTTPS uses TLS 1.2 or 1.3, offers HTTP/1.1 through ALPN, and verifies the certif
 
 A custom bundle must contain at least one certificate. A malformed certificate rejects the bundle during CLI context creation or host installation.
 
+<!-- sample: skip="it needs a local HTTPS server and its certificate" -->
+
 ```sh
 FINO_HTTP_CA_FILE=/path/to/ca.pem fino crates/fino/examples/https-client.luau https://localhost:8443/start
 ```
@@ -52,6 +56,14 @@ FINO_HTTP_CA_FILE=/path/to/ca.pem fino crates/fino/examples/https-client.luau ht
 The test creates its own CA and uses a DNS certificate in the CLI and an IP certificate in an embedded host. Its loopback server redirects before streaming binary bytes. [Runnable Luau fixture](../crates/fino/examples/https-client.luau) · [HTTPS tests](../crates/fino/tests/http_loopback/tls.rs)
 
 ## Redirects
+
+<!-- before
+local http = require("@fino/http")
+local server = http.listen(ctx, scope)
+scope.spawn(function() server.accept().respond(204).close() end)
+local url = server.url
+-->
+<!-- sample: wrap=scope -->
 
 ```luau
 local response = http.request(ctx, scope, url, {max_redirects = 2})
@@ -66,6 +78,11 @@ local response = http.request(ctx, scope, url, {max_redirects = 2})
 The same HTTP provider grants `http.websocket(ctx, scope, url)` and `http.listen_websocket(ctx, scope, port?)`. The client accepts `ws://` and `wss://` URLs with the same [hostname resolution](#hostname-resolution) as HTTP. Their default ports are 80 and 443. The secure client applies the [HTTPS trust settings](#https-trust), including `FINO_HTTP_CA_FILE` in the CLI and `install_http_with_ca` in a Rust host. It verifies the certificate against the URL hostname or IP before sending the upgrade request. The task deadline covers lookup, connection, TLS, and upgrade. Certificate and TLS negotiation failures raise a typed `tls` error. Upgrade failures, including redirect responses, raise `websocket_handshake`. [Opening handshake](https://www.rfc-editor.org/rfc/rfc6455.html#section-4.1)
 
 The dedicated plain WebSocket listener binds `127.0.0.1`. Omit the port or pass zero to allocate one, then use its `url` and call `accept()` for a socket after its WebSocket handshake.
+
+<!-- before
+local http = require("@fino/http")
+-->
+<!-- sample: wrap=scope -->
 
 ```luau
 local listener = http.listen_websocket(ctx, scope)
@@ -92,6 +109,17 @@ assert(socket.receive() == nil)
 
 `@fino/sse` reads one event stream through the same HTTP provider and task scope. `sse.open(ctx, scope, url, options?)` takes the standard HTTP request options, defaults to GET, and sets `Accept: text/event-stream` if the caller has supplied no Accept header. A successful stream needs status 200, a single `text/event-stream` Content-Type, and absent or identity Content-Encoding. Status 204 returns an empty stream. Invalid responses raise an error and release the response.
 
+<!-- before
+local server = require("@fino/http").listen(ctx, scope)
+scope.spawn(function()
+    local writer = server.accept().respond(200, {{name = "content-type", value = "text/event-stream"}})
+    writer.write("event: tick\nid: 1\ndata: one\n\n")
+    writer.close()
+end)
+local url = server.url
+-->
+<!-- sample: wrap=scope -->
+
 ```luau
 local sse = require("@fino/sse")
 local stream = sse.open(ctx, scope, url)
@@ -112,14 +140,18 @@ end
 
 From the repository root, start the service in one terminal. The bundled TOML config selects `Cargo.lock`. To sample another file, set `file` to a path relative to the server's working directory or an absolute path. The service requests a [bounded binary read](filesystem-operations.md#bounded-binary-reads) with the same 16 MiB limit as SHA-256.
 
+<!-- sample: checkout background capture="service:http://[0-9.:]+" -->
+
 ```sh
 fino crates/fino/examples/checksum-stream/server.luau crates/fino/examples/checksum-stream/service.toml
 ```
 
-The service prints its loopback URL. In a second terminal, pass that URL to the client. Replace `PORT` with the port printed by the service.
+The service prints its loopback URL. In a second terminal, set `service` to that URL and pass it to the client.
+
+<!-- sample: checkout -->
 
 ```sh
-fino crates/fino/examples/checksum-stream/client.luau http://127.0.0.1:PORT
+fino crates/fino/examples/checksum-stream/client.luau "$service"
 ```
 
 `GET /watch` samples the file every 100 ms and streams JSON records as `checksum` events. The client validates each record's byte count and lowercase SHA-256 digest. After two samples it cancels the request scope, then calls `GET /snapshot` in a fresh scope and reads one record through EOF. The service handles one request at a time. It accepts the snapshot request after a write on the watch connection reports that the client disconnected. If the first sample cannot be read or hashed, the service returns HTTP 503. If a later sample fails, it closes the watch at EOF. Restoring the source makes the next request usable on the same listener. If a queued caller has already disconnected, the service prints `peer disconnected before response` and accepts the next request. Press Ctrl-C in the service terminal to stop listening.
