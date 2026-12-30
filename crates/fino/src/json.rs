@@ -121,6 +121,31 @@ pub(crate) fn parsed_to_luau(lua: &Lua, value: Json, text: &[u8]) -> mlua::Resul
     decode(lua, &marks::holder(lua)?, value, &integers)
 }
 
+/// Write a value that was parsed without `json.decode` as text for it. An
+/// integer beyond 64 bits is already a double, and `json.decode` would accept
+/// the exponent it is written with, so it is an error here.
+#[cfg(feature = "mcp")]
+pub(crate) fn text_to_decode(value: &impl Serialize) -> mlua::Result<String> {
+    fn has_long_integer(value: &Json) -> bool {
+        match value {
+            Json::Number(number) => {
+                number.is_f64()
+                    && number
+                        .as_f64()
+                        .is_some_and(|number| LongIntegers::Unknown.contain(number))
+            }
+            Json::Array(values) => values.iter().any(has_long_integer),
+            Json::Object(values) => values.values().any(has_long_integer),
+            _ => false,
+        }
+    }
+    let value = serde_json::to_value(value).map_err(Error::external)?;
+    if has_long_integer(&value) {
+        return Err(Error::runtime(format!("json.decode: {UNSAFE_INTEGER}")));
+    }
+    serde_json::to_string(&value).map_err(Error::external)
+}
+
 /// The integers of a document that do not fit in 64 bits. `serde_json` turns
 /// them into doubles, as it does a number with a fraction or an exponent.
 enum LongIntegers<'a> {

@@ -523,7 +523,7 @@ fn json_survives_mutated_documents() {
         let document = mutate(&mut random, &corpus, JSON_TOKENS);
         run.document(&document, || {
             let decoded = round_trip(&json, &document, &same)?;
-            // serde_json reads the same grammar and does not limit whole numbers.
+            // serde_json reads the same grammar and does not limit integers.
             match serde_json::from_slice::<serde_json::Value>(&document) {
                 Err(error) if decoded => Err(format!("accepted, and serde_json says: {error}")),
                 _ => Ok(decoded),

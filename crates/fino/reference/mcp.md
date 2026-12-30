@@ -195,7 +195,7 @@ A tool that a server offers.
 What a tool returned.
 
 - `isError`: `true` when the tool failed. The reason is in `content`. Otherwise `false` or `nil`.
-- `structuredContent`: the result as a table, or `nil` when the tool gives none. Its fields have the type `unknown`, so check or cast them.
+- `structuredContent`: the result as a table, or `nil` when the tool gives none. Its fields have the type `unknown`, so check or cast them. A result with an integer beyond plus or minus 9007199254740991, or with any whole number beyond 64 bits, raises an error.
 - `content`: the result as a list of parts for a language model. A text part has the fields `type = "text"` and `text`.
 
 ## type Failure
