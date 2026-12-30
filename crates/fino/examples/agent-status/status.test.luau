@@ -54,7 +54,7 @@ return {
             "", "state=ready", "msg=TGludXg=", "state=done:id=", "state=done:id=a//b", "state=done:id=" .. string.rep("a", 33),
             "state=done:id=1/2/3/4/5/6/7/8/9", "state=done:id=a b", "state=done:msg=A", "state=done:msg=" .. base64.encode("two\nlines"),
             "state=done:title=" .. base64.encode("\194\155"), "state=done:msg=" .. base64.encode("\255"),
-            "state=done:title=" .. string.rep("A", 260),
+            "state=done:title=" .. base64.encode(string.rep("t", 193)), "state=done:msg=TGludXg" .. string.rep("=", 2800),
         } do
             test.equal(read(osc(body)), {})
         end

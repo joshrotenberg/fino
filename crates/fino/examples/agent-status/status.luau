@@ -46,6 +46,9 @@ end
 
 -- Returns nil for text that a terminal has to refuse. The limit is in decoded bytes.
 local function decodeText(encoded: string, limit: number): string?
+    if #encoded > math.ceil(limit / 3) * 4 then
+        return nil
+    end
     local bare = encoded:gsub("=+$", "")
     local ok, text = pcall(base64.decode, bare .. string.rep("=", -#bare % 4))
     if not ok or #text > limit or not utf8.len(text) or text:find("%c") or text:find("\194[\128-\159]") then
