@@ -764,7 +764,7 @@ class PageTest(unittest.TestCase):
         add("tasks-16000", "Spawn 16,000 tasks", "s", "lower",
             {"fino-main": [50.0, 51.0], "fino-candidate": [0.030, 0.031], "lune": [0.070, 0.072],
              "zune": [0.020, 0.021], "luau": [0.010, 0.011]},
-            notes={"lune": "task.wait() sleeps about 1 ms"}, load={"lune": seen} if busy else None)
+            notes={"lune": "not zero-delay: a lone task.wait() takes 1.1 ms"}, load={"lune": seen} if busy else None)
         add("tasks-1000000", "Spawn 1,000,000 tasks", "s", "lower",
             {"fino-main": ("timeout", "no result within 120 s"), "fino-candidate": ("timeout", "no result within 120 s"),
              "lune": ("failed", "out of Lua stack"), "zune": [1.5, 1.6]})
@@ -792,7 +792,15 @@ class PageTest(unittest.TestCase):
             "luau_bench": None, "references": json.loads(scoreboard.MANIFEST.read_text())["references"],
             "held_back_rule": {}, "notes": [], "http_error_limit": scoreboard.HTTP_ERROR_LIMIT,
             "task_yields": {"lune": {"name": "wait", "code": "task.wait()", "zero_delay": False,
-                                     "note": "task.wait() sleeps about 1 ms"}},
+                                     "lone_yield_seconds": 0.0011,
+                                     "note": "not zero-delay: a lone task.wait() takes 1.1 ms"},
+                            "zune": {"name": "wait", "code": "task.wait()", "zero_delay": True,
+                                     "lone_yield_seconds": 0.000004, "note": ""}},
+            "task_yield_rule": scoreboard.YIELD_RULE,
+            "json_strictness": {"twitter.json": {
+                "integers": 197, "measured_sha256": "8deb3a97", "accepts": ["lune", "zune"],
+                "rejects": {"fino-main": "exit 1: outside the safe JSON integer range stack traceback: [C]: in ?",
+                            "fino-candidate": "exit 1: outside the safe JSON integer range"}}},
             "unexpected_failures": problems,
         }
 
@@ -871,9 +879,16 @@ class PageTest(unittest.TestCase):
         self.assertIn("Fino (main, baseline)", head[1])
         self.assertIn("not under test", head[1])
         self.assertNotIn("baseline", head[2])
-        self.assertIn("task.wait() sleeps about 1 ms", self.cell(table, "Spawn 16,000", "lune")[1])
-        self.assertNotIn("sleeps", self.cell(table, "Spawn 16,000", "zune")[1])
-        self.assertIn("Lune <code>task.wait()</code> (task.wait() sleeps about 1 ms)", html)
+        self.assertIn("not zero-delay: a lone task.wait() takes 1.1 ms", self.cell(table, "Spawn 16,000", "lune")[1])
+        self.assertNotIn("zero-delay", self.cell(table, "Spawn 16,000", "zune")[1])
+        self.assertIn("Lune <code>task.wait()</code> (not zero-delay: a lone task.wait() takes 1.1 ms)", html)
+        self.assertIn("Zune <code>task.wait()</code>.", html)
+
+    def test_the_page_states_the_yield_rule(self):
+        html = page.render(self.results())
+        self.assertEqual(html.count("Each runtime uses the fastest yield that lets other tasks and due timers run."), 1)
+        self.assertIn("a 5 ms timer", html)
+        self.assertNotIn("lets all the other tasks run", html)
 
     def test_busy_machine(self):
         quiet = page.render(self.results())
@@ -987,14 +1002,152 @@ class TaskYieldTest(unittest.TestCase):
         self.assertFalse(scoreboard.interleaved(good + ["c3"], 3))
         self.assertFalse(scoreboard.interleaved([""], 3))
 
-    def test_every_chosen_yield_is_a_candidate_that_may_win(self):
+    def test_the_rule_is_one_sentence_everywhere(self):
+        rule = "the fastest yield that lets other tasks and due timers run"
+        self.assertEqual(scoreboard.YIELD_RULE, rule)
+        self.assertIn(rule, (scoreboard.HERE / "README.md").read_text())
+        self.assertIn(rule, self.YIELDS["about"])
+        self.assertIn(rule, " ".join(yield_candidates.__doc__.split()))
+        self.assertIn(rule, dict((group, about) for group, _, about in scoreboard.GROUPS)["tasks"])
+
+    def test_every_candidate_records_both_probes(self):
         entries = {name: entry for name, entry in self.YIELDS.items() if name != "about"}
         self.assertEqual(set(entries), {"fino", "lune", "lute", "zune", "bun", "node"})
         for name, entry in entries.items():
-            self.assertIn(entry["chosen"], entry["candidates"], name)
-            self.assertNotIn(entry["chosen"], entry.get("excluded", {}), name)
-            self.assertLessEqual(set(entry.get("excluded", {})), set(entry["candidates"]), name)
-            self.assertEqual("note" in entry, not entry.get("zero_delay", True), name)
+            for candidate, record in entry["candidates"].items():
+                where = (name, candidate)
+                self.assertIsInstance(record["code"], str, where)
+                self.assertIsInstance(record["interleaves"], bool, where)
+                if record["interleaves"]:
+                    self.assertIsInstance(record["timer_fires"], bool, where)
+                    self.assertGreater(record["lone_yield_seconds"], 0, where)
+                    self.assertTrue(record["best_seconds"], where)
+                    self.assertEqual(set(record["launches"]), set(record["best_seconds"]), where)
+                # The reason is there exactly when a probe failed: nobody excludes by hand.
+                self.assertEqual("excluded" in record, not yield_candidates.qualifies(record), where)
+                self.assertLessEqual(set(record), {"code", "interleaves", "timer_fires", "lone_yield_seconds",
+                                                   "best_seconds", "launches", "excluded"}, where)
+
+    def test_every_chosen_yield_is_the_fastest_that_passes_both_probes(self):
+        for name, entry in self.YIELDS.items():
+            if name == "about":
+                continue
+            self.assertEqual(yield_candidates.recorded_beaten(entry), [], name)
+            self.assertEqual(entry["chosen"], yield_candidates.recorded_winner(entry), name)
+
+    def test_a_yield_that_starves_timers_never_wins(self):
+        launches = {"16000": 15, "1000000": 5}
+        entry = {"chosen": "defer_self", "candidates": {
+            "defer_self": {"code": "defer", "interleaves": True, "timer_fires": False, "lone_yield_seconds": 1e-7,
+                           "best_seconds": {"16000": 0.016, "1000000": 1.44}, "launches": launches,
+                           "excluded": "a 5 ms timer did not fire"},
+            "delay0": {"code": "task.delay(0)", "interleaves": True, "timer_fires": True, "lone_yield_seconds": 1e-4,
+                       "best_seconds": {"16000": 0.026, "1000000": 2.1}, "launches": launches},
+            "wait": {"code": "task.wait()", "interleaves": True, "timer_fires": True, "lone_yield_seconds": 1e-4,
+                     "best_seconds": {"16000": 0.020, "1000000": 1.75}, "launches": launches},
+            "stuck": {"code": "never", "interleaves": False, "excluded": "three tasks never finish"}}}
+        self.assertEqual(yield_candidates.recorded_winner(entry), "wait")
+        self.assertEqual(yield_candidates.recorded_beaten(entry), ["`defer_self` does not pass both probes"])
+        self.assertEqual(yield_candidates.recorded_beaten({**entry, "chosen": "wait"}), [])
+        self.assertEqual(yield_candidates.recorded_beaten({**entry, "chosen": "delay0"}),
+                         ["`wait` is faster at 16,000 tasks", "`wait` is faster at 1,000,000 tasks"])
+        self.assertFalse(yield_candidates.qualifies(entry["candidates"]["defer_self"]))
+        self.assertFalse(yield_candidates.qualifies(entry["candidates"]["stuck"]))
+        # What the reviewer measured for the pinned runtimes, as recorded: these never qualify.
+        for name, candidate in (("zune", "defer_self"), ("bun", "microtask"), ("bun", "next_tick"),
+                                ("node", "microtask"), ("node", "next_tick")):
+            record = self.YIELDS[name]["candidates"][candidate]
+            self.assertEqual((record["interleaves"], record["timer_fires"]), (True, False), (name, candidate))
+            self.assertIn("timer", record["excluded"])
+            self.assertNotEqual(self.YIELDS[name]["chosen"], candidate)
+
+    def test_timer_verdict(self):
+        verdict = scoreboard.timer_verdict
+        problem, lone = verdict({"yields": "88164", "loop_seconds": "0.200002", "timer_seconds": "0.007570"})
+        self.assertIsNone(problem)
+        self.assertAlmostEqual(lone, 0.200002 / 88164)
+        # Zune's defer idiom: two million yields, and the timer still waiting.
+        problem, lone = verdict({"yields": "2133330", "loop_seconds": "0.200000", "timer_seconds": "none"})
+        self.assertIn("did not fire during 2,133,330 yields", problem)
+        self.assertAlmostEqual(lone, 0.2 / 2133330)
+        self.assertIn("only after the loop", verdict({"yields": "9", "loop_seconds": "0.2", "timer_seconds": "0.31"})[0])
+        self.assertEqual(verdict({"done": "3"}), ("the timer probe printed no result", None))
+        self.assertEqual(verdict({"yields": "1", "loop_seconds": "0.2", "timer_seconds": "0.005"})[0],
+                         "the timer probe did not yield")
+        self.assertEqual(verdict({"yields": "9", "loop_seconds": "0.2", "timer_seconds": "soon"})[0],
+                         "the timer probe printed no result")
+
+    def tasks_group(self, answers: dict):
+        """Run group_tasks with the runtimes stubbed: answers[(runtime id,
+        first argument)] is what the tasks program prints. Returns (rows by
+        id, the chosen yields, the launches made)."""
+        runtimes = [runtime("fino-candidate", "fino"), runtime("lune"), runtime("zune"), runtime("seal")]
+        ctx = scoreboard.Context(scoreboard.Settings.smoke(), runtimes, {}, Path("/nonexistent"), Path("/nonexistent"),
+                                 Path("/nonexistent"), True)
+        launches = []
+
+        def run(who, script, args, timeout, stage):
+            launches.append((who.id, *args))
+            answer = answers.get((who.id, args[0]), "missing")
+            if answer == "timeout":
+                return scoreboard.Outcome("timeout", "no result within 30 s")
+            if answer == "missing":
+                return scoreboard.Outcome("failed", "exit 1")
+            return scoreboard.Outcome("ok", values=answer)
+
+        with mock.patch.object(scoreboard, "run_program", run), \
+                mock.patch.object(scoreboard, "find_program",
+                                  lambda who, stage, program: None if who.id == "seal" else Path("tasks")), \
+                mock.patch.object(scoreboard, "measure_program") as measure, \
+                mock.patch.object(scoreboard, "log"):
+            scoreboard.group_tasks(ctx)
+        self.assertEqual(measure.call_count, 2)
+        return {row.id: row for row in ctx.rows}, ctx.task_yields, launches
+
+    # What a tasks program prints for a yield that passes both probes.
+    PASSES = {(who, probe): values for who in ("fino-candidate", "lune", "zune") for probe, values in (
+        (3, {"done": "3", "order": "a1,a2,a3,b1,b2,b3,c1,c2,c3"}),
+        ("timer", {"yields": "88164", "loop_seconds": "0.200002", "timer_seconds": "0.007570"}))}
+
+    def test_the_scoreboard_runs_both_probes_for_the_chosen_yield(self):
+        rows, chosen, launches = self.tasks_group(self.PASSES)
+        self.assertEqual(launches, [("fino-candidate", 3, "wait"), ("fino-candidate", "timer", "wait"),
+                                    ("lune", 3, "wait"), ("lune", "timer", "wait"),
+                                    ("zune", 3, self.YIELDS["zune"]["chosen"]),
+                                    ("zune", "timer", self.YIELDS["zune"]["chosen"])])
+        for row in rows.values():
+            self.assertEqual(row.cells, {})
+            self.assertEqual(row.notes, {})
+        self.assertTrue(chosen["fino-candidate"]["zero_delay"])
+        self.assertEqual(chosen["fino-candidate"]["code"], "scope.wait()")
+
+    def test_a_chosen_yield_that_starves_the_timer_fails_the_rows(self):
+        starved = {"yields": "2133330", "loop_seconds": "0.200000", "timer_seconds": "none"}
+        rows, _, _ = self.tasks_group({**self.PASSES, ("zune", "timer"): starved})
+        for row in rows.values():
+            self.assertEqual(set(row.cells), {"zune"})
+            self.assertEqual(row.cells["zune"]["status"], "failed")
+            self.assertIn("does not qualify: a 5 ms timer did not fire during 2,133,330 yields",
+                          row.cells["zune"]["reason"])
+
+    def test_a_chosen_yield_that_does_not_interleave_fails_the_rows(self):
+        straight = {"done": "3", "order": "a1,b1,c1,a2,b2,c2,a3,b3,c3"}
+        rows, _, launches = self.tasks_group({**self.PASSES, ("fino-candidate", 3): straight, ("lune", 3): "timeout"})
+        self.assertNotIn(("fino-candidate", "timer", "wait"), launches)
+        for row in rows.values():
+            self.assertEqual(set(row.cells), {"fino-candidate", "lune"})
+            self.assertIn("three tasks run in the order a1,b1,c1", row.cells["fino-candidate"]["reason"])
+            self.assertIn("the yield does not resume", row.cells["lune"]["reason"])
+
+    def test_a_yield_that_waits_is_annotated_from_the_probe(self):
+        slow = {"yields": "185", "loop_seconds": "0.200108", "timer_seconds": "0.005146"}
+        rows, chosen, _ = self.tasks_group({**self.PASSES, ("lune", "timer"): slow})
+        for row in rows.values():
+            self.assertEqual(row.notes, {"lune": "not zero-delay: a lone task.wait() takes 1.1 ms"})
+            self.assertEqual(row.cells, {})
+        self.assertFalse(chosen["lune"]["zero_delay"])
+        self.assertEqual(scoreboard.duration(0.2 / 1831), "109 µs")
+        self.assertEqual(scoreboard.duration(0.2 / 88164), "2.3 µs")
 
     def test_every_program_implements_every_candidate(self):
         files = {"fino": "fino.luau", "lune": "lune.luau", "lute": "lute.luau", "zune": "zune.luau", "bun": "js.mjs",
@@ -1003,19 +1156,23 @@ class TaskYieldTest(unittest.TestCase):
             source = (scoreboard.PROGRAMS / "tasks" / file).read_text()
             for candidate in self.YIELDS[name]["candidates"]:
                 self.assertRegex(source, rf"(?m)^\s+{candidate}(: | = )", (name, candidate))
+            # Both probes: the trace of a few tasks and the timer.
+            self.assertRegex(source, r'mode === "timer"|mode == "timer"', name)
+            self.assertIn("timer_seconds=", source, name)
+            self.assertIn("order=", source, name)
 
     def test_the_fino_program_yields_the_documented_way(self):
-        self.assertEqual(self.YIELDS["fino"]["candidates"][self.YIELDS["fino"]["chosen"]], "scope.wait()")
+        self.assertEqual(self.YIELDS["fino"]["candidates"][self.YIELDS["fino"]["chosen"]]["code"], "scope.wait()")
+        for record in self.YIELDS["fino"]["candidates"].values():
+            self.assertTrue(yield_candidates.qualifies(record), record["code"])
         source = (scoreboard.PROGRAMS / "tasks" / "fino.luau").read_text()
         self.assertIn("wait = scope.wait,", source)
         self.assertNotIn("coroutine.yield", source)
 
     def test_task_yield(self):
         choice = scoreboard.task_yield(self.YIELDS, runtime("fino-candidate", "fino"))
-        self.assertEqual((choice["name"], choice["code"], choice["zero_delay"]), ("wait", "scope.wait()", True))
-        lune = scoreboard.task_yield(self.YIELDS, runtime("lune"))
-        self.assertFalse(lune["zero_delay"])
-        self.assertTrue(lune["note"])
+        self.assertEqual(choice, {"name": "wait", "code": "scope.wait()"})
+        self.assertEqual(scoreboard.task_yield(self.YIELDS, runtime("lune")), {"name": "wait", "code": "task.wait()"})
         self.assertIsNone(scoreboard.task_yield(self.YIELDS, runtime("seal")))
 
     def test_fastest(self):
@@ -1025,6 +1182,28 @@ class TaskYieldTest(unittest.TestCase):
         self.assertEqual(fastest({"defer": (0.0232, 2.42), "deferSelf": (0.0242, 2.16), "wait": (0.036, 4.7)}), "deferSelf")
         self.assertEqual(fastest({"a": (0.100, None), "b": (0.104, 3.0)}), "b")  # a did not finish a million
         self.assertEqual(fastest({"a": (0.100, None), "b": (0.102, None)}), "a")
+        # Level at both sizes: the first listed wins, whichever is a hair ahead.
+        self.assertEqual(fastest({"wait": (0.0223, 1.68), "wait0": (0.0223, 1.69), "delay0": (0.0217, 1.67)}), "wait")
+        self.assertEqual(fastest({"delay0": (0.0217, 1.67), "wait": (0.0223, 1.68)}), "delay0")
+        self.assertEqual(fastest({"wait": (0.0223, 1.80), "delay0": (0.0217, 1.67)}), "delay0")  # 8% at a million
+
+    def test_too_few_launches_separate_nobody(self):
+        standing, fastest = yield_candidates.standing, yield_candidates.fastest
+        self.assertEqual(standing(0.25, 15), 0.25)
+        self.assertEqual(standing(20.07, 1), math.inf)
+        self.assertIsNone(standing(None, 0))
+        # One launch each at the large size, 11% apart: level, so the first listed wins.
+        times = {"wait": (standing(0.0872, 15), standing(20.07, 1)), "wait0": (standing(0.0882, 15), standing(18.04, 1))}
+        self.assertEqual(fastest(times), "wait")
+        # A candidate that did not finish the large size is still behind one that did.
+        times = {"wait": (standing(0.0872, 15), standing(None, 0)), "wait0": (standing(0.0882, 15), standing(18.04, 1))}
+        self.assertEqual(fastest(times), "wait0")
+        entry = {"chosen": "wait", "candidates": {
+            name: {"code": name, "interleaves": True, "timer_fires": True, "lone_yield_seconds": 1e-6,
+                   "best_seconds": {"2000": small, "16000": large}, "launches": {"2000": 15, "16000": 1}}
+            for name, small, large in (("wait", 0.0872, 20.07), ("wait0", 0.0882, 18.04))}}
+        self.assertEqual(yield_candidates.recorded_winner(entry), "wait")
+        self.assertEqual(yield_candidates.recorded_beaten(entry), [])
         self.assertEqual(fastest({"a": (None, None), "b": (0.5, None)}), "b")
         self.assertIsNone(fastest({"a": (None, None)}))
         self.assertIsNone(fastest({}))

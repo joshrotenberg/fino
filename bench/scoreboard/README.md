@@ -55,64 +55,71 @@ A program prints `key=value` tokens. The harness reads its metric from them and 
 | --- | --- | --- | --- |
 | Start | hello script, peak memory, executable size | 200 timed starts per runtime, from ten `hyperfine -N --warmup 20 --runs 20` invocations; peak resident size from GNU `time` | standard output is exactly `Hello, World!` |
 | HTTP | plaintext and JSON at 8, 64 and 1,024 connections | `wrk -t2 -d15s`, median of five runs, after a 2 s warm-up; requests per second, p50 and p99 latency, socket errors | every response: status 200 and the exact body ([support/wrk_check.lua](support/wrk_check.lua)); headers before and after each run |
-| Tasks | spawn 16,000 and 1,000,000 tasks that each yield twice | in-script wall time, 120 s limit | the count of finished tasks |
+| Tasks | spawn 16,000 and 1,000,000 tasks that each yield twice | in-script wall time, 120 s limit | the count of finished tasks; before timing, both probes of the chosen yield |
 | VM | `fib(32)`, a 30,000,000-iteration loop, 10,000,000 `math.floor` calls, the Luau benchmark suite | in-script time | the numeric result |
 | JSON | decode and encode `canada.json`, `citm_catalog.json`, `twitter.json` | MB of input per second, five passes per launch | the re-encoded document equals the input |
 | Files and processes | write and read 100 MiB, list 10,000 files, spawn 200 processes | in-script time | size and SHA-256 of the file on disk, entry count, exit count |
 
 - **Start** does not run one `hyperfine --runs 200` per runtime. Ten rounds go through the runtimes in turn, and each round gives a runtime one `hyperfine -N --warmup 20 --runs 20`. The 200 times are pooled into one median. A runtime's starts are therefore spread over the whole measurement, and each round begins with its own 20 warm-up starts.
 - **HTTP** follows the plaintext and JSON serialization requirements of [TechEmpower FrameworkBenchmarks](https://github.com/TechEmpower/FrameworkBenchmarks) at commit `57d92fbec6f8fd7431bc77326dd0484e60c96e20`: the fixed body, `Content-Type`, `Server` and `Date` headers, `Content-Length` or `Transfer-Encoding`, and a JSON object built for each request. The load profile is the scoreboard's own: wrk without pipelining. Every cell shows its socket errors (failed connects, reads and writes, and timeouts) as a share of the requests, pooled over all runs of the cell. The cell is judged once, on that pooled share, so no single run decides and the order of the runs does not matter. Up to 1%, the cell is ranked. Above 1%, the cell keeps its throughput, greyed, and is not ranked. That costs a pinned runtime its place on the row and nothing else. For a Fino column it also makes the command exit with status 1.
-- **Tasks** spawn tasks that each yield to the scheduler twice. The time runs from before the first spawn until the last task finishes. Each runtime uses the fastest yield it offers that lets all the other tasks run. [The tasks yield](#the-tasks-yield) has the candidates and their times.
+- **Tasks** spawn tasks that each yield to the scheduler twice. The time runs from before the first spawn until the last task finishes. Each runtime uses the fastest yield that lets other tasks and due timers run. [The tasks yield](#the-tasks-yield) has the two probes, the candidates and their times.
 - **JSON** documents come from [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) at a pinned commit and are fetched at run time. The comparison allows what Lua tables cannot express: an empty array may come back as an empty object, and an object member whose value is `null` may be dropped. Numbers must agree to 12 significant digits.
 
 ### The tasks yield
 
-Runtimes spell "let the other tasks run, then continue" differently, and the spellings do not cost the same. [programs/tasks/yields.json](programs/tasks/yields.json) lists every candidate for each runtime and names the one the scoreboard uses. Each tasks program implements all of its candidates and takes the name as its second argument. [yield_candidates.py](yield_candidates.py) decides between them:
+Runtimes spell "let the other tasks run, then continue" differently, and the spellings do not cost the same. One rule decides for every runtime: each runtime uses the fastest yield that lets other tasks and due timers run.
 
-1. Three traced tasks must run all three first steps, then all three second steps, then all three third steps: `a1 a2 a3 b1 b2 b3 c1 c2 c3`. Each task then yielded exactly twice, and each yield let both other tasks run. A candidate that does not do that is out. The scoreboard repeats this check for the chosen yield before it times a row, and the row fails if the check does.
-2. The remaining candidates are timed in turn at 16,000 and at 1,000,000 tasks. A candidate is judged by its best time over the launches, which other load on the machine disturbs least.
-3. The fastest candidate at 16,000 tasks wins. Among candidates within 5% of it, the fastest at 1,000,000 tasks wins.
+[programs/tasks/yields.json](programs/tasks/yields.json) lists every candidate for each runtime, what the two probes said about it, its best times and the one the scoreboard uses. Each tasks program implements all of its candidates and both probes. [yield_candidates.py](yield_candidates.py) applies the rule:
 
-The measurement that the choices rest on, with `--runs 15 --large-runs 5` on a 4-core machine. Other jobs kept its 1-minute load average between 11 and 13 meanwhile, which is why the best time is the one to read. A candidate that takes over five seconds is launched once.
+1. **Other tasks run.** Three traced tasks must run all three first steps, then all three second steps, then all three third steps: `a1 a2 a3 b1 b2 b3 c1 c2 c3`. Each task then yielded exactly twice, and each yield let both other tasks run.
+2. **Due timers run.** One task sets a 5 ms timer and then does nothing but yield for 0.2 s. The timer must fire during that loop. Some yields continue the task from a queue that the runtime empties before it looks at its timers. Tasks that yield that way take turns with each other, and everything else the runtime has to do waits until they all stop. Such a yield fails this probe.
+3. A candidate that fails either probe is excluded, whatever its times. Nobody excludes a candidate by hand: the reason in the table is what the probe found, and `yields.json` records it.
+4. The candidates are timed in turn at 16,000 and at 1,000,000 tasks. A candidate is judged by its best time over the launches, which other load on the machine disturbs least.
+5. Among the qualifying candidates, those within 5% of the lowest time at 16,000 tasks are level there. Of these, the one with the lowest time at 1,000,000 tasks is the fastest, and those within 5% of it at that size are level with it. The winner is the first of the level candidates in the order `yields.json` lists them, which starts with the yield the runtime documents for the purpose.
 
-| Runtime | Yield | Code | Three traced tasks | 16,000 tasks: best (median) | 1,000,000 tasks: best (median) |
-| --- | --- | --- | --- | --- | --- |
-| Lune | `wait` **(chosen)** | `task.wait()` | interleave | 93.1 ms (114.7 ms) | fails |
-| Lune | `wait0` | `task.wait(0)` | interleave | 95.0 ms (118.4 ms) | fails |
-| Lune | `defer_spawn` | `task.defer(task.spawn, coroutine.running()) coroutine.yield()` | interleave | 112.5 ms (144.9 ms) | timeout |
-| Lune | `defer_resume` | `task.defer(coroutine.resume, coroutine.running()) coroutine.yield()` | interleave | 114.2 ms (142.6 ms) | timeout |
-| Lune | `defer_self` | `task.defer(coroutine.running()) coroutine.yield()` | never resumes | | |
-| Lute | `wait` | `task.wait()` | interleave | 39.7 ms (59.3 ms) | 4.37 s (4.53 s) |
-| Lute | `wait0` | `task.wait(0)` | interleave | 39.5 ms (51.5 ms) | 5.16 s (1 run) |
-| Lute | `defer_self` **(chosen)** | `task.defer(coroutine.running()) coroutine.yield()` | interleave | 19.8 ms (30.7 ms) | 2.08 s (2.60 s) |
-| Lute | `deferSelf` | `task.deferSelf()` | interleave | 20.8 ms (32.9 ms) | 2.40 s (2.54 s) |
-| Zune | `wait` | `task.wait()` | interleave | 21.1 ms (29.7 ms) | 1.54 s (1.59 s) |
-| Zune | `wait0` | `task.wait(0)` | interleave | 23.2 ms (38.6 ms) | 1.61 s (1.69 s) |
-| Zune | `defer_self` **(chosen)** | `task.defer(coroutine.running()) coroutine.yield()` | interleave | 19.9 ms (29.8 ms) | 1.48 s (1.51 s) |
-| Zune | `delay0` | `task.delay(0, coroutine.running()) coroutine.yield()` | interleave | 22.5 ms (34.2 ms) | 1.72 s (1.77 s) |
-| Bun | `microtask` | `await null` | interleave; excluded (microtask queue: no turn of the event loop) | 9.9 ms (22.6 ms) | 457.5 ms (605.8 ms) |
-| Bun | `immediate` **(chosen)** | `await new Promise((resolve) => setImmediate(resolve))` | interleave | 34.5 ms (62.1 ms) | 1.75 s (1.85 s) |
-| Bun | `timeout0` | `await new Promise((resolve) => setTimeout(resolve, 0))` | interleave | 46.5 ms (81.4 ms) | 2.31 s (2.72 s) |
-| Bun | `next_tick` | `await new Promise((resolve) => process.nextTick(resolve))` | interleave; excluded (nextTick queue: no turn of the event loop) | 64.6 ms (79.5 ms) | 1.63 s (1.97 s) |
-| Bun | `scheduler_yield` | `await scheduler.yield()` | interleave | 81.9 ms (106.2 ms) | 3.07 s (3.65 s) |
-| Node.js | `microtask` | `await null` | interleave; excluded (microtask queue: no turn of the event loop) | 25.0 ms (38.8 ms) | 2.12 s (2.21 s) |
-| Node.js | `immediate` **(chosen)** | `await new Promise((resolve) => setImmediate(resolve))` | interleave | 66.3 ms (108.7 ms) | 5.42 s (1 run) |
-| Node.js | `timeout0` | `await new Promise((resolve) => setTimeout(resolve, 0))` | interleave | 112.0 ms (136.6 ms) | 5.51 s (1 run) |
-| Node.js | `next_tick` | `await new Promise((resolve) => process.nextTick(resolve))` | interleave; excluded (nextTick queue: no turn of the event loop) | 87.0 ms (117.0 ms) | 3.48 s (3.98 s) |
-| Node.js | `scheduler_yield` | `await scheduler.yield()` | interleave | 89.4 ms (142.9 ms) | 6.30 s (1 run) |
+The scoreboard repeats both probes for the chosen yield before it times a row, on the machine and with the binary it measures. Both tasks rows fail for a runtime whose chosen yield fails a probe. The timer probe also gives the time of a lone yield, the 0.2 s divided by the number of yields. From 50 µs on, the yield waits for something, and the runtime's tasks cells say "not zero-delay" with the time.
 
-- **Lute and Zune** are level at 16,000 tasks when both use the same idiom, 19.8 ms and 19.9 ms. Lute's `task.wait()` goes through the scheduler too and costs twice as much.
-- **Lune** has no zero-delay yield that beats `task.wait()`, which sleeps about 1 ms: `task.defer` does not resume the thread that calls it, and the two ways around that are slower. The scoreboard uses `task.wait()`, and Lune's tasks cells say that it is not a zero-delay yield.
-- **Bun and Node.js** are reference columns. `await null` and `process.nextTick` continue from a queue that is drained before control returns to the event loop, so no other work of the runtime gets a turn. They are measured and cannot be chosen. `setImmediate` is one turn of the event loop.
+The measurement that the choices rest on, with `--runs 40 --large-runs 5` on a 4-core machine. Other jobs kept its 1-minute load average between 5 and 15 meanwhile, which is why the best time is the one to read.
 
-Fino at f9ac92e takes about a minute for 16,000 tasks and does not finish 1,000,000, so its two candidates were measured with `--counts 2000,16000 --runs 7 --large-runs 1`, on main (f9ac92e) and on a faster build:
+| Runtime | Yield | Other tasks run | Due timer runs | A lone yield takes | 16,000 tasks: best (median) | 1,000,000 tasks: best (median) | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Lune | `task.wait()` | yes | yes | 1.1 ms | 65.9 ms (86.9 ms) | fails | **chosen** |
+| Lune | `task.wait(0)` | yes | yes | 1.1 ms | 62.9 ms (87.2 ms) | fails | qualifies |
+| Lune | `task.defer(task.spawn, coroutine.running()) coroutine.yield()` | yes | yes | 1.5 µs | 84.8 ms (95.5 ms) | timeout | qualifies |
+| Lune | `task.defer(coroutine.resume, coroutine.running()) coroutine.yield()` | yes | yes | 1.6 µs | 80.7 ms (97.4 ms) | timeout | qualifies |
+| Lune | `task.defer(coroutine.running()) coroutine.yield()` | no |  |  |  |  | excluded: three tasks never finish: the yield does not resume |
+| Lute | `task.wait()` | yes | yes | 0.5 µs | 35.4 ms (43.4 ms) | 3.31 s (3.35 s) | qualifies |
+| Lute | `task.wait(0)` | yes | yes | 0.5 µs | 34.5 ms (45.8 ms) | 3.45 s (3.67 s) | qualifies |
+| Lute | `task.defer(coroutine.running()) coroutine.yield()` | yes | yes | 0.2 µs | 21.6 ms (28.6 ms) | 1.70 s (1.87 s) | qualifies |
+| Lute | `task.deferSelf()` | yes | yes | 0.2 µs | 19.6 ms (26.2 ms) | 1.60 s (1.66 s) | **chosen** |
+| Zune | `task.wait()` | yes | yes | 109 µs | 18.0 ms (23.1 ms) | 1.63 s (1.75 s) | **chosen** |
+| Zune | `task.wait(0)` | yes | yes | 110 µs | 18.8 ms (26.1 ms) | 1.63 s (1.77 s) | qualifies |
+| Zune | `task.defer(coroutine.running()) coroutine.yield()` | yes | no | 0.1 µs | 17.1 ms (22.4 ms) | 1.46 s (1.50 s) | excluded: a 5 ms timer did not fire during 1,571,350 yields over 0.2 s |
+| Zune | `task.delay(0, coroutine.running()) coroutine.yield()` | yes | yes | 103 µs | 19.7 ms (24.2 ms) | 1.72 s (1.80 s) | qualifies |
+| Bun | `await null` | yes | no | 0.2 µs | 9.3 ms (16.0 ms) | 341.0 ms (367.2 ms) | excluded: a 5 ms timer did not fire during 1,270,210 yields over 0.2 s |
+| Bun | `await new Promise((resolve) => setImmediate(resolve))` | yes | yes | 1.2 µs | 25.6 ms (45.3 ms) | 1.19 s (1.30 s) | **chosen** |
+| Bun | `await new Promise((resolve) => setTimeout(resolve, 0))` | yes | yes | 1.1 ms | 30.0 ms (52.7 ms) | 1.56 s (2.08 s) | qualifies |
+| Bun | `await new Promise((resolve) => process.nextTick(resolve))` | yes | no | 0.4 µs | 30.5 ms (60.1 ms) | 1.02 s (1.41 s) | excluded: a 5 ms timer did not fire during 568,727 yields over 0.2 s |
+| Bun | `await scheduler.yield()` | yes | yes | 2.4 µs | 38.4 ms (73.9 ms) | 1.85 s (2.51 s) | qualifies |
+| Node.js | `await null` | yes | no | 0.1 µs | 25.5 ms (42.8 ms) | 2.36 s (2.96 s) | excluded: a 5 ms timer did not fire during 1,438,079 yields over 0.2 s |
+| Node.js | `await new Promise((resolve) => setImmediate(resolve))` | yes | yes | 1.5 µs | 76.4 ms (109.8 ms) | 4.93 s (5.81 s) | **chosen** |
+| Node.js | `await new Promise((resolve) => setTimeout(resolve, 0))` | yes | yes | 1.2 ms | 96.1 ms (127.3 ms) | 4.17 s (4.39 s) | qualifies |
+| Node.js | `await new Promise((resolve) => process.nextTick(resolve))` | yes | no | 0.6 µs | 75.6 ms (113.4 ms) | 3.52 s (3.99 s) | excluded: a 5 ms timer did not fire during 310,760 yields over 0.2 s |
+| Node.js | `await scheduler.yield()` | yes | yes | 1.0 µs | 88.2 ms (135.2 ms) | 4.87 s (5.46 s) | qualifies |
 
-| Runtime | Yield | Code | Three traced tasks | 2,000 tasks: best (median) | 16,000 tasks: best (median) |
-| --- | --- | --- | --- | --- | --- |
-| Fino (main) | `wait` **(chosen)** | `scope.wait()` | interleave | 245.6 ms (316.7 ms) | 51.57 s (1 run) |
-| Fino (main) | `wait0` | `scope.wait(0)` | interleave | 280.4 ms (351.2 ms) | 50.17 s (1 run) |
-| Fino (candidate) | `wait` **(chosen)** | `scope.wait()` | interleave | 81.9 ms (99.4 ms) | 17.73 s (1 run) |
-| Fino (candidate) | `wait0` | `scope.wait(0)` | interleave | 98.5 ms (104.7 ms) | 18.29 s (1 run) |
+- **Zune**'s `task.defer(coroutine.running())` idiom is excluded by the timer probe: the task made 1.5 million yields in 0.2 s and the 5 ms timer did not fire. It passes the first probe, because tasks that all yield this way do take turns. Its times are in the table, and they are the lowest Zune has at both sizes. `task.wait()`, `task.wait(0)` and `task.delay(0, …)` let the timer fire. The first two are level, so the first listed, `task.wait()`, is used. It is 5% behind the excluded idiom at 16,000 tasks and 12% at 1,000,000. A lone `task.wait()` takes about 0.1 ms in Zune, so Zune's tasks cells say that it is not a zero-delay yield.
+- **Lute**'s same idiom passes both probes: in Lute the timer fired while the task was yielding. `task.deferSelf()` passes too and was the faster of the two here, by 10% at 16,000 tasks and 6% at 1,000,000. The two are close: in other measurements on this machine they were level, or the other way round. Lute's `task.wait()` passes and costs about twice as much.
+- **Lune**'s `task.defer` does not resume the thread that calls it, and the two ways around that are slower than `task.wait()`, which sleeps about 1 ms. Lune's tasks cells say that it is not a zero-delay yield. `task.wait()` and `task.wait(0)` are level.
+- **Bun and Node.js** are reference columns. `await null` and `process.nextTick` fail the timer probe the same way Zune's idiom does: both continue from a queue that is emptied before the event loop gets a turn. `setImmediate` is one turn of the event loop.
+
+Fino at f9ac92e takes about a minute for 16,000 tasks and does not finish 1,000,000, so its two candidates were measured with `--counts 2000,16000 --runs 15 --large-runs 3`, on main (f9ac92e) and on a faster build. Both candidates pass both probes on both builds, and they are level on the faster one:
+
+| Runtime | Yield | Other tasks run | Due timer runs | A lone yield takes | 2,000 tasks: best (median) | 16,000 tasks: best (median) | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Fino (main) | `scope.wait()` | yes | yes | 2.5 µs | 353.2 ms (400.5 ms) | 50.18 s (54.81 s) | **chosen** |
+| Fino (main) | `scope.wait(0)` | yes | yes | 3.1 µs | 385.5 ms (414.4 ms) | 48.47 s (57.80 s) | qualifies |
+| Fino (candidate) | `scope.wait()` | yes | yes | 0.9 µs | 103.5 ms (140.6 ms) | 23.12 s (23.62 s) | **chosen** |
+| Fino (candidate) | `scope.wait(0)` | yes | yes | 1.0 µs | 101.5 ms (146.1 ms) | 23.28 s (26.29 s) | qualifies |
 
 `scope.wait()` is the yield that [docs/task-scheduler.md](../../docs/task-scheduler.md) documents: "An omitted duration queues the continuation for the next turn." `scope.wait(0)` is the same call with the default written out. The program uses nothing but `@fino/task`.
 
@@ -120,7 +127,7 @@ Fino at f9ac92e takes about a minute for 16,000 tasks and does not finish 1,000,
 python3 bench/scoreboard/yield_candidates.py --fino main=target/release/fino
 ```
 
-The command prints this table for your machine and exits with status 1 when a `chosen` entry is not the winner, or within 5% of the winner at both sizes. A size at which either of the two has fewer than three launches does not count against the choice. To dispute a choice, add the yield you have in mind to the runtime's tasks program and to `yields.json`, and run the command.
+The command prints these tables for your machine. It exits with status 1 when a `chosen` entry fails a probe or is more than 5% behind the winner at either size. A size at which either of the two has fewer than three launches does not count against the choice. With `--record` it writes the probes, the times and the winner into `yields.json`; a self-test then checks that every `chosen` entry is the winner by the recorded numbers. To dispute a choice, add the yield you have in mind to the runtime's tasks program and to `yields.json`, and run the command.
 
 ### The Luau benchmark suite
 
@@ -210,7 +217,7 @@ To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable
 - In-script timers exclude process start, which has its own row.
 - LuaJIT is built from source with `make`, so its numbers depend on the local compiler.
 - The executable-size row counts only the main binary. Zune also ships its standard library as Luau source next to the binary.
-- Lune has no zero-delay yield that is faster than `task.wait()`, which sleeps about 1 ms. Its tasks cells say so. At 1,000,000 tasks Lune reports `out of Lua stack` and exits after about 5 s.
+- Lune's and Zune's fastest qualifying yield is `task.wait()`, which is not a zero-delay yield in either: a lone call takes about 1.1 ms in Lune and about 0.1 ms in Zune. Their tasks cells say so. At 1,000,000 tasks Lune reports `out of Lua stack` and exits after about 5 s.
 - The harness keeps the first 4 MiB of a program's output and drops the rest.
 - What other processes used is measured from `/proc/stat`. On a system without it, only the load average is recorded and no cell is marked.
 - Without the stock `luau` column (`--runtimes` without `luau`), the suite takes the standalone programs to be those at least one runtime did not fail.

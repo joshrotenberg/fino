@@ -1,9 +1,13 @@
 -- Spawn COUNT tasks that each yield to the scheduler twice, then count them.
 --     tasks COUNT YIELD
+--     tasks timer YIELD
 -- YIELD names one of the yields below. The scoreboard passes the one that
 -- yields.json marks as chosen; yield_candidates.py measures all of them.
 -- With eight tasks or fewer the order of the steps is printed as well, which
 -- shows whether every yield really let the other tasks run.
+-- `timer` is the other probe: one task sets a 5 ms timer and then does
+-- nothing but yield for 0.2 s. A yield that lets due timers run has the
+-- timer fire during that loop; `timer_seconds=none` says it did not.
 local task = zune.task
 
 local yields = {
@@ -20,8 +24,27 @@ local yields = {
         coroutine.yield()
     end,
 }
-local count = assert(tonumber(zune.process.args[2]), "usage: tasks COUNT YIELD")
+local mode = zune.process.args[2]
 local yield = assert(yields[zune.process.args[3]], "usage: tasks COUNT YIELD")
+
+if mode == "timer" then
+    task.spawn(function()
+        local fired
+        local started = os.clock()
+        task.delay(0.005, function()
+            fired = os.clock() - started
+        end)
+        local turns = 0
+        while os.clock() - started < 0.2 do
+            turns += 1
+            yield()
+        end
+        print(string.format("yields=%d loop_seconds=%.6f timer_seconds=%s", turns, os.clock() - started,
+            if fired then string.format("%.6f", fired) else "none"))
+    end)
+    return
+end
+local count = assert(tonumber(mode), "usage: tasks COUNT YIELD")
 
 local trace = if count <= 8 then {} else nil
 local done = 0

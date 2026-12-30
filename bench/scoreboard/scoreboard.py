@@ -44,7 +44,7 @@ import page  # noqa: E402
 
 PROGRAMS = HERE / "programs"
 SUPPORT = HERE / "support"
-RESULTS_SCHEMA = 3
+RESULTS_SCHEMA = 4
 MANIFEST = HERE / "manifest.json"  # version of results.json; the page reads only its own
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 KEY_VALUE = re.compile(r"(?<!\S)([a-z_]+)=(\S+)")
@@ -64,7 +64,8 @@ GROUPS = [
     ("start", "Start", "A script that prints one line, started cold 200 times."),
     ("http", "HTTP", "TechEmpower plaintext and JSON responses under wrk, two client threads, every response checked."
                      f" A cell with socket errors on more than {HTTP_ERROR_LIMIT:.0%} of its requests is not ranked."),
-    ("tasks", "Tasks", "Spawn N tasks that each yield to the scheduler twice, with the fastest yield the runtime offers."),
+    ("tasks", "Tasks", "Spawn N tasks that each yield to the scheduler twice. Each runtime uses"
+                       " the fastest yield that lets other tasks and due timers run."),
     ("vm", "VM", "CPU-bound Luau: three micro loops and upstream Luau's own benchmark suite."
                  " A runtime needs every compared program of the suite to get a mean."),
     ("json", "JSON", "Decode and encode three nativejson-benchmark documents with the built-in JSON module."),
@@ -997,13 +998,68 @@ def interleaved(order: list[str], count: int) -> bool:
     return sorted(order) == steps and [name[0] for name in order] == sorted(name[0] for name in order)
 
 
+YIELD_RULE = "the fastest yield that lets other tasks and due timers run"
+
+# A lone task that does nothing but yield gets through one yield in a few
+# microseconds when the yield only passes control on. From this many seconds
+# per yield on, the yield waits for something, and the cell says so.
+ZERO_DELAY = 50e-6
+
+
+def trace_probe(runtime: Runtime, script: Path, name: str, stage: Path) -> str | None:
+    """The first probe of a yield: three traced tasks. Returns None when each
+    of a task's two yields let both other tasks run, else what happened."""
+    outcome = run_program(runtime, script, [3, name], 30, stage)
+    if outcome.status == "timeout":
+        return "three tasks never finish: the yield does not resume"
+    if outcome.status != "ok" or outcome.values.get("done") != "3":
+        return f"three tasks give no result ({outcome.reason or tail(outcome.output, 120)})"
+    order = outcome.values.get("order", "")
+    return None if interleaved(order.split(","), 3) else f"three tasks run in the order {order or '(none printed)'}"
+
+
+def timer_verdict(values: dict[str, str]) -> tuple[str | None, float | None]:
+    """Judge the output of `tasks timer YIELD`: one task set a 5 ms timer and
+    then only yielded for 0.2 s. Returns (problem, seconds per yield). The
+    problem is None when the timer fired during the loop: the yield lets due
+    timers run."""
+    try:
+        turns, loop = int(values["yields"]), float(values["loop_seconds"])
+    except (KeyError, ValueError):
+        return "the timer probe printed no result", None
+    if turns < 2 or loop <= 0:
+        return "the timer probe did not yield", None
+    lone = loop / turns
+    fired = values.get("timer_seconds", "none")
+    if fired == "none":
+        return f"a 5 ms timer did not fire during {turns:,} yields over {loop:.1f} s", lone
+    try:
+        return (None if float(fired) < loop else f"a 5 ms timer fired only after the loop, at {float(fired):.3f} s"), lone
+    except ValueError:
+        return "the timer probe printed no result", None
+
+
+def timer_probe(runtime: Runtime, script: Path, name: str, stage: Path) -> tuple[str | None, float | None]:
+    """The second probe of a yield: does a due timer run while a task keeps yielding?"""
+    outcome = run_program(runtime, script, ["timer", name], 30, stage)
+    if outcome.status != "ok":
+        return f"the timer probe gives no result ({outcome.reason})", None
+    return timer_verdict(outcome.values)
+
+
+def duration(seconds: float) -> str:
+    """`1.1 ms`, `109 µs`: a duration for a sentence."""
+    if seconds >= 1e-3:
+        return f"{seconds * 1e3:.1f} ms"
+    return f"{seconds * 1e6:.0f} µs" if seconds >= 1e-5 else f"{seconds * 1e6:.1f} µs"
+
+
 def task_yield(yields: dict, runtime: Runtime) -> dict | None:
-    """The yield yields.json chooses for a runtime: {"name", "code", "zero_delay", "note"}."""
+    """The yield yields.json chooses for a runtime: {"name", "code"}."""
     entry = yields.get("fino" if runtime.role == "fino" else runtime.id)
     if entry is None:
         return None
-    return {"name": entry["chosen"], "code": entry["candidates"][entry["chosen"]],
-            "zero_delay": entry.get("zero_delay", True), "note": entry.get("note", "")}
+    return {"name": entry["chosen"], "code": entry["candidates"][entry["chosen"]]["code"]}
 
 
 def group_tasks(ctx: Context) -> None:
@@ -1023,17 +1079,21 @@ def group_tasks(ctx: Context) -> None:
             continue
         chosen[runtime.id] = choice["name"]
         ctx.task_yields[runtime.id] = choice
-        if not choice["zero_delay"]:
+        # Both probes, again, on this machine and this binary: a row is a time
+        # only if the chosen yield lets other tasks and due timers run.
+        problem = trace_probe(runtime, script, choice["name"], ctx.stage)
+        lone = None
+        if problem is None:
+            problem, lone = timer_probe(runtime, script, choice["name"], ctx.stage)
+        choice.update(lone_yield_seconds=lone, zero_delay=lone is not None and lone < ZERO_DELAY, note="")
+        if problem is not None:
+            log(f"  tasks {runtime.id}: the yield `{choice['code']}` does not qualify: {problem}")
+            for row in rows:
+                row.mark(runtime.id, "failed", f"the yield `{choice['code']}` does not qualify: {problem}")
+        elif not choice["zero_delay"]:
+            choice["note"] = f"not zero-delay: a lone {choice['code']} takes {duration(lone)}"
             for row in rows:
                 row.notes[runtime.id] = choice["note"]
-        # Three tasks, traced: the row is a time only if the yield is a real one.
-        trace = run_program(runtime, script, [3, choice["name"]], 30, ctx.stage)
-        order = trace.values.get("order", "").split(",")
-        if trace.status != "ok" or trace.values.get("done") != "3" or not interleaved(order, 3):
-            reason = trace.reason or f"with three tasks the steps ran in the order {trace.values.get('order', '(none printed)')}"
-            log(f"  tasks {runtime.id}: the yield `{choice['code']}` did not interleave the tasks: {reason}")
-            for row in rows:
-                row.mark(runtime.id, "failed", f"the yield `{choice['code']}` did not interleave three tasks: {reason}")
     for row, count in zip(rows, (16_000, 1_000_000)):
         measure_program(ctx, "tasks", lambda runtime: [count, chosen[runtime.id]], [Metric(row, "seconds")],
                         {"done": str(count)}, ctx.settings.task_reps, ctx.settings.task_timeout)
@@ -1655,6 +1715,7 @@ def main(argv: list[str]) -> int:
         "held_back_rule": manifest["held_back"],
         "notes": ctx.notes,
         "task_yields": ctx.task_yields,
+        "task_yield_rule": YIELD_RULE,
         "http_error_limit": HTTP_ERROR_LIMIT,
         "unexpected_failures": failures,
     }

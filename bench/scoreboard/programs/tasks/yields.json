@@ -1,68 +1,372 @@
 {
-  "about": "The yields each tasks program offers, by name, and the one the scoreboard uses. `chosen` is the fastest candidate that goes through the runtime's scheduler, as yield_candidates.py measures it; README.md records the measurement. `excluded` candidates are measured but cannot be chosen, for the reason given. `zero_delay: false` with a `note` marks a runtime whose chosen yield is not a zero-delay one.",
+  "about": "The yields each tasks program offers, by name, and the one the scoreboard uses. The rule is the same for every runtime: the fastest yield that lets other tasks and due timers run. yield_candidates.py applies it and, with --record, writes what it measured here: `interleaves` (three traced tasks take turns at each yield), `timer_fires` (a 5 ms timer fires while one task yields in a loop for 0.2 s), `lone_yield_seconds` (the loop's time per yield), `best_seconds` (best time by number of tasks) and, for a candidate that fails a probe, `excluded` with the reason. `chosen` must be the fastest candidate that passes both probes; a self-test checks that against these records. Fino's records are from the build named in `measured_on`.",
   "fino": {
     "chosen": "wait",
+    "measured_on": "f9ac92e",
     "candidates": {
-      "wait": "scope.wait()",
-      "wait0": "scope.wait(0)"
+      "wait": {
+        "code": "scope.wait()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 2.472041849231105e-06,
+        "best_seconds": {
+          "2000": 0.353204,
+          "16000": 50.178741
+        },
+        "launches": {
+          "2000": 15,
+          "16000": 3
+        }
+      },
+      "wait0": {
+        "code": "scope.wait(0)",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 3.065521792557307e-06,
+        "best_seconds": {
+          "2000": 0.385483,
+          "16000": 48.468562
+        },
+        "launches": {
+          "2000": 15,
+          "16000": 3
+        }
+      }
     }
   },
   "lune": {
     "chosen": "wait",
-    "zero_delay": false,
-    "note": "not zero-delay: task.wait() sleeps about 1 ms",
     "candidates": {
-      "wait": "task.wait()",
-      "wait0": "task.wait(0)",
-      "defer_spawn": "task.defer(task.spawn, coroutine.running()) coroutine.yield()",
-      "defer_resume": "task.defer(coroutine.resume, coroutine.running()) coroutine.yield()",
-      "defer_self": "task.defer(coroutine.running()) coroutine.yield()"
+      "wait": {
+        "code": "task.wait()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 0.001074903743315508,
+        "best_seconds": {
+          "16000": 0.065902
+        },
+        "launches": {
+          "16000": 40
+        }
+      },
+      "wait0": {
+        "code": "task.wait(0)",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 0.0010784139784946237,
+        "best_seconds": {
+          "16000": 0.062858
+        },
+        "launches": {
+          "16000": 40
+        }
+      },
+      "defer_spawn": {
+        "code": "task.defer(task.spawn, coroutine.running()) coroutine.yield()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 1.5168522282559233e-06,
+        "best_seconds": {
+          "16000": 0.084795
+        },
+        "launches": {
+          "16000": 40
+        }
+      },
+      "defer_resume": {
+        "code": "task.defer(coroutine.resume, coroutine.running()) coroutine.yield()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 1.6078365168178018e-06,
+        "best_seconds": {
+          "16000": 0.080658
+        },
+        "launches": {
+          "16000": 40
+        }
+      },
+      "defer_self": {
+        "code": "task.defer(coroutine.running()) coroutine.yield()",
+        "interleaves": false,
+        "excluded": "three tasks never finish: the yield does not resume"
+      }
     }
   },
   "lute": {
-    "chosen": "defer_self",
+    "chosen": "deferSelf",
     "candidates": {
-      "wait": "task.wait()",
-      "wait0": "task.wait(0)",
-      "defer_self": "task.defer(coroutine.running()) coroutine.yield()",
-      "deferSelf": "task.deferSelf()"
+      "wait": {
+        "code": "task.wait()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 5.309220743021729e-07,
+        "best_seconds": {
+          "16000": 0.035379,
+          "1000000": 3.310265
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      },
+      "wait0": {
+        "code": "task.wait(0)",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 4.933788884229223e-07,
+        "best_seconds": {
+          "16000": 0.034498,
+          "1000000": 3.447471
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      },
+      "defer_self": {
+        "code": "task.defer(coroutine.running()) coroutine.yield()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 2.3853653067699053e-07,
+        "best_seconds": {
+          "16000": 0.021645,
+          "1000000": 1.701982
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      },
+      "deferSelf": {
+        "code": "task.deferSelf()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 2.2315525915578135e-07,
+        "best_seconds": {
+          "16000": 0.019606,
+          "1000000": 1.59516
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      }
     }
   },
   "zune": {
-    "chosen": "defer_self",
+    "chosen": "wait",
     "candidates": {
-      "wait": "task.wait()",
-      "wait0": "task.wait(0)",
-      "defer_self": "task.defer(coroutine.running()) coroutine.yield()",
-      "delay0": "task.delay(0, coroutine.running()) coroutine.yield()"
+      "wait": {
+        "code": "task.wait()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 0.0001094024056861673,
+        "best_seconds": {
+          "16000": 0.018007,
+          "1000000": 1.633417
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      },
+      "wait0": {
+        "code": "task.wait(0)",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 0.00010984129599121362,
+        "best_seconds": {
+          "16000": 0.018803,
+          "1000000": 1.626723
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      },
+      "defer_self": {
+        "code": "task.defer(coroutine.running()) coroutine.yield()",
+        "interleaves": true,
+        "timer_fires": false,
+        "lone_yield_seconds": 1.2727909122728864e-07,
+        "best_seconds": {
+          "16000": 0.017075,
+          "1000000": 1.459887
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        },
+        "excluded": "a 5 ms timer did not fire during 1,571,350 yields over 0.2 s"
+      },
+      "delay0": {
+        "code": "task.delay(0, coroutine.running()) coroutine.yield()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 0.00010292798353909465,
+        "best_seconds": {
+          "16000": 0.019732,
+          "1000000": 1.716167
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      }
     }
   },
   "bun": {
     "chosen": "immediate",
     "candidates": {
-      "microtask": "await null",
-      "immediate": "await new Promise((resolve) => setImmediate(resolve))",
-      "timeout0": "await new Promise((resolve) => setTimeout(resolve, 0))",
-      "next_tick": "await new Promise((resolve) => process.nextTick(resolve))",
-      "scheduler_yield": "await scheduler.yield()"
-    },
-    "excluded": {
-      "microtask": "microtask queue: no turn of the event loop",
-      "next_tick": "nextTick queue: no turn of the event loop"
+      "microtask": {
+        "code": "await null",
+        "interleaves": true,
+        "timer_fires": false,
+        "lone_yield_seconds": 1.5751096275419026e-07,
+        "best_seconds": {
+          "16000": 0.009316,
+          "1000000": 0.340995
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        },
+        "excluded": "a 5 ms timer did not fire during 1,270,210 yields over 0.2 s"
+      },
+      "immediate": {
+        "code": "await new Promise((resolve) => setImmediate(resolve))",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 1.193492783013241e-06,
+        "best_seconds": {
+          "16000": 0.025564,
+          "1000000": 1.190172
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      },
+      "timeout0": {
+        "code": "await new Promise((resolve) => setTimeout(resolve, 0))",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 0.0011323389830508474,
+        "best_seconds": {
+          "16000": 0.030043,
+          "1000000": 1.559409
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      },
+      "next_tick": {
+        "code": "await new Promise((resolve) => process.nextTick(resolve))",
+        "interleaves": true,
+        "timer_fires": false,
+        "lone_yield_seconds": 3.517821380029434e-07,
+        "best_seconds": {
+          "16000": 0.030455,
+          "1000000": 1.018319
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        },
+        "excluded": "a 5 ms timer did not fire during 568,727 yields over 0.2 s"
+      },
+      "scheduler_yield": {
+        "code": "await scheduler.yield()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 2.408489532546017e-06,
+        "best_seconds": {
+          "16000": 0.038435,
+          "1000000": 1.851169
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      }
     }
   },
   "node": {
     "chosen": "immediate",
     "candidates": {
-      "microtask": "await null",
-      "immediate": "await new Promise((resolve) => setImmediate(resolve))",
-      "timeout0": "await new Promise((resolve) => setTimeout(resolve, 0))",
-      "next_tick": "await new Promise((resolve) => process.nextTick(resolve))",
-      "scheduler_yield": "await scheduler.yield()"
-    },
-    "excluded": {
-      "microtask": "microtask queue: no turn of the event loop",
-      "next_tick": "nextTick queue: no turn of the event loop"
+      "microtask": {
+        "code": "await null",
+        "interleaves": true,
+        "timer_fires": false,
+        "lone_yield_seconds": 1.3911335886276067e-07,
+        "best_seconds": {
+          "16000": 0.025495,
+          "1000000": 2.363133
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        },
+        "excluded": "a 5 ms timer did not fire during 1,438,079 yields over 0.2 s"
+      },
+      "immediate": {
+        "code": "await new Promise((resolve) => setImmediate(resolve))",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 1.5432304441050797e-06,
+        "best_seconds": {
+          "16000": 0.07637,
+          "1000000": 4.9309
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      },
+      "timeout0": {
+        "code": "await new Promise((resolve) => setTimeout(resolve, 0))",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 0.0011870177514792899,
+        "best_seconds": {
+          "16000": 0.096116,
+          "1000000": 4.174934
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      },
+      "next_tick": {
+        "code": "await new Promise((resolve) => process.nextTick(resolve))",
+        "interleaves": true,
+        "timer_fires": false,
+        "lone_yield_seconds": 6.437443686446132e-07,
+        "best_seconds": {
+          "16000": 0.07562,
+          "1000000": 3.524982
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        },
+        "excluded": "a 5 ms timer did not fire during 310,760 yields over 0.2 s"
+      },
+      "scheduler_yield": {
+        "code": "await scheduler.yield()",
+        "interleaves": true,
+        "timer_fires": true,
+        "lone_yield_seconds": 9.773922983356863e-07,
+        "best_seconds": {
+          "16000": 0.088195,
+          "1000000": 4.865499
+        },
+        "launches": {
+          "16000": 40,
+          "1000000": 5
+        }
+      }
     }
   }
 }

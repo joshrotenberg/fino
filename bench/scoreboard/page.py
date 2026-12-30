@@ -643,11 +643,14 @@ def method(results: dict) -> str:
         names = {runtime["id"]: column_title(runtime) for runtime in results["runtimes"]}
         parts = []
         for runtime_id, choice in yields.items():
-            caveat = f' ({escape(choice["note"])})' if not choice["zero_delay"] else ""
+            caveat = f' ({escape(choice["note"])})' if choice["note"] else ""
             parts.append(f'{escape(names.get(runtime_id, runtime_id))} <code>{escape(choice["code"])}</code>{caveat}')
-        items.append('In the tasks rows every task yields to the scheduler twice. Each runtime uses the fastest yield'
-                     ' it offers that lets all the other tasks run, as measured by <code>yield_candidates.py</code>;'
-                     ' three traced tasks check that before the row is timed. ' + "; ".join(parts) + '.')
+        items.append(f'In the tasks rows every task yields to the scheduler twice. Each runtime uses'
+                     f' {escape(results["task_yield_rule"])}. Two probes decide which yields qualify, the same for'
+                     ' every runtime: three traced tasks must take turns at each yield, and a 5 ms timer set before'
+                     ' a task yields in a loop for 0.2 s must fire during the loop. <code>yield_candidates.py</code>'
+                     ' measures every candidate, and the scoreboard repeats both probes for the chosen yield before'
+                     ' it times a row. ' + "; ".join(parts) + '.')
     baselines = [runtime for runtime in results["runtimes"] if runtime.get("baseline")]
     if baselines:
         items.append(f'{escape(column_title(baselines[0]))} was named as the baseline with <code>--baseline</code>: a'
