@@ -415,29 +415,50 @@ def collect_rust(draft, toolchain, target, host_triple, inputs, texts):
                            source, CopyrightText().render(data) if html else data, include=True)
     for entry, data in texts:
         draft.add_text(library, entry["kind"], entry, data, include=True)
-    library["gaps"].append("Reconcile the whole-library report with linked Rust runtime objects, "
-                           "compiler builtins, unwind and platform runtime inputs.")
-    host["gaps"].append("Toolchain-wide report is available for native audit. Archive checksums "
-                        "are manifest references and this run verifies the pinned report bytes.")
+    host["context"] = ["Build tool, not part of the executable. The complete toolchain report is recorded "
+                       "for comparison."]
+
+
+NATIVE = {
+    "macos-arm64": {
+        "system": "macOS 15.8.3 arm64 with SDK 15.5",
+        "runner_sha256": "cbbe85539e2ecb639f5f477517e0b004b30d8a4d53d60708c594374e306000b8",
+        "table": ("macos-objects.tsv", "a67957a4637bf7ed692b1fdfdcdb4a45c894f8e9d2c8d2eaecca6648065bbe03"),
+    },
+    "linux-x86_64": {
+        "system": "Ubuntu 24.04 x86_64 with GCC 13.3.0 and glibc 2.39",
+        "runner_sha256": "bc0220022a37438e9860e85a9e3246bde4ffee0a429a983554029f7578c38373",
+        "table": ("linux-objects.tsv", "24ea1e2fa0fb4712e1334029ff46fa621144d58279165763bd7cca55725cd50c"),
+    },
+}
 
 
 def native_observations(stem):
-    if stem == "linux-x86_64":
-        return {"status": "awaiting Ubuntu 24.04 x86_64 native link and archive verification"}
-    table_sha256 = "2b8bdb31d18f26757bcc8d61b092c234219b8e305b28aad347966d4c736651a8"
-    table = pinned_checkout_bytes(HERE / "macos-objects.tsv", table_sha256)
-    rows = list(csv.DictReader(io.StringIO(table.decode()), delimiter="\t"))
+    recorded = NATIVE[stem]
+    name, table_sha256 = recorded["table"]
+    table = pinned_checkout_bytes(HERE / name, table_sha256)
     return {
-        "status": "local macOS 27.2.1 arm64 link verified; macOS 15 candidate lane pending",
-        "runner_sha256": "8ade69155bc670db6c53d60c2a21166175916ae614a98ba2bbc751d926ab33c7",
+        "status": f"rehearsal link of {AUDITED_REVISION} on {recorded['system']}",
+        "runner_sha256": recorded["runner_sha256"],
         "link_map_object_table_sha256": table_sha256,
-        "link_map_objects": rows,
+        "link_map_objects": list(csv.DictReader(io.StringIO(table.decode()), delimiter="\t")),
         "embedded_data": {
             "webpki-roots-1.0.12": "All 112 published DER public key sequences matched.",
             "icu_normalizer_data-2.4.0": "Whole byte literals matched four generated data files.",
             "icu_properties_data-2.4.0": "Whole byte literals matched three generated data files.",
         },
     }
+
+
+def ranges(numbers):
+    """Write 1, 2, 3, 7 as 1-3, 7."""
+    spans = []
+    for number in sorted(numbers):
+        if spans and spans[-1][1] == number - 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    return ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in spans)
 
 
 def proposed_notices(stem, draft):
@@ -455,13 +476,14 @@ def proposed_notices(stem, draft):
         components.append(f"  Source: {row['source_url']}")
         if row.get("reader_note"):
             components.append(f"  Note: {row['reader_note']}")
-        components.extend([f"  Texts: {', '.join(map(str, sorted(numbers)))}", ""])
+        components.extend([f"  Texts: {ranges(numbers)}", ""])
     parts = ["\n".join([
         "THIRD-PARTY NOTICES", "",
         f"The Fino {FINO_VERSION} executable for {stem} contains or was built with the third-party",
         "components below. Fino's own license is in LICENSE, LICENSE-MIT and LICENSE-APACHE.", "",
         "Each component names the numbered texts that apply to it. The texts follow the list",
-        "and are copied unchanged from the named sources.", "", *components]).encode()]
+        "and are copied unchanged from the named sources, except that the report of the Rust",
+        "standard library is converted from HTML.", "", *components]).encode()]
     for sha256, number in order.items():
         parts.append(f"\n{'=' * 80}\nText {number}\n{'=' * 80}\n\n".encode() + draft.texts[sha256].rstrip(b"\n") + b"\n")
     return b"".join(parts)
@@ -470,13 +492,13 @@ def proposed_notices(stem, draft):
 def write_draft(out, stem, target, draft, queries, checkout):
     observed = native_observations(stem)
     header = [
-        "FINO THIRD-PARTY NOTICES — DRAFT FOR NATIVE RECONCILIATION",
+        "FINO THIRD-PARTY NOTICES: REVIEW DRAFT",
         f"Target: {target} | Features: mcp,sqlite | Rust: {RUST_VERSION}",
         f"Cargo.lock SHA-256: {LOCK_SHA256}",
         f"Inventory checkout: {checkout['revision']} ({'dirty' if checkout['dirty'] else 'clean'})",
         f"Audited runtime baseline: {AUDITED_REVISION}",
         f"Native evidence: {observed['status']}.",
-        "This draft requires comparison against the release candidate.",
+        f"{stem}.txt holds the same texts without the review details.",
         "First-party project license and Alpine guest are outside scope.",
         "",
     ]

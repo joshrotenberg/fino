@@ -77,9 +77,13 @@ def owner(name, cargo):
         raise ValueError(f"missing Cargo artifact for {path}")
     if name.endswith(".tbd"):
         return "sdk-stub", Path(name).name
-    archive, sep, _ = name.partition(".a(")
+    archive, sep, member = name.partition(".a(")
     if sep:
-        return "native-archive", Path(archive).name + ".a"
+        component = Path(archive).name + ".a"
+        # These two members hold fast_float and Ryu, which need notices of their own.
+        if member in ("floating_from_chars.o)", "floating_to_chars.o)"):
+            component += f"({member}"
+        return "native-archive", component
     if name == "<internal>":
         return "linker", "synthesized/temporary"
     if "fino." in Path(name).name and name.endswith(".rcgu.o"):
@@ -89,10 +93,31 @@ def owner(name, cargo):
     return "other-native", Path(name).name
 
 
+def check_notices(path, linked):
+    """Require a notice entry for each linked package and archive."""
+    listed = set(path.read_text(encoding="utf-8").partition("\n" + "=" * 80)[0].splitlines())
+    # libgcc_s.a is the build script's name for its copy of libgcc_eh.a.
+    archives = {"libstdc++.a": "gcc-runtime-libraries 13.3.0", "libgcc_s.a": "gcc-runtime-libraries 13.3.0",
+                "libgcc_eh.a": "gcc-runtime-libraries 13.3.0", "libgcc.a": "gcc-runtime-libraries 13.3.0"}
+    missing = []
+    for origin, component in linked:
+        if origin == "cargo" and not component.startswith("fino@"):
+            entry = component.replace("@", " ")
+        elif origin == "native-archive":
+            entry = archives.get(component)
+        else:
+            continue
+        if entry not in listed:
+            missing.append(component)
+    if missing:
+        sys.exit(f"no entry in {path} for: {', '.join(missing)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("map", type=Path)
     parser.add_argument("cargo_json", type=Path)
+    parser.add_argument("--notices", type=Path, help="fail when this notice file lacks a linked component")
     args = parser.parse_args()
     cargo = {}
     with args.cargo_json.open() as stream:
@@ -119,6 +144,8 @@ def main():
                        else ["objects_with_bytes", "bytes"])])
     for key, counts in sorted(totals.items()):
         writer.writerow([*key, *counts])
+    if args.notices:
+        check_notices(args.notices, [key for key, counts in sorted(totals.items()) if counts[1]])
 
 
 if __name__ == "__main__":

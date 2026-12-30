@@ -186,10 +186,18 @@ def stage(runner, dest, legal):
             (dest / name).chmod(0o644)
 
 
+def anonymous(member):
+    """Keep the build account out of the archive."""
+    member.uid = member.gid = 0
+    member.uname = member.gname = ""
+    return member
+
+
 def archive_and_extract(archive, stage_dir, extracted):
     with tarfile.open(archive, "w:gz") as tar:
         for name in FILES:
-            tar.add(stage_dir / name, arcname=f"{stage_dir.name}/{name}", recursive=False)
+            tar.add(stage_dir / name, arcname=f"{stage_dir.name}/{name}", recursive=False,
+                    filter=anonymous)
     checksum = digest(archive)
     (extracted / stage_dir.name).mkdir(parents=True)
     with tarfile.open(archive, "r:gz") as tar:

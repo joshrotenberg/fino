@@ -171,7 +171,7 @@ Fino `remove_file`, Lune 0.11.2 `removeFile`, and Lute 1.0.0 `remove` agreed on 
 | Symlink to a file, directory, or missing target | Removed the link. Both existing targets were preserved, and the missing target stayed absent. |
 | Symlink to a file or directory with a trailing slash | Raised an error. The links and both targets were preserved. |
 
-Fino validates trailing separators before calling the OS. Lune and Lute report filesystem errors for those paths.
+Fino validates trailing separators before calling the OS. Lune and Lute leave them to the kernel. Linux and macOS 27 report an error. On macOS 15, removing a file link with a trailing slash deletes the file that the link names and keeps the link.
 
 [Fino removal API](filesystem-operations.md#file-removal) · [Shared fixture](../crates/fino/examples/runtime-compat/remove-file-workload.luau)
 

@@ -7,10 +7,10 @@
       ],
       "license": "GPL-3.0-or-later WITH GCC-exception-3.1, with the permissive notices in the texts",
       "source_url": "https://launchpad.net/ubuntu/+source/gcc-13/13.3.0-6ubuntu2~24.04.2",
-      "reader_note": "The executable contains parts of libstdc++, libgcc and libgcc_eh. The GCC Runtime Library Exception allows that in a program under other terms.",
+      "reader_note": "The executable contains parts of libstdc++ and libgcc_eh. The GCC Runtime Library Exception allows that in a program under other terms.",
       "context": [
         "crates/fino/build.rs links libstdc++.a and libgcc_eh.a from the Ubuntu 24.04 compiler packages into the fino binary. The texts come from the GCC 13.3.0 release tag that those packages are built from.",
-        "libstdc++ carries fast_float (MIT OR Apache-2.0, used under MIT) and Ryu (Apache-2.0 OR BSL-1.0, used under BSL-1.0, which asks for no notice with object code)."
+        "The linked libstdc++ members are listed in native-evidence.md. They leave out the members with fast_float and Ryu, which have terms of their own. cp-demangle.o comes from libiberty, whose file header allows linking it into any program without restriction."
       ]
     }
   },
@@ -19,7 +19,7 @@
       "context": [
         "The sys wrapper ships AWS-LC, including BoringSSL/OpenSSL-derived code, Fiat, s2n-bignum, mlkem-native, mldsa-native and reference code.",
         "The pinned AWS-LC sources supply the parent NOTICE, the s2n-bignum LICENSE and NOTICE, and the jitterentropy LICENSE omitted from the archive.",
-        "The two cc builder source lists are build configuration evidence. The mapped assembly generator excerpts retain upstream credits for non-test generated assembly in each list. The packaged CMake perlasm rules identify the corresponding Perl sources. Source headers also cover conservative CMake and generated-assembly inputs. They require native reconciliation."
+        "The two cc builder source lists are build configuration evidence. The mapped assembly generator excerpts retain upstream credits for non-test generated assembly in each list. The packaged CMake perlasm rules identify the corresponding Perl sources. Source headers also cover conservative CMake and generated-assembly inputs. LICENSE lists the CC0 contributions, and the notices keep it whole."
       ],
       "evidence": [
         {"path": "builder/cc_builder/apple_aarch64.rs", "kind": "macOS cc build source list"},
@@ -251,10 +251,7 @@
           "aws-lc/generated-src/linux-ppc64le/", "aws-lc/generated-src/linux-x86/",
           "aws-lc/third_party/s2n-bignum/s2n-bignum-imported/arm/"
         ]
-      },
-      "gaps": [
-        "Reconcile the actual linked objects and any remaining CC0/reference-code attribution."
-      ]
+      }
     },
     "full_moon-3.1.0": {
       "reader_note": "This parser is used unmodified under the MPL-2.0. The source link above is its complete source code form.",
@@ -282,9 +279,6 @@
       "evidence": [
         {"path": "src/node.rs", "kind": "derive output template source"},
         {"path": "src/visit.rs", "kind": "visitor output template source"}
-      ],
-      "gaps": [
-        "Recheck for modifications when building the release candidate. The local source audit matched both published archives and found generated Node and Visit implementations in the expanded Luau AST."
       ]
     },
     "jsonschema-regex-0.63.2": {
@@ -315,10 +309,7 @@
         {"path": "sqlite3/sqlite3.c", "kind": "amalgamation dedication excerpt", "lines": [32, 41], "include": true},
         {"path": "sqlite3/sqlite3.h", "kind": "SQLite source ID", "lines": [149, 151], "include": true}
       ],
-      "exclude_paths": ["sqlcipher/"],
-      "gaps": [
-        "Inspect the selected amalgamation build flags and any enabled SQLite extensions or embedded data."
-      ]
+      "exclude_paths": ["sqlcipher/"]
     },
     "luau0-src-0.24.1+luau748": {
       "reader_note": "Contains the Luau compiler and virtual machine, which derive from Lua.",

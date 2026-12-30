@@ -227,18 +227,6 @@
       "revision": "releases/gcc-13.3.0"
     },
     {
-      "file": "libstdcxx-fast-float-MIT.txt",
-      "sha256": "1286f8e5007106cd6f31c77aef694e3b3922e25aa74e5a4eb90ad24191f54229",
-      "source_url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.0/libstdc++-v3/src/c++17/fast_float/fast_float.h",
-      "path": "libstdc++-v3/src/c++17/fast_float/fast_float.h",
-      "kind": "notice in the fast_float copy",
-      "revision": "releases/gcc-13.3.0",
-      "source_lines": [
-        1,
-        39
-      ]
-    },
-    {
       "file": "libstdcxx-stl-notices.txt",
       "sha256": "2847cb1cfe0fcc33e16452bcd61e122dbcf39cd8ccf20468f8bea884981d4b5c",
       "source_url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-13.3.0/libstdc++-v3/include",
