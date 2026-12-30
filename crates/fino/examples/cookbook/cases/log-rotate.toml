@@ -1,0 +1,82 @@
+job = "Files and directories"
+
+[[case]]
+name = "shows the plan and changes nothing"
+args = ["app.log", "2"]
+files = { "app.log" = "now", "app.log.1" = "1", "app.log.2" = "2" }
+stdout = """
+delete app.log.2
+app.log.1 -> app.log.2
+app.log -> app.log.1
+nothing changed (add --write)
+"""
+
+[[case]]
+name = "rotates with --write"
+args = ["--write", "logs/my app.log", "10"]
+stdout = """
+delete logs/my app.log.11
+delete logs/my app.log.10
+logs/my app.log.9 -> logs/my app.log.10
+logs/my app.log.1 -> logs/my app.log.2
+logs/my app.log -> logs/my app.log.1
+"""
+gone = ["logs/my app.log", "logs/my app.log.9", "logs/my app.log.11"]
+[case.files]
+"logs/my app.log" = "now"
+"logs/my app.log.1" = "one"
+"logs/my app.log.9" = "nine"
+"logs/my app.log.10" = "ten"
+"logs/my app.log.11" = "eleven"
+"logs/my app.log.20260102" = "dated"
+"logs/other.log.1" = "other"
+[case.after]
+"logs/my app.log.1" = "now"
+"logs/my app.log.2" = "one"
+"logs/my app.log.10" = "nine"
+
+[[case]]
+name = "first rotation"
+args = ["--write", "app.log", "1"]
+files = { "app.log" = "now" }
+stdout = "app.log -> app.log.1\n"
+after = { "app.log.1" = "now" }
+gone = ["app.log"]
+
+[[case]]
+name = "empty log"
+args = ["--write", "app.log", "1"]
+files = { "app.log" = "", "app.log.1" = "1" }
+stdout = "app.log is empty, nothing to do\n"
+
+[[case]]
+name = "missing log"
+args = ["--write", "app.log", "3"]
+files = { "app.log.1" = "1" }
+status = 1
+stderr_contains = "app.log is not a file"
+
+[[case]]
+name = "keep nothing"
+args = ["--write", "app.log", "0"]
+status = 1
+stderr_contains = 'KEEP must be a whole number from 1 to 99, not "0"'
+
+[[case]]
+name = "directory in the place of an old log"
+args = ["--write", "app.log", "3"]
+files = { "app.log" = "now", "app.log.1/x" = "x", "app.log.2" = "2", "app.log.3" = "3" }
+status = 1
+stderr_contains = "app.log.1 is a directory, not an old log, so nothing was changed"
+
+[[case]]
+name = "keep in another notation"
+args = ["--write", "app.log", "0x2"]
+files = { "app.log" = "now" }
+status = 1
+stderr_contains = 'KEEP must be a whole number from 1 to 99, not "0x2"'
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: log-rotate.luau"

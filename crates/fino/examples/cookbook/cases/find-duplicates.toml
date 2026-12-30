@@ -1,0 +1,52 @@
+job = "Files and directories"
+
+[[case]]
+name = "groups equal files"
+args = ["photos"]
+stdout = """
+3 bytes
+  photos{sep}a.txt
+  photos{sep}old{sep}copy.txt
+1 sets of duplicates, 3 bytes to save
+"""
+[case.files]
+"photos/a.txt" = "one"
+"photos/same-size.txt" = "two"
+"photos/old/copy.txt" = "one"
+"photos/empty.txt" = ""
+"photos/old/empty.txt" = ""
+
+[[case]]
+name = "bytes that are not text"
+args = ["photos"]
+stdout = """
+3 bytes
+  photos{sep}a.bin
+  photos{sep}b.bin
+1 sets of duplicates, 3 bytes to save
+"""
+[case.files]
+"photos/a.bin" = { base64 = "AP8K" }
+"photos/b.bin" = { base64 = "AP8K" }
+
+# hash.sha256 takes at most 16 MiB, and these files have 2 bytes more.
+[[case]]
+name = "files over 16 MiB"
+args = ["disk"]
+stdout = """
+16777218 bytes
+  disk{sep}a.img
+  disk{sep}b.img
+1 sets of duplicates, 16777218 bytes to save
+"""
+[case.files]
+"disk/a.img" = { repeat = "ab", times = 8388609 }
+"disk/b.img" = { repeat = "ab", times = 8388609 }
+"disk/other-end.img" = [{ repeat = "ab", times = 8388608 }, "xy"]
+"disk/other-start.img" = ["xy", { repeat = "ab", times = 8388608 }]
+
+[[case]]
+name = "missing directory"
+args = ["nowhere"]
+status = 1
+stderr_contains = "nowhere"

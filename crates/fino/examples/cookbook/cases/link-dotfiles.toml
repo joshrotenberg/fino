@@ -1,0 +1,56 @@
+job = "Files and directories"
+# Windows needs a special permission to create links.
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "links files and directories"
+args = ["{dir}/dotfiles/", "home"]
+files = { "dotfiles/.bashrc" = "b", "dotfiles/.config/x" = "x", "dotfiles/.git/HEAD" = "", "dotfiles/.gitignore" = "", "dotfiles/.gitmodules" = "", "dotfiles/.DS_Store" = "", "dotfiles/README.md" = "", "home/" = "" }
+stdout = "linked .bashrc\nlinked .config\n"
+[case.after_links]
+"home/.bashrc" = "{dir}/dotfiles/.bashrc"
+"home/.config" = "{dir}/dotfiles/.config"
+
+[[case]]
+name = "leaves existing files and links alone"
+args = ["{dir}/dotfiles", "home"]
+files = { "dotfiles/.a" = "a", "dotfiles/.b" = "b", "dotfiles/.c" = "c", "dotfiles/.d" = "d", "home/.a" = "mine" }
+setup = [
+  ["ln", "-s", "elsewhere", "home/.b"],
+  ["ln", "-s", "{dir}/dotfiles/.c", "home/.c"],
+]
+stdout = """
+kept .a: a file is there
+kept .b: it links to elsewhere
+linked .d
+"""
+status = 1
+stderr_contains = "2 not linked: move them away and run this again"
+after_links = { "home/.d" = "{dir}/dotfiles/.d" }
+
+[[case]]
+name = "takes the home directory from the environment"
+args = ["{dir}/dotfiles"]
+env = { HOME = "{dir}/me" }
+files = { "dotfiles/.vimrc" = "v", "me/" = "" }
+stdout = "linked .vimrc\n"
+after_links = { "me/.vimrc" = "{dir}/dotfiles/.vimrc" }
+
+[[case]]
+name = "relative path"
+args = ["dotfiles", "home"]
+files = { "dotfiles/.vimrc" = "v", "home/" = "" }
+status = 1
+stderr_contains = 'DOTFILES must be an absolute path, not "dotfiles"'
+
+[[case]]
+name = "missing home directory"
+args = ["{dir}/dotfiles", "home"]
+files = { "dotfiles/.vimrc" = "v" }
+status = 1
+stderr_contains = "home/.vimrc"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: link-dotfiles.luau"

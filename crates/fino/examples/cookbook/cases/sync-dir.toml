@@ -1,0 +1,174 @@
+job = "Files and directories"
+
+[[case]]
+name = "shows the plan and changes nothing"
+args = ["site", "public"]
+files = { "site/a.txt" = "new", "site/b.txt" = "b", "public/a.txt" = "old", "public/z.txt" = "z" }
+stdout = """
+changed: a.txt
+new: b.txt
+2 files to copy (add --write)
+"""
+
+[[case]]
+name = "copies with --write"
+args = ["--write", "site/", "public"]
+stdout = """
+new: css{sep}main page.css
+changed: index.html
+copied 2 files
+"""
+[case.files]
+"site/index.html" = "<p>2</p>"
+"site/same.txt" = "same"
+"site/css/main page.css" = "body {}"
+"public/index.html" = "<p>1</p>"
+"public/same.txt" = "same"
+"public/old/z.txt" = "z"
+[case.after]
+"public/index.html" = "<p>2</p>"
+"public/css/main page.css" = "body {}"
+
+[[case]]
+name = "creates the destination"
+args = ["--write", "site", "public"]
+files = { "site/a.txt" = "a" }
+stdout = "new: a.txt\ncopied 1 files\n"
+after = { "public/a.txt" = "a" }
+
+[[case]]
+name = "directory in the place of a file"
+args = ["--write", "site", "public"]
+files = { "site/0.txt" = "0", "site/a" = "a", "public/a/b.txt" = "b" }
+status = 1
+stderr_contains = "is a directory, not a file"
+
+[[case]]
+name = "missing source"
+args = ["--write", "nowhere", "public"]
+status = 1
+stderr_contains = "nowhere"
+
+[[case]]
+name = "link to a directory in the destination"
+platforms = ["linux", "macos"]
+args = ["--write", "site", "public"]
+files = { "site/a.txt" = "a", "site/sub/x" = "new", "public/" = "", "out/x" = "old" }
+setup = [["ln", "-s", "../out", "public/sub"]]
+status = 1
+stderr_contains = "public/sub is a symlink, not a directory"
+
+[[case]]
+name = "leaves out links in the source"
+platforms = ["linux", "macos"]
+args = ["--write", "site", "public"]
+files = { "site/a.txt" = "a", "secret" = "s", "public/link" = "mine" }
+setup = [["ln", "-s", "../secret", "site/link"]]
+stdout = "new: a.txt\ncopied 1 files\n"
+after = { "public/a.txt" = "a" }
+
+[[case]]
+name = "file in the place of a directory"
+args = ["--write", "site", "public"]
+files = { "site/0.txt" = "0", "site/sub/x" = "x", "public/sub" = "a file" }
+status = 1
+stderr_contains = "public{sep}sub is a file, not a directory"
+
+[[case]]
+name = "read-only file in the destination"
+platforms = ["linux", "macos"]
+args = ["--write", "site", "public"]
+files = { "site/a" = "a", "site/b" = "new", "site/c" = "c", "public/b" = "old" }
+setup = [["chmod", "444", "public/b"]]
+status = 1
+stdout = "new: a\nnew: c\ncopied 2 files\n"
+stderr_contains = "skipped public/b: it is read-only\nruntime error: 1 changed files were not copied"
+after = { "public/a" = "a", "public/c" = "c" }
+
+[[case]]
+name = "destination inside the source"
+args = ["--write", ".", "bak"]
+files = { "x" = "x", "bak/" = "" }
+status = 1
+stderr_contains = "bak overlaps with ."
+
+[[case]]
+name = "source inside the destination"
+args = ["--write", "a/b", "a"]
+files = { "a/b/x" = "1", "a/b/b/x" = "2" }
+status = 1
+stderr_contains = "a overlaps with a{sep}b"
+
+[[case]]
+name = "leaves the data of both repositories alone"
+args = ["--write", "site", "public"]
+files = { "site/a.txt" = "a", "site/.git/HEAD" = "site", "public/.git/HEAD" = "public" }
+stdout = "new: a.txt\ncopied 1 files\n"
+after = { "public/a.txt" = "a" }
+
+[[case]]
+name = "bare repository in the destination"
+args = ["--write", "backup", "srv"]
+files = { "backup/a" = "a", "backup/p.git/HEAD" = "old", "srv/p.git/HEAD" = "new", "srv/p.git/objects/" = "" }
+status = 1
+stderr_contains = "p.git is a bare Git repository, so nothing was copied"
+
+[[case]]
+name = "destination inside a bare repository"
+args = ["--write", "hooks", "p.git/hooks"]
+files = { "hooks/pre-push" = "new", "p.git/hooks/pre-push" = "old", "p.git/HEAD" = "ref: refs/heads/main", "p.git/objects/" = "" }
+status = 1
+stderr_contains = "p.git{sep}hooks overlaps with hooks, only one is a full path, or one belongs to Git"
+
+[[case]]
+name = "names that start alike do not overlap"
+args = ["--write", "site", "site-old"]
+files = { "site/a" = "a", "site-old/" = "" }
+stdout = "new: a\ncopied 1 files\n"
+after = { "site-old/a" = "a" }
+
+[[case]]
+name = "destination is a link to a directory above the source"
+platforms = ["linux", "macos"]
+args = ["--write", "a/b", "link"]
+files = { "a/b/x" = "new", "a/b/b/x" = "old" }
+setup = [["ln", "-s", "a", "link"]]
+status = 1
+stderr_contains = "link is a link or outside"
+
+[[case]]
+name = "link on the way to the destination"
+platforms = ["linux", "macos"]
+args = ["--write", "src", "link/new"]
+files = { "src/x" = "x" }
+setup = [["ln", "-s", "src", "link"]]
+status = 1
+stderr_contains = "link is a link or outside"
+
+[[case]]
+name = "destination above the working directory"
+args = ["--write", "src", ".."]
+files = { "src/x" = "x" }
+status = 1
+stderr_contains = ".. is a link or outside"
+
+[[case]]
+name = "relative path with a full path"
+platforms = ["linux"]
+args = ["--write", "src", "{dir}/src/bak"]
+files = { "src/x" = "x", "src/bak/" = "" }
+status = 1
+stderr_contains = "only one is a full path"
+
+[[case]]
+name = "bare repository in the source"
+args = ["--write", "src", "dst"]
+files = { "src/a" = "a", "src/p.git/HEAD" = "ref: refs/heads/main", "src/p.git/objects/" = "", "src/p.git/refs/" = "" }
+status = 1
+stderr_contains = "p.git is a bare Git repository, so nothing was copied"
+
+[[case]]
+name = "usage"
+args = ["--write", "site"]
+status = 1
+stderr_contains = "usage: sync-dir.luau"
