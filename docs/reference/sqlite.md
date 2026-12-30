@@ -8,6 +8,8 @@ Open, query and change SQLite databases.
 local sqlite = require("@fino/sqlite")
 ```
 
+This module needs a Fino that was built with the `sqlite` feature.
+
 - [`sqlite.null`](#sqlitenull)
 - [`sqlite.integer`](#sqliteinteger)
 - [`sqlite.with_open`](#sqlitewith_open)

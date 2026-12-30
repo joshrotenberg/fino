@@ -8,6 +8,8 @@ Call tools on Model Context Protocol servers.
 local mcp = require("@fino/mcp")
 ```
 
+This module needs a `fino` that was built with the `mcp` feature, and the `--mcp` option in front of the script.
+
 - [`mcp.with_stdio`](#mcpwith_stdio)
 - [`mcp.with_http`](#mcpwith_http)
 - [`mcp.failure`](#mcpfailure)
