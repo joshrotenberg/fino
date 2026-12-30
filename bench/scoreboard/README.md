@@ -4,24 +4,28 @@ One command measures Fino against the other standalone Luau runtimes and writes 
 
 ```sh
 cargo build --locked --release -p fino --bin fino --features mcp,sqlite
-python3 bench/scoreboard/scoreboard.py --fino main=target/release/fino --out scoreboard-out
+target/release/fino bench/scoreboard/scoreboard.luau --fino main=target/release/fino --out scoreboard-out
 ```
+
+The harness is a Fino script itself. The Fino that runs it and the Fino builds it measures need not be the same.
 
 The command downloads the runtimes pinned in [manifest.json](manifest.json), checks each archive against its SHA-256, runs every row for every runtime, and writes two files into `--out`:
 
 - `results.json` holds every sample, the medians and spreads, the machine description, and the computed rankings.
 - `index.html` is a self-contained page (inline CSS and script, no remote resources, light and dark) with the table, the leader of each row and Fino's distance from first.
 
-It also prints the table as plain text. The exit status is 1 when a runtime fails or times out on any row or on any program of the Luau benchmark suite, unless `expected_failures` in the manifest lists that failure for a pinned runtime. A Fino build under test is never excused. [Failures and timeouts](#failures-and-timeouts) has the rules.
+It also prints the table as plain text. The exit status is 1 when a runtime fails or times out on any row or on any program of the Luau benchmark suite, unless `expected_failures` in the manifest lists that failure for a pinned runtime. A Fino build under test is never excused. [Failures and timeouts](#failures-and-timeouts) has the rules. The status is also 1, after a message and with no results written, when the arguments or the manifest are wrong: a Fino script has no other status for an error ([#205](https://github.com/joshrotenberg/fino/issues/205)).
 
 ## Run it
 
-You need Linux on x86-64, Python 3.10 or later (standard library only), [hyperfine](https://github.com/sharkdp/hyperfine), [wrk](https://github.com/wg/wrk), GNU `time` at `/usr/bin/time`, and `make` with a C compiler for LuaJIT. On Ubuntu 24.04: `sudo apt-get install hyperfine wrk time build-essential`.
+You need Linux on x86-64, a Fino built with the command above, [hyperfine](https://github.com/sharkdp/hyperfine), [wrk](https://github.com/wg/wrk), GNU `time` at `/usr/bin/time`, `curl` and `unzip` for the downloads, and `make` with a C compiler for LuaJIT. The rest is on every Linux system: `sh`, `tar`, `find`, `sha256sum`, `getconf` and `prlimit`. On Ubuntu 24.04: `sudo apt-get install hyperfine wrk time curl unzip build-essential`.
+
+Below, `scoreboard.luau` stands for `fino bench/scoreboard/scoreboard.luau`.
 
 | Command | What it does | Time on a 4-core machine |
 | --- | --- | --- |
-| `scoreboard.py --fino main=PATH --quick` | Smoke test: one short run per cell | about 9.5 minutes with Fino at f9ac92e; 3 of them are the tasks rows, where Fino takes about 50 s for 16,000 tasks and runs into the 120 s limit at 1,000,000 |
-| `scoreboard.py --fino main=PATH` | The full run described below | about 2 hours (estimated from the smoke test; HTTP alone is about 55 minutes) |
+| `scoreboard.luau --fino main=PATH --quick` | Smoke test: one short run per cell | about 9.5 minutes with Fino at f9ac92e; 3 of them are the tasks rows, where Fino takes about 50 s for 16,000 tasks and runs into the 120 s limit at 1,000,000 |
+| `scoreboard.luau --fino main=PATH` | The full run described below | about 2 hours (estimated from the smoke test; HTTP alone is about 55 minutes) |
 
 - Pass `--fino LABEL=PATH` once per Fino build to compare. Each build gets its own column.
 - A Fino binary must stay the same file for the whole run. The command exits with status 1 when one changed meanwhile, for example because a build replaced it.
@@ -31,7 +35,7 @@ You need Linux on x86-64, Python 3.10 or later (standard library only), [hyperfi
 - `--upstream-filter REGEX` runs a subset of the Luau benchmark suite.
 - Results go to `--out` (default `bench/scoreboard/out`) and downloads are kept in `--cache` (default `bench/scoreboard/.cache`). Both defaults are ignored by Git. `--offline` uses the cache only. Use a cache directory from one run at a time.
 - `--render results.json` rebuilds the page without measuring.
-- `scoreboard.py --help` lists the run counts and durations you can override, such as `--http-seconds` and `--reps`.
+- `scoreboard.luau --help` lists the run counts and durations you can override, such as `--http-seconds` and `--reps`.
 
 Use a quiet machine for numbers you intend to quote. The scoreboard watches the machine around every measurement, for the whole run:
 
@@ -40,11 +44,13 @@ Use a quiet machine for numbers you intend to quote. The scoreboard watches the 
 - A cell is marked `busy machine` when other processes used more than a quarter of the machine's cores while it was measured, which is 1 core of 4. Cells measured for less than 0.2 s in total are not judged.
 - The page has a `Busy machine` banner when any cell is marked, or when the load average went above the number of cores. The benchmarks alone do not cause that: the busiest row is HTTP, with the server and wrk's two threads.
 
-The ranking, the suite rules, the expected-failure matching, the exit status, the page and the fetch filter have self-tests that need no runtime and no network:
+The ranking, the suite rules, the expected-failure matching, the exit status, the page and the fetch filter have self-tests that need no pinned runtime and no network:
 
 ```sh
-python3 -m unittest discover -s bench/scoreboard
+fino test bench/scoreboard/tests
 ```
+
+The commands are in this directory, their modules in [lib](lib) and the row groups in [lib/groups](lib/groups).
 
 ## How rows are defined
 
@@ -70,7 +76,7 @@ A program prints `key=value` tokens. The harness reads its metric from them and 
 
 Runtimes spell "let the other tasks run, then continue" differently, and the spellings do not cost the same. One rule decides for every runtime: each runtime uses the fastest yield that lets other tasks and due timers run.
 
-[programs/tasks/yields.json](programs/tasks/yields.json) lists every candidate for each runtime, what the two probes said about it, its best times and the one the scoreboard uses. Each tasks program implements all of its candidates and both probes. [yield_candidates.py](yield_candidates.py) applies the rule:
+[programs/tasks/yields.json](programs/tasks/yields.json) lists every candidate for each runtime, what the two probes said about it, its best times and the one the scoreboard uses. Each tasks program implements all of its candidates and both probes. [yield_candidates.luau](yield_candidates.luau) applies the rule:
 
 1. **Other tasks run.** Three traced tasks must run all three first steps, then all three second steps, then all three third steps: `a1 a2 a3 b1 b2 b3 c1 c2 c3`. Each task then yielded exactly twice, and each yield let both other tasks run.
 2. **Due timers run.** One task sets a 5 ms timer and then does nothing but yield for 0.2 s. The timer must fire during that loop. Some yields continue the task from a queue that the runtime empties before it looks at its timers. Tasks that yield that way take turns with each other, and everything else the runtime has to do waits until they all stop. Such a yield fails this probe.
@@ -125,7 +131,7 @@ Fino at f9ac92e takes about a minute for 16,000 tasks and does not finish 1,000,
 `scope.wait()` is the yield that [docs/task-scheduler.md](../../docs/task-scheduler.md) documents: "An omitted duration queues the continuation for the next turn." `scope.wait(0)` is the same call with the default written out. The program uses nothing but `@fino/task`.
 
 ```sh
-python3 bench/scoreboard/yield_candidates.py --fino main=target/release/fino
+fino bench/scoreboard/yield_candidates.luau --fino main=target/release/fino
 ```
 
 The command prints these tables for your machine. It exits with status 1 when a `chosen` entry fails a probe or is more than 5% behind the winner at either size. A size at which either of the two has fewer than three launches does not count against the choice. With `--record` it writes the probes, the times and the winner into `yields.json`; a self-test then checks that every `chosen` entry is the winner by the recorded numbers. To dispute a choice, add the yield you have in mind to the runtime's tasks program and to `yields.json`, and run the command.
@@ -136,7 +142,7 @@ The command prints these tables for your machine. It exits with status 1 when a 
 
 Every runtime is therefore measured on the same copy of the document, in which those 197 integers are cut short:
 
-- `shorten_integers` in [scoreboard.py](scoreboard.py) makes the copy at run time. It cuts every integer literal beyond ±(2^53 − 1) to its first 15 digits, so `505874924095815681` becomes `505874924095815`. Fifteen digits always fit.
+- `shorten_integers` in [lib/groups/json.luau](lib/groups/json.luau) makes the copy at run time. It cuts every integer literal beyond ±(2^53 − 1) to its first 15 digits, so `505874924095815681` becomes `505874924095815`. Fifteen digits always fit.
 - Nothing else changes. Strings are skipped, including the `id_str` members that hold the same ids as text, and numbers with a fraction or an exponent stay as they are. The copy is 591 bytes shorter than the 631,514 bytes of the original.
 - The manifest pins both files by SHA-256: the download under `data."twitter.json".sha256` and the copy under `safe_integers.sha256`, with the count of 197. A run whose copy differs measures nothing on these rows and reports why.
 - `canada.json` and `citm_catalog.json` have no such integer and are measured as published.
@@ -165,7 +171,7 @@ Three mechanical changes are applied to the staged copies for all runtimes alike
 - Two cells are within noise of each other when their spreads overlap. A row is marked within noise when the leader's spread overlaps another contender's.
 - `results.json` records the CPU model, core count, kernel, memory, the load averages and, for each cell, the load and the cores other processes used while it was measured.
 
-All of this is computed in `scoreboard.py` and stored in `results.json`. The page only displays it.
+All of this is computed by `scoreboard.luau` and stored in `results.json`. The page only displays it.
 
 ## Failures and timeouts
 
@@ -187,7 +193,7 @@ Every failure and every timeout makes the command exit with status 1, unless the
 - `runtime` is the id of a pinned runtime, or `baseline-fino`.
 - `status` is `failed` or `timeout`. `match` is a regular expression searched in the recorded message. A different failure on the same cell is unexpected.
 - A listed failure that does not happen is an error: the cell or program is reported and the command exits with status 1 until the entry is removed. An entry therefore cannot stay behind and excuse a later regression.
-- No entry can name a Fino column under test. The command refuses to start, with status 2, when an entry names `fino`, a Fino column id or anything else that is not a pinned runtime or `baseline-fino`. It refuses unknown keys too.
+- No entry can name a Fino column under test. The command refuses to start when an entry names `fino`, a Fino column id or anything else that is not a pinned runtime or `baseline-fino`. It refuses unknown keys too.
 - `baseline-fino` entries apply only to the column that `--baseline LABEL` names. The manifest has one, for what Fino at f9ac92e cannot do: finish 1,000,000 tasks within the limit. It makes that cell `known` on the baseline column. The cell stays unranked.
 
 What an entry does is limited to this:
@@ -204,10 +210,10 @@ A Fino column that is not the baseline has no row in this table: whatever it fai
 
 ### The nightly run of main
 
-The nightly workflow measures the tip of `main` as a column under test, with no `--baseline`, so `scoreboard.py` exits with status 1 for as long as `main` fails any row. A job that is red every night for a known reason cannot show a new one. [known_main.py](known_main.py) therefore decides the job, after the run, from `results.json` and [known-main.json](known-main.json):
+The nightly workflow measures the tip of `main` as a column under test, with no `--baseline`, so `scoreboard.luau` exits with status 1 for as long as `main` fails any row. A job that is red every night for a known reason cannot show a new one. [known_main.luau](known_main.luau) therefore decides the job, after the run, from `results.json` and [known-main.json](known-main.json):
 
 ```sh
-python3 bench/scoreboard/known_main.py out/results.json --fino LABEL --exit-status STATUS
+fino bench/scoreboard/known_main.luau out/results.json --fino LABEL --exit-status STATUS
 ```
 
 - It exits 0 when every problem of the run is a failure of the `main` column that `known-main.json` lists, and every listed failure happened.
@@ -217,27 +223,27 @@ python3 bench/scoreboard/known_main.py out/results.json --fino LABEL --exit-stat
 
 Each entry names a `row`, the expected failure (`status`, and `match`, a text the recorded message must contain) and `removed_by`, the issue or pull request that will remove it. The list has one entry: `tasks-1000000` times out.
 
-`known-main.json` is not the manifest. Only `known_main.py` reads it, after the scoreboard has finished. It changes no cell, no ranking and no exit status of `scoreboard.py`, and it says nothing about any other `--fino` column: a candidate build that times out at 1,000,000 tasks still makes the scoreboard exit with status 1.
+`known-main.json` is not the manifest. Only `known_main.luau` reads it, after the scoreboard has finished. It changes no cell, no ranking and no exit status of `scoreboard.luau`, and it says nothing about any other `--fino` column: a candidate build that times out at 1,000,000 tasks still makes the scoreboard exit with status 1.
 
 ## The held-back rule
 
 Some upstream bench files are reserved for a separate checker. A file is held back when the first byte of `sha256("fino-held-back-v1:" + path)` is below `0x33`, where `path` is relative to the luau repository root, in the form `bench/tests/base64.lua`.
 
-The fetch step filters the luau source archive while it downloads. The archive is never written to disk, whole or in part, and neither is a held-back file: the rule runs on each member's name, and the bytes of a held-back member only pass through the decompressor on the way to the next member. The archive's SHA-256 is known only at its last byte, so the kept files go to a `.partial-<pid>` directory first. That directory becomes the cached tree when the digest matches the manifest and is deleted when it does not, or when the download is interrupted. The scoreboard reports only how many files were held back. A program that needs a held-back module does not run standalone and is left out.
+The fetch step filters the luau source archive while it downloads. The archive is never written to disk, whole or in part, and neither is a held-back file. It is downloaded twice. The first pass goes through `tar -t`, which prints the members' names, and the rule runs on those. The second pass goes through a `tar -x` that is given the names that remain; the bytes of the other members only pass through the decompressor on the way to the next one. The archive's SHA-256 is known only at its last byte, so the kept files go to a temporary directory first. That directory becomes the cached tree when both passes had the digest the manifest pins and is deleted when one did not, or when the download is interrupted. The scoreboard reports only how many files were held back. A program that needs a held-back module does not run standalone and is left out.
 
 Do not download or unpack the luau source archive by other means when working on the scoreboard.
 
 ## The cache
 
-Downloads and unpacked trees are written under a temporary name and renamed into place when complete. Ctrl-C and `SIGTERM` remove the temporary name, and the next run removes what a killed run left. Each unpacked tree has a `<tree>.tree-sha256` file beside it with a digest of its paths and contents, taken when the verified archive was unpacked. A tree is used again only if it still has that digest; otherwise it is unpacked again from the archive, after the archive has been checked against the manifest again. The digest catches an interrupted unpack and accidental changes. It does not protect against someone who can write to the cache.
+Downloads and unpacked trees are written under a temporary name and renamed into place when complete. The temporary name is removed when the run is interrupted or killed: Fino does it on Ctrl-C, and a small shell that waits for the harness to end does it after `SIGTERM` or `SIGKILL`. The next run removes what is left anyway. Each unpacked tree has a `<tree>.tree-sha256` file beside it with a digest of its paths and contents, taken when the verified archive was unpacked. A tree is used again only if it still has that digest; otherwise it is unpacked again from the archive, after the archive has been checked against the manifest again. The digest catches an interrupted unpack and accidental changes. It does not protect against someone who can write to the cache.
 
 ## Add a runtime
 
 1. Add an entry under `runtimes` in [manifest.json](manifest.json) with the release asset URL, the archive kind (`zip` or `tar`), the path of the binary inside it, the command template and `role` (`contender` or `reference`). Set `sha256` from the publisher's checksum file. If there is none, run the scoreboard once: the mismatch message prints the digest of the download.
 2. Add `programs/<row>/<runtime>.luau` for each row the runtime can do. Rows that are pure Luau already work through `luau.luau`.
-3. For the tasks rows, list every yield the runtime offers under `candidates` in `programs/tasks/yields.json`, the one it documents for the purpose first, each with its `code`. Implement all of them and both probes in `programs/tasks/<runtime>.luau`, as the other tasks programs do. Then run `yield_candidates.py --runtimes <runtime> --record`, which writes the probes, the times and the choice.
+3. For the tasks rows, list every yield the runtime offers under `candidates` in `programs/tasks/yields.json`, the one it documents for the purpose first, each with its `code`. Implement all of them and both probes in `programs/tasks/<runtime>.luau`, as the other tasks programs do. Then run `yield_candidates.luau --runtimes <runtime> --record`, which writes the probes, the times and the choice.
 4. Record what it cannot do in `programs/unsupported.json`.
-5. Run `scoreboard.py --quick --runtimes <runtime>` and fix what fails. A failure that belongs to the runtime goes under `expected_failures` with its outcome, a `match` for its message and the reason.
+5. Run `scoreboard.luau --quick --runtimes <runtime>` and fix what fails. A failure that belongs to the runtime goes under `expected_failures` with its outcome, a `match` for its message and the reason.
 
 To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable": "the reason"`. A download or build that fails at run time is recorded the same way in `results.json`, and the scoreboard carries on with the runtimes it has.
 
