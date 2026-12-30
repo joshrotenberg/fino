@@ -9,6 +9,18 @@ use fino::{
     mlua::{self, Function, Lua, Table},
 };
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/fs-temporary.luau")
 }
@@ -32,7 +44,10 @@ fn temporary_paths_are_scoped_in_the_cli_and_a_rust_host() -> mlua::Result<()> {
     assert!(checked.status.success(), "{checked:?}");
     let output = Command::new(cli).arg(&script).arg(parent).output()?;
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"completed\nerror\ncancelled\ncompleted\n");
+    assert_eq!(
+        lf(&output.stdout),
+        b"completed\nerror\ncancelled\ncompleted\n"
+    );
     assert_eq!(fs::read_dir(parent)?.count(), 1);
 
     let lua = Lua::new();

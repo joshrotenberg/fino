@@ -12,6 +12,18 @@ use fino::{
     sqlite::{self, Connection},
 };
 
+/// Luau's native print and the piped REPL write through text-mode stdout,
+/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+fn lf(stdout: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(stdout)
+            .replace("\r\n", "\n")
+            .into_bytes()
+    } else {
+        stdout.to_vec()
+    }
+}
+
 const FINO: &str = env!("CARGO_BIN_EXE_fino");
 const REPORT: &str = "bound NULL, BLOB and int64; committed 1; rolled back 2";
 
@@ -176,7 +188,10 @@ fn sqlite_agent_journal_rolls_back_a_failed_page_and_resumes_in_a_new_process()
             "{mode}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), expected);
+        assert_eq!(
+            String::from_utf8_lossy(&lf(&output.stdout)).trim_end(),
+            expected
+        );
         Ok(())
     };
 
