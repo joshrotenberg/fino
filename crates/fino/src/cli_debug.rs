@@ -14,7 +14,7 @@ use std::{
 };
 
 use fino::{
-    InterruptHandle, Interrupted,
+    InterruptHandle, Interrupted, ScriptExit,
     mlua::{self, Lua, Table, Thread, Value, chunk::Compiler},
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -237,9 +237,13 @@ impl Session<'_> {
         {
             self.started = true;
             if let Err(error) = self.start(launch) {
-                self.wire
-                    .output("stderr", format!("{error}\n").as_bytes())?;
-                self.exit(1)?;
+                match error
+                    .downcast_ref::<mlua::Error>()
+                    .and_then(ScriptExit::from_error)
+                {
+                    Some(exit) => self.script_exit(exit)?,
+                    None => self.fail(&error.to_string())?,
+                }
             }
         }
         Ok(true)
@@ -316,6 +320,12 @@ impl Session<'_> {
     }
 
     fn finish_step(&mut self, target: Target, outcome: mlua::Result<Outcome>) -> mlua::Result<()> {
+        if let Err(error) = &outcome
+            && let Some(exit) = ScriptExit::from_error(error)
+        {
+            self.script_exit(exit)?;
+            return Ok(());
+        }
         match outcome.unwrap_or_else(|error| Outcome::Failed(error.to_string())) {
             Outcome::Stopped(stop) => {
                 self.report_skipped_breakpoints()?;
@@ -359,6 +369,13 @@ impl Session<'_> {
         self.wire
             .output("stderr", format!("{error}\n").as_bytes())?;
         self.exit(1)
+    }
+
+    fn script_exit(&self, exit: &ScriptExit) -> io::Result<()> {
+        if let Some(line) = super::exit_line(exit) {
+            self.wire.output("stderr", &line)?;
+        }
+        self.exit(exit.status().into())
     }
 
     fn report_skipped_breakpoints(&self) -> io::Result<()> {
