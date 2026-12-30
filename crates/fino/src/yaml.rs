@@ -10,7 +10,7 @@ use crate::{InterruptHandle, json::MAX_SAFE_INTEGER};
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
 const TOO_MANY_ITEMS: &str = "list or map in brackets has too many items";
-const MAX_COLLECTIONS: usize = 2_000_000;
+const MAX_ENTRIES: usize = 3_000_000;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let null = match lua.named_registry_value::<Option<Table>>("fino::yaml_null")? {
@@ -46,7 +46,7 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
                 eof,
                 parser: Parser::new(LimitedInput::new(source, &read_ahead)),
                 read_ahead: &read_ahead,
-                collections: 0,
+                entries: 0,
             }
             .document()
         })?,
@@ -103,7 +103,7 @@ struct Decoder<'lua, 'input> {
     null: &'lua Table,
     parser: Parser<'input, LimitedInput<'input>>,
     read_ahead: &'input ReadAhead,
-    collections: usize,
+    entries: usize,
     eof: Marker,
 }
 
@@ -157,12 +157,22 @@ impl<'input> Decoder<'_, 'input> {
         Ok(root)
     }
 
+    /// Count a list, a map or a map key. Luau needs far more memory for these
+    /// than for the scalars of a list.
+    fn count(&mut self, at: Marker) -> mlua::Result<()> {
+        self.entries += 1;
+        if self.entries > MAX_ENTRIES {
+            return Err(located(
+                at,
+                "document has more than 3000000 lists, maps and keys",
+            ));
+        }
+        Ok(())
+    }
+
     fn node(&mut self, event: Event<'input>, at: Marker, depth: usize) -> mlua::Result<Value> {
         if matches!(event, Event::SequenceStart(..) | Event::MappingStart(..)) {
-            self.collections += 1;
-            if self.collections > MAX_COLLECTIONS {
-                return Err(located(at, "document has more than 2000000 lists and maps"));
-            }
+            self.count(at)?;
         }
         match event {
             Event::Scalar(text, style, 0, None) => self.scalar(&text, style, at),
@@ -193,6 +203,7 @@ impl<'input> Decoder<'_, 'input> {
                             "mapping keys must be untagged scalar text without anchors",
                         ));
                     };
+                    self.count(span.start)?;
                     if map.raw_get::<Value>(key.as_ref())? != Value::Nil {
                         return Err(located(span.start, "duplicate mapping key"));
                     }

@@ -192,16 +192,21 @@ fn text_and_a_list_after_a_key_do_not_reach_the_limit_for_brackets() -> mlua::Re
 }
 
 #[test]
-fn a_document_has_a_limit_on_lists_and_maps() -> mlua::Result<()> {
+fn a_document_has_a_limit_on_lists_maps_and_keys() -> mlua::Result<()> {
     let lua = Lua::new();
     let decode = decoder(&lua)?;
+    // The outer map, its key and the list make three, and each `:,` is a map
+    // with one key.
+    let maps = |count| format!("a: [{}]", ":,".repeat(count));
+    let map: Table = decode.call(maps(1_499_998))?;
+    assert_eq!(map.raw_get::<Table>("a")?.raw_len(), 1_499_998);
     let error = decode
-        .call::<Value>(format!("a: [{}]", ":,".repeat(2_000_000)))
+        .call::<Value>(maps(1_499_999))
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("line 1, column ")
-            && error.contains("document has more than 2000000 lists and maps"),
+        error.contains("yaml.decode: line 1, column 3000001: ")
+            && error.contains("document has more than 3000000 lists, maps and keys"),
         "{error}"
     );
     Ok(())
