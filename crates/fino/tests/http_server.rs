@@ -119,6 +119,21 @@ task.scope(ctx, function(scope)
                 scope.wait(tonumber(string.sub(target, 8)) :: number)
                 writer.write(tostring(cpu() - before))
                 writer.close()
+            elseif target == "/spoil" then
+                -- Report the request as it arrived, then change every part
+                -- of it that a script can change.
+                local parts = {exchange.method, target, exchange.body}
+                for index, header in exchange.headers do
+                    table.insert(parts, `{index}:{header.name}={header.value}`)
+                    header.name = "spoiled"
+                    header.value = "spoiled"
+                    header.extra = true
+                end
+                table.insert(exchange.headers, {name = "added", value = "added"})
+                exchange.headers[1] = nil
+                local writer = exchange.respond(200)
+                writer.write(table.concat(parts, " "))
+                writer.close()
             elseif target == "/work" then
                 -- The response is complete, and the task keeps the thread.
                 exchange.respond(200).close()
@@ -1144,6 +1159,73 @@ fn chunk_framing_and_request_targets_are_held_to_the_strict_forms() {
             assert_eq!(reply.field("connection"), Some("close"), "{shown:?}");
         }
     }
+    service.stop();
+}
+
+#[test]
+fn a_head_that_repeats_gives_every_exchange_its_own_tables() {
+    // The listener keeps a template of a head that arrives again. Each
+    // exchange still gets tables of its own, whatever a handler did to the
+    // ones before, and a different head is not mistaken for a known one.
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    let mut other = service.connect();
+    let plain = "GET /spoil HTTP/1.1\r\nHost: x\r\nX-Trace: abc\r\nAccept: */*\r\n\r\n";
+    let seen = "GET /spoil  1:host=x 2:x-trace=abc 3:accept=*/*";
+    for round in 0..6 {
+        let peer = if round % 2 == 0 {
+            &mut peer
+        } else {
+            &mut other
+        };
+        send(peer, plain.as_bytes());
+        assert_eq!(reply(peer).text(), seen, "round {round}");
+    }
+    // The same length and the same bytes at the start, middle and end.
+    let near = plain.replace("X-Trace: abc", "X-Trace: abd");
+    send(&mut peer, near.as_bytes());
+    assert_eq!(
+        reply(&mut peer).text(),
+        "GET /spoil  1:host=x 2:x-trace=abd 3:accept=*/*"
+    );
+    // A body is not part of the head, and names keep their own order.
+    let posted = "POST /spoil HTTP/1.1\r\nAccept: */*\r\nHost: x\r\nContent-Length: 2\r\n\r\n";
+    for body in ["ab", "cd", "ef"] {
+        send(&mut other, format!("{posted}{body}").as_bytes());
+        assert_eq!(
+            reply(&mut other).text(),
+            format!("POST /spoil {body} 1:accept=*/* 2:host=x 3:content-length=2")
+        );
+    }
+    // A head too long for a template, three times over.
+    let long = format!(
+        "GET /spoil HTTP/1.1\r\nHost: x\r\nX-Pad: {}\r\n\r\n",
+        "p".repeat(2000)
+    );
+    for _ in 0..3 {
+        send(&mut peer, long.as_bytes());
+        let text = reply(&mut peer).text().to_owned();
+        assert!(
+            text.starts_with("GET /spoil  1:host=x 2:x-pad=ppp"),
+            "{text}"
+        );
+        assert_eq!(text.len(), "GET /spoil  1:host=x 2:x-pad=".len() + 2000);
+    }
+    // More heads than the listener keeps templates for, each sent often
+    // enough to have one, and then the first again.
+    for round in 0..3 {
+        for index in 0..40 {
+            let head = format!("GET /spoil HTTP/1.1\r\nHost: x\r\nX-N: {index:04}\r\n\r\n");
+            send(&mut peer, head.as_bytes());
+            assert_eq!(
+                reply(&mut peer).text(),
+                format!("GET /spoil  1:host=x 2:x-n={index:04}"),
+                "round {round}"
+            );
+        }
+    }
+    send(&mut peer, plain.as_bytes());
+    assert_eq!(reply(&mut peer).text(), seen);
     service.stop();
 }
 

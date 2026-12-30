@@ -13,6 +13,7 @@
 //! `RefCell` borrows, which unwinding releases.
 
 use std::{
+    cell::RefCell,
     ffi::{CStr, c_int},
     rc::Rc,
     slice,
@@ -31,6 +32,52 @@ use super::{Guard, Lines, Server, Written};
 const NAME: c_int = ffi::lua_upvalueindex(2);
 const VALUE: c_int = ffi::lua_upvalueindex(3);
 const ROW: c_int = ffi::lua_upvalueindex(4);
+// What `take` keeps of request heads it has seen: a table of [`Heads`]
+// templates, the record of which heads they are for, and the empty string
+// that is the body of most requests.
+const TEMPLATES: c_int = ffi::lua_upvalueindex(5);
+const HEADS: c_int = ffi::lua_upvalueindex(6);
+const EMPTY: c_int = ffi::lua_upvalueindex(7);
+
+const HEAD_SLOTS: usize = 16;
+/// A longer head is built afresh each time.
+const HEAD_BYTES: usize = 1024;
+
+/// The head that last arrived in one slot, and whether it has a template.
+///
+/// One client sends the same head with every request, and many clients of
+/// one kind send the same head as each other. Luau has to find each string
+/// of a head among all its strings, and build each header row key by key.
+/// When a head arrives for the second time running, `take` keeps its
+/// strings and a copy of each row as a template. A later exchange with that
+/// head takes the strings from the template and copies the rows, which
+/// leaves the script with the same fresh tables for less than half the
+/// work. A head that differs from the last one costs a copy of its bytes.
+#[derive(Default)]
+struct Seen {
+    bytes: Vec<u8>,
+    /// Whether the slot's template was built from `bytes`.
+    ready: bool,
+}
+
+#[derive(Default)]
+struct Heads(RefCell<[Seen; HEAD_SLOTS]>);
+
+/// The slot for a head, from its length and 24 of its bytes.
+fn place(head: &[u8]) -> Option<usize> {
+    let length = head.len();
+    if !(16..=HEAD_BYTES).contains(&length) {
+        return None;
+    }
+    let word = |at: usize| {
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&head[at..at + 8]);
+        u64::from_le_bytes(bytes)
+    };
+    let mixed = word(0) ^ word(length / 2 - 4).rotate_left(21) ^ word(length - 8).rotate_left(42);
+    let mixed = (mixed ^ length as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    Some((mixed >> (u64::BITS - HEAD_SLOTS.trailing_zeros())) as usize)
+}
 
 // Luau keeps a table's read-only flag in this byte of the table's header:
 // three bytes that every collected object starts with, then `tmcache`, then
@@ -124,9 +171,10 @@ pub(super) fn function(
     name: &'static CStr,
 ) -> mlua::Result<Function> {
     // SAFETY: the closure leaves exactly one value, the new function, on the
-    // stack mlua gave it, which has room for the six values used here. The
+    // stack mlua gave it, which has room for the nine values used here. The
     // first upvalue is a userdata that owns an `Rc<Server>` and drops it when
-    // the function is collected. The others are described at `NAME`.
+    // the function is collected. The others are described at `NAME` and at
+    // `TEMPLATES`.
     unsafe {
         lua.exec_raw((), |state| {
             ffi::lua_newuserdata_t(state, server.clone());
@@ -139,7 +187,10 @@ pub(super) fn function(
                 ffi::lua_pushliteral(state, c"");
                 ffi::lua_rawset(state, -3);
             }
-            ffi::lua_pushcclosurek(state, entry, name.as_ptr(), 4, None);
+            ffi::lua_createtable(state, HEAD_SLOTS as c_int, 0);
+            ffi::lua_newuserdata_t(state, Heads::default());
+            ffi::lua_pushliteral(state, c"");
+            ffi::lua_pushcclosurek(state, entry, name.as_ptr(), 7, None);
         })
     }
 }
@@ -196,7 +247,8 @@ unsafe fn integer(state: *mut ffi::lua_State, index: c_int) -> Option<u64> {
 /// `poll_accept` must look instead: the listener closed or failed.
 pub(super) unsafe extern "C-unwind" fn take(state: *mut ffi::lua_State) -> c_int {
     // SAFETY: Luau calls this as a closure from `function`, with room for
-    // twenty stack values. At most ten are live at once.
+    // twenty stack values. At most ten are live at once. A template is read
+    // and written only here, at the indices it was built with.
     unsafe {
         let server = server(state);
         let Ok(mut borrowed) = server.state.try_borrow_mut() else {
@@ -220,21 +272,74 @@ pub(super) unsafe extern "C-unwind" fn take(state: *mut ffi::lua_State) -> c_int
         };
         let request = &connection.input[connection.start..];
         let head = &connection.head;
-        ffi::lua_pushnumber(state, id as f64);
-        push_bytes(state, head.method(request));
-        push_bytes(state, head.target(request));
-        ffi::lua_createtable(state, head.fields.len() as c_int, 0);
-        for (index, (name, value)) in head.fields(request).enumerate() {
-            ffi::lua_clonetable(state, ROW);
-            ffi::lua_pushvalue(state, NAME);
-            push_bytes(state, name);
-            ffi::lua_rawset(state, -3);
-            ffi::lua_pushvalue(state, VALUE);
-            push_bytes(state, value);
-            ffi::lua_rawset(state, -3);
-            ffi::lua_rawseti_(state, -2, index as c_int + 1);
+        let fields = head.fields.len() as c_int;
+        let raw = request.get(..head.length).unwrap_or_default();
+        let heads = &*ffi::lua_touserdata(state, HEADS).cast::<Heads>();
+        let mut heads = heads.0.try_borrow_mut().ok();
+        let known = place(raw).and_then(|place| Some((place, &mut heads.as_mut()?[place])));
+        match known {
+            Some((place, seen)) if seen.ready && seen.bytes == raw => {
+                // The template stays below the values this call returns.
+                ffi::lua_rawgeti_(state, TEMPLATES, place as c_int + 1);
+                let template = ffi::lua_gettop(state);
+                ffi::lua_pushnumber(state, id as f64);
+                ffi::lua_rawgeti_(state, template, 1);
+                ffi::lua_rawgeti_(state, template, 2);
+                ffi::lua_createtable(state, fields, 0);
+                for index in 1..=fields {
+                    ffi::lua_rawgeti_(state, template, index + 2);
+                    ffi::lua_clonetable(state, -1);
+                    ffi::lua_rawseti_(state, -3, index);
+                    ffi::lua_pop(state, 1);
+                }
+            }
+            known => {
+                ffi::lua_pushnumber(state, id as f64);
+                push_bytes(state, head.method(request));
+                push_bytes(state, head.target(request));
+                ffi::lua_createtable(state, fields, 0);
+                for (index, (name, value)) in head.fields(request).enumerate() {
+                    ffi::lua_clonetable(state, ROW);
+                    ffi::lua_pushvalue(state, NAME);
+                    push_bytes(state, name);
+                    ffi::lua_rawset(state, -3);
+                    ffi::lua_pushvalue(state, VALUE);
+                    push_bytes(state, value);
+                    ffi::lua_rawset(state, -3);
+                    ffi::lua_rawseti_(state, -2, index as c_int + 1);
+                }
+                match known {
+                    // The same head as the last one here: worth a template.
+                    Some((place, seen)) if seen.bytes == raw => {
+                        let headers = ffi::lua_gettop(state);
+                        ffi::lua_createtable(state, fields + 2, 0);
+                        ffi::lua_pushvalue(state, headers - 2);
+                        ffi::lua_rawseti_(state, -2, 1);
+                        ffi::lua_pushvalue(state, headers - 1);
+                        ffi::lua_rawseti_(state, -2, 2);
+                        for index in 1..=fields {
+                            ffi::lua_rawgeti_(state, headers, index);
+                            ffi::lua_clonetable(state, -1);
+                            ffi::lua_rawseti_(state, -3, index + 2);
+                            ffi::lua_pop(state, 1);
+                        }
+                        ffi::lua_rawseti_(state, TEMPLATES, place as c_int + 1);
+                        seen.ready = true;
+                    }
+                    Some((_, seen)) => {
+                        seen.ready = false;
+                        seen.bytes.clear();
+                        seen.bytes.extend_from_slice(raw);
+                    }
+                    None => {}
+                }
+            }
         }
-        push_bytes(state, connection.body.bytes(request));
+        drop(heads);
+        match connection.body.bytes(request) {
+            [] => ffi::lua_pushvalue(state, EMPTY),
+            body => push_bytes(state, body),
+        }
         ffi::lua_newuserdata_t(
             state,
             Guard {
