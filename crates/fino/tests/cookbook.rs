@@ -6,6 +6,9 @@
 mod harness;
 #[path = "cookbook/http.rs"]
 mod http;
+#[cfg(all(unix, feature = "sqlite"))]
+#[path = "cookbook/sqlite_counter.rs"]
+mod sqlite_counter;
 
 use std::fs;
 use std::path::{Path, PathBuf};

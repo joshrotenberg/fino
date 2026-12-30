@@ -11,7 +11,6 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
 - Active code is in `crates/fino` (CLI, REPL, Rust library, standard library) and `crates/fino-convert` (optional Lua source conversion).
 - A namespace has a typed Luau module in `crates/fino/stdlib` and an entry in `crates/fino/src/stdlib.rs`. A namespace that needs the operating system also has a Rust provider in `crates/fino/src`. Change the parts a namespace has together.
 - Runnable examples are in `crates/fino/examples`. Start with the [cookbook](crates/fino/examples/cookbook). Integration tests are in `crates/fino/tests`.
-- The top-level `src/`, `lua/`, `examples/`, `tests/`, `dev/` and `ROADMAP.md` belong to the earlier Fennel runtime. Do not edit them.
 - The live roadmap is [docs/runtime-plan.md](docs/runtime-plan.md).
 
 ## Issues, branches and pull requests
@@ -103,6 +102,5 @@ These apply to commits, pull requests, issues, the README, docs and code comment
 Get the maintainer's explicit approval before any of these:
 
 - Deleting a branch you did not create, closing another person's issue, or force-pushing.
-- Removing files from the historical Fennel trees.
 - Changing repository settings, branch protection, secrets or workflow permissions.
 - Publishing a release, a tag or a package.
