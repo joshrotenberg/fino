@@ -1056,11 +1056,12 @@ mod tests {
         let ctx = lua.create_table()?;
         install(&lua, &ctx)?;
         let level = lua.create_function(|_, db: AnyUserData| {
-            let db = db.borrow::<Database>()?;
-            sql_result(
-                db.connection
-                    .query_row("PRAGMA main.synchronous", [], |row| row.get::<_, i64>(0)),
-            )
+            db.borrow_scoped::<Database, _>(|db| {
+                sql_result(
+                    db.connection
+                        .query_row("PRAGMA main.synchronous", [], |row| row.get::<_, i64>(0)),
+                )
+            })?
         })?;
         lua.load(script)
             .call::<()>((ctx, path.to_str().unwrap(), level))
@@ -1106,7 +1107,7 @@ mod tests {
             local ctx, path, level = ...
             local refused = {
                 "PRAGMA synchronous", "PRAGMA synchronous = OFF", "PRAGMA synchronous = 0",
-                "PRAGMA main.synchronous = NORMAL", "SELECT * FROM pragma_synchronous",
+                "PRAGMA main.synchronous = NORMAL",
             }
             ctx.sqlite.with_open(path, function(db)
                 local function check(handle)
@@ -1116,6 +1117,8 @@ mod tests {
                             assert(not ok and string.find(tostring(err), "not authorized", 1, true), `{method} {sql}: {err}`)
                         end
                     end
+                    local ok, err = pcall(function() handle:query("SELECT * FROM pragma_synchronous") end)
+                    assert(not ok and string.find(tostring(err), "not authorized", 1, true), tostring(err))
                 end
                 check(db)
                 db:transaction(check)
