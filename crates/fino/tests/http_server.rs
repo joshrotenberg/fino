@@ -42,6 +42,16 @@ task.scope(ctx, function(scope)
             first.write(" two")
             first.close()
             continue
+        elseif exchange.target == "/late" then
+            -- One response has begun when the listener closes, and the other
+            -- begins afterwards with more than the listener may hold.
+            local other = server.accept()
+            exchange.respond(200).write("begun")
+            server.close()
+            local fields = {{name = "x-long", value = string.rep("x", 70000)}}
+            local ok, reason = pcall(other.respond, 200, fields)
+            report(`{ok} {reason}`)
+            scope.wait(60)
         elseif exchange.target == "/shutdown" then
             local writer = exchange.respond(200)
             writer.write("bye")
@@ -650,6 +660,21 @@ fn http_1_0_peers_close_unless_they_ask_to_keep_the_connection() {
         let kept = reply(&mut peer);
         assert_eq!(kept.field("connection"), Some("keep-alive"));
         assert_eq!(kept.text(), "GET /kept 0:");
+    }
+    service.stop();
+}
+
+#[test]
+fn a_response_that_begins_after_its_listener_closed_is_refused() {
+    let service = serve(HttpLimits::default().with_server_output_buffer(65_536));
+    let mut peers = arrive_together(&service, &["/late", "/other"]);
+    let report = service.report();
+    assert!(
+        report.starts_with("false") && report.contains("closed: HTTP peer disconnected"),
+        "{report}"
+    );
+    for peer in &mut peers {
+        assert!(closed(peer));
     }
     service.stop();
 }

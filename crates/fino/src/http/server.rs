@@ -1546,8 +1546,15 @@ impl Server {
                 .registry()
                 .deregister(&mut connection.socket);
         }
+        // Every other list of slots goes with the connections. A script can
+        // still answer an exchange it took earlier, and learns it is closed.
         state.queue.clear();
+        state.stalled.clear();
+        state.dirty.clear();
+        state.finished.clear();
+        state.free.clear();
         state.live = 0;
+        state.buffered = 0;
         state.output = 0;
         drop(state);
         self.event_loop.remove(self.index.get());
