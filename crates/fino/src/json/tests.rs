@@ -958,3 +958,50 @@ fn decoded_tables_use_the_memory_the_reference_tables_use() {
     let (direct, reference) = (measure(true), measure(false));
     assert!(direct.abs_diff(reference) < 4096, "{direct} != {reference}");
 }
+
+#[test]
+fn running_out_of_memory_part_of_the_way_keeps_earlier_marks() {
+    let lua = Lua::new();
+    let exports = module(&lua).unwrap();
+    let decode: Function = exports.raw_get("decode").unwrap();
+    let encode: Function = exports.raw_get("encode").unwrap();
+    let document = format!("[{}[]]", "[1],".repeat(20_000));
+    let kept: Table = decode.call(document.as_str()).unwrap();
+    let emptied = |row: Table| {
+        row.raw_set(1, Value::Nil).unwrap();
+        encode.call::<String>(row).unwrap()
+    };
+    assert_eq!(emptied(kept.raw_get(1).unwrap()), "[]");
+
+    // Each limit stops the decoder somewhere else: while it builds tables,
+    // while it grows the log of marks, or not at all.
+    let mut failures = 0;
+    for headroom in (0..40).map(|step| step * 48 * 1024) {
+        lua.gc_collect().unwrap();
+        lua.set_memory_limit(lua.used_memory() + headroom).unwrap();
+        let result = decode.call::<Table>(document.as_str());
+        lua.set_memory_limit(0).unwrap();
+        match result {
+            Ok(rows) => assert_eq!(emptied(rows.raw_get(20_000).unwrap()), "[]"),
+            Err(error) => {
+                assert!(error.to_string().contains("not enough memory"), "{error}");
+                failures += 1;
+            }
+        }
+        let index = 2 + headroom / 1024;
+        assert_eq!(emptied(kept.raw_get(index).unwrap()), "[]", "{headroom}");
+        assert_eq!(
+            encode.call::<String>(lua.create_table().unwrap()).unwrap(),
+            "{}"
+        );
+    }
+    assert!(failures > 10, "{failures}");
+    assert_eq!(
+        encode
+            .call::<String>(kept.raw_get::<Table>(20_001).unwrap())
+            .unwrap(),
+        "[]"
+    );
+    let rows: Table = decode.call(document.as_str()).unwrap();
+    assert_eq!(rows.raw_len(), 20_001);
+}
