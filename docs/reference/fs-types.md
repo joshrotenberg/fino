@@ -30,6 +30,14 @@ type BoundedReadContext = {
 type WriteContext = {read fs: {read write: (path: string, contents: string) -> ()}}
 ```
 
+### type WriteNewContext
+
+```luau
+type WriteNewContext = {
+    read fs: {read write_new: (path: string, contents: string, mode: number) -> ()},
+}
+```
+
 ### type RemoveFileContext
 
 ```luau
@@ -162,6 +170,7 @@ type Metadata = {
     size: number?,
     readonly: boolean,
     links: number?,
+    mode: number?,
     modified: number?,
 }
 ```

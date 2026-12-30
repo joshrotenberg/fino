@@ -351,6 +351,8 @@ Running programs from `process.pipeline`. Stages count from 1. Its functions fol
 
 Options for `process.spawn_pty`.
 
+- `cwd`: the working directory of the program. Default: the directory of the script's own process.
+- `env`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
 - `rows`: the height of the terminal, from 1 to 65535. Default 24.
 - `columns`: the width of the terminal, from 1 to 65535. Default 80.
 

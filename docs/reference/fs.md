@@ -14,6 +14,7 @@ Every function takes the script's `ctx` first. Paths are text. A relative path s
 - [`fs.read_bounded`](#fsread_bounded): Returns the whole contents of a file, and raises when the file has more than `maxBytes` bytes.
 - [`fs.read_lines`](#fsread_lines): Reads a whole file and returns an array of its lines without their line endings.
 - [`fs.write`](#fswrite): Writes `contents` to a file.
+- [`fs.write_new`](#fswrite_new): Creates a file with the given permissions and contents.
 - [`fs.remove_file`](#fsremove_file): Deletes one file.
 - [`fs.copy_file`](#fscopy_file): Copies one regular file.
 - [`fs.move_file`](#fsmove_file): Moves or renames a file or a symbolic link.
@@ -180,6 +181,42 @@ Output:
 first
 second
 
+```
+
+## fs.write_new
+
+```luau
+fs.write_new(ctx: WriteNewContext, path: string, contents: string, mode: number): ()
+```
+
+Creates a file with the given permissions and contents. Use it for a file that others must not read, because `fs.write` cannot set permissions. It works on Linux and macOS and raises on other systems.
+
+`mode` is a whole number from 0 to 511 with the permission bits of Unix. They are usually written in base 8, which `tonumber` reads: `tonumber("600", 8)` lets only the owner read and write. The process can have a `umask` that removes some of the bits, but the file never gets more than `mode` allows.
+
+The file appears with all its contents at once. Raises when anything exists at the path, a symbolic link included, and when the directory does not exist.
+
+Example (Unix only):
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local ctx = host.arguments(...)
+
+local private = assert(tonumber("600", 8))
+fs.write_new(ctx, "token.txt", "secret", private)
+
+local info = assert(fs.metadata(ctx, "token.txt"))
+print(info.mode == private)
+print((pcall(fs.write_new, ctx, "token.txt", "other", private)))
+```
+
+Output:
+
+```text
+true
+false
 ```
 
 ## fs.remove_file
@@ -782,7 +819,7 @@ Type name in a script: `fs.CopyDirOptions`.
 
 ### type Metadata
 
-What `fs.metadata` returns. It has only the members below. The owner, the group, the exact permissions, the creation time and the target of a link are not reported. `fs.read_link` gives the target of a link.
+What `fs.metadata` returns. It has only the members below. The owner, the group, the creation time and the target of a link are not reported. `fs.read_link` gives the target of a link.
 
 Type name in a script: `types.Metadata`, after `local types = require("@fino/fs-types")`.
 
@@ -790,6 +827,7 @@ Type name in a script: `types.Metadata`, after `local types = require("@fino/fs-
 - `size: number?`: the size in bytes of a regular file, and `nil` for anything else.
 - `readonly: boolean`: `true` when the file is marked read-only. On Unix this means that nobody has write permission. A `false` value does not promise that you may write.
 - `links: number?`: the number of hard links on Unix, and `nil` on Windows.
+- `mode: number?`: the permission bits on Unix as a number from 0 to 511, and `nil` on Windows. `string.format("%o", mode)` shows them in the usual form, such as `644`.
 - `modified: number?`: the last modification time in seconds since 1970-01-01 UTC, with a fraction, or `nil` when the filesystem does not record it. `os.date` formats it.
 
 ### type Kind
@@ -859,6 +897,7 @@ type Scope = {
 - `Context`: `ctx.fs.read`
 - `BoundedReadContext`: `ctx.fs.read_bounded`
 - `WriteContext`: `ctx.fs.write`
+- `WriteNewContext`: `ctx.fs.write_new`
 - `RemoveFileContext`: `ctx.fs.remove_file`
 - `CopyFileContext`: `ctx.fs.copy_file`
 - `MoveFileContext`: `ctx.fs.move_file`

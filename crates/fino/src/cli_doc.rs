@@ -23,6 +23,7 @@ const PAGES: &[(&str, &str)] = pages![
     "array",
     "array-sort",
     "base64",
+    "context-check",
     "csv",
     "env",
     "env-types",

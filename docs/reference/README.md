@@ -44,7 +44,7 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [base64](base64.md): Encode bytes as Base64 text and decode them again. Exports `encode`, `decode`.
 - [csv](csv.md): Read and write CSV as arrays of string rows. Exports `encode`, `decode`.
 - [env](env.md): Read environment variables. Exports `get`.
-- [fs](fs.md): Read, write, copy, move, find and watch files and directories. Exports `read`, `read_bounded`, `read_lines`, `write`, `remove_file`, `copy_file`, `move_file`, `symlink`, `read_link`, `hard_link`, `mkdir`, `rmdir`, `copy_dir`, `metadata`, `list`, `walk`, `temp_dir`, `temp_file`, `glob`, `watch`.
+- [fs](fs.md): Read, write, copy, move, find and watch files and directories. Exports `read`, `read_bounded`, `read_lines`, `write`, `write_new`, `remove_file`, `copy_file`, `move_file`, `symlink`, `read_link`, `hard_link`, `mkdir`, `rmdir`, `copy_dir`, `metadata`, `list`, `walk`, `temp_dir`, `temp_file`, `glob`, `watch`.
 - [gzip](gzip.md): Compress and decompress bytes in the gzip format. Exports `compress`, `decompress`.
 - [hash](hash.md): Compute SHA-256 digests. Exports `sha256`.
 - [host](host.md): Give a script typed access to its context and command-line arguments. Exports `arguments`.
@@ -72,6 +72,7 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 These support the modules above. Scripts rarely need them.
 
 - [array-sort](array-sort.md): Holds the `sort` function that `@fino/array` exports as `array.sort`.
+- [context-check](context-check.md): Holds the check that the standard modules use to report a call without the script context.
 - [env-types](env-types.md): Holds the context type for `@fino/env`.
 - [fs-types](fs-types.md): Holds the types that `@fino/fs` uses.
 - [fs-walk](fs-walk.md): Holds the directory walker behind `fs.walk`.
