@@ -169,6 +169,9 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     // Keep stdout for protocol frames or HTTP endpoint discovery.
     let mut protocol_out = super::cli_output::reserve_stdout()?;
     let lua = Lua::new();
+    // A tool sees the same read-only builtins here as under `fino tool.luau`,
+    // and one call cannot replace a builtin for the next.
+    fino::freeze_builtins(&lua)?;
     let deadline = Rc::new(Cell::new(None::<Instant>));
     let vm_deadline = deadline.clone();
     lua.set_interrupt(move |_| {

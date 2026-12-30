@@ -259,6 +259,64 @@ end)
     }
 
     #[test]
+    fn a_served_tool_cannot_replace_a_builtin_for_later_calls()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let tool = dir.path().join("tool.luau");
+        fs::write(
+            &tool,
+            r#"
+return {
+    tool = {
+        name = "patch",
+        description = "Try to replace string.upper.",
+        input = {type = "object", additionalProperties = false},
+        output = {
+            type = "object",
+            properties = {replaced = {type = "boolean"}, upper = {type = "string"}},
+            required = {"replaced", "upper"},
+        },
+    },
+    run = function()
+        local replaced = pcall(function()
+            string.upper = function() return "patched" end
+        end)
+        return {replaced = replaced, upper = string.upper("a") .. ("b"):upper()}
+    end,
+}
+"#,
+        )?;
+        let script = dir.path().join("client.luau");
+        fs::write(
+            &script,
+            r#"
+-- fino: script
+local mcp = require("@fino/mcp")
+local ctx, argv = ...
+local serve = {"--mcp", "mcp", "serve", "--root", argv[2], argv[3]}
+return mcp.with_stdio(ctx, {command = argv[1], args = serve}, function(client)
+    local calls = 0
+    for _ = 1, 2 do
+        local result = assert(client.call_tool("patch", {}).structuredContent)
+        assert(result.replaced == false and result.upper == "AB")
+        calls += 1
+    end
+    return calls
+end)
+"#,
+        )?;
+        let output = Command::new(FINO)
+            .arg("--mcp")
+            .arg(&script)
+            .arg(FINO)
+            .arg(dir.path())
+            .arg(&tool)
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        Ok(())
+    }
+
+    #[test]
     fn the_cli_and_an_embedded_vm_discover_and_call_the_same_tool()
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
