@@ -1,0 +1,56 @@
+job = "Text and data formats"
+
+[[case]]
+name = "valid TOML"
+args = ["app.toml", "name:string", "server.port:integer", "server.tls:boolean", "ratio:number", "tags:array", "server:table"]
+files = { "app.toml" = "name = \"demo\"\nratio = 0.5\ntags = []\n[server]\nport = 80\ntls = false\n" }
+stdout = "app.toml: 6 keys are fine\n"
+
+[[case]]
+name = "lists every problem"
+args = ["app.yaml", "name:string", "server.port:integer", "server.host:string", "tags:array", "owner:table", "log.level:string", "owner.kind:string"]
+files = { "app.yaml" = "name: demo\nserver:\n  port: 80.5\ntags:\n  a: 1\nowner:\nlog: info\n" }
+status = 1
+stdout = """
+app.yaml: server.port must be of type integer
+app.yaml: server.host is missing
+app.yaml: tags must be of type array
+app.yaml: owner must be of type table
+app.yaml: log.level is missing
+app.yaml: owner.kind is missing
+"""
+stderr_contains = "app.yaml: 6 of 7 checks failed"
+
+[[case]]
+name = "JSON tells an empty list from an empty object"
+args = ["app.json", "a:array", "b:array", "c:string"]
+files = { "app.json" = '{"a":[],"b":{},"c":null}' }
+status = 1
+stdout = "app.json: b must be of type array\napp.json: c must be of type string\n"
+stderr_contains = "app.json: 2 of 3 checks failed"
+
+[[case]]
+name = "syntax error"
+args = ["app.toml", "name:string"]
+files = { "app.toml" = "name = \n" }
+status = 1
+stderr_contains = "app.toml: runtime error: toml.decode: line 1, column 8"
+
+[[case]]
+name = "unknown type"
+args = ["app.toml", "port:int"]
+files = { "app.toml" = "port = 1\n" }
+status = 1
+stderr_contains = "port:int: expected KEY:TYPE with the type string"
+
+[[case]]
+name = "unknown format"
+args = ["app.ini", "port:integer"]
+status = 1
+stderr_contains = "app.ini: expected a .toml, .yaml, .yml or .json file"
+
+[[case]]
+name = "usage"
+args = ["app.toml"]
+status = 1
+stderr_contains = "usage: config-validate.luau FILE KEY:TYPE"

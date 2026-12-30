@@ -1,0 +1,34 @@
+job = "Text and data formats"
+
+[[case]]
+name = "merges nested objects and replaces lists"
+args = ["base.json", "prod.json"]
+stdout_json = '{"name":"demo","db":{"host":"db.example.com","port":5432,"options":{}},"tags":["prod"],"proxy":null}'
+[case.files]
+"base.json" = '{"name":"demo","db":{"host":"localhost","port":5432,"options":{}},"tags":["a","b"],"proxy":{"port":1}}'
+"prod.json" = '{"db":{"host":"db.example.com"},"tags":["prod"],"proxy":null}'
+
+[[case]]
+name = "object replaces a plain value"
+args = ["base.json", "prod.json"]
+files = { "base.json" = '{"log":"info","list":[]}', "prod.json" = '{"log":{"level":"warn"}}' }
+stdout_json = '{"log":{"level":"warn"},"list":[]}'
+
+[[case]]
+name = "list at the top"
+args = ["base.json", "prod.json"]
+files = { "base.json" = "{}", "prod.json" = "[]" }
+status = 1
+stderr_contains = "prod.json: the document must be a JSON object"
+
+[[case]]
+name = "invalid JSON"
+args = ["base.json", "prod.json"]
+files = { "base.json" = '{"a":1,}', "prod.json" = "{}" }
+status = 1
+stderr_contains = "base.json: runtime error: json.decode: trailing comma at line 1 column 8"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: json-merge.luau BASE OVERRIDE"

@@ -1,0 +1,29 @@
+job = "Text and data formats"
+
+[[case]]
+name = "unique addresses"
+args = ["notes.txt"]
+stdout = "ada+news@mail.example.co.uk\ngrace@example.com\nlin.mei@example.org\n"
+[case.files]
+"notes.txt" = """
+Write to Grace@Example.com, or <ada+news@mail.example.co.uk>.
+Café: lin.mei@example.org.
+grace@example.com;grace@example.com @handle user@localhost
+"""
+
+[[case]]
+name = "no addresses"
+args = ["notes.txt"]
+files = { "notes.txt" = "nothing here\n" }
+
+[[case]]
+name = "text that is not UTF-8"
+args = ["notes.txt"]
+files = { "notes.txt" = { base64 = "b2sKY2Fm6Qo=" } }
+status = 1
+stderr_contains = "notes.txt:2: the text is not UTF-8"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: extract-emails.luau FILE"

@@ -1,0 +1,54 @@
+job = "Text and data formats"
+
+[[case]]
+name = "keeps matching lines as they are"
+args = ["level", "error"]
+stdin = """
+{"level":"info","id":1}
+{"id": 2,  "level": "error"}
+
+{"id":3}
+{"level":["error"]}
+{"level":"error","cost":1.50}
+"""
+stdout = """
+{"id": 2,  "level": "error"}
+{"level":"error","cost":1.50}
+"""
+
+[[case]]
+name = "number"
+args = ["status", "500"]
+stdin = "{\"status\":500}\n{\"status\":200}\n{\"status\":5000}\n"
+stdout = "{\"status\":500}\n"
+
+[[case]]
+name = "null and a missing field differ"
+args = ["user", "null"]
+stdin = "{\"user\":null}\n{}\n"
+stdout = "{\"user\":null}\n"
+
+[[case]]
+name = "empty input"
+args = ["level", "error"]
+
+[[case]]
+name = "broken line"
+args = ["level", "error"]
+stdin = "{\"level\":\"error\"}\n{\"level\":\n"
+status = 1
+stdout = "{\"level\":\"error\"}\n"
+stderr_contains = "line 2: runtime error: json.decode: EOF while parsing a value"
+
+[[case]]
+name = "line that is not an object"
+args = ["level", "error"]
+stdin = "[1]\n"
+status = 1
+stderr_contains = "line 1: expected a JSON object"
+
+[[case]]
+name = "usage"
+args = ["level"]
+status = 1
+stderr_contains = "usage: jsonl-filter.luau FIELD VALUE"

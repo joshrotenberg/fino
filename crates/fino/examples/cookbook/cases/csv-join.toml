@@ -1,0 +1,37 @@
+job = "Text and data formats"
+
+[[case]]
+name = "joins on a column in any position"
+args = ["orders.csv", "customers.csv", "customer"]
+stdout = "\"id\",\"customer\",\"name\",\"name_right\"\r\n\"1\",\"c2\",\"tea\",\"Lin, Mei\"\r\n\"2\",\"c1\",\"mug\",\"Ada\"\r\n\"3\",\"c2\",\"pot\",\"Lin, Mei\"\r\n"
+stderr_contains = "3 rows joined, 0 rows of orders.csv have no partner"
+[case.files]
+"orders.csv" = "id,customer,name\n1,c2,tea\n2,c1,mug\n3,c2,pot\n"
+"customers.csv" = "customer,name\nc1,Ada\nc2,\"Lin, Mei\"\n"
+
+[[case]]
+name = "repeated key on the right and rows without a partner"
+args = ["a.csv", "b.csv", "k"]
+files = { "a.csv" = "k,x\n1,a\n2,b\n", "b.csv" = "k,y\n1,c\n1,d\n3,e\n" }
+stdout = "\"k\",\"x\",\"y\"\r\n\"1\",\"a\",\"c\"\r\n\"1\",\"a\",\"d\"\r\n"
+stderr_contains = "2 rows joined, 1 rows of a.csv have no partner"
+
+[[case]]
+name = "key missing in one file"
+args = ["a.csv", "b.csv", "k"]
+files = { "a.csv" = "k,x\n1,a\n", "b.csv" = "key,y\n1,c\n" }
+status = 1
+stderr_contains = "b.csv: no column named k"
+
+[[case]]
+name = "short row"
+args = ["a.csv", "b.csv", "k"]
+files = { "a.csv" = "k,x\n1\n", "b.csv" = "k,y\n1,c\n" }
+status = 1
+stderr_contains = "a.csv: row 2 has 1 fields, the header has 2"
+
+[[case]]
+name = "usage"
+args = ["a.csv", "b.csv"]
+status = 1
+stderr_contains = "usage: csv-join.luau LEFT RIGHT KEY"

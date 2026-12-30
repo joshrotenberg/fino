@@ -1,0 +1,33 @@
+job = "Text and data formats"
+
+[[case]]
+name = "trims, drops blank and repeated rows"
+args = ["contacts.csv"]
+files = { "contacts.csv" = "name , city\n Ada,London \n,\nAda,London\n\"Lin, Mei\", Taipei\n , \n" }
+stdout = "\"name\",\"city\"\r\n\"Ada\",\"London\"\r\n\"Lin, Mei\",\"Taipei\"\r\n"
+stderr_contains = "kept 3 rows, dropped 2 blank and 1 repeated"
+
+[[case]]
+name = "cells that only look the same when joined"
+args = ["a.csv"]
+files = { "a.csv" = "\"a,b\",c\na,\"b,c\"\n" }
+stdout = "\"a,b\",\"c\"\r\n\"a\",\"b,c\"\r\n"
+stderr_contains = "kept 2 rows, dropped 0 blank and 0 repeated"
+
+[[case]]
+name = "empty file"
+args = ["a.csv"]
+files = { "a.csv" = "" }
+stderr_contains = "kept 0 rows"
+
+[[case]]
+name = "row with another number of fields"
+args = ["a.csv"]
+files = { "a.csv" = "a,b\n1,2\n3\n" }
+status = 1
+stderr_contains = "a.csv: row 3 has 1 fields, the first row has 2"
+
+[[case]]
+name = "usage"
+status = 1
+stderr_contains = "usage: csv-clean.luau FILE"

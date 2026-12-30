@@ -1,0 +1,51 @@
+--!strict
+-- fino: script
+-- Turn a JSON array of objects into CSV with the columns you name.
+-- A null or missing value gives an empty cell.
+-- Usage: fino json-to-csv.luau FILE COLUMN [COLUMN ...]
+-- Replaces: `jq -r '["name","price"], (.[] | [.name, .price]) | @csv' items.json` (shell)
+local csv = require("@fino/csv")
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local json = require("@fino/json")
+local ctx, argv = host.arguments(...)
+
+local file = argv[1]
+local columns = table.move(argv, 2, #argv, 1, {} :: {string})
+if #columns == 0 then
+    error("usage: json-to-csv.luau FILE COLUMN [COLUMN ...]", 0)
+end
+
+local ok, records = pcall(json.decode, fs.read(ctx, file))
+if not ok then
+    error(`{file}: {string.match(tostring(records), "[^\n]+")}`, 0)
+elseif not json.is_array(records) then
+    error(`{file}: the document must be a JSON array`, 0)
+end
+
+local rows = {columns}
+local seen: {[string]: boolean} = {}
+for index, record in records :: {unknown} do
+    if type(record) ~= "table" or json.is_array(record) then
+        error(`{file}: item {index} is not a JSON object`, 0)
+    end
+    local row: {string} = {}
+    for _, column in columns do
+        local value = (record :: {[string]: unknown})[column]
+        if type(value) == "table" then
+            error(`{file}: item {index}: {column} is a list or object and does not fit in a cell`, 0)
+        end
+        seen[column] = seen[column] or value ~= nil
+        local empty = value == nil or value == json.null
+        table.insert(row, if empty then "" elseif type(value) == "string" then value else json.encode(value))
+    end
+    table.insert(rows, row)
+end
+for _, column in columns do
+    -- A name that no item has is a typing mistake, not a column of empty cells.
+    if #rows > 1 and not seen[column] then
+        error(`{file}: no item has the key {column}`, 0)
+    end
+end
+io.write(ctx, csv.encode(rows))
