@@ -397,13 +397,15 @@ def judge_expectation(cell: dict, entry: dict | None) -> None:
 
     `expected`: it failed the way the entry says. `expected_differs`: it
     failed, but not that way, so the failure counts as unexpected.
-    `unexpected_pass`: the entry is there and the cell has a result."""
+    `unexpected_pass`: the entry is there and the cell has a result; an
+    entry marked `intermittent` describes a failure that only happens in
+    some runs, so a result is no news and is not labelled."""
     if entry is None:
         return
     if cell["status"] in ("failed", "timeout"):
         known = expectation_matches(entry, cell["status"], cell.get("reason", ""))
         cell["expected" if known else "expected_differs"] = entry["reason"]
-    elif cell["status"] == "ok":
+    elif cell["status"] == "ok" and not entry.get("intermittent"):
         cell["unexpected_pass"] = entry["reason"]
 
 

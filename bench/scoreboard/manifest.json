@@ -255,6 +255,14 @@
       "reason": "Seal 0.8.3's server closes each connection after one response without saying `Connection: close`, and exits with code 101 when a client disconnects first; wrk cannot complete a run"
     },
     {
+      "row": "http-*-1024",
+      "runtime": "lune",
+      "status": "failed",
+      "match": "socket errors \\([^)]*read[^)]*\\) against",
+      "intermittent": true,
+      "reason": "Lune 0.11.2 resets a share of the 1,024 connections that varies from run to run: 0.005%, 0.26% and 1.04% of the requests in three smoke runs on a busy 4-core machine, so it is sometimes above the 1% limit"
+    },
+    {
       "row": "tasks-1000000",
       "runtime": "lune",
       "match": "out of Lua stack",

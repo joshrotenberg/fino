@@ -204,10 +204,22 @@ class ExpectationTest(unittest.TestCase):
         self.assertEqual(cell["unexpected_pass"], "quadratic scheduler")
         self.assertFalse(scoreboard.is_unexpected(cell))
 
+    def test_intermittent_entry_expects_the_failure_but_not_every_time(self):
+        entries = [{"row": "http-*-1024", "runtime": "lune", "status": "failed", "match": "socket errors",
+                    "intermittent": True, "reason": "resets connections"}]
+        over = {"status": "failed", "reason": "565 socket errors (565 read) against 53,858 responses"}
+        scoreboard.judge_expectation(over, scoreboard.expectation_for(entries, "http-json-1024", runtime("lune")))
+        self.assertEqual(over["expected"], "resets connections")
+        under = ok(28_000.0)
+        scoreboard.judge_expectation(under, scoreboard.expectation_for(entries, "http-json-1024", runtime("lune")))
+        self.assertNotIn("unexpected_pass", under)
+        self.assertIsNone(scoreboard.expectation_for(entries, "http-json-64", runtime("lune")))
+
     def test_manifest_entries_are_well_formed(self):
         manifest = json.loads((scoreboard.HERE / "manifest.json").read_text())
         for entry in manifest["expected_failures"]:
             self.assertLessEqual({"row", "runtime", "reason"}, set(entry))
+            self.assertLessEqual(set(entry), {"row", "runtime", "reason", "status", "match", "intermittent"})
             self.assertIn(entry.get("status", "failed"), ("failed", "timeout"))
             re.compile(entry.get("match", ""))
 

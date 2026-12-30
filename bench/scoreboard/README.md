@@ -110,6 +110,7 @@ Every failure and every timeout makes the command exit with status 1, unless the
 - `row` is a row id with shell wildcards, or `luau-bench:<path>` for a suite program. `runtime` is a runtime id; `fino` covers every Fino column.
 - `status` (`failed` or `timeout`) and `match` (a regular expression searched in the recorded message) say which failure is known. A different failure on the same cell is unexpected. Give both where you can.
 - When a listed cell has a result, the page and the log say that a known failure did not happen. That does not change the exit status. Remove the entry.
+- `"intermittent": true` marks a failure that happens in some runs only, such as Lune's socket errors at 1,024 connections, which are sometimes above the 1% limit. A result on such a cell is not reported.
 
 ## The held-back rule
 
