@@ -16,11 +16,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cc -O -D_GNU_SOURCE -D_DARWIN_C_SOURCE research/pty-output/short.c -o short
-      - run: ./short 1000
-      - run: cargo build --release --locked -p fino --bin fino
-        if: runner.os == 'macOS'
-      - run: research/pty-output/loop.sh target/release/fino 10 1
-        if: runner.os == 'macOS'
-      - run: research/pty-output/loop.sh target/release/fino 20 8
-        if: runner.os == 'macOS'
+      - run: cc -O -D_GNU_SOURCE -D_DARWIN_C_SOURCE research/pty-output/race.c -o race
+      - run: ./race 1500
