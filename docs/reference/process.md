@@ -428,7 +428,7 @@ Task scopes around the call close first, as they do for an error: their tasks an
 
 `pcall` does not stop an exit. The code after that `pcall` does not run either, so do not put clean-up there. Use a `task.scope` for it.
 
-For the type checker, a bare call is not the end of a function. Write `return process.exit(...)`, or `value or process.exit(...)`, when the code after it relies on a value that is not `nil`, as the example does.
+For the type checker, a bare call is not the end of a branch. When the code after it relies on a value that is not `nil`, write `value or process.exit(...)`, or put `error("unreachable")` after the call. `return process.exit(...)` passes the check in a function whose written return type is one value, as in the example. Elsewhere the check can reject it.
 
 Under `fino test`, an exit fails the test that calls it, whatever its status, and the next test runs.
 
