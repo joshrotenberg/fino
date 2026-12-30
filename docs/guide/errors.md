@@ -113,10 +113,55 @@ Things to know:
 - `pcall` does not stop an exit. The function that caught it ends at its next call, loop step or return, so code that cleans up after a `pcall` does not run.
 - Task scopes close first. Their programs, connections and temporary files are released, and open SQLite transactions roll back. Put resources in a [task scope](concurrency.md) to release them on every path. A clean-up that fails during an exit is not reported.
 - A message gets a newline if it does not end in one. A status that is not an integer from 0 to 255, or a message that is not a string, raises an ordinary error.
-- `fino check` does not treat a bare call as the end of a branch. Write `return process.exit(...)` or `value or process.exit(...)` when the code after it depends on that.
+- `fino check` does not treat a bare call as the end of a branch. [Exit in the middle of a script](#exit-in-the-middle-of-a-script) shows what to write when the code after it depends on that.
 - In the `-i` prompt, an exit ends Fino. `fino repl --stdio` reports it as an error and keeps the session. A tool that `fino mcp serve` runs cannot exit. The call fails and the server continues.
 
 An exit also has rules in [project tasks](tasks.md#end-a-task-early), in [tests](testing.md#test-code-that-exits) and in [Rust hosts](embedding.md#receive-an-exit). [CLI and embedding tests](../../crates/fino/tests/script_exit.rs)
+
+## Exit in the middle of a script
+
+After `if count == nil then process.exit(...) end`, the checker still counts `count` as a possible `nil`. Two forms avoid that. Use `value or process.exit(...)` for a missing value. For any other test, put `error("unreachable")` after the exit. It never runs, and it tells the checker that the branch ends.
+
+<!-- sample: file=bars.luau -->
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+
+if #argv == 0 then
+    return
+end
+local label = argv[2] or process.exit(ctx, 2, `no label for {argv[1]}`)
+local count = tonumber(argv[1])
+if count == nil or count < 1 then
+    process.exit(ctx, 2, `{argv[1]} is not a count`)
+    error("unreachable")
+end
+print(label, string.rep("#", count))
+```
+
+```sh
+fino bars.luau 3 tea
+fino bars.luau x tea || echo "status $?"
+```
+
+<!-- sample: output -->
+
+```text
+tea	###
+status 2
+```
+
+<!-- sample: stderr -->
+
+```text
+x is not a count
+```
+
+`return process.exit(...)` works when the script runs, but the check can reject it with `Expected this to be '()', but got 'never'`. That happens in the main body of a script and in a function that returns nothing. In a function that returns a value, it passes. [#337](https://github.com/joshrotenberg/fino/issues/337)
 
 ## Raise an error
 
