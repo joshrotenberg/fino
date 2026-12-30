@@ -8,9 +8,10 @@
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local regex = require("@fino/regex")
 local ctx, argv = host.arguments(...)
-local file = argv[1] or error("usage: markdown-toc.luau FILE")
+local file = argv[1] or process.exit(ctx, 2, "usage: markdown-toc.luau FILE")
 local out: {string}, links: {string}, used: {[string]: number} = {}, {}, {}
 local fence: string?, place, first, ending = nil, "before", 0, ""
 local function anchor(title: string): string

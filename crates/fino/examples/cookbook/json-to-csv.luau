@@ -9,12 +9,13 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local file = argv[1]
 local columns = table.move(argv, 2, #argv, 1, {} :: {string})
 if #columns == 0 then
-    error("usage: json-to-csv.luau FILE COLUMN [COLUMN ...]", 0)
+    process.exit(ctx, 2, "usage: json-to-csv.luau FILE COLUMN [COLUMN ...]")
 end
 
 -- Some Windows editors start a file with a byte order mark, which json.decode refuses.

@@ -51,8 +51,8 @@ stderr_contains = "nowhere"
 [[case]]
 name = "name with a space"
 args = ["template", "my app"]
-status = 1
-stderr_contains = 'the project name must be letters, digits, - and _, not "my app"'
+status = 2
+stderr = "the project name must be letters, digits, - and _, not \"my app\"\n"
 
 [[case]]
 name = "symlink in the template"
@@ -89,5 +89,5 @@ after = { "app/lib/a.txt" = "a" }
 [[case]]
 name = "usage"
 args = ["template"]
-status = 1
-stderr_contains = "usage: new-project.luau"
+status = 2
+stderr = "usage: new-project.luau TEMPLATE DESTINATION\n"

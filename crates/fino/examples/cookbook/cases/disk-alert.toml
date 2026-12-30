@@ -26,7 +26,7 @@ name = "two over the limit, on Linux"
 args = ["90"]
 stdout = "91% /\n100% /media/My Disk\n"
 status = 1
-stderr_contains = "2 filesystems are over 90%"
+stderr = "2 filesystems are over 90%\n"
 [case.stubs]
 df = """
 cat <<'END'
@@ -44,32 +44,32 @@ name = "passes the mounts to df"
 args = ["50", "/snap/core/1"]
 stdout = "100% /snap/core/1\n"
 status = 1
-stderr_contains = "1 filesystems are over 50%"
+stderr = "1 filesystems are over 50%\n"
 stubs = { df = 'echo Filesystem; echo "/dev/loop3 65536 65536 0 100% $3"' }
 
 [[case]]
 name = "mount that does not exist"
 args = ["90", "/no-such-mount"]
-status = 1
+status = 2
 stderr_contains = "df failed: "
 
 [[case]]
 name = "limit over 100"
 args = ["900"]
-status = 1
-stderr_contains = "LIMIT must be a percentage from 0 to 100"
+status = 2
+stderr = "LIMIT must be a percentage from 0 to 100\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: disk-alert.luau"
+status = 2
+stderr = "usage: disk-alert.luau LIMIT [MOUNT ...]\n"
 
 [[case]]
 name = "df fails for one mount and reports the others"
 args = ["90"]
 stdout = "95% /\n"
-status = 1
-stderr_contains = "df failed: df: /run/user/1000/doc: Operation not permitted"
+status = 2
+stderr = "df failed: df: /run/user/1000/doc: Operation not permitted\n"
 [case.stubs]
 df = """
 echo "df: /run/user/1000/doc: Operation not permitted" >&2

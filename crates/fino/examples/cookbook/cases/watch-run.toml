@@ -24,11 +24,11 @@ stubs = { build = 'f="my docs/a.md"; n=$(($(wc -l < "$f"))); echo "run $n"; if [
 [[case]]
 name = "file that does not exist"
 args = ["notes.md", "true"]
-status = 1
-stderr_contains = "notes.md does not exist"
+status = 2
+stderr = "notes.md does not exist\n"
 
 [[case]]
 name = "no command"
 args = ["notes.md"]
-status = 1
-stderr_contains = "usage: watch-run.luau"
+status = 2
+stderr = "usage: watch-run.luau FILE COMMAND [ARG ...]\n"

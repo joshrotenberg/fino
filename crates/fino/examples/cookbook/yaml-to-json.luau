@@ -9,10 +9,11 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local yaml = require("@fino/yaml")
 local ctx, argv = host.arguments(...)
 
-if #argv ~= 1 then error("usage: yaml-to-json.luau FILE", 0) end
+if #argv ~= 1 then process.exit(ctx, 2, "usage: yaml-to-json.luau FILE") end
 local file = argv[1]
 local ok, document = pcall(yaml.decode, fs.read(ctx, file))
 if not ok then

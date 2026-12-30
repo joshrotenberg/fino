@@ -16,8 +16,8 @@ stdout = "data:image/svg+xml;base64,PHN2Zy8+\n"
 name = "file that is not an image"
 args = ["notes.txt"]
 files = { "notes.txt" = "hello" }
-status = 1
-stderr_contains = "notes.txt has no known image extension"
+status = 2
+stderr = "notes.txt has no known image extension, such as .png or .svg\n"
 
 [[case]]
 name = "missing file"
@@ -27,5 +27,5 @@ stderr_contains = "logo.png"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: data-uri.luau"
+status = 2
+stderr = "usage: data-uri.luau IMAGE\n"

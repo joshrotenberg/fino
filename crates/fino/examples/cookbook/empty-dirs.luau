@@ -9,6 +9,7 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local delete = argv[1] == "--delete"
@@ -16,7 +17,7 @@ if delete then
     table.remove(argv, 1)
 end
 if #argv ~= 1 then
-    error("usage: empty-dirs.luau [--delete] DIRECTORY", 0)
+    process.exit(ctx, 2, "usage: empty-dirs.luau [--delete] DIRECTORY")
 end
 
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
@@ -26,7 +27,7 @@ local function isGit(directory: string, levels: number): boolean
         or levels > 0 and isGit(path.join(ctx, directory, ".."), levels - 1)
 end
 if isGit(argv[1], 40) then
-    error(`{argv[1]} belongs to Git`, 0)
+    process.exit(ctx, 2, `{argv[1]} belongs to Git`)
 end
 -- Inner directories come first, which is the order they have to be deleted in.
 local empty: {string} = {}

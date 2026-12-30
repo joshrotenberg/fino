@@ -45,8 +45,8 @@ stderr_contains = "/items is not a JSON array"
 
 [[case]]
 name = "no URL"
-status = 1
-stderr_contains = "usage: api-pages.luau"
+status = 2
+stderr = "usage: api-pages.luau URL\n"
 
 [[case]]
 name = "link with only a query, and other ways to write rel"

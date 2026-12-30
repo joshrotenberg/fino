@@ -1,11 +1,13 @@
 --!strict
 -- fino: script
 -- Compare two semantic versions, or sort the versions on standard input.
+-- Exits with 2 for wrong usage and for text that is not a version.
 -- Usage: fino semver-compare.luau VERSION VERSION
 --        git tag | fino semver-compare.luau --sort
 -- Replaces: `sort -V`, which puts 1.0.0-rc.1 after 1.0.0 (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 type Version = {text: string, parts: {string}}
@@ -18,7 +20,7 @@ local function parse(text: string): Version
     local pre = if rest == "" then "~" else string.match(rest or "", "^%-([%w%.%-]+)$")
     local all = `.{core}.{pre}.` -- to find what the specification forbids: empty parts and numbers like 01
     if core == nil or pre == nil or string.find(all, "%.%.") or string.find(all, "%.0%d+%.") then
-        error(`{text} is not a semantic version such as 1.2.3 or 1.2.3-rc.1`)
+        return process.exit(ctx, 2, `{text} is not a semantic version such as 1.2.3 or 1.2.3-rc.1`)
     end
     return {text = text, parts = string.split(core .. "." .. pre, ".")}
 end
@@ -56,5 +58,5 @@ elseif #argv == 2 then
     local order = compare(parse(argv[1]), parse(argv[2]))
     io.write_line(ctx, `{argv[1]} {if order == 0 then "=" elseif order < 0 then "<" else ">"} {argv[2]}`)
 else
-    error("usage: semver-compare.luau VERSION VERSION | --sort")
+    process.exit(ctx, 2, "usage: semver-compare.luau VERSION VERSION | --sort")
 end

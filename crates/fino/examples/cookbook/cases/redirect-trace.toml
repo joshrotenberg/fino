@@ -55,3 +55,8 @@ http = [{ path = "/a", status = 302, headers = { location = "http://127.0.0.1:{c
 status = 1
 stdout = "302 {http}/a\n"
 stderr_contains = "refused"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: redirect-trace.luau URL\n"

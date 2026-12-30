@@ -40,29 +40,29 @@ stdin = ""
 [[case]]
 name = "version with two numbers"
 args = ["1.2", "1.2.0"]
-status = 1
-stderr_contains = "1.2 is not a semantic version"
+status = 2
+stderr = "1.2 is not a semantic version such as 1.2.3 or 1.2.3-rc.1\n"
 
 [[case]]
 name = "bad line in the list"
 args = ["--sort"]
 stdin = "1.0.0\nlatest\n"
-status = 1
-stderr_contains = "latest is not a semantic version"
+status = 2
+stderr = "latest is not a semantic version such as 1.2.3 or 1.2.3-rc.1\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: semver-compare.luau"
+status = 2
+stderr = "usage: semver-compare.luau VERSION VERSION | --sort\n"
 
 [[case]]
 name = "number that starts with 0"
 args = ["1.0.0-01", "1.0.0"]
-status = 1
-stderr_contains = "1.0.0-01 is not a semantic version"
+status = 2
+stderr = "1.0.0-01 is not a semantic version such as 1.2.3 or 1.2.3-rc.1\n"
 
 [[case]]
 name = "empty part"
 args = ["1.0.0-a..b", "1.0.0"]
-status = 1
-stderr_contains = "1.0.0-a..b is not a semantic version"
+status = 2
+stderr = "1.0.0-a..b is not a semantic version such as 1.2.3 or 1.2.3-rc.1\n"

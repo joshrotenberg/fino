@@ -10,6 +10,7 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local write = argv[1] == "--write"
@@ -17,7 +18,7 @@ if write then
     table.remove(argv, 1)
 end
 if #argv ~= 1 then
-    error("usage: organize-by-type.luau [--write] DIRECTORY", 0)
+    process.exit(ctx, 2, "usage: organize-by-type.luau [--write] DIRECTORY")
 end
 local directory = argv[1]
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
@@ -27,7 +28,7 @@ local function isGit(directory: string, levels: number): boolean
         or levels > 0 and isGit(path.join(ctx, directory, ".."), levels - 1)
 end
 if isGit(directory, 40) then
-    error(`{directory} belongs to Git`, 0)
+    process.exit(ctx, 2, `{directory} belongs to Git`)
 end
 
 -- Check the whole plan before the first move, so a clash leaves every file in place.

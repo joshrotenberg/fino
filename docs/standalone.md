@@ -55,6 +55,8 @@ LUA
 
 The check and both builds are silent on success. Only the two apps write to stdout.
 
+<!-- sample: output -->
+
 ```text
 --help|two words
 --help|two words
@@ -72,11 +74,12 @@ Build with a runner for the recipient’s operating system and architecture. `fi
 
 If your program reads data files or invokes external programs, supply those files and programs separately on the recipient’s machine. On Unix, when `@fino/process.run` invokes a program by name, put the directory containing that program on the recipient’s `PATH`. If the command cannot be found at launch, the spawn diagnostic names it. [Relocation test](../crates/fino/tests/build.rs)
 
-
 ## Include small static byte strings
 
 Store small, fixed binary data in a Luau module as Base64. This example
 `asset.luau` returns a byte string containing NUL, invalid UTF-8 and CRLF.
+
+<!-- sample: file=asset.luau -->
 
 ```luau
 --!strict

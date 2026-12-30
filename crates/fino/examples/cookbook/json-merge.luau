@@ -8,10 +8,11 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 if #argv ~= 2 then
-    error("usage: json-merge.luau BASE OVERRIDE", 0)
+    process.exit(ctx, 2, "usage: json-merge.luau BASE OVERRIDE")
 end
 
 type Object = {[string]: unknown}

@@ -6,6 +6,7 @@
 -- Replaces: `echo $(( ($(date -d "$2" +%s) - $(date -d "$1" +%s)) / 3600 ))` with GNU date (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local time = require("@fino/time")
 local ctx, argv = host.arguments(...)
 
@@ -15,12 +16,12 @@ local function seconds(text: string): number
     local ok, result = pcall(time.parse_rfc3339, whole)
     if not ok then
         local reason = string.match(tostring(result), "parse_rfc3339: ([^\n]*)") or "unknown format"
-        error(`cannot read the time "{text}": {reason}`, 0)
+        process.exit(ctx, 2, `cannot read the time "{text}": {reason}`)
     end
     return result / 1000
 end
 
-local first = seconds(assert(argv[1], "usage: iso-age.luau TIME [TIME]"))
+local first = seconds(argv[1] or process.exit(ctx, 2, "usage: iso-age.luau TIME [TIME]"))
 local second = if argv[2] ~= nil then seconds(argv[2]) else os.time()
 local hours = math.abs(second - first) // 3600
 io.write_line(ctx, `{hours // 24} days {hours % 24} hours`)

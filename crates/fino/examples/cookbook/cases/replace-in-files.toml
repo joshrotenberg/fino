@@ -33,13 +33,13 @@ name = "glob without a match"
 args = ["src", "*.md", "a", "b"]
 files = { "src/a.txt" = "a" }
 status = 1
-stderr_contains = "no file in src matches *.md"
+stderr = "no file in src matches *.md\n"
 
 [[case]]
 name = "empty search text"
 args = ["src", "*.txt", "", "b"]
-status = 1
-stderr_contains = "OLD must not be empty"
+status = 2
+stderr = "OLD must not be empty\n"
 
 [[case]]
 name = "leaves .git, bare repositories and binary files alone"
@@ -93,5 +93,5 @@ stderr_contains = "only the 0 files above were changed"
 [[case]]
 name = "usage"
 args = ["--write", "src", "*.txt", "a"]
-status = 1
-stderr_contains = "usage: replace-in-files.luau"
+status = 2
+stderr = "usage: replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW\n"

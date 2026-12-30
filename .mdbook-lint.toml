@@ -1,0 +1,60 @@
+# Rules for the README, the documentation site and the cookbook index.
+# Run from the repository root:
+#   mdbook-lint lint README.md docs crates/fino/examples/cookbook/README.md
+fail-on-warnings = true
+
+# MD013 (line length): a paragraph is one line in this repository, so that a
+# change to a sentence shows as one changed line. Editors and GitHub wrap it.
+# MD033 (inline HTML): the README logo switches with the color scheme, which
+# needs HTML. mdbook-lint 0.17.0 documents `allowed_elements` for this rule but
+# does not read it.
+#
+# CONTENT004 (heading capitals): headings here use sentence case, and the rule
+# counts names as capitals. It rejects "Install Fino" and "Convert Lua modules"
+# and has no option for a list of names.
+disabled-rules = ["MD013", "MD033", "CONTENT004"]
+
+ignore-paths = [
+    # Only an include. The included file is linted under its own path.
+    "docs/cookbook.md",
+    # Records about developing Fino, not guides to using it. They are not in the
+    # site, and docs/guide/contributing.md links them.
+    "docs/agent-tooling-spec.md", # a specification of planned agent tools
+    "docs/mcp-consumers.md", # results of an experiment from before the Luau-only design
+    "docs/pr-review-queue.md", # a tool for the maintainers of this repository
+    "docs/runtime-compatibility.md", # measurements against Lune and Lute
+    "docs/runtime-plan.md", # the roadmap
+    "docs/runtime-qualification.md", # release checks and their results
+]
+
+# `print` separates its values with tabs, and samples show its exact output.
+[MD010]
+code_blocks = false
+
+# The default list wants "http" and "json" in capitals, also in `http.request`
+# inside a sample comment and in file names such as json-get.luau.
+[MD044]
+names = ["JavaScript", "TypeScript", "LuaRocks", "macOS"]
+
+# The rule ignores case, so it would also report a file name such as todo.luau.
+[CONTENT001]
+markers = ["FIXME", "XXX"]
+include_defaults = false
+
+# Some generated reference pages only list the types of a module.
+[CONTENT003]
+min_words = 10
+
+# Every other page in docs must be in SUMMARY.md. The site preprocessor adds
+# docs/reference. The other files are the records above. This rule sees paths
+# without `docs/`.
+[MDBOOK005]
+ignore_patterns = [
+    "reference/**",
+    "agent-tooling-spec.md",
+    "mcp-consumers.md",
+    "pr-review-queue.md",
+    "runtime-compatibility.md",
+    "runtime-plan.md",
+    "runtime-qualification.md",
+]

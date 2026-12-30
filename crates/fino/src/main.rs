@@ -1,5 +1,6 @@
 #[cfg(unix)]
 mod cli_debug;
+mod cli_doc;
 mod cli_input;
 #[cfg(unix)]
 mod cli_output;
@@ -42,6 +43,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino check [--json] [--lang luau] -e SOURCE
        fino convert [--json] --from lua51|lua54 FILE
        fino build [--bytecode] FILE -o APP
+       fino doc [--json] [MODULE | MODULE.NAME]
        fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
        fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT
@@ -160,6 +162,7 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             return Err("MCP is only available for direct script runs".into());
         }
         Some("convert") => convert(rest)?,
+        Some("doc") => cli_doc::run(rest)?,
         Some("build") => build(rest, namespaces)?,
         Some("tasks") => project_tasks(rest, mcp)?,
         Some("repl") if rest == ["--stdio"] || rest == ["--stdio", "--jsonrpc"] => {
