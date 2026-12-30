@@ -2,6 +2,7 @@
 -- fino: script
 -- Read CSV with a header, group rows by one column and total another.
 -- Usage: fino csv-group.luau FILE GROUP_COLUMN SUM_COLUMN
+-- Replaces: a Python `csv.DictReader` loop with a `defaultdict(float)`
 local array = require("@fino/array")
 local csv = require("@fino/csv")
 local fs = require("@fino/fs")

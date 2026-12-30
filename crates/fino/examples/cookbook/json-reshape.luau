@@ -2,6 +2,7 @@
 -- fino: script
 -- Read a JSON array of objects on stdin and keep the named fields.
 -- Usage: fino json-reshape.luau FIELD [FIELD ...] < input.json
+-- Replaces: `jq 'map({name, id})' rows.json` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
