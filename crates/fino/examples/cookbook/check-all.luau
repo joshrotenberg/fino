@@ -1,15 +1,22 @@
 --!strict
 -- fino: script
 -- Run several checks, keep going after a failure, and end with a pass or fail table.
--- Each argument is one line of shell code.
+-- Each argument is one line of shell code. The checks get empty standard input.
 -- Usage: fino check-all.luau COMMAND_LINE ...
 -- Replaces: `for c in "make lint" "make test"; do sh -c "$c" || bad=1; done; test -z "$bad"` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
 local process = require("@fino/process")
+local task = require("@fino/task")
 local ctx, checks = host.arguments(...)
 
 assert(#checks > 0, "usage: check-all.luau COMMAND_LINE ...")
+
+-- A Git hook has input that most checks do not want, so this is a note and not an error.
+local ended, first = pcall(task.with_timeout, ctx, 0.2, function() return io.read(ctx, 1) end)
+if not ended or first ~= nil then
+    io.write_error_line(ctx, "note: the checks do not get the standard input")
+end
 
 local rows: {string} = {}
 local failed = 0

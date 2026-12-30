@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
--- Run a command and stop it, with every process it started, after a number of seconds.
+-- Run a command and stop it, with the processes it started, when it takes more than SECONDS.
+-- When the command ends in time, a process that it left in the background goes on.
 -- The command gets empty standard input.
 -- Usage: fino with-timeout.luau SECONDS COMMAND [ARG ...]
 -- Replaces: `timeout -s KILL 30 make test` (shell with GNU coreutils)

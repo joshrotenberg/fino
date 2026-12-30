@@ -40,7 +40,7 @@ name = "open quote"
 args = [".env", "touch", "ran"]
 files = { ".env" = "TITLE=\"My app\n" }
 status = 1
-stderr_contains = ".env:1: TITLE has no closing quote at the end"
+stderr_contains = ".env:1: TITLE needs a closing quote at the end"
 
 [[case]]
 name = "command that fails"
@@ -60,3 +60,31 @@ name = "no command"
 args = [".env"]
 status = 1
 stderr_contains = "usage: load-env.luau"
+
+[[case]]
+name = "text after a closing quote"
+args = [".env", "touch", "ran"]
+files = { ".env" = "\uFEFFHOST=a\nTITLE=\"My\" app\n" }
+status = 1
+stderr_contains = ".env:2: TITLE needs a closing quote at the end"
+
+[[case]]
+name = "passes standard input on"
+args = ["--stdin", ".env", "sh", "-c", "test $HOST = a && cat"]
+files = { ".env" = "HOST=a\n" }
+stdin = { repeat = "0123456789abcde\n", times = 20000 }
+stdout = { repeat = "0123456789abcde\n", times = 20000 }
+
+[[case]]
+name = "standard input that would be lost"
+args = [".env", "touch", "ran"]
+files = { ".env" = "HOST=a\n" }
+stdin = "drop table a;\n"
+status = 1
+stderr_contains = "there is standard input for touch: add --stdin to pass it on"
+
+[[case]]
+name = "standard input that stays open, like a terminal"
+args = [".env", "true"]
+files = { ".env" = "HOST=a\n" }
+setup = [["sh", "-c", "mkfifo in; exec 3<>in; rm in; \"$0\" \"$1\" .env sh -c 'echo $HOST' <&3 > out 2>&1 && grep -q '^a$' out && grep -q 'sh gets empty standard input' out", "{fino}", "{script}"]]

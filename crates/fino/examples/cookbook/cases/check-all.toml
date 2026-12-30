@@ -39,3 +39,10 @@ stubs = { lint = 'echo "$1: 2 problems"; exit 4' }
 name = "no checks"
 status = 1
 stderr_contains = "usage: check-all.luau"
+
+[[case]]
+name = "says that the checks do not get standard input"
+args = ["cat"]
+stdin = "in\n"
+stdout = "== cat\n\npass  cat\n"
+stderr_contains = "note: the checks do not get the standard input"
