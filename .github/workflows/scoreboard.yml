@@ -28,12 +28,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # the job runs downloaded runtime binaries
-      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends hyperfine wrk time unzip
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends hyperfine wrk time unzip xz-utils
       - run: rustup toolchain install 1.100.1 --profile minimal
       - run: cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite
       - name: Check the harness, and test the ranking, the suite rules, the exit status, the page and the fetch filter
         run: |
-          for file in bench/scoreboard/*.luau bench/scoreboard/tests/*.luau; do target/release/fino check "$file"; done
+          for file in bench/scoreboard/*.luau bench/scoreboard/{tests,support}/*.luau bench/scoreboard/programs/*/{fino,luau}.luau; do target/release/fino check "$file"; done
           target/release/fino test bench/scoreboard/tests
       # The build is a column under test: no --baseline, so nothing Fino fails is
       # excused and scoreboard.luau exits 1 for as long as main fails any row. The

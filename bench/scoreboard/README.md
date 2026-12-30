@@ -16,9 +16,11 @@ The command downloads the runtimes pinned in [manifest.json](manifest.json), che
 
 It also prints the table as plain text. The exit status is 1 when a runtime fails or times out on any row or on any program of the Luau benchmark suite, unless `expected_failures` in the manifest lists that failure for a pinned runtime. A Fino build under test is never excused. [Failures and timeouts](#failures-and-timeouts) has the rules. The status is also 1, after a message and with no results written, when the arguments or the manifest are wrong: a Fino script has no other status for an error ([#205](https://github.com/joshrotenberg/fino/issues/205)).
 
+Ctrl-C ends a run with status 130 and writes no results: `--out` stays as it was, and nothing the harness started keeps running.
+
 ## Run it
 
-You need Linux on x86-64, a Fino built with the command above, [hyperfine](https://github.com/sharkdp/hyperfine), [wrk](https://github.com/wg/wrk), GNU `time` at `/usr/bin/time`, `curl` and `unzip` for the downloads, and `make` with a C compiler for LuaJIT. The rest is on every Linux system: `sh`, `tar`, `find`, `sha256sum`, `getconf`, `prlimit` and `setsid`. On Ubuntu 24.04: `sudo apt-get install hyperfine wrk time curl unzip build-essential`.
+You need Linux on x86-64, a Fino built with the command above, [hyperfine](https://github.com/sharkdp/hyperfine), [wrk](https://github.com/wg/wrk), GNU `time` at `/usr/bin/time`, `curl`, `unzip` and `xz` for the downloads, and `make` with a C compiler for LuaJIT. The rest is on every Linux system: `sh`, `tar`, `find`, `sha256sum`, `realpath`, `getconf`, `prlimit`, `setsid` and `setpriv`. On Ubuntu 24.04: `sudo apt-get install hyperfine wrk time curl unzip xz-utils build-essential`.
 
 Below, `scoreboard.luau` stands for `fino bench/scoreboard/scoreboard.luau`.
 
@@ -51,6 +53,8 @@ fino test bench/scoreboard/tests
 ```
 
 The commands are in this directory, their modules in [lib](lib) and the row groups in [lib/groups](lib/groups).
+
+`fino check` passes on all of them, on the tests, on every `programs/*/fino.luau` and on the shared `luau.luau` programs. It cannot pass on some programs written for another runtime: the `zune.luau` files use Zune's global `zune`, and some `lune.luau` files import `@lune/` modules that Fino does not have.
 
 ## How rows are defined
 
@@ -173,6 +177,17 @@ Three mechanical changes are applied to the staged copies for all runtimes alike
 
 All of this is computed by `scoreboard.luau` and stored in `results.json`. The page only displays it.
 
+## Missing runtimes
+
+A runtime that is not measured is listed in `results.json` and on the page with one of two states:
+
+| State | When | The exit status |
+| --- | --- | --- |
+| `left out` | `--runtimes` does not name it, `--offline` was given and the cache has nothing of it, or the manifest marks it `unavailable` because there is no build for this platform | not affected |
+| `unavailable` | a `--fino` binary is not an executable file or fails `--version`; a pinned runtime cannot be downloaded, has the wrong SHA-256, cannot be unpacked or built, does not start, or reports another version | 1, and the nightly job fails |
+
+The other runtimes are still measured.
+
 ## Failures and timeouts
 
 A runtime that fails or times out in any run of a row has no result on that row. The runs it completed before are discarded, the cell shows `failed` or `timeout`, and the cell is never ranked: it cannot lead, it has no distance from first, and the other columns are ranked as if it were absent.
@@ -217,7 +232,7 @@ fino bench/scoreboard/known_main.luau out/results.json --fino LABEL --exit-statu
 ```
 
 - It exits 0 when every problem of the run is a failure of the `main` column that `known-main.json` lists, and every listed failure happened.
-- It exits 1 on any other problem, in any column: a new failure or timeout, a rival's unlisted failure, an unranked Fino cell, a stale manifest entry, a group that stopped early.
+- It exits 1 on any other problem, in any column: a new failure or timeout, a rival's unlisted failure, an unranked Fino cell, a stale manifest entry, an unavailable runtime, a group that stopped early. It also exits 1 when the run has no rows.
 - It exits 1 when a listed failure no longer happens, or happens another way. The entry has to be removed, so the list can only shrink.
 - It prints the list with what happened to each entry, and the workflow puts that in the job summary.
 
@@ -233,6 +248,13 @@ The fetch step filters the luau source archive while it downloads. The archive i
 
 Do not download or unpack the luau source archive by other means when working on the scoreboard.
 
+## Origin and licence of the fetched files
+
+The repository contains none of these files. Each is fetched at run time from the pinned commit or tag.
+
+- The Luau benchmark programs are the `bench` directory of [luau-lang/luau](https://github.com/luau-lang/luau) at tag 0.748, which is under the MIT License. Some programs come from other authors and carry their own notice, among them MIT and BSD licences.
+- `canada.json`, `citm_catalog.json` and `twitter.json` are from [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark), which is under the MIT License. It took `canada.json`, the border of Canada as GeoJSON, from [json_benchmark](https://github.com/mloskot/json_benchmark), and `citm_catalog.json` from [json-parsers-benchmark](https://github.com/RichardHightower/json-parsers-benchmark). `twitter.json` is a search result of public tweets. The repository states no separate licence for the three files.
+
 ## The cache
 
 Downloads and unpacked trees are written under a temporary name and renamed into place when complete. The temporary name is removed when the run is interrupted or killed: Fino does it on Ctrl-C, and a small shell that waits for the harness to end does it after `SIGTERM` or `SIGKILL`. The next run removes what is left anyway. Each unpacked tree has a `<tree>.tree-sha256` file beside it with a digest of its paths and contents, taken when the verified archive was unpacked. A tree is used again only if it still has that digest; otherwise it is unpacked again from the archive, after the archive has been checked against the manifest again. The digest catches an interrupted unpack and accidental changes. It does not protect against someone who can write to the cache.
@@ -245,7 +267,7 @@ Downloads and unpacked trees are written under a temporary name and renamed into
 4. Record what it cannot do in `programs/unsupported.json`.
 5. Run `scoreboard.luau --quick --runtimes <runtime>` and fix what fails. A failure that belongs to the runtime goes under `expected_failures` with its outcome, a `match` for its message and the reason.
 
-To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable": "the reason"`. A download or build that fails at run time is recorded the same way in `results.json`, and the scoreboard carries on with the runtimes it has.
+To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable": "the reason"`. It is then [left out](#missing-runtimes).
 
 ## Known limits
 
@@ -259,5 +281,4 @@ To mark a pinned runtime as unobtainable, replace its `asset` with `"unavailable
 - The harness keeps the first 4 MiB of a program's output and drops the rest.
 - What other processes used is measured from `/proc/stat`. On a system without it, only the load average is recorded and no cell is marked.
 - Without the stock `luau` column (`--runtimes` without `luau`), the suite takes the standalone programs to be those at least one runtime did not fail.
-- The nightly workflow in `.github/workflows/scoreboard.yml` has not been run yet. Hosted runners are shared machines and will produce noisier numbers than a dedicated one. [The nightly run of main](#the-nightly-run-of-main) says when the job passes.
-- `known-main.json` names no issue or pull request for its one entry yet, because none exists for the time Fino takes to spawn many tasks. Its `removed_by` says so.
+- The nightly workflow in `.github/workflows/scoreboard.yml` uses hosted runners. They are shared machines and give noisier numbers than a dedicated one. [The nightly run of main](#the-nightly-run-of-main) says when the job passes.
