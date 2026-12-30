@@ -109,7 +109,7 @@ fn timeout_preserves_partial_capture_and_the_provider_can_run_again() -> mlua::R
     let lua = Lua::new();
     let ctx = standard_context(&lua, InterruptHandle::default())?;
     let run: Function = ctx.raw_get::<Table>("process")?.raw_get("run")?;
-    let options = lua.create_table_from([("timeout_ms", 700)])?;
+    let options = lua.create_table_from([("timeout", 0.7)])?;
     let args = lua.create_sequence_from([
         "/bin/sh",
         "-c",
@@ -123,7 +123,7 @@ fn timeout_preserves_partial_capture_and_the_provider_can_run_again() -> mlua::R
         Some((b"before-timeout".as_slice(), b"before-error".as_slice()))
     );
 
-    options.raw_set("timeout_ms", 3000)?;
+    options.raw_set("timeout", 3)?;
     let args = lua.create_sequence_from(["/bin/sh", "-c", "printf recovered; exit 7"])?;
     let result: Table = run.call((args, &options))?;
     assert_eq!(result.raw_get::<i32>("status")?, 7);
@@ -142,19 +142,30 @@ fn malformed_timeout_is_rejected_before_spawn() -> mlua::Result<()> {
     for invalid in [
         Value::Integer(0),
         Value::Integer(-1),
-        Value::Number(1.5),
+        Value::Number(-0.5),
+        Value::Number(f64::NAN),
         Value::Number(f64::INFINITY),
         Value::String(lua.create_string("50")?),
     ] {
-        options.raw_set("timeout_ms", invalid)?;
+        options.raw_set("timeout", invalid)?;
         let error = run.call::<Table>((&args, &options)).unwrap_err();
         assert!(
             error
                 .to_string()
-                .contains("timeout_ms must be a positive integer")
+                .contains("timeout must be a finite number of seconds greater than 0")
         );
         assert!(!temp.path().join("marker").exists());
     }
+    options.raw_set("timeout", Value::Nil)?;
+    options.raw_set("timeout_ms", 1000)?;
+    let error = run.call::<Table>((&args, &options)).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("ctx.process.run: timeout_ms was replaced by timeout, in seconds"),
+        "{error}"
+    );
+    assert!(!temp.path().join("marker").exists());
     Ok(())
 }
 
@@ -314,7 +325,7 @@ ctx.fs.write("artifact.txt", label)
 if label == "first" then
     assert(process.run(ctx, {
         "/bin/sh", "-c", "while test -f hold; do sleep 0.02; done",
-    }, {timeout_ms = 8000}).success)
+    }, {timeout = 8}).success)
 end
 writeLine(ctx, "finished:" .. label)
 "#,
@@ -604,7 +615,7 @@ fn a_timeout_reaps_the_child_and_stops_the_chain() -> io::Result<()> {
         "{stderr}"
     );
     assert!(
-        stderr.contains("timeout: exceeded 1200 ms deadline"),
+        stderr.contains("timeout: exceeded 1.2 s deadline"),
         "{stderr}"
     );
     assert_eq!(stdout, "luau started\n");

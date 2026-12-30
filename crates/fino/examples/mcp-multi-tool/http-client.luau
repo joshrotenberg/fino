@@ -3,7 +3,7 @@ local mcp = require("@fino/mcp")
 
 local function main(ctx: mcp.HttpContext, argv: mcp.Args)
     assert(#argv == 1, "expected ENDPOINT")
-    local settings: mcp.Settings = {timeout_ms = 6000, on_progress = nil}
+    local settings: mcp.Settings = {timeout = 6, on_progress = nil}
     mcp.with_http(ctx, argv[1], function(client: mcp.Client): boolean
         local names = {}
         for _, tool in client.list_tools() do

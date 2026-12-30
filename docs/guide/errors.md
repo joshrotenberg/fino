@@ -50,7 +50,7 @@ The traceback lists the calls that led to the error, innermost first. The last l
 | --- | --- |
 | 0 | The script finished. |
 | 1 | An error was not caught, the script could not start, or `fino check` found an error. |
-| 2 | `fino test` selected no test, or its arguments are wrong. |
+| 2 | `fino test` selected no test, or its arguments are wrong. Scripts also use 2 for wrong arguments. |
 | 130 | You pressed Ctrl-C (Unix). |
 | Another number | The script chose it with [`process.exit`](#exit-with-a-status). |
 

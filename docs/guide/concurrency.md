@@ -229,7 +229,7 @@ step one	true
 false	evaluation deadline exceeded
 ```
 
-For one command, the `timeout_ms` option of `process.run` is enough. [Run commands](commands.md#set-a-directory-variables-or-a-time-limit)
+For one command, the `timeout` option of `process.run` is enough. [Run commands](commands.md#set-a-directory-variables-or-a-time-limit)
 
 ## More
 

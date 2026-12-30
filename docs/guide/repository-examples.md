@@ -158,12 +158,12 @@ FINO_DEMO_TIMEOUT_MS=200 fino tasks run stream
 ```text
 luau stderr
 project task "luau"
-ctx.process.run: timeout: exceeded 200 ms deadline
+ctx.process.run: timeout: exceeded 0.2 s deadline
 stack traceback:
 ...
 ```
 
-`timeout_ms` is an optional positive integer in milliseconds. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](../../crates/fino/tests/unix_process.rs)
+`timeout` is an optional finite number of seconds greater than 0. Fractions work. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](../../crates/fino/tests/unix_process.rs)
 
 ## Build and move line-total
 

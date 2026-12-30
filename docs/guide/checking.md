@@ -76,7 +76,7 @@ total.luau:7:15: TypeError: Module '@fino/fs' has no 'read_line'. Did you mean '
 
 ## Find a wrong option
 
-A misspelled option in a call is an error too.
+A wrong option in a call is an error too. `process.run` takes its time limit as `timeout`, in seconds.
 
 <!-- sample: file=pause.luau check=1 -->
 
@@ -87,7 +87,7 @@ local host = require("@fino/host")
 local process = require("@fino/process")
 local ctx = host.arguments(...)
 
-process.run(ctx, {"sleep", "1"}, {timeout = 1000})
+process.run(ctx, {"sleep", "1"}, {timeout_ms = 1000})
 ```
 
 <!-- sample: fails=1 -->
@@ -99,11 +99,11 @@ fino check pause.luau
 <!-- sample: stderr -->
 
 ```text
-pause.luau:7:35: TypeError: Unknown option 'timeout'. Did you mean 'timeout_ms'? Accepted options: cwd, env, input, max_output, stderr, stdout, timeout_ms
+pause.luau:7:35: TypeError: Unknown option 'timeout_ms'. Did you mean 'timeout'? Accepted options: cwd, env, input, max_output, stderr, stdout, timeout
 ...
 ```
 
-The checker sees the options only where it knows the type of the table, such as in the call. If you build the table in a variable first, declare its type: `local options: process.RunOptions = {timeout_ms = 1000}`. Most modules also reject an unknown option when the script runs. `tcp.connect` and the `mcp` functions ignore it. With `{ssl = true}` in place of `{tls = true}`, `tcp.connect` connects without encryption. [Checked options](../check-diagnostics.md#option-keys-and-module-functions)
+The checker sees the options only where it knows the type of the table, such as in the call. If you build the table in a variable first, declare its type: `local options: process.RunOptions = {timeout = 1}`. Most modules also reject an unknown option when the script runs. `tcp.connect` ignores it. With `{ssl = true}` in place of `{tls = true}`, `tcp.connect` connects without encryption. [Checked options](../check-diagnostics.md#option-keys-and-module-functions)
 
 ## Say what a value is
 

@@ -153,7 +153,7 @@ local greeting = process.run(ctx, {"sh", "-c", "echo $GREETING"}, {env = {GREETI
 print(greeting.stdout)
 
 local ok, message = pcall(function()
-    return process.run(ctx, {"sleep", "10"}, {timeout_ms = 100})
+    return process.run(ctx, {"sleep", "10"}, {timeout = 0.1})
 end)
 print(ok, string.split(tostring(message), "\n")[1])
 ```
@@ -165,10 +165,10 @@ a.txt
 
 hello
 
-false	ctx.process.run: timeout: exceeded 100 ms deadline
+false	ctx.process.run: timeout: exceeded 0.1 s deadline
 ```
 
-`task.with_timeout` limits [several commands together](concurrency.md#limit-the-time-of-a-whole-job).
+`timeout` is in seconds, with fractions. `task.with_timeout` limits [several commands together](concurrency.md#limit-the-time-of-a-whole-job).
 
 Set `stdout = "inherit"` or `stderr = "inherit"` to show the output while the program runs instead of capturing it.
 

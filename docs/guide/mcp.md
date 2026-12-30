@@ -74,7 +74,7 @@ fino --mcp count-words.luau "three small words"
 
 ## Serve several tools
 
-Name several files after `--root DIRECTORY` to serve all of them. A call may take five seconds. Set `timeout_ms` in the description of a tool for another limit, from 1 to 1,800,000 milliseconds. This tool may take a minute.
+Name several files after `--root DIRECTORY` to serve all of them. A call may take five seconds. Set `timeout` in the description of a tool for another limit, in seconds, up to 1800. This tool may take a minute.
 
 <!-- sample: file=shout.luau -->
 
@@ -86,7 +86,7 @@ return {
     tool = {
         name = "shout",
         description = "Return the text in capital letters.",
-        timeout_ms = 60000,
+        timeout = 60,
         input = {
             type = "object",
             properties = {text = {type = "string"}},
@@ -123,7 +123,7 @@ local server = {
     command = "fino",
     args = {"--mcp", "mcp", "serve", "--root", ".", "word-count.luau", "shout.luau"},
 }
-local settings: mcp.Settings = {timeout_ms = 60000}
+local settings: mcp.Settings = {timeout = 60}
 local results = mcp.with_stdio(ctx, server, function(client)
     return {
         client.call_tool("word_count", {text = "green tea"}),
@@ -164,11 +164,11 @@ fino --mcp check "$example/client.luau"
 fino --mcp "$example/client.luau" fino "$fixture" "$example/tool.luau" notes.txt
 ```
 
-The client prints the discovered definition and a result whose `structuredContent` has 18 bytes, 3 lines and 4 words. The stdio launcher can also be used directly as `fino --mcp mcp serve --root DIRECTORY TOOL [TOOL ...]`. It loads local modules that each export `tool` (name, description, input schema, output schema and an optional `timeout_ms`) and `run(args, ctx)`. The example's filesystem provider reads one regular file by basename from the configured root, with a 1 MiB limit and symlink traversal disabled. The launcher stops the Luau code of a call after the `timeout_ms` of the tool, or after five seconds without it, and sends script output and handler diagnostics to stderr. [Luau client](../../crates/fino/examples/mcp-file-summary/client.luau) · [Tool](../../crates/fino/examples/mcp-file-summary/tool.luau)
+The client prints the discovered definition and a result whose `structuredContent` has 18 bytes, 3 lines and 4 words. The stdio launcher can also be used directly as `fino --mcp mcp serve --root DIRECTORY TOOL [TOOL ...]`. It loads local modules that each export `tool` (name, description, input schema, output schema and an optional `timeout`) and `run(args, ctx)`. The example's filesystem provider reads one regular file by basename from the configured root, with a 1 MiB limit and symlink traversal disabled. The launcher stops the Luau code of a call after the `timeout` of the tool, or after five seconds without it, and sends script output and handler diagnostics to stderr. [Luau client](../../crates/fino/examples/mcp-file-summary/client.luau) · [Tool](../../crates/fino/examples/mcp-file-summary/tool.luau)
 
 Use `mcp.with_stdio(ctx, {command = executable, args = argv}, callback)`. The callback gets `list_tools()` and `call_tool(name, arguments)`. The server validates inputs and structured results against the tool's schemas. A tool failure is returned in the result's `isError` field. Provider and protocol failures raise a script error. After catching one with `pcall`, `mcp.failure(ctx, err)` returns a kind, message, and the JSON-RPC error code when available. A Rust host can downcast to `fino::mcp::McpError`.
 
-Initialization, discovery, and each call have a 10-second default budget. Pass an optional settings table after the session callback to set `timeout_ms` to a positive integer or register `on_progress`. An earlier host operation deadline wins. The progress callback receives updates for the active tool call, including its progress token, current value, and optional total and message. Bursts can coalesce into the latest update. The callback runs on the VM thread and cannot call back into the same connection. The launcher closes the child and expires the client when the session callback returns or raises.
+Initialization, discovery, and each call have a 10-second default budget. Pass an optional settings table after the session callback to set `timeout` to a finite number of seconds greater than 0 or register `on_progress`. An earlier host operation deadline wins. The progress callback receives updates for the active tool call, including its progress token, current value, and optional total and message. Bursts can coalesce into the latest update. The callback runs on the VM thread and cannot call back into the same connection. The launcher closes the child and expires the client when the session callback returns or raises.
 
 Rust hosts enable the Cargo feature and call `fino::mcp::install(&lua, &ctx, interrupt.clone())` before loading the script. They can check its imports with `fino::mcp::check_file`. The provider is synchronous and runs on the VM's thread. On a Tokio host, drive the VM from a dedicated thread outside the async runtime. [MCP module](../../crates/fino/stdlib/mcp.luau) · [CLI and Rust host parity tests](../../crates/fino/tests/mcp.rs)
 
