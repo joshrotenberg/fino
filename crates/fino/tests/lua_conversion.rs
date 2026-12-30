@@ -216,7 +216,7 @@ mod enabled {
             }
         }
 
-        // A write that only runs later converts, and fails by name when it runs.
+        // A write that only runs later converts, and fails at its line when it runs.
         fs::write(
             root.join("legacy.lua"),
             "-- fino: lua51\n\
@@ -231,10 +231,13 @@ mod enabled {
         assert!(!output.status.success(), "{output:?}");
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(
-            error.contains("cannot add 'starts' to the builtin library 'string'"),
+            error.contains("legacy.lua:3: attempt to modify a readonly table"),
             "{error}"
         );
-        assert!(error.contains("legacy.lua:3"), "{error}");
+        assert!(
+            error.contains("hint: if the table is a builtin library"),
+            "{error}"
+        );
     }
 
     #[test]

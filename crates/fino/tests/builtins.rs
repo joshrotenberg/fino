@@ -28,7 +28,7 @@ fn the_cli_rejects_assignments_to_builtins() {
         ),
         (
             "function string.trim(text) return text end",
-            "cannot add 'trim' to the builtin library 'string': Fino's builtins are read-only",
+            "attempt to modify a readonly table",
         ),
         (
             "rawset(string, 'trim', function() end)",
@@ -52,6 +52,13 @@ fn the_cli_rejects_assignments_to_builtins() {
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
         assert!(stderr.contains(message), "{source}: {stderr}");
         assert!(stderr.contains("main.luau:1"), "{source}: {stderr}");
+        // Luau does not name the table, so the command says how to extend a library.
+        assert_eq!(
+            stderr.contains("hint: if the table is a builtin library")
+                && stderr.contains("local text = table.clone(string)"),
+            message == "attempt to modify a readonly table",
+            "{source}: {stderr}"
+        );
         assert!(output.stdout.is_empty(), "{source}: {output:?}");
     }
 }
@@ -102,6 +109,34 @@ print(json.encode({
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "[2,\"set through _G\",\"set through _G\",\"wrapped from the helper\",42,5,\"sibling\",\"string\",true]\n"
+    );
+}
+
+#[test]
+fn the_cli_leaves_each_library_a_plain_frozen_table_that_can_be_copied() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = run(
+        temp.path(),
+        r#"
+local text = table.clone(string)
+function text.trim(value) return (value:gsub("^%s+", "")) end
+text.upper = function() return "copy" end
+local numbers = table.clone(math)
+numbers.half = 0.5
+local total = 0
+for index = 1, 3 do total += math.floor(index + numbers.half) end
+print(
+    getmetatable(string), getmetatable(math), getmetatable(text),
+    table.isfrozen(string), table.isfrozen(math), table.isfrozen(text),
+    text.trim("  x"), text.upper("a"), text.rep("ab", 2),
+    string.upper("a"), ("x"):upper(), numbers.floor(2.5), total
+)
+"#,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "nil\tnil\tnil\ttrue\ttrue\tfalse\tx\tcopy\tabab\tA\tX\t2\t6\n"
     );
 }
 
@@ -196,6 +231,23 @@ return {
     math.set_readonly(false);
     math.set("floor", lua.create_function(|_, ()| Ok(42))?)?;
     assert_eq!(call("floor")?.call::<i64>(1.5)?, 1);
+    Ok(())
+}
+
+#[test]
+fn freezing_keeps_a_metatable_the_host_put_on_a_library() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let string: Table = lua.globals().get("string")?;
+    let math: Table = lua.globals().get("math")?;
+    let host = lua.create_table()?;
+    host.set("__index", lua.create_function(|_, ()| Ok("host"))?)?;
+    string.set_metatable(Some(host.clone()))?;
+    fino::freeze_builtins(&lua)?;
+    assert_eq!(string.metatable(), Some(host));
+    assert_eq!(math.metatable(), None);
+    assert!(string.is_readonly() && math.is_readonly());
+    let value: String = lua.load("return string.missing .. ('x'):upper()").eval()?;
+    assert_eq!(value, "hostX");
     Ok(())
 }
 

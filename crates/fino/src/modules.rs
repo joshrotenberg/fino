@@ -768,20 +768,6 @@ pub fn freeze_builtins(lua: &Lua) -> mlua::Result<()> {
     let builtins = lua.create_table()?;
     for name in BUILTIN_LIBRARIES {
         if let Value::Table(library) = globals.raw_get(name)? {
-            // Luau reports a write to an existing member itself. A new
-            // member goes through `__newindex`, which can name the library.
-            let add = lua.create_function(move |_, (_, key): (Table, Value)| {
-                let key = key.to_string()?;
-                Err::<(), _>(Error::runtime(format!(
-                    "cannot add '{key}' to the builtin library '{name}': \
-                     Fino's builtins are read-only"
-                )))
-            })?;
-            let meta = lua.create_table()?;
-            meta.raw_set("__newindex", add)?;
-            meta.raw_set("__metatable", "The metatable is locked")?;
-            meta.set_readonly(true);
-            library.set_metatable(Some(meta))?;
             library.set_readonly(true);
             builtins.raw_set(name, library)?;
         }

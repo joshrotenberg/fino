@@ -62,11 +62,21 @@ const TASKS_RUN_USAGE: &str = "Usage: fino tasks run NAME [ARG ...]
 const TASKS_WATCH_USAGE: &str = "Usage: fino tasks watch NAME [ARG ...]
        fino tasks -- watch {--help|-h} [ARG ...]";
 
+const READONLY_HINT: &str = "hint: if the table is a builtin library such as string or table, \
+    it is read-only in Fino. Extend a copy instead: local text = table.clone(string)";
+
 fn main() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
         Ok(status) => status,
         Err(e) => {
-            let _ = writeln!(io::stderr().lock(), "{e}");
+            let message = e.to_string();
+            let mut stderr = io::stderr().lock();
+            let _ = writeln!(stderr, "{message}");
+            // Luau cannot say which table it was. The builtin libraries are
+            // the read-only tables a script meets without freezing any.
+            if message.contains("attempt to modify a readonly table") {
+                let _ = writeln!(stderr, "{READONLY_HINT}");
+            }
             if e.downcast_ref::<mlua::Error>()
                 .and_then(mlua::Error::downcast_ref::<Interrupted>)
                 .is_some()
