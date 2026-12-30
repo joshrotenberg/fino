@@ -28,7 +28,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - A response whose writer closes before its task next waits is sent with `Content-Length`. Every response used to be chunked. `Date` is now the first field of a response.
 - `write` on a response waits while its own peer has 256 KiB unread, and for no other peer. A listener holds at most 256 MiB of unsent responses across its connections: the fuller it is, the less it holds for each peer that has stopped reading, and when a write still finds no room it closes the peers that have gone longest without taking anything. A connection's next pipelined request is taken up once its previous response has been sent.
 - A request with both `Content-Length` and `Transfer-Encoding` is refused with 400, where `Transfer-Encoding` used to win. A declared body over 1 MiB is refused with 413 before any of it is read.
-- A request whose handler drops it unanswered gets its 503 within a few seconds even when the script does nothing else. The listener runs Luau's collector in millisecond slices while such a request waits.
+- A request whose handler drops it unanswered gets its 503, and a response whose writer is dropped ends, within a few seconds even when the script does nothing else. The listener runs Luau's collector in millisecond slices for an exchange that Luau has left untouched for a second or two, and ever more rarely for one that stays open.
 
 ### Fixed
 

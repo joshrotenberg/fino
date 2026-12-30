@@ -52,10 +52,15 @@ pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 // small buffer makes a slow reader's progress show at short intervals, and
 // bounds what a peer that stops reading holds outside the process.
 const SEND_BUFFER: usize = 128 * 1024;
-// A request that stays unanswered this long may have been dropped by its
-// handler, which only the collector can tell. See `Server::collect`.
+// An exchange that Luau leaves untouched this long may have been dropped by
+// its handler, which only the collector can tell. See `Server::collect`.
 const COLLECT_FIRST: Duration = Duration::from_secs(1);
 const COLLECT_LIMIT: Duration = Duration::from_secs(60);
+// Each look at an exchange doubles the wait for the next, this many times.
+const COLLECT_LOOKS: u8 = 6;
+// An exchange that has been through a run of the collector waits at least
+// this many times as long as the run took before the next.
+const COLLECT_REST: u32 = 8;
 // The collector is then run in slices this long, this far apart. Nothing
 // waits on it for longer than a slice, or than the collector's largest single
 // step, which is the marking of the largest table.
@@ -151,8 +156,13 @@ struct Connection {
     stall: Option<Instant>,
     /// What the system still held for the peer when `stall` was set.
     held: Option<usize>,
-    /// The collection period in which Luau took the current exchange.
-    period: u32,
+    /// Luau took, answered or wrote to the current exchange since the
+    /// listener last looked over its exchanges. See `Server::collect`.
+    active: bool,
+    /// How many runs of the collector the exchange has been open through
+    /// untouched, and when it is due the next.
+    looks: u8,
+    look: Option<Instant>,
 }
 
 impl Connection {
@@ -182,7 +192,9 @@ impl Connection {
             deadline,
             stall: None,
             held: None,
-            period: 0,
+            active: false,
+            looks: 0,
+            look: None,
         }
     }
 
@@ -245,11 +257,24 @@ struct State {
     serial: u64,
     sweep: Option<Instant>,
     accept_retry: Option<Instant>,
-    /// When to look for exchanges that have stayed open, and how long after
-    /// that to look again.
+    /// When to look over the open exchanges next, and whether that is
+    /// within the time a new exchange is left alone.
     collect: Option<Instant>,
-    collect_after: Duration,
-    period: u32,
+    looking: bool,
+    /// How long an untouched exchange is left alone before the collector
+    /// runs for it: a request without its response, and a response without
+    /// its end.
+    patience: [Duration; 2],
+    /// The collector's last run was for an exchange of that kind that had
+    /// not been through a run before.
+    probing: [bool; 2],
+    /// The collector finished a run that `patience` has yet to learn from.
+    passed: bool,
+    /// An exchange that Luau dropped was ended since the run began.
+    reaped: bool,
+    /// When the collector's current run began, and how long the last took.
+    began: Option<Instant>,
+    ran: Duration,
     /// Cycles the collector has yet to finish for the listener, and when
     /// its next slice runs.
     cycles: u8,
@@ -1011,7 +1036,8 @@ impl Server {
         };
         connection.exchange = state.serial;
         connection.phase = Phase::Pending;
-        connection.period = state.period;
+        connection.active = true;
+        connection.looks = 0;
         // Release the request's bytes. Pipelined input behind it stays.
         let held = connection.input.len() + connection.body.len();
         connection.start += connection.body.consumed();
@@ -1028,8 +1054,9 @@ impl Server {
             connection.start = 0;
         }
         state.buffered -= held - connection.input.len();
-        if state.collect.is_none() {
-            state.collect = Some(Instant::now() + state.collect_after);
+        if !state.looking {
+            state.looking = true;
+            state.collect = Some(Instant::now() + COLLECT_FIRST);
             self.arm_timer(state);
         }
         self.resume(state);
@@ -1053,36 +1080,96 @@ impl Server {
         }
     }
 
-    /// Find requests whose handler dropped them unanswered. Luau frees
-    /// their guards only when it collects, which a VM that allocates little
-    /// rarely does, so a request that has waited for its response through a
-    /// whole period makes the listener run the collector, a slice at a time.
-    /// The periods double while such a request waits, so a handler that
-    /// takes long to respond costs this ever more rarely. A response that
-    /// has started is left to the VM's own collections: it is either a
-    /// stream the script holds open or one it dropped, and its peer has an
-    /// answer either way. Returns whether a request has waited.
+    /// Find exchanges whose handler dropped them: a request left without a
+    /// response, or a response left without its end, as when a handler fails
+    /// after it has responded. Luau frees their guards only when it collects,
+    /// which a VM that allocates little rarely does. So an exchange that Luau
+    /// has not touched for a while makes the listener run the collector, a
+    /// slice at a time.
+    ///
+    /// An exchange that is still open after a run was not dropped before it,
+    /// and waits twice as long for the next, up to a minute: a stream that
+    /// its handler holds open costs a run ever more rarely. A run covers
+    /// every open exchange, so a thousand held streams cost what one does.
+    /// When a run for exchanges that had not been through one finds nothing
+    /// dropped, handlers of that kind are taken to need the time, and new
+    /// exchanges are left alone twice as long, until a run finds something
+    /// or none is open. Returns whether to start a run.
     fn collect(&self, state: &mut State, now: Instant) -> bool {
         if !state.collect.is_some_and(|at| at <= now) {
             return false;
         }
-        let period = state.period;
-        state.period = period.wrapping_add(1);
-        let mut waiting = false;
-        let mut lasting = false;
-        for connection in state.connections.iter().flatten() {
-            if connection.phase == Phase::Pending {
-                waiting = true;
-                lasting |= connection.period != period;
+        if std::mem::take(&mut state.passed) {
+            for kind in 0..2 {
+                if state.reaped {
+                    state.patience[kind] = COLLECT_FIRST;
+                } else if state.probing[kind] {
+                    state.patience[kind] = (state.patience[kind] * 2).min(COLLECT_LIMIT);
+                }
+            }
+            state.probing = [false; 2];
+        }
+        let kind = |connection: &Connection| match connection.phase {
+            Phase::Pending => Some(0),
+            Phase::Staged | Phase::Streaming => Some(1),
+            _ => None,
+        };
+        // On a large heap a run takes seconds, and an exchange that has been
+        // through one waits several times that for the next.
+        let (patience, rest) = (state.patience, state.ran * COLLECT_REST);
+        let wait = |connection: &Connection, kind: usize| {
+            let wait = (patience[kind] * (1 << connection.looks)).min(COLLECT_LIMIT);
+            now.checked_add(if connection.looks > 0 {
+                wait.max(rest)
+            } else {
+                wait
+            })
+        };
+        let resting = state.cycles == 0;
+        let mut open = [false; 2];
+        let mut probing = [false; 2];
+        let mut due = false;
+        for connection in state.connections.iter_mut().flatten() {
+            let Some(kind) = kind(connection) else {
+                continue;
+            };
+            open[kind] = true;
+            if std::mem::take(&mut connection.active) || resting && connection.look.is_none() {
+                connection.look = wait(connection, kind);
+            } else if resting && connection.look.is_some_and(|look| look <= now) {
+                due = true;
+                probing[kind] |= connection.looks == 0;
             }
         }
-        if lasting {
-            state.collect_after = (state.collect_after * 2).min(COLLECT_LIMIT);
-        } else if !waiting {
-            state.collect_after = COLLECT_FIRST;
+        let mut next: Option<Instant> = None;
+        for connection in state.connections.iter_mut().flatten() {
+            if kind(connection).is_none() {
+                continue;
+            }
+            if due {
+                if connection.look.is_some_and(|look| look <= now) {
+                    connection.looks = (connection.looks + 1).min(COLLECT_LOOKS);
+                }
+                // The wait for the next look starts when the run ends.
+                connection.look = None;
+            }
+            next = [next, connection.look].into_iter().flatten().min();
         }
-        state.collect = waiting.then(|| now + state.collect_after);
-        lasting
+        if due {
+            state.probing = probing;
+            state.reaped = false;
+            state.began = Some(now);
+        }
+        for kind in 0..2 {
+            if !open[kind] {
+                state.patience[kind] = COLLECT_FIRST;
+            }
+        }
+        // An exchange that falls due during a run waits for the next look.
+        let soon = now + COLLECT_FIRST;
+        state.collect = next.map(|next| next.max(soon));
+        state.looking = state.collect == Some(soon);
+        due
     }
 
     /// The next queued request as `(id, method, target, headers, body)`.
@@ -1137,6 +1224,7 @@ impl Server {
         }
         connection.out.extend_from_slice(lines);
         connection.phase = Phase::Staged;
+        connection.active = true;
         connection.chunked = false;
         connection.bodiless = connection.head.is_head
             || matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
@@ -1185,6 +1273,7 @@ impl Server {
         if data.is_empty() || connection.bodiless {
             return Written::Accepted(data.len());
         }
+        connection.active = true;
         let unsent = connection.unsent();
         // A writer waits for its own peer and for no other. While the socket
         // takes what it is offered, that is never. Once it has refused, the
@@ -1261,8 +1350,9 @@ impl Server {
                     self.reject(state, slot, StatusCode::SERVICE_UNAVAILABLE);
                 }
                 Some(_) => self.complete(state, id),
-                None => {}
+                None => continue,
             }
+            state.reaped = true;
         }
     }
 
@@ -1551,6 +1641,15 @@ impl Handler for Server {
             // Without the collector there is nothing more to try.
             Some(Err(_)) | None => state.cycles = 0,
         }
+        if state.cycles == 0 {
+            // The next look says what the run found and who waits how long.
+            state.passed = true;
+            if let Some(began) = state.began.take() {
+                state.ran = began.elapsed();
+            }
+            state.collect = Some(Instant::now());
+            state.looking = true;
+        }
         state.slice = (state.cycles > 0 && !state.closed).then(|| Instant::now() + COLLECT_PAUSE);
         self.arm_timer(&state);
     }
@@ -1724,8 +1823,13 @@ pub(super) fn listen(
             sweep: None,
             accept_retry: None,
             collect: None,
-            collect_after: COLLECT_FIRST,
-            period: 0,
+            looking: false,
+            patience: [COLLECT_FIRST; 2],
+            probing: [false; 2],
+            passed: false,
+            reaped: false,
+            began: None,
+            ran: Duration::ZERO,
             cycles: 0,
             slice: None,
             date: (u64::MAX, [0; 29]),

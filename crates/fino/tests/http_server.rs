@@ -50,6 +50,18 @@ task.scope(ctx, function(scope)
             elseif target == "/abandon" then
                 -- Nothing here answers. The exchange is simply forgotten.
                 exchange = nil :: any
+            elseif target == "/forget" then
+                -- The response starts, and then nothing keeps its writer.
+                exchange.respond(200).write("first")
+                exchange = nil :: any
+            elseif target == "/fail" then
+                -- The handler fails after it has responded and tells nobody.
+                pcall(function()
+                    local writer = exchange.respond(200)
+                    exchange = nil :: any
+                    writer.write("partial")
+                    error("no more")
+                end)
             elseif target == "/dated" then
                 local date = {name = "Date", value = "Thu, 01 Jan 1970 00:00:00 GMT"}
                 exchange.respond(200, {date}).close()
@@ -1078,18 +1090,51 @@ fn a_dropped_exchange_is_found_on_a_large_heap_without_a_pause() {
 }
 
 #[test]
-fn an_open_response_on_a_large_heap_costs_no_collection() {
+fn an_open_response_on_a_large_heap_costs_a_run_of_the_collector_ever_more_rarely() {
     let service = serve(HttpLimits::default());
     let mut peer = service.connect();
     send(&mut peer, b"GET /heap/300 HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(reply(&mut peer).status, 200);
-    // A stream held open is not a request waiting for its answer, so the
-    // listener leaves the collector alone. One pass over this heap would
-    // take several times the allowance.
-    send(&mut peer, b"GET /quiet/4 HTTP/1.1\r\nHost: x\r\n\r\n");
+    // A stream held open may have been dropped, so the collector runs for
+    // it, once in these seconds. The next run waits several times as long
+    // as that one took. Running all the while would use a quarter of them.
+    send(&mut peer, b"GET /quiet/6 HTTP/1.1\r\nHost: x\r\n\r\n");
     let quiet = reply(&mut peer);
     let used: f64 = quiet.text().strip_prefix("cpu ").unwrap().parse().unwrap();
-    assert!(used <= 0.05, "an open response cost {used} s of CPU");
+    assert!(used <= 0.8, "an open response cost {used} s of CPU");
+    service.stop();
+}
+
+#[test]
+fn a_response_that_its_handler_holds_stays_open_and_writable() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    let asked = Instant::now();
+    send(&mut peer, b"GET /quiet/10 HTTP/1.1\r\nHost: x\r\n\r\n");
+    // The handler writes again after ten idle seconds, and then closes.
+    let quiet = reply(&mut peer);
+    let waited = asked.elapsed();
+    assert!(waited >= Duration::from_secs(10), "ended after {waited:?}");
+    let used: f64 = quiet.text().strip_prefix("cpu ").unwrap().parse().unwrap();
+    assert!(used <= 0.05, "an idle response cost {used} s of CPU");
+    service.stop();
+}
+
+#[test]
+fn a_response_whose_writer_is_dropped_ends_without_help_from_the_script() {
+    let service = serve(HttpLimits::default());
+    for (target, body) in [("/forget", "first"), ("/fail", "partial")] {
+        let mut peer = service.connect();
+        let asked = Instant::now();
+        send(
+            &mut peer,
+            format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes(),
+        );
+        // The server then sits idle, and the body still ends.
+        assert_eq!(reply(&mut peer).text(), body);
+        let waited = asked.elapsed();
+        assert!(waited < Duration::from_secs(5), "{target}: {waited:?}");
+    }
     service.stop();
 }
 
