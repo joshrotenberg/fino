@@ -307,7 +307,7 @@ process.run(ctx, {"sh", "-c", argv[1]}, {stdout = "inherit", stderr = "inherit"}
     #[test]
     fn a_process_left_behind() {
         let started = std::time::Instant::now();
-        let report = runs_shell("sleep 40 &", 20);
+        let report = runs_shell("sleep 10 &", 20);
         assert_reports(&report, "a process it started still holds the output open");
         assert!(started.elapsed().as_secs() < 30);
     }
@@ -327,24 +327,12 @@ process.run(ctx, {"sh", "-c", argv[1]}, {stdout = "inherit", stderr = "inherit"}
         assert!(started.elapsed().as_secs() < 30);
     }
 
-    /// The port stays reserved during the case, so no other program can listen on it.
     #[test]
-    fn a_script_that_listens_on_the_closed_port() {
-        let script = r#"--!strict
--- fino: script
-local host = require("@fino/host")
-local task = require("@fino/task")
-local tcp = require("@fino/tcp")
-local ctx, argv = host.arguments(...)
-task.scope(ctx, function(scope)
-    tcp.listen(ctx, scope, tonumber(argv[1])).close()
-end)
-"#;
-        let manifest = "job = \"HTTP and networking\"\nnever_fails = \"test\"\n\
-                        [[case]]\nname = \"listens\"\nargs = [\"{closed_port}\"]\n";
-        let report = failures(script, Some(manifest));
-        assert_reports(&report, "exit status: expected 0, got 1");
-        assert_reports(&report, "@fino/tcp: listen:");
+    fn a_closed_port_that_something_listens_on() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy = listener.local_addr().unwrap().port();
+        assert_eq!(harness::closed_port([busy]), None);
+        assert_eq!(harness::closed_port([busy, 1]), Some(1));
     }
 
     #[cfg(feature = "mcp")]

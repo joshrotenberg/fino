@@ -45,7 +45,7 @@ status = 1
 stderr_contains = "usage:"
 ```
 
-Each case runs in its own empty directory. A case fails when stdout differs, when the exit status differs, when stderr has text the case does not mention, or when the script creates, changes or removes a file the case does not mention. Files under `.git` are not compared, so check a change to a repository with `verify`.
+Each case runs in its own empty directory. A case fails when stdout differs, when the exit status differs, when stderr has text the case does not mention, or when the script creates, changes or removes a file the case does not mention. Files under `.git` are not compared, so check a change to a repository with `verify`. Changes to file modes, to `HOME` and outside the case directory are not seen.
 
 ## Script keys
 
@@ -71,7 +71,7 @@ Each case runs in its own empty directory. A case fails when stdout differs, whe
 | `stubs` | Stand-in programs placed first on `PATH`. The key is a plain file name. The value is the body of a `sh` script. Unix only. |
 | `http` | Replies of a local server at `{http}`. |
 | `client`, `stop` | Requests to a script that serves HTTP. |
-| `timeout_s` | Default 60. The limit for the script, and for each `setup` and `verify` command. At the limit the harness kills the program and the programs it started. |
+| `timeout_s` | Default 60. The limit for the script, and for each `setup` and `verify` command. At the limit the harness kills the program and, on Linux and macOS, the programs it started. |
 
 Git sees a fixed author `Cook <cook@example.com>`, a fixed date of 2026-01-02 03:04:05 UTC and the default branch `main`, so commit hashes are stable. `HOME` is an empty directory, `TZ` is `UTC` and `LC_ALL` is `C`.
 
@@ -100,9 +100,9 @@ Use `["{fino}", "-e", "..."]` to read a file with Fino.
 
 ## Text values
 
-`stdin`, `stdout`, `files`, `after` and HTTP bodies take a string, `{ base64 = "..." }` for bytes, or `{ repeat = "text", times = 1000 }`.
+`stdin`, `stdout`, `files`, `after` and HTTP bodies take a string, `{ base64 = "..." }` for bytes, `{ repeat = "text", times = 1000 }`, or a list of these to join.
 
-These names are replaced in every text value, argument and header: `{dir}` is the case directory, `{script}` the script, `{cookbook}` its directory, `{fino}` the runner, `{sep}` the path separator, `{http}` the URL of the local server without a final slash, `{http_port}` its port (it always listens on 127.0.0.1), `{closed_port}` a port with nothing listening, and `{stalled_port}` a port where an attempt to connect gets no answer on Linux and macOS.
+These names are replaced in every text value, argument and header: `{dir}` is the case directory, `{script}` the script, `{cookbook}` its directory, `{fino}` the runner, `{sep}` the path separator, `{http}` the URL of the local server without a final slash, `{http_port}` its port (it always listens on 127.0.0.1), `{closed_port}` a port below 1024 that refuses connections, and `{stalled_port}` a port where an attempt to connect gets no answer on Linux and macOS.
 
 ## HTTP
 
