@@ -38,7 +38,11 @@ fn parse_rfc3339(_: &Lua, value: Value) -> mlua::Result<f64> {
             "time.parse_rfc3339: leap seconds are unsupported",
         ));
     }
-    if bytes.get(19) == Some(&b'.') && bytes.get(23).is_some_and(u8::is_ascii_digit) {
+    if bytes.get(19) == Some(&b'.')
+        && bytes
+            .get(20..24)
+            .is_some_and(|fraction| fraction.iter().all(u8::is_ascii_digit))
+    {
         return Err(Error::runtime(
             "time.parse_rfc3339: expected at most three fractional digits",
         ));
