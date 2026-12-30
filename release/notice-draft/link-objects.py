@@ -63,15 +63,24 @@ def read_lld_map(path):
     return {index: name for name, index in objects.items()}, +live
 
 
+ROOT = Path(__file__).resolve().parents[2]
+# The C++ sources that crates/fino/build.rs compiles into Fino's own package.
+FINO_NATIVE = {path.stem for tree in ("vendor/luau-analysis", "crates/fino/native")
+               for path in (ROOT / tree).rglob("*.cpp")}
+
+
 def owner(name, cargo):
-    archive, sep, _ = name.partition(".rlib(")
+    archive, sep, member = name.partition(".rlib(")
     if sep:
         path = archive + ".rlib"
-        if path in cargo:
-            return "cargo", cargo[path]
         # Whole-program optimization links a copy without the Rust objects.
-        if Path(path).name in cargo:
-            return "cargo", cargo[Path(path).name]
+        package = cargo.get(path) or cargo.get(Path(path).name)
+        if package:
+            source = member.removesuffix(".o)").partition("-")[2]
+            if (package.startswith("fino@") and not member.endswith(".rcgu.o)")
+                    and source not in FINO_NATIVE):
+                package += f"({member}"
+            return "cargo", package
         if "/rustlib/" in path:
             return "rust-sysroot", Path(archive).name.split("-")[0].removeprefix("lib")
         raise ValueError(f"missing Cargo artifact for {path}")
@@ -103,7 +112,9 @@ def check_notices(path, linked):
     startup = {"Scrt1.o", "crti.o", "crtn.o", "crtbeginS.o", "crtendS.o"}
     missing = []
     for origin, component in linked:
-        if origin == "cargo" and not component.startswith("fino@"):
+        if origin == "cargo":
+            if component.startswith("fino@") and "(" not in component:
+                continue
             entry = component.replace("@", " ")
         elif origin == "native-archive":
             entry = archives.get(component)

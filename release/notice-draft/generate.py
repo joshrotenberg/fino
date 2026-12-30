@@ -97,6 +97,14 @@ def run(command, env):
     return subprocess.check_output(command, cwd=ROOT, env=env, text=True).strip()
 
 
+def verify_own_native_sources():
+    """Fino's own C++ needs no notice. Reject third-party code that is pasted into it."""
+    for path in source_files(ROOT / "crates/fino/native"):
+        text = path.read_text(encoding="utf-8")
+        if COPYRIGHT.search(text) or LEGAL.search(text):
+            raise ValueError(f"third-party terms in {path.relative_to(ROOT)}: add a notice entry for them")
+
+
 def cargo_graph(cargo, target, env, locked):
     queries = {
         "target-normal": "normal,no-proc-macro",
@@ -547,6 +555,9 @@ def report(notices, draft):
         if row["role"] != "dev-only":
             for gap in row["gaps"]:
                 print(f"  {key} [{row['role']}, {row.get('declared_license')}]: {gap}")
+    print(f"Build tools left out of {notices.name}")
+    print("  " + ", ".join(sorted(key for key, row in draft.components.items()
+                                  if row["role"] in {"build-path-only", "proc-macro-path-only"})))
     print()
 
 
@@ -579,6 +590,7 @@ def main():
         inputs = json.loads((HERE / "inputs.json").read_bytes())
         for entry in inputs["workspace"].values():
             verify_native_sources(entry["checkout_inputs"])
+        verify_own_native_sources()
         curated_texts = load_curated_texts()
         packages = {}
         results = {}
