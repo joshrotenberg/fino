@@ -48,11 +48,11 @@ gone = ["a"]
 name = "directory inside a bare repository"
 args = ["--delete", "p.git/refs"]
 files = { "p.git/HEAD" = "ref: refs/heads/main", "p.git/objects/" = "", "p.git/refs/heads/" = "" }
-status = 1
-stderr_contains = "p.git/refs belongs to Git"
+status = 2
+stderr = "p.git/refs belongs to Git\n"
 
 [[case]]
 name = "usage"
 args = ["--delete"]
-status = 1
-stderr_contains = "usage: empty-dirs.luau"
+status = 2
+stderr = "usage: empty-dirs.luau [--delete] DIRECTORY\n"

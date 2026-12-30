@@ -23,22 +23,22 @@ args = ["{http}/jobs/1"]
 http = [{ path = "/jobs/1", body = '{"status":"failed"}' }]
 status = 1
 stdout = "failed\n"
-stderr_contains = "the job at {http}/jobs/1 failed"
+stderr = "the job at {http}/jobs/1 failed\n"
 
 [[case]]
 name = "deadline"
 args = ["{http}/jobs/1", "0.5", "0.05"]
 http = [{ path = "/jobs/1", body = '{"status":"running"}' }]
-status = 1
+status = 124
 stdout = "running\n"
-stderr_contains = "/jobs/1 was not done in 0.5 s, last job status: \"running\", last answer: status 200"
+stderr = "{http}/jobs/1 was not done in 0.5 s, last job status: \"running\", last answer: status 200\n"
 
 [[case]]
 name = "deadline during a request"
 args = ["{http}/jobs/1", "0.2"]
 http = [{ path = "/jobs/1", delay_ms = 1000 }]
-status = 1
-stderr_contains = "/jobs/1 was not done in 0.2 s, last job status: \"\", last answer: none"
+status = 124
+stderr = "{http}/jobs/1 was not done in 0.2 s, last job status: \"\", last answer: none\n"
 
 [[case]]
 name = "no status"
@@ -76,7 +76,7 @@ body = '{"status":"done"}'
 name = "port that stays closed"
 platforms = ["linux", "macos"]
 args = ["http://127.0.0.1:{closed_port}/", "0.3", "0.05"]
-status = 1
+status = 124
 stderr_contains = "was not done in 0.3 s, last job status: \"\", last answer: @fino/http: connect: "
 
 # The setup run may ask only once in its 0.3 s. A second request would get "done" and end with status 0.
@@ -96,8 +96,8 @@ body = '{"status":"done"}'
 [[case]]
 name = "timeout below zero"
 args = ["{http}/jobs/1", "-1"]
-status = 1
-stderr_contains = "usage: poll-until.luau"
+status = 2
+stderr = "usage: poll-until.luau URL [TIMEOUT_SECONDS] [INTERVAL_SECONDS]\n"
 
 [[case]]
 name = "URL that is not one"
@@ -115,3 +115,8 @@ body = "<h1>starting</h1>"
 [[case.http]]
 path = "/jobs/1"
 body = '{"status":"done"}'
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: poll-until.luau URL [TIMEOUT_SECONDS] [INTERVAL_SECONDS]\n"

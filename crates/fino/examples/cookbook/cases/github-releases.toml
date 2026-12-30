@@ -35,7 +35,7 @@ name = "no release"
 args = ["--base-url", "{http}", "acme/tool"]
 http = [{ path = "/repos/acme/tool/releases/latest", status = 404, body = "{}" }]
 status = 1
-stderr_contains = "acme/tool has no release, or you cannot see it"
+stderr = "acme/tool has no release, or you cannot see it\n"
 
 [[case]]
 name = "rate limit"
@@ -47,8 +47,8 @@ stderr_contains = 'GitHub returned 403 for acme/tool: {"message":"API rate limit
 [[case]]
 name = "repository without an owner"
 args = ["tool"]
-status = 1
-stderr_contains = "usage: github-releases.luau"
+status = 2
+stderr = "usage: github-releases.luau [--base-url URL] OWNER/REPO\n"
 
 [[case]]
 name = "release without a date"

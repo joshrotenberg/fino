@@ -53,14 +53,14 @@ stdout = "app.log is empty, nothing to do\n"
 name = "missing log"
 args = ["--write", "app.log", "3"]
 files = { "app.log.1" = "1" }
-status = 1
-stderr_contains = "app.log is not a file"
+status = 2
+stderr = "app.log is not a file\n"
 
 [[case]]
 name = "keep nothing"
 args = ["--write", "app.log", "0"]
-status = 1
-stderr_contains = 'KEEP must be a whole number from 1 to 99, not "0"'
+status = 2
+stderr = "KEEP must be a whole number from 1 to 99, not \"0\"\n"
 
 [[case]]
 name = "directory in the place of an old log"
@@ -73,10 +73,10 @@ stderr_contains = "app.log.1 is a directory, not an old log, so nothing was chan
 name = "keep in another notation"
 args = ["--write", "app.log", "0x2"]
 files = { "app.log" = "now" }
-status = 1
-stderr_contains = 'KEEP must be a whole number from 1 to 99, not "0x2"'
+status = 2
+stderr = "KEEP must be a whole number from 1 to 99, not \"0x2\"\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: log-rotate.luau"
+status = 2
+stderr = "usage: log-rotate.luau [--write] FILE KEEP\n"

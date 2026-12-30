@@ -10,10 +10,11 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local delete = argv[1] == "--delete"
-if #argv ~= (if delete then 2 else 1) then error("usage: clean-build-dirs.luau [--delete] DIRECTORY", 0) end
+if #argv ~= (if delete then 2 else 1) then process.exit(ctx, 2, "usage: clean-build-dirs.luau [--delete] DIRECTORY") end
 local root = argv[#argv]
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
 local function isGit(directory: string, levels: number): boolean
@@ -22,7 +23,7 @@ local function isGit(directory: string, levels: number): boolean
         or levels > 0 and isGit(path.join(ctx, directory, ".."), levels - 1)
 end
 local names = {target = true, node_modules = true, dist = true}
-local found: {string} = if isGit(root, 40) then error(`{root} belongs to Git`, 0) else {}
+local found: {string} = if isGit(root, 40) then process.exit(ctx, 2, `{root} belongs to Git`) else {}
 local function find(directory: string)
     for _, entry in fs.list(ctx, directory) do
         local child = path.join(ctx, directory, entry.name)

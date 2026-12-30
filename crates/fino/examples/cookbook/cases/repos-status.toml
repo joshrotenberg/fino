@@ -33,7 +33,7 @@ same                     main                 clean
 name = "no repositories"
 files = { "a/b.txt" = "x" }
 status = 1
-stderr_contains = "no Git repositories in ."
+stderr = "no Git repositories in .\n"
 
 [[case]]
 name = "directory that does not exist"
@@ -51,7 +51,7 @@ broken                   fatal: not a git repository.*
 web                      main                 no upstream
 '''
 status = 1
-stderr_contains = "git status failed in 1 of 3 repositories"
+stderr = "git status failed in 1 of 3 repositories\n"
 
 [[case]]
 name = "damaged repository inside another one"
@@ -60,7 +60,7 @@ files = { "src/broken/.git/" = "" }
 setup = [["git", "init", "--quiet"]]
 stdout_matches = 'broken                   fatal: not a git repository.*'
 status = 1
-stderr_contains = "git status failed in 1 of 1 repositories"
+stderr = "git status failed in 1 of 1 repositories\n"
 
 [[case]]
 name = "linked worktree"

@@ -9,13 +9,14 @@ local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
-local url = assert(argv[1], "usage: post-json.luau URL < body.json")
-local token = env.get(ctx, "API_TOKEN")
-if token == nil or token == "" then
-    error("set API_TOKEN to the bearer token", 0)
+local url = argv[1] or process.exit(ctx, 2, "usage: post-json.luau URL < body.json")
+local token = env.get(ctx, "API_TOKEN") or ""
+if token == "" then
+    process.exit(ctx, 2, "set API_TOKEN to the bearer token")
 end
 
 local input: {string} = {}
