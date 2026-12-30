@@ -676,6 +676,469 @@ fn sqlite_batches_use_the_same_binding_and_statement_rules_as_execute() -> fino:
     sqlite::with_connection(&lua, db, |db| script.call::<()>(db))
 }
 
+fn pragma_context(lua: &Lua) -> fino::mlua::Result<fino::mlua::Table> {
+    let ctx = lua.create_table()?;
+    sqlite::install(lua, &ctx)?;
+    Ok(ctx)
+}
+
+fn file_pragma<T: rusqlite::types::FromSql>(disk: &Path, name: &str) -> rusqlite::Result<T> {
+    Connection::open(disk)?.query_row(&format!("PRAGMA {name}"), [], |row| row.get(0))
+}
+
+#[test]
+fn a_script_reads_the_schema_version_and_sets_it_with_its_migration()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("versioned.sqlite3");
+    let lua = Lua::new();
+    let ctx = pragma_context(&lua)?;
+    lua.load(
+        r#"
+        local ctx, path = ...
+        ctx.sqlite.with_open(path, function(db)
+            assert(db:user_version() == 0)
+            assert(db.set_user_version == nil, "the setter belongs to the transaction")
+            local seen = db:transaction(function(tx)
+                assert(tx:user_version() == 0)
+                tx:execute("CREATE TABLE visits (name TEXT PRIMARY KEY)")
+                tx:set_user_version(3)
+                -- The connection handle is closed to the script while its transaction runs.
+                assert(not pcall(function() return db:user_version() end))
+                return tx:user_version()
+            end)
+            assert(seen == 3 and db:user_version() == 3)
+
+            -- A failed migration takes its version with it.
+            local ok, err = pcall(function()
+                db:transaction(function(tx)
+                    tx:execute("CREATE TABLE later (id INTEGER)")
+                    tx:set_user_version(4)
+                    assert(tx:user_version() == 4)
+                    error("migration failed")
+                end)
+            end)
+            assert(not ok and string.find(tostring(err), "migration failed", 1, true), tostring(err))
+            assert(db:user_version() == 3)
+            assert(#db:query("SELECT name FROM sqlite_master WHERE name = 'later'").rows == 0)
+
+            -- After a caught OR ROLLBACK there is no transaction left to write in.
+            local expired
+            local checked = 0
+            local committed, lost = pcall(function()
+                db:transaction(function(tx)
+                    expired = tx
+                    tx:execute("INSERT INTO visits VALUES ('ada')")
+                    assert(not pcall(function() tx:execute("INSERT OR ROLLBACK INTO visits VALUES ('ada')") end))
+                    for _, call in {function() tx:set_user_version(9) end, function() return tx:user_version() end} do
+                        local ok, err = pcall(call)
+                        assert(not ok and string.find(tostring(err), "already rolled back", 1, true), tostring(err))
+                        checked += 1
+                    end
+                end)
+            end)
+            assert(not committed and string.find(tostring(lost), "already rolled back", 1, true), tostring(lost))
+            assert(checked == 2 and db:user_version() == 3)
+            assert(not pcall(function() expired:set_user_version(9) end), "an expired handle still writes")
+            assert(db:user_version() == 3)
+        end)
+        ctx.sqlite.with_read_only(path, function(reader)
+            assert(reader:user_version() == 3 and reader:journal_mode() == "delete")
+            assert(reader.set_user_version == nil and reader.set_journal_mode == nil)
+        end)
+    "#,
+    )
+    .call::<()>((ctx, disk.to_str().unwrap()))?;
+    assert_eq!(file_pragma::<i64>(&disk, "user_version")?, 3);
+    Ok(())
+}
+
+#[test]
+fn the_schema_version_accepts_only_whole_numbers_in_the_signed_32_bit_range()
+-> Result<(), Box<dyn std::error::Error>> {
+    let lua = Lua::new();
+    let script = lua
+        .load(
+            r#"
+        local db = ...
+        local message = "SQLite user_version must be a whole number from -2147483648 to 2147483647"
+        db:transaction(function(tx)
+            for _, version in {-2147483648, 2147483647, 0, 7.0} do
+                tx:set_user_version(version)
+                assert(tx:user_version() == version, version)
+            end
+            local rejected = {1.5, 0/0, math.huge, -math.huge, 2147483648, -2147483649, 1e300, "7", true, {}}
+            for _, version in rejected do
+                local ok, err = pcall(function() tx:set_user_version(version) end)
+                assert(not ok and string.find(tostring(err), message, 1, true), tostring(err))
+            end
+            local ok = pcall(function() tx:set_user_version() end)
+            assert(not ok and tx:user_version() == 7)
+        end)
+        assert(db:user_version() == 7)
+    "#,
+        )
+        .into_function()?;
+    let db = Connection::open_in_memory()?;
+    sqlite::with_connection(&lua, db, |db| script.call::<()>(db))?;
+    Ok(())
+}
+
+#[test]
+fn a_script_creates_a_wal_file_and_only_delete_and_wal_can_be_set()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("wal.sqlite3");
+    let lua = Lua::new();
+    let ctx = pragma_context(&lua)?;
+    let script = lua
+        .load(
+            r#"
+        local ctx, path = ...
+        ctx.sqlite.with_open(path, function(db)
+            assert(db:journal_mode() == "delete")
+            db:set_journal_mode("wal")
+            db:set_journal_mode("wal")
+            assert(db:journal_mode() == "wal")
+            db:execute("CREATE TABLE visits (name TEXT PRIMARY KEY)")
+            local invalid = 'SQLite journal mode must be "delete" or "wal"'
+            for _, mode in {"off", "memory", "truncate", "persist", "WAL", "wal; PRAGMA writable_schema = 1", 1, true} do
+                local ok, err = pcall(function() db:set_journal_mode(mode) end)
+                assert(not ok and string.find(tostring(err), invalid, 1, true), tostring(err))
+            end
+            assert(not pcall(function() db:set_journal_mode() end))
+            db:transaction(function(tx)
+                assert(tx.set_journal_mode == nil and tx.journal_mode == nil)
+                -- The connection handle is closed to the script while its transaction runs.
+                assert(not pcall(function() db:set_journal_mode("delete") end))
+                assert(not pcall(function() return db:journal_mode() end))
+            end)
+            assert(db:journal_mode() == "wal")
+        end)
+    "#,
+        )
+        .into_function()?;
+    script.call::<()>((&ctx, disk.to_str().unwrap()))?;
+    assert_eq!(file_pragma::<String>(&disk, "journal_mode")?, "wal");
+
+    lua.load(
+        r#"
+        local ctx, path = ...
+        ctx.sqlite.with_open(path, function(db)
+            assert(db:journal_mode() == "wal")
+            db:set_journal_mode("delete")
+            assert(db:journal_mode() == "delete")
+        end)
+        -- A memory database keeps its own mode, and the script is told so.
+        ctx.sqlite.with_open(":memory:", function(db)
+            assert(db:journal_mode() == "memory")
+            local ok, err = pcall(function() db:set_journal_mode("wal") end)
+            assert(not ok and string.find(tostring(err), 'SQLite journal mode is "memory", not "wal"', 1, true), tostring(err))
+        end)
+    "#,
+    )
+    .call::<()>((&ctx, disk.to_str().unwrap()))?;
+    assert_eq!(file_pragma::<String>(&disk, "journal_mode")?, "delete");
+    Ok(())
+}
+
+#[test]
+fn a_journal_mode_change_stays_on_main_and_fails_while_another_connection_holds_the_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("main.sqlite3");
+    let extra = root.path().join("extra.sqlite3");
+    Connection::open(&extra)?.execute("CREATE TABLE other (id INTEGER)", [])?;
+    let lua = Lua::new();
+    let switch = lua
+        .load("local db = ...; db:set_journal_mode('wal'); return db:journal_mode()")
+        .into_function()?;
+
+    // A host connection can carry an attached database. Only main changes.
+    let host = Connection::open(&disk)?;
+    host.execute("CREATE TABLE visits (name TEXT)", [])?;
+    host.execute("ATTACH DATABASE ?1 AS extra", [extra.to_str()])?;
+    let mode = sqlite::with_connection(&lua, host, |db| switch.call::<String>(db))?;
+    assert_eq!(mode, "wal");
+    assert_eq!(file_pragma::<String>(&disk, "journal_mode")?, "wal");
+    assert_eq!(file_pragma::<String>(&extra, "journal_mode")?, "delete");
+
+    // Leaving WAL needs the file to itself. A reader elsewhere makes it fail.
+    let back = lua
+        .load("local db = ...; db:set_journal_mode('delete')")
+        .into_function()?;
+    let reader = Connection::open(&disk)?;
+    reader.execute_batch("BEGIN; SELECT count(*) FROM visits")?;
+    let host = Connection::open(&disk)?;
+    host.busy_timeout(Duration::ZERO)?;
+    let started = Instant::now();
+    let error = sqlite::with_connection(&lua, host, |db| back.call::<()>(db)).unwrap_err();
+    assert!(error.to_string().contains("locked"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    drop(reader);
+    assert_eq!(file_pragma::<String>(&disk, "journal_mode")?, "wal");
+    Ok(())
+}
+
+#[test]
+fn a_snapshot_changes_only_its_private_copy_and_keeps_the_source_version()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("source.sqlite3");
+    Connection::open(&disk)?
+        .execute_batch("CREATE TABLE visits (name TEXT); PRAGMA user_version = 5")?;
+    let lua = Lua::new();
+    let ctx = pragma_context(&lua)?;
+    lua.load(
+        r#"
+        local ctx, path = ...
+        ctx.sqlite.with_snapshot(path, function(db)
+            assert(db:user_version() == 5)
+            db:set_journal_mode("wal")
+            assert(db:journal_mode() == "wal")
+            db:transaction(function(tx) tx:set_user_version(6) end)
+            assert(db:user_version() == 6)
+        end)
+    "#,
+    )
+    .call::<()>((ctx, disk.to_str().unwrap()))?;
+    assert_eq!(file_pragma::<String>(&disk, "journal_mode")?, "delete");
+    assert_eq!(file_pragma::<i64>(&disk, "user_version")?, 5);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn an_owned_file_keeps_its_journal_mode_and_still_carries_a_schema_version()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().canonicalize()?.join("owned.sqlite3");
+    let lua = Lua::new();
+    let ctx = pragma_context(&lua)?;
+    lua.load(
+        r#"
+        local ctx, path = ...
+        ctx.sqlite.with_owned_file(path, nil, function(owner)
+            local before = owner:journal_mode()
+            for _, mode in {"wal", "delete"} do
+                local ok, err = pcall(function() owner:set_journal_mode(mode) end)
+                assert(not ok and string.find(tostring(err), "journal mode is fixed on an owned file", 1, true), tostring(err))
+            end
+            assert(owner:journal_mode() == before)
+            owner:transaction(function(tx)
+                tx:execute("CREATE TABLE review (id INTEGER)")
+                tx:set_user_version(2)
+            end)
+            assert(owner:user_version() == 2)
+        end)
+        ctx.sqlite.with_owned_file(path, function(reader)
+            assert(reader:user_version() == 2 and type(reader:journal_mode()) == "string")
+        end, function(owner)
+            assert(owner:user_version() == 2)
+        end)
+    "#,
+    )
+    .call::<()>((ctx, disk.to_str().unwrap()))?;
+    assert_eq!(file_pragma::<i64>(&disk, "user_version")?, 2);
+    Ok(())
+}
+
+#[test]
+fn script_sql_still_cannot_run_a_pragma_in_any_spelling() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("denied.sqlite3");
+    Connection::open(&disk)?.execute("CREATE TABLE visits (name TEXT)", [])?;
+    let lua = Lua::new();
+    let ctx = pragma_context(&lua)?;
+    lua.load(
+        r#"
+        local ctx, path = ...
+        local denied = {
+            "PRAGMA user_version", "PRAGMA user_version = 1", "PRAGMA main.user_version = 1",
+            "PRAGMA journal_mode", "PRAGMA journal_mode = WAL", "PRAGMA main.journal_mode = OFF",
+            "PRAGMA synchronous = OFF", "PRAGMA writable_schema = 1",
+            "SELECT * FROM pragma_user_version", "SELECT * FROM pragma_user_version()",
+            "SELECT * FROM pragma_journal_mode", "SELECT * FROM pragma_journal_mode()",
+            "SELECT user_version FROM main.pragma_user_version",
+        }
+        local function refused(run, sql)
+            local ok, err = pcall(run, sql)
+            assert(not ok and string.find(tostring(err), "not authorized", 1, true), `{sql}: {err}`)
+        end
+        -- SQLite authorizes a table-valued pragma when the statement runs, and
+        -- execute turns a SELECT away before that.
+        local function unrun(run, sql)
+            if string.sub(sql, 1, 6) ~= "SELECT" then
+                return refused(run, sql)
+            end
+            local ok, err = pcall(run, sql)
+            assert(not ok and string.find(tostring(err), "statement without results", 1, true), `{sql}: {err}`)
+        end
+        ctx.sqlite.with_open(path, function(db)
+            for _, sql in denied do
+                unrun(function(sql) db:execute(sql) end, sql)
+                refused(function(sql) db:query(sql) end, sql)
+                db:transaction(function(tx)
+                    unrun(function(sql) tx:execute(sql) end, sql)
+                    refused(function(sql) tx:query(sql) end, sql)
+                    unrun(function(sql) tx:execute_many(sql, {{}}) end, sql)
+                    -- The host methods work next to the refused script SQL.
+                    tx:set_user_version(tx:user_version() + 1)
+                end)
+            end
+            assert(db:user_version() == #denied and db:journal_mode() == "delete")
+        end)
+        ctx.sqlite.with_read_only(path, function(reader)
+            for _, sql in denied do
+                refused(function(sql) reader:query(sql) end, sql)
+            end
+            assert(reader:user_version() == #denied)
+        end)
+    "#,
+    )
+    .call::<()>((ctx, disk.to_str().unwrap()))?;
+    Ok(())
+}
+
+#[test]
+fn strict_mode_types_the_new_methods_and_leaves_statements_adapters_alone()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let check = |name: &str, body: &str| -> std::io::Result<std::process::Output> {
+        let file = root.path().join(name);
+        std::fs::write(
+            &file,
+            format!(
+                "--!strict\nlocal sqlite = require(\"@fino/sqlite\")\nlocal function run(ctx: sqlite.Context, path: string)\n{body}\nend\nreturn run\n"
+            ),
+        )?;
+        Command::new(FINO).arg("check").arg(file).output()
+    };
+    let accepted = check(
+        "accepted.luau",
+        r#"
+    -- An adapter written against Statements, with a hand-built implementation.
+    local function count(statements: sqlite.Statements): number
+        return #statements:query("SELECT 1").rows + statements:execute("DELETE FROM visits")
+    end
+    local fake: sqlite.Statements = {
+        execute = function(_, _sql: string, _args: sqlite.Parameters?): number return 0 end,
+        query = function(_, _sql: string, _args: sqlite.Parameters?): sqlite.Result return {columns = {}, rows = {}} end,
+    }
+    local total = count(fake)
+    local version: number, mode: string = sqlite.with_open(ctx, path, function(db)
+        local wal: sqlite.JournalMode = "wal"
+        db:set_journal_mode(wal)
+        db:set_journal_mode("delete")
+        total += count(db)
+        local now: number = db:transaction(function(tx: sqlite.Transaction): number
+            total += count(tx)
+            tx:set_user_version(tx:user_version() + 1)
+            return tx:user_version()
+        end)
+        return now + db:user_version(), db:journal_mode()
+    end)
+    local read: number, kept: string = sqlite.with_read_only(ctx, path, function(reader: sqlite.Reader)
+        return reader:user_version(), reader:journal_mode()
+    end)
+    return version + read + total, mode .. kept
+"#,
+    )?;
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    for (name, body) in [
+        (
+            "mode.luau",
+            r#"sqlite.with_open(ctx, path, function(db) db:set_journal_mode("off") end)"#,
+        ),
+        (
+            "connection-setter.luau",
+            r#"sqlite.with_open(ctx, path, function(db) db:set_user_version(1) end)"#,
+        ),
+        (
+            "reader-setter.luau",
+            r#"sqlite.with_read_only(ctx, path, function(reader) reader:set_journal_mode("wal") end)"#,
+        ),
+        (
+            "version-type.luau",
+            r#"sqlite.with_open(ctx, path, function(db) db:transaction(function(tx) tx:set_user_version("1") end) end)"#,
+        ),
+        (
+            "statements.luau",
+            r#"local function f(s: sqlite.Statements) return s:user_version() end; return f"#,
+        ),
+    ] {
+        let rejected = check(name, body)?;
+        assert!(!rejected.status.success(), "{name} passed the strict check");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_immediate_migration_waits_for_a_concurrent_one() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let lua = Lua::new();
+    let ctx = pragma_context(&lua)?;
+    // The migration in docs/sqlite.md, with the transaction mode as a switch.
+    let migrate = lua
+        .load(
+            r#"
+        local ctx, path, mode = ...
+        return ctx.sqlite.with_open(path, function(db)
+            return db:transaction(function(tx)
+                local version = tx:user_version()
+                if version < 1 then
+                    tx:execute("CREATE TABLE visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL)")
+                    tx:set_user_version(1)
+                end
+                return version
+            end, {mode = mode})
+        end)
+    "#,
+        )
+        .into_function()?;
+    for journal in ["DELETE", "WAL"] {
+        for mode in ["deferred", "immediate"] {
+            let disk = root.path().join(format!("{journal}-{mode}.sqlite3"));
+            let holder = Connection::open(&disk)?;
+            holder.pragma_update(None, "journal_mode", journal)?;
+            // Another first run has migrated and not yet committed.
+            holder.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL);
+                 PRAGMA user_version = 1",
+            )?;
+            let released = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                holder.execute_batch("COMMIT").unwrap();
+            });
+            let started = Instant::now();
+            let result = migrate.call::<i64>((&ctx, disk.to_str().unwrap(), mode));
+            let waited = started.elapsed();
+            released.join().unwrap();
+            if mode == "immediate" {
+                // It waited for the lock, then saw the committed version and did nothing.
+                assert_eq!(result?, 1, "{journal}");
+                assert!(
+                    waited >= Duration::from_millis(150),
+                    "{journal}: {waited:?}"
+                );
+            } else {
+                // A deferred transaction reads version 0 and fails at once on its first write.
+                let error = result.unwrap_err();
+                assert!(error.to_string().contains("locked"), "{journal}: {error}");
+                assert!(waited < Duration::from_millis(250), "{journal}: {waited:?}");
+            }
+            assert_eq!(file_pragma::<i64>(&disk, "user_version")?, 1, "{journal}");
+        }
+    }
+    Ok(())
+}
+
 const VISITS: &str = "CREATE TABLE visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL)";
 
 fn visits_database(root: &Path, journal: &str) -> rusqlite::Result<std::path::PathBuf> {

@@ -73,6 +73,8 @@ fn bounded_busy_handler(budget: Duration) -> impl FnMut(i32) -> bool + Send + 's
 struct Database {
     connection: Connection,
     script: Arc<AtomicBool>,
+    /// An owned file keeps the journal mode its lock table was built for.
+    fixed_journal: bool,
 }
 
 impl Database {
@@ -141,7 +143,11 @@ impl Database {
                 }),
             )
             .map_err(Error::external)?;
-        Ok(Self { connection, script })
+        Ok(Self {
+            connection,
+            script,
+            fixed_journal: false,
+        })
     }
 }
 
@@ -170,6 +176,23 @@ impl UserData for Database {
         methods.add_method("query", |lua, db, (sql, args): (String, Option<Table>)| {
             check_idle(&db.connection)?;
             query(lua, &db.connection, &db.script, &sql, args)
+        });
+        methods.add_method("user_version", |_, db, ()| {
+            check_idle(&db.connection)?;
+            user_version(&db.connection)
+        });
+        methods.add_method("journal_mode", |_, db, ()| {
+            check_idle(&db.connection)?;
+            journal_mode(&db.connection)
+        });
+        methods.add_method("set_journal_mode", |_, db, mode: Value| {
+            check_idle(&db.connection)?;
+            if db.fixed_journal {
+                return Err(Error::runtime(
+                    "SQLite journal mode is fixed on an owned file",
+                ));
+            }
+            set_journal_mode(&db.connection, &mode)
         });
         methods.add_method_mut(
             "transaction",
@@ -208,6 +231,20 @@ impl UserData for Database {
                             },
                         )?,
                     )?;
+                    methods.raw_set(
+                        "user_version",
+                        scope.create_function(|_, _: Value| {
+                            check_transaction(&tx)?;
+                            user_version(&tx)
+                        })?,
+                    )?;
+                    methods.raw_set(
+                        "set_user_version",
+                        scope.create_function(|_, (_, version): (Value, Value)| {
+                            check_transaction(&tx)?;
+                            set_user_version(&tx, &version)
+                        })?,
+                    )?;
                     methods.set_readonly(true);
                     callback.call::<MultiValue>(methods)
                 });
@@ -242,6 +279,71 @@ fn sql_result<T>(result: rusqlite::Result<T>) -> mlua::Result<T> {
         InterruptHandle::check_active()?;
     }
     result.map_err(Error::external)
+}
+
+// The functions below run fixed host SQL with the script flag clear, so the
+// authorizer that refuses every script PRAGMA does not apply. No script text
+// reaches these statements. Each names `main`, because an unqualified
+// journal-mode change also applies to attached databases.
+
+fn user_version(connection: &Connection) -> mlua::Result<i32> {
+    InterruptHandle::check_active()?;
+    sql_result(connection.query_row("PRAGMA main.user_version", [], |row| row.get(0)))
+}
+
+fn set_user_version(connection: &Connection, version: &Value) -> mlua::Result<()> {
+    InterruptHandle::check_active()?;
+    let version = match *version {
+        Value::Integer(n) => i32::try_from(n).ok(),
+        Value::Number(n)
+            if n.fract() == 0.0 && n >= f64::from(i32::MIN) && n <= f64::from(i32::MAX) =>
+        {
+            Some(n as i32)
+        }
+        _ => None,
+    }
+    .ok_or_else(|| {
+        Error::runtime("SQLite user_version must be a whole number from -2147483648 to 2147483647")
+    })?;
+    // A pragma value cannot be a bound parameter. This one is a checked integer.
+    sql_result(connection.execute_batch(&format!("PRAGMA main.user_version = {version}")))
+}
+
+fn journal_mode(connection: &Connection) -> mlua::Result<String> {
+    InterruptHandle::check_active()?;
+    let mode: String =
+        sql_result(connection.query_row("PRAGMA main.journal_mode", [], |row| row.get(0)))?;
+    Ok(mode.to_ascii_lowercase())
+}
+
+fn set_journal_mode(connection: &Connection, mode: &Value) -> mlua::Result<()> {
+    InterruptHandle::check_active()?;
+    // Both modes keep rollback and crash recovery. "off" has no rollback and
+    // "memory" can corrupt the file when a commit is interrupted.
+    let (wanted, sql) = match mode {
+        Value::String(mode) if mode == "delete" => ("delete", "PRAGMA main.journal_mode = DELETE"),
+        Value::String(mode) if mode == "wal" => ("wal", "PRAGMA main.journal_mode = WAL"),
+        _ => {
+            return Err(Error::runtime(
+                "SQLite journal mode must be \"delete\" or \"wal\"",
+            ));
+        }
+    };
+    let mut statement = sql_result(connection.prepare(sql))?;
+    let mut rows = sql_result(statement.query([]))?;
+    // Step to completion before trusting the reported mode: the first row can
+    // arrive before SQLite reports that the switch failed.
+    let mut reported = None;
+    while let Some(row) = sql_result(rows.next())? {
+        reported = Some(sql_result(row.get::<_, String>(0))?.to_ascii_lowercase());
+    }
+    match reported.as_deref() {
+        Some(mode) if mode == wanted => Ok(()),
+        Some(mode) => Err(Error::runtime(format!(
+            "SQLite journal mode is {mode:?}, not {wanted:?}"
+        ))),
+        None => Err(Error::runtime("SQLite reported no journal mode")),
+    }
 }
 
 fn check_options(options: &Table, operation: &str, known: &[&str]) -> mlua::Result<()> {
@@ -572,6 +674,14 @@ fn with_reader(
             scope.create_function(|lua, (_, sql, args): (Table, String, Option<Table>)| {
                 query(lua, &db.connection, &db.script, &sql, args)
             })?,
+        )?;
+        reader.raw_set(
+            "user_version",
+            scope.create_function(|_, _: Value| user_version(&db.connection))?,
+        )?;
+        reader.raw_set(
+            "journal_mode",
+            scope.create_function(|_, _: Value| journal_mode(&db.connection))?,
         )?;
         reader.set_readonly(true);
         callback.call::<MultiValue>(reader)
