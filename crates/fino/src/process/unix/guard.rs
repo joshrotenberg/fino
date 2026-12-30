@@ -48,6 +48,13 @@ const KILL_PAUSE_US: u32 = 2_000;
 /// `pkill -f script.luau` do not kill the guard along with Fino.
 const NAME: &std::ffi::CStr = c"child-guard";
 
+/// The guard's only argument. Change it with the table's layout, since a `fino`
+/// file that is replaced while it runs can start another version as the guard.
+const LAYOUT: &str = "1";
+
+/// More descriptors than this are not worth closing one by one.
+const CLOSED_ONE_BY_ONE: c_int = 65_536;
+
 type Table = [AtomicI32; ENTRIES];
 
 struct Guard {
@@ -76,8 +83,11 @@ static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 /// this program can. Call it before anything else in `main`.
 pub fn enter() {
     let mut args = env::args_os();
-    if args.next().is_some_and(|name| name == guard_name()) && args.next().is_none() {
-        // SAFETY: `start_program` passes the table as stdout.
+    if args.next().is_some_and(|name| name == guard_name()) {
+        if args.next().is_none_or(|layout| layout != LAYOUT) {
+            std::process::exit(1);
+        }
+        // SAFETY: `Guard::start` passes the table as stdout.
         let Ok(table) = map_table(Some(unsafe { BorrowedFd::borrow_raw(1) })) else {
             std::process::exit(1);
         };
@@ -123,6 +133,10 @@ impl Entry {
         let registry = match &mut *registry {
             Some(current) if current.owner == std::process::id() => {
                 if !current.guard.is_running() {
+                    // Something killed the guard, or the program could not
+                    // become one, as when the dynamic loader started it.
+                    // A fork works in both cases.
+                    current.file = None;
                     current.guard = Guard::start(current.table, current.file.as_ref())?;
                 }
                 current
@@ -204,7 +218,7 @@ impl Guard {
             (Some(program), Some(file)) => {
                 let ended = ended.try_clone()?.into();
                 spawn_guard(
-                    &Command::new(program),
+                    Command::new(program).arg(LAYOUT),
                     guard_name(),
                     ended,
                     file.try_clone()?,
@@ -325,7 +339,7 @@ unsafe fn close_from(first: c_int) {
         if libc::syscall(libc::SYS_close_range, first, u32::MAX, 0) == 0 {
             return;
         }
-        for descriptor in first..libc::getdtablesize() {
+        for descriptor in first..libc::getdtablesize().min(CLOSED_ONE_BY_ONE) {
             libc::close(descriptor);
         }
     }
