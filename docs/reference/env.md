@@ -8,6 +8,8 @@ Read environment variables.
 local env = require("@fino/env")
 ```
 
+A script can read variables by name and list their names. It cannot change its own. To give a program other variables, use the `env` option of `process.run` or `process.spawn`.
+
 - [`env.get`](#envget)
 - [`env.names`](#envnames)
 

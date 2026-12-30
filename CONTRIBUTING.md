@@ -80,6 +80,22 @@ A change to `@fino/json` has two decoders and two encoders to keep in step. The 
 FINO_JSON_CORPUS=/path/to/corpus:/path/to/another cargo test --locked -p fino --lib json:: -- --nocapture
 ```
 
+## Change the documentation
+
+The pages of the site are the Markdown files that [docs/SUMMARY.md](docs/SUMMARY.md) lists. One test runs or checks every fenced sample in them and in the README. Another checks the links in all Markdown files. Add a new page to `docs/SUMMARY.md`. [How to mark a sample](crates/fino/tests/docs/README.md)
+
+```sh
+cargo test --locked -p fino --features mcp,sqlite --test docs --test docs_links -- --nocapture
+```
+
+CI also builds the site with mdBook 0.5.4 and runs mdbook-lint 0.17.0 with the rules in [.mdbook-lint.toml](.mdbook-lint.toml). The build runs `fino` from `PATH`.
+
+```sh
+cargo install --locked mdbook@0.5.4 mdbook-lint@0.17.0
+mdbook build site
+mdbook-lint lint README.md docs crates/fino/examples/cookbook/README.md
+```
+
 ## Commits and pull request titles
 
 Use a lowercase type, a scope and a short description for each commit subject, PR title and issue title. For example, `docs(agents): add contributor and agent guides`. Name a branch `type/short-description`. [Types and scopes](AGENTS.md#commit-style) Mark a breaking change with `!` before the colon. A `BREAKING CHANGE:` footer can describe the change but does not replace the `!`. Pull requests are squash merged, and the PR title becomes the commit subject. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)

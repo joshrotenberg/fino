@@ -1,8 +1,12 @@
 # Debug the reference line-count module
 
+`fino debug --stdio` lets an editor stop a script at a breakpoint and show its local values. This page sets it up with the line-count example.
+
 ## Debug the project with Fino
 
-Use the installed `fino` on Unix to run, check, test, watch, and debug the line-count reference project. Set your Debug Adapter Protocol client's executable and arguments to the following command. The command uses stdin and stdout for DAP frames. [Reference project workflow](../README.md#test-a-luau-project) · [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/overview)
+Use the installed `fino` on Unix to run, check, test, watch, and debug the line-count reference project. Set your Debug Adapter Protocol client's executable and arguments to the following command. The command uses stdin and stdout for DAP frames. [Reference project workflow](guide/testing.md#options-reports-and-exit-status) · [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/overview)
+
+<!-- sample: skip="a debug client drives this command over pipes, and the debug_stdio test does that" -->
 
 ```sh
 fino debug --stdio
@@ -26,6 +30,8 @@ A verified line breakpoint has been installed at the line Luau returned. The ada
 
 The adapter supports one source launch, line breakpoints configured before execution, a top frame with read-only scalar locals for the entry coroutine, continue, and disconnect. Compound values show their type. During execution, the client can list the entry thread or disconnect to request interruption. The adapter runs the debug VM in interpreter mode. The debuggee gets EOF on stdin. Fino's Luau print and I/O functions emit DAP output events, and native or inherited process output goes to the adapter's stderr.
 
+<!-- sample: checkout -->
+
 ```sh
 cargo test --locked -p fino --test debug_stdio
 ```
@@ -42,6 +48,8 @@ A second DAP session launches the original `main.luau`. It stops on an exception
 
 The pinned Lute 1.0.0 runtime used in the broader compatibility inventory did not expose `lute debug` in the local run. This fixture uses `1.0.1-nightly.20261209`. The local run verified the official `lute-macos-aarch64.zip` against SHA-256 `35289c658e87fb46a3f79db9b11bba51b9e4d98486d165658504b958fd53c814`. The verifier checks the binary's version. [Pinned Lute nightly](https://github.com/luau-lang/lute/releases/tag/v1.0.1-nightly.20261209)
 
+<!-- sample: skip="it needs a Lute nightly build and Python" -->
+
 ```sh
 python3 crates/fino/examples/lute-debugger/verify.py \
   --fino ./target/debug/fino --lute /path/to/nightly/lute
@@ -52,6 +60,8 @@ python3 crates/fino/examples/lute-debugger/verify.py \
 ## Break inside Fino's own VM
 
 On macOS arm64, the Rust example runs the original `main.luau` with Fino's loader, disk filesystem, and stdout provider. It registers a pending breakpoint at `src/lines.luau:5`. When the entry reaches `require("./src/lines")`, Fino compiles the module and calls the file chunk hook. The hook sets the breakpoint before the initializer runs, and the entry stops when it later calls `lines.count`.
+
+<!-- sample: checkout -->
 
 ```sh
 cargo run --locked -p fino --example debug_breakpoint
