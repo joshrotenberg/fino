@@ -674,3 +674,559 @@ fn sqlite_batches_use_the_same_binding_and_statement_rules_as_execute() -> fino:
     let db = Connection::open_in_memory().map_err(fino::mlua::Error::external)?;
     sqlite::with_connection(&lua, db, |db| script.call::<()>(db))
 }
+
+const VISITS: &str = "CREATE TABLE visits (name TEXT PRIMARY KEY, count INTEGER NOT NULL)";
+
+fn visits_database(root: &Path, journal: &str) -> rusqlite::Result<std::path::PathBuf> {
+    let disk = root.join(format!("{journal}.sqlite3"));
+    let setup = Connection::open(&disk)?;
+    setup.pragma_update(None, "journal_mode", journal)?;
+    setup.execute(VISITS, [])?;
+    Ok(disk)
+}
+
+/// A second connection that holds the write lock, as process A does in #214.
+fn hold_write_lock(disk: &Path, begin: &str) -> rusqlite::Result<Connection> {
+    let holder = Connection::open(disk)?;
+    holder.execute_batch(&format!(
+        "{begin}; INSERT OR REPLACE INTO visits VALUES ('held', 1)"
+    ))?;
+    Ok(holder)
+}
+
+fn release_after(holder: Connection, wait: Duration) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        holder.execute_batch("COMMIT").unwrap();
+    })
+}
+
+fn lock_context(lua: &Lua) -> fino::mlua::Result<fino::mlua::Table> {
+    let ctx = lua.create_table()?;
+    sqlite::install(lua, &ctx)?;
+    Ok(ctx)
+}
+
+const READ_THEN_WRITE: &str = r#"
+    local ctx, path, open, mode = ...
+    return ctx.sqlite.with_open(path, function(db)
+        return db:transaction(function(tx)
+            local seen = tx:query("SELECT count(*) FROM visits").rows[1][1]
+            tx:execute("INSERT INTO visits VALUES ('script', ?1)", {seen})
+            return seen
+        end, mode)
+    end, open)
+"#;
+
+#[test]
+fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_write_fails_at_once()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let lua = Lua::new();
+    let ctx = lock_context(&lua)?;
+    let work = lua.load(READ_THEN_WRITE).into_function()?;
+    let classify = lua
+        .load(
+            r#"
+        local ctx, work, path, open, mode = ...
+        local ok, err = pcall(work, ctx, path, open, mode)
+        assert(not ok, "the write did not meet the lock")
+        local failure = assert(ctx.sqlite.failure(err), tostring(err))
+        assert(table.isfrozen(failure) and string.find(failure.message, "locked", 1, true), failure.message)
+        return failure.kind
+    "#,
+        )
+        .into_function()?;
+    for journal in ["DELETE", "WAL"] {
+        let disk = visits_database(root.path(), journal)?;
+        let path = disk.to_str().unwrap();
+        let immediate = lua.create_table_from([("mode", "immediate")])?;
+
+        let holder = hold_write_lock(&disk, "BEGIN IMMEDIATE")?;
+        let started = Instant::now();
+        let kind: String = classify.call((&ctx, &work, path, Value::Nil, Value::Nil))?;
+        assert_eq!(kind, "busy", "{journal}");
+        let deferred = lua.create_table_from([("mode", "deferred")])?;
+        let kind: String = classify.call((&ctx, &work, path, Value::Nil, deferred))?;
+        assert_eq!(kind, "busy", "{journal}");
+        assert!(started.elapsed() < Duration::from_secs(2), "{journal}");
+
+        let released = release_after(holder, Duration::from_millis(300));
+        let started = Instant::now();
+        let seen: i64 = work.call((&ctx, path, Value::Nil, immediate))?;
+        let waited = started.elapsed();
+        released.join().unwrap();
+        // The script read the holder's committed row before it wrote its own.
+        assert_eq!(seen, 1, "{journal}");
+        assert!(
+            waited >= Duration::from_millis(150),
+            "{journal}: {waited:?}"
+        );
+        assert!(waited < Duration::from_secs(4), "{journal}: {waited:?}");
+        let rows: i64 =
+            Connection::open(&disk)?.query_row("SELECT count(*) FROM visits", [], |r| r.get(0))?;
+        assert_eq!(rows, 2, "{journal}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_zero_busy_timeout_fails_at_once_and_a_short_one_stops_at_its_budget()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = visits_database(root.path(), "DELETE")?;
+    let lua = Lua::new();
+    let ctx = lock_context(&lua)?;
+    let _holder = hold_write_lock(&disk, "BEGIN IMMEDIATE")?;
+    let attempt = lua
+        .load(
+            r#"
+        local ctx, path, budget, mode = ...
+        local ok, err = pcall(ctx.sqlite.with_open, path, function(db)
+            if mode then
+                db:transaction(function(tx) error("the transaction began") end, {mode = mode})
+            else
+                db:execute("INSERT INTO visits VALUES ('script', 1)")
+            end
+        end, {busy_timeout_ms = budget})
+        assert(not ok, "the write did not meet the lock")
+        return assert(ctx.sqlite.failure(err), tostring(err)).kind
+    "#,
+        )
+        .into_function()?;
+    let path = disk.to_str().unwrap();
+    for mode in [None, Some("immediate")] {
+        let started = Instant::now();
+        assert_eq!(attempt.call::<String>((&ctx, path, 0, mode))?, "busy");
+        assert!(started.elapsed() < Duration::from_secs(1), "{mode:?}");
+
+        let started = Instant::now();
+        assert_eq!(attempt.call::<String>((&ctx, path, 200.9, mode))?, "busy");
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(200), "{mode:?}: {waited:?}");
+        assert!(waited < Duration::from_secs(3), "{mode:?}: {waited:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_deadline_and_an_interrupt_bound_a_lock_wait_on_every_fino_opened_connection()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = visits_database(root.path(), "DELETE")?;
+    let lua = Lua::new();
+    let ctx = lock_context(&lua)?;
+    // An exclusive holder also blocks readers in rollback-journal mode.
+    let _holder = hold_write_lock(&disk, "BEGIN EXCLUSIVE")?;
+    let path = disk.to_str().unwrap();
+    let scripts = [
+        "local ctx, path = ...; ctx.sqlite.with_open(path, function(db) db:execute(\"INSERT INTO visits VALUES ('script', 1)\") end)",
+        "local ctx, path = ...; ctx.sqlite.with_open(path, function(db) db:transaction(function() end, {mode = 'immediate'}) end)",
+        "local ctx, path = ...; ctx.sqlite.with_read_only(path, function(db) db:query('SELECT count(*) FROM visits') end)",
+    ];
+    for script in scripts {
+        let work = lua.load(script).into_function()?;
+        let interrupt = InterruptHandle::default();
+        let started = Instant::now();
+        let error = interrupt
+            .run_until(Instant::now() + Duration::from_millis(150), || {
+                work.call::<()>((&ctx, path))
+            })
+            .unwrap_err();
+        assert!(
+            error.downcast_ref::<fino::DeadlineExceeded>().is_some(),
+            "{script}: {error}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2), "{script}");
+
+        let requester = interrupt.clone();
+        let request = std::thread::spawn(move || {
+            while !requester.request() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let started = Instant::now();
+        let error = interrupt
+            .run(|| {
+                std::thread::sleep(Duration::from_millis(20));
+                work.call::<()>((&ctx, path))
+            })
+            .unwrap_err();
+        request.join().unwrap();
+        assert!(
+            error.downcast_ref::<fino::Interrupted>().is_some(),
+            "{script}: {error}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2), "{script}");
+    }
+    Ok(())
+}
+
+#[test]
+fn sqlite_failure_reports_busy_and_locked_and_nothing_else()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = visits_database(root.path(), "DELETE")?;
+    let lua = Lua::new();
+    let ctx = lock_context(&lua)?;
+    let shared = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+        | rusqlite::OpenFlags::SQLITE_OPEN_SHARED_CACHE
+        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    // Two shared-cache connections conflict on a table lock, not a file lock.
+    let writer = Connection::open_with_flags(&disk, shared)?;
+    writer.execute_batch("BEGIN; INSERT INTO visits VALUES ('held', 1)")?;
+    let reader = Connection::open_with_flags(&disk, shared)?;
+    let script = lua
+        .load(
+            r#"
+        local ctx, db = ...
+        local classify = ctx.sqlite.failure
+        local ok, err = pcall(function()
+            return db:transaction(function(tx) return tx:query("SELECT count(*) FROM visits") end)
+        end)
+        assert(not ok, "the shared-cache read did not meet the table lock")
+        local failure = assert(classify(err), tostring(err))
+        assert(failure.kind == "locked", failure.kind)
+
+        db:execute("CREATE TEMP TABLE own (id INTEGER PRIMARY KEY)")
+        db:execute("INSERT INTO own VALUES (1)")
+        local _, constraint = pcall(function() db:execute("INSERT INTO own VALUES (1)") end)
+        assert(string.find(tostring(constraint), "UNIQUE", 1, true), tostring(constraint))
+        assert(classify(constraint) == nil)
+        local _, plain = pcall(error, "database is locked")
+        assert(classify(plain) == nil and classify(nil) == nil and classify({kind = "busy"}) == nil)
+    "#,
+        )
+        .into_function()?;
+    sqlite::with_connection(&lua, reader, |db| script.call::<()>((&ctx, db)))?;
+    drop(writer);
+
+    Ok(())
+}
+
+#[test]
+fn open_and_transaction_options_reject_unknown_keys_and_invalid_values()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = visits_database(root.path(), "DELETE")?;
+    let lua = Lua::new();
+    let ctx = lock_context(&lua)?;
+    lua.load(
+        r#"
+        local ctx, path = ...
+        local ran = 0
+        local function reject(open, options, message)
+            local ok, err = pcall(open, path, function() ran += 1 end, options)
+            assert(not ok and string.find(tostring(err), message, 1, true), tostring(err))
+        end
+        for name, open in {with_open = ctx.sqlite.with_open, with_read_only = ctx.sqlite.with_read_only} do
+            local invalid = `sqlite.{name}: busy_timeout_ms must be a finite number of milliseconds, zero or greater`
+            reject(open, {busy_timeout_ms = -1}, invalid)
+            reject(open, {busy_timeout_ms = 0/0}, invalid)
+            reject(open, {busy_timeout_ms = math.huge}, invalid)
+            reject(open, {busy_timeout_ms = "5000"}, invalid)
+            reject(open, {busy_timeout_ms = true}, invalid)
+            reject(open, {busy_timeout = 5000}, `sqlite.{name}: unknown option busy_timeout`)
+            reject(open, {5000}, `sqlite.{name}: unknown option of type`)
+            assert(not pcall(open, path, function() ran += 1 end, 5000))
+            open(path, function() ran += 1 end, {})
+            open(path, function() ran += 1 end, {busy_timeout_ms = 0})
+            open(path, function() ran += 1 end, {busy_timeout_ms = 1e300})
+        end
+        assert(ran == 6, ran)
+
+        ctx.sqlite.with_open(path, function(db)
+            local function reject(options, message)
+                local ok, err = pcall(function() db:transaction(function() ran += 1 end, options) end)
+                assert(not ok and string.find(tostring(err), message, 1, true), tostring(err))
+            end
+            local invalid = 'db:transaction: mode must be "deferred" or "immediate"'
+            reject({mode = "exclusive"}, invalid)
+            reject({mode = "IMMEDIATE"}, invalid)
+            reject({mode = 1}, invalid)
+            reject({immediate = true}, "db:transaction: unknown option immediate")
+            assert(not pcall(function() db:transaction(function() ran += 1 end, "immediate") end))
+            for _, options in {{}, {mode = "deferred"}, {mode = "immediate"}} do
+                db:transaction(function() ran += 1 end, options)
+            end
+            -- A rejected option leaves no transaction open.
+            db:execute("INSERT INTO visits VALUES ('after', 1)")
+        end)
+        assert(ran == 9, ran)
+    "#,
+    )
+    .call::<()>((ctx, disk.to_str().unwrap()))?;
+    Ok(())
+}
+
+#[test]
+fn script_sql_still_cannot_set_the_busy_timeout_or_begin_a_transaction()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = visits_database(root.path(), "DELETE")?;
+    let lua = Lua::new();
+    let ctx = lock_context(&lua)?;
+    lua.load(
+        r#"
+        local ctx, path = ...
+        local function refused(run, sql)
+            local ok, err = pcall(run, sql)
+            assert(not ok and string.find(tostring(err), "not authorized", 1, true), `{sql}: {err}`)
+        end
+        local denied = {
+            "PRAGMA busy_timeout = 5000", "PRAGMA busy_timeout", "BEGIN IMMEDIATE", "BEGIN",
+            "BEGIN EXCLUSIVE", "COMMIT", "ROLLBACK", "SAVEPOINT s",
+        }
+        ctx.sqlite.with_open(path, function(db)
+            for _, sql in denied do
+                refused(function(sql) db:execute(sql) end, sql)
+                refused(function(sql) db:query(sql) end, sql)
+                for _, mode in {"deferred", "immediate"} do
+                    db:transaction(function(tx)
+                        refused(function(sql) tx:execute(sql) end, sql)
+                        refused(function(sql) tx:query(sql) end, sql)
+                    end, {mode = mode})
+                end
+            end
+        end)
+        ctx.sqlite.with_read_only(path, function(db)
+            for _, sql in denied do
+                refused(function(sql) db:query(sql) end, sql)
+            end
+        end)
+    "#,
+    )
+    .call::<()>((ctx, disk.to_str().unwrap()))?;
+    Ok(())
+}
+
+#[test]
+fn the_shared_database_example_waits_for_another_process_and_reports_a_busy_lock()
+-> Result<(), Box<dyn std::error::Error>> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/sqlite-busy.luau");
+    let checked = Command::new(FINO).arg("check").arg(&script).output()?;
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let root = tempfile::tempdir()?;
+    let disk = visits_database(root.path(), "DELETE")?;
+    Connection::open(&disk)?.execute("INSERT INTO visits VALUES ('ada', 41)", [])?;
+
+    // This process holds the lock for a while, as process A does in #214.
+    let released = release_after(
+        hold_write_lock(&disk, "BEGIN IMMEDIATE")?,
+        Duration::from_millis(400),
+    );
+    let started = Instant::now();
+    let output = Command::new(FINO)
+        .arg(&script)
+        .arg(&disk)
+        .arg("ada")
+        .output()?;
+    let waited = started.elapsed();
+    released.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ada: 42\n");
+    assert!(waited >= Duration::from_millis(200), "{waited:?}");
+
+    let _holder = hold_write_lock(&disk, "BEGIN IMMEDIATE")?;
+    let started = Instant::now();
+    let output = Command::new(FINO)
+        .arg(&script)
+        .arg(&disk)
+        .arg("ada")
+        .arg("0")
+        .output()?;
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "busy, retrying\nbusy, retrying\n"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("database is locked"), "{stderr}");
+    assert!(started.elapsed() < Duration::from_secs(4));
+    Ok(())
+}
+
+#[test]
+fn a_host_connection_keeps_its_busy_handler_and_transaction_default_unless_it_opts_in()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = visits_database(root.path(), "DELETE")?;
+    let lua = Lua::new();
+    let ctx = lock_context(&lua)?;
+    let write = lua
+        .load("local db = ...; db:execute(\"INSERT INTO visits VALUES ('host', 1)\")")
+        .into_function()?;
+    let read_then_write = lua
+        .load(
+            r#"
+        local db = ...
+        return db:transaction(function(tx)
+            local seen = tx:query("SELECT count(*) FROM visits").rows[1][1]
+            tx:execute("INSERT INTO visits VALUES ('default', ?1)", {seen})
+            return seen
+        end)
+    "#,
+        )
+        .into_function()?;
+    let classify: Function = ctx
+        .raw_get::<fino::mlua::Table>("sqlite")?
+        .raw_get("failure")?;
+    let host = |behavior| -> rusqlite::Result<Connection> {
+        let mut connection = Connection::open(&disk)?;
+        connection.busy_timeout(Duration::ZERO)?;
+        connection.set_transaction_behavior(behavior);
+        Ok(connection)
+    };
+    let deferred = rusqlite::TransactionBehavior::Deferred;
+
+    // with_connection leaves the host's zero timeout in place.
+    let holder = hold_write_lock(&disk, "BEGIN IMMEDIATE")?;
+    let started = Instant::now();
+    let error =
+        sqlite::with_connection(&lua, host(deferred)?, |db| write.call::<()>(db)).unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(1));
+    let failure: fino::mlua::Table = classify.call(Value::Error(Box::new(error)))?;
+    assert_eq!(failure.get::<String>("kind")?, "busy");
+
+    // The opt-in replaces it with the bounded wait.
+    let released = release_after(holder, Duration::from_millis(300));
+    let options = sqlite::ConnectionOptions::default().busy_timeout(Duration::from_secs(4));
+    sqlite::with_connection_with_options(&lua, host(deferred)?, options, |db| {
+        write.call::<()>(db)
+    })?;
+    released.join().unwrap();
+
+    // With no mode, the transaction uses the behavior the host configured.
+    let released = release_after(
+        hold_write_lock(&disk, "BEGIN IMMEDIATE")?,
+        Duration::from_millis(300),
+    );
+    let immediate = host(rusqlite::TransactionBehavior::Immediate)?;
+    let seen = sqlite::with_connection_with_options(&lua, immediate, options, |db| {
+        read_then_write.call::<i64>(db)
+    })?;
+    released.join().unwrap();
+    // The held row and the host row, read after the holder committed.
+    assert_eq!(seen, 2);
+    Ok(())
+}
+
+#[test]
+fn strict_mode_keeps_multiple_returns_with_and_without_options_and_rejects_wrong_options()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let check = |name: &str, body: &str| -> std::io::Result<std::process::Output> {
+        let file = root.path().join(name);
+        std::fs::write(
+            &file,
+            format!(
+                "--!strict\nlocal sqlite = require(\"@fino/sqlite\")\nlocal function run(ctx: sqlite.Context, path: string)\n{body}\nend\nreturn run\n"
+            ),
+        )?;
+        Command::new(FINO).arg("check").arg(file).output()
+    };
+    let accepted = check(
+        "accepted.luau",
+        r#"
+    local function pair(tx: sqlite.Transaction): (number, string)
+        return tx:execute("DELETE FROM visits"), "done"
+    end
+    -- Calls written before the options existed.
+    local a: number, b: string = sqlite.with_open(ctx, path, function(db)
+        return db:transaction(pair)
+    end)
+    local c: number, d: string = sqlite.with_read_only(ctx, path, function(db)
+        return #db:query("SELECT 1").rows, "read"
+    end)
+    -- The same calls with options.
+    local e: number, f: string = sqlite.with_open(ctx, path, function(db)
+        local n: number, s: string = db:transaction(pair, {mode = "immediate"})
+        local m: number, t: string = db:transaction(pair, {mode = "deferred"})
+        return n + m, s .. t
+    end, {busy_timeout_ms = 250})
+    local g: number, h: string = sqlite.with_read_only(ctx, path, function(db)
+        return #db:query("SELECT 1").rows, "read"
+    end, {busy_timeout_ms = 0})
+    -- An empty options literal in a generic call needs the annotation.
+    local defaults: sqlite.OpenOptions = {}
+    local ok, err = pcall(sqlite.with_open, ctx, path, function(db) return 1, "x" end, defaults)
+    local failure: sqlite.Failure? = if ok then nil else sqlite.failure(ctx, err)
+    local retry: boolean = failure ~= nil and failure.kind == "busy"
+    return a + c + e + g, b .. d .. f .. h, retry
+"#,
+    )?;
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    for (name, body) in [
+        (
+            "mode.luau",
+            r#"sqlite.with_open(ctx, path, function(db) db:transaction(function() end, {mode = "exclusive"}) end)"#,
+        ),
+        (
+            "timeout.luau",
+            r#"sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = "250"})"#,
+        ),
+        (
+            "kind.luau",
+            r#"local failure = assert(sqlite.failure(ctx, nil)); local kind: "retry" = failure.kind; return kind"#,
+        ),
+    ] {
+        let rejected = check(name, body)?;
+        assert!(!rejected.status.success(), "{name} passed the strict check");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_wrappers_pass_two_arguments_to_a_host_provider_when_options_are_absent()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let file = root.path().join("provider.luau");
+    std::fs::write(
+        &file,
+        r##"
+local sqlite = require("@fino/sqlite")
+-- An embedded provider written before the options existed.
+local function strict(...)
+    assert(select("#", ...) == 2, `provider received {select("#", ...)} arguments`)
+    local path, use = ...
+    return use(path), "two"
+end
+local function current(...)
+    local path, use, options = ...
+    assert(select("#", ...) == 3 and options.busy_timeout_ms == 250, "options were not forwarded")
+    return use(path), "three"
+end
+local function run()
+    local old = {sqlite = {with_open = strict, with_read_only = strict}}
+    local new = {sqlite = {with_open = current, with_read_only = current}}
+    local function echo(db) return db end
+    for _, name in {"with_open", "with_read_only"} do
+        local open = (sqlite :: any)[name]
+        local value, count = open(old, name, echo)
+        assert(value == name and count == "two")
+        value, count = open(old, name, echo, nil)
+        assert(value == name and count == "two")
+        value, count = open(new, name, echo, {busy_timeout_ms = 250})
+        assert(value == name and count == "three")
+    end
+end
+return {run = run}
+"##,
+    )?;
+    let lua = Lua::new();
+    let module = load_module(&lua, &file)?;
+    module.raw_get::<Function>("run")?.call::<()>(())?;
+    Ok(())
+}
