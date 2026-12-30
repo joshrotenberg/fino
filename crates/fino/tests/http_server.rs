@@ -48,7 +48,7 @@ task.scope(ctx, function(scope)
             writer.close()
             server.close()
             report("shut down")
-            scope.wait()
+            scope.wait(60)
         end
         scope.spawn(function()
             local target = exchange.target
@@ -571,6 +571,18 @@ fn a_response_keeps_its_length_when_its_task_finishes_another_first() {
     let first = reply(&mut peers[0]);
     assert_eq!(first.field("content-length"), Some("7"), "{}", first.head);
     assert_eq!(first.text(), "one two");
+    service.stop();
+}
+
+#[test]
+fn a_finished_response_is_sent_before_its_listener_closes() {
+    // Another request is waiting, so the response is held for its answer,
+    // which never comes.
+    let service = serve(HttpLimits::default());
+    let mut peers = arrive_together(&service, &["/shutdown", "/other"]);
+    assert_eq!(reply(&mut peers[0]).text(), "bye");
+    assert_eq!(service.report(), "shut down");
+    assert!(closed(&mut peers[1]));
     service.stop();
 }
 

@@ -1528,6 +1528,9 @@ impl Server {
         if state.closed {
             return;
         }
+        // Responses held for the rest of their batch are finished, and the
+        // script may be too.
+        self.flush_finished(&mut state);
         state.closed = true;
         // The provider can open another listener from here on.
         state.permit = None;
