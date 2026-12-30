@@ -37,7 +37,11 @@ fn inline_and_shebang_scripts_run_the_same_file_summary() -> io::Result<()> {
         ("summary.luau", [].as_slice()),
         ("summary.luau", &["--lang", "luau"][..]),
     ] {
-        let document = fs::read_to_string(examples.join(name))?;
+        let mut document = fs::read_to_string(examples.join(name))?;
+        if cfg!(windows) {
+            // Git for Windows can check the example out with CRLF line endings.
+            document = document.replace("\r\n", "\n");
+        }
         let body = document.strip_prefix(SHEBANG).expect("example shebang");
         let saved = sources.join(name);
         fs::write(&saved, format!("{SHEBANG}{body}"))?;
@@ -93,6 +97,8 @@ fn inline_and_saved_scripts_forward_arguments_and_print_the_first_value() -> io:
         "local _, argv = ...\nprint('first')\nreturn require('@fino/json').encode(argv), 'ignored'";
     let path = temp.path().join(format!("args.{extension}"));
     fs::write(&path, format!("{SHEBANG}{expression}"))?;
+    // A run that prints its result writes both lines through Rust stdout, so
+    // the line ending is LF on every platform.
     let expected = "first\n[\"--\",\"-e\",\"\",\"two words\",\"café\"]\n";
     assert_success(
         cli(temp.path())
