@@ -336,6 +336,58 @@ end)
     Ok(())
 }
 
+#[test]
+fn closing_a_tls_1_3_stream_after_its_last_write_delivers_everything() -> mlua::Result<()> {
+    const BLOCKS: usize = 512 * 1024;
+    let certificates = Certificates::new("localhost", &version::TLS13);
+    let listener = listener()?;
+    let port = listener.local_addr()?.port();
+    let config = certificates.server.clone();
+    let peer = thread::spawn(move || -> io::Result<usize> {
+        let mut socket = accept(&listener)?;
+        let mut session = ServerConnection::new(config).unwrap();
+        // The server's session tickets go out here. The client never reads.
+        session.complete_io(&mut socket)?;
+        let mut stream = StreamOwned::new(session, socket);
+        // Read slowly, so the client still has bytes on their way when it
+        // closes the stream.
+        let mut buffer = vec![0; 256 * 1024];
+        let mut received = 0;
+        loop {
+            match stream.read(&mut buffer)? {
+                0 => return Ok(received),
+                count => received += count,
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::install_tcp_with_ca(&lua, &ctx, certificates.root_pem.as_bytes())?;
+    fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local ctx, port, blocks = ...
+local task = require("@fino/task")
+local tcp = require("@fino/tcp")
+task.with_timeout(ctx, 30, function()
+    task.scope(ctx, function(scope)
+        local stream = tcp.connect(ctx, scope, "localhost", port, {tls = true})
+        stream.write(string.rep("0123456789abcdef", blocks))
+        stream.shutdown_write()
+        stream.close()
+    end)
+end)
+"#,
+    )?
+    .call::<()>((ctx, port, BLOCKS))?;
+    // Everything written arrives, and the stream ends in order.
+    let received = peer.join().unwrap()?;
+    assert_eq!(received, 16 * BLOCKS);
+    Ok(())
+}
+
 /// Seconds of CPU the calling thread has used, where the platform reports it.
 fn thread_cpu() -> Option<f64> {
     let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;

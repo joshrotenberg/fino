@@ -23,6 +23,22 @@ pub(super) struct Stream {
     closing: bool,
 }
 
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // The system resets a connection that is closed with input unread,
+        // and discards the output it has not sent yet. A TLS 1.3 peer sends
+        // session tickets after the handshake, which a script that only
+        // writes never reads, so take what has arrived before the socket
+        // closes. The amount is bounded: a peer that keeps sending is reset.
+        let mut unread = [0; 4096];
+        for _ in 0..16 {
+            if !matches!(self.socket.read(&mut unread), Ok(count) if count > 0) {
+                break;
+            }
+        }
+    }
+}
+
 impl Stream {
     pub(super) async fn connect(
         socket: tokio::net::TcpStream,
