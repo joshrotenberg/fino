@@ -388,7 +388,7 @@
         {"path": "src/retained/forwarding_impls.rs", "kind": "published copy of shared forwarding source"}
       ],
       "gaps": [
-        "Upstream leaves two points open: whether its contributor attribution is complete, and whether Apple's SDK terms ask for more for compiled bindings. The archive ships the crates' license texts and the pinned workspace statement, which has the SDK caveat (issue 144)."
+        "Upstream leaves two points open: whether its contributor attribution is complete, and whether Apple's SDK terms allow distributing compiled bindings or require another notice. The choice for Fino 0.1.0 leaves both open: its macOS archive ships the later upstream license texts and the pinned workspace statement with the SDK caveat (issue 144)."
       ]
     },
     "objc2-core-services-0.3.2": {
@@ -441,7 +441,7 @@
         }
       ],
       "gaps": [
-        "Upstream leaves two points open: whether its contributor attribution is complete, and whether Apple's SDK terms ask for more for compiled bindings. The archive ships the crates' license texts and the pinned workspace statement, which has the SDK caveat (issue 144)."
+        "Upstream leaves two points open: whether its contributor attribution is complete, and whether Apple's SDK terms allow distributing compiled bindings or require another notice. The choice for Fino 0.1.0 leaves both open: its macOS archive ships the later upstream license texts and the pinned workspace statement with the SDK caveat (issue 144)."
       ]
     },
     "uuid-simd-0.8.0": {
