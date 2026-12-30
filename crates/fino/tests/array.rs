@@ -66,6 +66,11 @@ fn checker_infers_callback_and_result_types_and_cli_uses_the_shipped_module() ->
             "array.filter(atLeastTen, {false})",
             "boolean",
         ),
+        (
+            "array.filter(atLeastTen, rows)",
+            "array.filter(atLeastTen, \"abc\")",
+            "string",
+        ),
     ] {
         fs::write(&entry, SCRIPT.replace(original, bad))?;
         let rejected = run(&["check", "entry.luau"])?;
@@ -235,9 +240,19 @@ fn checker_infers_group_keys_and_sort_element_types() -> io::Result<()> {
             "boolean",
         ),
         (
+            "array.group_by(label, rows)",
+            "array.group_by(label, \"abc\")",
+            "string",
+        ),
+        (
             "array.sort(before, rows)",
             "array.sort(before, {1, 2})",
             "number",
+        ),
+        (
+            "array.sort(before, rows)",
+            "array.sort(before, \"abc\")",
+            "string",
         ),
         ("sorted[1].price", "string.upper(sorted[1].price)", "string"),
     ] {
@@ -370,4 +385,46 @@ fn embedded_groups_and_sort_copy_containers_and_share_rows() -> fino::mlua::Resu
     }
     assert_eq!(rows.raw_get::<Table>(1)?, high);
     Ok(())
+}
+
+#[test]
+fn cli_rejects_non_table_array_values() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.luau");
+    let rejects = |call: &str, helper: &str, actual_type: &str| -> io::Result<()> {
+        fs::write(
+            &entry,
+            format!(
+                "--!nonstrict\nlocal array = require(\"@fino/array\")\n\
+                 local function callback() error(\"unexpected callback\") end\n{call}\n"
+            ),
+        )?;
+        let result = Command::new(env!("CARGO_BIN_EXE_fino"))
+            .current_dir(dir.path())
+            .arg("entry.luau")
+            .output()?;
+        let diagnostic = String::from_utf8_lossy(&result.stderr);
+        let expected = format!(
+            "entry.luau:4: array.{helper} second argument must be a table, got {actual_type}"
+        );
+        assert!(!result.status.success(), "{call}: {result:?}");
+        assert!(diagnostic.contains(&expected), "{call}: {diagnostic}");
+        Ok(())
+    };
+
+    for helper in ["filter", "group_by", "sort"] {
+        for (value, actual_type) in [
+            ("\"abc\"", "string"),
+            ("42", "number"),
+            ("false", "boolean"),
+            ("nil", "nil"),
+        ] {
+            rejects(
+                &format!("array.{helper}(callback, {value})"),
+                helper,
+                actual_type,
+            )?;
+        }
+    }
+    rejects("array.sort(\"abc\")", "sort", "nil")
 }
