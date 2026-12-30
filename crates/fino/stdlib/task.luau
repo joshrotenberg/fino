@@ -28,6 +28,8 @@ type Task = {
 }
 
 local WAIT = {}
+-- `scope.wait(event)` yields this marker with a host event. See `Clock.events`.
+local EVENT = {}
 -- A clock without host events re-polls a waiting provider at this interval.
 local EVENT_POLL = 0.005
 -- A scope that always has runnable tasks still lets the host deliver events.
@@ -61,7 +63,9 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     local cancelled = false
     local closed = false
     local lastTime = 0
-    -- Whether the clock was read since the driver last resumed a task.
+    -- True while `lastTime` is a reading the driver took after the last task
+    -- stopped running, so the next job can use it. A reading taken while a
+    -- task was still running is stale by however long that task ran on.
     local fresh = false
 
     -- Tasks due now run in arrival order. Arrivals during a pass over
@@ -82,10 +86,9 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     local function readClock(): number
         local now = clock.now()
         if not (type(now) == "number" and now >= lastTime and now < math.huge) then
-            error(CLOCK_RANGE, 0)
+            error(CLOCK_RANGE)
         end
         lastTime = now
-        fresh = true
         return now
     end
 
@@ -146,7 +149,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     local function schedule(task: Task, now: number, seconds: number, started: number?)
         local deadline = now + seconds
         if not (deadline < math.huge) then
-            error(DEADLINE_RANGE, 0)
+            error(DEADLINE_RANGE)
         end
         order += 1
         task.deadline = deadline
@@ -188,6 +191,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             return
         end
         local now = readClock()
+        fresh = true
         for index = 1, woken do
             local slot = fired[index]
             local task = parked[slot]
@@ -209,7 +213,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             task.abandon = nil
         end
         activeScopes[worker] = scope
-        local ok, yielded, detail = resumeWorker(worker, elapsed)
+        local ok, yielded, detail, abandon = resumeWorker(worker, elapsed)
         activeScopes[worker] = nil
         if not ok then
             tasks[worker] = nil
@@ -222,13 +226,14 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             if not cancelled then
                 local now = clock.now()
                 if not (type(now) == "number" and now >= lastTime and now < math.huge) then
-                    error(CLOCK_RANGE, 0)
+                    error(CLOCK_RANGE)
                 end
                 lastTime = now
-                fresh = true
+                -- Nothing runs between this reading and the driver's next job.
+                fresh = driver
                 local deadline = now + detail
                 if not (deadline < math.huge) then
-                    error(DEADLINE_RANGE, 0)
+                    error(DEADLINE_RANGE)
                 end
                 order += 1
                 task.deadline = deadline
@@ -247,9 +252,10 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         elseif status(worker) == "dead" then
             tasks[worker] = nil
         elseif not cancelled then
-            if type(yielded) == "userdata" then
+            if yielded == EVENT then
                 -- A provider waits for its host event instead of a duration.
-                park(task, yielded, detail)
+                park(task, detail, abandon)
+                fresh = false
             else
                 tasks[worker] = nil
                 close(worker)
@@ -292,7 +298,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
 
     local function makeTask(callback: Callback): (Task, Handle)
         if cancelled or closed then
-            error(SCOPE_CLOSED, 0)
+            error(SCOPE_CLOSED)
         end
         local worker = create(callback)
         local task: Task = {
@@ -322,7 +328,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
 
     local function delay(seconds: number, callback: Callback): Handle
         if not (seconds >= 0 and seconds < math.huge) then
-            error(DURATION_RANGE, 0)
+            error(DURATION_RANGE)
         end
         local task, handle = makeTask(callback)
         schedule(task, readClock(), seconds, nil)
@@ -331,19 +337,19 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
 
     local function wait(seconds: number?, ...: any): number
         if tasks[running()] == nil then
-            error("scope.wait requires a task owned by this scope", 0)
+            error("scope.wait requires a task owned by this scope")
         end
         if not isyieldable() then
-            error("scope.wait needs a yieldable callback; put task.with_timeout around task.scope", 0)
+            error("scope.wait needs a yieldable callback; put task.with_timeout around task.scope")
         end
         local duration = seconds or 0
         if type(duration) == "userdata" then
             -- A provider module waits for its host event, and may pass a
             -- function to call if the task is cancelled. See `Clock.events`.
-            return yield(duration, (...))
+            return yield(EVENT, duration, (...))
         end
         if not (duration >= 0 and duration < math.huge) then
-            error(DURATION_RANGE, 0)
+            error(DURATION_RANGE)
         end
         return yield(WAIT, duration)
     end
@@ -364,13 +370,13 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         end,
         resource_owner = function(): unknown
             if cancelled or closed then
-                error(SCOPE_CLOSED, 0)
+                error(SCOPE_CLOSED)
             end
             if tasks[running()] == nil then
-                error("scope resources require a task owned by this scope", 0)
+                error("scope resources require a task owned by this scope")
             end
             if owner == nil then
-                error("task scope has no host resource owner", 0)
+                error("task scope has no host resource owner")
             end
             return owner
         end,
@@ -452,10 +458,16 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
                 turns += 1
                 if turns >= EVENT_TURN then
                     turns = 0
+                    local selected = job.order
                     -- Woken tasks queue behind the work that is already due.
                     wake(host.wait(owner, now, fired))
+                    -- The host can cancel the scope or the selected task while waiting.
+                    if cancelled or job.state == IDLE or job.order ~= selected then
+                        continue
+                    end
                 end
             end
+            fresh = false
             if job.state == READY then
                 position += 1
             else

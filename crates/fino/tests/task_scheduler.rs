@@ -323,3 +323,187 @@ return finished
     );
     Ok(())
 }
+
+/// Run a Luau chunk that builds its own clocks. It receives the standard
+/// context only to reach `@fino/task`.
+fn run_inline(source: &str) -> mlua::Result<()> {
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    fino::load_inline(&lua, InlineLanguage::Luau, source)?.call::<()>(ctx)
+}
+
+#[test]
+fn the_driver_reads_the_clock_after_a_task_that_ran_on() -> mlua::Result<()> {
+    // A task can read the clock, through `defer` or `delay`, and then keep
+    // running. The next job must not be timed by that earlier reading.
+    run_inline(
+        r#"
+local task = require("@fino/task")
+local now = 0
+local waits = {}
+local clock = {
+    now = function()
+        return now
+    end,
+    wait_until = function(deadline: number)
+        assert(deadline > now, `wait_until({deadline}) with the clock at {now}`)
+        table.insert(waits, deadline)
+        now = deadline
+    end,
+}
+local ctx: any = {task = clock}
+
+local elapsed, ran
+task.scope(ctx, function(scope)
+    scope.spawn(function()
+        elapsed = scope.wait(0)
+    end)
+    scope.defer(function() end)
+    -- Half a second of work after the scheduler last read the clock.
+    now += 0.5
+end)
+assert(elapsed == 0.5, `wait(0) reported {elapsed} s`)
+
+now = 0
+task.scope(ctx, function(scope)
+    scope.delay(1, function()
+        ran = now
+    end)
+    -- The clock passes the deadline while the body is still running.
+    now = 5
+end)
+assert(ran == 5, `the timer ran at {ran}`)
+assert(now == 5 and #waits == 0, `the scheduler waited for {table.concat(waits, ", ")}`)
+"#,
+    )
+}
+
+#[test]
+fn a_host_that_cancels_the_selected_task_during_a_fairness_wait_leaves_the_queue_intact()
+-> mlua::Result<()> {
+    // With host events the driver lets the host deliver them every 64 turns
+    // even when tasks are due. The host may cancel anything during that call.
+    run_inline(
+        r#"
+local task = require("@fino/task")
+for _, timed in {false, true} do
+    local now = 0
+    local handles = {}
+    local calls = 0
+    local resumed = 0
+    local survivor = 0
+    local clock = {
+        now = function()
+            return now
+        end,
+        wait_until = function()
+            error("a clock with events waits through them")
+        end,
+        with_resources = function(body)
+            return body({})
+        end,
+        events = {
+            arm = function()
+                return false
+            end,
+            disarm = function() end,
+            pass = function() end,
+            wait = function(_owner, deadline: number?, _fired)
+                if deadline ~= nil and deadline > now then
+                    now = deadline
+                elseif deadline ~= nil then
+                    calls += 1
+                    for _, handle in handles do
+                        handle.cancel()
+                    end
+                end
+                return 0
+            end,
+        },
+    }
+    local status = task.scope({task = clock} :: any, function(scope)
+        for index = 1, 200 do
+            handles[index] = scope.delay(if timed then 1 else 0, function()
+                while true do
+                    resumed += 1
+                    scope.wait(if timed then 1 else 0)
+                end
+            end)
+        end
+        scope.delay(if timed then 1 else 0, function()
+            for _ = 1, 5 do
+                scope.wait(if timed then 0.5 else 0)
+                survivor += 1
+            end
+        end)
+        scope.delay(3, function()
+            survivor += 10
+        end)
+        if timed then
+            -- Every timer is already due when the driver reaches it.
+            now = 2
+        end
+    end)
+    assert(status == "completed", status)
+    assert(calls >= 1, "the host was never given a turn")
+    assert(resumed == 63, `{resumed} cancelled tasks were resumed`)
+    assert(survivor == 15, `the surviving tasks reached {survivor}`)
+end
+"#,
+    )
+}
+
+#[test]
+fn scheduler_errors_name_their_module_and_foreign_yields_are_rejected() -> mlua::Result<()> {
+    run_inline(
+        r#"
+local task = require("@fino/task")
+local now = 0
+local polls = 0
+local ctx: any = {task = {
+    now = function()
+        return now
+    end,
+    wait_until = function(deadline: number)
+        polls += 1
+        now = deadline
+    end,
+}}
+local function failure(body): string
+    local ok, reason = pcall(task.scope, ctx, body)
+    assert(not ok, "the scope should have failed")
+    return tostring(reason)
+end
+local function located(message: string, text: string)
+    assert(string.match(message, "^@fino/task%.luau:%d+: ") and string.find(message, text, 1, true), message)
+end
+
+located(failure(function(scope)
+    scope.wait(-1)
+end), "task duration must be finite and non-negative")
+located(failure(function(scope)
+    scope.resource_owner()
+end), "task scope has no host resource owner")
+located(failure(function(scope)
+    scope.cancel()
+    scope.spawn(function() end)
+end), "task scope is closed")
+located(failure(function(scope)
+    local _, reason = coroutine.resume(coroutine.create(scope.wait))
+    error(reason, 0)
+end), "scope.wait requires a task owned by this scope")
+
+-- Only `scope.wait` may suspend a task. A value yielded directly is refused,
+-- userdata included, instead of being polled as a host event.
+for _, value in {newproxy(), "text", 1} :: {any} do
+    local message = failure(function(scope)
+        scope.spawn(function()
+            coroutine.yield(value)
+        end)
+    end)
+    assert(string.find(message, "scheduled tasks must yield through scope.wait", 1, true), message)
+end
+assert(polls == 0, "a rejected yield must not be polled")
+"#,
+    )
+}
