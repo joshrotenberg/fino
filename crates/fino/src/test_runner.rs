@@ -261,7 +261,7 @@ fn run_suite(
     report: &mut Report,
 ) -> Result<(), Box<dyn Error>> {
     super::with_vm(false, interrupt, |lua| {
-        fino::interpret_standard_modules(lua);
+        fino::use_prebuilt_standard_modules(lua);
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = super::cli_context(lua, interrupt, Some(&input), mcp)?;
         #[cfg(not(unix))]

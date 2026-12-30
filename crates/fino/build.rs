@@ -11,6 +11,7 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=../../Cargo.lock");
     build_analyzer();
+    compile_standard_modules();
     // The prebuilt runner on disk may be replaced while a builder is running.
     // Check the producing compiler and target before handing bytecode to Luau.
     let mut abi = Sha256::new();
@@ -79,6 +80,56 @@ fn link_runner() {
     {
         println!("cargo::rustc-link-arg-bin=fino=-Wl,-z,keep-text-section-prefix");
     }
+}
+
+/// Compiles `stdlib/*.luau` to the bytecode that the runner loads in place of
+/// the sources, and writes the table that `src/stdlib.rs` includes.
+///
+/// `build_analyzer` has checked that the lock file holds one Luau version, so
+/// mlua here is the compiler that the VM links. The options are the ones the
+/// `fino` command gives its VMs.
+fn compile_standard_modules() {
+    println!("cargo::rerun-if-changed=stdlib");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let bytecode = out.join("stdlib-bytecode");
+    fs::create_dir_all(&bytecode).expect("standard module bytecode directory");
+    let mut sources = fs::read_dir("stdlib")
+        .expect("standard module sources")
+        .map(|entry| entry.expect("standard module source entry").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "luau")
+        })
+        .collect::<Vec<_>>();
+    sources.sort();
+    // Luau writes instructions and numbers in the byte order of the machine
+    // that compiles, and reads them in the order of the one that runs. Nothing
+    // else in the format depends on the machine. A target of the other order
+    // gets an empty table and compiles the sources as it runs.
+    let host = if cfg!(target_endian = "big") {
+        "big"
+    } else {
+        "little"
+    };
+    if env::var("CARGO_CFG_TARGET_ENDIAN").as_deref() != Ok(host) {
+        sources.clear();
+    }
+    let compiler = mlua::chunk::Compiler::new().set_type_info_level(1);
+    let mut table = String::from("&[\n");
+    for source in sources {
+        let name = source.file_name().unwrap().to_str().unwrap();
+        let text = fs::read(&source).expect("standard module source");
+        // The runner reports a source that does not compile when it loads it.
+        let Ok(compiled) = compiler.compile(&text) else {
+            println!("cargo::warning={name} does not compile; the runner will load its source");
+            continue;
+        };
+        let file = bytecode.join(name).with_extension("luauc");
+        fs::write(&file, compiled).expect("write standard module bytecode");
+        table.push_str(&format!("    ({name:?}, include_bytes!({file:?})),\n"));
+    }
+    table.push(']');
+    fs::write(out.join("stdlib_bytecode.rs"), table).expect("write the bytecode table");
 }
 
 fn build_analyzer() {

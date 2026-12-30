@@ -357,7 +357,7 @@ fn run(
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
     with_runtime(interactive, |lua, interrupt| {
-        fino::interpret_standard_modules(lua);
+        fino::use_prebuilt_standard_modules(lua);
         if !interactive && !matches!(program, Program::Inline(..)) {
             install_batch_print(lua)?;
         }
@@ -611,7 +611,7 @@ fn run_project_plan(
     mcp: bool,
 ) -> Result<(), Box<dyn Error>> {
     with_vm(false, interrupt, |lua| {
-        fino::interpret_standard_modules(lua);
+        fino::use_prebuilt_standard_modules(lua);
         install_batch_print(lua)?;
         let input = cli_input::Input::new(interrupt.clone());
         let ctx = cli_context(lua, interrupt, Some(&input), mcp)?;

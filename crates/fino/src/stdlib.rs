@@ -10,23 +10,59 @@ pub(crate) fn unknown_module(spec: &str) -> String {
     format!("unknown standard module {spec:?}")
 }
 
-/// Set on a VM by [`interpret_standard_modules`].
-struct Interpreted;
+/// Set on a VM by [`use_prebuilt_standard_modules`].
+struct Prebuilt;
 
-/// Load the Luau source of Fino's standard modules into `lua` without native
-/// code from now on.
+/// Bytecode that the build compiled from the standard modules' sources, by
+/// source file name. It is empty where the build could not compile for the
+/// target.
+static BYTECODE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/stdlib_bytecode.rs"));
+
+/// Load Fino's standard modules into `lua` the way the `fino` command does,
+/// from now on: from bytecode compiled when this crate was built, and without
+/// native code.
 ///
-/// A VM with native code generation compiles each chunk in full as it loads.
-/// For the standard modules that costs a script about 2 ms for each of
-/// `@fino/fs`, `@fino/process` and `@fino/task` before it runs, and most of
+/// Compiling a standard module from its source costs a script up to 0.5 ms
+/// before it runs, and compiling that to native code costs about 2 ms more
+/// for each of `@fino/fs`, `@fino/process` and `@fino/task`, although most of
 /// that code only passes its arguments on to the host. A module that starts
 /// with `--!native` keeps its native code.
+///
+/// The bytecode is what mlua's default compiler makes of the sources with
+/// type information level 1, so tracebacks name the same chunks, functions
+/// and lines. Leave this out for a VM whose compiler has to produce something
+/// else for these modules, such as the local names a debugger reads.
 ///
 /// Call this only on a VM that has native code generation enabled, and leave
 /// it enabled: Fino turns it off around each of these loads and on again
 /// afterwards, and mlua cannot say which state it was in.
-pub fn interpret_standard_modules(lua: &mlua::Lua) {
-    lua.set_app_data(Interpreted);
+pub fn use_prebuilt_standard_modules(lua: &mlua::Lua) {
+    lua.set_app_data(Prebuilt);
+}
+
+/// The bytecode to load in place of `source`, where `lua` asked for it and
+/// `source` is the text that the build compiled for `module`.
+pub(crate) fn prebuilt(lua: &mlua::Lua, module: Module, source: &str) -> Option<&'static [u8]> {
+    lua.app_data_ref::<Prebuilt>()?;
+    module.bytecode().filter(|_| source == module.source())
+}
+
+/// Load a chunk from `bytecode`, or from `source` where there is no bytecode
+/// or the VM does not accept it.
+///
+/// Luau refuses bytecode of a version it does not read with an error. The
+/// build compiles with the Luau that the VM links, so that takes a build
+/// which went around the one-version check in `build.rs`.
+pub(crate) fn load_prebuilt<T>(
+    bytecode: Option<&[u8]>,
+    source: &str,
+    load: impl Fn(&[u8], mlua::chunk::ChunkMode) -> mlua::Result<T>,
+) -> mlua::Result<T> {
+    use mlua::chunk::ChunkMode;
+    match bytecode.map(|bytecode| load(bytecode, ChunkMode::Binary)) {
+        Some(Ok(loaded)) => Ok(loaded),
+        _ => load(source.as_bytes(), ChunkMode::Text),
+    }
 }
 
 /// Keeps native code generation off until dropped.
@@ -40,7 +76,7 @@ impl Drop for Interpreting<'_> {
 
 /// Start loading a standard module from `source` the way its VM asked for.
 pub(crate) fn interpreting<'lua>(lua: &'lua mlua::Lua, source: &str) -> Option<Interpreting<'lua>> {
-    lua.app_data_ref::<Interpreted>()?;
+    lua.app_data_ref::<Prebuilt>()?;
     let mut directives = source.lines().take_while(|line| line.starts_with("--!"));
     if directives.any(|line| line.trim_end() == "--!native") {
         return None;
@@ -211,6 +247,22 @@ impl Module {
         }
     }
 
+    /// The bytecode that the build compiled from [`Self::source`].
+    fn bytecode(self) -> Option<&'static [u8]> {
+        // `stdlib/NAME.luau` holds `@fino/NAME`, and `stdlib/lune-NAME.luau`
+        // holds `@lune/NAME`.
+        let path = self.path();
+        let fino = path.strip_prefix("@fino/");
+        let lune = path.strip_prefix("@lune/");
+        BYTECODE
+            .iter()
+            .find(|(file, _)| {
+                fino == Some(file)
+                    || lune.is_some_and(|name| file.strip_prefix("lune-") == Some(name))
+            })
+            .map(|(_, bytecode)| *bytecode)
+    }
+
     pub(crate) fn source(self) -> &'static str {
         match self {
             Self::Agent => include_str!("../stdlib/agent.luau"),
@@ -305,13 +357,144 @@ impl NativeModule {
 
 #[cfg(test)]
 mod tests {
+    use mlua::chunk::{ChunkMode, Compiler};
+
     use super::*;
+
+    fn module_in(file: &str) -> Module {
+        let name = file.strip_suffix(".luau").unwrap();
+        let spec = match name.strip_prefix("lune-") {
+            Some(name) => format!("@lune/{name}"),
+            None => format!("@fino/{name}"),
+        };
+        Module::named(&spec).unwrap_or_else(|| panic!("no standard module for stdlib/{file}"))
+    }
+
+    #[test]
+    fn the_build_compiled_each_source_file_as_the_vm_would() {
+        let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/stdlib")).unwrap();
+        assert_eq!(BYTECODE.len(), files.count());
+        let compiler = Compiler::new().set_type_info_level(1);
+        for (file, bytecode) in BYTECODE {
+            let module = module_in(file);
+            assert_eq!(module.bytecode(), Some(*bytecode), "{file}");
+            assert!(
+                compiler.compile(module.source()).unwrap() == *bytecode,
+                "{file}: the build's bytecode differs from the VM's compiler"
+            );
+        }
+        // These three are a line of Luau each and have no source file.
+        for module in [
+            Module::LuaWrapperLuv,
+            Module::LuaWrapperJson,
+            Module::LuaWrapperStdin,
+        ] {
+            assert_eq!(module.bytecode(), None);
+        }
+    }
+
+    #[test]
+    fn only_an_opted_in_vm_loads_bytecode_and_only_for_the_source_it_was_compiled_from() {
+        let lua = mlua::Lua::new();
+        let source = Module::Fs.source();
+        assert_eq!(prebuilt(&lua, Module::Fs, source), None);
+        use_prebuilt_standard_modules(&lua);
+        assert_eq!(prebuilt(&lua, Module::Fs, source), Module::Fs.bytecode());
+        assert!(Module::Fs.bytecode().is_some());
+        assert_eq!(prebuilt(&lua, Module::Fs, "return {}"), None);
+        assert_eq!(
+            prebuilt(&lua, Module::LuaWrapperLuv, Module::LuaWrapperLuv.source()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_vm_that_refuses_the_bytecode_loads_the_source() {
+        let lua = mlua::Lua::new();
+        let load = |code: &[u8], mode: ChunkMode| {
+            lua.load(code)
+                .set_mode(mode)
+                .set_name("@module.luau")
+                .call::<String>(())
+        };
+        let compiled = Compiler::new().compile("return 'bytecode'").unwrap();
+        assert_eq!(
+            load_prebuilt(Some(&compiled), "return 'source'", load).unwrap(),
+            "bytecode"
+        );
+        assert_eq!(
+            load_prebuilt(None, "return 'source'", load).unwrap(),
+            "source"
+        );
+        // Luau reads the version in the first byte before anything else, and
+        // no longer reads version 1.
+        let mut other_version = compiled.clone();
+        other_version[0] = 1;
+        let refused = load(&other_version, ChunkMode::Binary)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("bytecode version mismatch"), "{refused}");
+        assert_eq!(
+            load_prebuilt(Some(&other_version), "return 'source'", load).unwrap(),
+            "source"
+        );
+        // An error in the source is still the caller's to see.
+        let broken = load_prebuilt(Some(&other_version), "return (", load)
+            .unwrap_err()
+            .to_string();
+        assert!(broken.contains("module.luau:1:"), "{broken}");
+    }
+
+    #[test]
+    fn a_traceback_through_bytecode_is_the_one_through_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("probe.luau");
+        std::fs::write(
+            &path,
+            r#"local array = require("@fino/array")
+local function failing() error("from the callback") end
+local function none() return nil end
+return {
+    through = function() return select(2, xpcall(array.map, debug.traceback, failing, {1})) end,
+    inside = function() return select(2, xpcall(array.map, debug.traceback, none, {1})) end,
+    named = function() return table.concat({debug.info(array.map, "sln")}, " ") end,
+}
+"#,
+        )
+        .unwrap();
+        let report = |prebuilt: bool| {
+            let lua = mlua::Lua::new();
+            if prebuilt {
+                use_prebuilt_standard_modules(&lua);
+            }
+            let probe = crate::load_module(&lua, &path).unwrap();
+            ["through", "inside", "named"].map(|name| {
+                let function: mlua::Function = probe.get(name).unwrap();
+                function.call::<String>(()).unwrap()
+            })
+        };
+        let from_source = report(false);
+        assert_eq!(report(true), from_source);
+        let [through, inside, named] = from_source;
+        assert!(
+            through.contains("@fino/array.luau:") && through.contains(" function map\n"),
+            "{through}"
+        );
+        assert!(
+            inside.contains("@fino/array.luau:") && inside.contains("returned nil"),
+            "{inside}"
+        );
+        assert!(
+            named.starts_with("@fino/array.luau ") && named.ends_with(" map"),
+            "{named}"
+        );
+    }
 
     #[test]
     fn only_an_opted_in_vm_interprets_modules_that_do_not_ask_for_native_code() {
         let lua = mlua::Lua::new();
         assert!(interpreting(&lua, "--!strict\nreturn 1").is_none());
-        interpret_standard_modules(&lua);
+        use_prebuilt_standard_modules(&lua);
         assert!(interpreting(&lua, "--!strict\nreturn 1").is_some());
         assert!(interpreting(&lua, "return 1").is_some());
         assert!(interpreting(&lua, "--!strict\n--!native\nreturn 1").is_none());

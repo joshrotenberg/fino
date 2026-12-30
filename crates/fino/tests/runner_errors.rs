@@ -117,3 +117,55 @@ fn an_uncaught_error_reports_each_luau_frame() {
         )
     );
 }
+
+/// The line of `stdlib/array.luau` that holds `text`.
+fn array_line(text: &str) -> usize {
+    let source = include_str!("../stdlib/array.luau");
+    1 + source.lines().position(|line| line.contains(text)).unwrap()
+}
+
+#[test]
+fn an_error_under_a_standard_module_reports_the_frames_of_that_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().canonicalize().unwrap().join("");
+    let report = |script: &str, source: &str| {
+        fs::write(dir.path().join(script), source).unwrap();
+        let (status, stdout, stderr) = run(dir.path(), script);
+        assert_eq!((status, stdout.as_str()), (Some(1), ""), "{stderr}");
+        stderr.replace(parent.to_str().unwrap(), "")
+    };
+    let call = array_line("local value = f(values[index])");
+    assert_eq!(
+        report(
+            "through.luau",
+            "local array = require(\"@fino/array\")\n\
+             local function failing()\n    error(\"from the callback\")\nend\n\
+             array.map(failing, {1})\n"
+        ),
+        format!(
+            "runtime error: through.luau:3: from the callback\n\
+             stack traceback:\n\
+             \t[C]: in ?\n\
+             \t[C]: in function 'error'\n\
+             \tthrough.luau:3: in function 'failing'\n\
+             \t@fino/array.luau:{call}: in function 'map'\n\
+             \tthrough.luau:5: in function <through.luau:1>\n"
+        )
+    );
+    let check = array_line("\"array.map callback returned nil\"");
+    assert_eq!(
+        report(
+            "inside.luau",
+            "local array = require(\"@fino/array\")\n\
+             array.map(function()\n    return nil\nend, {1})\n"
+        ),
+        format!(
+            "runtime error: @fino/array.luau:{check}: array.map callback returned nil\n\
+             stack traceback:\n\
+             \t[C]: in ?\n\
+             \t[C]: in function 'assert'\n\
+             \t@fino/array.luau:{check}: in function 'map'\n\
+             \tinside.luau:2: in function <inside.luau:1>\n"
+        )
+    );
+}

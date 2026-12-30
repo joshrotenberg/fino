@@ -236,12 +236,17 @@ impl ModuleSource {
         let path = id.as_ref();
         let chunk_name = format!("@{}", path.display());
         let environment = module_environment(lua, id, files)?;
-        let function = lua
-            .load(self.luau())
-            .set_environment(environment.clone())
-            .set_mode(ChunkMode::Text)
-            .set_name(&chunk_name)
-            .into_function()?;
+        let prebuilt = match id {
+            ModuleId::Standard(module) => stdlib::prebuilt(lua, *module, self.luau()),
+            _ => None,
+        };
+        let function = stdlib::load_prebuilt(prebuilt, self.luau(), |code, mode: ChunkMode| {
+            lua.load(code)
+                .set_environment(environment.clone())
+                .set_mode(mode)
+                .set_name(&chunk_name)
+                .into_function()
+        })?;
         introspection::remember(lua, &environment, &chunk_name, self.luau())?;
         if let ModuleId::File(path) = id {
             // Release the app data borrow before invoking caller code.
