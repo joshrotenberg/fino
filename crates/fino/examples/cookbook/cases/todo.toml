@@ -1,0 +1,69 @@
+job = "SQLite"
+features = ["sqlite"]
+
+[[case]]
+name = "adds a task"
+args = ["add", "buy", "milk"]
+stdout = "added 1: buy milk\n"
+changed = ["todo.db"]
+
+[[case]]
+name = "lists open tasks"
+args = ["list"]
+env = { TODO_DB = "work.db" }
+setup = [
+    ["{fino}", "{script}", "add", "write docs"],
+    ["{fino}", "{script}", "add", "fix build"],
+    ["{fino}", "{script}", "add", "review"],
+    ["{fino}", "{script}", "done", "2"],
+]
+stdout = "1: write docs\n3: review\n"
+
+[[case]]
+name = "finishes a task"
+args = ["done", "1"]
+setup = [["{fino}", "{script}", "add", "write docs"]]
+stdout = "finished 1\n"
+changed = ["todo.db"]
+
+[[case]]
+name = "nothing to do"
+stdout = ""
+changed = ["todo.db"]
+
+[[case]]
+name = "task that is already finished"
+args = ["done", "1"]
+setup = [["{fino}", "{script}", "add", "write docs"], ["{fino}", "{script}", "done", "1"]]
+status = 1
+stderr = "there is no open task 1\n"
+
+[[case]]
+name = "task without text"
+args = ["add"]
+status = 2
+stderr = "usage: todo.luau add TEXT | list | done NUMBER\n"
+
+[[case]]
+name = "unknown command"
+args = ["remove", "1"]
+status = 2
+stderr = "usage: todo.luau add TEXT | list | done NUMBER\n"
+
+[[case]]
+name = "task with a line break"
+args = ["add", "buy\nmilk"]
+stdout = "added 1: buy milk\n"
+changed = ["todo.db"]
+
+[[case]]
+name = "blank task"
+args = ["add", " "]
+status = 2
+stderr = "usage: todo.luau add TEXT | list | done NUMBER\n"
+
+[[case]]
+name = "number that is not whole"
+args = ["done", "1.0"]
+status = 2
+stderr = "usage: todo.luau add TEXT | list | done NUMBER\n"

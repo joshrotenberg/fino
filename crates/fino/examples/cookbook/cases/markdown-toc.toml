@@ -1,0 +1,188 @@
+job = "Text and data formats"
+
+[[case]]
+name = "replaces the old table"
+args = ["README.md"]
+stdout = "README.md: 4 headings\n"
+[case.files]
+"README.md" = """
+# Tool
+<!-- toc -->
+- [Old](#old)
+<!-- /toc -->
+## Install it!
+```sh
+## not a heading
+```
+### On macOS
+## Usage
+## Usage
+"""
+[case.after]
+"README.md" = """
+# Tool
+<!-- toc -->
+- [Install it!](#install-it)
+  - [On macOS](#on-macos)
+- [Usage](#usage)
+- [Usage](#usage-1)
+<!-- /toc -->
+## Install it!
+```sh
+## not a heading
+```
+### On macOS
+## Usage
+## Usage
+"""
+
+[[case]]
+name = "keeps CRLF line ends and a missing last one"
+args = ["README.md"]
+stdout = "README.md: 1 headings\n"
+files = { "README.md" = "# Tool\r\n<!-- toc -->\r\n<!-- /toc -->\r\n## Use\r\ntext" }
+after = { "README.md" = "# Tool\r\n<!-- toc -->\r\n- [Use](#use)\r\n<!-- /toc -->\r\n## Use\r\ntext" }
+
+[[case]]
+name = "every kind of fence"
+args = ["README.md"]
+stdout = "README.md: 2 headings\n"
+[case.files]
+"README.md" = """
+<!-- toc -->
+<!-- /toc -->
+## One
+~~~~sh
+## tilde
+```
+~~~
+## still tilde
+~~~~
+1. Step
+   ```sh
+## indented fence
+   ```
+```inline code``` is not a fence
+## Two
+"""
+[case.after]
+"README.md" = """
+<!-- toc -->
+- [One](#one)
+- [Two](#two)
+<!-- /toc -->
+## One
+~~~~sh
+## tilde
+```
+~~~
+## still tilde
+~~~~
+1. Step
+   ```sh
+## indented fence
+   ```
+```inline code``` is not a fence
+## Two
+"""
+
+[[case]]
+name = "leaves a second block alone"
+args = ["README.md"]
+stdout = "README.md: 1 headings\n"
+files = { "README.md" = "<!-- toc -->\n<!-- tocstop -->\n## A\n<!-- toc -->\nkept\n<!-- /toc -->\n" }
+after = { "README.md" = "<!-- toc -->\n- [A](#a)\n<!-- tocstop -->\n## A\n<!-- toc -->\nkept\n<!-- /toc -->\n" }
+
+# Expected anchors from the rules of github-slugger.
+[[case]]
+name = "anchors as on GitHub"
+args = ["README.md"]
+stdout = "README.md: 8 headings\n"
+[case.files]
+"README.md" = """
+# Usage
+<!-- toc -->
+<!-- /toc -->
+## Usage
+## Usage 1
+## Usage
+## Fast — really
+## See [the docs](https://example.com/a) and `my_flag`
+## C#
+## Café ☕ ##
+## ![logo](logo.png) About
+"""
+[case.after]
+"README.md" = """
+# Usage
+<!-- toc -->
+- [Usage](#usage-1)
+- [Usage 1](#usage-1-1)
+- [Usage](#usage-2)
+- [Fast — really](#fast--really)
+- [See the docs and `my_flag`](#see-the-docs-and-my_flag)
+- [C#](#c)
+- [Café ☕](#café-)
+- [About](#about)
+<!-- /toc -->
+## Usage
+## Usage 1
+## Usage
+## Fast — really
+## See [the docs](https://example.com/a) and `my_flag`
+## C#
+## Café ☕ ##
+## ![logo](logo.png) About
+"""
+
+[[case]]
+name = "emphasis with underscores, and an indented code block"
+args = ["README.md"]
+stdout = "README.md: 2 headings\n"
+files = { "README.md" = "<!-- toc -->\n<!-- /toc -->\n## _Note_ on my_new_flag\n\n    ```\n\n## End\n" }
+after = { "README.md" = "<!-- toc -->\n- [_Note_ on my_new_flag](#note-on-my_new_flag)\n- [End](#end)\n<!-- /toc -->\n## _Note_ on my_new_flag\n\n    ```\n\n## End\n" }
+
+[[case]]
+name = "closing marker only in a later code fence"
+args = ["README.md"]
+status = 1
+stderr_contains = "with only a list between them, not: ## Install"
+[case.files]
+"README.md" = """
+# Tool
+<!-- toc -->
+
+## Install
+step one
+```md
+<!-- toc -->
+<!-- tocstop -->
+```
+## End
+"""
+
+[[case]]
+name = "closing marker only in a later block"
+args = ["README.md"]
+files = { "README.md" = "<!-- toc -->\n- [A](#a)\n<!-- toc -->\n<!-- /toc -->\n## A\n" }
+status = 1
+stderr_contains = "with only a list between them, not: <!-- toc -->"
+
+[[case]]
+name = "text that starts with a number is not a list"
+args = ["README.md"]
+files = { "README.md" = "<!-- toc -->\n2024 was a good year\n<!-- /toc -->\n## A\n" }
+status = 1
+stderr_contains = "with only a list between them, not: 2024 was a good year"
+
+[[case]]
+name = "no closing marker"
+args = ["README.md"]
+files = { "README.md" = "<!-- toc -->\n## A\n" }
+status = 1
+stderr_contains = "README.md needs the lines"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: markdown-toc.luau FILE\n"

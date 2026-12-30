@@ -1,0 +1,53 @@
+job = "SQLite"
+features = ["sqlite"]
+
+[[case]]
+name = "first request"
+args = ["pages.db", "{http}/page"]
+http = [{ path = "/page", body = { base64 = "AP8K" } }]
+stdout = { base64 = "AP8K" }
+stderr_contains = "fetched"
+changed = ["pages.db"]
+
+[[case]]
+name = "second request"
+args = ["pages.db", "{http}/page"]
+http = [{ path = "/page", body = "one\n" }]
+setup = [["{fino}", "{script}", "pages.db", "{http}/page"]]
+stdout = "one\n"
+stderr_contains = "from the cache"
+
+[[case]]
+name = "copy that is too old"
+args = ["pages.db", "{http}/page", "0"]
+http = [{ path = "/page", body = "one\n" }, { path = "/page", body = "two\n" }]
+setup = [["{fino}", "{script}", "pages.db", "{http}/page"]]
+stdout = "two\n"
+stderr_contains = "fetched"
+changed = ["pages.db"]
+
+[[case]]
+name = "error page is not saved"
+args = ["pages.db", "{http}/page"]
+http = [{ path = "/page", status = 503, body = "later\n" }]
+status = 1
+stderr_contains = "returned 503"
+changed = ["pages.db"]
+
+[[case]]
+name = "age that is not a number"
+args = ["pages.db", "{http}/page", "1h"]
+status = 2
+stderr = "1h is not a number of seconds\n"
+
+[[case]]
+name = "no URL"
+args = ["pages.db"]
+status = 2
+stderr = "usage: url-cache.luau DATABASE URL [MAX_AGE_SECONDS]\n"
+
+[[case]]
+name = "endless age"
+args = ["pages.db", "http://127.0.0.1:{closed_port}/", "inf"]
+status = 2
+stderr = "inf is not a number of seconds\n"

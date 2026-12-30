@@ -1,0 +1,70 @@
+job = "Git"
+commands = ["git"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "fix after the highest version, with other tags"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+    ["git", "tag", "v1.9.0"],
+    ["git", "tag", "v1.10.0"],
+    ["git", "tag", "v2.0.0-rc.1"],
+    ["git", "tag", "vendor"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "fix: two"],
+]
+stdout = "v1.10.1\n"
+
+[[case]]
+name = "feature"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+    ["git", "tag", "v1.2.3"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat(api): two", "-m", "Not a BREAKING CHANGE: at all."],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "docs: three"],
+]
+stdout = "v1.3.0\n"
+
+[[case]]
+name = "breaking change with a mark"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+    ["git", "tag", "v1.2.3"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "refactor(api)!: two"],
+]
+stdout = "v2.0.0\n"
+
+[[case]]
+name = "breaking change in the body"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+    ["git", "tag", "v1.2.3"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "fix: two", "-m", "Why.", "-m", "BREAKING CHANGE: keys moved"],
+]
+stdout = "v2.0.0\n"
+
+[[case]]
+name = "no version tag yet"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+]
+stdout = "v0.1.0\n"
+
+[[case]]
+name = "nothing new"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+    ["git", "tag", "v1.2.3"],
+]
+status = 1
+stderr = "no commits since v1.2.3\n"
+
+[[case]]
+name = "outside a repository"
+status = 1
+stderr_contains = "git tag failed: fatal: not a git repository"

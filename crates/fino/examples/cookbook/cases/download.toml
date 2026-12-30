@@ -1,0 +1,80 @@
+job = "HTTP and networking"
+
+[[case]]
+name = "digest matches"
+args = ["{http}/a.txt", "out.txt", "BFB4DE38D9BD561FDE702E0A07CF2A877DCA750435A89FEB499C3F3D5F782AA7"]
+http = [{ path = "/a.txt", body = "fino\n" }]
+stdout = "out.txt: 5 bytes, SHA-256 matches\n"
+after = { "out.txt" = "fino\n" }
+
+[[case]]
+name = "redirect to another host name"
+args = ["{http}/latest", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"]
+stdout = "out.txt: 5 bytes, SHA-256 matches\n"
+after = { "out.txt" = "fino\n" }
+[[case.http]]
+path = "/latest"
+status = 302
+headers = { location = "http://localhost:{http_port}/a" }
+[[case.http]]
+path = "/a"
+status = 302
+headers = { location = "/a.txt" }
+[[case.http]]
+path = "/a.txt"
+body = "fino\n"
+
+[[case]]
+name = "every form of a relative location"
+args = ["{http}/d/latest?os=linux", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"]
+stdout = "out.txt: 5 bytes, SHA-256 matches\n"
+after = { "out.txt" = "fino\n" }
+[[case.http]]
+path = "/d/latest?os=linux"
+status = 302
+headers = { location = "v2" }
+[[case.http]]
+path = "/d/v2"
+status = 302
+headers = { location = "?file=a#top" }
+[[case.http]]
+path = "/d/v2?file=a"
+status = 302
+headers = { location = "//localhost:{http_port}/a.txt" }
+[[case.http]]
+path = "/a.txt"
+body = "fino\n"
+
+[[case]]
+name = "digest differs and the old file stays"
+args = ["{http}/a.txt", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"]
+files = { "out.txt" = "old\n" }
+http = [{ path = "/a.txt", body = "changed\n" }]
+status = 1
+stderr = "out.txt was not written: expected SHA-256 bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7, got 7f8b1dfc466b6249f06cbe55c9174df2578e7754da793fded244ef5cba2a38f1\n"
+
+[[case]]
+name = "error status"
+args = ["{http}/a.txt", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"]
+http = [{ path = "/a.txt", status = 404 }]
+status = 1
+stderr_contains = "/a.txt returned 404"
+
+[[case]]
+name = "redirect loop"
+args = ["{http}/a", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"]
+http = [{ path = "/a", status = 301, headers = { location = "{http}/a" } }]
+status = 1
+stderr_contains = "more than 5 redirects"
+
+[[case]]
+name = "digest that is cut off"
+args = ["{http}/a.txt", "out.txt", "bfb4de38"]
+status = 2
+stderr = "SHA256 must be 64 hexadecimal characters\n"
+
+[[case]]
+name = "usage"
+args = ["{http}/a.txt", "out.txt"]
+status = 2
+stderr = "usage: download.luau URL FILE SHA256\n"

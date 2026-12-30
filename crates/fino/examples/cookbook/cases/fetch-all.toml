@@ -1,0 +1,96 @@
+job = "Concurrency and time"
+
+[[case]]
+name = "keeps the input order"
+args = ["2"]
+stdin = "{http}/slow\n\n  {http}/fast\r\n{http}/last"
+stdout = "slow\nfast\nlast\n"
+[[case.http]]
+path = "/slow"
+delay_ms = 200
+body = "slow\n"
+[[case.http]]
+path = "/fast"
+body = "fast\n"
+[[case.http]]
+path = "/last"
+body = "last\n"
+
+[[case]]
+name = "prints the rest when one fails"
+args = ["4"]
+stdin = "{http}/gone\n{http}/fine\n"
+status = 1
+stdout = "fine\n"
+stderr = "{http}/gone: status 404\n1 of 2 URLs failed\n"
+[[case.http]]
+path = "/gone"
+status = 404
+[[case.http]]
+path = "/fine"
+body = "fine\n"
+
+[[case]]
+name = "nothing listening"
+args = ["1"]
+stdin = "http://127.0.0.1:{closed_port}/\n"
+status = 1
+stderr_contains = "1 of 1 URLs failed"
+
+[[case]]
+name = "no URLs"
+args = ["4"]
+
+[[case]]
+name = "too many at once"
+args = ["64"]
+status = 2
+stderr = "usage: fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt, with N from 1 to 32\n"
+
+[[case]]
+name = "keeps the finished bodies at the time limit"
+args = ["2", "0.5"]
+stdin = "{http}/hangs\n{http}/fine\n"
+status = 1
+stdout = "fine\n"
+stderr = "{http}/hangs: not finished in 0.5 s\n1 of 2 URLs failed\n"
+[[case.http]]
+path = "/hangs"
+delay_ms = 1500
+[[case.http]]
+path = "/fine"
+body = "fine\n"
+
+# Two replies of 0.4 s fit into 0.7 s only side by side.
+[[case]]
+name = "two at the same time"
+args = ["2", "0.7"]
+stdin = "{http}/a\n{http}/b\n"
+stdout = "a\nb\n"
+http = [{ path = "/a", delay_ms = 400, body = "a\n" }, { path = "/b", delay_ms = 400, body = "b\n" }]
+
+[[case]]
+name = "never more than N at the same time"
+args = ["1", "0.7"]
+stdin = "{http}/a\n{http}/b\n"
+stdout = "a\n"
+status = 1
+stderr = "{http}/b: not finished in 0.7 s\n1 of 2 URLs failed\n"
+http = [{ path = "/a", delay_ms = 400, body = "a\n" }, { path = "/b", delay_ms = 400, body = "b\n" }]
+
+[[case]]
+name = "timeout that is not a number"
+args = ["2", "soon"]
+status = 2
+stderr = "usage: fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt, with N from 1 to 32\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt, with N from 1 to 32\n"
+
+[[case]]
+name = "timeout that is too large"
+args = ["1", "1e19"]
+status = 2
+stderr = "usage: fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt, with N from 1 to 32\n"

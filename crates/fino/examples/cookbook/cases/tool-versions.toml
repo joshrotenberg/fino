@@ -1,0 +1,49 @@
+job = "System"
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "all new enough"
+args = ["git=2.9", "node=18", "go=1.21.0", "java=17", "sorter"]
+stdout = """
+ok   git 2.39.5 (needs 2.9)
+ok   node 18.0.1 (needs 18)
+ok   go 1.21 (needs 1.21.0)
+ok   java 17.0.9 (needs 17)
+ok   sorter unknown
+"""
+[case.stubs]
+git = 'echo "git version 2.39.5 (Apple Git-154)"'
+node = "echo v18.0.1"
+go = '[ "$1" = version ] || { echo "flag provided but not defined: 2" >&2; exit 2; }; echo "go version go1.21 linux/amd64"'
+java = 'echo "openjdk 17.0.9 2023-10-17" >&2'
+sorter = "exit 1"
+
+[[case]]
+name = "missing, too old and no version"
+args = ["jq=1.6", "node=18.10", "no-such-tool=1", "sorter=2"]
+stdout = """
+ok   jq 1.7 (needs 1.6)
+FAIL node 18.9.0 (needs 18.10)
+FAIL no-such-tool not found (needs 1)
+FAIL sorter unknown (needs 2)
+"""
+status = 1
+stderr = "3 of 4 tools are missing or too old\n"
+stubs = { jq = "echo jq-1.7", node = "echo v18.9.0", sorter = "exit 1" }
+
+[[case]]
+name = "minimum that is not a version"
+args = ["git=new"]
+status = 2
+stderr = "\"git=new\" is not NAME=MINIMUM, such as git=2.30\n"
+
+[[case]]
+name = "no tools"
+status = 2
+stderr = "usage: tool-versions.luau NAME[=MINIMUM] ...\n"
+
+[[case]]
+name = "minimum with an empty part"
+args = ["git=2..3"]
+status = 2
+stderr = "\"git=2..3\" is not NAME=MINIMUM, such as git=2.30\n"

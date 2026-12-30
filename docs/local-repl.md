@@ -86,7 +86,7 @@ if fino is None:
     raise SystemExit("Install Fino and put it on PATH")
 runner = Path(fino).absolute()
 signal.signal(signal.SIGALRM, timed_out)
-with TemporaryDirectory(dir="/tmp") as cwd:
+with TemporaryDirectory() as cwd:
     proc = Popen([runner, "repl", "--stdio", "--jsonrpc"], cwd=cwd,
                  stdin=PIPE, stdout=PIPE)
     try:
@@ -109,6 +109,8 @@ PY
 ```
 
 The client reads `repl/started` and `repl/output` notifications, including the `updated` message from Luau’s `print`, while waiting for each result. It prints the two returned values.
+
+<!-- sample: output -->
 
 ```text
 41

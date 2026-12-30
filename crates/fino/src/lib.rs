@@ -6,6 +6,7 @@ mod check;
 mod csv;
 mod data_tables;
 mod environment;
+mod exit;
 mod fs;
 mod gzip;
 mod hash;
@@ -28,6 +29,7 @@ mod process;
 mod regex;
 mod repl;
 mod repl_text;
+mod seconds;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 mod stdlib;
@@ -46,6 +48,7 @@ pub use check::{
     file_report as check_file_report, inline_report as check_inline_report,
 };
 pub use environment::environment;
+pub use exit::ScriptExit;
 #[cfg(feature = "lua-conversion")]
 pub use fino_convert as lua_conversion;
 pub use fs::{bounded_file_reader, disk_filesystem, filesystem};
@@ -60,6 +63,7 @@ pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
 pub use process::ProcessError;
 pub use repl::{Repl, ReplInput};
+pub use stdlib::{standard_module_compiler, use_prebuilt_standard_modules};
 pub use tcp::TcpError;
 
 /// A runnable file. A top-level script is a callable chunk that takes

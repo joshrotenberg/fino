@@ -1,0 +1,55 @@
+job = "Files and directories"
+
+[[case]]
+name = "equal directories"
+args = ["a", "b/"]
+files = { "a/x.txt" = "1", "a/sub/y.txt" = "2", "b/x.txt" = "1", "b/sub/y.txt" = "2", "b/empty/" = "" }
+
+[[case]]
+name = "lists every difference in path order"
+args = ["old", "new"]
+status = 1
+stderr = "4 differences\n"
+stdout = """
+only in new: added.txt
+differs: longer.txt
+only in old: my docs{sep}gone.txt
+differs: same size.txt
+"""
+[case.files]
+"old/longer.txt" = "1"
+"old/my docs/gone.txt" = "gone"
+"old/same size.txt" = "abc"
+"old/same.txt" = "same"
+"new/added.txt" = "added"
+"new/longer.txt" = "12"
+"new/same size.txt" = "abd"
+"new/same.txt" = "same"
+
+[[case]]
+name = "compares links by target"
+platforms = ["linux", "macos"]
+args = ["a", "b"]
+files = { "a/x" = "1", "b/x" = "1", "b/file" = "1" }
+setup = [
+  ["ln", "-s", "x", "a/file"],
+  ["ln", "-s", "nowhere", "a/same"],
+  ["ln", "-s", "nowhere", "b/same"],
+  ["ln", "-s", "x", "a/other"],
+  ["ln", "-s", "y", "b/other"],
+]
+status = 1
+stdout = "differs: file\ndiffers: other\n"
+stderr = "2 differences\n"
+
+[[case]]
+name = "missing directory"
+args = [".", "nowhere"]
+status = 1
+stderr_contains = "nowhere"
+
+[[case]]
+name = "usage"
+args = ["a"]
+status = 2
+stderr = "usage: compare-dirs.luau LEFT RIGHT\n"

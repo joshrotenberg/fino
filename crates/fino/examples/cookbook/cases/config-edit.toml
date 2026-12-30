@@ -1,0 +1,86 @@
+job = "Text and data formats"
+
+[[case]]
+name = "bumps the number and keeps the rest"
+args = ["app.toml"]
+stdout = "app.toml: build 42\n"
+[case.files]
+"app.toml" = """
+# app settings
+name = "demo"
+build = 41 # bumped by CI
+release = 2026-01-01
+
+[owner]
+build = 41
+"""
+[case.after]
+"app.toml" = """
+# app settings
+name = "demo"
+build = 42 # bumped by CI
+release = 2026-01-01
+
+[owner]
+build = 41
+"""
+
+[[case]]
+name = "skips a look-alike line inside a string"
+args = ["app.toml"]
+stdout = "app.toml: build 8\n"
+[case.files]
+"app.toml" = """
+matrix = [
+  [1, 2],
+]
+note = '''
+[owner]
+build = 7
+'''
+build = 7
+"""
+[case.after]
+"app.toml" = """
+matrix = [
+  [1, 2],
+]
+note = '''
+[owner]
+build = 7
+'''
+build = 8
+"""
+
+[[case]]
+name = "fraction"
+args = ["app.toml"]
+files = { "app.toml" = "build = 1.5\n" }
+status = 1
+stderr_contains = "build must be a non-negative top-level integer"
+
+[[case]]
+name = "float without a fraction"
+args = ["app.toml"]
+files = { "app.toml" = "build = 1.0\n" }
+status = 1
+stderr_contains = "build must be written as plain decimal digits"
+
+[[case]]
+name = "no build key"
+args = ["app.toml"]
+files = { "app.toml" = "name = \"demo\"\n" }
+status = 1
+stderr_contains = "build must be a non-negative top-level integer"
+
+[[case]]
+name = "hexadecimal"
+args = ["app.toml"]
+files = { "app.toml" = "build = 0x10\n" }
+status = 1
+stderr_contains = "build must be written as plain decimal digits"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: config-edit.luau FILE\n"

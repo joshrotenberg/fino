@@ -162,22 +162,22 @@ fn process_timeouts_and_operation_deadlines_keep_their_error_contracts() -> mlua
         r#"
 local process = require("@fino/process")
 local task = require("@fino/task")
-local ctx, seconds, milliseconds = ...
-return task.with_timeout(ctx, seconds, function()
+local ctx, operation, command = ...
+return task.with_timeout(ctx, operation, function()
     return process.shell(ctx, "printf captured; exec /bin/sleep 30", nil, {
-        timeout_ms = milliseconds,
+        timeout = command,
     })
 end)
 "#,
     )?;
-    let command = script.call::<Table>((&ctx, 4, 400)).unwrap_err();
+    let command = script.call::<Table>((&ctx, 4, 0.4)).unwrap_err();
     let command = command.downcast_ref::<ProcessError>().unwrap();
     assert_eq!(command.kind, "timeout");
     assert_eq!(
         command.partial_output(),
         Some((b"captured".as_slice(), b"".as_slice()))
     );
-    let operation = script.call::<Table>((&ctx, 0.4, 4000)).unwrap_err();
+    let operation = script.call::<Table>((&ctx, 0.4, 4)).unwrap_err();
     assert!(
         operation.downcast_ref::<DeadlineExceeded>().is_some(),
         "{operation}"

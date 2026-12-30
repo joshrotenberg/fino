@@ -1,0 +1,60 @@
+job = "Text and data formats"
+
+[[case]]
+name = "newest first"
+args = ["posts"]
+stdout = """
+2026-02-01  posts{sep}two words.md  Tea: a guide
+2026-01-02  posts{sep}a.md  Hello
+2026-01-02  posts{sep}old{sep}b.md  1984
+"""
+[case.files]
+"posts/a.md" = "---\r\ntitle: Hello\r\ndate: 2026-01-02\r\n---\r\ntext\r\n"
+"posts/old/b.md" = "---\ntitle: 1984\ndate: 2026-01-02T10:00:00Z\ntags: [x]\n---\n"
+"posts/two words.md" = "---\ndate: '2026-02-01'\ntitle: \"Tea: a guide\"\n---\n# Tea\n---\n"
+"posts/notes.txt" = "not a post\n"
+
+[[case]]
+name = "skips a file without front matter"
+args = ["posts"]
+files = { "posts/README.md" = "# Hello\n", "posts/b.md" = "---\ntitle: B\n", "posts/a.md" = "---\ntitle: A\ndate: 2026-01-02\n---\n" }
+stdout = "2026-01-02  posts{sep}a.md  A\n"
+stderr_contains = "skipped posts{sep}README.md: no front matter between two --- lines\nskipped posts{sep}b.md: "
+
+[[case]]
+name = "byte order mark and spaces after the lines"
+args = ["posts"]
+files = { "posts/a.md" = "\uFEFF---\ntitle: A\ndate: 2026-01-02\n---\n", "posts/b.md" = "--- \ntitle: B\ndate: 2026-01-01\n---  \n" }
+stdout = "2026-01-02  posts{sep}a.md  A\n2026-01-01  posts{sep}b.md  B\n"
+
+[[case]]
+name = "invalid YAML"
+args = ["posts"]
+files = { "posts/a.md" = "---\ndate: 2026-01-02\ntitle: Tea: a guide\n---\n" }
+status = 1
+stderr_contains = "posts{sep}a.md:3: "
+
+[[case]]
+name = "no date"
+args = ["posts"]
+files = { "posts/a.md" = "---\ntitle: Hello\n---\n" }
+status = 1
+stderr_contains = "posts{sep}a.md: the front matter needs a date"
+
+[[case]]
+name = "no posts"
+args = ["posts"]
+files = { "posts/" = "" }
+status = 1
+stderr_contains = "posts: no .md files"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 2
+stderr = "usage: front-matter.luau DIRECTORY\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: front-matter.luau DIRECTORY\n"

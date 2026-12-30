@@ -124,6 +124,18 @@ def smoke(install, scratch):
 
     (work / "plain.luau").write_text("--!strict\nlocal value: number = 42\nprint(value)\n")
     expect([runner, "plain.luau"], work, env, b"42\n")
+
+    # A stripped or relinked runner still has to unwind Luau errors and name their frames.
+    (work / "fails.luau").write_text('local function inner()\n    error("smoke failure")\nend\ninner()\n')
+    code, out, err = run([runner, "fails.luau"], work, env)
+    if (code != 1 or out or any(part not in err for part in
+                                (b"fails.luau:2: smoke failure\nstack traceback:\n",
+                                 b"fails.luau:2: in function 'inner'\n", b"fails.luau:4: in function"))):
+        raise ValueError(f"unexpected runtime error report: {code}, {out!r}, {err!r}")
+    document = '{"list":[1,2.5,"text",null,[],{"flag":true}]}'
+    (work / "json.luau").write_text(
+        f"local json = require('@fino/json')\nprint(json.encode(json.decode('{document}')))\n")
+    expect([runner, "json.luau"], work, env, f"{document}\n".encode())
     interactive(runner, work, env)
 
     copy_examples(work, [
@@ -174,10 +186,18 @@ def stage(runner, dest, legal):
             (dest / name).chmod(0o644)
 
 
+def anonymous(member):
+    """Keep the build account out of the archive."""
+    member.uid = member.gid = 0
+    member.uname = member.gname = ""
+    return member
+
+
 def archive_and_extract(archive, stage_dir, extracted):
     with tarfile.open(archive, "w:gz") as tar:
         for name in FILES:
-            tar.add(stage_dir / name, arcname=f"{stage_dir.name}/{name}", recursive=False)
+            tar.add(stage_dir / name, arcname=f"{stage_dir.name}/{name}", recursive=False,
+                    filter=anonymous)
     checksum = digest(archive)
     (extracted / stage_dir.name).mkdir(parents=True)
     with tarfile.open(archive, "r:gz") as tar:
@@ -211,7 +231,8 @@ def main():
     if target is None:
         raise ValueError("candidate smoke requires native macOS arm64 or Linux x86_64")
     check_architecture(runner, target)
-    stem = f"fino-{VERSION}-{target}"
+    # Nobody has approved the notices in a fixture archive, so its name says that it is a draft.
+    stem = f"fino-{VERSION}-{target}" + ("-draft" if args.fixture_inputs else "")
     legal = {}
     if args.output is not None:
         if os.path.lexists(args.output):

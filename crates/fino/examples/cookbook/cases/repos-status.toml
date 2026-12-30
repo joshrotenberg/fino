@@ -1,0 +1,69 @@
+job = "Git"
+commands = ["git"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "clean, dirty, unpushed, behind and detached"
+args = ["src"]
+files = { "src/notes/a.txt" = "not a repository", "src/file.txt" = "x" }
+setup = [
+    ["git", "init", "--quiet", "--bare", "hub.git"],
+    ["git", "clone", "--quiet", "hub.git", "src/api"],
+    ["git", "-C", "src/api", "commit", "--quiet", "--allow-empty", "-m", "one"],
+    ["git", "-C", "src/api", "push", "--quiet", "-u", "origin", "HEAD"],
+    ["git", "clone", "--quiet", "hub.git", "src/my web"],
+    ["git", "-C", "src/api", "commit", "--quiet", "--allow-empty", "-m", "two"],
+    ["git", "-C", "src/api", "push", "--quiet"],
+    ["git", "clone", "--quiet", "hub.git", "src/same"],
+    ["git", "-C", "src/my web", "commit", "--quiet", "--allow-empty", "-m", "three"],
+    ["git", "-C", "src/my web", "fetch", "--quiet"],
+    ["sh", "-c", "echo x > 'src/my web/new file'; echo x > 'src/my web/other'"],
+    ["git", "init", "--quiet", "src/old"],
+    ["git", "-C", "src/old", "commit", "--quiet", "--allow-empty", "-m", "one"],
+    ["git", "-C", "src/old", "checkout", "--quiet", "--detach"],
+]
+stdout = """
+api                      main                 clean
+my web                   main                 2 changed, 1 to push, 1 behind
+old                      (detached)           no upstream
+same                     main                 clean
+"""
+
+[[case]]
+name = "no repositories"
+files = { "a/b.txt" = "x" }
+status = 1
+stderr = "no Git repositories in .\n"
+
+[[case]]
+name = "directory that does not exist"
+args = ["src"]
+status = 1
+stderr_contains = "src"
+
+[[case]]
+name = "damaged repository between two good ones"
+args = ["src"]
+files = { "src/broken/.git/" = "" }
+setup = [["git", "init", "--quiet", "src/api"], ["git", "init", "--quiet", "src/web"]]
+stdout_matches = '''api                      main                 no upstream
+broken                   fatal: not a git repository.*
+web                      main                 no upstream
+'''
+status = 1
+stderr = "git status failed in 1 of 3 repositories\n"
+
+[[case]]
+name = "damaged repository inside another one"
+args = ["src"]
+files = { "src/broken/.git/" = "" }
+setup = [["git", "init", "--quiet"]]
+stdout_matches = 'broken                   fatal: not a git repository.*'
+status = 1
+stderr = "git status failed in 1 of 1 repositories\n"
+
+[[case]]
+name = "linked worktree"
+args = ["src"]
+setup = [["git", "init", "--quiet", "main"], ["git", "-C", "main", "commit", "--quiet", "--allow-empty", "-m", "one"], ["git", "-C", "main", "worktree", "add", "--quiet", "-b", "side", "../src/side"]]
+stdout = "side                     side                 no upstream\n"

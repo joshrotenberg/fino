@@ -1,0 +1,42 @@
+job = "Git"
+commands = ["git"]
+platforms = ["linux", "macos"]
+
+[[case]]
+name = "reports the newest commit as JSON"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "tabbed\tsecond"],
+]
+args = ["1"]
+stdout_json = '[{"hash": "2635489", "author": "Cook", "subject": "tabbed\tsecond"}]'
+
+[[case]]
+name = "outside a repository"
+status = 1
+stderr_contains = "git log failed: fatal: not a git repository"
+
+[[case]]
+name = "count of zero"
+args = ["0"]
+status = 2
+stderr = "COUNT must be a positive whole number\n"
+
+[[case]]
+name = "fractional count"
+args = ["1.5"]
+status = 2
+stderr = "COUNT must be a positive whole number\n"
+
+[[case]]
+name = "infinite count"
+args = ["1e999"]
+status = 2
+stderr = "COUNT must be a positive whole number\n"
+
+[[case]]
+name = "count that is not a number"
+args = ["x"]
+status = 2
+stderr = "COUNT must be a positive whole number\n"

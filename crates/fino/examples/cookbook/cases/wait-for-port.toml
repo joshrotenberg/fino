@@ -1,0 +1,44 @@
+job = "Concurrency and time"
+
+[[case]]
+name = "port that is open"
+args = ["127.0.0.1", "{http_port}"]
+stdout = "127.0.0.1:{http_port} is ready\n"
+
+[[case]]
+name = "port that stays closed"
+args = ["127.0.0.1", "{closed_port}", "0.3"]
+status = 1
+stderr = "127.0.0.1:{closed_port} did not accept a connection in 0.3 s\n"
+
+[[case]]
+name = "no port"
+args = ["127.0.0.1"]
+status = 2
+stderr = "usage: wait-for-port.luau HOST PORT [TIMEOUT_SECONDS]\n"
+
+# The queue of this port is full, so an attempt to connect gets no answer at all.
+[[case]]
+name = "port that never answers"
+args = ["127.0.0.1", "{stalled_port}", "0.5"]
+status = 1
+stderr = "127.0.0.1:{stalled_port} did not accept a connection in 0.5 s\n"
+timeout_s = 10
+
+[[case]]
+name = "port out of range"
+args = ["127.0.0.1", "70000", "0.3"]
+status = 2
+stderr = "PORT must be a whole number from 1 to 65535\n"
+
+[[case]]
+name = "negative timeout"
+args = ["127.0.0.1", "{http_port}", "-1"]
+status = 2
+stderr = "TIMEOUT_SECONDS must be more than 0 and less than 2^53\n"
+
+[[case]]
+name = "timeout that is too large"
+args = ["127.0.0.1", "{closed_port}", "1e19"]
+status = 2
+stderr = "TIMEOUT_SECONDS must be more than 0 and less than 2^53\n"

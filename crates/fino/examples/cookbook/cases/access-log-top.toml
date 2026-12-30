@@ -1,0 +1,53 @@
+job = "Text and data formats"
+
+[[case]]
+name = "top paths and status codes"
+args = ["access.log", "2"]
+stdout = """
+paths
+      3  /search
+      1  -
+status codes
+      3  200
+      1  400
+      1  404
+"""
+[case.files]
+"access.log" = """
+10.0.0.1 - - [02/Jan/2026:03:04:05 +0000] "GET /search?q=tea HTTP/1.1" 200 512 "-" "curl/8.5.0"
+10.0.0.1 - - [02/Jan/2026:03:04:06 +0000] "GET /search?q=\\"mug\\" HTTP/1.1" 200 90
+10.0.0.2 - ada [02/Jan/2026:03:04:07 +0000] "GET /old HTTP/1.1" 404 10 "-" "a 500 b"
+10.0.0.3 - - [02/Jan/2026:03:04:08 +0000] "\\x16\\x03\\x01" 400 150 "-" "-"
+10.0.0.1 - - [02/Jan/2026:03:04:09 +0000] "POST /search HTTP/2.0" 200 0
+"""
+
+[[case]]
+name = "skips a line in another format"
+args = ["access.log"]
+files = { "access.log" = "log rotated\n::1 - - [x] \"GET / HTTP/1.1\" 304 -\n" }
+stdout = "paths\n      1  /\nstatus codes\n      1  304\n"
+stderr_contains = "skipped 1 lines in another format"
+
+[[case]]
+name = "another kind of file"
+args = ["notes.txt"]
+files = { "notes.txt" = "hello\n" }
+status = 1
+stderr_contains = "notes.txt: no line looks like an access log entry"
+
+[[case]]
+name = "count that is not a number"
+args = ["access.log", "all"]
+status = 2
+stderr = "COUNT must be a positive whole number\n"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 2
+stderr = "usage: access-log-top.luau FILE [COUNT]\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: access-log-top.luau FILE [COUNT]\n"

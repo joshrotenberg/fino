@@ -1,0 +1,62 @@
+--!strict
+-- fino: script
+-- Replace a text in every file that matches a glob, and show the counts first.
+-- OLD and NEW are plain text, so dots and slashes need no escapes. Binary files, `.git` and
+-- bare repositories are skipped. Every file is read and checked before the first one is written.
+-- Exits with 1 when no file matches, and 2 for wrong usage.
+-- Usage: fino replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW
+-- Replaces: `grep -rlI --exclude-dir=.git --include='*.md' OLD docs | xargs sed -i 's/OLD/NEW/g'` (shell)
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local path = require("@fino/path")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+
+local write = argv[1] == "--write"
+if #argv ~= (if write then 5 else 4) then
+    process.exit(ctx, 2, "usage: replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW")
+end
+local directory, glob, old, new = table.unpack(argv, if write then 2 else 1)
+if old == "" then process.exit(ctx, 2, "OLD must not be empty") end
+-- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
+local function isGit(place: string, levels: number): boolean
+    local ok, head = pcall(fs.metadata, ctx, path.join(ctx, place, "HEAD"))
+    return path.basename(ctx, place) == ".git" or ok and head ~= nil and fs.metadata(ctx, path.join(ctx, place, "objects")) ~= nil
+        or levels > 0 and isGit(path.join(ctx, place, ".."), levels - 1)
+end
+
+local files = fs.glob(ctx, directory, glob)
+local plan: {{file: string, text: string, count: number}} = {}
+local total, git = 0, 0
+local known: {[string]: boolean} = {}
+for _, file in files do
+    local parent = path.dirname(ctx, file)
+    known[parent] = if known[parent] == nil then isGit(parent, 40) else known[parent]
+    local skip = known[parent] or string.find(`/{file}/`, "[/\\]%.git[/\\]") ~= nil
+    git += if skip then 1 else 0
+    -- Splitting at the old text and joining with the new one needs no pattern escapes.
+    local parts = if skip then {} else string.split(fs.read(ctx, file), old)
+    if #parts > 1 and string.find(table.concat(parts), "\0", 1, true) then
+        io.write_error_line(ctx, `skipped {file}: it is a binary file`)
+    elseif #parts > 1 then
+        if assert(fs.metadata(ctx, file)).readonly then
+            error(`{file} is read-only, so no file was changed`, 0)
+        end
+        table.insert(plan, {file = file, text = table.concat(parts, new), count = #parts - 1})
+        total += #parts - 1
+    end
+end
+if #files == 0 then
+    process.exit(ctx, 1, `no file in {directory} matches {glob}`)
+elseif git > 0 then
+    io.write_error_line(ctx, `skipped {git} files that belong to Git`)
+end
+for index, step in plan do
+    local ok, problem = pcall(function() if write then fs.write(ctx, step.file, step.text) end end)
+    if not ok then
+        error(`{string.match(tostring(problem), "[^\n]+")}\nonly the {index - 1} files above were changed`, 0)
+    end
+    io.write_line(ctx, `{step.file}: {step.count}`)
+end
+io.write_line(ctx, if write then `replaced {total} in {#plan} files` else `{total} to replace in {#plan} files (add --write)`)

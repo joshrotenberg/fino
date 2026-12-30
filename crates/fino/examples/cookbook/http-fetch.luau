@@ -3,15 +3,17 @@
 -- Fetch a URL, check the status and print one field of the JSON body.
 -- A string prints as text. Any other value prints as JSON.
 -- Usage: fino http-fetch.luau URL FIELD
+-- Replaces: `curl -fsS --max-time 10 URL | jq -r .name` (shell)
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
 local json = require("@fino/json")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
-local url = assert(argv[1], "usage: http-fetch.luau URL FIELD")
-local field = assert(argv[2], "usage: http-fetch.luau URL FIELD")
+local url = argv[1] or process.exit(ctx, 2, "usage: http-fetch.luau URL FIELD")
+local field = argv[2] or process.exit(ctx, 2, "usage: http-fetch.luau URL FIELD")
 
 local LIMIT = 16 * 1024 * 1024
 local status: number, body: string = 0, ""

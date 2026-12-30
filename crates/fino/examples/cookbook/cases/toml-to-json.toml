@@ -1,0 +1,56 @@
+job = "Text and data formats"
+
+[[case]]
+name = "sections, lists and dates"
+args = ["app.toml"]
+stdout_json = '{"name":"demo","released":"2026-01-02","ratio":0.5,"server":{"ports":[80,443]},"user":[{"id":1},{"id":2}]}'
+[case.files]
+"app.toml" = """
+name = "demo" # comment
+released = 2026-01-02
+ratio = 0.5
+[server]
+ports = [80, 443]
+[[user]]
+id = 1
+[[user]]
+id = 2
+"""
+
+[[case]]
+name = "empty file"
+args = ["app.toml"]
+files = { "app.toml" = "" }
+stdout = "{}\n"
+
+[[case]]
+name = "warns about an empty list"
+args = ["app.toml"]
+files = { "app.toml" = "[[user]]\ntags = []\n" }
+stdout_json = '{"user":[{"tags":{}}]}'
+stderr_contains = "warning: user.0.tags is empty and is written as {}"
+
+[[case]]
+name = "syntax error"
+args = ["app.toml"]
+files = { "app.toml" = "a = 1\nb = \n" }
+status = 1
+stderr_contains = "app.toml:2:"
+
+[[case]]
+name = "number that JSON does not have"
+args = ["app.toml"]
+files = { "app.toml" = "a = inf\n" }
+status = 1
+stderr_contains = "app.toml: runtime error: json.encode"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 2
+stderr = "usage: toml-to-json.luau FILE\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: toml-to-json.luau FILE\n"
