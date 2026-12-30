@@ -2,7 +2,7 @@
 
 Small scripts for everyday jobs, written against the public Fino API. Each one is a single file in strict mode. Run a script with `fino FILE` and check it with `fino check FILE`. The commands below assume a `fino` built with the `mcp` and `sqlite` features and this directory as the working directory. The last column names what you would otherwise use for the same job.
 
-A failed script exits with status 1 and prints the error with a stack traceback. The `platforms` and `commands` lists in [cases](cases) name the scripts that need a Unix system or a command on `PATH`.
+For wrong usage, a script says what is wrong on stderr, without a stack traceback, and exits with status 2. The header of a script that uses other statuses, such as a check or a wrapper around a command, lists them. Any other failure exits with status 1 and prints the error with a stack traceback. The `platforms` and `commands` lists in [cases](cases) name the scripts that need a Unix system or a command on `PATH`.
 
 [Add a script](cases/README.md) · [Integration test](../../tests/cookbook.rs) · [Friction notes in #195](https://github.com/joshrotenberg/fino/issues/195)
 

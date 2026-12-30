@@ -39,10 +39,10 @@ stderr_contains = "notes.txt:1: 1100000 characters without a space are too long 
 [[case]]
 name = "too many arguments"
 args = ["a", "b", "c"]
-status = 1
-stderr_contains = "usage: extract-emails.luau"
+status = 2
+stderr = "usage: extract-emails.luau FILE\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: extract-emails.luau FILE"
+status = 2
+stderr = "usage: extract-emails.luau FILE\n"

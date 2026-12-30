@@ -50,10 +50,10 @@ stderr_contains = "ci.yml:3:1: while parsing a flow sequence"
 [[case]]
 name = "too many arguments"
 args = ["a", "b", "c"]
-status = 1
-stderr_contains = "usage: yaml-to-json.luau"
+status = 2
+stderr = "usage: yaml-to-json.luau FILE\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: yaml-to-json.luau FILE"
+status = 2
+stderr = "usage: yaml-to-json.luau FILE\n"

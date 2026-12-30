@@ -8,8 +8,8 @@ stdout_json = '[{"a":1,"c":null},{"a":3}]'
 
 [[case]]
 name = "no fields"
-status = 1
-stderr_contains = "usage: json-reshape.luau"
+status = 2
+stderr = "usage: json-reshape.luau FIELD [FIELD ...] < input.json\n"
 
 [[case]]
 name = "array inside the array"

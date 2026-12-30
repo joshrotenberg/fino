@@ -32,13 +32,13 @@ FAIL  no-such-check 2>/dev/null (status 127)
 pass  echo tested
 """
 status = 1
-stderr_contains = "2 of 3 checks failed"
+stderr = "2 of 3 checks failed\n"
 stubs = { lint = 'echo "$1: 2 problems"; exit 4' }
 
 [[case]]
 name = "no checks"
-status = 1
-stderr_contains = "usage: check-all.luau"
+status = 2
+stderr = "usage: check-all.luau COMMAND_LINE ...\n"
 
 [[case]]
 name = "says that the checks do not get standard input"

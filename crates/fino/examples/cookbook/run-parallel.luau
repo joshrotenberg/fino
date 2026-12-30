@@ -2,6 +2,7 @@
 -- fino: script
 -- Run a command once for each line of standard input, N at a time, and report the failures.
 -- The line becomes the last argument. Output is shown when a run ends, so runs never mix.
+-- Exits with 1 when a run fails, and 2 for wrong usage.
 -- Usage: fino run-parallel.luau N COMMAND [ARG ...] < LINES
 -- Replaces: `xargs -P 4 -I{} gzip -k {} < files.txt` (shell)
 local host = require("@fino/host")
@@ -11,9 +12,9 @@ local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
 local usage = "usage: run-parallel.luau N COMMAND [ARG ...] < LINES"
-local limit = tonumber(argv[1]) or error(usage)
-assert(limit >= 1 and limit % 1 == 0, "N must be a positive whole number")
-assert(#argv >= 2, usage)
+local limit = tonumber(argv[1]) or process.exit(ctx, 2, usage)
+if limit < 1 or limit % 1 ~= 0 then process.exit(ctx, 2, "N must be a positive whole number") end
+if #argv < 2 then process.exit(ctx, 2, usage) end
 
 local items: {string} = {}
 for line in function() return io.read_line(ctx) end do
@@ -50,5 +51,5 @@ task.scope(ctx, function(scope)
     end
 end)
 if failed > 0 then
-    error(`{failed} of {#items} runs failed`, 0)
+    process.exit(ctx, 1, `{failed} of {#items} runs failed`)
 end

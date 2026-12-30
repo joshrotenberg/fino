@@ -62,7 +62,7 @@ setup = [
     ["git", "tag", "v1.2.3"],
 ]
 status = 1
-stderr_contains = "no commits since v1.2.3"
+stderr = "no commits since v1.2.3\n"
 
 [[case]]
 name = "outside a repository"

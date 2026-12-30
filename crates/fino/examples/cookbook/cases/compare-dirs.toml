@@ -9,7 +9,7 @@ files = { "a/x.txt" = "1", "a/sub/y.txt" = "2", "b/x.txt" = "1", "b/sub/y.txt" =
 name = "lists every difference in path order"
 args = ["old", "new"]
 status = 1
-stderr_contains = "4 differences"
+stderr = "4 differences\n"
 stdout = """
 only in new: added.txt
 differs: longer.txt
@@ -40,7 +40,7 @@ setup = [
 ]
 status = 1
 stdout = "differs: file\ndiffers: other\n"
-stderr_contains = "2 differences"
+stderr = "2 differences\n"
 
 [[case]]
 name = "missing directory"
@@ -51,5 +51,5 @@ stderr_contains = "nowhere"
 [[case]]
 name = "usage"
 args = ["a"]
-status = 1
-stderr_contains = "usage: compare-dirs.luau"
+status = 2
+stderr = "usage: compare-dirs.luau LEFT RIGHT\n"

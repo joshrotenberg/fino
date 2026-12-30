@@ -2,21 +2,23 @@
 -- fino: script
 -- Search the files below a directory for a text, and print path, line number and line.
 -- TEXT is plain text, not a pattern. Binary files, `.git` and `node_modules` are skipped. What
--- cannot be read is named on stderr and fails the script at the end. No match is not a failure.
+-- cannot be read is named on stderr, and the search goes on.
+-- Exits with 1 when nothing matches, and 2 for wrong usage or when something could not be read.
 -- Usage: fino search-files.luau TEXT [DIRECTORY]
 -- Replaces: `grep -rnIF --exclude-dir=.git --exclude-dir=node_modules TEXT .` (shell)
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local text = argv[1]
 if text == nil or text == "" or #argv > 2 then
-    error("usage: search-files.luau TEXT [DIRECTORY]", 0)
+    process.exit(ctx, 2, "usage: search-files.luau TEXT [DIRECTORY]")
 end
 
-local unreadable = 0
+local matches, unreadable = 0, 0
 -- Calls fs.read or fs.list, and gives a warning and nil when that fails.
 local function try<T>(read: (any, string) -> T, place: string): T?
     local ok, result = pcall(read, ctx, place)
@@ -35,6 +37,7 @@ local function searchFile(file: string)
     end
     for number, line in string.split(contents, "\n") do
         if string.find(line, text, 1, true) then
+            matches += 1
             io.write_line(ctx, `{file}:{number}:{string.gsub(line, "\r$", "")}`)
         end
     end
@@ -54,5 +57,7 @@ end
 
 searchDirectory(argv[2] or ".")
 if unreadable > 0 then
-    error(`{unreadable} files or directories could not be read`, 0)
+    process.exit(ctx, 2, `{unreadable} files or directories could not be read`)
+elseif matches == 0 then
+    process.exit(ctx, 1)
 end
