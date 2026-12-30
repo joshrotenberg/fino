@@ -32,6 +32,9 @@ literal "prompt"; $HOME')
         # Exercise concurrent stderr draining and a JSON event larger than a pipe read.
         awk 'BEGIN { for (i = 0; i < 20000; i++) printf "stderr line\n" }' >&2
         awk 'BEGIN { printf "{\"type\":\"fixture.ignored\",\"data\":\""; for(i = 0; i < 100000; i++) printf "x"; print "\"}" }'
+        if [ "$provider" = codex ]; then
+            printf '%s\n' '{"type":"error","message":"Reconnecting... 1/5 (fixture)"}'
+        fi
         printf '%s' "$answer"
         if [ -n "$done" ]; then printf '\n%s' "$done"; fi
         ;;

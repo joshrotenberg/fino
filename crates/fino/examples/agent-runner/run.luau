@@ -11,7 +11,7 @@ local task = require("@fino/task")
 type Provider = "claude" | "codex"
 type Request = {provider: Provider, prompt: string, timeout_ms: number, cwd: string?, executable: string}
 type Object = {[string]: unknown}
-type Stream = {text: string, completed: boolean, failed: boolean}
+type Stream = {text: string, completed: boolean, failed: boolean, reportedError: boolean}
 type Result = {provider: unknown, status: "ok" | "timeout" | "error", text: string, exit_code: unknown, error: unknown}
 
 local MAX_RECORD = 1024 * 1024
@@ -94,8 +94,11 @@ end
 local function readCodex(stream: Stream, event: Object): boolean
     if event.type == "turn.completed" then
         stream.completed = true
-    elseif event.type == "turn.failed" or event.type == "error" then
+    elseif event.type == "turn.failed" then
         stream.failed = true
+    elseif event.type == "error" then
+        -- Codex also emits this event while retrying. Wait for the turn outcome.
+        stream.reportedError = true
     elseif event.type == "item.completed" and not stream.completed and not stream.failed then
         local item = object(event.item)
         if not item or type(item.type) ~= "string" then
@@ -157,7 +160,7 @@ local function run(ctx: host.Context, request: Request): Result
         then {request.executable, "-p", "--output-format", "stream-json", "--verbose"}
         else {request.executable, "exec", "--json", "-"}
     local readEvent = if request.provider == "claude" then readClaude else readCodex
-    local stream: Stream = {text = "", completed = false, failed = false}
+    local stream: Stream = {text = "", completed = false, failed = false, reportedError = false}
     local result: Result = {provider = request.provider, status = "error", text = "", exit_code = json.null, error = json.null}
     local spawned = false
     local promptSent = false
@@ -207,7 +210,7 @@ local function run(ctx: host.Context, request: Request): Result
         end
     elseif outputError then
         result.error = outputError
-    elseif stream.failed then
+    elseif stream.failed or (stream.reportedError and not stream.completed) then
         result.error = "provider_failed"
     elseif exit and not exit.success then
         result.error = "child_exit"

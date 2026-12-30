@@ -29,7 +29,7 @@ A successful fixture run returns these fields. JSON key order is unspecified.
 {"provider":"codex","status":"ok","text":"fixture answer","exit_code":0,"error":null}
 ```
 
-- `status` is `ok`, `timeout`, or `error`. Success requires complete prompt transfer, a provider completion event and exit code zero.
+- `status` is `ok`, `timeout`, or `error`. Success requires complete prompt transfer, a provider completion event and exit code zero. A Codex reconnect event can precede a successful completion.
 - `text` holds the latest complete top-level assistant text seen so far, or an empty string. Claude's successful result supplies its final text. Codex supplies text in completed agent-message items. Intermediate text survives errors and deadlines. Incomplete JSON records at the deadline are discarded. A valid last record may end at EOF without a newline.
 - `exit_code` is the child's observed numeric exit code. It is null when the runner has no numeric exit code, including signal termination.
 - `error` is null on success and otherwise holds a code from the table below. `provider` is null for invalid requests.
