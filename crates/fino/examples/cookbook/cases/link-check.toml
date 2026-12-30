@@ -51,6 +51,25 @@ path = "/bold"
 path = "/query?a=1&b=2"
 
 [[case]]
+name = "more than eight links"
+args = ["a.md"]
+files = { "a.md" = "{http}/1 {http}/2 {http}/3 {http}/4 {http}/5 {http}/6 {http}/7 {http}/8 [{http}/9]" }
+status = 1
+stdout = "{http}/9: status 404\n"
+stderr_contains = "1 of 9 links are broken"
+http = [
+    { path = "/1" },
+    { path = "/2" },
+    { path = "/3" },
+    { path = "/4" },
+    { path = "/5" },
+    { path = "/6" },
+    { path = "/7" },
+    { path = "/8" },
+    { path = "/9", status = 404 },
+]
+
+[[case]]
 name = "a slow link does not hide the others"
 args = ["--timeout", "1", "a.md"]
 files = { "a.md" = "{http}/hangs {http}/gone {http}/fine" }
