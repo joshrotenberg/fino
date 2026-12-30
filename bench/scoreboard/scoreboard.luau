@@ -152,7 +152,7 @@ local function run_groups(run: measure.Run, groups: {Group})
     for _, group in groups do
         launch.log(run.ctx, `group {group.id}: {group.title}`)
         local began = os.clock()
-        local ok, failure = pcall(group.run, run)
+        local ok, failure = system.try(run.ctx, group.run, run)
         if not ok then
             io.write_error_line(run.ctx, tostring(failure))
             table.insert(run.problems, `group {group.id} stopped early: {text.failure_message(failure)}`)
@@ -195,16 +195,19 @@ local function measure_all(ctx: system.Context, scope: task.Scope, plan: Plan): 
         log("no runtime is present; nothing to measure")
         return 1
     end
-    if present[1].role ~= "fino" then
+    if #plan.selection.fino == 0 then
         log("no --fino binary given: the scoreboard will have no Fino column")
     end
 
-    fs.mkdir(ctx, plan.out, {parents = true})
+    -- An interrupted run leaves `--out` as it was, so a directory that does not
+    -- exist yet is made only when there are results to put into it.
     local work = `{plan.out}/work-{os.time()}-{system.process_id(ctx)}`
     if plan.keep_work then
-        fs.mkdir(ctx, work)
+        fs.mkdir(ctx, work, {parents = true})
     else
-        work = fs.temp_dir(ctx, scope, plan.out)
+        local parent = if system.is_directory(ctx, plan.out) then plan.out else plan.out:match("^(.*)/") or "/"
+        fs.mkdir(ctx, parent, {parents = true})
+        work = fs.temp_dir(ctx, scope, parent)
         watchman.protect(work)
     end
     local run: measure.Run = {
@@ -213,7 +216,7 @@ local function measure_all(ctx: system.Context, scope: task.Scope, plan: Plan): 
         stage = runtimes.stage_programs(ctx, `{HERE}/programs`, work, described), support = `{HERE}/support`,
         load = load.new(load.readings(ctx)), upstream_filter = plan.upstream_filter,
         unsupported = json.decode(fs.read(ctx, `{HERE}/programs/unsupported.json`)),
-        rows = {}, notes = {}, problems = {}, task_yields = {}, json_strictness = {},
+        rows = {}, notes = {}, problems = runtimes.missing(described), task_yields = {}, json_strictness = {},
     }
     for _, runtime in present do
         -- Ask each runtime which language version it embeds.
@@ -221,6 +224,9 @@ local function measure_all(ctx: system.Context, scope: task.Scope, plan: Plan): 
         if script ~= nil then
             local probe = runtimes.run(run.launcher, runtime, script, {}, plan.settings.timeout, run.stage)
             runtime.info.embeds = ((probe.values.version or ""):gsub("_", " "))
+            if probe.status ~= "ok" then
+                table.insert(run.problems, `{runtime.id}: the version probe {probe.status}: {probe.reason}`)
+            end
         end
     end
     run_groups(run, plan.groups)
@@ -269,13 +275,16 @@ local function measure_all(ctx: system.Context, scope: task.Scope, plan: Plan): 
         unexpected_failures = failures,
         problem_cells = found.cells,
     }
-    fs.write(ctx, `{plan.out}/results.json`, results_file.encode(results))
-    fs.write(ctx, `{plan.out}/index.html`, page.render(results))
+    local encoded, shown = results_file.encode(results), page.render(results)
+    system.check_interrupt(ctx)
+    fs.mkdir(ctx, plan.out, {parents = true})
+    fs.write(ctx, `{plan.out}/results.json`, encoded)
+    fs.write(ctx, `{plan.out}/index.html`, shown)
     log(`wrote {plan.out}/results.json and {plan.out}/index.html`)
     io.write_line(ctx, words.text_table(results))
     if #failures > 0 then
-        log(`{text.plural(#failures, "problem")} (failures and timeouts that manifest.json does not list for a pinned`
-            .. " runtime or the baseline, and listed failures that did not happen):")
+        log(`{text.plural(#failures, "problem")} (unavailable columns, failures and timeouts that manifest.json does not list for a`
+            .. " pinned runtime or the baseline, and listed failures that did not happen):")
         for _, failure in failures do
             log(`  {failure}`)
         end

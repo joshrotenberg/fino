@@ -527,7 +527,7 @@ local function runtime_table(results: types.Results): string
         local embedded = runtime.embeds or ""
         local reported = escape(runtime.reported_version or "")
             .. (if embedded ~= "" then small(escape(embedded)) else "")
-        local state = if runtime.status == "present" then "present" else `unavailable: {escape(runtime.reason or "")}`
+        local state = if runtime.status == "present" then "present" else `{runtime.status}: {escape(runtime.reason or "")}`
         local name = if runtime.role == "fino" then `Fino ({runtime.label})` else runtime.name
         table.insert(lines, tr(td(escape(name)), td(escape(runtime.role)), td(escape(runtime.version or "")),
             td(reported), td(where), td(state)))

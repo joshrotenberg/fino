@@ -8,6 +8,7 @@ local measure = require("../measure")
 local ordered = require("../ordered-json")
 local rows = require("../rows")
 local runtimes = require("../runtimes")
+local system = require("../system")
 local text = require("../text")
 local types = require("../types")
 
@@ -196,7 +197,7 @@ local function group(run: measure.Run)
             reps = settings.reps,
             timeout = settings.timeout,
             check = function(runtime)
-                local ok, produced = pcall(function()
+                local ok, produced = system.try(ctx, function()
                     return json.decode(fs.read(ctx, output_of(runtime)))
                 end)
                 if not ok then

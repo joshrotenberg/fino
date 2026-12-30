@@ -19,6 +19,34 @@ local function is_running(ctx: system.Context, pid: number): boolean
     return state ~= nil and state ~= "Z"
 end
 
+-- Start tests/long_run.luau, stop it with a signal when its program runs, and
+-- check that the program ends and the harness's directory in `work` goes away.
+local function stop_harness(ctx: system.Context, signal: process.SignalName, session: string)
+    support.with_directory(ctx, function(directory)
+        fs.mkdir(ctx, `{directory}/work`)
+        local pid = 0
+        task.scope(ctx, function(scope)
+            local child = process.spawn(ctx, scope,
+                {system.own_binary(ctx), `{support.HERE}/tests/long_run.luau`, directory, session})
+            child.close_stdin()
+            local waited = 0
+            while pid == 0 and waited < 20 do
+                waited += scope.wait(0.02)
+                pid = tonumber(system.read_if_present(ctx, `{directory}/pid`) or "") or 0
+            end
+            assert(pid > 0, "the program did not start")
+            child.signal(signal)
+            child.wait()
+            waited = 0
+            while (is_running(ctx, pid) or #fs.list(ctx, `{directory}/work`) > 0) and waited < 5 do
+                waited += scope.wait(0.02)
+            end
+        end)
+        assert(not is_running(ctx, pid), `{signal}, {session} session: the program still runs`)
+        assert(#fs.list(ctx, `{directory}/work`) == 0, `{signal}, {session} session: the directory is still there`)
+    end)
+end
+
 return {
     ["the values of a program that worked"] = function(ctx)
         local outcome = run(ctx, "echo 'seconds=1.5 done=3'; echo note=x >&2")
@@ -56,29 +84,12 @@ return {
     end,
 
     -- SIGTERM ends Fino without its cleanup; the guard is the shell that does it.
-    ["a killed harness leaves no program and no directory"] = function(ctx)
-        support.with_directory(ctx, function(directory)
-            fs.mkdir(ctx, `{directory}/work`)
-            local pid = 0
-            task.scope(ctx, function(scope)
-                local child = process.spawn(ctx, scope, {system.own_binary(ctx), `{support.HERE}/tests/long_run.luau`, directory})
-                child.close_stdin()
-                local waited = 0
-                while pid == 0 and waited < 20 do
-                    waited += scope.wait(0.02)
-                    pid = tonumber(system.read_if_present(ctx, `{directory}/pid`) or "") or 0
-                end
-                assert(pid > 0, "the program did not start")
-                child.signal("KILL")
-                child.wait()
-                waited = 0
-                while (is_running(ctx, pid) or system.exists(ctx, `{directory}/work`)) and waited < 20 do
-                    waited += scope.wait(0.02)
-                end
-            end)
-            assert(not is_running(ctx, pid), "the program still runs")
-            assert(not system.exists(ctx, `{directory}/work`), "the directory is still there")
-        end)
+    ["a harness that is stopped leaves no program and no directory"] = function(ctx)
+        for _, signal in {"INT", "TERM", "KILL"} :: {process.SignalName} do
+            for _, session in {"shared", "own"} do
+                stop_harness(ctx, signal, session)
+            end
+        end
     end,
 
     ["a program in a session of its own reports its status and ends with the harness's TERM"] = function(ctx)

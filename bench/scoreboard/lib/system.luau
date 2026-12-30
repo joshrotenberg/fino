@@ -6,9 +6,29 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local path = require("@fino/path")
 local process = require("@fino/process")
+local task = require("@fino/task")
 local text = require("./text")
 
 export type Context = host.Context
+
+-- Raise the pending Ctrl-C, if there is one. Fino keeps the request until the
+-- script ends and delivers it whenever a task waits; writing a file is not
+-- such a moment.
+local function check_interrupt(ctx: Context)
+    task.scope(ctx, function(scope)
+        scope.wait(0)
+    end)
+end
+
+-- `pcall` for work whose failure is a result. `pcall` also catches Ctrl-C and
+-- the deadline of the whole evaluation, which are none: they are raised again.
+local function try<A..., R...>(ctx: Context, body: (A...) -> R..., ...: A...): (boolean, any)
+    local ok, result = pcall(body :: any, ...)
+    if not ok then
+        check_interrupt(ctx)
+    end
+    return ok, result
+end
 
 -- Run a command that must succeed and return its standard output.
 local function capture(ctx: Context, argv: {string}, input: string?): string
@@ -145,7 +165,7 @@ local function raise_open_file_limit(ctx: Context)
 end
 
 return {
-    capture = capture, read_if_present = read_if_present, exists = exists, is_directory = is_directory,
+    check_interrupt = check_interrupt, try = try, capture = capture, read_if_present = read_if_present, exists = exists, is_directory = is_directory,
     remove = remove, absolute = absolute, is_executable = is_executable, which = which, process_id = process_id,
     own_binary = own_binary,
     sha256_file = sha256_file, load_averages = load_averages, cores = cores,

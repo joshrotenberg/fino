@@ -25,14 +25,11 @@ local MERGED = 'exec "$@" 2>&1 </dev/null'
 -- between processes (sched_autogroup). Fino starts every child in the
 -- harness's session, so a server and the client that loads it would get one
 -- share together on a machine that is busy with other work. This runs a program
--- in a session of its own. `setsid` keeps the process id because a background
--- job of `sh` leads no process group. The program is then outside the group
--- that the harness stops, so the shell passes TERM on.
+-- in a session of its own. It is then outside the process group that the
+-- harness stops, so the kernel is asked to kill it when its shell ends.
 local OWN_SESSION = [[
-setsid "$@" &
-program=$!
-trap 'kill -s TERM "$program"' TERM
-wait "$program"
+setsid setpriv --pdeathsig KILL "$@" &
+wait "$!"
 ]]
 
 local function own_session(argv: {string}): {string}
@@ -67,17 +64,23 @@ local function tail(launcher: Launcher, output: string, limit: number?): string
     return text.excerpt(scrubbed(launcher, output), limit or 300)
 end
 
+-- The shell does nothing until the harness sends it a line. That comes after
+-- the guard knows its group, so a harness that is killed in between leaves no
+-- program: the pipe closes and the shell ends.
+local WAIT = "read -r go || exit\n"
+
 -- Run `body` with a child that a line of shell starts. The child's process
 -- group is stopped when `body` returns.
 local function with_child(launcher: Launcher, source: string, argv: {string}, options: process.SpawnOptions?,
     body: (task.Scope, process.Child) -> ())
     local group = 0
     local ok, failure = pcall(task.scope, launcher.ctx, function(scope: task.Scope)
-        local child = process.spawn_shell(launcher.ctx, scope, source, argv, options)
+        local child = process.spawn_shell(launcher.ctx, scope, WAIT .. source, argv, options)
         group = child.pid
         if launcher.guard ~= nil then
             launcher.guard.started(group)
         end
+        child.write("\n")
         child.close_stdin()
         body(scope, child)
         scope.cancel()

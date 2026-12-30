@@ -111,10 +111,11 @@ end
 -- Leave a file at `target` whose SHA-256 is `sha256`, or return why not.
 local function download(cache: Cache, url: string, target: string, sha256: string): string?
     local ctx = cache.ctx
-    if system.exists(ctx, target) and system.sha256_file(ctx, target) == sha256 then
+    local cached = if system.exists(ctx, target) then system.sha256_file(ctx, target) else nil
+    if cached == sha256 then
         return nil
     elseif cache.offline then
-        return not_cached(url)
+        return if cached then `{mismatch(url, sha256, cached)}, from the cache` else not_cached(url)
     end
     cache.log(`fetch {url}`)
     return with_temporary(cache, dirname(target), function(directory): string?
@@ -173,8 +174,11 @@ local function tree_entries(ctx: system.Context, root: string): {Entry}
 end
 
 -- What makes an unpacked tree unsafe to use: anything but files, directories
--- and links that stay inside it.
+-- and links that stay inside it. A link is read twice: as its text says, which
+-- also holds after the tree is renamed, and as the system follows it, because
+-- its text can lead through another link.
 local function tree_problem(ctx: system.Context, root: string): string?
+    local links: {string} = {}
     for _, entry in tree_entries(ctx, root) do
         if entry.kind == "l" then
             local depth = select(2, entry.path:gsub("/", ""))
@@ -186,8 +190,17 @@ local function tree_problem(ctx: system.Context, root: string): string?
             if not inside then
                 return `refusing the link {entry.path} to {entry.target}`
             end
+            table.insert(links, entry.path)
         elseif entry.kind ~= "f" then
             return `refusing the special file {entry.path}`
+        end
+    end
+    local home = text.trim(system.capture(ctx, {"realpath", "--", root}))
+    local followed = system.capture(ctx, {"sh", "-c", 'cd "$1" && xargs -0 -r realpath -m -z --', "sh", root},
+        table.concat(links, "\0")):split("\0")
+    for index, link in links do
+        if followed[index] ~= home and not text.starts_with(followed[index] or "", `{home}/`) then
+            return `refusing the link {link}: it leads out of the archive`
         end
     end
     return nil
@@ -291,21 +304,25 @@ local function build(cache: Cache, id: string, command: {string}, directory: str
 end
 
 -- Return the path of a verified runtime binary, downloading it when needed, or
--- nil and the reason it cannot be had.
-local function fetch_runtime(cache: Cache, id: string, spec: types.RuntimeSpec): (string?, string?)
+-- nil, the reason it cannot be had, and whether that was asked for: the
+-- manifest says there is none, or `--offline` was given and the cache has
+-- nothing of it.
+local function fetch_runtime(cache: Cache, id: string, spec: types.RuntimeSpec): (string?, string?, boolean?)
     local ctx, asset = cache.ctx, spec.asset
     if spec.unavailable ~= nil or asset == nil then
-        return nil, spec.unavailable or "the manifest has no asset"
+        return nil, spec.unavailable or "the manifest has no asset", true
     end
     local home = `{cache.directory}/runtimes/{id}`
     local archive = `{home}/download/{basename(asset.url)}`
     local tree = runtime_root(cache.directory, id, asset)
     local binary = `{tree}/{asset.binary}`
     if system.exists(ctx, binary) and tree_intact(ctx, tree) then
-        return binary, nil
+        return binary, nil, nil
     end
     if system.exists(ctx, tree) then
         cache.log(`{id}: the unpacked tree has no matching digest record; unpacking the archive again`)
+    elseif cache.offline and not system.exists(ctx, archive) then
+        return nil, not_cached(asset.url), true
     end
     local problem = download(cache, asset.url, archive, asset.sha256) or with_temporary(cache, home, function(directory): string?
         local partial = `{directory}/tree`
@@ -324,9 +341,9 @@ local function fetch_runtime(cache: Cache, id: string, spec: types.RuntimeSpec):
         return nil
     end)
     if problem ~= nil then
-        return nil, problem
+        return nil, problem, false
     end
-    return binary, nil
+    return binary, nil, nil
 end
 
 -- Return the path of a verified data file, or nil and the reason.

@@ -17,7 +17,7 @@ local GNU_TIME = "/usr/bin/time"
 
 -- What is wrong with the hello script: it must print its line and nothing else.
 local function greeting_problem(run: measure.Run, runtime: types.Runtime, argv: {string}): string?
-    local ok, result = pcall(process.run, run.ctx, argv, {
+    local ok, result = system.try(run.ctx, process.run, run.ctx, argv, {
         cwd = run.stage, env = runtimes.environment(runtime.env), timeout_ms = run.settings.timeout * 1000,
     } :: process.RunOptions)
     if not ok then

@@ -94,7 +94,11 @@ return {
     end,
 
     ["a run that cannot show the list fails"] = function()
-        same(wrong(results({}, {rows = {}}), 0), {"tasks-1000000: the row was not measured"})
+        local empty = "results.json has no rows: the run measured nothing"
+        same(wrong(results({}, {rows = {}}), 0), {empty, "tasks-1000000: the row was not measured"})
+        same(wrong(results({}, {rows = {}}), 0, {}), {empty})
+        same(wrong(results({TIMEOUT}, {others = {"lute: unavailable: SHA-256 mismatch"}}), 1),
+            {"new: lute: unavailable: SHA-256 mismatch"})
         same(wrong(results({TIMEOUT}), 1, nil, "nightly"), {"the run has no Fino column labelled nightly"})
         contains(wrong(results({}, {baseline = true}), 0, {})[1], "--baseline")
         contains(wrong(results({}), 2, {})[1], "exited 2")

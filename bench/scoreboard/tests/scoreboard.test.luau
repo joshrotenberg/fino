@@ -8,6 +8,7 @@ local fetch = require("../lib/fetch")
 local fs = require("@fino/fs")
 local http = require("../lib/groups/http")
 local json = require("../lib/ordered-json")
+local known_main = require("../known_main")
 local measure = require("../lib/measure")
 local process = require("@fino/process")
 local results_file = require("../lib/results")
@@ -16,6 +17,7 @@ local runtimes = require("../lib/runtimes")
 local scoreboard = require("../scoreboard")
 local support = require("./support")
 local system = require("../lib/system")
+local task = require("@fino/task")
 local test = require("@fino/test")
 local types = require("../lib/types")
 
@@ -67,6 +69,7 @@ type Options = {
     group: ((measure.Run) -> ())?,
     asked: {string}?,
     runtimes: {string}?,
+    prepare: ((ctx: system.Context, directory: string, manifest: types.Manifest) -> ())?, -- changes the setup
 }
 type Ended = {status: number, results: types.Results?, log: string}
 
@@ -84,6 +87,9 @@ local function run(real: any, outcomes: Outcomes, given: Options?): Ended
             lune = pin(ctx, cache, "lune", "echo version=1"), zune = pin(ctx, cache, "zune", "echo version=1"),
         } :: {[string]: types.RuntimeSpec}, {"lune", "zune"})
         shipped.expected_failures = options.entries or ENTRIES
+        if options.prepare ~= nil then
+            options.prepare(ctx, directory, shipped)
+        end
         local function fixed(measured: measure.Run)
             local row = measure.add_row(measured, rows.new("tasks-1000000", "tasks", "Spawn 1,000,000 tasks", "s", "lower"))
             row.judge = options.judge
@@ -197,6 +203,60 @@ return {
         same(failures(ended), {"group tasks stopped early: wrk went away"})
     end,
 
+    -- `resolve` in lib/runtimes.luau: a column that should be there and is not
+    -- fails the run; one that was left out on purpose is only reported.
+    ["a column that cannot run is a problem"] = function(ctx)
+        local outcomes: Outcomes = {["fino-main"] = samples(1, 1.1), ["fino-candidate"] = samples(1, 1.1), lune = samples(2, 2.1)}
+        local function problem(prepare: (system.Context, string, types.Manifest) -> ()): string
+            local ended = run(ctx, outcomes, {entries = {}, prepare = prepare})
+            test.equal(ended.status, 1)
+            test.equal(#failures(ended), 1)
+            local results = assert(ended.results)
+            local judged = select(2, known_main.judge(results, {}, "main", ended.status)) :: any
+            assert(#judged > 0, "the nightly check accepts it")
+            contains(ended.log, "is unavailable: ")
+            return failures(ended)[1]
+        end
+        contains(problem(function(quiet, directory)
+            fs.remove_file(quiet, `{directory}/b`)
+        end), "fino-candidate: unavailable: not an executable file")
+        contains(problem(function(quiet, directory)
+            executable(quiet, `{directory}/b`, "echo no such option; exit 64")
+        end), "fino-candidate: unavailable: --version: exit 64: no such option")
+        contains(problem(function(quiet, directory)
+            fs.write(quiet, `{directory}/b`, "#!/nonexistent/interpreter\n")
+        end), "fino-candidate: unavailable: --version: does not start: ")
+        contains(problem(function(quiet, directory, manifest)
+            local asset = assert(manifest.runtimes.zune.asset)
+            asset.sha256 = ("0"):rep(64)
+            fs.mkdir(quiet, `{directory}/cache/runtimes/zune/download`)
+            fs.write(quiet, `{directory}/cache/runtimes/zune/download/zune.zip`, "other bytes")
+        end), "zune: unavailable: SHA-256 mismatch")
+        contains(problem(function(_, _, manifest)
+            manifest.runtimes.zune.version, manifest.runtimes.zune.version_command = "9.9", {"{bin}", "--version"}
+        end), 'zune: unavailable: binary reports "version=1", manifest pins "9.9"')
+    end,
+
+    ["a runtime left out on purpose is reported and is no problem"] = function(ctx)
+        local outcomes: Outcomes = {["fino-main"] = samples(1, 1.1), ["fino-candidate"] = samples(1, 1.1), lune = samples(2, 2.1)}
+        local function reason(options: Options): string
+            options.entries = {}
+            local ended = run(ctx, outcomes, options)
+            test.equal(ended.status, 0)
+            local info = assert(ended.results).runtimes[4]
+            test.equal(info.id, "zune")
+            test.equal(info.status, "left out")
+            return info.reason :: string
+        end
+        test.equal(reason({runtimes = {"lune"}}), "not named by --runtimes")
+        contains(reason({prepare = function(quiet, directory)
+            system.remove(quiet, `{directory}/cache/runtimes/zune`)
+        end}), "not in the cache and --offline was given")
+        test.equal(reason({prepare = function(_, _, manifest)
+            manifest.runtimes.zune.unavailable = "no build for this platform"
+        end}), "no build for this platform")
+    end,
+
     ["a Fino binary replaced during the run exits one"] = function(ctx)
         local ended = run(ctx, {}, {entries = {}, group = function(measured)
             local row = measure.add_row(measured, rows.new("tasks-1000000", "tasks", "Tasks", "s", "lower"))
@@ -275,6 +335,66 @@ return {
         end)
     end,
 
+    -- Ctrl-C while a program runs: there is no result, whatever was measured.
+    ["an interrupted run leaves --out as it was"] = function(ctx)
+        support.with_directory(ctx, function(directory)
+            executable(ctx, `{directory}/slow`, `case $1 in *tasks*) echo $$ >{directory}/pid; exec sleep 60 ;; esac`)
+            for _, out in {"old", "new"} do
+                if out == "old" then
+                    fs.mkdir(ctx, `{directory}/old`)
+                    fs.write(ctx, `{directory}/old/results.json`, "before")
+                end
+                local printed = ""
+                task.scope(ctx, function(scope)
+                    local child = process.spawn_shell(ctx, scope, 'exec "$@" 2>&1', {
+                        system.own_binary(ctx), `{support.HERE}/scoreboard.luau`, "--fino", `a={directory}/slow`, "--only",
+                        "tasks,io", "--runtimes", "lune", "--offline", "--cache", `{directory}/cache`, "--quick",
+                        "--out", `{directory}/{out}`,
+                    })
+                    child.close_stdin()
+                    local waited = 0
+                    while not system.exists(ctx, `{directory}/pid`) and waited < 20 do
+                        waited += scope.wait(0.02)
+                    end
+                    child.signal("INT")
+                    for chunk in child.read_stdout do
+                        printed ..= chunk
+                    end
+                    test.equal(child.wait().status, 130)
+                end)
+                fs.remove_file(ctx, `{directory}/pid`)
+                support.lacks(printed, "failed")
+                support.lacks(printed, "wrote ")
+                support.lacks(printed, "group io") -- it stops at once
+            end
+            same(support.names_in(ctx, `{directory}/old`), {"results.json"})
+            test.equal(fs.read(ctx, `{directory}/old/results.json`), "before")
+            same(support.names_in(ctx, directory), {"old", "slow"}) -- no `new`, no scratch directory
+        end)
+    end,
+
+    -- Whatever catches Ctrl-C on the way, nothing is written after it.
+    ["an interrupt that a group swallows still stops the run"] = function(ctx)
+        support.with_directory(ctx, function(directory)
+            local manifest: types.Manifest = support.read_json(ctx, "manifest.json")
+            manifest.runtimes = {lune = pin(ctx, `{directory}/cache`, "lune", "echo version=1")}
+            manifest.expected_failures = {}
+            fs.write(ctx, `{directory}/manifest.json`, json.encode(manifest, 1))
+            task.scope(ctx, function(scope)
+                local child = process.spawn(ctx, scope,
+                    {system.own_binary(ctx), `{support.HERE}/tests/deaf_run.luau`, directory})
+                child.close_stdin()
+                local waited = 0
+                while not system.exists(ctx, `{directory}/ready`) and waited < 20 do
+                    waited += scope.wait(0.02)
+                end
+                child.signal("INT")
+                test.equal(child.wait().status, 130)
+            end)
+            same(support.names_in(ctx, directory), {"cache", "manifest.json", "ready"})
+        end)
+    end,
+
     -- The real command and its real tasks group, with one Fino column that is
     -- a shell script and no pinned runtime.
     ["the process measures, writes its files and exits with the verdict"] = function(ctx)
@@ -286,7 +406,7 @@ return {
                 executable(ctx, `{directory}/fake`, source)
                 local status, printed = fino(ctx, "--fino", `a={directory}/fake`, "--only", "tasks", "--runtimes", "lune",
                     "--offline", "--cache", `{directory}/cache`, "--out", `{directory}/out`, "--quick")
-                contains(printed, "lune is unavailable: not in the cache")
+                contains(printed, "lune is left out: not in the cache")
                 same(support.names_in(ctx, `{directory}/out`), {"index.html", "results.json"})
                 return status, json.decode(fs.read(ctx, `{directory}/out/results.json`))
             end

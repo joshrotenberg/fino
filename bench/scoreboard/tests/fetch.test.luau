@@ -101,6 +101,20 @@ return {
         test.equal(fetch.held_back("bench/a", {prefix = "", threshold = 256}), true)
     end,
 
+    -- The digests were computed with another tool. A rule that is changed in the
+    -- manifest or in the code gives another answer for one of these names.
+    ["the shipped rule holds back what it always did"] = function(ctx)
+        local rule = support.read_json(ctx, "manifest.json").held_back
+        test.equal(rule.prefix, RULE.prefix)
+        test.equal(rule.threshold, RULE.threshold)
+        test.equal(fetch.held_back("bench/tests/sample42.lua", rule), true) -- the first byte is 0x32
+        test.equal(fetch.held_back("bench/tests/sample82.lua", rule), false) -- 0x33
+        test.equal(fetch.held_back("bench/tests/sample326.lua", rule), false) -- 0xff
+        local readme = support.read(ctx, "README.md")
+        support.contains(readme, `sha256("{rule.prefix}" + path)`)
+        support.contains(readme, "below `0x33`")
+    end,
+
     ["the filter picks members by name"] = function()
         local names = programs()
         local held, kept = divided(names)
@@ -263,6 +277,13 @@ return {
                 support.contains(fetch.tree_problem(ctx, `{directory}/tree`), `refusing the link lib/bad to {target}`)
                 fs.remove_file(ctx, `{directory}/tree/lib/bad`)
             end
+            -- Each text alone stays inside; followed through the first link, the second does not.
+            fs.mkdir(ctx, `{directory}/tree/d`)
+            fs.symlink(ctx, "..", `{directory}/tree/d/e`)
+            test.equal(fetch.tree_problem(ctx, `{directory}/tree`), nil)
+            fs.symlink(ctx, "d/e/..", `{directory}/tree/out`)
+            support.contains(fetch.tree_problem(ctx, `{directory}/tree`), "refusing the link out: it leads out")
+            fs.remove_file(ctx, `{directory}/tree/out`)
             system.capture(ctx, {"mkfifo", `{directory}/tree/pipe`})
             support.contains(fetch.tree_problem(ctx, `{directory}/tree`), "refusing the special file pipe")
         end)
@@ -308,6 +329,19 @@ return {
             fs.write(ctx, assert(binary), "#!/bin/sh\necho changed\n") -- the archive is unpacked again
             test.equal((fetch.fetch_runtime(cache, "tool", spec)), binary)
             test.equal(system.capture(ctx, {assert(binary)}), "tool 1.0\n")
+            -- With --offline a runtime the cache does not have is left out. One it has with other bytes is not.
+            local _, reason, left_out = fetch.fetch_runtime(cache, "other", spec)
+            support.contains(reason, "not in the cache and --offline was given")
+            test.equal(left_out, true)
+            local pinned = assert(spec.asset)
+            pinned.sha256 = ("0"):rep(64)
+            _, reason, left_out = fetch.fetch_runtime(cache, "tool", spec)
+            support.contains(reason, "SHA-256 mismatch")
+            test.equal(left_out, false)
+            spec.unavailable = "no build for this platform"
+            _, reason, left_out = fetch.fetch_runtime(cache, "tool", spec)
+            test.equal(reason, "no build for this platform")
+            test.equal(left_out, true)
             test.equal(json.encode(support.names_in(ctx, `{cache.directory}/runtimes/tool`), 0):find(".fino", 1, true), nil)
         end)
     end,

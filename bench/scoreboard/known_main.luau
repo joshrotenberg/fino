@@ -110,6 +110,9 @@ local function judge(results: types.Results, known: {Known}, label: string, exit
     if exit_status ~= 0 and exit_status ~= 1 then
         table.insert(wrong, `scoreboard.luau exited {exit_status}: the run itself did not work`)
     end
+    if #(results.rows or {}) == 0 then
+        table.insert(wrong, "results.json has no rows: the run measured nothing")
+    end
     local measured: {[string]: boolean} = {}
     for _, row in results.rows or {} do
         measured[row.id] = row.cells[id] ~= nil

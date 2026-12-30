@@ -164,7 +164,7 @@ local function serve_once(run: measure.Run, runtime: types.Runtime, wanted: Load
         -- rather than a bare connection: a probe that connects and hangs up is
         -- enough to bring some servers down.
         local deadline = os.clock() + 10
-        while not pcall(get, ctx, port, "plaintext", 2) do
+        while not system.try(ctx, get, ctx, port, "plaintext", 2) do
             local code = exited()
             if code ~= nil then
                 return `server exited with {code}: {output()}`
@@ -215,10 +215,10 @@ local function serve_once(run: measure.Run, runtime: types.Runtime, wanted: Load
     local argv = {log_file}
     local command = runtimes.argv(runtime, wanted.script, {port})
     table.move(command, 1, #command, 2, argv)
-    local ok, failure = pcall(launch.with_child, run.launcher, 'log=$1; shift; exec "$@" >"$log" 2>&1 </dev/null', argv,
+    local ok, failure = system.try(ctx, launch.with_child, run.launcher, 'log=$1; shift; exec "$@" >"$log" 2>&1 </dev/null', argv,
         {cwd = run.stage, env = runtimes.environment(runtime.env)} :: process.SpawnOptions,
         function(scope: task.Scope, child: process.Child)
-            local served, result = pcall(serve, scope, child)
+            local served, result = system.try(ctx, serve, scope, child)
             problem = if served then result :: string? else text.failure_message(result)
             launch.stop(scope, child, function()
                 return exit ~= nil

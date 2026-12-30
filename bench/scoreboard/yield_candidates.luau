@@ -224,7 +224,7 @@ local function measure_candidates(ctx: system.Context, scope: task.Scope, given:
         small = counts[1], large = counts[2], runs = given.runs or 7, large_runs = given.large_runs or 3,
         timeout = given.timeout or 120,
     }
-    local wrong: {string} = {}
+    local wrong: {string} = runtimes.missing(described)
     local recorded: {[string]: boolean} = {}
     local lines = {
         "| Runtime | Yield | Other tasks run | Due timer runs | A lone yield takes |"
@@ -262,6 +262,7 @@ local function measure_candidates(ctx: system.Context, scope: task.Scope, given:
     end
     io.write_line(ctx, table.concat(lines, "\n"))
     if given.record then
+        system.check_interrupt(ctx)
         fs.write(ctx, YIELDS, json.encode(entries, 2) .. "\n")
         log(`recorded in {YIELDS}`)
     end
