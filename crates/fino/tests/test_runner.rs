@@ -242,6 +242,9 @@ return {
         differs({a = {1, 2, 3}}, {a = {1, 2}}, ".a[3]: expected nil (nil), got 3 (number)")
         differs({a = 1}, {a = 1, ["b c"] = 2}, [[["b c"]: expected 2 (number), got nil (nil)]])
         differs({["x\ny"] = 1}, {["x\ny"] = 2}, [[["x\ny"]: expected 2 (number), got 1 (number)]])
+        -- Number keys outside the array part.
+        differs({1, 2, [1.5] = 1}, {1, 2, [1.5] = 2}, "[1.5]: expected 2 (number), got 1 (number)")
+        differs({1, [0] = 1}, {1, [0] = 2}, "[0]: expected 2 (number), got 1 (number)")
         differs({[true] = 1}, {[true] = 2}, "[true]: expected 2 (number), got 1 (number)")
         contains(message(json.decode('{"a":null}'), {}), ".a: expected nil (nil), got ")
         contains(message({}, 1), "expected 1 (number), got table: ")
@@ -276,6 +279,9 @@ return {
             return first
         end
         test.equal(long_ring(300), long_ring(301))
+        -- One table compared with two others is compared with each of them.
+        local both = {1}
+        differs({a = both, b = both}, {a = {1}, b = {2}}, ".b[1]: expected 2 (number), got 1 (number)")
         local function shared(leaf: number): any
             local node: any = {leaf}
             for _ = 1, 60 do
