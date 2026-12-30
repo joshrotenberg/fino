@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use mlua::{AnyUserData, Lua, MultiValue, Table, Value};
 
-use crate::InterruptHandle;
+use crate::{InterruptHandle, ScriptExit, seconds};
 
 const DEFAULT_OUTPUT: usize = 1024 * 1024;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -16,6 +16,7 @@ enum Operation {
     Spawn,
     Pipeline,
     Pty,
+    Exit,
     #[cfg(not(unix))]
     ParentId,
     Alive,
@@ -28,6 +29,7 @@ impl Operation {
             Self::Spawn => "ctx.process.spawn",
             Self::Pipeline => "ctx.process.pipeline",
             Self::Pty => "ctx.process.spawn_pty",
+            Self::Exit => "ctx.process.exit",
             #[cfg(not(unix))]
             Self::ParentId => "ctx.process.parent_id",
             Self::Alive => "ctx.process.alive",
@@ -179,12 +181,15 @@ impl Request {
                     }
                     request.limit = limit as usize;
                 }
-                "timeout_ms" if op == Operation::Run => match value {
-                    Value::Integer(ms) if ms > 0 => {
-                        request.timeout = Some(Duration::from_millis(ms as u64));
-                    }
-                    _ => return Err(op.invalid("timeout_ms must be a positive integer")),
-                },
+                "timeout" if op == Operation::Run => {
+                    let timeout = seconds::positive(&value).ok_or_else(|| {
+                        op.invalid("timeout must be a finite number of seconds greater than 0")
+                    })?;
+                    request.timeout = Some(timeout);
+                }
+                "timeout_ms" if op == Operation::Run => {
+                    return Err(op.invalid(seconds::REPLACED));
+                }
                 "stdout" if op == Operation::Run => {
                     request.stdout = OutputMode::parse(value, "stdout")?
                 }
@@ -336,6 +341,7 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
     let run_interrupt = interrupt.clone();
     let spawn_interrupt = interrupt.clone();
     let pipeline_interrupt = interrupt.clone();
+    let exit_interrupt = interrupt.clone();
     module.raw_set(
         "run",
         lua.create_function(move |lua, args: MultiValue| {
@@ -376,6 +382,12 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
             },
         )?,
     )?;
+    module.raw_set(
+        "exit",
+        lua.create_function(move |_, (status, message): (Value, Value)| {
+            Err::<(), _>(exit_interrupt.exit(script_exit(status, message)?))
+        })?,
+    )?;
     module.raw_set("id", lua.create_function(|_, ()| Ok(std::process::id()))?)?;
     module.raw_set("parent_id", lua.create_function(|_, ()| parent_id())?)?;
     module.raw_set(
@@ -383,6 +395,23 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
         lua.create_function(|_, pid: Value| process_alive(process_id(&pid)?))?,
     )?;
     Ok(module)
+}
+
+fn script_exit(status: Value, message: Value) -> mlua::Result<ScriptExit> {
+    let op = Operation::Exit;
+    let status = match status {
+        Value::Integer(status) => u8::try_from(status).ok(),
+        // Negative zero arrives as a float.
+        Value::Number(0.0) => Some(0),
+        _ => None,
+    }
+    .ok_or_else(|| op.invalid("status must be an integer between 0 and 255"))?;
+    let message = match message {
+        Value::Nil => None,
+        Value::String(message) => Some(message.as_bytes().to_vec()),
+        _ => return Err(op.invalid("message must be a string")),
+    };
+    Ok(ScriptExit::new(status, message))
 }
 
 /// The upper bound is a POSIX `pid_t` and a Windows process id respectively.
@@ -556,10 +585,19 @@ mod unix {
         if remaining.is_zero() {
             return Err(ProcessError::new(
                 "timeout",
-                format!("exceeded {} ms deadline", timeout.as_millis()),
+                format!("exceeded {} s deadline", seconds_text(timeout)),
             ));
         }
         Ok(Some(TICK.min(remaining)))
+    }
+
+    /// Print the digits that the script wrote. `as_secs_f64` turns 1.118 into
+    /// 1.1179999999999999.
+    fn seconds_text(duration: Duration) -> String {
+        format!("{}.{:09}", duration.as_secs(), duration.subsec_nanos())
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
     }
 
     struct OwnedChild {
@@ -918,6 +956,14 @@ mod unix {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn a_deadline_prints_the_digits_of_its_seconds() {
+            for seconds in ["10", "0.5", "1.118", "0.000000001"] {
+                let timeout = Duration::from_secs_f64(seconds.parse().unwrap());
+                assert_eq!(seconds_text(timeout), seconds);
+            }
+        }
 
         #[test]
         fn completion_observed_on_the_final_poll_takes_precedence() {

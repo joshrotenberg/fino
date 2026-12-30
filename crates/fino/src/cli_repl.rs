@@ -22,7 +22,7 @@ use crate::{
 };
 
 use fino::{
-    InterruptHandle, Repl, ReplInput,
+    InterruptHandle, Repl, ReplInput, ScriptExit,
     mlua::{self, Function, Lua, MultiValue, Value},
 };
 
@@ -370,6 +370,7 @@ fn evaluate(
             output.flush()?;
         }
         Ok(ReplInput::Values(_)) => {}
+        Err(error) if ScriptExit::from_error(&error).is_some() => return Err(error),
         Err(error) => writeln!(io::stderr().lock(), "{error}")?,
     }
     Ok(true)

@@ -45,12 +45,12 @@ fn script_errors(mode: &str, body: &str) -> Vec<(u64, u64, String)> {
 
 #[test]
 fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
-    let run = "cwd, env, input, max_output, stderr, stdout, timeout_ms";
+    let run = "cwd, env, input, max_output, stderr, stdout, timeout";
     for (call, key, hint, accepted) in [
         (
-            "process.run(ctx, argv, {timeout = 1})",
-            "timeout",
-            " Did you mean 'timeout_ms'?",
+            "process.run(ctx, argv, {timeout_ms = 1})",
+            "timeout_ms",
+            " Did you mean 'timeout'?",
             run,
         ),
         (
@@ -60,9 +60,9 @@ fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
             run,
         ),
         (
-            "ctx.process.run(argv, {timeout = 1})",
-            "timeout",
-            " Did you mean 'timeout_ms'?",
+            "ctx.process.run(argv, {timeout_ms = 1})",
+            "timeout_ms",
+            " Did you mean 'timeout'?",
             run,
         ),
         (
@@ -138,10 +138,52 @@ fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
             "tls, ttl",
         ),
         (
-            "sqlite.with_open(ctx, 'a.db', function(_db) end, {busy_timeout = 1})",
-            "busy_timeout",
-            " Did you mean 'busy_timeout_ms'?",
+            "sqlite.with_open(ctx, 'a.db', function(_db) end, {busy_timeout_ms = 1})",
             "busy_timeout_ms",
+            " Did you mean 'busy_timeout'?",
+            "busy_timeout, synchronous",
+        ),
+        (
+            "sqlite.with_open(ctx, 'a.db', function(_db) end, {syncronous = 'full'})",
+            "syncronous",
+            " Did you mean 'synchronous'?",
+            "busy_timeout, synchronous",
+        ),
+        (
+            "sqlite.with_open(ctx, 'a.db', function(_db) end, {synchronous = 'full', busy_timeout_ms = 1})",
+            "busy_timeout_ms",
+            " Did you mean 'busy_timeout'?",
+            "busy_timeout, synchronous",
+        ),
+        (
+            "sqlite.with_open(ctx, 'a.db', function(_db) end, {busy_timeout = 1, syncronous = 'full'})",
+            "syncronous",
+            " Did you mean 'synchronous'?",
+            "busy_timeout, synchronous",
+        ),
+        (
+            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {busy_timeout_ms = 1})",
+            "busy_timeout_ms",
+            " Did you mean 'busy_timeout'?",
+            "busy_timeout, synchronous",
+        ),
+        (
+            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {syncronous = 'full'})",
+            "syncronous",
+            " Did you mean 'synchronous'?",
+            "busy_timeout, synchronous",
+        ),
+        (
+            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {synchronous = 'full', busy_timeout_ms = 1})",
+            "busy_timeout_ms",
+            " Did you mean 'busy_timeout'?",
+            "busy_timeout, synchronous",
+        ),
+        (
+            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {busy_timeout = 1, syncronous = 'full'})",
+            "syncronous",
+            " Did you mean 'synchronous'?",
+            "busy_timeout, synchronous",
         ),
         (
             "sqlite.with_open(ctx, 'a.db', function(db) db:transaction(function(_tx) end, {modes = 'immediate'}) end)",
@@ -191,17 +233,17 @@ fn a_long_key_or_one_with_control_characters_stays_readable() {
 #[test]
 fn literals_with_a_known_option_type_are_checked_where_they_are_written() {
     for body in [
-        "local options: process.RunOptions = {timeout = 1}",
-        "local function options(): process.RunOptions return {timeout = 1} end",
-        "process.run(ctx, argv, if #argv > 0 then {timeout = 1} else nil)",
-        "process.run(ctx, argv, ({timeout = 1}))",
-        "process.run(ctx, argv, {['timeout'] = 1})",
-        "local function run(options: process.RunOptions?) return process.run(ctx, argv, options) end\nrun({timeout = 1})",
+        "local options: process.RunOptions = {timeout_ms = 1}",
+        "local function options(): process.RunOptions return {timeout_ms = 1} end",
+        "process.run(ctx, argv, if #argv > 0 then {timeout_ms = 1} else nil)",
+        "process.run(ctx, argv, ({timeout_ms = 1}))",
+        "process.run(ctx, argv, {['timeout_ms'] = 1})",
+        "local function run(options: process.RunOptions?) return process.run(ctx, argv, options) end\nrun({timeout_ms = 1})",
     ] {
         let found = script_errors("--!strict", body);
         assert_eq!(found.len(), 1, "{body}: {found:?}");
         assert!(
-            found[0].2.starts_with("Unknown option 'timeout'."),
+            found[0].2.starts_with("Unknown option 'timeout_ms'."),
             "{found:?}"
         );
     }
@@ -210,21 +252,21 @@ fn literals_with_a_known_option_type_are_checked_where_they_are_written() {
 #[test]
 fn accepted_literals_and_tables_built_elsewhere_pass() {
     for body in [
-        "process.run(ctx, argv, {cwd = '.', env = {ANY_NAME = 'x', OTHER = false}, input = '', max_output = 1, timeout_ms = 1, stdout = 'inherit', stderr = 'capture'})",
+        "process.run(ctx, argv, {cwd = '.', env = {ANY_NAME = 'x', OTHER = false}, input = '', max_output = 1, timeout = 0.5, stdout = 'inherit', stderr = 'capture'})",
         "process.spawn_pty(ctx, scope, argv, {cwd = '.', env = {A = 'b'}, rows = 1, columns = 1})",
         "http.request(ctx, scope, 'http://a', {headers = {{name = 'a', value = 'b'}}})",
         "tcp.connect(ctx, scope, 'a', 1, {tls = true, ttl = 1})",
         "lune.exec('a', {}, {env = {A = 'b'}, stdio = {stdin = 'x'}})",
         "lune.exec('a', {}, {stdio = 'default'})",
         // The checker does not know what is in this table.
-        "local settings: any = {timeout = 1}\nprocess.run(ctx, argv, settings)",
+        "local settings: any = {timeout_ms = 1}\nprocess.run(ctx, argv, settings)",
         // An intersection declares the extra key.
-        "type Mine = process.RunOptions & {label: string}\nlocal mine: Mine = {timeout_ms = 1, label = 'x'}\nprint(mine.label)",
+        "type Mine = process.RunOptions & {label: string}\nlocal mine: Mine = {timeout = 1, label = 'x'}\nprint(mine.label)",
         // Option types that a script declares keep Luau's usual rules.
         "type Options = {name: string?}\nlocal function greet(options: Options) return options.name end\ngreet({name = 'a', other = 1})",
         // A context stand-in may hold more than one function needs.
         "fs.read({fs = {read = function(_path: string) return '' end, extra = true}, calls = 0}, 'a')",
-        "process.run(ctx, argv, {timeout = 1} :: any)",
+        "process.run(ctx, argv, {timeout_ms = 1} :: any)",
     ] {
         assert_eq!(script_errors("--!strict", body), [], "{body}");
     }

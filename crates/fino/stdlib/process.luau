@@ -9,7 +9,7 @@ export type RunOptions = {
     env: {[string]: string | false}?,
     input: string?,
     max_output: number?,
-    timeout_ms: number?,
+    timeout: number?,
     stdout: StreamMode?,
     stderr: StreamMode?,
 }
@@ -95,6 +95,9 @@ type LivePty = LiveControl & {
 }
 export type PtyContext = {
     read process: {read spawn_pty: ((owner: unknown, Args, PtyOptions?) -> LivePty)?},
+}
+export type ExitContext = {
+    read process: {read exit: ((status: number, message: string?) -> never)?},
 }
 export type IdentityContext = {
     read process: {
@@ -273,6 +276,15 @@ local function spawnPty(ctx: PtyContext, scope: task.Scope, argv: Args, options:
     })
 end
 
+-- End the script with a status from 0 to 255. A message goes to stderr as one line, without a
+-- traceback. Task scopes, open files and databases close first. The caller does not get control
+-- back, and pcall does not stop it: the code after that pcall does not run either.
+local function exit(ctx: ExitContext, status: number, message: string?): never
+    check(ctx, "process", "process.exit")
+    local leave = assert(ctx.process.exit, "process provider does not support exit")
+    return leave(status, message)
+end
+
 -- The process id of the program running this script. In an embedded VM, that is the host.
 local function id(ctx: IdentityContext): number
     check(ctx, "process", "process.id")
@@ -300,5 +312,5 @@ end
 
 return {
     run = run, shell = shell, spawn = spawn, spawn_shell = spawnShell, pipeline = pipeline, spawn_pty = spawnPty,
-    id = id, parent_id = parentId, alive = alive,
+    id = id, parent_id = parentId, alive = alive, exit = exit,
 }

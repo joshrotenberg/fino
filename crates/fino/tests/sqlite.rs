@@ -1252,7 +1252,7 @@ fn a_zero_busy_timeout_fails_at_once_and_a_short_one_stops_at_its_budget()
             else
                 db:execute("INSERT INTO visits VALUES ('script', 1)")
             end
-        end, {busy_timeout_ms = budget})
+        end, {busy_timeout = budget})
         assert(not ok, "the write did not meet the lock")
         return assert(ctx.sqlite.failure(err), tostring(err)).kind
     "#,
@@ -1265,7 +1265,7 @@ fn a_zero_busy_timeout_fails_at_once_and_a_short_one_stops_at_its_budget()
         assert!(started.elapsed() < Duration::from_secs(1), "{mode:?}");
 
         let started = Instant::now();
-        assert_eq!(attempt.call::<String>((&ctx, path, 200.9, mode))?, "busy");
+        assert_eq!(attempt.call::<String>((&ctx, path, 0.2, mode))?, "busy");
         let waited = started.elapsed();
         assert!(waited >= Duration::from_millis(200), "{mode:?}: {waited:?}");
         assert!(waited < Duration::from_secs(3), "{mode:?}: {waited:?}");
@@ -1384,18 +1384,23 @@ fn open_and_transaction_options_reject_unknown_keys_and_invalid_values()
             assert(not ok and string.find(tostring(err), message, 1, true), tostring(err))
         end
         for name, open in {with_open = ctx.sqlite.with_open, with_read_only = ctx.sqlite.with_read_only} do
-            local invalid = `sqlite.{name}: busy_timeout_ms must be a finite number of milliseconds, zero or greater`
-            reject(open, {busy_timeout_ms = -1}, invalid)
-            reject(open, {busy_timeout_ms = 0/0}, invalid)
-            reject(open, {busy_timeout_ms = math.huge}, invalid)
-            reject(open, {busy_timeout_ms = "5000"}, invalid)
-            reject(open, {busy_timeout_ms = true}, invalid)
-            reject(open, {busy_timeout = 5000}, `sqlite.{name}: unknown option busy_timeout`)
+            local invalid = `sqlite.{name}: busy_timeout must be a finite number of seconds, zero or greater`
+            reject(open, {busy_timeout = -1}, invalid)
+            reject(open, {busy_timeout = 0/0}, invalid)
+            reject(open, {busy_timeout = math.huge}, invalid)
+            reject(open, {busy_timeout = "5"}, invalid)
+            reject(open, {busy_timeout = true}, invalid)
+            local level = `sqlite.{name}: synchronous must be "normal" or "full"`
+            for _, value in {"off", "OFF", "extra", "FULL", 0, 1, true} :: {any} do
+                reject(open, {synchronous = value}, level)
+            end
+            reject(open, {busy_timeout_ms = 5000}, `sqlite.{name}: busy_timeout_ms was replaced by busy_timeout, in seconds`)
+            reject(open, {busy_timout = 5}, `sqlite.{name}: unknown option busy_timout`)
             reject(open, {5000}, `sqlite.{name}: unknown option of type`)
             assert(not pcall(open, path, function() ran += 1 end, 5000))
             open(path, function() ran += 1 end, {})
-            open(path, function() ran += 1 end, {busy_timeout_ms = 0})
-            open(path, function() ran += 1 end, {busy_timeout_ms = 1e300})
+            open(path, function() ran += 1 end, {busy_timeout = 0})
+            open(path, function() ran += 1 end, {busy_timeout = 1e300})
         end
         assert(ran == 6, ran)
 
@@ -1615,10 +1620,22 @@ fn strict_mode_keeps_multiple_returns_with_and_without_options_and_rejects_wrong
         local n: number, s: string = db:transaction(pair, {mode = "immediate"})
         local m: number, t: string = db:transaction(pair, {mode = "deferred"})
         return n + m, s .. t
-    end, {busy_timeout_ms = 250})
+    end, {busy_timeout = 0.25, synchronous = "normal"})
     local g: number, h: string = sqlite.with_read_only(ctx, path, function(db)
         return #db:query("SELECT 1").rows, "read"
-    end, {busy_timeout_ms = 0})
+    end, {busy_timeout = 0})
+    -- One option without the other, in both openers.
+    sqlite.with_open(ctx, path, function(db) end, {busy_timeout = 0.25})
+    sqlite.with_open(ctx, path, function(db) end, {synchronous = "normal"})
+    sqlite.with_read_only(ctx, path, function(db) end, {synchronous = "full"})
+    -- Optional values, alone and together.
+    local wait: number? = tonumber("0.25")
+    local level: ("normal" | "full")? = if wait then "normal" else nil
+    sqlite.with_open(ctx, path, function(db) end, {busy_timeout = wait})
+    sqlite.with_open(ctx, path, function(db) end, {synchronous = level})
+    sqlite.with_open(ctx, path, function(db) end, {busy_timeout = wait, synchronous = level})
+    sqlite.with_read_only(ctx, path, function(db) end, {busy_timeout = wait})
+    sqlite.with_read_only(ctx, path, function(db) end, {synchronous = level})
     -- An empty options literal in a generic call needs the annotation.
     local defaults: sqlite.OpenOptions = {}
     local ok, err = pcall(sqlite.with_open, ctx, path, function(db) return 1, "x" end, defaults)
@@ -1639,7 +1656,11 @@ fn strict_mode_keeps_multiple_returns_with_and_without_options_and_rejects_wrong
         ),
         (
             "timeout.luau",
-            r#"sqlite.with_open(ctx, path, function(db) end, {busy_timeout_ms = "250"})"#,
+            r#"sqlite.with_open(ctx, path, function(db) end, {busy_timeout = "0.25"})"#,
+        ),
+        (
+            "synchronous.luau",
+            r#"sqlite.with_open(ctx, path, function(db) end, {synchronous = "off"})"#,
         ),
         (
             "kind.luau",
@@ -1669,7 +1690,7 @@ local function strict(...)
 end
 local function current(...)
     local path, use, options = ...
-    assert(select("#", ...) == 3 and options.busy_timeout_ms == 250, "options were not forwarded")
+    assert(select("#", ...) == 3 and options.busy_timeout == 0.25, "options were not forwarded")
     return use(path), "three"
 end
 local function run()
@@ -1682,7 +1703,7 @@ local function run()
         assert(value == name and count == "two")
         value, count = open(old, name, echo, nil)
         assert(value == name and count == "two")
-        value, count = open(new, name, echo, {busy_timeout_ms = 250})
+        value, count = open(new, name, echo, {busy_timeout = 0.25})
         assert(value == name and count == "three")
     end
 end
