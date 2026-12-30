@@ -202,7 +202,8 @@ doc.localTime = toml.datetime("1979-05-27 07:32:00")
 doc.stamp = toml.datetime("1979-05-27T07:32:00.120-07:00")
 assert(doc.stamp.text == "1979-05-27T07:32:00.120-07:00")
 doc.text = doc.day.text
-doc.numbers = {0, -0.0, 9007199254740991, 9007199254740992, 1e100, math.huge, -math.huge, 0/0}
+local nan = math.abs(0/0)
+doc.numbers = {0, -0.0, 9007199254740991, 9007199254740992, 1e100, math.huge, -math.huge, nan, -nan}
 local shared = {port = 42}
 doc.nodes = toml.array({shared, shared})
 return {text = toml.encode(doc)}
@@ -231,6 +232,15 @@ return {text = toml.encode(doc)}
     assert_eq!(numbers[5].as_float(), Some(f64::INFINITY));
     assert_eq!(numbers[6].as_float(), Some(f64::NEG_INFINITY));
     assert!(numbers[7].as_float().unwrap().is_nan());
+    assert!(numbers[8].as_float().unwrap().is_nan());
+    let encoded_numbers = text
+        .lines()
+        .find(|line| line.starts_with("numbers = "))
+        .unwrap();
+    assert!(
+        encoded_numbers.ends_with(",inf,-inf,nan,nan]"),
+        "{encoded_numbers}"
+    );
     Ok(())
 }
 
@@ -260,6 +270,38 @@ fn encoder_rejects_invalid_shapes_and_stays_usable_after_errors() -> mlua::Resul
         let table: Table = lua.load(source).eval()?;
         let err = encode.call::<String>(table).unwrap_err().to_string();
         assert!(err.contains(message), "{err}");
+    }
+    for (source, expected) in [
+        (
+            "return {a = {1, b = 2}}",
+            r#"toml.encode: $["a"]: expected a dense array without extra fields"#,
+        ),
+        (
+            r#"return {a = "private\xffvalue"}"#,
+            r#"toml.encode: $["a"]: string value must be valid UTF-8"#,
+        ),
+        (
+            r#"return {nested = {{["a\nb"] = "\xff"}}}"#,
+            r#"toml.encode: $["nested"][1]["a\nb"]: string value must be valid UTF-8"#,
+        ),
+        (
+            r#"return {a = {["private\xffkey"] = 1}}"#,
+            r#"toml.encode: $["a"]: table key must be valid UTF-8"#,
+        ),
+        (
+            r#"return {[string.rep("a", 32) .. "unprinted"] = "\xff"}"#,
+            r#"toml.encode: $["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"]: string value must be valid UTF-8"#,
+        ),
+    ] {
+        let table: Table = lua.load(source).eval()?;
+        let error = encode.call::<String>(table).unwrap_err();
+        assert!(
+            error.chain().any(|cause| matches!(
+                cause.downcast_ref::<mlua::Error>(),
+                Some(mlua::Error::RuntimeError(message)) if message == expected
+            )),
+            "expected {expected:?}, got {error}"
+        );
     }
     // The byte budget wins before UTF-8 validation or TOML formatting.
     let oversized = lua.create_string(vec![0xff; 16 * 1024 * 1024 + 1])?;
