@@ -40,7 +40,7 @@ mod time;
 mod toml;
 mod yaml;
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 pub use check::{
     CheckDiagnostic, CheckPosition, CheckRange, CheckReport, CheckSeverity,
@@ -207,12 +207,21 @@ pub struct HttpLimits {
     /// Connections one `http.listen` server keeps open at a time. Further
     /// peers wait in the listen backlog until a connection closes.
     pub server_connections: usize,
+    /// How long a listener gives a request head to arrive, and then its body.
+    pub server_read_timeout: Duration,
+    /// How long a listener keeps a connection that is between requests.
+    pub server_idle_timeout: Duration,
+    /// How long a listener keeps a peer that accepts no response bytes.
+    pub server_write_timeout: Duration,
 }
 
 impl Default for HttpLimits {
     fn default() -> Self {
         Self {
             server_connections: http::server::DEFAULT_CONNECTIONS,
+            server_read_timeout: http::server::READ_TIMEOUT,
+            server_idle_timeout: http::server::IDLE_TIMEOUT,
+            server_write_timeout: http::server::WRITE_TIMEOUT,
         }
     }
 }
@@ -221,6 +230,24 @@ impl HttpLimits {
     /// Replace the number of connections one listener keeps open.
     pub fn with_server_connections(mut self, connections: usize) -> Self {
         self.server_connections = connections;
+        self
+    }
+
+    /// Replace the time a listener gives a request head, and then its body.
+    pub fn with_server_read_timeout(mut self, timeout: Duration) -> Self {
+        self.server_read_timeout = timeout;
+        self
+    }
+
+    /// Replace the time a listener keeps a connection between requests.
+    pub fn with_server_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.server_idle_timeout = timeout;
+        self
+    }
+
+    /// Replace the time a listener keeps a peer that accepts no response bytes.
+    pub fn with_server_write_timeout(mut self, timeout: Duration) -> Self {
+        self.server_write_timeout = timeout;
         self
     }
 }
@@ -246,7 +273,7 @@ pub fn install_http_with_limits(
     let trust = ca_pem
         .map(|pem| http::tls::custom_ca(pem).map_err(mlua::Error::external))
         .transpose()?;
-    ctx.raw_set("http", http::module(lua, trust, limits.server_connections)?)
+    ctx.raw_set("http", http::module(lua, trust, limits)?)
 }
 
 /// Grant plain and verified TLS outbound TCP connections and plain loopback listeners.

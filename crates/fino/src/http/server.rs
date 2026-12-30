@@ -20,12 +20,12 @@ use mio::{
     Interest,
     net::{TcpListener, TcpStream},
 };
-use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value};
+use mlua::{AnyUserData, Error, Lua, LuaString, Table, Value, WeakLua};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::{HttpError, REQUEST_LIMIT, bind_loopback, headers, listen_port, worker_permit};
 use crate::{
-    InterruptHandle,
+    HttpLimits, InterruptHandle,
     event_loop::{EventLoop, Handler, Readiness, Signal},
     task_resources::ResourceOwner,
 };
@@ -40,8 +40,16 @@ pub(crate) const DEFAULT_CONNECTIONS: usize = 16 * 1024;
 
 // The largest request head, as in the earlier hyper-based listener.
 const HEAD_LIMIT: usize = 8192 + 4096 * 100;
-const READ_TIMEOUT: Duration = Duration::from_secs(10);
-const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a request head, and then its body, may take to arrive.
+pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a connection may wait between requests.
+pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a peer may accept no response bytes before it is closed.
+pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+// An exchange that stays unanswered this long may have been dropped by its
+// handler, which only the collector can tell. See `Server::collect`.
+const COLLECT_FIRST: Duration = Duration::from_secs(1);
+const COLLECT_LIMIT: Duration = Duration::from_secs(60);
 const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 // Expired connections are collected in batches at most this often.
@@ -105,11 +113,18 @@ struct Connection {
     /// The response has no body: a HEAD request or a 204 or 304 status.
     bodiless: bool,
     throttled: bool,
+    /// The peer closed its sending side. Input is read through to its end.
+    half_closed: bool,
+    /// When the current phase gives up on the peer.
     deadline: Option<Instant>,
+    /// When unsent output that the peer is not taking gives up on it.
+    stall: Option<Instant>,
+    /// The collection period in which Luau took the current exchange.
+    period: u32,
 }
 
 impl Connection {
-    fn new(socket: TcpStream, now: Instant) -> Self {
+    fn new(socket: TcpStream, deadline: Instant) -> Self {
         Self {
             socket,
             phase: Phase::Head,
@@ -128,12 +143,21 @@ impl Connection {
             chunked: false,
             bodiless: false,
             throttled: false,
-            deadline: Some(now + READ_TIMEOUT),
+            half_closed: false,
+            deadline: Some(deadline),
+            stall: None,
+            period: 0,
         }
     }
 
     fn unsent(&self) -> usize {
         self.out.len() - self.sent + self.stage.len()
+    }
+
+    /// Output waits for the peer. Its next request waits too, so a peer
+    /// that sends requests without reading responses holds one response.
+    fn blocked(&self) -> bool {
+        self.sent < self.out.len()
     }
 }
 
@@ -142,7 +166,7 @@ struct State {
     connections: Vec<Option<Box<Connection>>>,
     free: Vec<usize>,
     live: usize,
-    limit: usize,
+    limits: HttpLimits,
     /// Slots whose complete request waits for `accept`.
     queue: VecDeque<usize>,
     /// Request bytes held in connection buffers.
@@ -159,13 +183,20 @@ struct State {
     serial: u64,
     sweep: Option<Instant>,
     accept_retry: Option<Instant>,
+    /// When to look for exchanges that have stayed open, and how long after
+    /// that to look again.
+    collect: Option<Instant>,
+    collect_after: Duration,
+    period: u32,
     date: (u64, [u8; 29]),
     scratch: Box<[u8; SCRATCH]>,
-    _permit: OwnedSemaphorePermit,
+    /// The listener's place among the provider's workers, until it closes.
+    permit: Option<OwnedSemaphorePermit>,
 }
 
 struct Server {
     event_loop: Rc<EventLoop>,
+    lua: WeakLua,
     index: Cell<usize>,
     state: RefCell<State>,
     /// A request was queued, or the listener closed or failed.
@@ -174,6 +205,8 @@ struct Server {
     drained: Signal,
     /// Exchanges whose Luau handles were collected. See [`Guard`].
     abandoned: RefCell<Vec<u64>>,
+    /// A reused buffer for the field lines of a response head.
+    lines: Cell<Vec<u8>>,
 }
 
 /// Ends an exchange when Luau drops its handle without finishing it: an
@@ -415,10 +448,10 @@ impl Server {
     }
 
     fn arm_timer(&self, state: &State) {
-        let next = match (state.sweep, state.accept_retry) {
-            (Some(sweep), Some(retry)) => Some(sweep.min(retry)),
-            (sweep, retry) => sweep.or(retry),
-        };
+        let next = [state.sweep, state.accept_retry, state.collect]
+            .into_iter()
+            .flatten()
+            .min();
         self.event_loop.set_timer(self.index.get(), next);
     }
 
@@ -432,7 +465,7 @@ impl Server {
 
     fn accept_connections(&self, state: &mut State) {
         loop {
-            if state.live >= state.limit {
+            if state.live >= state.limits.server_connections {
                 // The backlog keeps later peers until a connection closes.
                 state.full = true;
                 return;
@@ -479,10 +512,10 @@ impl Server {
                 state.free.push(slot);
                 continue;
             }
-            let now = Instant::now();
-            state.connections[slot] = Some(Box::new(Connection::new(socket, now)));
+            let deadline = Instant::now() + state.limits.server_read_timeout;
+            state.connections[slot] = Some(Box::new(Connection::new(socket, deadline)));
             state.live += 1;
-            self.watch(state, now + READ_TIMEOUT);
+            self.watch(state, deadline);
         }
     }
 
@@ -506,7 +539,7 @@ impl Server {
 
     /// Continue work that waited for a connection slot or buffer space.
     fn resume(&self, state: &mut State) {
-        if state.full && state.live < state.limit {
+        if state.full && state.live < state.limits.server_connections {
             state.full = false;
             self.accept_connections(state);
         }
@@ -542,6 +575,11 @@ impl Server {
             };
             match connection.phase {
                 Phase::Head | Phase::Body => {
+                    if connection.blocked() {
+                        // `proceed` reads on once the output has gone.
+                        connection.readable = true;
+                        return;
+                    }
                     if state.buffered >= BUFFER_BUDGET {
                         connection.readable = true;
                         state.stalled.push(slot);
@@ -565,9 +603,12 @@ impl Server {
                 Err(error) if interrupted(&error) => continue,
                 Err(_) => return self.close_connection(state, slot),
             };
-            connection.readable = count == SCRATCH;
+            // A short read emptied the socket, and the next change is still
+            // to come, unless the peer has closed: then the end of its input
+            // is already there to read.
+            connection.readable = count == SCRATCH || connection.half_closed;
             if connection.phase == Phase::Lingering {
-                if count < SCRATCH {
+                if !connection.readable {
                     return;
                 }
                 continue;
@@ -578,7 +619,7 @@ impl Server {
             state.buffered += count;
             if idle {
                 // The first bytes of a request start its read timeout.
-                let deadline = Instant::now() + READ_TIMEOUT;
+                let deadline = Instant::now() + state.limits.server_read_timeout;
                 connection.deadline = Some(deadline);
                 self.watch(state, deadline);
             }
@@ -624,6 +665,15 @@ impl Server {
                     }
                     connection.body.begin(framing, connection.head.length);
                     connection.phase = Phase::Body;
+                    if !framing.is_empty() {
+                        // The body has its own time to arrive.
+                        let deadline = Instant::now() + state.limits.server_read_timeout;
+                        connection.deadline = Some(deadline);
+                        self.watch(state, deadline);
+                    }
+                    let Some(connection) = state.connections[slot].as_mut() else {
+                        return;
+                    };
                     if connection.head.expects_continue && !framing.is_empty() {
                         connection
                             .out
@@ -662,13 +712,17 @@ impl Server {
         let Some(connection) = state.connections[slot].as_mut() else {
             return false;
         };
+        let mut progressed = false;
         while connection.sent < connection.out.len() {
             match connection.socket.write(&connection.out[connection.sent..]) {
                 Ok(0) => {
                     self.close_connection(state, slot);
                     return false;
                 }
-                Ok(count) => connection.sent += count,
+                Ok(count) => {
+                    connection.sent += count;
+                    progressed = true;
+                }
                 Err(error) if would_block(&error) => break,
                 Err(error) if interrupted(&error) => {}
                 Err(_) => {
@@ -677,22 +731,38 @@ impl Server {
                 }
             }
         }
-        if connection.sent == connection.out.len() {
-            connection.out.clear();
-            connection.sent = 0;
-            if connection.out.capacity() > RETAINED_BUFFER {
-                connection.out = Vec::new();
+        if connection.blocked() {
+            // The peer has this long to take more, counted from its last
+            // progress, in whatever phase the connection is.
+            if progressed || connection.stall.is_none() {
+                let stall = Instant::now() + state.limits.server_write_timeout;
+                connection.stall = Some(stall);
+                self.watch(state, stall);
             }
-            if connection.phase == Phase::Closing {
-                // Let the peer read the response before the socket goes away.
-                let _ = connection.socket.shutdown(Shutdown::Write);
-                connection.phase = Phase::Lingering;
-                let deadline = Instant::now() + LINGER_TIMEOUT;
-                connection.deadline = Some(deadline);
-                self.watch(state, deadline);
-                self.read(state, slot);
-                return state.connections[slot].is_some();
+            let Some(connection) = state.connections[slot].as_mut() else {
+                return false;
+            };
+            if connection.throttled && connection.unsent() <= LOW_WATER {
+                connection.throttled = false;
+                self.drained.notify_all();
             }
+            return true;
+        }
+        connection.stall = None;
+        connection.out.clear();
+        connection.sent = 0;
+        if connection.out.capacity() > RETAINED_BUFFER {
+            connection.out = Vec::new();
+        }
+        if connection.phase == Phase::Closing {
+            // Let the peer read the response before the socket goes away.
+            let _ = connection.socket.shutdown(Shutdown::Write);
+            connection.phase = Phase::Lingering;
+            let deadline = Instant::now() + LINGER_TIMEOUT;
+            connection.deadline = Some(deadline);
+            self.watch(state, deadline);
+            self.read(state, slot);
+            return state.connections[slot].is_some();
         }
         if connection.throttled && connection.unsent() <= LOW_WATER {
             connection.throttled = false;
@@ -751,6 +821,7 @@ impl Server {
         };
         connection.exchange = state.serial;
         connection.phase = Phase::Pending;
+        connection.period = state.period;
         // Release the request's bytes. Pipelined input behind it stays.
         let held = connection.input.len() + connection.body.len();
         connection.start += connection.body.consumed();
@@ -767,7 +838,57 @@ impl Server {
             connection.start = 0;
         }
         state.buffered -= held - connection.input.len();
+        if state.collect.is_none() {
+            state.collect = Some(Instant::now() + state.collect_after);
+            self.arm_timer(state);
+        }
         self.resume(state);
+    }
+
+    /// Take up the connection's next request, once its output has gone.
+    fn proceed(&self, state: &mut State, slot: usize) {
+        let waiting = |connection: &Connection| {
+            matches!(connection.phase, Phase::Head | Phase::Body) && !connection.blocked()
+        };
+        if !state.connections[slot].as_deref().is_some_and(waiting) {
+            return;
+        }
+        // A pipelined request may already be buffered, or still in the socket.
+        self.advance(state, slot);
+        let unread = state.connections[slot]
+            .as_deref()
+            .is_some_and(|connection| connection.readable && waiting(connection));
+        if unread {
+            self.read(state, slot);
+        }
+    }
+
+    /// Find exchanges whose handler dropped them. Luau frees their guards
+    /// only when it collects, which an idle VM never does, so an exchange
+    /// that has stayed open for a whole period makes the listener ask for a
+    /// collection. The periods double while such an exchange stays open, so
+    /// a long response costs a collection ever more rarely.
+    fn collect(&self, state: &mut State, now: Instant) -> bool {
+        if !state.collect.is_some_and(|at| at <= now) {
+            return false;
+        }
+        let period = state.period;
+        state.period = period.wrapping_add(1);
+        let mut open = false;
+        let mut lasting = false;
+        for connection in state.connections.iter().flatten() {
+            if connection.exchange != 0 {
+                open = true;
+                lasting |= connection.period != period;
+            }
+        }
+        if lasting {
+            state.collect_after = (state.collect_after * 2).min(COLLECT_LIMIT);
+        } else if !open {
+            state.collect_after = COLLECT_FIRST;
+        }
+        state.collect = open.then(|| now + state.collect_after);
+        lasting
     }
 
     /// The next queued request as `(id, method, target, headers, body)`.
@@ -800,30 +921,27 @@ impl Server {
         Ok(Some((id, method, target, fields, body)))
     }
 
-    /// Start the response to a pending exchange. `fields` appends its lines.
-    fn start(
-        &self,
-        state: &mut State,
-        id: u64,
-        status: StatusCode,
-        fields: impl FnOnce(&mut Vec<u8>) -> bool,
-    ) -> bool {
-        let date = state.date();
+    /// Start the response to a pending exchange. `lines` holds the handler's
+    /// field lines, already checked, so nothing here can fail half way.
+    fn start(&self, state: &mut State, id: u64, status: StatusCode, lines: &[u8]) -> bool {
+        // A handler that sets its own Date is not given a second one.
+        let dated = lines
+            .split(|&byte| byte == b'\n')
+            .any(|line| line.starts_with(b"date:"));
+        let date = (!dated).then(|| state.date());
         let Some((slot, connection)) = state.exchange(id) else {
             return false;
         };
         if connection.phase != Phase::Pending {
             return false;
         }
-        let start = connection.out.len();
         push_status(&mut connection.out, status);
-        connection.out.extend_from_slice(b"date: ");
-        connection.out.extend_from_slice(&date);
-        connection.out.extend_from_slice(b"\r\n");
-        if !fields(&mut connection.out) {
-            connection.out.truncate(start);
-            return false;
+        if let Some(date) = date {
+            connection.out.extend_from_slice(b"date: ");
+            connection.out.extend_from_slice(&date);
+            connection.out.extend_from_slice(b"\r\n");
         }
+        connection.out.extend_from_slice(lines);
         connection.phase = Phase::Staged;
         connection.chunked = false;
         connection.bodiless = connection.head.is_head
@@ -849,11 +967,7 @@ impl Server {
         if started {
             return Err(HttpError::lua("closed", "response was already started"));
         }
-        let begun = self.start(state, id, status, |out| {
-            out.extend_from_slice(&lines);
-            true
-        });
-        if begun {
+        if self.start(state, id, status, &lines) {
             Ok(())
         } else {
             Err(HttpError::lua(
@@ -922,6 +1036,7 @@ impl Server {
     }
 
     fn complete(&self, state: &mut State, id: u64) {
+        let limits = state.limits;
         let Some((slot, connection)) = state.exchange(id) else {
             return;
         };
@@ -958,27 +1073,19 @@ impl Server {
         }
         if connection.keep_alive {
             connection.phase = Phase::Head;
-            let deadline = Instant::now()
-                + if connection.input.len() > connection.start {
-                    READ_TIMEOUT
-                } else {
-                    IDLE_TIMEOUT
-                };
+            let wait = if connection.input.len() > connection.start {
+                limits.server_read_timeout
+            } else {
+                limits.server_idle_timeout
+            };
+            let deadline = Instant::now() + wait;
             connection.deadline = Some(deadline);
             self.watch(state, deadline);
         } else {
             connection.phase = Phase::Closing;
         }
-        if !self.send(state, slot) {
-            return;
-        }
-        // A pipelined request may already be buffered, or still in the socket.
-        self.advance(state, slot);
-        let unread = state.connections[slot]
-            .as_ref()
-            .is_some_and(|connection| connection.readable && connection.phase == Phase::Head);
-        if unread {
-            self.read(state, slot);
+        if self.send(state, slot) {
+            self.proceed(state, slot);
         }
     }
 
@@ -988,6 +1095,8 @@ impl Server {
             return;
         }
         state.closed = true;
+        // The provider can open another listener from here on.
+        state.permit = None;
         if let Some(mut listener) = state.listener.take() {
             let _ = self.event_loop.registry().deregister(&mut listener);
         }
@@ -1031,7 +1140,7 @@ impl Handler for Server {
             return self.accept_connections(state);
         }
         let slot = sub - 1;
-        let Some(Some(connection)) = state.connections.get(slot) else {
+        let Some(Some(connection)) = state.connections.get_mut(slot) else {
             return;
         };
         let answering = matches!(
@@ -1042,8 +1151,12 @@ impl Handler for Server {
             // The peer went away while its request was in flight.
             return self.close_connection(state, slot);
         }
-        if readiness.writable && !self.send(state, slot) {
-            return;
+        connection.half_closed |= readiness.closed;
+        if readiness.writable {
+            if !self.send(state, slot) {
+                return;
+            }
+            self.proceed(state, slot);
         }
         if readiness.readable || readiness.closed {
             self.read(state, slot);
@@ -1051,8 +1164,8 @@ impl Handler for Server {
     }
 
     fn expired(&self, now: Instant) {
-        let mut state = self.state.borrow_mut();
-        let state = &mut *state;
+        let mut borrowed = self.state.borrow_mut();
+        let state = &mut *borrowed;
         if state.closed {
             return;
         }
@@ -1064,23 +1177,37 @@ impl Handler for Server {
             state.sweep = None;
             let mut next: Option<Instant> = None;
             for slot in 0..state.connections.len() {
-                let Some((Some(deadline), phase)) = state.connections[slot]
-                    .as_ref()
-                    .map(|connection| (connection.deadline, connection.phase))
-                else {
+                let Some(connection) = state.connections[slot].as_deref() else {
                     continue;
                 };
-                if deadline > now {
-                    next = Some(next.map_or(deadline, |next| next.min(deadline)));
-                } else if phase == Phase::Body {
-                    self.reject(state, slot, StatusCode::REQUEST_TIMEOUT);
-                } else {
+                let (deadline, stall, phase) =
+                    (connection.deadline, connection.stall, connection.phase);
+                if stall.is_some_and(|stall| stall <= now) {
+                    // The peer stopped taking the response.
                     self.close_connection(state, slot);
+                } else if deadline.is_some_and(|deadline| deadline <= now) {
+                    if phase == Phase::Body {
+                        self.reject(state, slot, StatusCode::REQUEST_TIMEOUT);
+                    } else {
+                        self.close_connection(state, slot);
+                    }
+                } else if let Some(earliest) = [deadline, stall].into_iter().flatten().min() {
+                    next = Some(next.map_or(earliest, |next| next.min(earliest)));
                 }
             }
-            state.sweep = next.map(|next| next.max(now + SWEEP_INTERVAL));
+            // Closing a connection can arm a deadline of its own, such as
+            // the linger after a rejected request. Keep the earlier one.
+            let next = next.map(|next| next.max(now + SWEEP_INTERVAL));
+            state.sweep = [state.sweep, next].into_iter().flatten().min();
         }
+        let collect = self.collect(state, now);
         self.arm_timer(state);
+        if collect && let Some(lua) = self.lua.try_upgrade() {
+            // Dropped guards report through `abandoned`, which the flush
+            // before the next poll answers. Collect without the state lent.
+            drop(borrowed);
+            let _ = lua.gc_collect();
+        }
     }
 
     fn flush(&self) {
@@ -1198,9 +1325,13 @@ fn direct_table(lua: &Lua, server: &Rc<Server>) -> mlua::Result<Table> {
 pub(super) fn listen(
     lua: &Lua,
     slots: &Arc<Semaphore>,
-    connections: usize,
+    limits: HttpLimits,
     (owner, port): (AnyUserData, Value),
 ) -> mlua::Result<Table> {
+    let mut limits = limits;
+    limits.server_connections = limits
+        .server_connections
+        .clamp(1, EventLoop::MAX_SUB.min(1 << SLOT_BITS) - 1);
     let port = listen_port(port)?;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let permit = worker_permit(slots)?;
@@ -1212,13 +1343,14 @@ pub(super) fn listen(
     let event_loop = EventLoop::current().map_err(|error| HttpError::lua("runtime", error))?;
     let server = Rc::new(Server {
         event_loop: event_loop.clone(),
+        lua: lua.weak(),
         index: Cell::new(0),
         state: RefCell::new(State {
             listener: None,
             connections: Vec::new(),
             free: Vec::new(),
             live: 0,
-            limit: connections.clamp(1, EventLoop::MAX_SUB.min(1 << SLOT_BITS) - 1),
+            limits,
             queue: VecDeque::new(),
             buffered: 0,
             stalled: Vec::new(),
@@ -1230,13 +1362,17 @@ pub(super) fn listen(
             serial: 0,
             sweep: None,
             accept_retry: None,
+            collect: None,
+            collect_after: COLLECT_FIRST,
+            period: 0,
             date: (u64::MAX, [0; 29]),
             scratch: Box::new([0; SCRATCH]),
-            _permit: permit,
+            permit: Some(permit),
         }),
         accept: Signal::default(),
         drained: Signal::default(),
         abandoned: RefCell::default(),
+        lines: Cell::default(),
     });
     server.index.set(event_loop.add(server.clone()));
     let cleanup = server.clone();

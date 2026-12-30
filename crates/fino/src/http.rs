@@ -162,9 +162,9 @@ fn bind_loopback(port: u16) -> mlua::Result<TcpListener> {
 pub(crate) fn module(
     lua: &Lua,
     trust: Option<Arc<rustls::ClientConfig>>,
-    server_connections: usize,
+    limits: crate::HttpLimits,
 ) -> mlua::Result<Table> {
-    provider(lua, trust, Resolver::default(), server_connections)
+    provider(lua, trust, Resolver::default(), limits)
 }
 
 #[cfg(test)]
@@ -173,14 +173,14 @@ pub(crate) fn module_with_resolver(
     trust: Option<Arc<rustls::ClientConfig>>,
     resolver: Resolver,
 ) -> mlua::Result<Table> {
-    provider(lua, trust, resolver, server::DEFAULT_CONNECTIONS)
+    provider(lua, trust, resolver, crate::HttpLimits::default())
 }
 
 fn provider(
     lua: &Lua,
     trust: Option<Arc<rustls::ClientConfig>>,
     resolver: Resolver,
-    server_connections: usize,
+    limits: crate::HttpLimits,
 ) -> mlua::Result<Table> {
     let provider = lua.create_table()?;
     let slots = Arc::new(Semaphore::new(WORKER_LIMIT));
@@ -202,9 +202,7 @@ fn provider(
     let listeners = slots.clone();
     provider.raw_set(
         "listen",
-        lua.create_function(move |lua, args| {
-            server::listen(lua, &listeners, server_connections, args)
-        })?,
+        lua.create_function(move |lua, args| server::listen(lua, &listeners, limits, args))?,
     )?;
     let sockets = slots.clone();
     provider.raw_set(

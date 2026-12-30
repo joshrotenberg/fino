@@ -195,8 +195,8 @@ local function exchangeHandle(scope: task.Scope, exchange: PendingExchange): Exc
     })
 end
 
--- Serve the standard listener through its exchange numbers. One frozen table
--- is both the exchange and, once `respond` returns it, the writer.
+-- Serve the standard listener through its exchange numbers. The tables a
+-- script sees are the same as `exchangeHandle` builds.
 local function directAccept(scope: task.Scope, listener: Listener, direct: Direct, ready: Event): () -> Exchange
     local owner = scope.resource_owner
     local wait = scope.wait
@@ -207,45 +207,46 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
         while true do
             local id, method, target, headers, body, guard = take()
             if id then
-                local exchange: Exchange & Writer
-                exchange = table.freeze({
+                return table.freeze({
                     method = method,
                     target = target,
                     headers = headers,
                     body = body,
-                    respond = function(status, fields)
+                    respond = function(status, fields): Writer
                         owner()
                         if not begin(id, status, fields) then
                             direct.respond(id, status, fields)
                         end
-                        return exchange
-                    end,
-                    write = function(data: string): boolean
-                        owner()
-                        local offset = 0
-                        local size = #data
-                        while true do
-                            local written = send(id, data, offset)
-                            if written == nil then
-                                return false
-                            end
-                            offset += written
-                            if offset >= size then
-                                return true
-                            elseif written == 0 then
-                                park(scope, drained)
-                            else
-                                wait(0)
-                            end
-                        end
-                    end,
-                    close = function()
-                        owner()
-                        -- Naming the guard keeps it alive as long as the exchange.
-                        finish(id, guard)
+                        return table.freeze({
+                            write = function(data: string): boolean
+                                owner()
+                                local offset = 0
+                                local size = #data
+                                while true do
+                                    local written = send(id, data, offset)
+                                    if written == nil then
+                                        return false
+                                    end
+                                    offset += written
+                                    if offset >= size then
+                                        return true
+                                    elseif written == 0 then
+                                        park(scope, drained)
+                                    else
+                                        wait(0)
+                                    end
+                                end
+                            end,
+                            close = function()
+                                owner()
+                                -- The guard ends the exchange if the script
+                                -- drops it. Naming it here keeps it for as
+                                -- long as the exchange or its writer lives.
+                                finish(id, guard)
+                            end,
+                        })
                     end,
                 })
-                return exchange
             elseif id == false then
                 local pending = listener.poll_accept()
                 if pending ~= nil then

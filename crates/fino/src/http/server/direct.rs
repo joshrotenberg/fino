@@ -196,10 +196,18 @@ pub(super) unsafe extern "C-unwind" fn begin(state: *mut ffi::lua_State) -> c_in
             let id = integer(state, 1)?;
             let status = integer(state, 2).filter(|status| (200..=599).contains(status))?;
             let status = StatusCode::from_u16(status as u16).ok()?;
-            let mut borrowed = server.state.try_borrow_mut().ok()?;
-            server
-                .start(&mut borrowed, id, status, |out| fields(state, 3, out))
-                .then_some(())
+            // Render the field lines before the response is touched, so a
+            // refused field or an error raised while reading the table
+            // leaves the exchange as it was.
+            let mut lines = server.lines.take();
+            lines.clear();
+            let begun = fields(state, 3, &mut lines)
+                && server
+                    .state
+                    .try_borrow_mut()
+                    .is_ok_and(|mut borrowed| server.start(&mut borrowed, id, status, &lines));
+            server.lines.set(lines);
+            begun.then_some(())
         })();
         ffi::lua_pushboolean(state, begun.is_some().into());
         1
