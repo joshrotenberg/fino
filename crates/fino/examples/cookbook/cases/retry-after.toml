@@ -49,4 +49,77 @@ name = "other errors are not repeated"
 args = ["{http}/report"]
 http = [{ path = "/report", status = 404 }]
 status = 1
-stderr_contains = "/report returned 404 on attempt 1"
+stderr_contains = "/report returned 404"
+
+[[case]]
+name = "date that is too far away"
+args = ["{http}/report"]
+http = [{ path = "/report", status = 503, headers = { retry-after = "Thu, 03 Feb 2095 14:05:06 GMT" } }]
+status = 1
+stderr_contains = "/report asks to wait until 2095-02-03T14:05:06Z"
+
+# The header counts in whole seconds, so 1 is the shortest delay that a case can measure.
+[[case]]
+name = "waits as long as the server asks"
+platforms = ["linux", "macos"]
+args = ["{http}/report"]
+stdout = "ready\n"
+setup = [["{fino}", "at-least.luau", "1", "{fino}", "{script}", "{http}/report"]]
+[case.files]
+"at-least.luau" = """
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx, argv = host.arguments(...)
+local start = os.clock()
+assert(process.run(ctx, table.move(argv, 2, #argv, 1, {})).success, "the command failed")
+assert(os.clock() - start >= assert(tonumber(argv[1])), "the command did not wait")
+"""
+[[case.http]]
+path = "/report"
+status = 429
+headers = { retry-after = "1" }
+[[case.http]]
+path = "/report"
+status = 201
+body = "ready\n"
+
+[[case]]
+name = "server that does not answer in time"
+args = ["{http}/report", "5", "0.3"]
+http = [{ path = "/report", delay_ms = 1000 }]
+status = 1
+stderr_contains = "deadline exceeded"
+timeout_s = 10
+
+# The setup serves a date 100 s from now, reads the delay that the script announces and stops it.
+[[case]]
+name = "date in the near future"
+platforms = ["linux", "macos"]
+args = ["{http}/report"]
+http = [{ path = "/report", body = "ready\n" }]
+stdout = "ready\n"
+setup = [["{fino}", "serve-date.luau", "{fino}", "{script}"]]
+timeout_s = 20
+[case.files]
+"serve-date.luau" = """
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local http = require("@fino/http")
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx, argv = host.arguments(...)
+task.scope(ctx, function(scope)
+    local server = http.listen(ctx, scope, 0)
+    scope.spawn(function()
+        local date = os.date("!%a, %d %b %Y %H:%M:%S GMT", os.time() + 100)
+        server.accept().respond(503, {{name = "retry-after", value = date}}).close()
+    end)
+    local child = process.spawn(ctx, scope, {argv[1], argv[2], server.url .. "/"})
+    local seconds = tonumber(string.match(child.read_stderr() or "", "next in (%d+) s"))
+    assert(seconds and seconds > 80 and seconds <= 100, `wrong delay: {seconds}`)
+    scope.cancel()
+end)
+"""

@@ -1,60 +1,60 @@
 --!strict
 -- fino: script
 -- Fetch a URL, and after a 429 or 503 wait as long as the server asks before the next try.
--- Usage: fino retry-after.luau URL [ATTEMPTS]
+-- Each request has TIMEOUT_SECONDS to finish, 60 without it. A request that runs out of time is not repeated.
+-- Usage: fino retry-after.luau URL [ATTEMPTS] [TIMEOUT_SECONDS]
 -- Replaces: `curl -fsS --retry 5 URL` (shell)
 local host = require("@fino/host")
 local http = require("@fino/http")
 local io = require("@fino/io")
 local task = require("@fino/task")
+local time = require("@fino/time")
 local ctx, argv = host.arguments(...)
-
-local usage = "usage: retry-after.luau URL [ATTEMPTS]"
+local usage = "usage: retry-after.luau URL [ATTEMPTS] [TIMEOUT_SECONDS]"
 local url = assert(argv[1], usage)
-local attempts = tonumber(argv[2] or "5") or error(usage, 0)
-assert(attempts >= 1 and attempts % 1 == 0, usage)
+local attempts, timeout = tonumber(argv[2] or "5") or 0, tonumber(argv[3] or "60") or 0
+assert(attempts >= 1 and attempts % 1 == 0 and timeout > 0 and timeout < math.huge, usage)
 local MAX_WAIT = 300
-local MONTHS = {Jan = 1, Feb = 2, Mar = 3, Apr = 4, May = 5, Jun = 6,
-    Jul = 7, Aug = 8, Sep = 9, Oct = 10, Nov = 11, Dec = 12}
-
 -- The header holds seconds, or a date such as "Wed, 21 Oct 2026 07:28:00 GMT".
 local function delay(headers: {http.Header}): number
     for _, header in headers do
         if header.name == "retry-after" then
-            local seconds = string.match(header.value, "^%d+$")
+            local seconds = tonumber(string.match(header.value, "^%d+$"))
             if seconds ~= nil then
-                return tonumber(seconds) :: number
+                assert(seconds <= MAX_WAIT, `{url} asks to wait {seconds} s, more than {MAX_WAIT}`)
+                return seconds
             end
-            local d, m, y, H, M, S = string.match(header.value, "^%a+, (%d+) (%a+) (%d+) (%d+):(%d+):(%d+) GMT$")
-            local month = MONTHS[m or ""]
+            local day, name, year, clock = string.match(header.value, "^%a+, (%d+) (%a%a%a) (%d+) (%d+:%d+:%d+) GMT$")
+            local month = string.find("JanFebMarAprMayJunJulAugSepOctNovDec", name or "none", 1, true)
             assert(month ~= nil, `cannot read the header retry-after: {header.value}`)
-            local at = os.time({year = tonumber(y) :: number, month = month, day = tonumber(d) :: number,
-                hour = tonumber(H) :: number, min = tonumber(M) :: number, sec = tonumber(S) :: number})
-            return math.max(0, at - os.time())
+            local at = time.parse_rfc3339(`{year}-{string.format("%02d", month // 3 + 1)}-{day}T{clock}Z`)
+            assert(at / 1000 - os.time() <= MAX_WAIT, `{url} asks to wait until {time.format_rfc3339(at)}`)
+            return math.max(0, at / 1000 - os.time())
         end
     end
     return 1
 end
 
-task.scope(ctx, function(scope)
-    for attempt = 1, attempts do
-        local response = http.request(ctx, scope, url)
-        if response.status == 200 then
+local seconds, status = 0, 0
+for attempt = 1, attempts do
+    task.with_timeout(ctx, seconds + timeout, function()
+        task.scope(ctx, function(scope)
+            scope.wait(seconds)
+            local response = http.request(ctx, scope, url)
+            status = response.status
+            if status == 429 or status == 503 then
+                seconds = delay(response.headers)
+                return
+            end
+            assert(status >= 200 and status <= 299, `GET {url} returned {status}`)
             for chunk in response.read do
                 io.write(ctx, chunk)
             end
-            return
-        end
-        response.close()
-        local busy = response.status == 429 or response.status == 503
-        if not busy or attempt == attempts then
-            error(`GET {url} returned {response.status} on attempt {attempt}`, 0)
-        end
-        local seconds = delay(response.headers)
-        if seconds > MAX_WAIT then
-            error(`{url} asks to wait {seconds} s, more than {MAX_WAIT}`, 0)
-        end
-        io.write_error_line(ctx, `attempt {attempt} returned {response.status}, next in {seconds} s`)
-        scope.wait(seconds)
+        end)
+    end)
+    if status ~= 429 and status ~= 503 then
+        break
     end
-end)
+    assert(attempt < attempts, `GET {url} returned {status} on attempt {attempt}`)
+    io.write_error_line(ctx, `attempt {attempt} returned {status}, next in {seconds} s`)
+end

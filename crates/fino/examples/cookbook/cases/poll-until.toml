@@ -31,14 +31,14 @@ args = ["{http}/jobs/1", "0.5", "0.05"]
 http = [{ path = "/jobs/1", body = '{"status":"running"}' }]
 status = 1
 stdout = "running\n"
-stderr_contains = "/jobs/1 was not done in 0.5 s, last status: running"
+stderr_contains = "/jobs/1 was not done in 0.5 s, last job status: \"running\", last answer: status 200"
 
 [[case]]
 name = "deadline during a request"
 args = ["{http}/jobs/1", "0.2"]
 http = [{ path = "/jobs/1", delay_ms = 1000 }]
 status = 1
-stderr_contains = "/jobs/1 was not done in 0.2 s, last status: unknown"
+stderr_contains = "/jobs/1 was not done in 0.2 s, last job status: \"\", last answer: none"
 
 [[case]]
 name = "no status"
@@ -53,3 +53,54 @@ args = ["{http}/jobs/1"]
 http = [{ path = "/jobs/1", status = 404 }]
 status = 1
 stderr_contains = "/jobs/1 returned 404"
+
+[[case]]
+name = "goes on after a server error"
+args = ["{http}/jobs/1", "30", "0.01"]
+stdout = "unknown\ndone\n"
+[[case.http]]
+path = "/jobs/1"
+status = 503
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"unknown"}'
+[[case.http]]
+path = "/jobs/1"
+status = 500
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"done"}'
+
+# A closed port on Windows takes about 2 s to refuse, so no poll ends in this time there.
+[[case]]
+name = "port that stays closed"
+platforms = ["linux", "macos"]
+args = ["http://127.0.0.1:{closed_port}/", "0.3", "0.05"]
+status = 1
+stderr_contains = "was not done in 0.3 s, last job status: \"\", last answer: @fino/http: connect: "
+
+# The setup run may ask only once in its 0.3 s. A second request would get "done" and end with status 0.
+[[case]]
+name = "waits for the interval"
+platforms = ["linux", "macos"]
+args = ["{http}/jobs/1"]
+setup = [["sh", "-c", "! \"$0\" \"$1\" \"$2\" 0.3 5", "{fino}", "{script}", "{http}/jobs/1"]]
+stdout = "done\n"
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"running"}'
+[[case.http]]
+path = "/jobs/1"
+body = '{"status":"done"}'
+
+[[case]]
+name = "timeout below zero"
+args = ["{http}/jobs/1", "-1"]
+status = 1
+stderr_contains = "usage: poll-until.luau"
+
+[[case]]
+name = "URL that is not one"
+args = ["jobs/1"]
+status = 1
+stderr_contains = "@fino/http: invalid: "
