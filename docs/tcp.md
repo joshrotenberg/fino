@@ -2,6 +2,8 @@
 
 `@fino/tcp` provides outbound TCP streams with optional TLS and plain loopback listeners. The CLI supplies the provider at `ctx.tcp`, with outbound access to both local and remote destinations. Rust embedders grant it with `fino::install_tcp(&lua, &ctx)`. The HTTP grant is independent.
 
+<!-- sample: wrap=scope -->
+
 ```luau
 local tcp = require("@fino/tcp")
 local listener = tcp.listen(ctx, scope)
@@ -45,6 +47,12 @@ Pass `{ttl = 37}` to set the outgoing packet TTL on IPv4 or the unicast hop limi
 ## Verified TLS
 
 Pass `{tls = true}` in the final argument to negotiate TLS 1.2 or 1.3 before returning a stream. Fino verifies the certificate against the requested DNS name or numeric IP address and a bundled set of WebPKI roots. The CLI's `FINO_TCP_CA_FILE` and Rust's `fino::install_tcp_with_ca(&lua, &ctx, pem_bytes)` replace the TCP roots with a PEM bundle. The bundle must contain at least one valid certificate. HTTP and WebSocket use their own trust configuration.
+
+<!-- before
+local tcp = require("@fino/tcp")
+local port = 443
+-->
+<!-- sample: wrap=scope check -->
 
 ```luau
 local stream = tcp.connect(ctx, scope, "localhost", port, {tls = true})

@@ -2,6 +2,8 @@
 
 A plain Luau script can use `@fino/task` with the CLI or a caller-owned VM. `task.scope(ctx, body)` runs the body and its scheduled work, then returns `"completed"` or `"cancelled"`. The scope's tasks share the VM and run cooperatively.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local task = require("@fino/task")
 local status = task.scope(ctx, function(scope)
@@ -24,6 +26,8 @@ end)
 ## Test with a host clock
 
 `fino::standard_context` supplies a monotonic clock in `ctx.task`. A Rust host can supply the same two functions. `now()` returns non-negative seconds on a monotonic timeline and `wait_until(deadline)` waits or advances to that point. Both functions may raise an error to interrupt the scope. The scheduler's ordering stays the same with either clock.
+
+<!-- sample: checkout -->
 
 ```sh
 cargo run --locked -p fino -- crates/fino/examples/task-scope.luau
@@ -52,6 +56,12 @@ The loop holds three descriptors per VM thread, and a watched interrupt handle h
 
 `task.with_timeout(ctx, seconds, body)` applies a monotonic deadline to a synchronous callback and returns its values. Nested calls use the earliest deadline. A zero duration expires before the body runs. To time work that yields through `scope.wait`, place the deadline around the task scope.
 
+<!-- before
+local process = require("@fino/process")
+local task = require("@fino/task")
+-->
+<!-- sample: wrap=ctx fails=1 -->
+
 ```luau
 task.with_timeout(ctx, 2, function()
     return task.scope(ctx, function(scope)
@@ -61,6 +71,13 @@ task.with_timeout(ctx, 2, function()
 end)
 ```
 
-The standard host checks the deadline during Luau execution, scheduler waits, and process I/O. On Unix the CLI and REPL also check it during script input waits. Expiry raises `evaluation deadline exceeded`. Wrap a task scope with the deadline to release that scope's resources before the error reaches the caller. A per-command `process.run` timeout set with `timeout_ms` carries that process's partial captured output.
+<!-- sample: stderr -->
+
+```text
+evaluation deadline exceeded
+...
+```
+
+The standard host checks the deadline during Luau execution, scheduler waits, and process I/O. On Unix the CLI and REPL also check it during script input waits. Expiry raises `evaluation deadline exceeded`. Wrap a task scope with the deadline to release that scope's resources before the error reaches the caller. A per-command `process.run` timeout set with `timeout` carries that process's partial captured output.
 
 The Rust boundary is `InterruptHandle::run_until(Instant, body)`. Deadlines are cooperative. Fino's providers check expiry while waiting, and embedders can install the handle's VM hook to deliver the error in CPU-bound Luau. The hook leaves the VM's interrupt callback unset, so busy Luau pays nothing for a deadline that has not expired. A timer thread sets the callback at the deadline, and `InterruptHandle::request` sets it from any thread or signal handler. A script may be asleep in its event loop instead, so both also end that sleep: the timer wakes the loop of the deadline's thread, and on Unix a request writes one byte to a descriptor the loop watches. A script's `process.exit` sets the callback as well, until the operation ends. `request` uses atomics and that one non-blocking write, takes no lock, allocates nothing and preserves `errno`. After an expiry the hook allows time for error unwinding and raises the error again when a callback catches it and continues. A caught interrupt is raised again by the next request. An expired operation also rejects a successful return. Providers can use `InterruptHandle::active_deadline()` on the evaluation thread when choosing their own wait limits. [Runnable CLI and REPL fixture](../crates/fino/examples/shared-deadline.luau) · [Deadline and cleanup tests](../crates/fino/tests/shared_deadline.rs)

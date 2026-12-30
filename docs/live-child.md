@@ -2,6 +2,8 @@
 
 `@fino/process.spawn(ctx, scope, argv, options?)` launches a child inside a Luau task scope. It takes an argv array and accepts the same `cwd` and `env` options as `@fino/process.run`. The standard Rust host supplies a resource owner to each scope. Live handles currently require Unix.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local process = require("@fino/process")
 local task = require("@fino/task")
@@ -32,12 +34,20 @@ On Unix, `wait()` reaps the direct child and ends the scope's ability to signal 
 
 `child.signal(name)` sends a named signal to the child's Unix process group. The names are `HUP`, `INT`, `QUIT`, `KILL`, `TERM`, `USR1`, `USR2`, `STOP`, and `CONT`. It returns `true` when the kernel accepts the signal and `false` once the child has been reaped or the group is gone. The kernel can accept a signal after the child exits. Use `wait()` for the exit status, and use `CONT` to resume a stopped process before expecting a normal exit. The method requires an active scope. Custom providers can support it by supplying a `signal(name)` callback on the live handle.
 
+<!-- before
+local process = require("@fino/process")
+local child = process.spawn(ctx, scope, {"/bin/sleep", "10"})
+-->
+<!-- sample: wrap=scope -->
+
 ```luau
 assert(child.signal("TERM"))
 local status = child.wait()
 ```
 
 [Runnable signal fixture](../crates/fino/examples/process-signals.luau) · [CLI and embedding tests](../crates/fino/tests/process_signals.rs)
+
+<!-- sample: checkout -->
 
 ```sh
 cargo run --locked -p fino -- crates/fino/examples/live-child.luau
@@ -50,6 +60,11 @@ The fixture reads a readiness banner, replies on stdin, and receives output on b
 
 `process.shell(ctx, source, args?, options?)` runs source with the same capture and deadline options as `run`. `process.spawn_shell(ctx, scope, source, args?, options?)` returns the same live handle as `spawn`, with the scope owning cleanup. Shell execution through the standard host requires Unix. Both helpers invoke `/bin/sh -c` with `$0` set to `fino-sh`. The optional argument array supplies `$1`, `$2`, and the rest of `"$@"`. Pass input values as separate arguments and quote their expansions in the shell source. Pass `nil` for `args` to provide options alone.
 
+<!-- before
+local process = require("@fino/process")
+-->
+<!-- sample: wrap=ctx -->
+
 ```luau
 local result = process.shell(ctx, [=[printf '%s\n' "$1" | /bin/cat]=], {"hello shell"})
 assert(result.success and result.stdout == "hello shell\n")
@@ -60,6 +75,12 @@ Use `run` and `spawn` for direct argv execution or to choose a different shell e
 ## Argv pipelines
 
 `process.pipeline(ctx, scope, stages, options?)` starts a nonempty list of argv arrays in a Unix task scope. The optional `cwd` and `env` apply to all stages. The host connects each stage's stdout to the next stage's stdin with an OS pipe, so the consumer sets the pace of the producer.
+
+<!-- before
+local process = require("@fino/process")
+local task = require("@fino/task")
+-->
+<!-- sample: wrap=ctx -->
 
 ```luau
 task.scope(ctx, function(scope)
@@ -91,6 +112,11 @@ Use `task.with_timeout` around a scope or sequence of process calls to share one
 
 `process.spawn_pty(ctx, scope, argv, options?)` starts a child in its own terminal session through the standard macOS and Linux provider. The child's stdin, stdout, and stderr use the same controlling terminal, and the child can open `/dev/tty`. The host can run with piped standard streams.
 
+<!-- before
+local process = require("@fino/process")
+-->
+<!-- sample: wrap=scope -->
+
 ```luau
 local terminal = process.spawn_pty(ctx, scope, {"/bin/sh", "-i"}, {rows = 24, columns = 80})
 terminal.resize(36, 100)
@@ -105,6 +131,12 @@ local output = terminal.read(4096)
 ## Process ids and liveness
 
 `@fino/process` looks up process ids without starting a child.
+
+<!-- before
+local process = require("@fino/process")
+local recorded = process.id(ctx)
+-->
+<!-- sample: wrap=ctx -->
 
 ```luau
 print(process.id(ctx), process.parent_id(ctx))
