@@ -25,6 +25,27 @@ path = "/a.txt"
 body = "fino\n"
 
 [[case]]
+name = "every form of a relative location"
+args = ["{http}/d/latest?os=linux", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"]
+stdout = "out.txt: 5 bytes, SHA-256 matches\n"
+after = { "out.txt" = "fino\n" }
+[[case.http]]
+path = "/d/latest?os=linux"
+status = 302
+headers = { location = "v2" }
+[[case.http]]
+path = "/d/v2"
+status = 302
+headers = { location = "?file=a#top" }
+[[case.http]]
+path = "/d/v2?file=a"
+status = 302
+headers = { location = "//localhost:{http_port}/a.txt" }
+[[case.http]]
+path = "/a.txt"
+body = "fino\n"
+
+[[case]]
 name = "digest differs and the old file stays"
 args = ["{http}/a.txt", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"]
 files = { "out.txt" = "old\n" }

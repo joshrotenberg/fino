@@ -47,3 +47,20 @@ stderr_contains = "/items is not a JSON array"
 name = "no URL"
 status = 1
 stderr_contains = "usage: api-pages.luau"
+
+[[case]]
+name = "link with only a query, and other ways to write rel"
+args = ["{http}/items?page=1"]
+stdout = "[1,2,3]\n"
+[[case.http]]
+path = "/items?page=1"
+headers = { link = '<?page=2>; REL="Next"' }
+body = "[1]"
+[[case.http]]
+path = "/items?page=2"
+headers = { link = '<?page=3>; rel="prefetch next"' }
+body = "[2]"
+[[case.http]]
+path = "/items?page=3"
+headers = { link = '<?page=4>; rel="nextish"' }
+body = "[3]"

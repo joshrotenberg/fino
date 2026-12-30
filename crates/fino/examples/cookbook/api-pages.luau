@@ -18,10 +18,13 @@ local MAX_PAGES = 1000
 local function nextLink(headers: {http.Header}, from: string): string?
     for _, header in headers do
         if header.name == "link" then
-            local target = string.match(header.value, '<([^>]*)>[^<]*rel="?next"?')
-            if target ~= nil then
-                local origin = string.match(from, "^%a+://[^/?]+") or from
-                return if string.sub(target, 1, 1) == "/" then origin .. target else target
+            for target, options in string.gmatch(header.value, "<([^>]*)>([^<]*)") do
+                -- One link can have several names, as in rel="prev next".
+                local names = string.match(string.lower(options or ""), 'rel="?([^";,]*)')
+                if target and names and string.find(` {names} `, " next ", 1, true) then
+                    local kept = if string.find(target, "^/") then "^%a+://[^/?]+" else "^[^?]+"
+                    return if string.find(target, "^[/?]") then (string.match(from, kept) or "") .. target else target
+                end
             end
         end
     end
