@@ -44,8 +44,7 @@ impl UserData for ResourceOwner {}
 
 impl ResourceOwner {
     fn new() -> mlua::Result<Self> {
-        let queue = WakeQueue::new()
-            .map_err(|error| Error::runtime(format!("task scope event loop: {error}")))?;
+        let queue = WakeQueue::new();
         Ok(Self(
             Rc::new(RefCell::new(Some(Resources::default()))),
             queue,

@@ -44,7 +44,9 @@ Providers wake tasks through host events. `@fino/http`, `@fino/tcp`, `@fino/proc
 
 A custom clock opts in by supplying `events` next to `now` and `wait_until`. Its `arm(owner, event, slot)` registers a waiting task and reports whether the event already fired, `disarm` and `pass` undo that for a cancelled task, and `wait(owner, deadline?, fired)` blocks until the deadline or until events fire, storing their slots in `fired`. Without `events`, tasks that wait on a provider event are resumed by a 5 ms timer through `wait_until`. [Clock types](../crates/fino/stdlib/task-types.luau)
 
-On Linux a child's exit is an event. On other Unix systems `wait()` polls for the exit every 5 ms, and pipes and sockets are events everywhere on Unix. A host interrupt from another thread, such as `InterruptHandle::request()`, is noticed within 50 ms by a sleeping scope. Ctrl-C in the CLI and operation deadlines end the sleep at once. [Readiness tests](../crates/fino/tests/readiness.rs)
+On Linux a child's exit is an event. On other Unix systems `wait()` polls for the exit every 5 ms, and pipes and sockets are events everywhere on Unix. On Unix, `InterruptHandle::request()` from another thread or a signal handler ends a scope's sleep at once, as an operation deadline does. On other systems a sleeping scope notices the request within 50 ms.
+
+The loop holds three descriptors per VM thread, and a watched interrupt handle holds two more plus one per clock. If the system refuses the loop its poller, scopes on that thread still run: timers sleep in 5 ms steps, providers are polled as they were before the loop existed, and `http.listen` reports the error. [Readiness tests](../crates/fino/tests/readiness.rs)
 
 ## Operation deadlines
 

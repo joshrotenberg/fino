@@ -74,20 +74,31 @@ impl Shared {
 /// The fired event slots of one task scope.
 pub(crate) struct WakeQueue {
     fired: Mutex<Vec<u64>>,
-    shared: Arc<Shared>,
+    // Absent when the thread had no loop to wake. Its scope then looks at
+    // the queue on a timer.
+    shared: Option<Arc<Shared>>,
 }
 
 impl WakeQueue {
-    pub(crate) fn new() -> io::Result<Arc<Self>> {
-        Ok(Arc::new(Self {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
             fired: Mutex::default(),
-            shared: EventLoop::current()?.shared.clone(),
-        }))
+            shared: EventLoop::current()
+                .ok()
+                .map(|event_loop| event_loop.shared.clone()),
+        })
     }
 
     fn push(&self, slot: u64) {
         self.fired.lock().unwrap().push(slot);
-        self.shared.wake();
+        if let Some(shared) = &self.shared {
+            shared.wake();
+        }
+    }
+
+    /// Whether a fired slot interrupts the loop's sleep.
+    pub(crate) fn wakes_loop(&self) -> bool {
+        self.shared.is_some()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -164,12 +175,15 @@ impl Signal {
         false
     }
 
-    pub(crate) fn disarm(&self, queue: &Arc<WakeQueue>, slot: u64) {
-        self.0
-            .lock()
-            .unwrap()
+    /// Withdraw a waiter. Returns false when the signal had already chosen
+    /// it, so the caller can offer that wake-up to another waiter.
+    pub(crate) fn disarm(&self, queue: &Arc<WakeQueue>, slot: u64) -> bool {
+        let mut state = self.0.lock().unwrap();
+        let waiting = state.waiters.len();
+        state
             .waiters
             .retain(|(waiting, armed)| !(Arc::ptr_eq(waiting, queue) && *armed == slot));
+        state.waiters.len() < waiting
     }
 }
 
@@ -191,6 +205,9 @@ pub(crate) struct EventLoop {
 
 thread_local! {
     static CURRENT: RefCell<Option<Rc<EventLoop>>> = const { RefCell::new(None) };
+    /// Makes this thread behave as if the system refused it a poller.
+    #[cfg(test)]
+    pub(crate) static UNAVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl EventLoop {
@@ -199,6 +216,10 @@ impl EventLoop {
         CURRENT.with_borrow_mut(|current| {
             if let Some(event_loop) = current {
                 return Ok(event_loop.clone());
+            }
+            #[cfg(test)]
+            if UNAVAILABLE.get() {
+                return Err(io::Error::other("no poller in this test"));
             }
             let poll = Poll::new()?;
             let registry = poll.registry().try_clone()?;
@@ -255,7 +276,11 @@ impl EventLoop {
     /// The token for one source of a handler. `sub` is returned to
     /// [`Handler::ready`].
     pub(crate) fn token(index: usize, sub: usize) -> Token {
-        debug_assert!(sub <= SUB_MASK && index < SUB_MASK);
+        // A value outside its half would name another handler's source.
+        assert!(
+            sub <= SUB_MASK && index < SUB_MASK,
+            "event loop token out of range"
+        );
         Token((index << SUB_BITS) | sub)
     }
 
@@ -379,6 +404,77 @@ impl Signal {
             let task = task;
             task.await;
         }
+    }
+}
+
+/// Ends the loop's sleep when an interruption is requested from another
+/// thread or from a signal handler. The loop's caller then checks the handle.
+#[cfg(unix)]
+pub(crate) struct InterruptWatch {
+    event_loop: Rc<EventLoop>,
+    index: usize,
+    descriptor: std::os::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+struct Requested(crate::InterruptHandle);
+
+#[cfg(unix)]
+impl Handler for Requested {
+    fn ready(&self, _sub: usize, _readiness: Readiness) {
+        // Read what was written so the next request is reported again.
+        self.0.loop_wake().drain();
+    }
+}
+
+#[cfg(unix)]
+impl InterruptWatch {
+    /// Watch `interrupt` on this thread's loop. Returns `None` when the
+    /// system has no descriptor to spare, and the caller checks on a timer.
+    pub(crate) fn new(interrupt: &crate::InterruptHandle) -> Option<Self> {
+        use std::os::fd::AsRawFd;
+
+        let event_loop = EventLoop::current().ok()?;
+        let descriptor = interrupt.loop_wake().descriptor().ok()?;
+        let index = event_loop.add(Rc::new(Requested(interrupt.clone())));
+        let registered = event_loop.registry().register(
+            &mut mio::unix::SourceFd(&descriptor.as_raw_fd()),
+            EventLoop::token(index, 0),
+            mio::Interest::READABLE,
+        );
+        if registered.is_err() {
+            event_loop.remove(index);
+            return None;
+        }
+        Some(Self {
+            event_loop,
+            index,
+            descriptor,
+        })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for InterruptWatch {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+
+        let _ = self
+            .event_loop
+            .registry()
+            .deregister(&mut mio::unix::SourceFd(&self.descriptor.as_raw_fd()));
+        self.event_loop.remove(self.index);
+    }
+}
+
+/// Where no descriptor can carry the request, the caller checks on a timer.
+#[cfg(not(unix))]
+pub(crate) struct InterruptWatch;
+
+#[cfg(not(unix))]
+impl InterruptWatch {
+    pub(crate) fn new(_interrupt: &crate::InterruptHandle) -> Option<Self> {
+        None
     }
 }
 
@@ -537,7 +633,7 @@ mod tests {
 
     #[test]
     fn a_signal_wakes_one_waiter_and_remembers_an_event_without_one() -> io::Result<()> {
-        let queue = WakeQueue::new()?;
+        let queue = WakeQueue::new();
         let signal = Signal::default();
         signal.notify();
         assert!(signal.arm(&queue, 1), "the earlier event is delivered once");
@@ -557,7 +653,7 @@ mod tests {
     #[test]
     fn another_thread_ends_a_blocked_turn() -> io::Result<()> {
         let event_loop = EventLoop::current()?;
-        let queue = WakeQueue::new()?;
+        let queue = WakeQueue::new();
         let signal = Signal::default();
         assert!(!signal.arm(&queue, 7));
         let remote = signal.clone();
@@ -591,8 +687,10 @@ mod tests {
             })
             .min()
             .unwrap();
+        // Never early. How late depends on the system's timer granularity
+        // and load, so the upper bound only rules out a lost wake-up.
         assert!(best >= Duration::from_micros(2500), "{best:?}");
-        assert!(best < Duration::from_micros(3500), "{best:?}");
+        assert!(best < Duration::from_millis(100), "{best:?}");
         Ok(())
     }
 }

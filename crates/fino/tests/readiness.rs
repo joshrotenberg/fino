@@ -74,6 +74,48 @@ end)
 }
 
 #[test]
+fn a_large_tcp_write_waits_for_a_slow_reader() -> mlua::Result<()> {
+    // 16 MiB is several times what the loopback socket buffers hold, so the
+    // writer has to wait for the reader more than once.
+    run(r#"
+local tcp = require("@fino/tcp")
+local task = require("@fino/task")
+local ctx = ...
+task.scope(ctx, function(scope)
+    local listener = tcp.listen(ctx, scope)
+    scope.spawn(function()
+        local peer = listener.accept()
+        scope.wait(0.5)
+        local total = 0
+        while true do
+            local data = peer.read()
+            if data == nil then
+                break
+            end
+            total += #data
+        end
+        peer.write(tostring(total))
+        peer.shutdown_write()
+    end)
+    local stream = tcp.connect(ctx, scope, "127.0.0.1", listener.address.port)
+    local payload = string.rep("0123456789abcdef", 1024 * 1024)
+    stream.write(payload)
+    stream.shutdown_write()
+    local reply = ""
+    while true do
+        local data = stream.read()
+        if data == nil then
+            break
+        end
+        reply ..= data
+    end
+    assert(reply == tostring(#payload), reply)
+end)
+"#)?;
+    Ok(())
+}
+
+#[test]
 fn child_pipes_and_exit_do_not_wait_for_a_poll_interval() -> mlua::Result<()> {
     let elapsed = run(r#"
 local process = require("@fino/process")
@@ -136,7 +178,9 @@ task.scope(ctx, function(scope)
     scope.wait(0.05)
     local before = cpu()
     for _ = 1, 20 do
-        late = math.max(late, scope.wait(0.05) - 0.05)
+        local elapsed = scope.wait(0.05)
+        assert(elapsed >= 0.05, `a 50 ms timer fired after {elapsed} s`)
+        late = math.max(late, elapsed - 0.05)
     end
     used = cpu() - before
     scope.cancel()
@@ -149,8 +193,74 @@ return used, late
             script.call(ctx)
         })?;
     assert!(used <= 0.05, "one idle second used {used} s of CPU");
-    // A loaded machine can delay a wake-up, so allow far more than the usual
-    // fraction of a millisecond. A coarse poll would still exceed this.
-    assert!(late < 0.02, "a 50 ms timer fired {late} s late");
+    // Timers never fire early. How late they fire depends on the machine's
+    // load, so the bound only rules out a lost wake-up. The CPU bound above
+    // is what shows that nothing polls.
+    assert!(late < 1.0, "a 50 ms timer fired {late} s late");
+    Ok(())
+}
+
+/// Voluntary context switches of the calling thread: how often it slept.
+#[cfg(target_os = "linux")]
+fn thread_sleeps() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/status")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_request_from_another_thread_ends_a_sleeping_scope_at_once() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let interrupt = InterruptHandle::default();
+    let ctx = fino::standard_context(&lua, interrupt.clone())?;
+    #[cfg(target_os = "linux")]
+    lua.globals()
+        .raw_set("sleeps", lua.create_function(|_, ()| Ok(thread_sleeps()))?)?;
+    let script = fino::load_inline(
+        &lua,
+        InlineLanguage::Luau,
+        r#"
+local task = require("@fino/task")
+local ctx, started = ...
+task.scope(ctx, function(scope)
+    if sleeps ~= nil then
+        -- One second of sleep is one sleep, not a check every few
+        -- milliseconds. The loop is warm after the first wait.
+        scope.wait(0.01)
+        local before = sleeps()
+        scope.wait(1)
+        local count = sleeps() - before
+        assert(count <= 5, `a one second wait slept {count} times`)
+    end
+    started()
+    scope.wait(600)
+end)
+"#,
+    )?;
+    // The request is made while the scope sleeps with nothing else due. The
+    // operation deadline fails the test if nothing wakes the scope.
+    let (ready, waiting) = std::sync::mpsc::channel();
+    let started = lua.create_function(move |_, ()| {
+        let _ = ready.send(());
+        Ok(())
+    })?;
+    let requester = interrupt.clone();
+    let requested = std::thread::spawn(move || {
+        waiting.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let at = Instant::now();
+        assert!(requester.request());
+        at
+    });
+    let result = interrupt.run_until(Instant::now() + Duration::from_secs(30), || {
+        script.call::<()>((ctx, started))
+    });
+    let late = requested.join().unwrap().elapsed();
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("evaluation interrupted"), "{error}");
+    assert!(late < Duration::from_secs(5), "noticed after {late:?}");
     Ok(())
 }

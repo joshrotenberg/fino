@@ -1,32 +1,66 @@
-use std::time::{Duration, Instant};
+use std::{
+    cell::OnceCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value};
 
 use crate::{
     InterruptHandle,
-    event_loop::{EventLoop, Signal, WakeQueue},
+    event_loop::{EventLoop, InterruptWatch, Signal, WakeQueue},
     task_resources::ResourceOwner,
 };
 
-/// The longest the loop sleeps before it looks at the interrupt handle again.
-/// A request from another thread sets a flag and has no way to wake the loop,
-/// so this bounds how late an idle scope notices it. A signal delivered to the
-/// loop's own thread and an operation deadline both end the sleep at once.
+/// The longest the loop sleeps before it looks at the interrupt handle again
+/// when it cannot watch the handle. This bounds how late an idle scope
+/// notices a request from another thread. A signal delivered to the loop's
+/// own thread and an operation deadline both end the sleep at once.
 const INTERRUPT_CHECK: Duration = Duration::from_millis(50);
+
+/// The longest sleep of a loop that watches its interrupt handle. A request
+/// ends the sleep, so this only keeps the timeout within the poller's range.
+const WATCHED_CHECK: Duration = Duration::from_secs(3600);
+
+/// The interrupt handle of one clock and its place on the thread's loop,
+/// which is made the first time a scope waits.
+struct Interrupts {
+    handle: InterruptHandle,
+    watch: OnceCell<Option<InterruptWatch>>,
+}
+
+impl Interrupts {
+    fn new(handle: InterruptHandle) -> Rc<Self> {
+        Rc::new(Self {
+            handle,
+            watch: OnceCell::new(),
+        })
+    }
+
+    /// How long a loop may sleep between checks of the handle.
+    fn check_interval(&self) -> Duration {
+        let watch = self.watch.get_or_init(|| InterruptWatch::new(&self.handle));
+        if watch.is_some() {
+            WATCHED_CHECK
+        } else {
+            INTERRUPT_CHECK
+        }
+    }
+}
 
 fn invalid_deadline() -> Error {
     Error::runtime("task clock deadline must be finite and non-negative")
 }
 
-fn loop_error(error: std::io::Error) -> Error {
-    Error::runtime(format!("task clock event loop: {error}"))
-}
+/// How often a scope looks for events and interruption when its thread has
+/// no event loop, because the system refused it a poller.
+const FALLBACK_POLL: Duration = Duration::from_millis(5);
 
 /// Run the thread's event loop until `deadline` seconds after `origin`, or
 /// until `queue` holds a fired event. Without a deadline only an event ends
 /// the wait. A deadline that has passed still gives the loop one turn.
 fn wait(
-    interrupt: &InterruptHandle,
+    interrupts: &Interrupts,
     origin: Instant,
     deadline: Option<f64>,
     queue: Option<&WakeQueue>,
@@ -34,8 +68,20 @@ fn wait(
     if deadline.is_some_and(|deadline| !deadline.is_finite() || deadline < 0.0) {
         return Err(invalid_deadline());
     }
-    let event_loop = EventLoop::current().map_err(loop_error)?;
+    // Events reach a queue made without a loop only through its list, so
+    // such a scope keeps polling even if a loop exists by now.
+    let event_loop = if queue.is_none_or(WakeQueue::wakes_loop) {
+        EventLoop::current().ok()
+    } else {
+        None
+    };
     let woken = || queue.is_some_and(|queue| !queue.is_empty());
+    let interrupt = &interrupts.handle;
+    let check = if event_loop.is_some() {
+        interrupts.check_interval()
+    } else {
+        FALLBACK_POLL
+    };
     let mut turned = false;
     loop {
         interrupt.check()?;
@@ -51,20 +97,22 @@ fn wait(
                     }
                     Duration::ZERO
                 } else {
-                    Duration::try_from_secs_f64(remaining).unwrap_or(INTERRUPT_CHECK)
+                    Duration::try_from_secs_f64(remaining).unwrap_or(check)
                 }
             }
-            None => INTERRUPT_CHECK,
+            None => check,
         };
-        event_loop.turn(
-            InterruptHandle::bound_wait(remaining.min(INTERRUPT_CHECK)),
-            woken,
-        );
+        match &event_loop {
+            Some(event_loop) => {
+                event_loop.turn(InterruptHandle::bound_wait(remaining.min(check)), woken)
+            }
+            None => std::thread::sleep(InterruptHandle::bound_wait(remaining.min(check))),
+        }
         turned = true;
     }
 }
 
-fn events(lua: &Lua, interrupt: InterruptHandle, origin: Instant) -> mlua::Result<Table> {
+fn events(lua: &Lua, interrupts: Rc<Interrupts>, origin: Instant) -> mlua::Result<Table> {
     let events = lua.create_table()?;
     events.raw_set(
         "arm",
@@ -77,7 +125,12 @@ fn events(lua: &Lua, interrupt: InterruptHandle, origin: Instant) -> mlua::Resul
         "disarm",
         lua.create_function(|_, (owner, event, slot): (AnyUserData, AnyUserData, u64)| {
             let owner = owner.borrow::<ResourceOwner>()?;
-            event.borrow::<Signal>()?.disarm(owner.wake_queue(), slot);
+            let event = event.borrow::<Signal>()?;
+            if !event.disarm(owner.wake_queue(), slot) {
+                // The event had already chosen this task, which will not
+                // run. A wake-up meant for one waiter goes to the next.
+                event.notify();
+            }
             Ok(())
         })?,
     )?;
@@ -94,7 +147,7 @@ fn events(lua: &Lua, interrupt: InterruptHandle, origin: Instant) -> mlua::Resul
             move |_, (owner, deadline, fired): (AnyUserData, Option<f64>, Table)| {
                 let owner = owner.borrow::<ResourceOwner>()?;
                 let queue = owner.wake_queue();
-                wait(&interrupt, origin, deadline, Some(queue))?;
+                wait(&interrupts, origin, deadline, Some(queue))?;
                 queue.drain(&fired)
             },
         )?,
@@ -135,13 +188,94 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
             Ok(origin.elapsed().as_secs_f64())
         })?,
     )?;
-    clock.raw_set("events", events(lua, interrupt.clone(), origin)?)?;
+    let interrupts = Interrupts::new(interrupt);
+    clock.raw_set("events", events(lua, interrupts.clone(), origin)?)?;
     clock.raw_set(
         "wait_until",
         lua.create_function(move |_, deadline: f64| {
-            wait(&interrupt, origin, Some(deadline), None)
+            wait(&interrupts, origin, Some(deadline), None)
         })?,
     )?;
     clock.set_readonly(true);
     Ok(clock)
+}
+
+#[cfg(test)]
+mod tests {
+    use mlua::Lua;
+
+    use super::*;
+    use crate::{InlineLanguage, event_loop, install_tcp, load_inline, standard_context};
+
+    #[test]
+    fn a_cancelled_waiter_that_was_already_chosen_passes_the_event_on() -> mlua::Result<()> {
+        let lua = Lua::new();
+        let clock = module(&lua, InterruptHandle::default())?;
+        let signal = Signal::default();
+        let fire = signal.clone();
+        let notify = lua.create_function(move |_, ()| {
+            fire.notify();
+            Ok(())
+        })?;
+        lua.load(
+            r#"
+local clock, signal, notify = ...
+clock.with_resources(function(owner)
+    local events = clock.events
+    assert(not events.arm(owner, signal, 1))
+    assert(not events.arm(owner, signal, 2))
+    -- The event chooses the first waiter, whose task is cancelled before
+    -- the scheduler collects the wake-up.
+    notify()
+    events.disarm(owner, signal, 1)
+    local fired = {}
+    local count = events.wait(owner, nil, fired)
+    table.sort(fired)
+    assert(count == 2 and fired[1] == 1 and fired[2] == 2, `{count} slots fired`)
+    -- A waiter that was not chosen is withdrawn without a wake-up.
+    assert(not events.arm(owner, signal, 3))
+    events.disarm(owner, signal, 3)
+    assert(not events.arm(owner, signal, 4))
+end)
+"#,
+        )
+        .call::<()>((clock, signal, notify))
+    }
+
+    #[test]
+    fn a_thread_without_a_poller_still_runs_timers_and_provider_events() {
+        let run = || -> mlua::Result<()> {
+            event_loop::UNAVAILABLE.set(true);
+            let lua = Lua::new();
+            let ctx = standard_context(&lua, InterruptHandle::default())?;
+            install_tcp(&lua, &ctx)?;
+            load_inline(
+                &lua,
+                InlineLanguage::Luau,
+                r#"
+local ctx = ...
+local task = require("@fino/task")
+local tcp = require("@fino/tcp")
+task.scope(ctx, function(scope)
+    assert(scope.wait(0.02) >= 0.02)
+    local listener = tcp.listen(ctx, scope)
+    scope.spawn(function()
+        local peer = listener.accept()
+        peer.write(assert(peer.read()))
+        peer.close()
+    end)
+    local stream = tcp.connect(ctx, scope, "127.0.0.1", listener.address.port)
+    stream.write("ping")
+    assert(stream.read() == "ping")
+end)
+"#,
+            )?
+            .call::<()>(ctx)
+        };
+        // The switch is per thread, so other tests keep their loops.
+        let result = std::thread::spawn(move || run().map_err(|error| error.to_string()))
+            .join()
+            .unwrap();
+        assert_eq!(result, Ok(()));
+    }
 }

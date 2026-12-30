@@ -18,7 +18,10 @@ export type Scope = {
 -- waiting slot and reports whether the event has already fired. `wait` returns
 -- at the deadline, or sooner with the number of fired slots it stored in `fired`.
 -- An omitted deadline waits for an event, and a past one takes a single turn.
--- `pass` offers an event to another waiter when its chosen task was cancelled.
+-- `disarm` withdraws the slot of a cancelled task, and `pass` offers an event
+-- to another waiter when its chosen task was cancelled after `wait` reported
+-- it. A host whose events wake one waiter also passes the event on in `disarm`
+-- if it had already fired for that slot.
 export type Events = {
     read arm: (owner: unknown, event: unknown, slot: number) -> boolean,
     read disarm: (owner: unknown, event: unknown, slot: number) -> (),
