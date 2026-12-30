@@ -32,7 +32,19 @@ cargo test --locked -p fino --test task_scheduler
 
 The fixture cancels a running scope with sleeping work and a queued timer. A second scope runs past both original deadlines. The fake host advances directly to times 1, 2, 3 and 5, so the test checks ordering and cleanup without wall-clock sleeps. [Runnable fixture](../crates/fino/examples/task-scope.luau) · [Fake clock and host interrupt tests](../crates/fino/tests/task_scheduler.rs)
 
+A scope keeps its timers in deadline order and its runnable tasks in a queue, so the cost of resuming a task does not grow with the number of tasks that are waiting.
+
 The standard host also gives each scope a Rust resource owner. It runs cleanup after the Luau scheduler returns or unwinds. A custom clock can continue to use timers with just its clock functions. [Scope-owned child handles](live-child.md)
+
+## Waiting without polling
+
+The standard clock runs one event loop per VM thread. While no task is due, the scope sleeps in the operating system until its next deadline, an operation deadline, or an event from a provider. A sleeping script or an idle server uses no CPU, and a timer fires within a fraction of a millisecond of its deadline.
+
+Providers wake tasks through host events. `@fino/http`, `@fino/tcp`, `@fino/process` and `@fino/fs-watch` call a provider's `poll_*` and `try_*` functions, which never block. When a call has nothing yet, the module waits for the event the provider names beside it (a readable socket, a child's exit, a queued request) and repeats the call. A provider that names no event, such as a fake in a test, is polled every 5 ms as before.
+
+A custom clock opts in by supplying `events` next to `now` and `wait_until`. Its `arm(owner, event, slot)` registers a waiting task and reports whether the event already fired, `disarm` and `pass` undo that for a cancelled task, and `wait(owner, deadline?, fired)` blocks until the deadline or until events fire, storing their slots in `fired`. Without `events`, tasks that wait on a provider event are resumed by a 5 ms timer through `wait_until`. [Clock types](../crates/fino/stdlib/task-types.luau)
+
+On Linux a child's exit is an event. On other Unix systems `wait()` polls for the exit every 5 ms, and pipes and sockets are events everywhere on Unix. A host interrupt from another thread, such as `InterruptHandle::request()`, is noticed within 50 ms by a sleeping scope. Ctrl-C in the CLI and operation deadlines end the sleep at once. [Readiness tests](../crates/fino/tests/readiness.rs)
 
 ## Operation deadlines
 
