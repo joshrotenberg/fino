@@ -64,6 +64,14 @@ pub(crate) fn array_copy(
     marks: &Table,
     function: &str,
 ) -> mlua::Result<Table> {
+    let array = array_values(lua, value, function)?;
+    marks.raw_set(&array, true)?;
+    Ok(array)
+}
+
+/// A shallow copy of a dense array, or an empty table for nil. The caller
+/// records that the copy is an array.
+pub(crate) fn array_values(lua: &Lua, value: Value, function: &str) -> mlua::Result<Table> {
     InterruptHandle::check_active()?;
     let values = match value {
         Value::Nil => None,
@@ -85,6 +93,5 @@ pub(crate) fn array_copy(
             array.raw_set(index, values.raw_get::<Value>(index)?)?;
         }
     }
-    marks.raw_set(&array, true)?;
     Ok(array)
 }

@@ -911,6 +911,8 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use super::*;
 
     #[cfg(unix)]
@@ -1015,6 +1017,164 @@ mod tests {
             )?;
         }
         assert!(second > 10);
+        Ok(())
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Stop {
+        Deadline,
+        Interrupt,
+    }
+
+    /// Runs `db:transaction` until its lock wait is stopped, and returns the
+    /// error. Fino's own busy handler does the waiting. A wrapper around it
+    /// records the calls SQLite makes and requests the interrupt from inside
+    /// the first one, so no timing decides where the interrupt lands.
+    ///
+    /// The callback marks its first and last step. A handler call before the
+    /// first comes from BEGIN, and one after the last comes from COMMIT.
+    fn stop_a_lock_wait(
+        database: &mut Database,
+        waits_in_commit: bool,
+        stop: Stop,
+    ) -> mlua::Result<Error> {
+        // Without the deadline or the interrupt, the wait would last this long.
+        let budget = Duration::from_secs(60);
+        let mut wait = bounded_busy_handler(budget);
+        let steps = Arc::new(AtomicUsize::new(0));
+        let waits = Arc::new(AtomicUsize::new(0));
+        let misplaced = Arc::new(AtomicUsize::new(0));
+        let expected_steps = if waits_in_commit { 2 } else { 0 };
+        let interrupt = InterruptHandle::default();
+        {
+            let (steps, waits, misplaced) = (steps.clone(), waits.clone(), misplaced.clone());
+            let interrupt = interrupt.clone();
+            database
+                .connection
+                .busy_handler(Some(move |count| {
+                    waits.fetch_add(1, Ordering::Relaxed);
+                    if steps.load(Ordering::Relaxed) != expected_steps {
+                        misplaced.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if stop == Stop::Interrupt {
+                        assert!(interrupt.request());
+                    }
+                    wait(count)
+                }))
+                .map_err(Error::external)?;
+        }
+
+        let lua = Lua::new();
+        let mark = {
+            let steps = steps.clone();
+            lua.create_function(move |_, ()| {
+                steps.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            })?
+        };
+        let work = lua
+            .load(
+                r#"
+                local db, mark = ...
+                db:transaction(function(tx)
+                    mark()
+                    tx:execute("INSERT INTO visits VALUES ('script')")
+                    mark()
+                end, {mode = "immediate"})
+            "#,
+            )
+            .into_function()?;
+        let started = Instant::now();
+        let result = lua.scope(|scope| {
+            let db = scope.create_userdata_ref_mut(database)?;
+            let run = || work.call::<()>((db, mark));
+            match stop {
+                Stop::Deadline => interrupt.run_until(Instant::now() + Duration::from_secs(1), run),
+                Stop::Interrupt => interrupt.run(run),
+            }
+        });
+
+        let waits = waits.load(Ordering::Relaxed);
+        assert!(started.elapsed() < budget / 2, "the wait was not cut short");
+        assert!(waits > 0, "SQLite never waited for the lock");
+        assert_eq!(misplaced.load(Ordering::Relaxed), 0, "waited elsewhere");
+        assert_eq!(steps.load(Ordering::Relaxed), expected_steps);
+        if stop == Stop::Interrupt {
+            assert_eq!(waits, 1, "the wait went on after the interrupt");
+        }
+        Ok(result.unwrap_err())
+    }
+
+    fn assert_stopped_by(error: &Error, stop: Stop) {
+        let expected = match stop {
+            Stop::Deadline => error.downcast_ref::<crate::DeadlineExceeded>().is_some(),
+            Stop::Interrupt => error.downcast_ref::<crate::Interrupted>().is_some(),
+        };
+        assert!(expected, "{stop:?}: {error}");
+    }
+
+    /// The stopped connection is still open, and holds no transaction or lock.
+    fn assert_rolled_back(database: &Database, other: &Connection) -> rusqlite::Result<()> {
+        assert!(database.connection.is_autocommit());
+        other.busy_timeout(Duration::ZERO)?;
+        other.execute_batch("BEGIN EXCLUSIVE")?;
+        let rows: i64 = other.query_row(
+            "SELECT count(*) FROM visits WHERE name = 'script'",
+            [],
+            |row| row.get(0),
+        )?;
+        other.execute_batch("ROLLBACK")?;
+        assert_eq!(rows, 0);
+        // The connection works again once the lock is free.
+        database
+            .connection
+            .execute("INSERT INTO visits VALUES ('after')", [])?;
+        Ok(())
+    }
+
+    fn visits(journal: &str) -> Result<(tempfile::TempDir, Database, Connection), Error> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("visits.sqlite3");
+        let other = Connection::open(&path).map_err(Error::external)?;
+        other
+            .pragma_update(None, "journal_mode", journal)
+            .and_then(|()| other.execute_batch("CREATE TABLE visits (name TEXT NOT NULL)"))
+            .map_err(Error::external)?;
+        let database = Database::new(Connection::open(&path).map_err(Error::external)?)?;
+        Ok((root, database, other))
+    }
+
+    #[test]
+    fn a_deadline_or_interrupt_ends_a_lock_wait_inside_begin_immediate()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for journal in ["DELETE", "WAL"] {
+            for stop in [Stop::Deadline, Stop::Interrupt] {
+                let (_root, mut database, other) = visits(journal)?;
+                other.execute_batch("BEGIN IMMEDIATE")?;
+                let error = stop_a_lock_wait(&mut database, false, stop)?;
+                assert_stopped_by(&error, stop);
+                other.execute_batch("ROLLBACK")?;
+                assert_rolled_back(&database, &other)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_deadline_or_interrupt_ends_a_lock_wait_inside_commit_and_rolls_back()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for stop in [Stop::Deadline, Stop::Interrupt] {
+            // In rollback-journal mode an open reader lets a writer begin and
+            // write, and blocks its commit.
+            let (_root, mut database, other) = visits("DELETE")?;
+            other.execute_batch("BEGIN; SELECT count(*) FROM visits")?;
+            let error = stop_a_lock_wait(&mut database, true, stop)?;
+            assert_stopped_by(&error, stop);
+            // The reader still holds its lock, so the rollback did not wait for it.
+            assert!(database.connection.is_autocommit());
+            other.execute_batch("ROLLBACK")?;
+            assert_rolled_back(&database, &other)?;
+        }
         Ok(())
     }
 }

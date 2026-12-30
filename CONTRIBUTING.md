@@ -12,6 +12,10 @@ cargo run --quiet --locked -p fino -- crates/fino/examples/runtime-compat/fino-t
 
 The check succeeds silently. The script encodes a configuration, decodes it again, and prints `configuration round trip`.
 
+On x86-64 GNU/Linux the [build script](crates/fino/build.rs) links the compiler's `libstdc++.a` and `libgcc_eh.a` into the `fino` binary, because loading the shared copies adds about 0.5 ms to every start. Without those archives the binary uses the shared libraries. Set `FINO_DEFAULT_LINK=1` or `FINO_DEFAULT_LINK=true` to leave the link alone, for example for a distribution package or with a toolchain whose C++ runtime is libc++. Any other value keeps the static link. Tests, examples and embedders always link the default way.
+
+The build script also compiles each `crates/fino/stdlib/*.luau` file to bytecode with the Luau compiler that the VM links, and the `fino` command loads that in place of the source. A unit test in `src/stdlib.rs` compares the bytecode with what the VM compiles, so a new standard module file needs its entry in that file before the test passes. The compiler runs on the machine that builds, so a build for another target needs a C++ compiler for the host as well as one for the target. Both the build and the command take their compiler options from [one function](crates/fino/src/stdlib/compiler.rs). The script runs again when a standard module changes, and then keeps the analyzer library it compiled before unless the script, the analyzer's sources or the compile commands changed. Build the runner to install with `cargo build --locked --profile dist -p fino`; it is a third smaller than a `--release` build and takes about twice as long to build.
+
 ## Find the code
 
 - [crates/fino](crates/fino) contains the active Luau CLI and Rust library. A downstream Rust project should point its Cargo path dependency at this member. Keep the checkout layout intact. Fino’s [build script](crates/fino/build.rs) reads the repository’s Cargo.lock to identify its bytecode ABI and compiles the [vendored Luau analyzer](vendor/luau-analysis).
@@ -35,6 +39,12 @@ cargo clippy --locked -p fino --all-targets -- -D warnings
 
 Those commands are for quick iteration. Before every push, run the full set in [AGENTS.md](AGENTS.md#checks-before-every-push), which enables the `mcp` and `sqlite` features for clippy and the test suite. The optional runtime features are `mcp` for MCP, `sqlite` for SQLite, and `lua-conversion` for the converter integration. For example, use `cargo test --locked -p fino --features sqlite --test sqlite` for the SQLite provider. [Cargo features](crates/fino/Cargo.toml)
 
+A change to `@fino/json` has two decoders and two encoders to keep in step. The unit tests compare them on generated documents and on every `.json` file in the checkout. To compare them on documents of your own as well, name the files or directories in `FINO_JSON_CORPUS`, separated the way `PATH` is. Each `.json` file under them is decoded both ways, and each value that decodes is encoded both ways.
+
+```sh
+FINO_JSON_CORPUS=/path/to/corpus:/path/to/another cargo test --locked -p fino --lib json:: -- --nocapture
+```
+
 ## Commits and pull request titles
 
 Use a lowercase type, a scope and a short description for each commit subject, PR title and issue title. For example, `docs(agents): add contributor and agent guides`. Name a branch `type/short-description`. [Types and scopes](AGENTS.md#commit-style) Mark a breaking change with `!` before the colon. A `BREAKING CHANGE:` footer can describe the change but does not replace the `!`. Pull requests are squash merged, and the PR title becomes the commit subject. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
@@ -45,7 +55,7 @@ The coordinator assigns one owner to an issue before dispatch. The owner records
 
 Before launch, verify the provider-owned named profile for that exact worktree. It must limit writes to the checkout, protect its `.git` file and shared Git metadata, exclude extra temporary write grants, restrict network access and use approval policy `never`. Before accepting the changes, verify the native thread ID, its single completed turn ID and both retained policy records. [Receipt verification](crates/fino/examples/codex-implementation/README.md#verify-the-retained-turn-and-policy)
 
-The parent runs the checks, pushes the commits to the claimed draft PR, marks it ready and records the verified IDs and PR link on the issue. An independent read-only Fino reviewer checks the pinned PR head. The coordinator decides how to resolve findings and when to merge. For a recoverable review, use a SQLite-enabled Fino and pass `--journal` with a new database path outside the subject worktree on the initial invocation. [Recovery commands](docs/agent-tooling-spec.md#resume-a-review-from-sqlite) · [Staged queue and recovery rehearsal in #130](https://github.com/joshrotenberg/fino/issues/130#issuecomment-7682187275)
+The parent runs the checks, pushes the commits to the claimed draft PR, marks it ready and records the verified IDs and PR link on the issue. An independent read-only Fino reviewer checks the pinned PR head. The coordinator decides how to resolve findings, and when to merge within the [merge rules](AGENTS.md#issues-branches-and-pull-requests). For a recoverable review, use a SQLite-enabled Fino and pass `--journal` with a new database path outside the subject worktree on the initial invocation. [Recovery commands](docs/agent-tooling-spec.md#resume-a-review-from-sqlite) · [Staged queue and recovery rehearsal in #130](https://github.com/joshrotenberg/fino/issues/130#issuecomment-7682187275)
 
 ## Request review
 
