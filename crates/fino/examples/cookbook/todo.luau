@@ -12,10 +12,11 @@ local ctx, argv = host.arguments(...)
 
 local usage = "usage: todo.luau add TEXT | list | done NUMBER"
 local command = argv[1] or "list"
--- Joined, so the text needs no quotes in the shell.
-local rest = table.concat(argv, " ", 2)
+-- Joined, so the text needs no quotes in the shell. A line break would split a task in the list.
+local rest = string.gsub(table.concat(argv, " ", 2), "%s+", " ")
 local needsRest = command == "add" or command == "done"
-if (not needsRest and command ~= "list") or needsRest ~= (rest ~= "") then
+if (not needsRest and command ~= "list") or needsRest ~= (string.find(rest, "%S") ~= nil)
+    or (command == "done" and string.find(rest, "^%d+$") == nil) then
     error(usage)
 end
 

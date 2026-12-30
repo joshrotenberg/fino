@@ -21,7 +21,7 @@ for index, row in rows do
     for column in header do
         -- A bar would start a new cell and a line break would end the table.
         local cell = string.gsub(row[column] or "", "|", "\\|")
-        cell = string.gsub(cell, "\r?\n", "<br>")
+        cell = string.gsub(string.gsub(cell, "\r\n", "\n"), "[\r\n]", "<br>")
         row[column] = cell
         -- Three dashes are the shortest separator that every Markdown reader accepts.
         widths[column] = math.max(widths[column] or 3, utf8.len(cell) or #cell)

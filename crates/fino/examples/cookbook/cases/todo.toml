@@ -49,3 +49,21 @@ name = "unknown command"
 args = ["remove", "1"]
 status = 1
 stderr_contains = "usage: todo.luau"
+
+[[case]]
+name = "task with a line break"
+args = ["add", "buy\nmilk"]
+stdout = "added 1: buy milk\n"
+changed = ["todo.db"]
+
+[[case]]
+name = "blank task"
+args = ["add", " "]
+status = 1
+stderr_contains = "usage: todo.luau"
+
+[[case]]
+name = "number that is not whole"
+args = ["done", "1.0"]
+status = 1
+stderr_contains = "usage: todo.luau"

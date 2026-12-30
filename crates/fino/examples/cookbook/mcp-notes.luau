@@ -11,7 +11,7 @@ type Match = {line: number, text: string}
 return {
     tool = {
         name = "search_notes",
-        description = "Find the lines of a notes file that contain a text. Upper and lower case are the same.",
+        description = "Find the lines of a notes file that contain a text. Upper and lower case of A to Z are the same.",
         input = {
             type = "object",
             properties = {
@@ -40,7 +40,7 @@ return {
         -- An empty table would be sent as {} and break the output schema.
         local matches = json.array({} :: {Match})
         local wanted = string.lower(args.text)
-        for number, line in string.split(ctx.fs.read(args.file), "\n") do
+        for number, line in string.split(string.gsub(ctx.fs.read(args.file), "\r\n", "\n"), "\n") do
             if string.find(string.lower(line), wanted, 1, true) then
                 table.insert(matches, {line = number, text = line})
             end

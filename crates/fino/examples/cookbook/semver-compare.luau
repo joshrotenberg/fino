@@ -16,7 +16,8 @@ local function parse(text: string): Version
     local core, rest = string.match(version, "^v?(%d+%.%d+%.%d+)(.*)$")
     -- A release is newer than its pre-releases, and "~" sorts after every letter.
     local pre = if rest == "" then "~" else string.match(rest or "", "^%-([%w%.%-]+)$")
-    if core == nil or pre == nil then
+    local all = `.{core}.{pre}.` -- to find what the specification forbids: empty parts and numbers like 01
+    if core == nil or pre == nil or string.find(all, "%.%.") or string.find(all, "%.0%d+%.") then
         error(`{text} is not a semantic version such as 1.2.3 or 1.2.3-rc.1`)
     end
     return {text = text, parts = string.split(core .. "." .. pre, ".")}

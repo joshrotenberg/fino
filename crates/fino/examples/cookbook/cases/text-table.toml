@@ -46,3 +46,9 @@ stderr_contains = "prices.csv has no header row"
 name = "usage"
 status = 1
 stderr_contains = "usage: text-table.luau"
+
+[[case]]
+name = "other line breaks in a cell"
+args = ["prices.csv"]
+files = { "prices.csv" = "a,b\n\"1\r2\",\"3\r\n4\"\n" }
+stdout = "| a      | b      |\n| ------ | ------ |\n| 1<br>2 | 3<br>4 |\n"

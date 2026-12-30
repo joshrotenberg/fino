@@ -54,3 +54,15 @@ stderr_contains = "latest is not a semantic version"
 name = "usage"
 status = 1
 stderr_contains = "usage: semver-compare.luau"
+
+[[case]]
+name = "number that starts with 0"
+args = ["1.0.0-01", "1.0.0"]
+status = 1
+stderr_contains = "1.0.0-01 is not a semantic version"
+
+[[case]]
+name = "empty part"
+args = ["1.0.0-a..b", "1.0.0"]
+status = 1
+stderr_contains = "1.0.0-a..b is not a semantic version"

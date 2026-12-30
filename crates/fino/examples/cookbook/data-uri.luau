@@ -1,6 +1,6 @@
 --!strict
 -- fino: script
--- Turn an image into a data: URI for CSS or HTML.
+-- Turn an image into a data: URI for CSS or HTML. The image can have up to 3 MiB.
 -- Usage: fino data-uri.luau IMAGE
 -- Replaces: `echo "data:image/png;base64,$(base64 -w0 logo.png)"` (shell)
 local base64 = require("@fino/base64")
