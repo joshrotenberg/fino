@@ -38,7 +38,7 @@ local WAIT = {}
 -- `scope.wait(event)` yields this marker with a host event. See `Clock.events`.
 local EVENT = {}
 -- `scope.wait(waiter)` yields this marker with the waiter of a channel, which
--- gets the task and the function that makes it runnable again.
+-- gets its task and the scope's `wakes`.
 local CHANNEL = {}
 -- A clock without host events re-polls a waiting provider at this interval.
 local EVENT_POLL = 0.005
@@ -100,6 +100,11 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     local parked: {[number]: Task} = {}
     local parkedCount = 0
     local listening = 0
+    -- The waiters whose channel has something for them. A channel adds them
+    -- itself, without a call, so a deadline of the task that sends cannot
+    -- strike between taking a waiter off its list and putting it here.
+    -- `over` tells it that no task of this scope continues any more.
+    local wakes: any = {count = 0, over = false}
     local slots = 0
     local fired: {number} = {}
 
@@ -225,16 +230,27 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         end
     end
 
-    -- What a channel calls for a task that waits for it.
-    local function wakeListener(task: Task)
-        if task.state == TIMER then
-            removeTimer(task)
-        elseif task.state == LISTENING then
-            listening -= 1
-        else
-            return
+    local function wakeListeners()
+        for index = 1, wakes.count do
+            local entry = wakes[index]
+            wakes[index] = nil
+            -- A channel that closes wakes its whole list with one entry.
+            local waiter = entry.closing or entry
+            while waiter ~= nil do
+                local task: Task? = waiter.task
+                if task ~= nil then
+                    if task.state == TIMER then
+                        removeTimer(task)
+                        schedule(task, lastTime, 0, false)
+                    elseif task.state == LISTENING then
+                        listening -= 1
+                        schedule(task, lastTime, 0, false)
+                    end
+                end
+                waiter = if entry.closing then waiter.after else nil
+            end
         end
-        schedule(task, readClock(), 0, false)
+        wakes.count = 0
     end
 
     @native
@@ -251,6 +267,10 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         active, activeTask, activeScope = worker, worker, scope
         local ok, yielded, detail, abandon = resumeWorker(worker, elapsed)
         active, activeTask, activeScope = outer, outerTask, outerScope
+        -- Before the task queues itself, so that a receiver runs first.
+        if driver and wakes.count > 0 then
+            wakeListeners()
+        end
         if not ok then
             tasks[worker] = nil
             -- Preserve host error values, including the typed interrupt.
@@ -300,13 +320,15 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             elseif yielded == CHANNEL then
                 local waiter: any = detail
                 waiter.task = task
-                waiter.wake = wakeListener
+                waiter.wakes = wakes
                 task.abandon = abandon
                 if waiter.timeout == nil then
                     task.state = LISTENING
                     listening += 1
                 else
-                    schedule(task, readClock(), waiter.timeout, false)
+                    local now = readClock()
+                    waiter.deadline = waiter.deadline or now + waiter.timeout
+                    schedule(task, now, math.max(0, waiter.deadline - now), false)
                 end
                 fresh = false
             else
@@ -430,6 +452,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
                 return false
             end
             cancelled = true
+            wakes.over = true
             return true
         end,
         resource_owner = @native function(): unknown
@@ -467,6 +490,9 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         local host = events
         local turns = 0
         while not cancelled do
+            if wakes.count > 0 then
+                wakeListeners()
+            end
             -- Select the earliest queued task, by deadline and then arrival.
             local job: Task? = nil
             while true do
@@ -553,6 +579,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     local ok, failure = pcall(drive)
     active, activeTask, activeScope = nil, outerTask, outerScope
     closed = true
+    wakes.over = true
     for worker, task in tasks do
         task.state = IDLE
         if status(worker) == "suspended" then

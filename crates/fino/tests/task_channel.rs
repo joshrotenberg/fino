@@ -8,6 +8,8 @@ use fino::{InlineLanguage, InterruptHandle, load_inline, mlua::Lua, standard_con
 fn run(body: &str) {
     let lua = Lua::new();
     let interrupt = InterruptHandle::default();
+    // Deadlines also end code that never reads the clock.
+    interrupt.install_vm_hook(&lua);
     let ctx = standard_context(&lua, interrupt.clone()).unwrap();
     let source = format!(
         r#"local ctx = ...
@@ -282,6 +284,21 @@ ends(function(scope, channel)
     assert(channel.next(0) == 1)
 end)
 ends(function(scope, channel)
+    -- A failure that does not come back does not end or extend the wait.
+    local fresh = true
+    scope.defer(function() scope.wait(1) channel.send(1) end)
+    local value, reason = channel.next(3, function(): boolean
+        if fresh then
+            fresh = false
+            error("only once")
+        end
+        return false
+    end)
+    assert(value == nil and reason == "timeout" and time == 3, time)
+    assert(channel.next(0) == 1)
+    time = 0
+end)
+ends(function(scope, channel)
     fails("inside task.with_timeout", task.with_timeout, ctx, 10, function() channel.next(3600) end)
 end)
 "#);
@@ -435,5 +452,82 @@ task.scope({task = clock} :: any, function(scope)
 end)
 -- Polling every 5 ms would take 60.
 assert(turns < 30, turns)
+"#);
+}
+
+/// A deadline of the sender can strike at any call inside `send` and `close`.
+/// It must not lose a waiting task, and the channel stays usable.
+#[test]
+fn a_deadline_that_ends_the_sender_leaves_the_channel_whole() {
+    run(r#"
+for round = 1, 60 do
+    task.scope(ctx, function(scope)
+        local channel = task.channel<<number>>(scope)
+        local waiting = 0
+        for index = 1, 300 do
+            scope.spawn(function()
+                waiting += 1
+                channel.next(nil, if index % 3 == 0 then function(value) return value > 50 end else nil)
+                waiting -= 1
+            end)
+        end
+        local ok, message = pcall(task.with_timeout, ctx, 0.0001 + round * 0.00001, function()
+            for value = 1, math.huge do
+                channel.send(value)
+            end
+        end)
+        assert(not ok and string.find(tostring(message), "deadline exceeded", 1, true), tostring(message))
+        scope.wait()
+        channel.send(1000)
+        channel.close()
+        scope.wait()
+        assert(waiting == 0, `{waiting} tasks were lost in round {round}`)
+    end)
+end
+"#);
+}
+
+#[test]
+fn a_channel_outlives_the_tasks_of_its_scope() {
+    run(r#"
+local channel: task.Channel<number>
+local status = task.scope(fake, function(scope)
+    channel = task.channel(scope)
+    scope.spawn(function()
+        channel.next()
+        error("the wait returned")
+    end)
+    scope.spawn(function()
+        scope.cancel()
+        channel.next(1)
+        error("the wait returned")
+    end)
+    channel.send(1)
+end)
+assert(status == "cancelled")
+-- Nobody of that scope takes a value any more.
+channel.send(2)
+fails("cannot wait here", channel.next, 1, function() return false end)
+local last = channel.next(0, function(value) return value == 2 end)
+assert(last == 2)
+channel.close()
+"#);
+}
+
+#[test]
+fn a_filter_that_cancels_a_task_can_take_the_value_it_held() {
+    run(r#"
+task.scope(fake, function(scope)
+    local channel = task.channel<<number>>(scope)
+    local holder = scope.spawn(function() channel.next() end)
+    channel.send(1)
+    channel.send(2)
+    local value = channel.next(0, function(value)
+        holder.cancel()
+        return value == 1
+    end)
+    assert(value == 1)
+    assert(channel.next(0) == 2)
+end)
 "#);
 }
