@@ -230,7 +230,12 @@
     "twitter.json": {
       "about": "miloyip/nativejson-benchmark data/twitter.json at 478d5727c2a4048e835a29c65adecc7d795360d5",
       "url": "https://raw.githubusercontent.com/miloyip/nativejson-benchmark/478d5727c2a4048e835a29c65adecc7d795360d5/data/twitter.json",
-      "sha256": "a08b769f32b95f426cbc3abafcec65c1a19d3eb544d4ddf320eae142c99efc5d"
+      "sha256": "a08b769f32b95f426cbc3abafcec65c1a19d3eb544d4ddf320eae142c99efc5d",
+      "safe_integers": {
+        "about": "the copy every runtime is measured on: each integer literal beyond 2^53 - 1 cut to its first 15 digits by shorten_integers in scoreboard.py, nothing else changed",
+        "cut": 197,
+        "sha256": "8deb3a9747d564ac8ed22cff83a1d292f32204cfbfecde83d76d49bc4cd503ea"
+      }
     }
   },
   "references": {
@@ -267,13 +272,6 @@
       "status": "timeout",
       "match": "no result within",
       "reason": "the time Fino's task scope takes grows with the square of the number of pending tasks at f9ac92e (4,000 tasks: 1.5 s; 16,000: about 50 s), so a million do not finish within the limit. Remove this entry when the baseline's scheduler is linear"
-    },
-    {
-      "row": "json-twitter-*",
-      "runtime": "baseline-fino",
-      "status": "failed",
-      "match": "outside the safe JSON integer range",
-      "reason": "at f9ac92e, @fino/json refuses integers outside the exact double range (2^53), and twitter.json has 18-digit tweet ids"
     },
     {
       "row": "luau-bench:bench/tests/vibemark67/git.lua",

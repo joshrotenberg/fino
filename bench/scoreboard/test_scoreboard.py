@@ -282,7 +282,7 @@ class ExpectationTest(unittest.TestCase):
         manifest = json.loads(scoreboard.MANIFEST.read_text())
         self.assertEqual(scoreboard.manifest_problems(manifest), [])
         fino = sorted(entry["row"] for entry in manifest["expected_failures"] if entry["runtime"] == "baseline-fino")
-        self.assertEqual(fino, ["json-twitter-*", "tasks-1000000"])  # the baseline's two, and no suite program
+        self.assertEqual(fino, ["tasks-1000000"])  # the baseline's one, and no suite program
 
 
 def times(seconds: float, runs: int = 3) -> list[float]:
@@ -890,6 +890,12 @@ class PageTest(unittest.TestCase):
         self.assertIn("a 5 ms timer", html)
         self.assertNotIn("lets all the other tasks run", html)
 
+    def test_the_page_has_the_strictness_note(self):
+        html = page.render(self.results())
+        self.assertIn("<code>twitter.json</code> as published has 197 integers above 2^53 − 1", html)
+        self.assertIn("Strictness, not ranked: the published file is accepted by Lune, Zune; it is rejected by"
+                      " Fino (main, baseline) (exit 1: outside the safe JSON integer range)", html)
+
     def test_busy_machine(self):
         quiet = page.render(self.results())
         self.assertNotIn("Busy machine.", quiet)
@@ -1215,6 +1221,41 @@ class TaskYieldTest(unittest.TestCase):
         # One 55 s launch each on a shared machine: 9% apart is not evidence.
         self.assertFalse(beaten({"low": 57.14, "n": 1}, {"low": 52.29, "n": 1}))
         self.assertFalse(beaten({"low": None, "n": 0}, {"low": None, "n": 0}))  # neither finished
+
+
+class SafeIntegerTest(unittest.TestCase):
+    def test_only_integers_no_double_holds_are_cut(self):
+        text = (b'{"id": 505874924095815681, "id_str": "505874924095815681", "safe": 9007199254740991,'
+                b' "next": 9007199254740992, "negative": -505874924095815681, "real": 505874924095815681.5,'
+                b' "power": 5e30, "list": [1,12345678901234567890,3], "quoted \\" 99999999999999999999": 1}')
+        cut, count = scoreboard.shorten_integers(text)
+        self.assertEqual(count, 4)
+        self.assertEqual(json.loads(cut), {
+            "id": 505874924095815, "id_str": "505874924095815681", "safe": 9007199254740991, "next": 900719925474099,
+            "negative": -505874924095815, "real": 505874924095815681.5, "power": 5e30,
+            "list": [1, 123456789012345, 3], 'quoted " 99999999999999999999': 1})
+        # Everything that is not one of the four literals is the same bytes.
+        self.assertEqual(cut, text.replace(b"505874924095815681,", b"505874924095815,", 1)
+                         .replace(b"9007199254740992", b"900719925474099")
+                         .replace(b"-505874924095815681,", b"-505874924095815,")
+                         .replace(b"12345678901234567890", b"123456789012345"))
+
+    def test_a_document_without_large_integers_is_unchanged(self):
+        text = b'{"a": [1.5, -2, 9007199254740991, "18446744073709551616"], "b": null}'
+        self.assertEqual(scoreboard.shorten_integers(text), (text, 0))
+        # Cutting twice changes nothing more: 15 digits are always safe.
+        once, _ = scoreboard.shorten_integers(b"[18446744073709551616]")
+        self.assertEqual(scoreboard.shorten_integers(once), (b"[184467440737095]", 0))
+
+    def test_the_manifest_pins_the_measured_copy_and_excuses_no_fino_json_failure(self):
+        manifest = json.loads(scoreboard.MANIFEST.read_text())
+        pinned = manifest["data"]["twitter.json"]["safe_integers"]
+        self.assertEqual(pinned["cut"], 197)
+        self.assertRegex(pinned["sha256"], r"^[0-9a-f]{64}$")
+        self.assertNotEqual(pinned["sha256"], manifest["data"]["twitter.json"]["sha256"])
+        self.assertEqual([entry for entry in manifest["expected_failures"] if entry["row"].startswith("json")], [])
+        self.assertEqual([(entry["row"], entry["status"]) for entry in manifest["expected_failures"]
+                          if entry["runtime"] == scoreboard.BASELINE], [("tasks-1000000", "timeout")])
 
 
 class SourceTest(unittest.TestCase):

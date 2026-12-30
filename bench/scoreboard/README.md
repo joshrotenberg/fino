@@ -57,13 +57,13 @@ A program prints `key=value` tokens. The harness reads its metric from them and 
 | HTTP | plaintext and JSON at 8, 64 and 1,024 connections | `wrk -t2 -d15s`, median of five runs, after a 2 s warm-up; requests per second, p50 and p99 latency, socket errors | every response: status 200 and the exact body ([support/wrk_check.lua](support/wrk_check.lua)); headers before and after each run |
 | Tasks | spawn 16,000 and 1,000,000 tasks that each yield twice | in-script wall time, 120 s limit | the count of finished tasks; before timing, both probes of the chosen yield |
 | VM | `fib(32)`, a 30,000,000-iteration loop, 10,000,000 `math.floor` calls, the Luau benchmark suite | in-script time | the numeric result |
-| JSON | decode and encode `canada.json`, `citm_catalog.json`, `twitter.json` | MB of input per second, five passes per launch | the re-encoded document equals the input |
+| JSON | decode and encode `canada.json`, `citm_catalog.json`, `twitter.json` (its 197 integers above 2^53 − 1 cut to 15 digits) | MB of input per second, five passes per launch | the re-encoded document equals the input |
 | Files and processes | write and read 100 MiB, list 10,000 files, spawn 200 processes | in-script time | size and SHA-256 of the file on disk, entry count, exit count |
 
 - **Start** does not run one `hyperfine --runs 200` per runtime. Ten rounds go through the runtimes in turn, and each round gives a runtime one `hyperfine -N --warmup 20 --runs 20`. The 200 times are pooled into one median. A runtime's starts are therefore spread over the whole measurement, and each round begins with its own 20 warm-up starts.
 - **HTTP** follows the plaintext and JSON serialization requirements of [TechEmpower FrameworkBenchmarks](https://github.com/TechEmpower/FrameworkBenchmarks) at commit `57d92fbec6f8fd7431bc77326dd0484e60c96e20`: the fixed body, `Content-Type`, `Server` and `Date` headers, `Content-Length` or `Transfer-Encoding`, and a JSON object built for each request. The load profile is the scoreboard's own: wrk without pipelining. Every cell shows its socket errors (failed connects, reads and writes, and timeouts) as a share of the requests, pooled over all runs of the cell. The cell is judged once, on that pooled share, so no single run decides and the order of the runs does not matter. Up to 1%, the cell is ranked. Above 1%, the cell keeps its throughput, greyed, and is not ranked. That costs a pinned runtime its place on the row and nothing else. For a Fino column it also makes the command exit with status 1.
 - **Tasks** spawn tasks that each yield to the scheduler twice. The time runs from before the first spawn until the last task finishes. Each runtime uses the fastest yield that lets other tasks and due timers run. [The tasks yield](#the-tasks-yield) has the two probes, the candidates and their times.
-- **JSON** documents come from [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) at a pinned commit and are fetched at run time. The comparison allows what Lua tables cannot express: an empty array may come back as an empty object, and an object member whose value is `null` may be dropped. Numbers must agree to 12 significant digits.
+- **JSON** documents come from [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark) at a pinned commit and are fetched at run time. The comparison allows what Lua tables cannot express: an empty array may come back as an empty object, and an object member whose value is `null` may be dropped. Numbers must agree to 12 significant digits. [The twitter.json integers](#the-twitterjson-integers) says which copy of that document is measured.
 
 ### The tasks yield
 
@@ -129,6 +129,19 @@ python3 bench/scoreboard/yield_candidates.py --fino main=target/release/fino
 
 The command prints these tables for your machine. It exits with status 1 when a `chosen` entry fails a probe or is more than 5% behind the winner at either size. A size at which either of the two has fewer than three launches does not count against the choice. With `--record` it writes the probes, the times and the winner into `yields.json`; a self-test then checks that every `chosen` entry is the winner by the recorded numbers. To dispute a choice, add the yield you have in mind to the runtime's tasks program and to `yields.json`, and run the command.
 
+### The twitter.json integers
+
+`twitter.json` as published has 197 integers above 2^53 − 1, the tweet and user ids. A double cannot hold them exactly, and runtimes differ in what they do about that: Fino's `json.decode` rejects such a number, the others read the nearest double. A row where one runtime does different work, or none, compares nothing.
+
+Every runtime is therefore measured on the same copy of the document, in which those 197 integers are cut short:
+
+- `shorten_integers` in [scoreboard.py](scoreboard.py) makes the copy at run time. It cuts every integer literal beyond ±(2^53 − 1) to its first 15 digits, so `505874924095815681` becomes `505874924095815`. Fifteen digits always fit.
+- Nothing else changes. Strings are skipped, including the `id_str` members that hold the same ids as text, and numbers with a fraction or an exponent stay as they are. The copy is 591 bytes shorter than the 631,514 bytes of the original.
+- The manifest pins both files by SHA-256: the download under `data."twitter.json".sha256` and the copy under `safe_integers.sha256`, with the count of 197. A run whose copy differs measures nothing on these rows and reports why.
+- `canada.json` and `citm_catalog.json` have no such integer and are measured as published.
+
+Which runtimes accept the published file is a separate note in the page's Method section, marked "Strictness, not ranked", and `json_strictness` in `results.json`. Each runtime decodes and encodes the published file once for it. The note is not a row: it has no time, no rank and no effect on the exit status, and no manifest entry excuses anything for it.
+
 ### The Luau benchmark suite
 
 The suite is every program in `bench/tests`, `bench/micro_tests` and `bench/gc` of luau-lang/luau at tag 0.748 that imports `bench_support` and is not inside a resource directory. All of them are run on every Luau runtime.
@@ -174,7 +187,7 @@ Every failure and every timeout makes the command exit with status 1, unless the
 - `status` is `failed` or `timeout`. `match` is a regular expression searched in the recorded message. A different failure on the same cell is unexpected.
 - A listed failure that does not happen is an error: the cell or program is reported and the command exits with status 1 until the entry is removed. An entry therefore cannot stay behind and excuse a later regression.
 - No entry can name a Fino column under test. The command refuses to start, with status 2, when an entry names `fino`, a Fino column id or anything else that is not a pinned runtime or `baseline-fino`. It refuses unknown keys too.
-- `baseline-fino` entries apply only to the column that `--baseline LABEL` names. The manifest has two, for what Fino at f9ac92e cannot do: finish 1,000,000 tasks within the limit, and decode `twitter.json`. They make those two cells `known` on the baseline column. The cells stay unranked.
+- `baseline-fino` entries apply only to the column that `--baseline LABEL` names. The manifest has one, for what Fino at f9ac92e cannot do: finish 1,000,000 tasks within the limit. It makes that cell `known` on the baseline column. The cell stays unranked.
 
 What an entry does is limited to this:
 

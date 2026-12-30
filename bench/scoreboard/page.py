@@ -651,6 +651,16 @@ def method(results: dict) -> str:
                      ' a task yields in a loop for 0.2 s must fire during the loop. <code>yield_candidates.py</code>'
                      ' measures every candidate, and the scoreboard repeats both probes for the chosen yield before'
                      ' it times a row. ' + "; ".join(parts) + '.')
+    for name, strictness in (results.get("json_strictness") or {}).items():
+        names = {runtime["id"]: column_title(runtime) for runtime in results["runtimes"]}
+        accepts = ", ".join(escape(names.get(rid, rid)) for rid in strictness["accepts"]) or "none"
+        rejects = "; ".join(f'{escape(names.get(rid, rid))} ({escape(reason.split(" stack traceback")[0][:160])})'
+                            for rid, reason in strictness["rejects"].items()) or "none"
+        items.append(f'<code>{escape(name)}</code> as published has {strictness["integers"]} integers above 2^53 − 1,'
+                     ' which a double cannot hold exactly. The rows measure a copy in which those integers are cut'
+                     f' to their first 15 digits, the same file for every runtime (SHA-256'
+                     f' <code>{escape(strictness["measured_sha256"])}</code>). Strictness, not ranked: the published'
+                     f' file is accepted by {accepts}; it is rejected by {rejects}.')
     baselines = [runtime for runtime in results["runtimes"] if runtime.get("baseline")]
     if baselines:
         items.append(f'{escape(column_title(baselines[0]))} was named as the baseline with <code>--baseline</code>: a'

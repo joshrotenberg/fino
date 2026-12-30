@@ -628,6 +628,7 @@ class Context:
     load: Load = field(default_factory=Load)
     unsupported: dict = field(default_factory=dict)
     task_yields: dict = field(default_factory=dict)
+    json_strictness: dict = field(default_factory=dict)
     upstream: dict | None = None
     upstream_filter: str | None = None
 
@@ -1143,6 +1144,32 @@ def json_equal(original, produced) -> bool:
     return original == produced
 
 
+SAFE_INTEGER = 2 ** 53 - 1  # the largest integer a double holds exactly, with every smaller one
+JSON_TOKEN = re.compile(rb'"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
+
+
+def shorten_integers(document: bytes) -> tuple[bytes, int]:
+    """Cut every integer literal beyond ±(2^53 − 1) to its first 15 digits.
+
+    Returns the new text and how many literals were cut. Nothing else in the
+    text changes: strings, including strings of digits, are skipped, and
+    numbers with a fraction or an exponent are left as they are. The result
+    is a document every runtime can hold exactly, whichever way it stores
+    numbers, so the row measures the same work for all of them."""
+    cut = 0
+
+    def replace(match: re.Match) -> bytes:
+        nonlocal cut
+        token = match.group(0)
+        digits = token.lstrip(b"-")
+        if not digits.isdigit() or int(digits) <= SAFE_INTEGER:
+            return token  # a string, a fraction, an exponent, or an integer that is safe
+        cut += 1
+        return token[:len(token) - len(digits)] + digits[:15]
+
+    return JSON_TOKEN.sub(replace, document), cut
+
+
 def group_json(ctx: Context) -> None:
     iterations = ctx.settings.json_iterations
     outputs = ctx.work / "json"
@@ -1161,8 +1188,27 @@ def group_json(ctx: Context) -> None:
                 decode.mark(runtime.id, "skipped", str(reason))
                 encode.mark(runtime.id, "skipped", str(reason))
             continue
-        document = json.loads(document_path.read_bytes())
-        size = document_path.stat().st_size
+        original_path, original = document_path, document_path.read_bytes()
+        measured, cut = shorten_integers(original)
+        if cut:
+            # Every runtime gets the same copy with the integers no double holds
+            # exactly cut short; the manifest pins what that copy must be.
+            pinned = ctx.manifest["data"][name].get("safe_integers", {})
+            wanted = {"cut": pinned.get("cut"), "sha256": pinned.get("sha256")}
+            found = {"cut": cut, "sha256": hashlib.sha256(measured).hexdigest()}
+            if found != wanted:
+                reason = f"the copy of {name} with its large integers cut short is {found}, and manifest.json pins {wanted}"
+                ctx.problems.append(reason)
+                for runtime in ctx.runtimes:
+                    decode.mark(runtime.id, "skipped", reason)
+                    encode.mark(runtime.id, "skipped", reason)
+                continue
+            document_path = outputs / f"safe-integers-{name}"
+            document_path.write_bytes(measured)
+            for row in (decode, encode):
+                row.detail = f"{cut} integers above 2^53 − 1 cut to 15 digits; " + row.detail
+        document = json.loads(measured)
+        size = len(measured)
 
         def check(runtime: Runtime, outcome: Outcome) -> str | None:
             try:
@@ -1178,6 +1224,27 @@ def group_json(ctx: Context) -> None:
             [Metric(decode, "decode_seconds", megabytes_per_second(iterations)),
              Metric(encode, "encode_seconds", megabytes_per_second(iterations))],
             {"bytes": str(size)}, ctx.settings.reps, ctx.settings.timeout, check)
+        if cut:
+            ctx.json_strictness[name] = json_strictness(ctx, name, original_path, cut, found["sha256"], outputs)
+
+
+def json_strictness(ctx: Context, name: str, original: Path, cut: int, measured_sha256: str, outputs: Path) -> dict:
+    """Which runtimes take the document as published, large integers and all.
+    This is a note, not a row: nothing here is timed, ranked or counted as a
+    failure. A runtime may refuse an integer it cannot hold exactly, or read
+    it as the nearest double; both are defensible."""
+    accepts, rejects = [], {}
+    for runtime in ctx.runtimes:
+        script = find_program(runtime, ctx.stage, "json")
+        if script is None:
+            continue
+        outcome = run_program(runtime, script, [original, outputs / f"{runtime.id}-original-{name}", 1],
+                              ctx.settings.timeout, ctx.stage)
+        if outcome.status == "ok":
+            accepts.append(runtime.id)
+        else:
+            rejects[runtime.id] = outcome.reason
+    return {"integers": cut, "measured_sha256": measured_sha256, "accepts": accepts, "rejects": rejects}
 
 
 def group_io(ctx: Context) -> None:
@@ -1716,6 +1783,7 @@ def main(argv: list[str]) -> int:
         "notes": ctx.notes,
         "task_yields": ctx.task_yields,
         "task_yield_rule": YIELD_RULE,
+        "json_strictness": ctx.json_strictness,
         "http_error_limit": HTTP_ERROR_LIMIT,
         "unexpected_failures": failures,
     }
