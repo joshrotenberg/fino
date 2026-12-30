@@ -1031,8 +1031,8 @@ mod tests {
     /// records the calls SQLite makes and requests the interrupt from inside
     /// the first one, so no timing decides where the interrupt lands.
     ///
-    /// The transaction callback touches no locked page, so a call before it
-    /// starts comes from BEGIN and a call after it returns comes from COMMIT.
+    /// The callback marks its first and last step. A handler call before the
+    /// first comes from BEGIN, and one after the last comes from COMMIT.
     fn stop_a_lock_wait(
         database: &mut Database,
         waits_in_commit: bool,
@@ -1041,19 +1041,20 @@ mod tests {
         // Without the deadline or the interrupt, the wait would last this long.
         let budget = Duration::from_secs(60);
         let mut wait = bounded_busy_handler(budget);
-        let returned = Arc::new(AtomicBool::new(false));
+        let steps = Arc::new(AtomicUsize::new(0));
         let waits = Arc::new(AtomicUsize::new(0));
-        let early = Arc::new(AtomicUsize::new(0));
+        let misplaced = Arc::new(AtomicUsize::new(0));
+        let expected_steps = if waits_in_commit { 2 } else { 0 };
         let interrupt = InterruptHandle::default();
         {
-            let (returned, waits, early) = (returned.clone(), waits.clone(), early.clone());
+            let (steps, waits, misplaced) = (steps.clone(), waits.clone(), misplaced.clone());
             let interrupt = interrupt.clone();
             database
                 .connection
                 .busy_handler(Some(move |count| {
                     waits.fetch_add(1, Ordering::Relaxed);
-                    if !returned.load(Ordering::Relaxed) {
-                        early.fetch_add(1, Ordering::Relaxed);
+                    if steps.load(Ordering::Relaxed) != expected_steps {
+                        misplaced.fetch_add(1, Ordering::Relaxed);
                     }
                     if stop == Stop::Interrupt {
                         assert!(interrupt.request());
@@ -1064,20 +1065,21 @@ mod tests {
         }
 
         let lua = Lua::new();
-        let finish = {
-            let returned = returned.clone();
+        let mark = {
+            let steps = steps.clone();
             lua.create_function(move |_, ()| {
-                returned.store(true, Ordering::Relaxed);
+                steps.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             })?
         };
         let work = lua
             .load(
                 r#"
-                local db, finish = ...
+                local db, mark = ...
                 db:transaction(function(tx)
+                    mark()
                     tx:execute("INSERT INTO visits VALUES ('script')")
-                    finish()
+                    mark()
                 end, {mode = "immediate"})
             "#,
             )
@@ -1085,18 +1087,18 @@ mod tests {
         let started = Instant::now();
         let result = lua.scope(|scope| {
             let db = scope.create_userdata_ref_mut(database)?;
-            let run = || work.call::<()>((db, finish));
+            let run = || work.call::<()>((db, mark));
             match stop {
                 Stop::Deadline => interrupt.run_until(Instant::now() + Duration::from_secs(1), run),
                 Stop::Interrupt => interrupt.run(run),
             }
         });
 
-        let (waits, early) = (waits.load(Ordering::Relaxed), early.load(Ordering::Relaxed));
+        let waits = waits.load(Ordering::Relaxed);
         assert!(started.elapsed() < budget / 2, "the wait was not cut short");
         assert!(waits > 0, "SQLite never waited for the lock");
-        assert_eq!(returned.load(Ordering::Relaxed), waits_in_commit);
-        assert_eq!(early, if waits_in_commit { 0 } else { waits });
+        assert_eq!(misplaced.load(Ordering::Relaxed), 0, "waited elsewhere");
+        assert_eq!(steps.load(Ordering::Relaxed), expected_steps);
         if stop == Stop::Interrupt {
             assert_eq!(waits, 1, "the wait went on after the interrupt");
         }
