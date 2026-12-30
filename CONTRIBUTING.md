@@ -27,6 +27,28 @@ The build script also compiles each `crates/fino/stdlib/*.luau` file to bytecode
 
 Describe the workload and the closest existing API or package. You can open a proposal while the implementation and placement are still open questions. [Decision criteria](docs/runtime-namespaces.md#proposing-a-namespace) · [Namespace proposal form](https://github.com/joshrotenberg/fino/issues/new?template=namespace-proposal.yml)
 
+## Describe a module
+
+The pages in [docs/reference](docs/reference/README.md) and the text of `fino doc` are generated. Signatures come from the declarations in `crates/fino/stdlib`, and the text comes from `crates/fino/reference/<module>.md`. Edit those files, then regenerate and test:
+
+```sh
+cargo run --locked -p fino --example reference
+FINO_REFERENCE_MODULE=fs cargo test --locked -p fino --features mcp,sqlite --test reference
+```
+
+The first command also lists every name that has no text yet. The variable limits the example runs to one module. Copy the form of [fs.md](crates/fino/reference/fs.md):
+
+- The file starts with a summary paragraph. Its first sentence appears in the list of modules.
+- `## read` describes an exported function or value: what it does, defaults, units, limits and what it raises. Its first sentence appears in the page's list. One or more examples follow.
+- `## type Metadata` describes a type, followed by one ``- `size`: text`` line for each member. The generator lists the types that need this.
+- Write `## decode(text)` or ``- `signal(name)`: text`` when the declaration leaves out parameter names. Write `<!-- returns: string -->` under the heading when it leaves out the result type, or `<!-- type: T -->` for a value. State the exact type. The test refuses `any`, `unknown` and a type that is wider or narrower than what the checker infers.
+- An example is a complete strict script in a `luau` block, followed by its exact output in a `text` block. The test runs `fino check` and `fino` on each one in an empty directory. Other block languages and indented blocks are refused, because nothing would test them.
+- Before the script, a block such as `text file=data/names.txt` creates an input file and `text stdin` supplies standard input. After the output, `text stderr` states the expected standard error.
+- The `luau` line accepts `args="--count 2"`, `status=2` for a script that must end with that exit status, `features=sqlite`, `features=mcp` and `platforms=unix` (or `linux`, `macos`, `windows`, separated by commas). `no-run="reason"` limits the test to `fino check`. The page shows each of these to the reader.
+- `<!-- internal -->` on the first line marks a module that scripts do not call. Its page needs only the summary.
+
+`PENDING` in [tests/support/reference.rs](crates/fino/tests/support/reference.rs) names the modules whose text is not finished. Remove a module from it when its text is complete.
+
 ## Check your change
 
 Check changes locally before you push. [CI](.github/workflows/ci.yml) runs the formatter and clippy on Linux for every pull request. It runs the test suite and checks the cookbook scripts on Linux and macOS, and on Windows without blocking. Run the integration target for the behavior you changed. For the TOML example above, the target checks the strict Luau API and runs the same fixture through the CLI and an embedded VM.
