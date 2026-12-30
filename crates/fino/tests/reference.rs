@@ -600,8 +600,14 @@ fn json_describes_a_function_a_value_a_type_and_a_member() {
         "optional": true,
     });
     assert_eq!(doc_json(&["process.RunOptions.timeout"]), [timeout]);
-    let pid = &doc_json(&["process.Child.pid"])[0];
-    assert_eq!(pid["read_only"], true, "{pid}");
+    for (name, read_only) in [
+        ("process.Child.pid", json!(true)),
+        ("process.Child.wait", json!(true)),
+        ("mcp.Client.call_tool", Value::Null),
+    ] {
+        let member = &doc_json(&[name])[0];
+        assert_eq!(member["read_only"], read_only, "{member}");
+    }
     // A connection includes the members of the statements type.
     let query = doc_json(&["sqlite.Connection:query"]);
     assert_eq!(query[0]["name"], "sqlite.Statements.query");

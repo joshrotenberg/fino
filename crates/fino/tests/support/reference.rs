@@ -1888,11 +1888,7 @@ impl Builder<'_> {
         });
         let mut out = format!("### {key}\n\n");
         if members.is_none() {
-            let def = self.declarations.definition(id);
             record["type"] = json!(self.type_record(&ty).0);
-            if !def.generics.is_empty() {
-                record["generics"] = json!(def.generics);
-            }
             out.push_str(&self.definition_block(id));
         }
         match &section {
@@ -1962,11 +1958,11 @@ impl Builder<'_> {
                     let (ty, optional) = self.type_record(&entry.ty);
                     record["type"] = json!(ty);
                     record["optional"] = json!(optional);
-                    if entry.read {
-                        record["read_only"] = json!(true);
-                    }
                     entry.prefix(&|id| self.label(id)) + &ty
                 };
+                if entry.read {
+                    record["read_only"] = json!(true);
+                }
                 records.push(record);
                 match member {
                     Some(member) if written => {
@@ -2415,7 +2411,7 @@ fn json_section(records: &[Value]) -> String {
 const JSON: &str = r#"
 ## JSON
 
-`fino doc --json` prints the same reference for programs, as one JSON object on each line.
+`fino doc --json` prints signatures and summaries for programs, as one JSON object on each line. The pages have the full text and the examples.
 
 - `fino doc --json` prints the `name` and `summary` of every function and value.
 - `fino doc --json process` prints those of one module.
@@ -2426,12 +2422,13 @@ The line for `process.run`, spread out here:
 "#;
 
 const JSON_FIELDS: &str = r#"
-- `kind` is `function`, `value` or `type`. A value and a type without named members have a `type`.
+- `kind` is `function`, `value` or `type`. A value has a `signature` and a `type`. A type without named members has a `type`.
 - `summary` is the first sentence of the description, or the whole text for a member. It is `null` when nothing is written yet.
-- Types are Luau types, written as on the pages. A name without a module, such as `RunOptions`, belongs to the module of the entry. `optional` is true when the type accepts `nil`.
+- Types are Luau types, written as on the pages. `optional` is true when the type is written with `?` or `nil`.
 - `returns` is `()` for a function that returns nothing.
-- `types` lists the names to look up next. It leaves out the context types, because a script passes the `ctx` from `host.arguments(...)`.
-- A type with named members has `members`. Each one has a `name` and either the fields of a function or a `type`. `read_only` is true for a field that a script can read but not assign to. `includes` names the types whose members it also has.
+- `types` lists the names to look up next, so use it instead of the names in a signature. It leaves out the context types, because a script passes the `ctx` from `host.arguments(...)`.
+- A type with named members has `members`, and `includes` names the types whose members it also has. A member has a `name` and `summary`, then either `signature`, `params` and `returns` or `type` and `optional`. `read_only` is true when a script can read it but not assign to it.
+- A member that comes from an included type is printed under the name of that type: `fino doc --json sqlite.Connection.query` prints `sqlite.Statements.query`.
 
 A name that does not exist prints the closest names on standard error and exits with status 1. The internal modules are not included.
 "#;
