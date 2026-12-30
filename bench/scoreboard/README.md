@@ -20,7 +20,7 @@ You need Linux on x86-64, Python 3.10 or later (standard library only), [hyperfi
 
 | Command | What it does | Time on a 4-core machine |
 | --- | --- | --- |
-| `scoreboard.py --fino main=PATH --quick` | Smoke test: one short run per cell | about 11 minutes with Fino at f9ac92e; 5 of them are the tasks rows, where Fino and Lune run into the 120 s limit |
+| `scoreboard.py --fino main=PATH --quick` | Smoke test: one short run per cell | about 9.5 minutes with Fino at f9ac92e; 3 of them are the tasks rows, where Fino takes about 50 s for 16,000 tasks and runs into the 120 s limit at 1,000,000 |
 | `scoreboard.py --fino main=PATH` | The full run described below | about 2 hours (estimated from the smoke test; HTTP alone is about 55 minutes) |
 
 - Pass `--fino LABEL=PATH` once per Fino build to compare. Each build gets its own column.
@@ -105,7 +105,7 @@ The measurement that the choices rest on, with `--runs 15 --large-runs 5` on a 4
 - **Lune** has no zero-delay yield that beats `task.wait()`, which sleeps about 1 ms: `task.defer` does not resume the thread that calls it, and the two ways around that are slower. The scoreboard uses `task.wait()`, and Lune's tasks cells say that it is not a zero-delay yield.
 - **Bun and Node.js** are reference columns. `await null` and `process.nextTick` continue from a queue that is drained before control returns to the event loop, so no other work of the runtime gets a turn. They are measured and cannot be chosen. `setImmediate` is one turn of the event loop.
 
-Fino takes minutes at the default sizes, so its two candidates were measured with `--counts 2000,16000 --runs 7 --large-runs 1`, on main (f9ac92e) and on a faster build:
+Fino at f9ac92e takes about a minute for 16,000 tasks and does not finish 1,000,000, so its two candidates were measured with `--counts 2000,16000 --runs 7 --large-runs 1`, on main (f9ac92e) and on a faster build:
 
 | Runtime | Yield | Code | Three traced tasks | 2,000 tasks: best (median) | 16,000 tasks: best (median) |
 | --- | --- | --- | --- | --- | --- |
