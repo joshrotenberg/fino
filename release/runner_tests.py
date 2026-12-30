@@ -4,8 +4,9 @@ The tests start the runner at the path that Cargo compiled into them, which
 holds the binary of the profile they were built with. This puts the runner
 under test at that path while they run, then puts the first one back.
 
-Cargo tells a test where Cargo is, and the documentation tests build an example
-with it. Set CARGO to the absolute path of the toolchain's Cargo.
+Cargo tells a test where Cargo is, and the documentation tests build examples
+with it. Set CARGO to the absolute path of the toolchain's Cargo, and
+RUSTUP_TOOLCHAIN to its name, because that Cargo runs the `rustc` on PATH.
 """
 
 import argparse
