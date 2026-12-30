@@ -48,6 +48,12 @@ status = 1
 stderr_contains = "line 1: expected a JSON object"
 
 [[case]]
+name = "byte order mark"
+args = ["a", "1"]
+stdin = "\uFEFF{\"a\":1}\n{\"a\":2}\n"
+stdout = "{\"a\":1}\n"
+
+[[case]]
 name = "usage"
 args = ["level"]
 status = 1

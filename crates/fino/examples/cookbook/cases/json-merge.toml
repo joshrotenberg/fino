@@ -29,6 +29,12 @@ status = 1
 stderr_contains = "base.json: runtime error: json.decode: trailing comma at line 1 column 8"
 
 [[case]]
+name = "byte order mark"
+args = ["a.json", "a.json"]
+files = { "a.json" = "\uFEFF{\"a\":1}" }
+stdout = "{\"a\":1}\n"
+
+[[case]]
 name = "usage"
 status = 1
 stderr_contains = "usage: json-merge.luau BASE OVERRIDE"

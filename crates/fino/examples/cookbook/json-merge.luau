@@ -21,7 +21,8 @@ local function is_object(value: unknown): boolean
 end
 
 local function load(file: string): Object
-    local ok, value = pcall(json.decode, fs.read(ctx, file))
+    -- Some Windows editors start a file with a byte order mark, which json.decode refuses.
+    local ok, value = pcall(json.decode, (string.gsub(fs.read(ctx, file), "^\xEF\xBB\xBF", "")))
     if not ok then
         error(`{file}: {string.match(tostring(value), "[^\n]+")}`, 0)
     elseif not is_object(value) then

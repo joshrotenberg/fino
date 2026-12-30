@@ -2,6 +2,7 @@
 -- fino: script
 -- List the keys that were added, removed or changed between two JSON files.
 -- Key order and layout do not count. Array items are compared by position, counted from 0.
+-- A key with a dot looks like a nested key. Unlike diff, the script succeeds when there are differences.
 -- Usage: fino json-diff.luau OLD NEW
 -- Replaces: `diff <(jq -S . old.json) <(jq -S . new.json)` (Bash)
 local fs = require("@fino/fs")
@@ -15,7 +16,8 @@ if #argv ~= 2 then
 end
 
 local function load(file: string): unknown
-    local ok, value = pcall(json.decode, fs.read(ctx, file))
+    -- Some Windows editors start a file with a byte order mark, which json.decode refuses.
+    local ok, value = pcall(json.decode, (string.gsub(fs.read(ctx, file), "^\xEF\xBB\xBF", "")))
     if not ok then
         error(`{file}: {string.match(tostring(value), "[^\n]+")}`, 0)
     end

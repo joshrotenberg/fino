@@ -50,6 +50,12 @@ status = 1
 stderr_contains = "app.ini: expected a .toml, .yaml, .yml or .json file"
 
 [[case]]
+name = "byte order mark"
+args = ["a.json", "a:integer"]
+files = { "a.json" = "\uFEFF{\"a\":1}" }
+stdout = "a.json: 1 keys are fine\n"
+
+[[case]]
 name = "usage"
 args = ["app.toml"]
 status = 1

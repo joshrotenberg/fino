@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- List the date, file and title of Markdown posts from their front matter, newest first.
+-- A file without front matter, such as a README, is named on stderr and left out.
 -- Usage: fino front-matter.luau DIRECTORY
 -- Replaces: `grep -m1 -H '^date:' posts/*.md | sort -t: -k3 -r`, and again for the titles (shell)
 local fs = require("@fino/fs")
@@ -9,15 +10,21 @@ local io = require("@fino/io")
 local yaml = require("@fino/yaml")
 local ctx, argv = host.arguments(...)
 
-local directory = argv[1] or error("usage: front-matter.luau DIRECTORY", 0)
+if #argv ~= 1 then error("usage: front-matter.luau DIRECTORY", 0) end
+local directory = argv[1]
 type Post = {date: string, path: string, title: string}
 
 local posts: {Post} = {}
 for _, path in fs.glob(ctx, directory, "**/*.md") do
     local lines = fs.read_lines(ctx, path)
-    local last = table.find(lines, "---", 2)
-    if lines[1] ~= "---" or last == nil then
-        error(`{path}: no front matter between two --- lines`, 0)
+    local last = 2
+    while lines[last] ~= nil and not string.match(lines[last], "^%-%-%-%s*$") do
+        last += 1
+    end
+    -- The file can start with a byte order mark.
+    if not string.match(lines[1] or "", "^[\xEF\xBB\xBF]*%-%-%-%s*$") or lines[last] == nil then
+        io.write_error_line(ctx, `skipped {path}: no front matter between two --- lines`)
+        continue
     end
     local ok, fields = pcall(yaml.decode, table.concat(lines, "\n", 2, last - 1))
     if not ok then
@@ -36,7 +43,7 @@ for _, path in fs.glob(ctx, directory, "**/*.md") do
     table.insert(posts, {date = string.sub(date :: string, 1, 10), path = path, title = tostring(title)})
 end
 if #posts == 0 then
-    error(`{directory}: no .md files`, 0)
+    error(`{directory}: no .md files with front matter`, 0)
 end
 
 table.sort(posts, function(a: Post, b: Post)

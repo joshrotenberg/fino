@@ -20,7 +20,8 @@ local decoders: {[string]: (string) -> unknown} = {
     toml = toml.decode, json = json.decode, yaml = yaml.decode, yml = yaml.decode,
 }
 local decode = decoders[string.match(file, "%.(%w+)$") or ""] or error(`{file}: expected a .toml, .yaml, .yml or .json file`, 0)
-local ok, document = pcall(decode, fs.read(ctx, file))
+-- Some Windows editors start a file with a byte order mark, which json.decode refuses.
+local ok, document = pcall(decode, (string.gsub(fs.read(ctx, file), "^\xEF\xBB\xBF", "")))
 if not ok then
     error(`{file}: {string.match(tostring(document), "[^\n]+")}`, 0)
 end

@@ -34,6 +34,12 @@ status = 1
 stderr_contains = "items.json: the document must be a JSON array"
 
 [[case]]
+name = "byte order mark"
+args = ["a.json", "a"]
+files = { "a.json" = "\uFEFF[{\"a\":1}]" }
+stdout = "\"a\"\r\n\"1\"\r\n"
+
+[[case]]
 name = "usage"
 args = ["items.json"]
 status = 1

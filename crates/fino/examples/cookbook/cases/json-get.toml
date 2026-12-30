@@ -40,6 +40,12 @@ status = 1
 stderr_contains = "order.json: runtime error: json.decode: EOF while parsing a value at line 1 column 9"
 
 [[case]]
+name = "byte order mark"
+args = ["a.json", "a"]
+files = { "a.json" = "\uFEFF{\"a\":1}" }
+stdout = "1\n"
+
+[[case]]
 name = "usage"
 args = ["order.json"]
 status = 1

@@ -34,6 +34,11 @@ status = 1
 stderr_contains = "new.json: runtime error: json.decode: expected `:` at line 2 column 5"
 
 [[case]]
+name = "byte order mark"
+args = ["a.json", "a.json"]
+files = { "a.json" = "\uFEFF{\"a\":1}" }
+
+[[case]]
 name = "usage"
 args = ["old.json"]
 status = 1

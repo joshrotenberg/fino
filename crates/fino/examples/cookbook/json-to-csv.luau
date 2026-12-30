@@ -17,7 +17,8 @@ if #columns == 0 then
     error("usage: json-to-csv.luau FILE COLUMN [COLUMN ...]", 0)
 end
 
-local ok, records = pcall(json.decode, fs.read(ctx, file))
+-- Some Windows editors start a file with a byte order mark, which json.decode refuses.
+local ok, records = pcall(json.decode, (string.gsub(fs.read(ctx, file), "^\xEF\xBB\xBF", "")))
 if not ok then
     error(`{file}: {string.match(tostring(records), "[^\n]+")}`, 0)
 elseif not json.is_array(records) then

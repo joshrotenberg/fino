@@ -2,6 +2,7 @@
 -- fino: script
 -- Keep the JSON Lines records on stdin where a field has a value.
 -- VALUE is compared with the text of a string, or with the JSON form of a number, true, false or null.
+-- A byte order mark is dropped. An integer above 2^53 stops the script, because it cannot be decoded exactly.
 -- Usage: fino jsonl-filter.luau FIELD VALUE < events.jsonl
 -- Replaces: `jq -c 'select(.level == "error")' events.jsonl` (shell)
 local host = require("@fino/host")
@@ -17,6 +18,9 @@ local field, wanted = argv[1], argv[2]
 local number = 0
 for line in function() return io.read_line(ctx) end do
     number += 1
+    if number == 1 then
+        line = string.gsub(line, "^\xEF\xBB\xBF", "")
+    end
     if string.match(line, "^%s*$") then
         continue
     end
