@@ -1,7 +1,7 @@
 --!strict
 -- fino: script
 -- List files with the same content, and the space the extra copies use.
--- Empty files are left out. A file that cannot be read, or is over 1 GiB, is skipped with a message.
+-- Empty files are left out. A file that cannot be read, or is over 1 GiB, is skipped with a message. A directory that cannot be read ends the run.
 -- Usage: fino find-duplicates.luau [DIRECTORY]
 -- Replaces: `find . -type f -size +0 -exec sha256sum {} + | sort | uniq -w64 -D` (shell)
 local array = require("@fino/array")
