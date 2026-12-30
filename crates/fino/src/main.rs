@@ -109,6 +109,7 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         .with_lune_process();
     match first.to_str() {
         Some("--help" | "-h") if rest.is_empty() => writeln!(io::stdout().lock(), "{USAGE}")?,
+        Some("help") if rest.is_empty() => writeln!(io::stdout().lock(), "{USAGE}")?,
         Some("--version" | "-V") if rest.is_empty() => {
             writeln!(io::stdout().lock(), "fino {}", env!("CARGO_PKG_VERSION"))?
         }
