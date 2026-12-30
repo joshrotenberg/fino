@@ -756,12 +756,8 @@ fn trickle(addr: SocketAddr, blocks: usize, rate: usize) -> (usize, Duration) {
 
 fn trickle_with(addr: SocketAddr, blocks: usize, rate: usize, field: &str) -> (usize, Duration) {
     let step = Duration::from_millis(50);
-    // A receive buffer of a few reads, so the listener's side fills at once
-    // and the peer's reads are all that lets the response move.
-    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
-    socket.set_recv_buffer_size(rate / 5).unwrap();
-    socket.connect(&addr.into()).unwrap();
-    let mut peer = TcpStream::from(socket);
+    // The socket keeps the buffers the system gives any client.
+    let mut peer = TcpStream::connect(addr).unwrap();
     peer.set_read_timeout(Some(TIMEOUT)).unwrap();
     let request = format!("GET /bytes/{blocks} HTTP/1.1\r\nHost: x\r\n{field}\r\n");
     peer.write_all(request.as_bytes()).unwrap();
@@ -780,16 +776,19 @@ fn trickle_with(addr: SocketAddr, blocks: usize, rate: usize, field: &str) -> (u
 }
 
 // Progress between the socket's own reports is read from the system's send
-// queue, which this measures on Linux only.
+// queue, which this measures on Linux only. A peer's system makes room known
+// a step at a time, on loopback 100 to 200 kB with the buffers a client gets
+// by default, and a reader slower than a step each write timeout looks like
+// one that reads nothing. These readers are several times faster than that.
 #[cfg(target_os = "linux")]
 #[test]
-fn slow_steady_readers_finish_and_only_a_peer_that_takes_nothing_is_closed() {
+fn readers_that_take_data_within_each_write_timeout_finish_and_one_that_takes_nothing_is_closed() {
     let timeout = Duration::from_secs(1);
     let service = serve(HttpLimits::default().with_server_write_timeout(timeout));
     let addr = service.addr;
     // Each response is large enough to stay unsent for several write
     // timeouts at its reader's pace.
-    let readers: Vec<_> = [(40, 50_000), (100, 200_000), (220, 500_000)]
+    let readers: Vec<_> = [(200, 400_000), (440, 1_000_000), (840, 2_000_000)]
         .into_iter()
         .map(|(blocks, rate)| {
             (
@@ -802,7 +801,7 @@ fn slow_steady_readers_finish_and_only_a_peer_that_takes_nothing_is_closed() {
 
     // Meanwhile a peer asks for as much and reads none of it.
     let mut stalled = service.connect();
-    send(&mut stalled, b"GET /bytes/221 HTTP/1.1\r\nHost: x\r\n\r\n");
+    send(&mut stalled, b"GET /bytes/841 HTTP/1.1\r\nHost: x\r\n\r\n");
 
     for (blocks, rate, reader) in readers {
         let (body, took) = reader.join().unwrap();
@@ -811,17 +810,17 @@ fn slow_steady_readers_finish_and_only_a_peer_that_takes_nothing_is_closed() {
     }
     let mut received = Vec::new();
     let _ = stalled.read_to_end(&mut received);
-    assert!(received.len() < 2_210_000, "{} bytes", received.len());
+    assert!(received.len() < 8_410_000, "{} bytes", received.len());
     // Each handler saw its writes through, except the stalled peer's.
     let mut reports: Vec<_> = (0..4).map(|_| service.report()).collect();
     reports.sort();
     assert_eq!(
         reports,
         [
-            "/bytes/100 true",
-            "/bytes/220 true",
-            "/bytes/221 false",
-            "/bytes/40 true"
+            "/bytes/200 true",
+            "/bytes/440 true",
+            "/bytes/840 true",
+            "/bytes/841 false"
         ]
     );
     service.stop();

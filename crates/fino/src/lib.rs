@@ -212,7 +212,10 @@ pub struct HttpLimits {
     /// How long a listener keeps a connection that is between requests.
     pub server_idle_timeout: Duration,
     /// How long a listener keeps a peer that takes no response bytes,
-    /// counted from the last bytes it took.
+    /// counted from the last bytes its system took. That system reports
+    /// room a step of its receive window at a time, so a client that reads
+    /// less than a step in this time, about 200 kB on loopback, can be
+    /// closed like one that reads nothing.
     pub server_write_timeout: Duration,
     /// Response bytes one listener holds for peers that have not taken them
     /// yet, across all its connections. No writer waits for it: a listener
