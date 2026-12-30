@@ -37,7 +37,7 @@ name = "invalid JSON"
 args = ["order.json", "items"]
 files = { "order.json" = '{"items":' }
 status = 1
-stderr_contains = "order.json: runtime error: json.decode: EOF while parsing a value at line 1 column 9"
+stderr_contains = "order.json: json.decode: EOF while parsing a value at line 1 column 9"
 
 [[case]]
 name = "byte order mark"

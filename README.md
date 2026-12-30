@@ -105,6 +105,33 @@ With no argument, the script prints `usage: repeat.luau COUNT` on stderr and exi
 
 [CLI and embedding tests](crates/fino/tests/script_exit.rs)
 
+### Catch an error
+
+The text of an error that `pcall` catches is its message. It has no `runtime error:` prefix and no traceback.
+
+```luau
+--!strict
+-- fino: script
+local json = require("@fino/json")
+
+local ok, result = pcall(json.decode, "{")
+if not ok then
+    print(`settings.json: {result}`)
+end
+```
+
+```text
+settings.json: json.decode: EOF while parsing an object at line 1 column 1
+```
+
+- `error("text")` raises a string and `error(value)` raises that value, as in any Luau. An error from a function that Fino implements in Rust is a value whose `typeof` is `error`. Call `tostring(err)` before you pass one to a string function.
+- A message that has several lines keeps them.
+- An uncaught error still prints the prefix and the traceback. So does a caught one that you raise again with `error(err, 0)`.
+- To get the traceback of an error you handle, use `xpcall(f, function(err) return tostring(err) .. "\n" .. debug.traceback() end)`.
+- A Rust host keeps mlua's full text in its own VMs. Call `fino::shorten_caught_errors(&lua)` to get the text described here. The error value is the same either way, so `downcast_ref` finds the same types.
+
+[CLI and embedding tests](crates/fino/tests/caught_errors.rs)
+
 ### Builtins are read-only
 
 `fino` freezes Luau's builtin libraries before it loads a script, and each module binds the builtins' names when it loads. Luau can then call a builtin such as `math.floor` directly, keep its imports as constants and run top-level loops as native code. A script that tries to change a library gets an error at the assignment.

@@ -42,7 +42,7 @@ name = "number that JSON does not have"
 args = ["app.toml"]
 files = { "app.toml" = "a = inf\n" }
 status = 1
-stderr_contains = "app.toml: runtime error: json.encode"
+stderr_contains = "app.toml: json.encode"
 
 [[case]]
 name = "too many arguments"

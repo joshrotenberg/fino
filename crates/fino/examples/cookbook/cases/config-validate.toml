@@ -34,7 +34,7 @@ name = "syntax error"
 args = ["app.toml", "name:string"]
 files = { "app.toml" = "name = \n" }
 status = 1
-stderr_contains = "app.toml: runtime error: toml.decode: line 1, column 8"
+stderr_contains = "app.toml: toml.decode: line 1, column 8"
 
 [[case]]
 name = "unknown type"

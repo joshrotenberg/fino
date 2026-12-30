@@ -435,6 +435,7 @@ fn with_vm<T>(
     let lua = Lua::new();
     lua.set_compiler(fino::standard_module_compiler());
     fino::freeze_builtins(&lua)?;
+    fino::shorten_caught_errors(&lua)?;
     if interactive {
         cli_repl::install_print(&lua)?;
     }
