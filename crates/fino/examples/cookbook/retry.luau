@@ -12,7 +12,8 @@ local ctx, argv = host.arguments(...)
 local usage = "usage: retry.luau ATTEMPTS FIRST_DELAY_SECONDS COMMAND [ARG ...]"
 local attempts = tonumber(argv[1]) or error(usage)
 local delay = tonumber(argv[2]) or error(usage)
-assert(attempts >= 1 and delay >= 0, usage)
+assert(attempts >= 1 and attempts % 1 == 0, "ATTEMPTS must be a whole number of 1 or more")
+assert(delay >= 0 and delay < math.huge, "FIRST_DELAY_SECONDS must be a number of 0 or more")
 local command = table.move(argv, 3, #argv, 1, {})
 assert(#command > 0, usage)
 

@@ -21,3 +21,17 @@ name = "no command"
 args = ["2", "0"]
 status = 1
 stderr_contains = "usage: retry.luau"
+
+[[case]]
+name = "fractional attempts"
+args = ["2.5", "0", "deploy"]
+status = 1
+stderr_contains = "ATTEMPTS must be a whole number"
+stubs = { deploy = "exit 1" }
+
+[[case]]
+name = "endless delay"
+args = ["2", "1e999", "deploy"]
+status = 1
+stderr_contains = "FIRST_DELAY_SECONDS must be"
+stubs = { deploy = "exit 1" }
