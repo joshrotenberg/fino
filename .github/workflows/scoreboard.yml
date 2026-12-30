@@ -1,0 +1,41 @@
+name: Scoreboard
+
+# Builds Fino and measures it against the pinned Luau runtimes every night.
+# The job only uploads an artifact: nothing is deployed and no token is used.
+# Hosted runners are shared machines, so read the numbers with the spreads
+# and the load average recorded in results.json.
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: Smoke test (one short run per cell)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  scoreboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends hyperfine wrk time
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite
+      - name: Run the scoreboard
+        env:
+          QUICK: ${{ inputs.quick && '--quick' || '' }}
+        run: python3 bench/scoreboard/scoreboard.py --fino "${GITHUB_SHA::7}=target/release/fino" --out scoreboard-out $QUICK
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scoreboard
+          path: |
+            scoreboard-out/results.json
+            scoreboard-out/index.html
+          if-no-files-found: warn
