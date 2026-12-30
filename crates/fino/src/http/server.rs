@@ -91,6 +91,7 @@ const SCRATCH: usize = 16 * 1024;
 const RETAINED_BUFFER: usize = 16 * 1024;
 // A buffer of this capacity is handed back to the system when its connection
 // closes. See `release`.
+#[cfg(target_os = "linux")]
 const RELEASE: usize = 64 * 1024;
 const LISTENER: usize = 0;
 const SLOT_BITS: u32 = 24;
@@ -827,8 +828,9 @@ impl Server {
             };
             // A short read emptied the socket, and the next change is still
             // to come, unless the peer has closed: then the end of its input
-            // is already there to read.
-            connection.readable = count == SCRATCH || connection.half_closed;
+            // is already there to read. On Windows the poller reports nothing
+            // further until a read has found the socket empty.
+            connection.readable = count == SCRATCH || connection.half_closed || cfg!(windows);
             if connection.phase == Phase::Lingering {
                 if !connection.readable {
                     return;

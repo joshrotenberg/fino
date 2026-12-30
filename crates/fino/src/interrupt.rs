@@ -148,6 +148,7 @@ impl InterruptHandle {
     }
 
     /// What an event loop watches to learn of a request while it sleeps.
+    #[cfg(unix)]
     pub(crate) fn loop_wake(&self) -> &wake::LoopWake {
         &self.0.loop_wake
     }
