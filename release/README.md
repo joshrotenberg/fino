@@ -33,15 +33,18 @@ ships the `dist` profile: whole-program optimization and no symbol table make
 the runner a third smaller and quicker to start, and its build takes about
 twice as long. The macOS lane stays on `release` until its
 [native notice evidence](notice-draft/native-evidence.md) is collected again
-for such a build; use `cargo +1.100.1 build --release` and `target/release/fino`
-there.
+for such a build. There, run
+`cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite`
+and use `target/release/fino`.
 
 The Linux runner is built in an [Ubuntu 22.04 image](linux-builder/Dockerfile),
 so it needs glibc 2.34 and also starts on Debian 12, Red Hat Enterprise Linux 9
 and Amazon Linux 2023. The lane fails when a change makes it need a newer one.
-The script needs Docker. The tests run on Ubuntu 24.04.
+`linux-builder/run.sh` needs Docker on x86-64 Linux and crates that Cargo on the
+host has fetched. The tests run on Ubuntu 24.04.
 
 ```sh
+cargo +1.100.1 fetch --locked --target x86_64-unknown-linux-gnu
 release/linux-builder/run.sh cargo build --locked --profile dist -p fino --bin fino --features mcp,sqlite
 python3 release/candidate.py --runner target/dist/fino
 ```

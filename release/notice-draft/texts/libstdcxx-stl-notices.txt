@@ -1,6 +1,6 @@
-Notices in the GCC 11.4.0 libstdc++ headers that come from the Hewlett-Packard and
-Silicon Graphics Standard Template Library. Each distinct notice appears once, under
-the header it was copied from.
+Notices in the GCC 11.4.0 libstdc++ headers under include/bits and include/std that
+come from the Hewlett-Packard and Silicon Graphics Standard Template Library. Each
+distinct notice appears once, under the header it was copied from.
 
 libstdc++-v3/include/bits/allocator.h
 

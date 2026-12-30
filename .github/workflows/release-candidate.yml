@@ -190,6 +190,7 @@ jobs:
             # QUICKSTART.md states this version.
             newest=$(readelf --dyn-syms --wide "target/$PROFILE/fino" |
               grep -oE '@GLIBC_[0-9.]+' | sort -Vu | tail -n 1)
+            echo "newest glibc symbol version: $newest"
             test "$newest" = @GLIBC_2.34
             release/linux-builder/run.sh "target/$PROFILE/fino" --version
             { release/linux-builder/run.sh dpkg-query -W \

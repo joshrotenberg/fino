@@ -228,7 +228,7 @@
     },
     {
       "file": "libstdcxx-stl-notices.txt",
-      "sha256": "8d5d83d87f864284a8029ec7f8665839db55b23380e7dfe0f9936785743def43",
+      "sha256": "8869597906457067ab38349f80d36e78b861e685550af338c026fc2e40627db3",
       "source_url": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-11.4.0/libstdc++-v3/include",
       "path": "libstdc++-v3/include",
       "kind": "distinct Hewlett-Packard and Silicon Graphics notices in the headers",
