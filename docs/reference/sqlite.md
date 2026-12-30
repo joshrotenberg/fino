@@ -116,6 +116,9 @@ Type name in a script: `sqlite.Connection`.
 It also has every member of `Statements`.
 
 - `read Connection:transaction<R...>(arg1: (Transaction) -> R..., arg2: TransactionOptions?): R...`
+- `read Connection:user_version(): number`
+- `read Connection:journal_mode(): string`
+- `read Connection:set_journal_mode(arg1: "delete" | "wal"): ()`
 
 ### type OpenOptions
 
@@ -143,6 +146,8 @@ Type name in a script: `sqlite.Transaction`.
 It also has every member of `Statements`.
 
 - `read Transaction:execute_many(arg1: string, arg2: {{Value}}): number`
+- `read Transaction:user_version(): number`
+- `read Transaction:set_user_version(arg1: number): ()`
 
 ### type TransactionOptions
 
@@ -178,6 +183,8 @@ Not described yet.
 Type name in a script: `sqlite.Reader`.
 
 - `read Reader:query(arg1: string, arg2: {Value}?): Result`
+- `read Reader:user_version(): number`
+- `read Reader:journal_mode(): string`
 
 ### type Failure
 
@@ -193,6 +200,7 @@ Type name in a script: `sqlite.Failure`.
 The signatures on this page write these types out in full.
 
 - `sqlite.Parameters` = `{Value}`
+- `sqlite.JournalMode` = `"delete" | "wal"`
 
 ## Context types
 
