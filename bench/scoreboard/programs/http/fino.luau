@@ -1,3 +1,4 @@
+--!strict
 -- fino: script
 -- TechEmpower-style server: GET /plaintext and GET /json on 127.0.0.1:PORT.
 local host = require("@fino/host")

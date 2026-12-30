@@ -1,3 +1,4 @@
+--!strict
 -- fino: script
 -- List a directory 20 times; report the entry count and the time per listing.
 local fs = require("@fino/fs")

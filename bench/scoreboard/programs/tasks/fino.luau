@@ -1,3 +1,4 @@
+--!strict
 -- fino: script
 -- Spawn COUNT tasks that each yield to the scheduler twice, then count them.
 --     tasks COUNT YIELD
@@ -20,8 +21,8 @@ local done = 0
 local finished
 local started = os.clock()
 task.scope(ctx, function(scope)
-    local yields = {
-        wait = scope.wait,
+    local yields: {[string]: () -> ()} = {
+        wait = scope.wait :: any,
         wait0 = function()
             scope.wait(0)
         end,

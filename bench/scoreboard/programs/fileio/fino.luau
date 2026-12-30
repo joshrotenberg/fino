@@ -1,3 +1,4 @@
+--!strict
 -- fino: script
 -- Write a 100 MiB string to PATH, then read it back; time each call.
 local fs = require("@fino/fs")

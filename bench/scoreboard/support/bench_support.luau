@@ -15,7 +15,7 @@
 -- is asked for nowhere, and a call may pay for garbage the one before it made.
 local bench = {}
 
-bench.runs = __RUNS__
+bench.runs = tonumber("__RUNS__") -- the harness puts the number here
 bench.extraRuns = 0
 
 function bench.runCode(f, description)

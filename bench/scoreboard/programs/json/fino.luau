@@ -1,3 +1,4 @@
+--!strict
 -- fino: script
 -- Decode a JSON document ITERATIONS times, encode it ITERATIONS times, and
 -- write the last encoding to OUTPUT so the harness can compare it with INPUT.
@@ -18,5 +19,5 @@ for _ = 1, iterations do
     encoded = json.encode(value)
 end
 local finished = os.clock()
-fs.write(ctx, output, encoded)
+fs.write(ctx, output, encoded :: string)
 print(string.format("bytes=%d decode_seconds=%.6f encode_seconds=%.6f", #text, decoded - started, finished - decoded))

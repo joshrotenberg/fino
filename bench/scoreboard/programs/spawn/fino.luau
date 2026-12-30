@@ -1,3 +1,4 @@
+--!strict
 -- fino: script
 -- Run /bin/true 200 times, one after another, waiting for each to exit.
 local host = require("@fino/host")

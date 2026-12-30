@@ -335,7 +335,7 @@ return {
             assert(yields.qualifies(record), name)
         end
         local source = support.read(ctx, "programs/tasks/fino.luau")
-        contains(source, "wait = scope.wait,")
+        contains(source, "wait = scope.wait :: any,")
         support.lacks(source, "coroutine.yield")
     end,
 }
