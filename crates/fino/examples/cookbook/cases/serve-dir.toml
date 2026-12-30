@@ -38,3 +38,22 @@ name = "missing directory"
 args = ["nowhere"]
 status = 1
 stderr_contains = "nowhere"
+
+[[case]]
+name = "goes on after a request it cannot answer"
+args = ["site"]
+files = { "site/a.txt" = "one\n", "secret.txt" = "no\n" }
+stop = true
+stdout_matches = 'serving site at http://127\.0\.0\.1:\d+/'
+stderr_contains = "/%ff: "
+[[case.client]]
+path = "/%ff"
+status = 500
+response = "cannot read this path\n"
+[[case.client]]
+path = "."
+status = 403
+response = "forbidden\n"
+[[case.client]]
+path = "/a.txt"
+response = "one\n"
