@@ -223,8 +223,34 @@ fn build_analyzer() {
     }
 }
 
+/// Variables that compilers read by themselves, so that they show in no command
+/// line. Values that `cc` reads or passes on are in the commands already.
+const COMPILER_ENVIRONMENT: [&str; 17] = [
+    // GCC and Clang
+    "CPATH",
+    "CPLUS_INCLUDE_PATH",
+    "COMPILER_PATH",
+    "GCC_EXEC_PREFIX",
+    "SOURCE_DATE_EPOCH",
+    "CCC_OVERRIDE_OPTIONS",
+    "CLANG_NO_DEFAULT_CONFIG",
+    // Apple's compiler launcher
+    "DEVELOPER_DIR",
+    "TOOLCHAINS",
+    "SDKROOT",
+    "MACOSX_DEPLOYMENT_TARGET",
+    // Visual C++, and Clang for its target
+    "INCLUDE",
+    "EXTERNAL_INCLUDE",
+    "VCToolsInstallDir",
+    "VCINSTALLDIR",
+    "CL",
+    "_CL_",
+];
+
 /// Identifies what the analyzer archive is made from: this script, the
-/// commands that compile and archive, and each file under `trees`.
+/// commands that compile and archive, `COMPILER_ENVIRONMENT` and each file
+/// under `trees`.
 ///
 /// Returns `None` where headers from outside `trees` take part, because the
 /// script does not know which of them the sources include.
@@ -244,6 +270,7 @@ fn analyzer_inputs(build: &cc::Build, trees: &[&Path]) -> Option<String> {
         compiler.get_envs().collect::<Vec<_>>(),
         archiver.get_program(),
         archiver.get_args().collect::<Vec<_>>(),
+        COMPILER_ENVIRONMENT.map(env::var_os),
     );
     inputs.update(format!("{commands:?}"));
     for tree in trees {
