@@ -96,6 +96,8 @@ mdbook build site
 mdbook-lint lint README.md docs crates/fino/examples/cookbook/README.md
 ```
 
+Each push to `main` deploys the site to GitHub Pages with [pages.yml](.github/workflows/pages.yml). Without Pages in the repository settings, that workflow deploys nothing and says so in its summary.
+
 ## Commits and pull request titles
 
 Use a lowercase type, a scope and a short description for each commit subject, PR title and issue title. For example, `docs(agents): add contributor and agent guides`. Name a branch `type/short-description`. [Types and scopes](AGENTS.md#commit-style) Mark a breaking change with `!` before the colon. A `BREAKING CHANGE:` footer can describe the change but does not replace the `!`. Pull requests are squash merged, and the PR title becomes the commit subject. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
