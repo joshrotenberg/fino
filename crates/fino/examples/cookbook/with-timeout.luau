@@ -20,7 +20,7 @@ local ok, result = pcall(function()
     return process.run(ctx, command, {
         stdout = "inherit",
         stderr = "inherit",
-        timeout_ms = math.ceil(seconds * 1000),
+        timeout = seconds,
     })
 end)
 if not ok then

@@ -23,12 +23,12 @@ use rusqlite::{
     types::{Value as SqlValue, ValueRef},
 };
 
-use crate::{InterruptHandle, fs::path_string};
+use crate::{InterruptHandle, fs::path_string, seconds};
 
 pub use rusqlite::Connection;
 
 const MAX_EXACT_INTEGER: i64 = (1 << 53) - 1;
-const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const BUSY_STEP_LIMIT: u64 = 25;
 
 /// Options for [`with_connection_with_options`].
@@ -384,7 +384,12 @@ fn open_options(options: Option<Table>, operation: &str) -> mlua::Result<Connect
     let Some(options) = options else {
         return Ok(defaults);
     };
-    check_options(&options, operation, &["busy_timeout_ms", "synchronous"])?;
+    if !options.raw_get::<Value>("busy_timeout_ms")?.is_nil() {
+        return Err(Error::runtime(format!(
+            "{operation}: busy_timeout_ms was replaced by busy_timeout, in seconds"
+        )));
+    }
+    check_options(&options, operation, &["busy_timeout", "synchronous"])?;
     let synchronous = match options.raw_get::<Value>("synchronous")? {
         Value::Nil => None,
         Value::String(level) if level == "normal" => Some(Synchronous::Normal),
@@ -399,19 +404,17 @@ fn open_options(options: Option<Table>, operation: &str) -> mlua::Result<Connect
         synchronous,
         ..defaults
     };
-    let millis = match options.raw_get::<Value>("busy_timeout_ms")? {
-        Value::Nil => return Ok(defaults),
-        Value::Integer(n) => n as f64,
-        Value::Number(n) => n,
-        _ => f64::NAN,
-    };
-    if !millis.is_finite() || millis < 0.0 {
-        return Err(Error::runtime(format!(
-            "{operation}: busy_timeout_ms must be a finite number of milliseconds, zero or greater"
-        )));
+    // The host deadline still bounds a very long wait.
+    match options.raw_get::<Value>("busy_timeout")? {
+        Value::Nil => Ok(defaults),
+        value => seconds::zero_or_more(&value)
+            .map(|timeout| defaults.busy_timeout(timeout))
+            .ok_or_else(|| {
+                Error::runtime(format!(
+                    "{operation}: busy_timeout must be a finite number of seconds, zero or greater"
+                ))
+            }),
     }
-    // The cast saturates. The host deadline still bounds a very long wait.
-    Ok(defaults.busy_timeout(Duration::from_millis(millis as u64)))
 }
 
 fn transaction_mode(options: Option<Table>) -> mlua::Result<Option<TransactionBehavior>> {
@@ -1017,9 +1020,9 @@ mod tests {
             local ctx, path, level = ...
             local NORMAL, FULL = 1, 2
             local cases = {
-                {nil, FULL}, {{}, FULL}, {{busy_timeout_ms = 10}, FULL},
+                {nil, FULL}, {{}, FULL}, {{busy_timeout = 0.01}, FULL},
                 {{synchronous = "normal"}, NORMAL}, {{synchronous = "full"}, FULL},
-                {{synchronous = "normal", busy_timeout_ms = 10}, NORMAL},
+                {{synchronous = "normal", busy_timeout = 0.01}, NORMAL},
             }
             for _, mode in {"delete", "wal"} do
                 for index, case in cases do

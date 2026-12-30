@@ -16,7 +16,7 @@ local function installed_version(name: string): string?
     for _, argument in {"--version", "version"} do
         -- A tool that is not installed raises. A tool that waits for input or hangs hits the limit.
         local ok, result = pcall(function()
-            return process.run(ctx, {name, argument}, {timeout_ms = 10000})
+            return process.run(ctx, {name, argument}, {timeout = 10})
         end)
         if not ok then
             return nil

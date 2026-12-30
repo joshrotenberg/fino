@@ -176,7 +176,7 @@ fn stdio_deadline_and_peer_cancellation_leave_siblings_and_later_calls_healthy()
 }
 
 #[test]
-fn startup_rejects_duplicate_names_and_out_of_range_deadlines() -> io::Result<()> {
+fn startup_rejects_duplicate_names_and_invalid_deadlines() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let run = |tools: &[PathBuf]| {
         Command::new(FINO)
@@ -191,13 +191,28 @@ fn startup_rejects_duplicate_names_and_out_of_range_deadlines() -> io::Result<()
     assert!(String::from_utf8_lossy(&duplicate.stderr).contains("duplicate MCP tool name: echo"));
 
     let invalid = root.path().join("invalid.luau");
-    fs::write(
-        &invalid,
-        fs::read_to_string(fixture("slow.luau"))?.replace("2500", "0"),
-    )?;
-    let output = run(&[invalid])?;
-    assert!(!output.status.success() && output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("tool timeout_ms must be an integer"));
+    let range = "tool timeout must be a number of seconds greater than 0 and at most 1800";
+    for (timeout, expected) in [
+        ("timeout = 0", range),
+        ("timeout = 1800.5", range),
+        ("timeout = 0/0", range),
+        (
+            "timeout_ms = 2500",
+            "tool timeout_ms was replaced by timeout, in seconds",
+        ),
+    ] {
+        fs::write(
+            &invalid,
+            fs::read_to_string(fixture("slow.luau"))?.replace("timeout = 2.5", timeout),
+        )?;
+        let output = run(std::slice::from_ref(&invalid))?;
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{timeout}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{timeout}: {stderr}");
+    }
     Ok(())
 }
 
@@ -208,7 +223,7 @@ fn a_single_published_artifact_keeps_the_configured_deadline() -> io::Result<()>
     let source = root.path().join("extended.luau");
     fs::write(
         &source,
-        fs::read_to_string(fixture("slow.luau"))?.replace("2500", "10000"),
+        fs::read_to_string(fixture("slow.luau"))?.replace("timeout = 2.5", "timeout = 10"),
     )?;
     let published = Command::new(FINO)
         .args(["--mcp", "mcp", "publish"])
@@ -223,7 +238,7 @@ fn a_single_published_artifact_keeps_the_configured_deadline() -> io::Result<()>
         .output()?;
     assert!(inspected.status.success(), "{inspected:?}");
     let manifest: Value = serde_json::from_slice(&inspected.stdout).unwrap();
-    assert_eq!(manifest["tool"]["timeout_ms"], 10000);
+    assert_eq!(manifest["tool"]["timeout"], 10.0);
 
     let mut server = Server::start(
         Command::new(FINO)
@@ -249,20 +264,24 @@ fn a_single_published_artifact_keeps_the_configured_deadline() -> io::Result<()>
     server.start_busy_call(5, false);
     server.stop_within(Duration::from_secs(8))?;
 
-    // Before timeout_ms was reserved, an artifact could bundle an extra tool
-    // field that the publisher omitted from its version-one manifest.
+    // An artifact can bundle a tool field that its publisher did not know and
+    // left out of the version-one manifest.
     let bytes = fs::read(&artifact)?;
     let header_len = 12;
     let length = u32::from_le_bytes(bytes[8..header_len].try_into().unwrap()) as usize;
     let source_offset = header_len + length;
-    let mut legacy: Value = serde_json::from_slice(&bytes[header_len..source_offset]).unwrap();
-    legacy["tool"].as_object_mut().unwrap().remove("timeout_ms");
-    let legacy = serde_json::to_vec(&legacy).unwrap();
-    let mut legacy_bytes = bytes[..8].to_vec();
-    legacy_bytes.extend(u32::try_from(legacy.len()).unwrap().to_le_bytes());
-    legacy_bytes.extend(legacy);
-    legacy_bytes.extend(&bytes[source_offset..]);
-    fs::write(&artifact, legacy_bytes)?;
+    let mut manifest: Value = serde_json::from_slice(&bytes[header_len..source_offset]).unwrap();
+    let with_manifest = |manifest: &Value| {
+        let manifest = serde_json::to_vec(manifest).unwrap();
+        let mut artifact = bytes[..8].to_vec();
+        artifact.extend(u32::try_from(manifest.len()).unwrap().to_le_bytes());
+        artifact.extend(manifest);
+        artifact.extend(&bytes[source_offset..]);
+        artifact
+    };
+    let tool = manifest["tool"].as_object_mut().unwrap();
+    tool.remove("timeout");
+    fs::write(&artifact, with_manifest(&manifest))?;
     let mut server = Server::start(
         Command::new(FINO)
             .args(["--mcp", "mcp", "serve", "--artifact"])
@@ -271,7 +290,30 @@ fn a_single_published_artifact_keeps_the_configured_deadline() -> io::Result<()>
     server.initialize();
     let result = server.request(2, "tools/call", json!({"name":"slow", "arguments":{}}));
     assert_eq!(result["structuredContent"]["calls"], 1);
-    server.stop()
+    server.stop()?;
+
+    // A manifest from before the field was renamed is refused, not served
+    // with the default deadline.
+    manifest["tool"]["timeout_ms"] = json!(10000);
+    fs::write(&artifact, with_manifest(&manifest))?;
+    for arguments in [&["inspect"][..], &["serve", "--artifact"]] {
+        let output = Command::new(FINO)
+            .args(["--mcp", "mcp"])
+            .args(arguments)
+            .arg(&artifact)
+            .output()?;
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("timeout_ms, which was replaced by timeout, in seconds")
+                && stderr.contains("publish it again"),
+            "{stderr}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
