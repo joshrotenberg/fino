@@ -23,7 +23,7 @@ These points differ from Lune:
 - When a signal ended the program, `ok` is `true` and `code` is 0. Lune does the same only when the program wrote nothing to standard error, and otherwise gives `ok = false` and `code = 1`. Use `process.run` to detect a signal.
 - While the program runs, other tasks in the script wait. In Lune, other threads continue.
 
-```luau platforms=unix
+```luau platforms=unix reason="`exec` raises an error on Windows"
 --!strict
 -- fino: script
 local process = require("@lune/process")

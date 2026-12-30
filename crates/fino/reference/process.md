@@ -21,7 +21,7 @@ Once the program itself has exited, Fino does not stop the processes that it lef
 
 A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
-```luau platforms=unix
+```luau platforms=unix reason="Fino starts no programs on Windows"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -62,7 +62,7 @@ Runs `source` with `/bin/sh -c` and returns the result, with the same options an
 
 Pass values as `args` and refer to them as `"$1"`, `"$2"` or `"$@"` in quotes. Do not join them into `source`, where the shell would read them as code. Pass `nil` for `args` when you only need options.
 
-```luau platforms=unix
+```luau platforms=unix reason="Fino starts no programs on Windows"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -84,7 +84,7 @@ Starts a program and returns at once with a `Child`, so that the script can writ
 
 The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and every process in its group. Call `child.wait()` first to let the child finish. After `child.wait()` has returned, Fino kills nothing: a background process that the child left behind keeps running. Read both output streams of a program that writes a lot, because a full pipe stops it.
 
-```luau platforms=unix
+```luau platforms=unix reason="Fino starts no programs on Windows"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -111,7 +111,7 @@ true
 
 Starts `source` with `/bin/sh -c` and returns a `Child`, as `process.spawn` does. `args` become `"$1"`, `"$2"` and so on, as in `process.shell`.
 
-```luau platforms=unix
+```luau platforms=unix reason="Fino starts no programs on Windows"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -138,7 +138,7 @@ Starts several programs and connects the standard output of each to the standard
 
 If one stage cannot start, the function stops the stages that did and raises. The pipeline belongs to `scope`, as a child from `process.spawn` does. Close the input when you have nothing more to write, or the first program can wait for ever.
 
-```luau platforms=unix
+```luau platforms=unix reason="Fino starts no programs on Windows"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -168,7 +168,7 @@ b
 
 Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does. The terminal closes with the scope, and that ends a background process which does not ignore the hangup signal `HUP`.
 
-```luau platforms=linux,macos
+```luau platforms=linux,macos reason="the function works nowhere else"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -214,7 +214,7 @@ true
 
 Returns the process ID of the parent, which is the program that started this one. Returns `nil` when the parent is outside the PID namespace of this process, as in some containers. When the parent exits, the system assigns another one, so the value can change. Raises an error on Windows.
 
-```luau platforms=unix
+```luau platforms=unix reason="both functions raise an error on Windows"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -247,7 +247,7 @@ Only processes in the PID namespace of the script are visible. A process outside
 
 Raises an error when `pid` is not a whole number from 1 to 2147483647, and on Windows for every `pid`.
 
-```luau platforms=unix
+```luau platforms=unix reason="Fino starts no programs on Windows"
 --!strict
 -- fino: script
 local host = require("@fino/host")

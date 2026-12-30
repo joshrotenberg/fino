@@ -237,11 +237,11 @@ end)
 /other	404	nil
 ```
 
-For a server that keeps running, use a fixed port and leave out the time limit. The next script runs until you press Ctrl-C. Fino then closes the server, prints `evaluation interrupted` with a stack trace, and exits with status 130.
+A server that keeps running gives each request its own task, so a slow one does not hold up the others. `pcall` matters here: an error that leaves a task ends the whole scope, and the server with it. The second `pcall` is for a client that went away before the answer, which makes `exchange.respond` raise.
 
-Each request gets its own task, so a slow one does not hold up the others. `pcall` matters here: an error that leaves a task ends the whole scope, and the server with it. The second `pcall` is for a client that went away before the answer, which makes `exchange.respond` raise.
+The last part of this script sends three requests and stops the server. Leave it out, and the time limit too, for a server that runs until you press Ctrl-C. Use a fixed port then, such as `8080` in place of `0`. After Ctrl-C, Fino closes the server, prints `evaluation interrupted` with a stack trace, and exits with status 130.
 
-```luau no-run="it runs until you press Ctrl-C"
+```luau
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -251,35 +251,51 @@ local ctx = host.arguments(...)
 
 local function handle(exchange: http.Exchange): (number, string)
     if exchange.method ~= "GET" then
-        return 405, "only GET works here\n"
+        return 405, "only GET works here"
     elseif exchange.target == "/" then
-        return 200, "hello\n"
+        return 200, "hello"
     elseif exchange.target == "/broken" then
-        error("this handler has a bug")
+        error("this handler has a bug", 0)
     end
-    return 404, "not found\n"
+    return 404, "not found"
 end
 
-task.scope(ctx, function(scope)
-    local server = http.listen(ctx, scope, 8080)
-    print("listening on " .. server.url .. ", press Ctrl-C to stop")
-    while true do
-        local exchange = server.accept()
+task.with_timeout(ctx, 10, function()
+    task.scope(ctx, function(scope)
+        local server = http.listen(ctx, scope, 0)
         scope.spawn(function()
-            local ok, status, body = pcall(handle, exchange)
-            if not ok then
-                print("handler failed:", status)
-                status, body = 500, "internal error\n"
-            end
-            local headers = {{name = "Content-Type", value = "text/plain; charset=utf-8"}}
-            local sent, writer = pcall(exchange.respond, status, headers)
-            if sent then
-                writer.write(body)
-                writer.close()
+            while true do
+                local exchange = server.accept()
+                scope.spawn(function()
+                    local ok, status, body = pcall(handle, exchange)
+                    if not ok then
+                        print("handler failed:", status)
+                        status, body = 500, "internal error"
+                    end
+                    local headers = {{name = "Content-Type", value = "text/plain; charset=utf-8"}}
+                    local sent, writer = pcall(exchange.respond, status, headers)
+                    if sent then
+                        writer.write(body)
+                        writer.close()
+                    end
+                end)
             end
         end)
-    end
+
+        for _, path in {"/", "/broken", "/missing"} do
+            local response = http.request(ctx, scope, server.url .. path)
+            print(response.status, response.read())
+        end
+        scope.cancel()
+    end)
 end)
+```
+
+```text
+200	hello
+handler failed:	this handler has a bug
+500	internal error
+404	not found
 ```
 
 The server has these limits:

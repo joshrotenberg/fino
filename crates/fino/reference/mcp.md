@@ -36,7 +36,7 @@ return {
 }
 ```
 
-```luau features=mcp platforms=linux
+```luau features=mcp platforms=linux reason="it starts `/proc/self/exe`, which is the running `fino`"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -86,7 +86,7 @@ return {
 }
 ```
 
-```luau features=mcp platforms=linux
+```luau features=mcp platforms=linux reason="it starts `/proc/self/exe`, which is the running `fino`"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -123,7 +123,7 @@ end)
 
 Describes an error that `pcall` caught from `mcp.with_stdio`, `mcp.with_http` or a function of a `Client`. Pass the error itself, not `tostring(err)`. Returns `nil` for an error that did not come from this module, such as one raised by your own callback.
 
-```luau features=mcp platforms=unix
+```luau features=mcp platforms=unix reason="it starts `sleep`"
 --!strict
 -- fino: script
 local host = require("@fino/host")

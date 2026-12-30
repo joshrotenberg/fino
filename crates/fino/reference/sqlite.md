@@ -19,12 +19,12 @@ SQLite has no boolean and no date type. Store `1` and `0`, and store dates as te
 Some limits apply to every connection:
 
 - One call runs one statement. Two statements in one string raise an error.
-- `PRAGMA`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `ATTACH`, `DETACH`, `VACUUM` and `load_extension` raise an error. The `pragma_` functions, such as `pragma_table_info`, do too. Use `transaction` for transactions, and read `sqlite_schema` to list tables.
+- `PRAGMA`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `ATTACH`, `DETACH`, `VACUUM` and `load_extension` raise an error. The `pragma_` functions, such as `pragma_table_info`, do too. Use `transaction` for transactions, `user_version` and `set_journal_mode` for these two settings, and read `sqlite_schema` to list tables.
 - A statement that changes data cannot return rows, so `RETURNING` does not work. Use `SELECT last_insert_rowid()` for the new id.
 - Foreign keys are enforced.
 - One statement takes at most 32766 parameters, and one string or blob holds at most 1000000000 bytes.
-- When another connection holds a lock, a statement waits up to 5 seconds and then raises `database is locked`. This time cannot be changed. The whole script waits, including other tasks.
-- `task.with_timeout` stops a statement that runs too long. It does not shorten a wait for a lock.
+- When another connection holds a lock, a statement waits up to 5 seconds and then raises `database is locked`. `busy_timeout_ms` in `sqlite.OpenOptions` changes this time. The whole script waits, including other tasks. `sqlite.failure` recognises the error.
+- `task.with_timeout` stops a statement that runs too long and a wait for a lock.
 - `scope.wait` from `task.scope` raises an error inside the callbacks of this module.
 
 ## with_open
@@ -139,11 +139,11 @@ Opens a database file that no other connection can use until the callback ends. 
 
 With `nil` for `validate`, it creates a new file, which only the current user can read, and raises an error when the path exists. With a function for `validate`, it opens an existing file. `validate` first gets a `Reader` on a private copy. Raise an error there to refuse the file, which then stays unchanged. After that, `use` gets the connection.
 
-Do not open the same file in another way during the callback.
+Do not open the same file in another way during the callback. The journal mode of the file cannot be changed there.
 
-Raises an error at once, without waiting, when another connection holds a lock on the file. It also raises for `:memory:`, for a symbolic link, for a file with more than one hard link and when the file is moved or replaced during the callback.
+Raises an error at once, without waiting, when another connection holds a lock on the file. `sqlite.failure` returns `nil` for that error. It also raises for `:memory:`, for a symbolic link, for a file with more than one hard link and when the file is moved or replaced during the callback.
 
-```luau features=sqlite platforms=unix
+```luau features=sqlite platforms=unix reason="it raises an error on Windows"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -167,6 +167,46 @@ end)
 
 ```text
 2
+```
+
+## failure
+
+Returns a `Failure` when `err`, a value caught by `pcall`, says that a lock stopped a call. Returns `nil` for every other error. Use it to decide whether to try again.
+
+Repeat the whole `sqlite.with_open` or `transaction` call and not the single statement, because a failed transaction is undone.
+
+```luau features=sqlite
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local function add(db: sqlite.Connection)
+    db:execute("INSERT INTO visits VALUES ('ada')")
+end
+
+sqlite.with_open(ctx, "visits.db", function(db)
+    db:execute("CREATE TABLE visits (name TEXT)")
+    db:transaction(function()
+        -- The transaction holds the write lock, so a second connection cannot write.
+        local ok, err = pcall(function()
+            sqlite.with_open(ctx, "visits.db", add, {busy_timeout_ms = 0})
+        end)
+        local failure = sqlite.failure(ctx, err)
+        print(ok, failure and failure.kind)
+    end, {mode = "immediate"})
+end)
+
+local ok, err = pcall(function()
+    sqlite.with_open(ctx, "missing/visits.db", add)
+end)
+print(ok, sqlite.failure(ctx, err))
+```
+
+```text
+false	busy
+false	nil
 ```
 
 ## integer
@@ -260,12 +300,51 @@ Parameters replace the `?` marks in the SQL, in order. Always pass data this way
 
 An open database, passed to the callback of `with_open`, `with_snapshot` and `with_owned_file`.
 
-- `transaction(callback)`: runs `callback` with a `Transaction` and returns what the callback returns. The changes are saved together when it returns, and undone together when it raises an error. The error then continues to the caller. An error that you catch inside the callback does not undo earlier changes. Transactions cannot be nested, not even on two connections. Inside the callback, use the transaction and not the connection, which raises an error. The transaction takes its write lock at the first change.
+- `transaction(callback, options)`: runs `callback` with a `Transaction` and returns what the callback returns. The changes are saved together when it returns, and undone together when it raises an error. The error then continues to the caller. An error that you catch inside the callback does not undo earlier changes. Transactions cannot be nested, not even on two connections. Inside the callback, use the transaction and not the connection, which raises an error. By default the transaction takes its write lock at the first change. `options` can make it take the lock at the start.
+- `user_version`: returns the schema version of the file, a whole number that SQLite stores and does not use itself. A new file has `0`.
+- `journal_mode`: returns the journal mode of the file, such as `"delete"` or `"wal"`. A database in memory gives `"memory"`.
+- `set_journal_mode(mode)`: sets the journal mode to `"delete"` or `"wal"`. In `"wal"` mode others can read while one connection writes. The file keeps the mode, so set it once, right after you create the file. Raises inside a transaction, for a database in memory and in the callback of `with_owned_file`. When another connection holds a lock, it can raise `database is locked` without waiting.
+
+```luau features=sqlite
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local function migrate(tx: sqlite.Transaction): number
+    local version = tx:user_version()
+    assert(version <= 2, "a newer program wrote this file")
+    if version < 1 then
+        tx:execute("CREATE TABLE notes (text TEXT)")
+    end
+    if version < 2 then
+        tx:execute("ALTER TABLE notes ADD COLUMN created TEXT")
+    end
+    tx:set_user_version(2)
+    return version
+end
+
+for _ = 1, 2 do
+    sqlite.with_open(ctx, "notes.db", function(db)
+        db:set_journal_mode("wal")
+        local before = db:transaction(migrate, {mode = "immediate"})
+        print(before, db:user_version(), db:journal_mode())
+    end)
+end
+```
+
+```text
+0	2	wal
+2	2	wal
+```
 
 ## type Transaction
 
 A running transaction. It stops working when its callback ends.
 
+- `user_version`: returns the schema version, as `Connection.user_version` does.
+- `set_user_version(version)`: sets the schema version to a whole number from -2147483648 to 2147483647. It is saved or undone with the rest of the transaction.
 - `execute_many(sql, rows)`: runs one statement once for each array of parameters in `rows`, and returns the total number of changed rows. Unlike `execute`, the total includes rows changed by triggers and foreign keys. An empty `rows` changes nothing and returns `0`. When one row fails, it raises an error. Let the error leave the callback to undo the earlier rows too.
 
 ## type Reader
@@ -273,6 +352,27 @@ A running transaction. It stops working when its callback ends.
 A connection that can only read, from `with_read_only` and the `validate` callback of `with_owned_file`.
 
 - `query(sql, parameters)`: works as `Statements.query` does.
+- `user_version`: returns the schema version, as `Connection.user_version` does.
+- `journal_mode`: returns the journal mode, as `Connection.journal_mode` does.
+
+## type OpenOptions
+
+Options for `sqlite.with_open` and `sqlite.with_read_only`. An unknown key raises an error.
+
+- `busy_timeout_ms`: how long a statement waits for a lock that another connection holds, in milliseconds. `0` does not wait. Default 5000.
+
+## type TransactionOptions
+
+Options for `Connection.transaction`. An unknown key raises an error.
+
+- `mode`: `"immediate"` takes the write lock at the start and waits for it up to `busy_timeout_ms`. Use it for a transaction that reads and then writes. `"deferred"` takes the lock at the first change. After a read, that change can fail at once with `database is locked`, whatever the timeout. Default `"deferred"`.
+
+## type Failure
+
+What `sqlite.failure` returns.
+
+- `kind`: `"busy"` when another connection holds the lock and the wait ran out, so trying again can help. `"locked"` for a conflict inside one connection or a shared cache, where waiting does not help.
+- `message`: the message from SQLite.
 
 ## type Result
 

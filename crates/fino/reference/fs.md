@@ -193,7 +193,7 @@ Creates a symbolic link at `link` that points to `target`. The target text is st
 
 `targetKind` is `"file"` by default. Only Windows uses it: pass `"directory"` there for a link to a directory. Windows also needs permission to create symbolic links.
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows needs a permission to create symbolic links"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
@@ -214,7 +214,7 @@ print(fs.read(ctx, "current/version.txt"))
 
 Returns the target text of a symbolic link, whether or not the target exists. Raises when the path is missing or is not a symbolic link.
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows needs a permission to create symbolic links"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
@@ -237,7 +237,7 @@ Gives an existing file a second name on the same filesystem. Both names refer to
 12345
 ```
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows reports no link count"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
@@ -300,7 +300,7 @@ Copies a directory and everything in it. `destination` is the full path of the n
 
 Symbolic links are copied as links with the same target text. Permissions are kept, and copied files get new modification times. The source must be a real directory, and the destination cannot be inside it. It works on macOS, Linux and Android and raises elsewhere.
 
-```luau platforms=linux,macos
+```luau platforms=linux,macos reason="the function raises an error elsewhere"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
@@ -455,7 +455,7 @@ Returns the paths of the files under `directory` that match `pattern`, sorted. E
 
 In a pattern, `*` matches any text within one name, `?` matches one character, `[abc]` matches one of the listed characters, and `**` matches any number of directories. Always separate names with `/`. Names that start with a dot match like any other name. Raises for a malformed pattern and for a pattern that is absolute or contains `.` or `..` as a name.
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows prints `\` in some of these paths"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")

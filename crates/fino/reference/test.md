@@ -24,7 +24,7 @@ return {
 
 At a shell prompt you type `fino test`. This script does the same on Linux, where `/proc/self/exe` is the running `fino`:
 
-```luau platforms=linux
+```luau platforms=linux reason="it starts `/proc/self/exe`, which is the running `fino`"
 --!strict
 -- fino: script
 local host = require("@fino/host")

@@ -986,6 +986,7 @@ fn attributes(info: &str, file: &str) -> BTreeMap<String, String> {
             "args",
             "features",
             "platforms",
+            "reason",
             "no-run",
         ];
         assert!(
@@ -1126,7 +1127,7 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
         };
         // Anything else would be shown to the reader without a test.
         let allowed: &[&str] = match fence.language.as_str() {
-            "luau" => &["args", "features", "platforms", "no-run"],
+            "luau" => &["args", "features", "platforms", "reason", "no-run"],
             "text" => &["file", "stdin", "stderr"],
             other => {
                 problems.push(format!(
@@ -1135,6 +1136,13 @@ fn examples(module: &str, name: &str, parts: &[Part], problems: &mut Vec<String>
                 continue;
             }
         };
+        if fence.get("platforms").is_some()
+            != fence.get("reason").is_some_and(|why| !why.is_empty())
+        {
+            problems.push(format!(
+                "{place}: an example for some platforms needs reason=\"...\", and no other example does"
+            ));
+        }
         if let Some(key) = fence
             .attributes
             .keys()
@@ -1337,7 +1345,11 @@ fn caption(fence: &Fence) -> String {
         })
         .collect();
     if !platforms.is_empty() {
-        notes.push(format!("{} only", platforms.join(" and ")));
+        let reason = fence.get("reason").unwrap_or_default();
+        notes.push(format!(
+            "{} only, because {reason}",
+            platforms.join(" and ")
+        ));
     }
     for feature in fence.list("features", ',') {
         notes.push(match feature.as_str() {

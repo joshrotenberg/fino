@@ -39,7 +39,7 @@ print(fs.read_lines(ctx, file)[1])
 port=8080
 ```
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows prints `\` in these paths"
 --!strict
 -- fino: script
 local host = require("@fino/host")
@@ -67,7 +67,7 @@ Because it does not look at the disk, the result can name a different file when 
 
 On Windows it also changes each `/` to `\`. It keeps the drive or share, and `C:a\..` gives `C:`. A path that starts with `\\?\` or `\\.\` is returned unchanged.
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows prints `\` in these paths"
 --!strict
 -- fino: script
 local host = require("@fino/host")

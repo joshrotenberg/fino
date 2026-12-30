@@ -166,7 +166,15 @@ fn a_block_that_no_test_reads_is_refused() {
     let script = "```luau\n--!strict\nprint(1)\n```\n";
     let (examples, problems) = examples_in("fs", &format!("{script}\n{output}"));
     assert_eq!((examples.len(), problems), (1, Vec::new()));
-    for fence in ["lua", "", "sh", "json", "text args=1", "luau stderr"] {
+    for fence in [
+        "lua",
+        "",
+        "sh",
+        "json",
+        "text args=1",
+        "luau stderr",
+        "luau platforms=unix",
+    ] {
         let extra = format!("{script}\n{output}\n```{fence}\nprint(1)\n```\n");
         let (_, problems) = examples_in("fs", &extra);
         assert!(!problems.is_empty(), "```{fence} was accepted");
