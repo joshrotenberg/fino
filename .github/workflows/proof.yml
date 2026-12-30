@@ -1,7 +1,7 @@
-name: process cleanup proof
+name: terminal output proof
 on:
   push:
-    branches: [proof/process-cleanup]
+    branches: [proof/pty-output]
 permissions:
   contents: read
 jobs:
@@ -16,5 +16,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustc --edition 2024 -O research/process-cleanup/proof.rs -o proof
-      - run: ./proof 200
+      - run: cc -O -D_GNU_SOURCE -D_DARWIN_C_SOURCE research/pty-output/proof.c -o proof
+      - run: ./proof
