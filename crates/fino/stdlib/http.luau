@@ -206,7 +206,7 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
     local drained = listener.drained
     local take, begin, send, finish = direct.take, direct.begin, direct.write, direct.finish
     local seal = direct.seal
-    return function(): Exchange
+    return @native function(): Exchange
         owner()
         while true do
             local id, method, target, headers, body, guard = take()
@@ -216,13 +216,13 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
                     target = target,
                     headers = headers,
                     body = body,
-                    respond = function(status, fields): Writer
+                    respond = @native function(status, fields): Writer
                         owner()
                         if not begin(id, status, fields) then
                             direct.respond(id, status, fields)
                         end
                         return seal({
-                            write = function(data: string): boolean
+                            write = @native function(data: string): boolean
                                 owner()
                                 local offset = 0
                                 local size = #data
@@ -241,7 +241,7 @@ local function directAccept(scope: task.Scope, listener: Listener, direct: Direc
                                     end
                                 end
                             end,
-                            close = function()
+                            close = @native function()
                                 owner()
                                 -- The guard ends the exchange if the script
                                 -- drops it. Naming it here keeps it for as

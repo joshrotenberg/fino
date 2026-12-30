@@ -94,6 +94,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     local slots = 0
     local fired: {number} = {}
 
+    @native
     local function readClock(): number
         local now = clock.now()
         if not (type(now) == "number" and now >= lastTime and now < math.huge) then
@@ -157,6 +158,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
     -- Queue a task for `now + seconds`. The clock never runs backwards, so
     -- tasks due at the current reading already arrive in (deadline, order)
     -- sequence and skip the heap.
+    @native
     local function schedule(task: Task, now: number, seconds: number, started: number | false)
         local deadline = now + seconds
         if not (deadline < math.huge) then
@@ -214,6 +216,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         end
     end
 
+    @native
     local function resume(task: Task, elapsed: number?, driver: boolean)
         local worker = task.worker
         task.state = IDLE
@@ -308,6 +311,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         return true
     end
 
+    @native
     local function makeTask(callback: Callback): (Task, Handle)
         if cancelled or closed then
             error(SCOPE_CLOSED)
@@ -332,6 +336,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         return task, handle
     end
 
+    @native
     local function spawn(callback: Callback): Handle
         local task, handle = makeTask(callback)
         resume(task, nil, false)
@@ -347,6 +352,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         return handle
     end
 
+    @native
     local function wait(seconds: number?, ...: any): number
         local caller = running()
         if caller ~= active and tasks[caller] == nil then
@@ -381,7 +387,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
             cancelled = true
             return true
         end,
-        resource_owner = function(): unknown
+        resource_owner = @native function(): unknown
             if cancelled or closed then
                 error(SCOPE_CLOSED)
             end
@@ -396,6 +402,7 @@ local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknow
         end,
     })
 
+    @native
     local function drive()
         local root = create(function()
             body(scope)

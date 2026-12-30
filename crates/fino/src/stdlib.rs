@@ -30,7 +30,9 @@ static BYTECODE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/stdlib_b
 /// before it runs, and compiling that to native code costs about 2 ms more
 /// for each of `@fino/fs`, `@fino/process` and `@fino/task`, although most of
 /// that code only passes its arguments on to the host. A module that starts
-/// with `--!native` keeps its native code.
+/// with `--!native` keeps its native code. One that marks single functions
+/// `@native` gets native code for those alone, which `@fino/http` and
+/// `@fino/task` do for what runs at each request and each task switch.
 ///
 /// The bytecode is what [`standard_module_compiler`] makes of the sources, so
 /// tracebacks name the same chunks, functions and lines. Give the VM that
@@ -82,7 +84,7 @@ impl Drop for Interpreting<'_> {
 pub(crate) fn interpreting<'lua>(lua: &'lua mlua::Lua, source: &str) -> Option<Interpreting<'lua>> {
     lua.app_data_ref::<Prebuilt>()?;
     let mut directives = source.lines().take_while(|line| line.starts_with("--!"));
-    if directives.any(|line| line.trim_end() == "--!native") {
+    if directives.any(|line| line.trim_end() == "--!native") || source.contains("@native ") {
         return None;
     }
     lua.enable_jit(false);
@@ -503,6 +505,12 @@ return {
         assert!(interpreting(&lua, "return 1").is_some());
         assert!(interpreting(&lua, "--!strict\n--!native\nreturn 1").is_none());
         assert!(interpreting(&lua, "--!native\r\nreturn 1").is_none());
+        // Luau compiles the marked functions of such a module and no others.
+        let marked = "local f = @native function() end\nreturn f";
+        assert!(interpreting(&lua, marked).is_none());
+        for module in [Module::Http, Module::Task] {
+            assert!(interpreting(&lua, module.source()).is_none(), "{module:?}");
+        }
         // Luau reads directives only from the lines that open the file.
         assert!(interpreting(&lua, "return 1\n--!native").is_some());
         // Each guard turns native code back on, so loads may follow one another.
