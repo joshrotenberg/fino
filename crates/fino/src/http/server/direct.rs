@@ -474,14 +474,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seal_freezes_a_plain_table_through_the_flag() -> mlua::Result<()> {
+    fn seal_freezes_a_plain_table_through_the_flag_and_without_it() -> mlua::Result<()> {
         let lua = Lua::new();
         let seal = sealer(&lua)?;
         // If this fails after a Luau upgrade, tables are laid out differently
         // and every exchange pays for `table.freeze` again.
         assert_eq!(READONLY_FLAG.load(Ordering::Relaxed), USABLE);
-        lua.load(
-            r#"
+        let check = lua
+            .load(
+                r#"
 local seal = ...
 local exchange = {method = "GET", target = "/", respond = function() end}
 assert(seal(exchange) == exchange and table.isfrozen(exchange))
@@ -509,7 +510,15 @@ for _, value in {setmetatable({}, {}), setmetatable({}, {__metatable = "locked"}
     assert(type(value) ~= "table" or not table.isfrozen(value))
 end
 "#,
-        )
-        .call::<()>(seal)
+            )
+            .into_function()?;
+        check.call::<()>(&seal)?;
+        // A VM that keeps the flag elsewhere freezes through Luau. The two
+        // ways do the same, so tests that run beside this one do not mind.
+        READONLY_FLAG.store(UNUSABLE, Ordering::Relaxed);
+        let result = check.call::<()>(sealer(&lua)?);
+        assert_eq!(READONLY_FLAG.load(Ordering::Relaxed), UNUSABLE);
+        READONLY_FLAG.store(USABLE, Ordering::Relaxed);
+        result
     }
 }

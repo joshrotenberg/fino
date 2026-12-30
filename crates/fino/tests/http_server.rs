@@ -1423,6 +1423,25 @@ fn a_handler_date_replaces_the_listener_date() {
 }
 
 #[test]
+fn a_dropped_writer_is_found_while_requests_keep_arriving() {
+    let service = serve(HttpLimits::default());
+    let mut dropped = service.connect();
+    send(&mut dropped, b"GET /forget HTTP/1.1\r\nHost: x\r\n\r\n");
+    let asked = Instant::now();
+    let ended = thread::spawn(move || (reply(&mut dropped).text().to_owned(), asked.elapsed()));
+    let mut peer = service.connect();
+    while !ended.is_finished() {
+        send(&mut peer, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let (body, waited) = ended.join().unwrap();
+    assert_eq!(body, "first");
+    assert!(waited < Duration::from_secs(5), "took {waited:?}");
+    service.stop();
+}
+
+#[test]
 fn chunk_framing_and_request_targets_are_held_to_the_strict_forms() {
     let service = serve(HttpLimits::default());
     let chunked = "POST /c HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
@@ -1521,6 +1540,47 @@ fn a_head_that_repeats_gives_every_exchange_its_own_tables() {
     }
     send(&mut peer, plain.as_bytes());
     assert_eq!(reply(&mut peer).text(), seen);
+    service.stop();
+}
+
+#[test]
+fn a_script_can_change_and_keep_the_tables_of_a_head_that_repeats() {
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    for round in 0..8 {
+        send(
+            &mut peer,
+            b"GET /apart HTTP/1.1\r\nHost: x\r\nX-Trace: abc\r\n\r\n",
+        );
+        assert_eq!(
+            reply(&mut peer).text(),
+            "true true host=x x-trace=abc",
+            "round {round}"
+        );
+    }
+    service.stop();
+}
+
+#[test]
+fn heads_that_share_a_template_slot_are_kept_apart() {
+    // The listener keeps sixteen templates, so of seventeen heads two share
+    // a slot. Every pair takes turns, with each head once alone, twice
+    // running and often enough to have a template when the other comes.
+    let service = serve(HttpLimits::default());
+    let mut peer = service.connect();
+    for left in 0..17 {
+        for right in 0..left {
+            for turn in [0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1] {
+                let index = [left, right][turn];
+                let head = format!("GET /spoil HTTP/1.1\r\nHost: x\r\nX-N: {index:04}\r\n\r\n");
+                send(&mut peer, head.as_bytes());
+                assert_eq!(
+                    reply(&mut peer).text(),
+                    format!("GET /spoil  1:host=x 2:x-n={index:04}"),
+                );
+            }
+        }
+    }
     service.stop();
 }
 
