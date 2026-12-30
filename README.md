@@ -82,11 +82,14 @@ In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for
 | Statement | Result |
 | --- | --- |
 | `math.floor = f` or `rawset(string, "trim", f)` | `attempt to modify a readonly table` |
+| `string.trim = f` or `function string.trim() end` | `cannot add 'trim' to the builtin library 'string': Fino's builtins are read-only` |
 | `_G.math = t` or `_G.type = f` | `cannot assign to the builtin global 'math': Fino's builtins are read-only` |
 | `x = 5`, `math = t` or `print = f` in a module | Sets that module's own global |
 | `_G.x = 5` or `_G.print = f` | Sets a global that every module reads |
 
-The frozen names are the libraries `bit32`, `buffer`, `coroutine`, `debug`, `math`, `os`, `string`, `table`, `utf8` and `vector`, and the functions `assert`, `error`, `gcinfo`, `getfenv`, `getmetatable`, `ipairs`, `newproxy`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `typeof`, `unpack` and `xpcall`. They live in a read-only table behind `_G`. `_G.math` still reads the library, while `pairs(_G)` and `rawget(_G, name)` see only the other globals. `rawset(_G, name, value)` on a frozen name is not reported, and loaded modules keep using the builtin. To change what a builtin does, wrap it in a module and import the wrapper. [CLI and embedding tests](crates/fino/tests/builtins.rs)
+The frozen names are the libraries `bit32`, `buffer`, `coroutine`, `debug`, `math`, `os`, `string`, `table`, `utf8` and `vector`, and the functions `assert`, `error`, `gcinfo`, `getfenv`, `getmetatable`, `ipairs`, `newproxy`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `typeof`, `unpack` and `xpcall`. They live in a read-only table behind `_G`. `_G.math` still reads the library, while `pairs(_G)` and `rawget(_G, name)` see only the other globals. To change what a builtin does, wrap it in a module.
+
+`rawset(_G, name, value)` on a frozen name is not reported, and it leaves two values behind that name. Code that Luau compiled against the builtins keeps the builtin, so a bare `math.floor` in a loaded module still calls the real function. Lookups made at run time find the new value: `_G.math`, a `loadstring` chunk, and any module that has called `getfenv` or `setfenv`. Do not use it to replace a builtin. and import the wrapper. [CLI and embedding tests](crates/fino/tests/builtins.rs)
 
 ### Evaluate inline and save a script
 
@@ -114,6 +117,17 @@ The explicit command converts one file without executing it. The JSON response i
 For conversion on load, put `-- fino: lua51` or `-- fino: lua54` on the first nonblank line of a `.lua` file after any shebang and import it with a relative path, such as `require("./legacy.lua")`. Fino applies this opt-in when running, checking, or bundling the importing script. Marked source emits a `-- fino: aot` header that gives the resulting module an untyped boundary in `fino check`. Type annotations in a strict Luau caller still check its uses of the module. Unmarked compatible Lua files can use Fino's ordinary Luau loader.
 
 The experimental converter accepts a subset of Lua 5.1 and 5.4 and emits code with Luau runtime semantics. It preserves Lua 5.1's literal interpretation of legacy escape spellings such as `\x` and `\z`, supports single initialized Lua 5.4 `<const>` locals, and reports some incompatible constructs at their original locations. Source must use LF or CRLF line endings. Lua 5.4 integer arithmetic, proper tail calls, automatic LuaRocks package resolution, and native Lua extension modules are outside this preview's compatibility contract. [Stock Lua and LuaRocks qualification](crates/fino/examples/lua-conversion-rocks)
+
+A Lua module cannot add to `string`, `table` or another builtin library, because [Fino's builtins are read-only](#builtins-are-read-only). Conversion checks the statements that run when the module loads.
+
+| Lua statement | Conversion |
+| --- | --- |
+| `table.unpack = table.unpack or unpack` | Dropped. Luau has the member, so the statement assigns it to itself |
+| `function string.starts(s, p) … end` or `string.trim2 = f` | `legacy.lua:3:10: adding string.starts to a builtin library is unsupported` |
+| `table.insert = f` | `legacy.lua:3:1: replacing the builtin table.insert is unsupported` |
+| The same statements inside a function or branch | Converted unchanged, because they may never run |
+
+A statement of the last kind that does run raises `cannot add 'starts' to the builtin library 'string'` or `attempt to modify a readonly table` at its line. Keep such helpers in a local or module table. A local that reuses a library's name, as in `local string = {}`, is the module's own table and is not checked.
 
 ### Convert an in-memory Lua graph from Rust
 
@@ -247,7 +261,7 @@ Each mode loads the same code in a fresh VM and reuses 4,096 Rust-created row ta
 cargo run --locked --example embed_interrupt
 ```
 
-The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io.write_line`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. An installed handle leaves the VM's interrupt callback unset until a request or an expired deadline is due, so busy Luau does not pay for it. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Luau script](crates/fino/examples/embed-interrupt.luau)
+The host installs an `InterruptHandle` on its VM, invokes the saved Luau function inside `interrupt.run`, and supplies a context containing only `io.write_line`. The callback tells the host when the slow call starts so another Rust thread can call `request()`. The host receives an `Interrupted` error, then invokes the same function in the same VM with the same table and gets `count=42`. The example uses channels and does not install signal handlers. An installed handle leaves the VM's interrupt callback unset until a request or an expired deadline is due, so busy Luau does not pay for it. To take the callback back while requests may still arrive, call `interrupt.remove_vm_hook(&lua)` rather than mlua's `remove_interrupt`. [Rust example](crates/fino/examples/embed_interrupt.rs) · [Luau script](crates/fino/examples/embed-interrupt.luau)
 
 ## Read lines from the standard library
 

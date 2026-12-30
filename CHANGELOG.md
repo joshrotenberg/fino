@@ -15,3 +15,9 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - A Rust embedding API.
 - Optional features: MCP over stdio and Streamable HTTP (`mcp`), SQLite (`sqlite`) and experimental Lua source conversion (`lua-conversion`).
 - A [cookbook](crates/fino/examples/cookbook) of ten everyday scripts.
+
+### Changed
+
+- **Breaking:** `fino` freezes Luau's builtin libraries and functions before it loads a script, and so do `fino mcp serve` and `fino mcp publish`. An assignment that replaces a builtin or adds to a builtin library, such as `math.floor = f`, `function string.trim() end` or `_G.type = f`, now raises an error where it used to take effect. In exchange Luau calls builtins directly and runs top-level loops as native code. Script globals, `print`, `require` and host globals stay live. A Rust host keeps writable builtins unless it calls `fino::freeze_builtins`. [Builtins are read-only](README.md#builtins-are-read-only)
+- Lua conversion reports a statement that adds to or replaces a member of a builtin library when the module loads, at its original location. It drops fill-ins such as `table.unpack = table.unpack or unpack` that Luau already satisfies. [Convert Lua modules experimentally](README.md#convert-lua-modules-experimentally)
+- `InterruptHandle::install_vm_hook` leaves the VM's interrupt callback unset until an interrupt or an expired deadline is due, so busy Luau no longer pays for it at every loop. `InterruptHandle::remove_vm_hook` disconnects a handle while requests may still arrive.
