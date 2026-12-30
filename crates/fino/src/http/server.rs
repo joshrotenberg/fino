@@ -2026,6 +2026,8 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
 
     #[test]
@@ -2105,14 +2107,15 @@ mod tests {
     }
 
     /// Run `script` with a listener that may hold `limit` response bytes,
-    /// and `peers` against it. Returns what `peers` does, and the most the
-    /// listener held.
+    /// and `peers` against it. The script calls `gather` to keep its thread
+    /// until the peers send word that their requests are all there. Returns
+    /// what `peers` does, and the most the listener held.
     fn most_held<T: Send + 'static>(
         limit: usize,
         script: &str,
-        peers: impl FnOnce(std::net::SocketAddr) -> T + Send + 'static,
+        peers: impl FnOnce(std::net::SocketAddr, mpsc::Sender<()>) -> T + Send + 'static,
     ) -> mlua::Result<(T, usize)> {
-        use std::{sync::mpsc, thread};
+        use std::thread;
 
         use crate::{InlineLanguage, Interrupted, load_inline, standard_context};
 
@@ -2127,15 +2130,24 @@ mod tests {
             "report",
             lua.create_function(move |_, url: String| tell.send(url).map_err(Error::external))?,
         )?;
+        let (ready, gathered) = mpsc::channel::<()>();
+        let patience = Duration::from_secs(60);
+        lua.globals().raw_set(
+            "gather",
+            lua.create_function(move |_, ()| {
+                gathered.recv_timeout(patience).map_err(Error::external)
+            })?,
+        )?;
         let script = load_inline(&lua, InlineLanguage::Luau, script)?;
         let stop = interrupt.clone();
         let peers = thread::spawn(move || {
             let url = told.recv().unwrap();
-            let result = peers(url.strip_prefix("http://").unwrap().parse().unwrap());
+            let addr = url.strip_prefix("http://").unwrap().parse().unwrap();
+            let result = peers(addr, ready);
             stop.request();
             result
         });
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + 2 * patience;
         let ended = interrupt.run_until(deadline, || script.call::<()>(ctx));
         assert!(ended.is_err_and(|error| error.downcast_ref::<Interrupted>().is_some()));
         Ok((peers.join().unwrap(), MOST_HELD.get()))
@@ -2174,7 +2186,7 @@ task.scope(ctx, function(scope)
     end
 end)
 "#;
-        let (taken, most) = most_held(LIMIT, script, |addr| {
+        let (taken, most) = most_held(LIMIT, script, |addr, _| {
             // Sixteen peers read nothing, and then two read all of it.
             let stalled: Vec<_> = (0..16).map(|_| ask(addr)).collect();
             std::thread::sleep(Duration::from_millis(300));
@@ -2206,15 +2218,13 @@ task.scope(ctx, function(scope)
     report(server.url)
     local fields = {{name = "x-pad", value = string.rep("y", 60000)}}
     server.accept().respond(204).close()
-    local stop = os.clock() + 0.5
-    while os.clock() < stop do
-    end
+    gather()
     while true do
         server.accept().respond(204, fields).close()
     end
 end)
 "#;
-        let (taken, most) = most_held(LIMIT, script, |addr| {
+        let (taken, most) = most_held(LIMIT, script, |addr, ready| {
             let read = |mut peer: std::net::TcpStream| {
                 let mut response = Vec::new();
                 peer.read_to_end(&mut response).unwrap();
@@ -2222,6 +2232,7 @@ end)
             };
             assert_eq!(read(ask(addr)), 0);
             let peers: Vec<_> = (0..40).map(|_| ask(addr)).collect();
+            ready.send(()).unwrap();
             peers.into_iter().map(read).collect::<Vec<_>>()
         })?;
         assert_eq!(taken, [60_000; 40]);

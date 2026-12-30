@@ -304,11 +304,12 @@ fn sixteen_thousand_waiting_tasks_resume_without_rescanning_the_queue() -> mlua:
         InlineLanguage::Luau,
         r#"
 local task = require("@fino/task")
-local ctx = ...
+local ctx, tasks = ...
 local order = {}
 local finished = 0
+local started = os.clock()
 assert(task.scope(ctx, function(scope)
-    for id = 1, 16000 do
+    for id = 1, tasks do
         scope.spawn(function()
             scope.wait(0)
             table.insert(order, id)
@@ -322,17 +323,26 @@ end) == "completed")
 for index, id in order do
     assert(index == id, "tasks that wait for the next turn resume in arrival order")
 end
-return finished
+return finished, os.clock() - started
 "#,
     )?;
-    let started = std::time::Instant::now();
-    assert_eq!(script.call::<usize>(&ctx)?, 16001);
-    // Scanning every pending task on each resume took about a minute here.
-    // The bound leaves room for a loaded machine and an unoptimized build.
-    let elapsed = started.elapsed();
+    // The best of a few runs, so that a pause of the machine does not count.
+    let time = |tasks: usize, runs: usize| -> mlua::Result<f64> {
+        let mut best = f64::INFINITY;
+        for _ in 0..runs {
+            let (finished, seconds): (usize, f64) = script.call((&ctx, tasks))?;
+            assert_eq!(finished, tasks + 1);
+            best = best.min(seconds);
+        }
+        Ok(best)
+    };
+    // Eight times the tasks take about eight times as long. Scanning every
+    // pending task on each resume makes it about sixty-four times.
+    let few = time(2_000, 8)?;
+    let many = time(16_000, 3)?;
     assert!(
-        elapsed < std::time::Duration::from_secs(10),
-        "16,000 tasks took {elapsed:?}"
+        many < few * 30.0,
+        "16,000 tasks took {many} s, and 2,000 took {few} s"
     );
     Ok(())
 }

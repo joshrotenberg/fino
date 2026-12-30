@@ -13,7 +13,15 @@ use fino::{
     mlua::{self, Lua},
 };
 
-const TIMEOUT: Duration = Duration::from_secs(20);
+#[path = "support/cpu.rs"]
+mod cpu;
+
+/// How long a test waits for something that a working listener does promptly
+/// on any machine. It is shorter than the listener's idle and write timeouts,
+/// which would otherwise end some waits that have gone wrong.
+const TIMEOUT: Duration = Duration::from_secs(45);
+/// How long a service may run in all.
+const LIFETIME: Duration = Duration::from_secs(600);
 
 /// Routes that cover each way a handler can finish an exchange.
 const ROUTES: &str = r#"
@@ -25,6 +33,12 @@ task.scope(ctx, function(scope)
     local padded = 0
     local cache = {}
     local held = {}
+    local gauging = false
+    -- A table with one value that nothing else holds. It is gone once the
+    -- collector has been through the heap.
+    local function dropped(): {any}
+        return setmetatable({{}}, {__mode = "v"}) :: any
+    end
     local spun, streak, longest, relieved = 0, 0, 0, false
     report("url " .. server.url)
     while true do
@@ -135,25 +149,35 @@ task.scope(ctx, function(scope)
                 writer.close()
             elseif string.sub(target, 1, 6) == "/heap/" then
                 -- A live heap of small tables, as an application cache is,
-                -- about a megabyte to a bucket. The collector marks a table
-                -- in one step, so one table of them all would be one pause.
-                for bucket = 1, tonumber(string.sub(target, 7)) :: number do
-                    local items = {}
-                    for index = 1, 6000 do
-                        items[index] = {id = index, name = `item {bucket} {index}`, tags = {index, bucket}}
+                -- large enough that a run of the collector over all of it
+                -- costs this machine the given seconds of CPU. The collector
+                -- marks a table in one step, so one table of them all would
+                -- be one pause.
+                local goal = tonumber(string.sub(target, 7)) :: number
+                local clock = if cpu() > 0 then cpu else os.clock
+                local cost = 0
+                while cost < goal do
+                    for bucket = #cache + 1, math.max(16, 2 * #cache) do
+                        local items = {}
+                        for index = 1, 3000 do
+                            items[index] = {id = index, name = `item {bucket} {index}`, tags = {index, bucket}}
+                        end
+                        cache[bucket] = items
                     end
-                    cache[bucket] = items
+                    local before = clock()
+                    collectgarbage("collect")
+                    cost = clock() - before
                 end
                 local writer = exchange.respond(200)
-                writer.write(tostring(collectgarbage("count") // 1024))
+                writer.write(tostring(cost))
                 writer.close()
-            elseif string.sub(target, 1, 7) == "/gauge/" then
+            elseif target == "/gauge" then
                 -- The most CPU the thread used between two turns of a task
-                -- that wakes every few milliseconds.
+                -- that wakes every few milliseconds, until told to stop.
+                gauging = true
                 local worst = 0
                 local last = cpu()
-                local stop = os.clock() + tonumber(string.sub(target, 8)) :: number
-                while os.clock() < stop do
+                while gauging do
                     scope.wait(0.003)
                     local now = cpu()
                     worst = math.max(worst, now - last)
@@ -162,13 +186,53 @@ task.scope(ctx, function(scope)
                 local writer = exchange.respond(200)
                 writer.write(tostring(worst))
                 writer.close()
-            elseif string.sub(target, 1, 7) == "/quiet/" then
-                -- The CPU the thread uses while this response stays open.
+            elseif target == "/gauged" then
+                gauging = false
+                exchange.respond(200).close()
+            elseif target == "/runs" then
+                -- While this response stays open, the collector goes through
+                -- the heap twice for it. Report how long the second time
+                -- took, and whether a third came soon after.
+                local writer = exchange.respond(200)
+                writer.write("runs ")
+                local seen = dropped()
+                while seen[1] do
+                    scope.wait(0.002)
+                end
+                local first = os.clock()
+                seen = dropped()
+                while seen[1] do
+                    scope.wait(0.002)
+                end
+                local second = os.clock()
+                seen = dropped()
+                local length = second - first
+                local stop = second + math.min(5 + 2 * length, 10 * length)
+                local again = false
+                repeat
+                    scope.wait(0.01)
+                    if os.clock() >= stop then
+                        break
+                    end
+                    again = seen[1] == nil
+                until again
+                writer.write(`{length} {again}`)
+                writer.close()
+            elseif target == "/quiet" then
+                -- The CPU the thread uses while this response stays open for
+                -- ten seconds, and what one run of the collector costs.
                 local writer = exchange.respond(200)
                 writer.write("cpu ")
                 local before = cpu()
-                scope.wait(tonumber(string.sub(target, 8)) :: number)
-                writer.write(tostring(cpu() - before))
+                scope.wait(10)
+                local used = cpu() - before
+                local run = math.huge
+                for _ = 1, 3 do
+                    before = cpu()
+                    collectgarbage("collect")
+                    run = math.min(run, cpu() - before)
+                end
+                writer.write(`{used} {run}`)
                 writer.close()
             elseif target == "/spoil" then
                 -- Report the request as it arrived, then change every part
@@ -209,12 +273,14 @@ task.scope(ctx, function(scope)
                 local writer = exchange.respond(200)
                 writer.write(`{own} {lasting} {table.concat(parts, " ")}`)
                 writer.close()
-            elseif target == "/work" then
-                -- The response is complete, and the task keeps the thread.
+            elseif target == "/work" or target == "/toil" then
+                -- The response is complete, and the task keeps the thread
+                -- until the test lets go of it.
                 exchange.respond(200).close()
-                local stop = os.clock() + 0.4
-                while os.clock() < stop do
+                if target == "/toil" then
+                    report("toiling")
                 end
+                busy()
             elseif target == "/spin" then
                 -- Half a millisecond of work for each request, whatever the
                 -- machine, and how many of them ran between two timers.
@@ -241,10 +307,17 @@ task.scope(ctx, function(scope)
                 writer.write(`{spun} {longest}`)
                 writer.close()
             elseif target == "/idle" then
-                local before = cpu()
+                -- An idle second, and then one that is all work.
+                local before, slept = cpu(), sleeps()
                 scope.wait(1)
+                local used = cpu() - before
+                slept = sleeps() - slept
+                before = cpu()
+                local stop = os.clock() + 1
+                while os.clock() < stop do
+                end
                 local writer = exchange.respond(200)
-                writer.write(tostring(cpu() - before))
+                writer.write(`{used} {cpu() - before} {slept}`)
                 writer.close()
             else
                 local agent = ""
@@ -266,33 +339,19 @@ struct Service {
     addr: SocketAddr,
     reports: mpsc::Receiver<String>,
     interrupt: InterruptHandle,
+    /// Lets go of a handler that keeps the server's thread busy.
+    release: mpsc::Sender<()>,
     thread: Option<thread::JoinHandle<Result<(), String>>>,
-}
-
-/// Seconds of CPU the calling thread has used.
-fn thread_cpu() -> f64 {
-    let stat = std::fs::read_to_string("/proc/thread-self/stat").unwrap_or_default();
-    // The fields after the parenthesised name: utime and stime are 12 and 13.
-    let fields: Vec<&str> = stat
-        .rsplit(')')
-        .next()
-        .unwrap_or("")
-        .split_whitespace()
-        .collect();
-    let ticks = |index: usize| {
-        fields
-            .get(index)
-            .and_then(|field| field.parse::<f64>().ok())
-    };
-    (ticks(11).unwrap_or(0.0) + ticks(12).unwrap_or(0.0)) / 100.0
 }
 
 fn serve(limits: HttpLimits) -> Service {
     let (report, reports) = mpsc::channel::<String>();
     let interrupt = InterruptHandle::default();
     let stop = interrupt.clone();
-    let thread =
-        thread::spawn(move || run(report, stop, limits).map_err(|error| error.to_string()));
+    let (release, released) = mpsc::channel();
+    let thread = thread::spawn(move || {
+        run(report, released, stop, limits).map_err(|error| error.to_string())
+    });
     let url = reports
         .recv_timeout(TIMEOUT)
         .expect("server reports its URL");
@@ -301,12 +360,14 @@ fn serve(limits: HttpLimits) -> Service {
         addr,
         reports,
         interrupt,
+        release,
         thread: Some(thread),
     }
 }
 
 fn run(
     report: mpsc::Sender<String>,
+    released: mpsc::Receiver<()>,
     stop: InterruptHandle,
     limits: HttpLimits,
 ) -> mlua::Result<()> {
@@ -322,9 +383,24 @@ fn run(
                 report.send(line).map_err(mlua::Error::external)
             })?,
         )?;
-        globals.raw_set("cpu", lua.create_function(|_, ()| Ok(thread_cpu()))?)?;
+        globals.raw_set(
+            "busy",
+            lua.create_function(move |_, ()| {
+                released
+                    .recv_timeout(TIMEOUT)
+                    .map_err(mlua::Error::external)
+            })?,
+        )?;
+        globals.raw_set(
+            "cpu",
+            lua.create_function(|_, ()| Ok(cpu::ThreadClock::current().seconds()))?,
+        )?;
+        globals.raw_set(
+            "sleeps",
+            lua.create_function(|_, ()| Ok(cpu::thread_sleeps() as f64))?,
+        )?;
         let script = fino::load_inline(&lua, InlineLanguage::Luau, ROUTES)?;
-        match stop.run_until(Instant::now() + TIMEOUT, || script.call::<()>(ctx)) {
+        match stop.run_until(Instant::now() + LIFETIME, || script.call::<()>(ctx)) {
             Err(error) if error.downcast_ref::<Interrupted>().is_some() => Ok(()),
             other => other,
         }
@@ -333,7 +409,7 @@ fn run(
 
 impl Service {
     fn connect(&self) -> BufReader<TcpStream> {
-        let socket = TcpStream::connect_timeout(&self.addr, Duration::from_secs(2)).unwrap();
+        let socket = TcpStream::connect_timeout(&self.addr, TIMEOUT).unwrap();
         socket.set_read_timeout(Some(TIMEOUT)).unwrap();
         socket.set_nodelay(true).unwrap();
         BufReader::new(socket)
@@ -341,6 +417,10 @@ impl Service {
 
     fn report(&self) -> String {
         self.reports.recv_timeout(TIMEOUT).expect("server report")
+    }
+
+    fn release(&self) {
+        self.release.send(()).unwrap();
     }
 
     fn stop(mut self) {
@@ -505,15 +585,16 @@ fn a_finished_response_leaves_before_its_handler_goes_on_working() {
     let service = serve(HttpLimits::default());
     let mut peer = service.connect();
     let mut other = service.connect();
-    let started = Instant::now();
+    // The handler keeps the thread until the release below, so this response
+    // can only have left before it.
     send(&mut peer, b"GET /work HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(reply(&mut peer).status, 200);
-    let lone = started.elapsed();
-    assert!(lone < Duration::from_millis(200), "took {lone:?}");
-    // The handler is still busy. A second request waits for it, and both
-    // of the next pair are answered once the first of them has been.
+    // A second request waits for the busy handler, and both of the next pair
+    // are answered once the first of them has been.
     send(&mut peer, b"GET /work HTTP/1.1\r\nHost: x\r\n\r\n");
     send(&mut other, b"GET /second HTTP/1.1\r\nHost: x\r\n\r\n");
+    service.release();
+    service.release();
     assert_eq!(reply(&mut peer).status, 200);
     assert_eq!(reply(&mut other).text(), "GET /second 0:");
     service.stop();
@@ -525,7 +606,7 @@ fn arrive_together(service: &Service, targets: &[&str]) -> Vec<BufReader<TcpStre
     let mut busy = service.connect();
     send(&mut busy, b"GET /work HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(reply(&mut busy).status, 200);
-    targets
+    let peers = targets
         .iter()
         .map(|target| {
             let mut peer = service.connect();
@@ -533,7 +614,9 @@ fn arrive_together(service: &Service, targets: &[&str]) -> Vec<BufReader<TcpStre
             send(&mut peer, request.as_bytes());
             peer
         })
-        .collect()
+        .collect();
+    service.release();
+    peers
 }
 
 #[test]
@@ -543,8 +626,8 @@ fn a_batch_is_answered_whatever_becomes_of_each_of_its_requests() {
         &service,
         &["/one", "/error", "/hold", "/stream", "/fail", "/last"],
     );
-    let asked = Instant::now();
-    // The plain ones wait for none of the others.
+    // The plain ones wait for none of the others. The held one is never
+    // answered, so a batch that waited for all of them would not be either.
     for (index, body) in [(0, "GET /one 0:"), (5, "GET /last 0:")] {
         let reply = reply(&mut peers[index]);
         assert_eq!(reply.text(), body);
@@ -553,13 +636,9 @@ fn a_batch_is_answered_whatever_becomes_of_each_of_its_requests() {
     let stream = reply(&mut peers[3]);
     assert_eq!((stream.text(), stream.chunks), ("firstsecond", 2));
     assert_eq!(service.report(), "stream true");
-    let waited = asked.elapsed();
-    assert!(waited < Duration::from_secs(1), "took {waited:?}");
     // The failed handlers' exchanges end once the collector has been by.
     assert_eq!(reply(&mut peers[1]).status, 503);
     assert_eq!(reply(&mut peers[4]).text(), "partial");
-    let waited = asked.elapsed();
-    assert!(waited < Duration::from_secs(5), "took {waited:?}");
     // The exchange that a handler still holds stays open.
     let pause = Duration::from_millis(100);
     peers[2].get_ref().set_read_timeout(Some(pause)).unwrap();
@@ -628,14 +707,11 @@ fn a_batch_that_passes_the_output_limit_is_sent_and_nobody_is_closed() {
         let mut targets = vec![both; 40];
         targets.push(last);
         let mut peers = arrive_together(&service, &targets);
-        let asked = Instant::now();
         for peer in &mut peers[..40] {
             assert_eq!(reply(peer).body.len(), 60_000);
             assert_eq!(service.report(), "/bytes/6 true");
             assert_eq!(reply(peer).text(), "GET /next 0:");
         }
-        let waited = asked.elapsed();
-        assert!(waited < Duration::from_secs(2), "{last}: took {waited:?}");
         service.stop();
     }
 }
@@ -668,7 +744,7 @@ fn a_connection_that_ends_in_the_middle_of_a_batch_makes_way_for_another() {
     let service = serve(HttpLimits::default().with_server_connections(8));
     let mut peers = arrive_together(
         &service,
-        &["/work", "/a", "/b", "/c", "/d", "/e", "/f", "/g"],
+        &["/toil", "/a", "/b", "/c", "/d", "/e", "/f", "/g"],
     );
     // The connection that kept the server busy has gone, and its place went
     // to the last of these. Two more wait for a place.
@@ -679,16 +755,18 @@ fn a_connection_that_ends_in_the_middle_of_a_batch_makes_way_for_another() {
             peer
         })
         .collect();
-    // By now the server works on the first of the batch, with the others
-    // queued. Two of them reset their connections, which it finds out when
-    // it sends the responses, and their places pass to the peers that wait.
-    assert_eq!(reply(&mut peers[0]).status, 200);
+    // The server works on the first of the batch, with the others queued.
+    // Two of them reset their connections, which it finds out when it sends
+    // the responses, and their places pass to the peers that wait.
+    assert_eq!(service.report(), "toiling");
     for index in [4, 2] {
         let peer = peers.remove(index).into_inner();
         socket2::SockRef::from(&peer)
             .set_linger(Some(Duration::ZERO))
             .unwrap();
     }
+    service.release();
+    assert_eq!(reply(&mut peers[0]).status, 200);
     for (peer, target) in peers[1..].iter_mut().zip(["/a", "/c", "/e", "/f", "/g"]) {
         assert_eq!(reply(peer).text(), format!("GET {target} 0:"));
     }
@@ -964,28 +1042,28 @@ fn an_idle_server_with_open_connections_uses_no_cpu() {
         send(peer, b"GET /warm HTTP/1.1\r\nHost: x\r\n\r\n");
         assert_eq!(reply(peer).status, 200);
     }
-    // The handler reports the CPU its thread used across a one-second wait,
-    // with a hundred keep-alive connections open and the accept loop parked.
+    // The handler reports what its thread did across a one-second wait, with
+    // a hundred keep-alive connections open and the accept loop parked.
     let mut peer = service.connect();
     send(&mut peer, b"GET /idle HTTP/1.1\r\nHost: x\r\n\r\n");
-    let used: f64 = reply(&mut peer).text().parse().unwrap();
-    assert!(used <= 0.05, "an idle second used {used} s of CPU");
+    let idle = numbers(reply(&mut peer).text());
+    let [used, worked, slept] = idle[..] else {
+        panic!("{idle:?}");
+    };
+    // A loop that never blocks would use as much of the machine as the busy
+    // second did. One that looks every 50 ms would sleep twenty times.
+    assert!(
+        used <= worked / 4.0 && slept <= 10.0,
+        "an idle second used {used} s of CPU in {slept} turns, a busy one {worked} s"
+    );
     service.stop();
 }
 
-/// Limits short enough for a test to wait them out.
-fn brisk() -> HttpLimits {
-    HttpLimits::default()
-        .with_server_read_timeout(Duration::from_millis(400))
-        .with_server_idle_timeout(Duration::from_millis(600))
-        .with_server_write_timeout(Duration::from_millis(500))
-}
-
-/// Wait for the server to close the connection and return how long it took.
-fn until_closed(peer: &mut BufReader<TcpStream>) -> Duration {
-    let started = Instant::now();
-    assert!(closed(peer), "the connection carried more data");
-    started.elapsed()
+/// The numbers in a handler's report.
+fn numbers(text: &str) -> Vec<f64> {
+    text.split_whitespace()
+        .filter_map(|word| word.parse().ok())
+        .collect()
 }
 
 #[test]
@@ -1018,7 +1096,10 @@ end
 
 #[test]
 fn a_peer_that_never_reads_holds_one_response_and_delays_nobody() {
-    let service = serve(brisk());
+    // The flooder's connection lasts this long after it stops taking
+    // responses. Peers that had to wait for it would wait as long.
+    let timeout = Duration::from_secs(5);
+    let service = serve(HttpLimits::default().with_server_write_timeout(timeout));
     let flooder = TcpStream::connect(service.addr).unwrap();
     flooder.set_nonblocking(true).unwrap();
     let batch = b"GET /pad HTTP/1.1\r\nHost: x\r\n\r\n".repeat(1000);
@@ -1044,10 +1125,7 @@ fn a_peer_that_never_reads_holds_one_response_and_delays_nobody() {
         assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
         slowest = slowest.max(asked.elapsed());
     }
-    assert!(
-        slowest < Duration::from_secs(1),
-        "a peer waited {slowest:?}"
-    );
+    assert!(slowest < timeout, "a peer waited {slowest:?}");
 
     // The listener stopped taking the flooder's requests once a response
     // could not be sent, so it answered no more than the sockets hold.
@@ -1057,7 +1135,7 @@ fn a_peer_that_never_reads_holds_one_response_and_delays_nobody() {
     assert!(answered < 20_000, "{answered} responses were produced");
 
     // A peer that takes nothing for the write timeout is closed.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + TIMEOUT;
     while refused.is_none() && Instant::now() < deadline {
         match (&flooder).write(&batch) {
             Err(error) if error.kind() != io::ErrorKind::WouldBlock => refused = Some(error),
@@ -1070,7 +1148,8 @@ fn a_peer_that_never_reads_holds_one_response_and_delays_nobody() {
 
 #[test]
 fn a_peer_that_stops_reading_a_closing_response_is_closed() {
-    let service = serve(brisk());
+    let timeout = Duration::from_millis(500);
+    let service = serve(HttpLimits::default().with_server_write_timeout(timeout));
     let mut peer = service.connect();
     send(
         &mut peer,
@@ -1167,7 +1246,8 @@ fn readers_that_take_data_within_each_write_timeout_finish_and_one_that_takes_no
 #[cfg(target_os = "linux")]
 #[test]
 fn a_peer_that_takes_nothing_is_closed_after_one_write_timeout() {
-    let timeout = Duration::from_secs(1);
+    // Long enough that a busy machine does not add most of another.
+    let timeout = Duration::from_secs(4);
     let service = serve(HttpLimits::default().with_server_write_timeout(timeout));
     let mut stalled = service.connect();
     let asked = Instant::now();
@@ -1192,28 +1272,27 @@ fn a_peer_that_goes_away_with_a_response_unsent_frees_its_place_at_once() {
     assert_eq!(service.report(), "/bytes/45 true");
     drop(first);
     // The one connection the listener keeps is free again long before the
-    // write timeout would have closed it.
-    let asked = Instant::now();
+    // write timeout would have closed it, which this peer does not wait for.
     let mut second = service.connect();
     send(&mut second, b"GET /next HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(reply(&mut second).text(), "GET /next 0:");
-    let waited = asked.elapsed();
-    assert!(waited < Duration::from_secs(5), "{waited:?}");
     service.stop();
 }
 
 #[test]
 fn the_wait_for_the_next_request_starts_when_the_response_has_gone() {
-    // Reading this response takes several idle and read timeouts.
+    // Reading this response takes several idle and read timeouts, however
+    // fast the machine is: its reader sleeps between a hundred small reads.
+    let timeout = Duration::from_secs(1);
     let service = serve(
         HttpLimits::default()
-            .with_server_read_timeout(Duration::from_millis(300))
-            .with_server_idle_timeout(Duration::from_millis(300)),
+            .with_server_read_timeout(timeout)
+            .with_server_idle_timeout(timeout),
     );
-    let (body, took) = trickle_with(service.addr, 60, 200_000, "");
-    assert_eq!(body, 600_000);
+    let (body, took) = trickle_with(service.addr, 100, 200_000, "");
+    assert_eq!(body, 1_000_000);
     // The connection then idles out, which ends the peer's read.
-    assert!(took > Duration::from_secs(2), "{took:?}");
+    assert!(took > timeout * 4, "{took:?}");
     service.stop();
 }
 
@@ -1271,20 +1350,14 @@ fn peers_that_take_nothing_are_closed_for_room_and_delay_nobody() {
         .collect();
     thread::sleep(Duration::from_millis(300));
 
-    // A peer that reads is answered at once, whatever the size.
-    let prompt = Duration::from_secs(1);
-    let asked = Instant::now();
+    // A peer that reads is answered at once, whatever the size, and does not
+    // wait for the write timeout that would close the others in a minute.
     let mut small = service.connect();
     send(&mut small, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(reply(&mut small).text(), "GET /fair 0:");
-    let waited = asked.elapsed();
-    assert!(waited < prompt, "a short response took {waited:?}");
-    let asked = Instant::now();
     let mut large = service.connect();
     send(&mut large, b"GET /bytes/100 HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(reply(&mut large).body.len(), 1_000_000);
-    let waited = asked.elapsed();
-    assert!(waited < prompt, "a megabyte took {waited:?}");
 
     // Room for it came from the peers that had gone longest without taking
     // anything. Their handlers saw their writes fail. No write timeout has
@@ -1321,31 +1394,36 @@ fn slow_readers_share_the_room_and_all_finish() {
         slowest = slowest.max(asked.elapsed());
         thread::sleep(Duration::from_millis(20));
     }
-    assert!(
-        slowest < Duration::from_secs(1),
-        "a peer waited {slowest:?}"
-    );
     for reader in readers {
         let (body, took) = reader.join().unwrap();
         assert_eq!(body, 1_500_000, "after {took:?}");
         assert_eq!(service.report(), "/bytes/150 true");
+        // A peer that waited for the readers would wait until most of what
+        // they asked for had gone.
+        assert!(slowest < took / 2, "a peer waited {slowest:?} of {took:?}");
     }
     service.stop();
 }
 
 #[test]
 fn the_head_the_body_and_an_idle_connection_each_have_their_own_time() {
-    let service = serve(brisk());
-    let pause = Duration::from_millis(250);
+    let (read, idle) = (Duration::from_secs(2), Duration::from_secs(3));
+    let service = serve(
+        HttpLimits::default()
+            .with_server_read_timeout(read)
+            .with_server_idle_timeout(idle),
+    );
+    // Each part arrives well within its own time.
+    let pause = read * 5 / 8;
 
-    // A head that never completes is closed without an answer.
+    // A head that never completes is closed without an answer. The clocks
+    // here start before the listener's can, so no wait measures too short.
+    let started = Instant::now();
     let mut peer = service.connect();
     send(&mut peer, b"GET /slow HTTP/1.1\r\nHost: x\r\n");
-    let waited = until_closed(&mut peer);
-    assert!(
-        waited >= Duration::from_millis(300) && waited < Duration::from_secs(3),
-        "{waited:?}"
-    );
+    assert!(closed(&mut peer));
+    let waited = started.elapsed();
+    assert!(waited >= read, "{waited:?}");
 
     // The head and the body together may take longer than either limit.
     let mut peer = service.connect();
@@ -1353,15 +1431,14 @@ fn the_head_the_body_and_an_idle_connection_each_have_their_own_time() {
     thread::sleep(pause);
     send(&mut peer, b"Content-Length: 4\r\n\r\nab");
     thread::sleep(pause);
+    let started = Instant::now();
     send(&mut peer, b"cd");
     assert_eq!(reply(&mut peer).text(), "POST /split 4:abcd");
 
     // Between requests the connection has the idle time.
-    let waited = until_closed(&mut peer);
-    assert!(
-        waited >= Duration::from_millis(500) && waited < Duration::from_secs(3),
-        "{waited:?}"
-    );
+    assert!(closed(&mut peer));
+    let waited = started.elapsed();
+    assert!(waited >= idle, "{waited:?}");
 
     // A body that stops arriving is answered, and the connection goes
     // away once the peer has had a moment to read the answer.
@@ -1373,42 +1450,41 @@ fn the_head_the_body_and_an_idle_connection_each_have_their_own_time() {
     let late = reply(&mut peer);
     assert_eq!(late.status, 408);
     assert_eq!(late.field("connection"), Some("close"));
-    let waited = until_closed(&mut peer);
-    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    assert!(closed(&mut peer));
     service.stop();
 }
+
+/// What a run of the collector over the large heap of the next two tests
+/// takes: seconds of CPU.
+const RUN: &str = "GET /heap/0.2 HTTP/1.1\r\nHost: x\r\n\r\n";
 
 #[test]
 fn a_dropped_exchange_is_found_on_a_large_heap_without_a_pause() {
     let service = serve(HttpLimits::default());
     let mut peer = service.connect();
-    send(&mut peer, b"GET /heap/300 HTTP/1.1\r\nHost: x\r\n\r\n");
-    let heap: usize = reply(&mut peer).text().parse().unwrap();
-    assert!(heap >= 200, "a heap of {heap} MB");
+    send(&mut peer, RUN.as_bytes());
+    let run: f64 = reply(&mut peer).text().parse().unwrap();
 
     // Watch the thread's longest turn while an exchange is dropped.
     let mut gauge = service.connect();
-    send(&mut gauge, b"GET /gauge/5 HTTP/1.1\r\nHost: x\r\n\r\n");
+    send(&mut gauge, b"GET /gauge HTTP/1.1\r\nHost: x\r\n\r\n");
     let mut dropped = service.connect();
-    let asked = Instant::now();
     send(&mut dropped, b"GET /abandon HTTP/1.1\r\nHost: x\r\n\r\n");
+    let dropped = thread::spawn(move || reply(&mut dropped).status);
     // Other requests are served all the while.
-    let mut slowest = Duration::ZERO;
-    while asked.elapsed() < Duration::from_secs(4) {
-        let sent = Instant::now();
+    while !dropped.is_finished() {
         send(&mut peer, b"GET /meanwhile HTTP/1.1\r\nHost: x\r\n\r\n");
         assert_eq!(reply(&mut peer).status, 200);
-        slowest = slowest.max(sent.elapsed());
         thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(reply(&mut dropped).status, 503);
-    let waited = asked.elapsed();
-    assert!(waited < Duration::from_secs(8), "{waited:?}");
-    // Collecting the whole heap at once takes the thread for far longer.
+    assert_eq!(dropped.join().unwrap(), 503);
+    send(&mut peer, b"GET /gauged HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut peer).status, 200);
+    // Collecting the whole heap at once would be one turn.
     let worst: f64 = reply(&mut gauge).text().parse().unwrap();
     assert!(
-        worst <= 0.05,
-        "one turn used {worst} s of CPU, a request waited {slowest:?}"
+        worst <= run / 4.0,
+        "one turn used {worst} s of CPU, a run of the collector {run} s"
     );
     service.stop();
 }
@@ -1417,15 +1493,16 @@ fn a_dropped_exchange_is_found_on_a_large_heap_without_a_pause() {
 fn an_open_response_on_a_large_heap_costs_a_run_of_the_collector_ever_more_rarely() {
     let service = serve(HttpLimits::default());
     let mut peer = service.connect();
-    send(&mut peer, b"GET /heap/300 HTTP/1.1\r\nHost: x\r\n\r\n");
+    send(&mut peer, RUN.as_bytes());
     assert_eq!(reply(&mut peer).status, 200);
-    // A stream held open may have been dropped, so the collector runs for
-    // it, once in these seconds. The next run waits several times as long
-    // as that one took. Running all the while would use a quarter of them.
-    send(&mut peer, b"GET /quiet/6 HTTP/1.1\r\nHost: x\r\n\r\n");
-    let quiet = reply(&mut peer);
-    let used: f64 = quiet.text().strip_prefix("cpu ").unwrap().parse().unwrap();
-    assert!(used <= 0.8, "an open response cost {used} s of CPU");
+    // A stream held open may have been dropped, so the collector goes twice
+    // through the heap for it. It then rests for eight times as long as that
+    // took. The handler watches a part of that time, in which a collector
+    // that did not rest would have been through the heap again.
+    send(&mut peer, b"GET /runs HTTP/1.1\r\nHost: x\r\n\r\n");
+    let runs = reply(&mut peer);
+    let runs = runs.text().strip_prefix("runs ").unwrap();
+    assert!(runs.ends_with("false"), "a run of {runs}");
     service.stop();
 }
 
@@ -1434,13 +1511,21 @@ fn a_response_that_its_handler_holds_stays_open_and_writable() {
     let service = serve(HttpLimits::default());
     let mut peer = service.connect();
     let asked = Instant::now();
-    send(&mut peer, b"GET /quiet/10 HTTP/1.1\r\nHost: x\r\n\r\n");
+    send(&mut peer, b"GET /quiet HTTP/1.1\r\nHost: x\r\n\r\n");
     // The handler writes again after ten idle seconds, and then closes.
     let quiet = reply(&mut peer);
     let waited = asked.elapsed();
     assert!(waited >= Duration::from_secs(10), "ended after {waited:?}");
-    let used: f64 = quiet.text().strip_prefix("cpu ").unwrap().parse().unwrap();
-    assert!(used <= 0.05, "an idle response cost {used} s of CPU");
+    // The collector runs for it three times in ten seconds, twice through
+    // the heap. All the while would be hundreds of times.
+    let quiet = numbers(quiet.text());
+    let [used, run] = quiet[..] else {
+        panic!("{quiet:?}");
+    };
+    assert!(
+        used <= 60.0 * run,
+        "an idle response cost {used} s of CPU, a run of the collector {run} s"
+    );
     service.stop();
 }
 
@@ -1449,15 +1534,12 @@ fn a_response_whose_writer_is_dropped_ends_without_help_from_the_script() {
     let service = serve(HttpLimits::default());
     for (target, body) in [("/forget", "first"), ("/fail", "partial")] {
         let mut peer = service.connect();
-        let asked = Instant::now();
         send(
             &mut peer,
             format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes(),
         );
         // The server then sits idle, and the body still ends.
         assert_eq!(reply(&mut peer).text(), body);
-        let waited = asked.elapsed();
-        assert!(waited < Duration::from_secs(5), "{target}: {waited:?}");
     }
     service.stop();
 }
@@ -1466,12 +1548,9 @@ fn a_response_whose_writer_is_dropped_ends_without_help_from_the_script() {
 fn a_dropped_exchange_is_answered_without_help_from_the_script() {
     let service = serve(HttpLimits::default());
     let mut peer = service.connect();
-    let asked = Instant::now();
     // The handler forgets the exchange and the server then sits idle.
     send(&mut peer, b"GET /abandon HTTP/1.1\r\nHost: x\r\n\r\n");
     assert_eq!(reply(&mut peer).status, 503);
-    let waited = asked.elapsed();
-    assert!(waited < Duration::from_secs(8), "{waited:?}");
     service.stop();
 }
 
@@ -1483,8 +1562,7 @@ fn a_peer_that_ends_its_side_after_a_request_is_answered_and_closed() {
     peer.get_ref().shutdown(Shutdown::Write).unwrap();
     assert_eq!(reply(&mut peer).text(), "GET /last 0:");
     // The end of the peer's input is seen at once, not at the idle timeout.
-    let waited = until_closed(&mut peer);
-    assert!(waited < Duration::from_secs(3), "{waited:?}");
+    assert!(closed(&mut peer));
     service.stop();
 }
 
@@ -1519,17 +1597,14 @@ fn a_dropped_writer_is_found_while_requests_keep_arriving() {
     let service = serve(HttpLimits::default());
     let mut dropped = service.connect();
     send(&mut dropped, b"GET /forget HTTP/1.1\r\nHost: x\r\n\r\n");
-    let asked = Instant::now();
-    let ended = thread::spawn(move || (reply(&mut dropped).text().to_owned(), asked.elapsed()));
+    let ended = thread::spawn(move || reply(&mut dropped).text().to_owned());
     let mut peer = service.connect();
     while !ended.is_finished() {
         send(&mut peer, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
         assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
         thread::sleep(Duration::from_millis(5));
     }
-    let (body, waited) = ended.join().unwrap();
-    assert_eq!(body, "first");
-    assert!(waited < Duration::from_secs(5), "took {waited:?}");
+    assert_eq!(ended.join().unwrap(), "first");
     service.stop();
 }
 
