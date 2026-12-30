@@ -36,12 +36,12 @@ fn main() {
 ///
 /// Tests, examples and embedders keep the platform's default link. Only
 /// x86-64 GNU/Linux is covered, because that is where the effect was measured.
-/// Set `FINO_DEFAULT_LINK` to leave the runner alone as well.
+/// Set `FINO_DEFAULT_LINK` to `1` or `true` to leave the runner alone as well.
 fn link_runner() {
     println!("cargo::rerun-if-env-changed=FINO_DEFAULT_LINK");
     let cfg = |name: &str| env::var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
     if (cfg("ARCH"), cfg("OS"), cfg("ENV")) != ("x86_64".into(), "linux".into(), "gnu".into())
-        || env::var_os("FINO_DEFAULT_LINK").is_some()
+        || matches!(env::var("FINO_DEFAULT_LINK").as_deref(), Ok("1" | "true"))
     {
         return;
     }
