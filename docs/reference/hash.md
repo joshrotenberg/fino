@@ -8,6 +8,8 @@ Compute SHA-256 digests.
 local hash = require("@fino/hash")
 ```
 
+SHA-256 is the only algorithm. The module hashes one whole string of up to 16 MiB. There is no streaming form, so it cannot hash larger data in parts.
+
 - [`hash.sha256`](#hashsha256)
 
 ## hash.sha256

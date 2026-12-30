@@ -2,6 +2,8 @@
 
 `fino check --json` reports Luau's analyzer diagnostics. Lute 1.0.0 adds programmable lint rules, suggested fixes, and syntax-aware transforms. The verifier checks the Lute version and runs both binaries against temporary copies of one strict Luau script. The local run used the [pinned macOS arm64 Lute release](runtime-compatibility.md#release-pins). [Lute lint CLI](https://github.com/luau-lang/lute/blob/v1.0.0/docs/cli/lint/index.md) · [Lute transform CLI](https://github.com/luau-lang/lute/blob/v1.0.0/docs/cli/transform.md)
 
+<!-- sample: skip="it needs Lute, a separate program" -->
+
 ```sh
 python3 crates/fino/examples/lint-transform/verify.py \
   --fino ./target/debug/fino --lute /path/to/lute
@@ -23,6 +25,8 @@ Lute 1.0.0 exited `0` when the configured severity of `unused_variable` was rais
 ## Preview a transform
 
 The migration replaces the string literal `"v1"` with `"v2"`. It leaves the same text in a comment and the longer literal `"v10"` intact. In this fixture the dry run reports progress, omits the replacement text, and leaves both paths untouched. Try it from the Fino checkout with both tools on PATH.
+
+<!-- sample: skip="it needs Lute, a separate program" -->
 
 ```sh
 fixture=crates/fino/examples/lint-transform
