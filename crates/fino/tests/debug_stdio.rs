@@ -398,6 +398,39 @@ fn the_same_breakpoint_can_stop_again_after_continue() {
 }
 
 #[test]
+fn a_script_exit_reports_its_status_and_message() {
+    let project = tempfile::tempdir().unwrap();
+    let source = project.path().join("exit.luau");
+    fs::write(
+        &source,
+        "-- fino: script\nlocal ctx = ...\nlocal process = require('@fino/process')\nprocess.exit(ctx, 3, 'stop')\n",
+    )
+    .unwrap();
+    // The exit comes before and after the first stop.
+    for lines in [&[][..], &[4]] {
+        let mut client = Client::start(fino(), project.path());
+        client.initialize();
+        let breakpoints: Vec<_> = lines.iter().map(|line| json!({"line": line})).collect();
+        client.request(
+            "setBreakpoints",
+            json!({"source": {"path": source}, "breakpoints": breakpoints}),
+        );
+        client.request("launch", json!({"program": source}));
+        client.request("configurationDone", json!({}));
+        if !lines.is_empty() {
+            let stopped = client.event("stopped");
+            client.request("continue", json!({"threadId": stopped["threadId"]}));
+        }
+        let output = client.event("output");
+        assert_eq!(output["category"], "stderr");
+        assert_eq!(output["output"], "stop\n");
+        assert_eq!(client.event("exited")["exitCode"], 3);
+        client.event("terminated");
+        client.close();
+    }
+}
+
+#[test]
 fn closing_the_command_pipe_interrupts_running_luau() {
     let project = tempfile::tempdir().unwrap();
     let source = project.path().join("loop.luau");

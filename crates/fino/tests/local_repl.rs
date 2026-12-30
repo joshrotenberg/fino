@@ -152,6 +152,24 @@ fn a_stdio_client_streams_and_interrupts_an_exact_evaluation_in_one_live_workspa
 }
 
 #[test]
+fn a_script_exit_is_an_evaluation_error_and_the_session_continues() {
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start(root.path());
+    client.send(json!({"id":1,"op":"eval","code":"require('@fino/process').exit(ctx, 4, 'bye')"}));
+    assert_eq!(
+        client.receive(),
+        json!({
+            "id": 1, "type": "done", "status": "error",
+            "error": "script called process.exit with status 4: bye",
+        })
+    );
+    client.send(json!({"id":2,"op":"eval","code":"return 1 + 1"}));
+    assert_eq!(client.receive(), json!({"id":2,"type":"value","value":"2"}));
+    client.done(2, "ok");
+    client.close();
+}
+
+#[test]
 fn disconnect_interrupts_the_operation_and_reaps_the_repl_process() {
     let root = tempfile::tempdir().unwrap();
     let mut client = Client::start(root.path());

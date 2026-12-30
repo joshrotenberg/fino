@@ -16,7 +16,7 @@ local mounts = table.move(argv, 2, #argv, 1, {})
 local command = {"df", "-P", "--"}
 table.move(mounts, 1, #mounts, #command + 1, command)
 -- A network mount that does not answer would block df for ever.
-local result = process.run(ctx, command, {timeout_ms = 30000})
+local result = process.run(ctx, command, {timeout = 30})
 
 local over = 0
 for index, line in string.split(result.stdout or "", "\n") do
