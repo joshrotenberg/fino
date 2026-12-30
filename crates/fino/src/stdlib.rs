@@ -9,9 +9,15 @@ pub(crate) fn is_standard_path(spec: &str) -> bool {
 /// Whether a bundled module is a shipped one. A bundled file can have a shipped
 /// module's name, so its text decides.
 pub(crate) fn is_shipped_source(path: &str, source: &str) -> bool {
+    shipped_source(path) == Some(source)
+}
+
+/// The text of the shipped module that a bundle records under `path`.
+pub(crate) fn shipped_source(path: &str) -> Option<&'static str> {
     path.strip_suffix(".luau")
         .and_then(Module::named)
-        .is_some_and(|module| module.native().is_none() && module.source() == source)
+        .filter(|module| module.native().is_none())
+        .map(Module::source)
 }
 
 const ENVIRONMENTS: &str = "fino::standard_environments";

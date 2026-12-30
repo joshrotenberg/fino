@@ -6,6 +6,7 @@ mod check;
 mod csv;
 mod data_tables;
 mod environment;
+mod errors;
 mod event_loop;
 mod exit;
 mod fs;
@@ -49,6 +50,7 @@ pub use check::{
     file_report as check_file_report, inline_report as check_inline_report,
 };
 pub use environment::environment;
+pub use errors::shorten_caught_errors;
 pub use exit::ScriptExit;
 #[cfg(feature = "lua-conversion")]
 pub use fino_convert as lua_conversion;

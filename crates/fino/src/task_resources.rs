@@ -9,7 +9,7 @@ use std::{
 
 use mlua::{Error, ErrorContext, Function, Lua, UserData, Value};
 
-use crate::event_loop::WakeQueue;
+use crate::{errors::message, event_loop::WakeQueue};
 
 // Cleanups run on the VM thread, so they can hold that thread's loop sources.
 type Cleanup = Box<dyn FnOnce() -> mlua::Result<()>>;
@@ -112,7 +112,10 @@ pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<Value> {
     let token = lua.create_userdata(owner.0.clone())?;
     let result = run.call::<Value>(token);
     match (result, owner.0.close()) {
-        (Err(error), Err(cleanup)) => Err(error.context(format!("task scope cleanup: {cleanup}"))),
+        (Err(error), Err(cleanup)) => Err(error.context(format!(
+            "task scope cleanup failed ({}) after this error",
+            message(&cleanup)
+        ))),
         (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
         (Ok(result), Ok(())) => Ok(result),
     }

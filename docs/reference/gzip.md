@@ -76,7 +76,7 @@ local packed = gzip.compress("first\n") .. gzip.compress("second")
 print(gzip.decompress(packed))
 
 local ok, message = pcall(gzip.decompress, "plain text")
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:
@@ -84,5 +84,5 @@ Output:
 ```text
 first
 second
-false	runtime error: gzip.decompress: invalid gzip header
+false	gzip.decompress: invalid gzip header
 ```

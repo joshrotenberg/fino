@@ -34,7 +34,7 @@ name = "syntax error"
 args = ["app.toml", "name:string"]
 files = { "app.toml" = "name = \n" }
 status = 1
-stderr = "app.toml: runtime error: toml.decode: line 1, column 8: string values must be quoted, expected literal string\n"
+stderr = "app.toml: toml.decode: line 1, column 8: string values must be quoted, expected literal string\n"
 
 [[case]]
 name = "unknown type"

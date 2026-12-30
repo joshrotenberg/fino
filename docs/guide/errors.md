@@ -197,7 +197,7 @@ false	port 70000 is out of range
 
 ## Catch an error
 
-`pcall(f, ...)` calls `f` and returns `true` and the results, or `false` and the error. Errors from Fino's own functions are not strings, so convert them with `tostring`. The first line has the message and the rest is the traceback.
+`pcall(f, ...)` calls `f` and returns `true` and the results, or `false` and the error. The text of a caught error is its message, without the `runtime error:` prefix and the traceback.
 
 ```luau
 --!strict
@@ -210,16 +210,38 @@ local ok, result = pcall(fs.read, ctx, "settings.txt")
 if ok then
     print(result)
 else
-    local message = string.split(tostring(result), "\n")[1]
-    print("using the defaults: " .. message)
+    print(`using the defaults: {result}`)
 end
 ```
 
 <!-- sample: output -->
 
 ```text
-using the defaults: runtime error: fs.read "settings.txt": No such file or directory (os error 2)
+using the defaults: fs.read "settings.txt": No such file or directory (os error 2)
 ```
+
+Errors from Fino's own functions are values whose `typeof` is `error`, not strings. `print` and string interpolation show their text. Call `tostring(err)` before you use one with a string function or `..`.
+
+To pass a caught error on, raise the same value with `error(err, 0)`. If nothing catches it, Fino prints it with its traceback.
+
+To print the traceback of an error that you handle, use `xpcall`:
+
+```luau
+--!strict
+local json = require("@fino/json")
+
+local function load_settings()
+    return json.decode("{")
+end
+
+xpcall(load_settings, function(err: any)
+    print(tostring(err) .. "\n" .. debug.traceback())
+end)
+```
+
+For an error inside `task.scope` or `task.with_timeout`, put the `xpcall` inside the body. The calls of the body are gone when the function returns.
+
+A message can have several lines. Lines at the end of a native error's message that have the form of a stack traceback are removed, even when they come from the output of another program. [Tests](../../crates/fino/tests/caught_errors.rs)
 
 `fino check` can reject `pcall(f, ...)` when `f` has optional parameters that you leave out. Put the call in a function instead: `pcall(function() return process.run(ctx, argv) end)`.
 

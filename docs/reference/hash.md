@@ -34,7 +34,7 @@ print(hash.sha256("abc"))
 print(hash.sha256("abc") == hash.sha256("abd"))
 
 local ok, message = pcall(hash.sha256, string.rep("a", 16 * 1024 * 1024 + 1))
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:
@@ -42,7 +42,7 @@ Output:
 ```text
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 false
-false	runtime error: hash.sha256: input exceeds 16 MiB
+false	hash.sha256: input exceeds 16 MiB
 ```
 
 To check a file, read it and compare the digest with the expected one. Digests from other tools can have uppercase letters, so change them to lowercase first.

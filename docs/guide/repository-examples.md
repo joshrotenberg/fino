@@ -196,12 +196,12 @@ coffee 18.00
 
 The recipient needs only the executable for line-total. Scripts that invoke external programs still need those programs at runtime. The standalone app passes arguments such as `--help` and `task` to the script. A leading `-i` enters the live REPL after the script runs. Rebuild after saving changes to the source files.
 
-Start either executable with `-i` in the same directory. Both formats carry the original Luau source even after the build directory is removed.
+Start either executable with `-i` in the same directory. The default build carries the original Luau source even after the build directory is removed.
 
 <!-- sample: transcript same-directory -->
 
 ```text
-$ ./line-total-bytecode -i coffee
+$ ./line-total -i coffee
 coffee 18.00
 fino=> :help refresh
 refresh (1 parameter)
@@ -212,5 +212,7 @@ local function refresh(row: rows.Row): rows.Row
     return rows.discount(10, row)
 end
 ```
+
+In `line-total-bytecode`, `:help refresh` prints the same two lines. `:source refresh` reports that the build has no source.
 
 Use `fino check FILE` for static type diagnostics before building. Packaging runs in the installed Fino runner. [Local install and relocation rehearsal](../runtime-qualification.md#installed-runner-and-relocated-apps)

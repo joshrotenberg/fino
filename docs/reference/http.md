@@ -204,7 +204,7 @@ local ok, message = pcall(function()
         end)
     end)
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:

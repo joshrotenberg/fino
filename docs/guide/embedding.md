@@ -40,6 +40,10 @@ In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for
 
 When a script calls [`process.exit`](errors.md#exit-with-a-status), a Rust host gets a `fino::ScriptExit` error value with the status and the message. The host process does not end. Call the script inside `InterruptHandle::run`, which returns the exit even when the script caught it. To stop the script at its next call after it catches one, install the handle's VM hook. [Tests](../../crates/fino/tests/script_exit.rs)
 
+## Shorten caught errors
+
+A host VM keeps mlua's full text for a native error that a script catches: a `runtime error:` prefix and a stack traceback. Call `fino::shorten_caught_errors(&lua)` to give scripts [the message alone](errors.md#catch-an-error), as the `fino` command does. The error value is the same either way, so `downcast_ref` finds the same types.
+
 ## Freeze the builtins
 
 A host VM keeps Luau's writable builtins, and modules in it look every builtin up at run time. Call `fino::freeze_builtins(&lua)` to run modules at the speed of the `fino` command under [the same rules](builtins.md). Add your own members to a builtin library before the call. Do not replace an existing builtin before it, because Luau's direct calls would still run the original. The global table keeps its contents and any metatable you gave it, and your later changes to it still reach loaded modules, except for the builtins' names as described there. `fino::restore_builtins(&lua)` puts the builtins back under their names, for a host that runs separate requests in one VM. If a metatable you gave a library supplies a member through `__index`, a module reads that member once, when it loads. Modules in a VM that is in mlua's sandbox mode keep looking builtins up at run time.
