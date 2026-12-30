@@ -44,7 +44,7 @@ end
 local failed = 0
 for _, argument in argv do
     local name, minimum = string.match(argument, "^([^=]+)=(%d[%d.]*)$")
-    if name == nil and string.find(argument, "=", 1, true) then
+    if (name == nil and string.find(argument, "=", 1, true)) or string.find(minimum or "", "%.%.") then
         error(`"{argument}" is not NAME=MINIMUM, such as git=2.30`, 0)
     end
     local tool = name or argument

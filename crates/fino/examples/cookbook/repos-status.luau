@@ -12,7 +12,7 @@ local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local directory = argv[1] or "."
-local count = 0
+local count, broken = 0, 0
 for _, entry in fs.list(ctx, directory) do
     local repository = path.join(ctx, directory, entry.name)
     -- .git is a file in a linked worktree, so test only that it exists.
@@ -20,9 +20,13 @@ for _, entry in fs.list(ctx, directory) do
         continue
     end
     count += 1
-    local result = process.run(ctx, {"git", "-C", repository, "status", "--porcelain=v2", "--branch"})
+    local result = process.run(ctx, {"git", "-C", repository, "status", "--porcelain=v2", "--branch"},
+        {max_output = 16 * 1024 * 1024})
     if not result.success then
-        error(`git status failed in {repository}: {result.stderr}`, 0)
+        -- One damaged repository must not hide the others.
+        broken += 1
+        io.write_line(ctx, `{string.format("%-24s", entry.name)} {string.split(result.stderr or "", "\n")[1]}`)
+        continue
     end
 
     local branch, changed = "", 0
@@ -52,6 +56,5 @@ for _, entry in fs.list(ctx, directory) do
     local summary = if #notes == 0 then "clean" else table.concat(notes, ", ")
     io.write_line(ctx, string.format("%-24s %-20s %s", entry.name, branch, summary))
 end
-if count == 0 then
-    error(`no Git repositories in {directory}`, 0)
-end
+assert(count > 0, `no Git repositories in {directory}`)
+assert(broken == 0, `git status failed in {broken} of {count} repositories`)

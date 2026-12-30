@@ -90,4 +90,15 @@ stderr_contains = "v9..HEAD"
 [[case]]
 name = "outside a repository"
 status = 1
-stderr_contains = "git tag failed: fatal: not a git repository"
+stderr_contains = "git log failed: fatal: not a git repository"
+
+[[case]]
+name = "an old commit that got a tag later"
+setup = [
+    ["git", "init", "--quiet"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: one"],
+    ["git", "tag", "a-later-tag"],
+    ["git", "commit", "--quiet", "--allow-empty", "-m", "feat: two"],
+    ["git", "tag", "v1.0.0"],
+]
+stdout = "## Changes since v1.0.0\n"

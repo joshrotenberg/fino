@@ -40,3 +40,15 @@ name = "directory that does not exist"
 args = ["src"]
 status = 1
 stderr_contains = "src"
+
+[[case]]
+name = "damaged repository between two good ones"
+args = ["src"]
+files = { "src/broken/.git/" = "" }
+setup = [["git", "init", "--quiet", "src/api"], ["git", "init", "--quiet", "src/web"]]
+stdout_matches = '''api                      main                 no upstream
+broken                   fatal: not a git repository.*
+web                      main                 no upstream
+'''
+status = 1
+stderr_contains = "git status failed in 1 of 3 repositories"

@@ -18,8 +18,9 @@ local function git(...: string): string
     return result.stdout or ""
 end
 
--- Unlike git describe, this succeeds with no output when there are no tags yet.
-local newest = string.split(git("tag", "--merged", "HEAD", "--sort=-creatordate"), "\n")[1]
+-- git describe fails when there are no tags yet. git log below reports any other problem.
+local described = process.run(ctx, {"git", "describe", "--tags", "--abbrev=0"})
+local newest = if described.success then string.split(described.stdout or "", "\n")[1] else ""
 local since = argv[1] or newest
 local range = if since == "" then "HEAD" else `{since}..HEAD`
 

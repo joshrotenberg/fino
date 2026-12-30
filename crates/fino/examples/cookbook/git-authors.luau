@@ -3,7 +3,7 @@
 -- Print commits, added lines and removed lines for each author, most commits first.
 -- Merges are left out. A .mailmap file joins the names of one person.
 -- Usage: fino git-authors.luau [REVISION_RANGE]
--- Replaces: `git shortlog -sn --no-merges` and `git log --numstat | awk` (shell)
+-- Replaces: `git shortlog -sn --no-merges HEAD` and `git log --numstat | awk` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
 local process = require("@fino/process")

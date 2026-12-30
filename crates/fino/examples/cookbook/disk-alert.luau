@@ -13,12 +13,10 @@ local limit = tonumber(argv[1]) or error("usage: disk-alert.luau LIMIT [MOUNT ..
 assert(limit >= 0 and limit <= 100, "LIMIT must be a percentage from 0 to 100")
 local mounts = table.move(argv, 2, #argv, 1, {})
 
-local command = {"df", "-P"}
+local command = {"df", "-P", "--"}
 table.move(mounts, 1, #mounts, #command + 1, command)
-local result = process.run(ctx, command)
-if not result.success then
-    error(`df failed: {result.stderr}`, 0)
-end
+-- A network mount that does not answer would block df for ever.
+local result = process.run(ctx, command, {timeout_ms = 30000})
 
 local over = 0
 for index, line in string.split(result.stdout or "", "\n") do
@@ -38,7 +36,10 @@ for index, line in string.split(result.stdout or "", "\n") do
         io.write_line(ctx, `{used}% {mount}`)
     end
 end
-if over > 0 then
+-- df can fail for one mount and still report the others, so this comes after the list.
+if not result.success then
+    error(`df failed: {result.stderr}`, 0)
+elseif over > 0 then
     error(`{over} filesystems are over {limit}%`, 0)
 end
 io.write_line(ctx, `all filesystems are at or below {limit}%`)

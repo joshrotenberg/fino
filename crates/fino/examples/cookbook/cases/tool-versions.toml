@@ -41,3 +41,9 @@ stderr_contains = "\"git=new\" is not NAME=MINIMUM, such as git=2.30"
 name = "no tools"
 status = 1
 stderr_contains = "usage: tool-versions.luau"
+
+[[case]]
+name = "minimum with an empty part"
+args = ["git=2..3"]
+status = 1
+stderr_contains = "\"git=2..3\" is not NAME=MINIMUM"
