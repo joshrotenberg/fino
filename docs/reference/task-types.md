@@ -35,6 +35,17 @@ type Scope = {
 }
 ```
 
+### type Events
+
+```luau
+type Events = {
+    read arm: (owner: unknown, event: unknown, slot: number) -> boolean,
+    read disarm: (owner: unknown, event: unknown, slot: number) -> (),
+    read pass: (event: unknown) -> (),
+    read wait: (owner: unknown, deadline: number?, fired: {number}) -> number,
+}
+```
+
 ### type Clock
 
 ```luau
@@ -43,6 +54,7 @@ type Clock = {
     read wait_until: (deadline: number) -> (),
     read with_resources: (((unknown) -> "completed" | "cancelled") -> "completed" | "cancelled")?,
     read with_timeout: (<R...>(seconds: number, callback: () -> R...) -> R...)?,
+    read events: Events?,
 }
 ```
 

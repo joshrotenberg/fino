@@ -7,6 +7,7 @@ mod csv;
 mod data_tables;
 mod environment;
 mod errors;
+mod event_loop;
 mod exit;
 mod fs;
 mod gzip;
@@ -36,13 +37,14 @@ pub mod sqlite;
 mod stdlib;
 mod task_clock;
 mod task_resources;
+mod task_scheduler;
 mod task_worker;
 mod tcp;
 mod time;
 mod toml;
 mod yaml;
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 pub use check::{
     CheckDiagnostic, CheckPosition, CheckRange, CheckReport, CheckSeverity,
@@ -205,15 +207,96 @@ pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<T
     Ok(ctx)
 }
 
+/// Limits the host places on the standard HTTP provider.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct HttpLimits {
+    /// Connections one `http.listen` server keeps open at a time. Further
+    /// peers wait in the listen backlog until a connection closes.
+    pub server_connections: usize,
+    /// How long a listener gives a request head to arrive, and then its body.
+    pub server_read_timeout: Duration,
+    /// How long a listener keeps a connection that is between requests.
+    pub server_idle_timeout: Duration,
+    /// How long a listener keeps a peer that takes no response bytes,
+    /// counted from the last bytes its system took. That system reports
+    /// room a step of its receive window at a time, so a client that reads
+    /// less than a step in this time, about 200 kB on loopback, can be
+    /// closed like one that reads nothing.
+    pub server_write_timeout: Duration,
+    /// Response bytes one listener holds for peers that have not taken them
+    /// yet, across all its connections. No writer waits for it: a listener
+    /// that needs more room closes the peers that have gone longest without
+    /// taking anything.
+    pub server_output_buffer: usize,
+}
+
+impl Default for HttpLimits {
+    fn default() -> Self {
+        Self {
+            server_connections: http::server::DEFAULT_CONNECTIONS,
+            server_read_timeout: http::server::READ_TIMEOUT,
+            server_idle_timeout: http::server::IDLE_TIMEOUT,
+            server_write_timeout: http::server::WRITE_TIMEOUT,
+            server_output_buffer: http::server::OUTPUT_BUFFER,
+        }
+    }
+}
+
+impl HttpLimits {
+    /// Replace the number of connections one listener keeps open.
+    pub fn with_server_connections(mut self, connections: usize) -> Self {
+        self.server_connections = connections;
+        self
+    }
+
+    /// Replace the time a listener gives a request head, and then its body.
+    pub fn with_server_read_timeout(mut self, timeout: Duration) -> Self {
+        self.server_read_timeout = timeout;
+        self
+    }
+
+    /// Replace the time a listener keeps a connection between requests.
+    pub fn with_server_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.server_idle_timeout = timeout;
+        self
+    }
+
+    /// Replace the time a listener keeps a peer that takes no response bytes.
+    pub fn with_server_write_timeout(mut self, timeout: Duration) -> Self {
+        self.server_write_timeout = timeout;
+        self
+    }
+
+    /// Replace the unsent response bytes one listener holds.
+    pub fn with_server_output_buffer(mut self, bytes: usize) -> Self {
+        self.server_output_buffer = bytes;
+        self
+    }
+}
+
 /// Grant the standard outbound HTTP and WebSocket clients and plain loopback listeners.
 pub fn install_http(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
-    ctx.raw_set("http", http::module(lua, None)?)
+    install_http_with_limits(lua, ctx, None, HttpLimits::default())
 }
 
 /// Grant the HTTP provider with the supplied PEM certificates as HTTPS and WSS trust roots.
 pub fn install_http_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Result<()> {
-    let trust = http::tls::custom_ca(ca_pem).map_err(mlua::Error::external)?;
-    ctx.raw_set("http", http::module(lua, Some(trust))?)
+    install_http_with_limits(lua, ctx, Some(ca_pem), HttpLimits::default())
+}
+
+/// Grant the HTTP provider with the host's limits. `ca_pem` replaces the
+/// bundled HTTPS and WSS trust roots when it is supplied.
+pub fn install_http_with_limits(
+    lua: &Lua,
+    ctx: &Table,
+    ca_pem: Option<&[u8]>,
+    limits: HttpLimits,
+) -> mlua::Result<()> {
+    let trust = ca_pem
+        .map(|pem| http::tls::custom_ca(pem).map_err(mlua::Error::external))
+        .transpose()?;
+    ctx.raw_set("http", http::module(lua, trust, limits)?)
 }
 
 /// Grant plain and verified TLS outbound TCP connections and plain loopback listeners.
