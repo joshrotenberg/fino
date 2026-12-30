@@ -24,6 +24,25 @@ status = 1
 stderr_contains = "notes.txt:2: the text is not UTF-8"
 
 [[case]]
+name = "line longer than 1 MiB"
+args = ["notes.txt"]
+files = { "notes.txt" = { repeat = "ada@example.com; and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text and more words of text ", times = 1200 } }
+stdout = "ada@example.com\n"
+
+[[case]]
+name = "long text without a space"
+args = ["notes.txt"]
+files = { "notes.txt" = { repeat = "abcdefghi@", times = 110000 } }
+status = 1
+stderr_contains = "notes.txt:1: 1100000 characters without a space are too long to search"
+
+[[case]]
+name = "too many arguments"
+args = ["a", "b", "c"]
+status = 1
+stderr_contains = "usage: extract-emails.luau"
+
+[[case]]
 name = "usage"
 status = 1
 stderr_contains = "usage: extract-emails.luau FILE"

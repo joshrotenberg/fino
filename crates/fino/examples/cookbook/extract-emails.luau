@@ -9,7 +9,8 @@ local io = require("@fino/io")
 local regex = require("@fino/regex")
 local ctx, argv = host.arguments(...)
 
-local file = argv[1] or error("usage: extract-emails.luau FILE", 0)
+if #argv ~= 1 then error("usage: extract-emails.luau FILE", 0) end
+local file = argv[1]
 -- Good enough to find addresses in text. It does not cover every address that RFC 5322 allows.
 local ADDRESS = [[[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+]]
 
@@ -19,16 +20,24 @@ for number, line in fs.read_lines(ctx, file) do
     if utf8.len(line) == nil then
         error(`{file}:{number}: the text is not UTF-8`, 0)
     end
-    local rest = line
-    local match = regex.find(ADDRESS, rest)
-    while match do
-        local address = string.lower(match.text)
-        if not seen[address] then
-            seen[address] = true
-            table.insert(addresses, address)
+    -- regex.find takes at most 1 MiB, so cut the line into the runs of characters that an address
+    -- can have. Only a run with an @ is worth a search.
+    for rest in string.gmatch(line, "[%w._%%+@-]+") do
+        while string.find(rest, "@", 1, true) do
+            if #rest > 2 ^ 20 then
+                error(`{file}:{number}: {#rest} characters without a space are too long to search`, 0)
+            end
+            local match = regex.find(ADDRESS, rest)
+            if match == nil then
+                break
+            end
+            local address = string.lower(match.text)
+            if not seen[address] then
+                seen[address] = true
+                table.insert(addresses, address)
+            end
+            rest = string.sub(rest, match.finish + 1)
         end
-        rest = string.sub(rest, match.finish + 1)
-        match = regex.find(ADDRESS, rest)
     end
 end
 table.sort(addresses)
