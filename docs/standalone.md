@@ -66,7 +66,7 @@ All calls to `fino` happen before the directory change, so a relative entry in `
 
 ## What to send
 
-Send either executable for this example. Each contains the runner and its Luau VM, so the recipient can run it without installing Fino. The default build bundles the module sources. `--bytecode` precompiles them and retains the sources for inspection.
+Send either executable for this example. Each contains the runner and its Luau VM, so the recipient can run it without installing Fino. The default build bundles the module sources. `--bytecode` precompiles them and leaves the sources out. Module, function and field names, string constants and line numbers stay in the bytecode, so an error still names the file and line. In a bytecode app started with `-i`, `:source` reports that the app's functions have no source. Use the default build to keep it.
 
 Build with a runner for the recipient’s operating system and architecture. `fino build` does not cross-compile. Keep bytecode with the runner that compiled it and rebuild from source when changing runners.
 
