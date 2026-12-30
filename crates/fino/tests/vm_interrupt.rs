@@ -304,12 +304,14 @@ end"#
             error.downcast_ref::<DeadlineExceeded>().is_some(),
             "{error}"
         );
+        assert!(Instant::now() >= deadline, "delivered before the deadline");
         let stages: Vec<_> = entered.try_iter().collect();
-        if stages == expected {
+        if stages == expected && caught.borrow().len() == 2 {
             break deadline;
         }
-        // A busy machine can pause this thread before a stage reports that it
-        // is spinning. The error then arrives first. Try again.
+        // A busy machine can pause this thread outside `spin`. The next error
+        // then arrives there, before the stage or its catch is recorded. Try
+        // again.
         assert!(expected.starts_with(&stages), "{stages:?}");
         assert!(attempts < 20, "never reached both stages: {stages:?}");
         assert_eq!(interrupt.run(|| lua.load("return 7").eval::<i64>())?, 7);
