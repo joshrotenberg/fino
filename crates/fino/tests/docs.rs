@@ -1,12 +1,13 @@
-//! The README and the site: links resolve, and every fenced sample runs or is
-//! checked. `tests/docs/README.md` describes the `sample` comments.
+//! Every fenced sample in the README and the site runs or is checked.
+//! `tests/docs/README.md` describes the `sample` comments. `docs_links.rs`
+//! checks the links.
 #![cfg(unix)]
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     env, fs,
     io::Write,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Mutex,
     thread,
@@ -36,102 +37,9 @@ fn pages() -> Vec<Page> {
     let root = root();
     let summary = Page::read(&root, "docs/SUMMARY.md");
     let mut names = vec!["README.md".to_owned()];
-    names.extend(summary.links.iter().map(|link| {
-        assert!(
-            link.target.ends_with(".md"),
-            "docs/SUMMARY.md:{}: {} is not a page",
-            link.line,
-            link.target
-        );
-        format!("docs/{}", link.target)
-    }));
+    names.extend(summary.links.iter().map(|link| format!("docs/{link}")));
     assert!(names.len() > 20, "docs/SUMMARY.md lists too few pages");
     names.iter().map(|name| Page::read(&root, name)).collect()
-}
-
-/// `a/b/../c` as `a/c`, or `None` when the path leaves the repository.
-fn normalize(path: &Path) -> Option<PathBuf> {
-    let mut result = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::Normal(name) => result.push(name),
-            Component::ParentDir => {
-                if !result.pop() {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-    }
-    Some(result)
-}
-
-const GITHUB: &str = "https://github.com/joshrotenberg/fino/";
-
-fn link_problem(root: &Path, page: &Page, target: &str) -> Option<String> {
-    let (path, fragment) = target
-        .split_once('#')
-        .map_or((target, None), |(path, fragment)| (path, Some(fragment)));
-    let file = if let Some(rest) = path.strip_prefix(GITHUB) {
-        let file = ["blob/main/", "tree/main/", "raw/main/"]
-            .iter()
-            .find_map(|prefix| rest.strip_prefix(prefix))?;
-        PathBuf::from(file)
-    } else if path.contains("://") || path.starts_with("mailto:") {
-        return None;
-    } else if path.is_empty() {
-        PathBuf::from(&page.name)
-    } else {
-        let base = Path::new(&page.name).parent().unwrap();
-        match normalize(&base.join(path)) {
-            Some(file) => file,
-            None => return Some("leaves the repository".to_owned()),
-        }
-    };
-    if !root.join(&file).exists() {
-        return Some("does not exist".to_owned());
-    }
-    let fragment = fragment?;
-    if file.extension().is_none_or(|extension| extension != "md") {
-        return None;
-    }
-    let target = Page::read(root, file.to_str().unwrap());
-    (!target.anchors.contains(fragment)).then(|| format!("has no heading #{fragment}"))
-}
-
-#[test]
-fn links_in_the_readme_and_the_site_resolve() {
-    let root = root();
-    let mut problems = Vec::new();
-    let mut count = 0;
-    let mut all = pages();
-    all.push(Page::read(&root, "docs/SUMMARY.md"));
-    for page in &all {
-        for link in &page.links {
-            count += 1;
-            if let Some(problem) = link_problem(&root, page, &link.target) {
-                problems.push(format!(
-                    "{}:{}: {} {problem}",
-                    page.name, link.line, link.target
-                ));
-            }
-        }
-    }
-    println!("{count} links in {} files", all.len());
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-#[test]
-fn every_guide_is_in_the_summary() {
-    let listed: BTreeSet<String> = pages().into_iter().map(|page| page.name).collect();
-    for entry in fs::read_dir(root().join("docs/guide")).unwrap() {
-        let name = entry.unwrap().file_name().into_string().unwrap();
-        assert!(
-            listed.contains(&format!("docs/guide/{name}")),
-            "docs/SUMMARY.md does not list guide/{name}"
-        );
-    }
 }
 
 #[test]

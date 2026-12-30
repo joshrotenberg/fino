@@ -1,10 +1,5 @@
-//! Enough Markdown to find links, headings, fenced blocks and their comments.
-use std::{collections::BTreeSet, fs, path::Path};
-
-pub struct Link {
-    pub line: usize,
-    pub target: String,
-}
+//! Enough Markdown to find fenced blocks and their comments.
+use std::{fs, path::Path};
 
 /// A fenced block and the comments directly above it.
 pub struct Block {
@@ -32,22 +27,9 @@ impl Block {
 
 pub struct Page {
     pub name: String,
-    pub links: Vec<Link>,
-    pub anchors: BTreeSet<String>,
+    /// Destinations of the inline links, one per line, as in `SUMMARY.md`.
+    pub links: Vec<String>,
     pub blocks: Vec<Block>,
-}
-
-/// The heading ID that GitHub and mdBook both produce.
-fn slug(heading: &str) -> String {
-    heading
-        .to_lowercase()
-        .chars()
-        .filter_map(|c| match c {
-            ' ' => Some('-'),
-            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
-            _ => None,
-        })
-        .collect()
 }
 
 /// Splits `file=a.luau args="one two" checkout` into names and values.
@@ -78,29 +60,6 @@ fn options(text: &str) -> Vec<(String, String)> {
     result
 }
 
-/// Link targets in one line, outside inline code.
-fn line_links(line: &str) -> Vec<String> {
-    let mut plain = String::new();
-    for (index, part) in line.split('`').enumerate() {
-        plain.push_str(if index % 2 == 0 { part } else { "code" });
-    }
-    let mut targets = Vec::new();
-    for (marker, close) in [
-        ("](", ')'),
-        ("src=\"", '"'),
-        ("srcset=\"", '"'),
-        ("href=\"", '"'),
-    ] {
-        for (start, _) in plain.match_indices(marker) {
-            let rest = &plain[start + marker.len()..];
-            if let Some(end) = rest.find(close) {
-                targets.push(rest[..end].to_owned());
-            }
-        }
-    }
-    targets
-}
-
 impl Page {
     pub fn read(root: &Path, name: &str) -> Self {
         let text = fs::read_to_string(root.join(name))
@@ -109,7 +68,6 @@ impl Page {
         let mut page = Self {
             name: name.to_owned(),
             links: Vec::new(),
-            anchors: BTreeSet::new(),
             blocks: Vec::new(),
         };
         let mut sample = Vec::new();
@@ -156,20 +114,11 @@ impl Page {
                     "{name}:{}: a sample comment needs a fenced block after it",
                     index + 1
                 );
-                if let Some(heading) = trimmed.strip_prefix('#') {
-                    let id = slug(&heading.trim_start_matches('#').trim().replace('`', ""));
-                    let mut unique = id.clone();
-                    let mut count = 0;
-                    while !page.anchors.insert(unique.clone()) {
-                        count += 1;
-                        unique = format!("{id}-{count}");
-                    }
+                if let Some((_, rest)) = line.split_once("](")
+                    && let Some((target, _)) = rest.split_once(')')
+                {
+                    page.links.push(target.to_owned());
                 }
-                page.links
-                    .extend(line_links(line).into_iter().map(|target| Link {
-                        line: index + 1,
-                        target,
-                    }));
             }
         }
         page
