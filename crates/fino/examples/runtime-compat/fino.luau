@@ -56,7 +56,7 @@ assert(echo.success and echo.stdout == input and echo.stdin_complete)
 print("process stdin: one-shot input")
 
 local ok, failure = pcall(function()
-    process.run(ctx, {python, child, "wait"}, {timeout_ms = 100})
+    process.run(ctx, {python, child, "wait"}, {timeout = 0.1})
 end)
 assert(not ok and string.find(tostring(failure), "ctx.process.run: timeout:", 1, true))
 print("process deadline: Fino timeout reported")

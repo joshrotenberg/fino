@@ -6,7 +6,7 @@ export type Args = {string}
 export type Progress = {progressToken: string | number, progress: number, total: number?, message: string?}
 export type Options = {command: string, args: Args}
 export type Settings = {
-    read timeout_ms: number?,
+    read timeout: number?,
     read on_progress: ((Progress) -> ())?,
 }
 export type Failure = {

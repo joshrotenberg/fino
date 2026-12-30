@@ -71,7 +71,7 @@ def verify(fino):
         prompt_file.write_bytes(PROMPT)
         subprocess.run([fino, "check", ENTRY], env=env, check=True)
 
-        def run(mode, source="-", prompt=PROMPT, timeout="5000", path=env["PATH"]):
+        def run(mode, source="-", prompt=PROMPT, timeout="5", path=env["PATH"]):
             return subprocess.run(
                 [fino, ENTRY, checkout, "fixture-profile", source, timeout],
                 cwd=scratch, env={**env, "FIXTURE_MODE": mode, "PATH": path},
@@ -88,11 +88,11 @@ def verify(fino):
         retried = run("retry")
         assert retried.returncode == 0 and json.loads(retried.stdout) == expected, retried
         for mode, prompt, timeout, diagnostic in (
-            ("nonzero", PROMPT, "5000", b"status 19"),
-            ("short-read", b"x" * (1024 * 1024), "5000", b"incomplete Codex prompt transfer"),
-            ("failed", PROMPT, "5000", b"Codex did not report exactly one successful turn"),
-            ("unfinished", PROMPT, "5000", b"Codex turn did not complete"),
-            ("deadline", PROMPT, "500", b"exceeded 500 ms deadline"),
+            ("nonzero", PROMPT, "5", b"status 19"),
+            ("short-read", b"x" * (1024 * 1024), "5", b"incomplete Codex prompt transfer"),
+            ("failed", PROMPT, "5", b"Codex did not report exactly one successful turn"),
+            ("unfinished", PROMPT, "5", b"Codex turn did not complete"),
+            ("deadline", PROMPT, "0.5", b"exceeded 0.5 s deadline"),
         ):
             result = run(mode, prompt=prompt, timeout=timeout)
             assert result.returncode != 0 and not result.stdout and diagnostic in result.stderr, result

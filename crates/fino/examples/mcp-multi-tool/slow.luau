@@ -10,7 +10,7 @@ return {
     tool = {
         name = "slow",
         description = "Count calls and optionally run until cancelled.",
-        timeout_ms = 2500,
+        timeout = 2.5,
         input = {
             type = "object",
             properties = {busy = {type = "boolean"}, replace_error = {type = "boolean"}},
