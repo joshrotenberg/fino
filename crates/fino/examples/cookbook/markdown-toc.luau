@@ -15,8 +15,7 @@ local out: {string}, links: {string}, used: {[string]: number} = {}, {}, {}
 local fence: string?, place, first, ending = nil, "before", 0, ""
 local function anchor(title: string): string
     local slug = string.gsub(string.lower(title), utf8.charpattern, function(char)
-        local word = string.match(char, "[%w_-]") or (#char > 1 and regex.find("\\w", char))
-        return if char == " " then "-" elseif word then char else ""
+        return if char == " " then "-" elseif string.match(char, "[%w_-]") or (#char > 1 and regex.find("\\w", char)) then char else ""
     end)
     local unique = slug
     while used[unique] ~= nil do
@@ -29,6 +28,7 @@ end
 for _, raw in string.split(fs.read(ctx, file), "\n") do
     local line = string.gsub(raw, "\r$", "")
     if place == "inside" and line ~= "<!-- /toc -->" and line ~= "<!-- tocstop -->" then
+        assert(string.match(line, "^%s*$") or string.match(line, "^%s*[-*+%d][%d.)]* "), `{file} needs the lines <!-- toc --> and <!-- /toc --> with only a list between them, not: {line}`)
         continue
     end
     place = if place == "inside" then "after" else place
@@ -37,7 +37,7 @@ for _, raw in string.split(fs.read(ctx, file), "\n") do
         place, first, ending = "inside", #out + 1, string.sub(raw, #line + 1)
     end
     -- A fence ends with the same characters, at least as many, and nothing after them.
-    local mark, info = string.match(line, "^%s*([`~][`~][`~]+)%s*(.*)$")
+    local mark, info = string.match(line, "^ ? ? ?([`~][`~][`~]+)%s*(.*)$")
     if mark ~= nil and fence ~= nil and string.sub(mark, 1, #fence) == fence and info == "" then
         fence = nil
     elseif mark ~= nil and fence == nil and not string.find(info or "", "`", 1, true) then
@@ -48,7 +48,7 @@ for _, raw in string.split(fs.read(ctx, file), "\n") do
         -- Drop closing marks and images, and keep only the text of links.
         local title = string.gsub(string.gsub(heading, "%s+#+$", ""), "!%[[^%]]*%]%([^)]*%)%s*", "")
         title = string.gsub(title, "%[([^%]]*)%]%([^)]*%)", "%1")
-        local target = anchor(title)
+        local target = anchor(string.gsub(title, "%f[%w_]_([^_]+)_%f[^%w_]", "%1"))
         if #marks > 1 then
             table.insert(links, `{string.rep("  ", #marks - 2)}- [{title}](#{target}){ending}`)
         end

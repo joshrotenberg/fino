@@ -136,6 +136,39 @@ stdout = "README.md: 8 headings\n"
 """
 
 [[case]]
+name = "emphasis with underscores, and an indented code block"
+args = ["README.md"]
+stdout = "README.md: 2 headings\n"
+files = { "README.md" = "<!-- toc -->\n<!-- /toc -->\n## _Note_ on my_new_flag\n\n    ```\n\n## End\n" }
+after = { "README.md" = "<!-- toc -->\n- [_Note_ on my_new_flag](#note-on-my_new_flag)\n- [End](#end)\n<!-- /toc -->\n## _Note_ on my_new_flag\n\n    ```\n\n## End\n" }
+
+[[case]]
+name = "closing marker only in a later code fence"
+args = ["README.md"]
+status = 1
+stderr_contains = "with only a list between them, not: ## Install"
+[case.files]
+"README.md" = """
+# Tool
+<!-- toc -->
+
+## Install
+step one
+```md
+<!-- toc -->
+<!-- tocstop -->
+```
+## End
+"""
+
+[[case]]
+name = "closing marker only in a later block"
+args = ["README.md"]
+files = { "README.md" = "<!-- toc -->\n- [A](#a)\n<!-- toc -->\n<!-- /toc -->\n## A\n" }
+status = 1
+stderr_contains = "with only a list between them, not: <!-- toc -->"
+
+[[case]]
 name = "no closing marker"
 args = ["README.md"]
 files = { "README.md" = "<!-- toc -->\n## A\n" }
