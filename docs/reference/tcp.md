@@ -175,7 +175,7 @@ one
 
 ### type ConnectOptions
 
-Options for `tcp.connect`. An unknown key is ignored at run time: `{ssl = true}` connects without TLS. `fino check` reports it.
+Options for `tcp.connect`. An unknown key raises an error.
 
 Type name in a script: `tcp.ConnectOptions`.
 

@@ -258,7 +258,7 @@ The repository contains none of these files. Each is fetched at run time from th
 
 ## The cache
 
-Downloads and unpacked trees are written under a temporary name and renamed into place when complete. The temporary name is removed when the run is interrupted or killed: Fino does it on Ctrl-C, and a small shell that waits for the harness to end does it after `SIGTERM` or `SIGKILL`. The next run removes what is left anyway. Each unpacked tree has a `<tree>.tree-sha256` file beside it with a digest of its paths and contents, taken when the verified archive was unpacked. A tree is used again only if it still has that digest; otherwise it is unpacked again from the archive, after the archive has been checked against the manifest again. The digest catches an interrupted unpack and accidental changes. It does not protect against someone who can write to the cache.
+Downloads and unpacked trees are written under a temporary name and renamed into place when complete. The temporary name is removed when the run is interrupted or killed: Fino does it on Ctrl-C and `SIGTERM`, and a small shell that waits for the harness to end does it after `SIGKILL`. The next run removes what is left anyway. Each unpacked tree has a `<tree>.tree-sha256` file beside it with a digest of its paths and contents, taken when the verified archive was unpacked. A tree is used again only if it still has that digest; otherwise it is unpacked again from the archive, after the archive has been checked against the manifest again. The digest catches an interrupted unpack and accidental changes. It does not protect against someone who can write to the cache.
 
 ## Add a runtime
 
