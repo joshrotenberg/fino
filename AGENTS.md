@@ -30,7 +30,8 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
 - Keep each branch and pull request to its issue. File a new issue for anything else you find.
 - Update the pull request body when the plan changes. Mark it ready only when the checks below pass.
 - Pull requests are squash merged. The pull request title becomes the commit subject on `main`.
-- The maintainer decides when to merge. Do not merge your own pull request unless the maintainer asks.
+- The maintainer decides when to merge. Do not merge your own pull request unless the maintainer asks or the next rule allows it.
+- Until 0.1.0, a breaking pull request can merge without a separate go-ahead when it is reviewed, its title has the `!` marker, and its body says what to use instead. The [checks](#checks-before-every-push) and [review](#review) rules still apply. A contributor's pull request and an open API decision still wait for the maintainer.
 
 ## Commit style
 
@@ -92,7 +93,7 @@ These apply to commits, pull requests, issues, the README, docs and code comment
 
 ## Roles
 
-- **Maintainer.** Sets direction, approves releases and repository settings, and merges.
+- **Maintainer.** Sets direction, approves releases and repository settings, and decides merges, apart from the [breaking changes allowed until 0.1.0](#issues-branches-and-pull-requests).
 - **Owner.** Scopes issues, assigns work, resolves review findings and recommends merges.
 - **Builder.** Implements one scoped issue on its branch and returns the result to the owner. [Handoff procedure](CONTRIBUTING.md#hand-off-an-assigned-implementation-issue)
 - **Reviewer.** Reviews a pinned head read-only and reports findings or a clearance.
