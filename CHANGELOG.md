@@ -94,7 +94,7 @@ The first release, a preview of the Luau runtime and project automation. The cha
 - The SQL function `fts3_tokenizer` raises `not authorized` in `@fino/sqlite`. It takes a native address, so a script could crash the process with it.
 - `db:execute` and `tx:execute` in `@fino/sqlite` return `0` after a statement that changes no rows, such as `CREATE TABLE`. They returned the count of an earlier statement.
 - In `@fino/sqlite`, a transaction on one connection can run inside a transaction on another. Using a connection inside its own transaction raises an error that says to use the argument of the callback, where it was `error borrowing userdata` or `mutable callback called recursively`.
-- On Windows the `fino` command has an 8 MiB main stack, as on Linux and macOS, so `fino check` can follow deeply nested types. It had 1 MiB.
+- On Windows the `fino` command has an 8 MiB main stack, as on Linux and macOS, so `fino build` and the REPL can parse deeply nested source. It had 1 MiB.
 - `fino check` and the checker of the Rust embedding API run on a thread with an 8 MiB stack. An ordinary script overflowed the stack of a caller that had 1 MiB, such as with `ulimit -s 1024` or on a thread of a Rust host.
 - `process.spawn_pty` on macOS no longer loses the output of a program that ends before the script reads it. [Pseudoterminals](docs/live-child.md#pseudoterminals)
 - On macOS and Linux, the `process` functions run an executable script without a `#!` line with `/bin/sh`, as a shell does. Some of them raised `Exec format error`.
