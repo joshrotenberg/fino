@@ -1,0 +1,22 @@
+name: scratch macos rehearsal
+on:
+  push:
+    branches: [scratch/macos-rehearsal]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 test --locked --release -p fino --test http_server --no-run
+          sysctl net.inet.ip.portrange.first net.inet.ip.portrange.last net.inet.tcp.msl
+      - name: new tests
+        run: for i in 1 2 3 4 5 6 7 8; do cargo +1.100.1 test --locked --release -p fino --test http_server -- --skip probe_ 2>&1 | grep -E "test result|panicked|FAILED"; done
+      - name: ports
+        if: ${{ !cancelled() }}
+        run: cargo +1.100.1 test --locked --release -p fino --test http_server probe_ -- --nocapture 2>&1 | grep -E "PROBE|result|panicked"

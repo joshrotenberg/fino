@@ -1872,3 +1872,40 @@ end)
     );
     Ok(())
 }
+
+#[test]
+fn probe_ports() {
+    for pause in [Duration::from_millis(1), Duration::ZERO] {
+        let service = serve(HttpLimits::default());
+        let flooder = TcpStream::connect(service.addr).unwrap();
+        flooder.set_nonblocking(true).unwrap();
+        let batch = b"GET /pad HTTP/1.1\r\nHost: x\r\n\r\n".repeat(1000);
+        let started = Instant::now();
+        let mut count = 0;
+        let mut failure = None;
+        while started.elapsed() < Duration::from_secs(4) {
+            for _ in 0..50 {
+                if (&flooder).write(&batch).is_err() {
+                    break;
+                }
+            }
+            match TcpStream::connect(service.addr) {
+                Ok(peer) => {
+                    let mut peer = BufReader::new(peer);
+                    send(&mut peer, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
+                    let _ = reply(&mut peer);
+                    count += 1;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            }
+            if !pause.is_zero() {
+                thread::sleep(pause);
+            }
+        }
+        eprintln!("PROBE pause {pause:?}: {count} connections in {:?}, then {failure:?}", started.elapsed());
+        service.stop();
+    }
+}
