@@ -57,8 +57,8 @@ fn a_call_without_the_context_names_the_function_at_the_callers_line() {
 const EVERY_FUNCTION: &str = r#"-- fino: script
 local takes_no_context = {["sqlite.integer"] = true, ["task.channel"] = true, ["task.current_scope"] = true}
 local modules = {
-    agent = require("@fino/agent"), env = require("@fino/env"), fs = require("@fino/fs"),
-    http = require("@fino/http"), io = require("@fino/io"), path = require("@fino/path"),
+    env = require("@fino/env"), fs = require("@fino/fs"), http = require("@fino/http"),
+    io = require("@fino/io"), path = require("@fino/path"),
     process = require("@fino/process"), sqlite = require("@fino/sqlite"), sse = require("@fino/sse"),
     task = require("@fino/task"), tcp = require("@fino/tcp"),
 }
@@ -74,7 +74,7 @@ for name, module in modules do
         end
     end
 end
-assert(checked >= 55, checked)
+assert(checked >= 54, checked)
 "#;
 
 #[test]

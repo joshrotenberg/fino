@@ -136,7 +136,6 @@ pub(crate) fn interpreting<'lua>(lua: &'lua mlua::Lua, source: &str) -> Option<I
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Module {
-    Agent,
     Array,
     ArraySort,
     ContextCheck,
@@ -180,7 +179,6 @@ pub(crate) enum Module {
 impl Module {
     pub(crate) fn named(spec: &str) -> Option<Self> {
         match spec {
-            "@fino/agent" => Some(Self::Agent),
             "@fino/array" => Some(Self::Array),
             "@fino/array-sort" => Some(Self::ArraySort),
             "@fino/context-check" => Some(Self::ContextCheck),
@@ -236,7 +234,6 @@ impl Module {
 
     pub(crate) fn path(self) -> &'static str {
         match self {
-            Self::Agent => "@fino/agent.luau",
             Self::Array => "@fino/array.luau",
             Self::ArraySort => "@fino/array-sort.luau",
             Self::ContextCheck => "@fino/context-check.luau",
@@ -324,7 +321,6 @@ impl Module {
 
     pub(crate) fn source(self) -> &'static str {
         match self {
-            Self::Agent => include_str!("../stdlib/agent.luau"),
             Self::Array => include_str!("../stdlib/array.luau"),
             Self::ArraySort => include_str!("../stdlib/array-sort.luau"),
             Self::ContextCheck => include_str!("../stdlib/context-check.luau"),

@@ -38,7 +38,6 @@ Save an example as `example.luau`, check it with `fino check example.luau` and r
 
 Start with [host](host.md), [fs](fs.md) and [process](process.md).
 
-- [agent](agent.md): Start, follow and stop coding-agent runs through a provider that the host program supplies. Exports `connect`.
 - [array](array.md): Map, filter, group and sort arrays without changing the input. Exports `map`, `filter`, `group_by`, `sort`.
 - [base64](base64.md): Encode bytes as Base64 text and decode them again. Exports `encode`, `decode`.
 - [csv](csv.md): Read and write CSV as arrays of string rows. Exports `encode`, `decode`.
