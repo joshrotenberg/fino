@@ -72,6 +72,8 @@ export type function Presence(settings, value)
             presence = name
         end
     end
+    -- The checker gives the fields in no fixed order.
+    table.sort(problems)
     return types.singleton(if #problems == 0 then presence else "\1" .. table.concat(problems, "\1"))
 end
 
@@ -89,6 +91,7 @@ export type function FlagPresence(settings)
             end
         end
     end
+    table.sort(problems)
     return types.singleton(if #problems == 0 then "default" else "\1" .. table.concat(problems, "\1"))
 end
 
@@ -196,6 +199,7 @@ export type function Args(spec)
     end
     local result = build(spec, true)
     if #problems > 0 then
+        table.sort(problems)
         result:setproperty(types.singleton("\1"), types.singleton("\1" .. table.concat(problems, "\1")))
     end
     return result
