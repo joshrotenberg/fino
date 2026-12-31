@@ -131,8 +131,6 @@ try 'search --help'
 - Options can stand before, between and after arguments. `--` ends them, so `fino search.luau -- --help notes.txt` searches for `--help`.
 - A value that starts with `-` needs `=`, as in `--since=-3d`. A negative number does not.
 
-An app from `fino build` takes a leading `-i` for itself and [opens the prompt](build.md#source-and-bytecode). Give an option another short name if the script is to be built.
-
 Every function and setting: [`cli`](../reference/cli.md). [Larger example](../../crates/fino/examples/cookbook/flags.luau)
 
 ## Add subcommands

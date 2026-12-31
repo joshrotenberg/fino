@@ -498,7 +498,7 @@ local args = cli.parse(ctx, argv, {
         ratio = cli.number({short = "r"}),
         level = cli.choice({low = "", high = ""}, {env = "LEVEL", default = "low"}),
         tag = cli.list(cli.string({short = "t"})),
-        even = cli.custom(even, {}),
+        even = cli.custom(even, {short = "i"}),
     },
 })
 print(json.encode(args))
@@ -912,6 +912,7 @@ fn a_task_and_a_built_app_read_the_same_command_line() {
     for args in [
         vec!["--help"],
         vec!["a", "2", "b", "-vn3"],
+        vec!["-i", "4", "a"],
         vec!["a", "--limt"],
     ] {
         let outcomes: Vec<_> = runs
