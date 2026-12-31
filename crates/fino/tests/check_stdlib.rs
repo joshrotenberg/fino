@@ -52,7 +52,7 @@ fn script_errors(mode: &str, body: &str) -> Vec<(u64, u64, String)> {
 
 #[test]
 fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
-    let run = "cwd, env, grace, input, max_output, stderr, stdout, timeout";
+    let run = "cwd, env, grace, input, max_output, on_limit, stderr, stdout, timeout";
     for (call, key, hint, accepted) in [
         (
             "process.run(ctx, argv, {timeout_ms = 1})",

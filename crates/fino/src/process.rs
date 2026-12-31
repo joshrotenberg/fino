@@ -78,6 +78,23 @@ impl OutputMode {
     }
 }
 
+/// What a call does when the program passes `timeout` or `max_output`.
+#[derive(Clone, Copy, PartialEq)]
+enum LimitMode {
+    Raise,
+    Return,
+}
+
+impl LimitMode {
+    fn parse(value: Value) -> mlua::Result<Self> {
+        match Operation::Run.text(value, "on_limit")?.as_str() {
+            "raise" => Ok(Self::Raise),
+            "return" => Ok(Self::Return),
+            _ => Err(Operation::Run.invalid("on_limit must be raise or return")),
+        }
+    }
+}
+
 #[cfg_attr(not(unix), allow(dead_code))]
 struct Request {
     argv: Vec<String>,
@@ -86,6 +103,7 @@ struct Request {
     input: Vec<u8>,
     limit: usize,
     timeout: Option<Duration>,
+    on_limit: LimitMode,
     grace: Duration,
     stdout: OutputMode,
     stderr: OutputMode,
@@ -126,6 +144,7 @@ impl Request {
             input: Vec::new(),
             limit: DEFAULT_OUTPUT,
             timeout: None,
+            on_limit: LimitMode::Raise,
             grace: Duration::ZERO,
             stdout: OutputMode::Capture,
             stderr: OutputMode::Capture,
@@ -188,6 +207,7 @@ impl Request {
                     })?;
                     request.timeout = Some(timeout);
                 }
+                "on_limit" if op == Operation::Run => request.on_limit = LimitMode::parse(value)?,
                 "timeout_ms" if op == Operation::Run => {
                     return Err(op.invalid(seconds::REPLACED));
                 }
@@ -227,6 +247,8 @@ struct Capture {
     input_len: usize,
     stdout_mode: OutputMode,
     stderr_mode: OutputMode,
+    /// The option whose limit ended the program.
+    stopped_by: Option<&'static str>,
 }
 
 impl Capture {
@@ -240,6 +262,11 @@ impl Capture {
         }
         table.raw_set("stdin_bytes", self.written)?;
         table.raw_set("stdin_complete", self.written == self.input_len)?;
+        if let Some(option) = self.stopped_by {
+            table.raw_set("stopped_by", option)?;
+            // One that ends in its grace period can still report status 0.
+            table.raw_set("success", false)?;
+        }
         Ok(table)
     }
 }
@@ -268,6 +295,16 @@ impl ProcessError {
         self.partial
             .as_ref()
             .map(|c| (c.stdout.as_slice(), c.stderr.as_slice()))
+    }
+
+    /// The option whose limit the program passed.
+    #[cfg(unix)]
+    fn limit(&self) -> Option<&'static str> {
+        match self.kind {
+            "timeout" => Some("timeout"),
+            "output-limit" => Some("max_output"),
+            _ => None,
+        }
     }
 
     fn new(kind: &'static str, message: impl Into<String>) -> Self {
