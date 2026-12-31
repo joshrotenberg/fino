@@ -265,9 +265,11 @@ pub(in crate::process) fn spawn_pty(
         Stdio::File(slave.try_clone().map_err(terminal_error)?.into()),
         Stdio::File(slave.into()),
     ];
-    if !request.grace.is_zero() {
-        handle.drain_terminal(file.try_clone().map_err(terminal_error)?);
-    }
+    let drained = if request.grace.is_zero() {
+        None
+    } else {
+        Some(file.try_clone().map_err(terminal_error)?)
+    };
     let holds = held.is_some();
     let watch = Watch::new(&file, Direction::Both);
     let signals = watch.as_ref().map(|it| (it.readable(), it.writable()));
@@ -280,6 +282,9 @@ pub(in crate::process) fn spawn_pty(
     });
     let mut child = start(&launch, &request, streams, Group::Session, OP, interrupt)
         .inspect_err(|_| *master.0.borrow_mut() = None)?;
+    if let Some(terminal) = drained {
+        handle.drain_terminal(terminal);
+    }
     if holds {
         let terminal = master.clone();
         child.terminal = Some(Box::new(move |unread| terminal.empty(unread)));

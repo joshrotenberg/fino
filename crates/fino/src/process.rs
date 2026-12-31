@@ -643,6 +643,8 @@ mod unix {
         child: Child,
         reaped: bool,
         grace: Duration,
+        /// When the grace period began.
+        asked: Option<Instant>,
         /// Takes unread output from the child's terminal where a program
         /// cannot end before that. Only macOS needs it.
         terminal: Option<Box<dyn Fn(Unread)>>,
@@ -654,6 +656,7 @@ mod unix {
                 child,
                 reaped: false,
                 grace,
+                asked: None,
                 terminal: None,
             }
         }
@@ -698,10 +701,23 @@ mod unix {
                 Ok(()) => Ok(true),
                 Err(rustix::io::Errno::SRCH) => Ok(false),
                 // macOS rejects a group signal when nobody in the group can
-                // take it any more: the child has ended or is on its way out,
-                // and no other process is left.
+                // take it. That is normal once the child has ended or is on
+                // its way out and left nobody behind.
                 Err(rustix::io::Errno::PERM) if self.child.is_exiting() => Ok(false),
                 Err(error) => Err(error),
+            }
+        }
+
+        /// Begin the grace period, if there is one: ask the group to end.
+        fn ask(&mut self) {
+            if !self.grace.is_zero()
+                && self.asked.is_none()
+                && matches!(self.signal_group(Signal::TERM), Ok(true))
+            {
+                self.asked = Some(Instant::now());
+                self.child.asked(self.grace);
+                // A stopped process handles SIGTERM once it goes on.
+                let _ = self.signal_group(Signal::CONT);
             }
         }
 
@@ -709,22 +725,17 @@ mod unix {
         /// the group has that long to end. `drain` keeps the child's output
         /// moving meanwhile, so that a full pipe does not hold it up.
         fn stop(&mut self, mut drain: impl FnMut(&mut Child)) -> io::Result<()> {
-            if !self.grace.is_zero() && matches!(self.signal_group(Signal::TERM), Ok(true)) {
-                self.child.asked(self.grace);
-                // A stopped process handles SIGTERM once it goes on.
-                let _ = self.signal_group(Signal::CONT);
-                let started = Instant::now();
-                loop {
-                    drain(&mut self.child);
-                    let left = self.grace.saturating_sub(started.elapsed());
-                    let exited = !matches!(self.has_exited(), Ok(false));
-                    // A shell ends at once, while its program cleans up.
-                    if left.is_zero() || exited && !group_is_running(self.child.process()) {
-                        break;
-                    }
-                    self.child.asked(left);
-                    std::thread::sleep(left.min(if exited { GROUP_TICK } else { GRACE_TICK }));
+            self.ask();
+            while let Some(asked) = self.asked {
+                drain(&mut self.child);
+                let left = self.grace.saturating_sub(asked.elapsed());
+                let exited = !matches!(self.has_exited(), Ok(false));
+                // A shell ends at once, while its program cleans up.
+                if left.is_zero() || exited && !group_is_running(self.child.process()) {
+                    break;
                 }
+                self.child.asked(left);
+                std::thread::sleep(left.min(if exited { GROUP_TICK } else { GRACE_TICK }));
             }
             self.kill()
         }
@@ -838,7 +849,10 @@ mod unix {
             // The name before the last parenthesis can hold any character.
             let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
             let (state, _parent, member) = (fields.next()?, fields.next()?, fields.next()?);
-            Some(!matches!(state, "Z" | "X") && member.parse() == Ok(group.as_raw_nonzero().get()))
+            // Other threads can go on when the main thread has ended.
+            let threads = fields.nth(14)?;
+            let ended = state == "X" || state == "Z" && matches!(threads, "0" | "1");
+            Some(!ended && member.parse() == Ok(group.as_raw_nonzero().get()))
         };
         std::fs::read_dir("/proc").is_ok_and(|entries| {
             entries.flatten().any(|entry| {

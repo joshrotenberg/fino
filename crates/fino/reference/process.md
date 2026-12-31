@@ -371,7 +371,7 @@ Options for `process.spawn`, `process.spawn_shell` and `process.pipeline`. An un
 
 - `cwd`: the working directory of the program. Default: the directory of the script's own process.
 - `env`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
-- `grace`: how long the program has to clean up when its scope ends or Fino does, in seconds, a number above 0 and at most 3600. SIGTERM comes first, and SIGKILL for what is left of its process group when the time is up. The whole script waits until the group has ended, and children stop one after the other. Ctrl-C does not cut the wait short. Default: none, which kills the group at once.
+- `grace`: how long the program has to clean up when its scope ends or Fino does, in seconds, a number above 0 and at most 3600. SIGTERM comes first, and SIGKILL for what is left of its process group when the time is up. The whole script waits until the group has ended, and children stop one after the other, except that all stages of a pipeline are asked at once. Ctrl-C does not cut the wait short. Default: none, which kills the group at once.
 
 ## type Child
 

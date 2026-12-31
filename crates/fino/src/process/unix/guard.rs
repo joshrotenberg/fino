@@ -44,6 +44,7 @@ pub(super) const RESERVED: i32 = -1;
 /// The guard gives killed groups about a second to go away.
 const KILL_ROUNDS: u32 = 500;
 const KILL_PAUSE_US: u32 = 2_000;
+const GRACE_PAUSE_US: u32 = 20_000;
 
 /// The guard's `argv[0]`. It leaves "fino" out, so that `pkill fino` and
 /// `pkill -f script.luau` do not kill the guard along with Fino.
@@ -328,12 +329,15 @@ unsafe fn watch(ended: RawFd, table: &Table) -> ! {
 }
 
 fn kill_groups(table: &Table) {
+    let free = |slot: &Slot| slot.group.load(Ordering::SeqCst) == FREE;
+    let used = table.iter().rposition(|slot| !free(slot));
+    let table = &table[..used.map_or(0, |last| last + 1)];
     let started = Instant::now();
     let mut killed_for = 0;
     let mut first = true;
     while killed_for < KILL_ROUNDS {
         let elapsed = started.elapsed().as_millis();
-        let (mut remain, mut waiting) = (false, false);
+        let (mut remain, mut waiting, mut killing) = (false, false, false);
         for slot in table {
             let group = slot.group.load(Ordering::SeqCst);
             if group <= 0 {
@@ -353,6 +357,7 @@ fn kill_groups(table: &Table) {
             if unsafe { libc::kill(-group, signal) } == 0 {
                 remain = true;
                 waiting |= in_grace;
+                killing |= !in_grace;
                 if signal == libc::SIGTERM {
                     // A stopped process handles SIGTERM once it goes on.
                     unsafe { libc::kill(-group, libc::SIGCONT) };
@@ -367,7 +372,13 @@ fn kill_groups(table: &Table) {
         first = false;
         killed_for += u32::from(!waiting);
         // SAFETY: only sleeps.
-        unsafe { libc::usleep(KILL_PAUSE_US) };
+        unsafe {
+            libc::usleep(if killing {
+                KILL_PAUSE_US
+            } else {
+                GRACE_PAUSE_US
+            })
+        };
     }
 }
 

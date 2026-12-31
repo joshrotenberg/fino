@@ -146,6 +146,13 @@ impl LiveChild {
         watches.exit = None;
     }
 
+    /// Begin the child's grace period before its turn to be stopped.
+    fn ask(&self) {
+        if let Some(child) = self.child.lock().unwrap().as_mut() {
+            child.ask();
+        }
+    }
+
     fn close(&self) -> mlua::Result<()> {
         // Closed on every return, or the terminal would not hang up.
         let mut terminal = self.terminal.lock().unwrap().take();
@@ -448,9 +455,17 @@ pub(in crate::process) fn spawn_pipeline(
     }
 
     // A partial launch leaves every started child owned by the Rust stack.
+    let mut stages = Vec::with_capacity(pending.len());
     for (handle, child) in pending {
+        stages.push(handle.clone());
         handle.attach(child);
     }
+    // Cleanup runs in reverse order, so this comes first. A stage can end by
+    // itself only when the one that writes to it ends too.
+    owner.register(move || {
+        stages.iter().for_each(LiveChild::ask);
+        Ok(())
+    })?;
     result.set_readonly(true);
     Ok(result)
 }

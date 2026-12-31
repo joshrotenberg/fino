@@ -402,9 +402,10 @@ until kill -0 -$helper 2>/dev/null; do :; done
 printf r >&3
 while :; do wait; done"#;
 
+/// Long, because Fino has to go on as soon as everything has ended.
 fn with_grace(start: &str) -> String {
     format!(
-        "local options = {{grace = 5}}\nlocal source = [==[{HELPED}]==]\n\
+        "local options = {{grace = 30}}\nlocal source = [==[{HELPED}]==]\n\
          local argv = {{\"/bin/sh\", \"-c\", source, \"sh\", fifo}}\n{start}"
     )
 }
@@ -438,8 +439,10 @@ fn a_grace_period_lets_children_clean_up_when_fino_ends() -> io::Result<()> {
             let mut fixture = Fixture::new()?;
             let mut fino = fixture.command(&with_grace(start))?.spawn()?;
             fixture.wait_for(b"r");
+            let started = Instant::now();
             signal(&fino, sent);
             fino.wait()?;
+            assert!(started.elapsed() < Duration::from_secs(15), "{case}");
             // Nobody reads the output of a killed Fino, so head fails there.
             fixture.wait_for(b"c");
             fixture.assert_no_child_left(&case);
@@ -467,11 +470,33 @@ fn a_grace_period_applies_to_a_deadline_and_a_cancelled_scope() -> io::Result<()
         ),
     ] {
         let mut fixture = Fixture::new()?;
+        let started = Instant::now();
         let output = fixture.command(&with_grace(start))?.output()?;
         assert!(output.status.success(), "{name}: {output:?}");
+        assert!(started.elapsed() < Duration::from_secs(15), "{name}");
         fixture.wait_for(b"rc");
         fixture.assert_no_child_left(name);
     }
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_stage_can_finish_when_its_input_ends() -> io::Result<()> {
+    let body = r#"local producer = "trap 'exit 0' TERM; echo line; while :; do sleep 0.05; done"
+local consumer = [==[exec 3>"$1"; trap "" TERM; read line; printf r >&3; cat; printf c >&3]==]
+task.scope(ctx, function(scope)
+    process.pipeline(ctx, scope, {
+        {"/bin/sh", "-c", producer}, {"/bin/sh", "-c", consumer, "sh", fifo},
+    }, {grace = 30})
+    scope.wait(0.5)
+end)"#;
+    let mut fixture = Fixture::new()?;
+    let started = Instant::now();
+    let output = fixture.command(body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert!(started.elapsed() < Duration::from_secs(15));
+    fixture.wait_for(b"rc");
+    fixture.assert_no_child_left("pipeline");
     Ok(())
 }
 
