@@ -38,6 +38,8 @@ struct Terminal {
     unread: VecDeque<u8>,
     /// Gone once Fino has hung up.
     line: Option<Line>,
+    /// What came from the line since the program began to end.
+    since_end: Option<usize>,
 }
 
 /// The controlling end of a child's terminal.
@@ -82,31 +84,53 @@ impl Terminal {
     }
 
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        match &mut self.line {
-            Some(line) if self.unread.is_empty() => line.file.read(buffer),
-            _ => self.unread.read(buffer),
+        if self.line.is_some() && self.unread.is_empty() {
+            self.take(buffer)
+        } else {
+            self.unread.read(buffer)
         }
+    }
+
+    fn take(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let Some(line) = &mut self.line else {
+            return Ok(0);
+        };
+        let count = line.file.read(buffer)?;
+        if let Some(taken) = &mut self.since_end {
+            *taken += count;
+        }
+        Ok(count)
     }
 
     /// Move unread output aside, for later reads, until `limit` bytes wait.
     fn keep(&mut self, limit: usize) {
-        let Some(line) = &mut self.line else {
-            return;
-        };
         let mut buffer = [0; PIPE_CHUNK];
         let before = self.unread.len();
         while self.unread.len() < limit {
             let room = PIPE_CHUNK.min(limit - self.unread.len());
-            match line.file.read(&mut buffer[..room]) {
+            match self.take(&mut buffer[..room]) {
                 Ok(count) if count > 0 => self.unread.extend(&buffer[..count]),
                 _ => break,
             }
         }
         // A task that waits for the terminal has nothing left to see there.
         if self.unread.len() > before
-            && let Some(watch) = &line.watch
+            && let Some(Line {
+                watch: Some(watch), ..
+            }) = &self.line
         {
             watch.retry();
+        }
+    }
+
+    /// Keep what a program that is ending has left on the line. That is a few
+    /// kilobytes at most. More can only come from another process that goes on
+    /// writing, and that one could hold up the end of the program for good.
+    fn keep_rest(&mut self) {
+        let taken = *self.since_end.get_or_insert(0);
+        self.keep(self.unread.len() + UNREAD_LIMIT.saturating_sub(taken));
+        if self.since_end >= Some(UNREAD_LIMIT) {
+            self.line = None;
         }
     }
 }
@@ -130,15 +154,7 @@ impl Master {
         };
         match relief {
             Relief::Keep => terminal.keep(UNREAD_LIMIT),
-            Relief::KeepRest => {
-                // The line holds a few kilobytes at most. More can only come
-                // from another process that goes on writing, and that one
-                // could hold up the end of the program for good.
-                terminal.keep(2 * UNREAD_LIMIT);
-                if terminal.unread.len() >= 2 * UNREAD_LIMIT {
-                    terminal.line = None;
-                }
-            }
+            Relief::KeepRest => terminal.keep_rest(),
             Relief::HangUp => *slot = None,
         }
     }
@@ -290,6 +306,7 @@ pub(in crate::process) fn spawn_pty(
             file,
             _held: held,
         }),
+        since_end: None,
     });
     let mut child = start(&launch, program, streams, Group::Session, OP, interrupt)
         .inspect_err(|_| *master.0.borrow_mut() = None)?;
