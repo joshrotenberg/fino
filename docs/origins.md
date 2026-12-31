@@ -2,7 +2,7 @@
 
 This page lists what ships in the `fino` binary: where each part comes from, why it is there, and what is planned for it.
 
-- **Standard library:** 38 modules, all written for Fino. 36 have a `@fino/` name. The other two, `@lune/fs` and `@lune/process`, copy the function names of the Lune runtime.
+- **Standard library:** all modules are written for Fino and have a `@fino/` name, except `@lune/fs` and `@lune/process`. Those two are also written for Fino, with the function names of the Lune runtime.
 - **Vendored code:** one source tree, the Luau type checker.
 - **Rust crates:** the Luau VM, SQLite, TLS, and the parsers behind most data formats.
 - **Lune and Lute:** Fino follows some of their names and behavior. Neither is a dependency.
@@ -72,7 +72,8 @@ This is the suggested rule for the name of a built-in module.
 | `@fino/io-types` | Luau | `@fino/io` | Stays. Scripts use it to name types |
 | `@fino/path-types` | Luau | `@fino/path` | Stays. Scripts use it to name types |
 | `@fino/sse-parser` | Rust | `@fino/sse` | Moves out of reach of scripts |
-| `@fino/task-core` | Rust | `@fino/task` | Stays. Scripts cannot import it already |
+| `@fino/task-channel` | Luau | `@fino/task` | Stays. Scripts already cannot import it |
+| `@fino/task-core` | Rust | `@fino/task` | Stays. Scripts already cannot import it |
 | `@fino/task-types` | Luau | `@fino/task` | Stays. Scripts use it to name types |
 
 ### Names from other runtimes
@@ -94,7 +95,7 @@ A copy in `vendor/` is updated by hand, so it is the last choice: no crate has t
 
 ## Rust crates
 
-These are the direct dependencies in [`crates/fino/Cargo.toml`](../crates/fino/Cargo.toml) and [`crates/fino-convert/Cargo.toml`](../crates/fino-convert/Cargo.toml), without those that only tests use. `Cargo.lock` has the versions and the crates below them. [How the license notices are made](../release/notice-draft/README.md)
+These are the direct dependencies in [`crates/fino/Cargo.toml`](../crates/fino/Cargo.toml) and [`crates/fino-convert/Cargo.toml`](../crates/fino-convert/Cargo.toml), without those that only tests use. `Cargo.lock` has the versions and the crates below them. [License notices](../release/notices)
 
 | Crates | Used for | Plan |
 | --- | --- | --- |
