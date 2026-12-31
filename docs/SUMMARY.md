@@ -70,4 +70,5 @@
 
 # Project
 
+- [Where the parts of Fino come from](origins.md)
 - [Work on Fino](guide/contributing.md)

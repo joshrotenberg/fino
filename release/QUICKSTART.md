@@ -18,3 +18,6 @@ The last two commands print `hello, Luau`. The task reads the included
 To run Fino from another directory, place the executable in a directory on
 your PATH. Keep `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE` and
 `THIRD-PARTY-NOTICES.txt` with your copy.
+
+The macOS executable is not notarized by Apple. If macOS refuses to open a
+copy that a browser downloaded, run `xattr -d com.apple.quarantine fino`.
