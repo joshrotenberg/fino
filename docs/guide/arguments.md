@@ -2,7 +2,7 @@
 
 A script gets its arguments, environment variables and input through `ctx` and `argv`. [Your first script](first-script.md) explains the lines at the top of each example.
 
-Every function, option and limit: [`host`](../reference/host.md), [`env`](../reference/env.md) and [`io`](../reference/io.md) in the module reference.
+Every function, option and limit: [`cli`](../reference/cli.md), [`host`](../reference/host.md), [`env`](../reference/env.md) and [`io`](../reference/io.md) in the module reference.
 
 ## Read positional arguments
 
@@ -50,61 +50,158 @@ fino repeat.luau tea many
 usage: fino repeat.luau TEXT COUNT
 ```
 
-## Parse flags
+## Parse options
 
-Fino has no flag parser, and it passes every argument after the script name through as written, `--help` included. A loop handles the common cases.
+`cli.parse` takes a table that describes the command line and returns a typed table. It prints help and errors, so the rest of the script only sees good values.
 
 <!-- sample: file=search.luau -->
 
 ```luau
 --!strict
--- fino: script
+local cli = require("@fino/cli")
 local host = require("@fino/host")
-local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local usage = "usage: fino search.luau [--ignore-case] [--limit N] TEXT"
-local ignore_case = false
-local limit = 10
-local words: {string} = {}
-
-local index = 1
-while index <= #argv do
-    local argument = argv[index]
-    if argument == "--help" then
-        print(usage)
-        return
-    elseif argument == "--ignore-case" then
-        ignore_case = true
-    elseif argument == "--limit" then
-        index += 1
-        limit = tonumber(argv[index]) or process.exit(ctx, 2, "--limit needs a number\n" .. usage)
-    elseif string.sub(argument, 1, 2) == "--" then
-        process.exit(ctx, 2, `unknown option {argument}\n{usage}`)
-    else
-        table.insert(words, argument)
-    end
-    index += 1
-end
-if #words ~= 1 then
-    process.exit(ctx, 2, usage)
-end
-print(words[1], ignore_case, limit)
+local args = cli.parse(ctx, argv, {
+    name = "search",
+    about = "Print the lines that contain TEXT.",
+    arguments = {
+        text = cli.string({help = "Text to find"}),
+        files = cli.list(cli.string({required = true, help = "Files to read"})),
+    },
+    options = {
+        ignore_case = cli.flag({short = "c", help = "Match upper and lower case"}),
+        limit = cli.integer({short = "n", default = 10, help = "Stop after this many lines"}),
+        format = cli.choice({text = "FILE:LINE", json = "One object per line"}, {default = "text", help = "Output"}),
+        since = cli.string({env = "SEARCH_SINCE", help = "Skip older files"}),
+    },
+})
+print(args.text, #args.files, args.ignore_case, args.limit, args.format, args.since)
 ```
 
 ```sh
-fino search.luau --limit 3 --ignore-case tea
+fino search.luau -cn3 --format=json tea a.txt b.txt
+fino search.luau tea a.txt --ignore-case
 fino search.luau --help
 ```
 
 <!-- sample: output -->
 
 ```text
-tea	true	3
-usage: fino search.luau [--ignore-case] [--limit N] TEXT
+tea	2	true	3	json	nil
+tea	1	true	10	text	nil
+Print the lines that contain TEXT.
+
+usage: search [OPTIONS] TEXT FILES...
+
+Arguments:
+  TEXT   Text to find
+  FILES  Files to read
+
+Options:
+  -c, --ignore-case    Match upper and lower case
+  -n, --limit LIMIT    Stop after this many lines [default: 10]
+      --format FORMAT  Output [default: text]
+                         json  One object per line
+                         text  FILE:LINE
+      --since SINCE    Skip older files [env: SEARCH_SINCE]
+  -h, --help           Print this help
 ```
 
-A plain `return` ends the script early with exit status 0. [Exit with a status](errors.md#exit-with-a-status) [Larger example](../../crates/fino/examples/cookbook/flags.luau)
+A wrong command line ends the script with status 2.
+
+<!-- sample: fails=2 -->
+
+```sh
+fino search.luau tea a.txt --limit many
+```
+
+<!-- sample: stderr -->
+
+```text
+search: --limit: expected a whole number, got 'many'
+usage: search [OPTIONS] TEXT FILES...
+try 'search --help'
+```
+
+`fino check` knows the type of each value. `args.limit` is a `number`, `args.format` is `"json" | "text"`, and `args.since` is `string?`, because it has no default. A misspelled `args.limt` is an error.
+
+- An argument is required unless it has `default` or `optional = true`. An option can be left out unless it has `required = true`.
+- Options can stand before, between and after arguments. `--` ends them, so `fino search.luau -- --help notes.txt` searches for `--help`.
+- A value that starts with `-` needs `=`, as in `--since=-3d`. A negative number does not.
+
+An app from `fino build` takes a leading `-i` for itself and [opens the prompt](build.md#source-and-bytecode). Give an option another short name if the script is to be built.
+
+Every function and setting: [`cli`](../reference/cli.md). [Larger example](../../crates/fino/examples/cookbook/flags.luau)
+
+## Add subcommands
+
+`commands` gives a script several commands, each with its own arguments and options. `args.command` holds the name of the chosen one and its values. Test the name to reach them.
+
+<!-- sample: file=journal.luau -->
+
+```luau
+--!strict
+local cli = require("@fino/cli")
+local host = require("@fino/host")
+local ctx, argv = host.arguments(...)
+
+local replay = cli.command({
+    about = "Print the last events",
+    arguments = {database = cli.string({help = "Journal file"})},
+    options = {limit = cli.integer({short = "n", default = 10, help = "How many events"})},
+})
+local import = cli.command({
+    about = "Add events from a JSON Lines file",
+    arguments = {
+        database = cli.string({help = "Journal file"}),
+        file = cli.string({help = "Events"}),
+    },
+})
+
+local function run_replay(args: cli.Args<typeof(replay)>)
+    print("replay", args.database, args.limit)
+end
+
+local args = cli.parse(ctx, argv, {
+    name = "journal",
+    about = "Read an agent journal.",
+    options = {verbose = cli.flag({short = "v", help = "Say what is happening"})},
+    commands = {replay = replay, import = import},
+})
+local command = args.command
+if command.name == "replay" then
+    run_replay(command.args)
+elseif command.name == "import" then
+    print("import", command.args.file, args.verbose)
+end
+```
+
+```sh
+fino journal.luau replay events.db -n 5
+fino journal.luau -v import events.db new.jsonl
+fino journal.luau --help
+```
+
+<!-- sample: output -->
+
+```text
+replay	events.db	5
+import	new.jsonl	true
+Read an agent journal.
+
+usage: journal [OPTIONS] COMMAND
+
+Commands:
+  replay  Print the last events
+  import  Add events from a JSON Lines file
+
+Options:
+  -v, --verbose  Say what is happening
+  -h, --help     Print this help
+```
+
+The options of the script itself come before the command. `fino journal.luau replay --help` prints the help of one command. Commands can have commands of their own.
 
 ## Read environment variables
 
