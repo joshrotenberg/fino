@@ -20,7 +20,7 @@ Some limits apply to every connection:
 
 - One call runs one statement. Two statements in one string raise an error.
 - `PRAGMA`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `ATTACH`, `DETACH`, `VACUUM` and `load_extension` raise an error. The `pragma_` functions, such as `pragma_table_info`, do too. Use `transaction` for transactions, `user_version` and `set_journal_mode` for these two settings, and read `sqlite_schema` to list tables.
-- A statement that changes data cannot return rows, so `RETURNING` does not work. Use `SELECT last_insert_rowid()` for the new id.
+- `INSERT`, `UPDATE` and `DELETE` with `RETURNING` run through `query`, which returns the rows. `execute` takes only statements without rows.
 - Foreign keys are enforced.
 - One statement takes at most 32766 parameters, and one string or blob holds at most 1000000000 bytes.
 - When another connection holds a lock, a statement waits up to 5 seconds and then raises `database is locked`. SQLite does not always wait: a transaction that has read and then writes, and `set_journal_mode`, can raise it at once. `busy_timeout` in `sqlite.OpenOptions` changes this time. The whole script waits, including other tasks. `sqlite.failure` recognises the error.
@@ -294,7 +294,28 @@ The functions that a connection and a transaction share. A function that takes `
 Parameters replace the `?` marks in the SQL, in order. Always pass data this way and not as part of the SQL text. `?1` uses the first parameter and can appear several times. A name such as `:id` also works, but its value still comes from the position: the first name in the statement takes the first parameter. The number of parameters must match exactly.
 
 - `execute(sql, parameters)`: runs one statement that returns no rows and returns the number of rows it inserted, updated or deleted. That number does not include rows changed by triggers or foreign keys. After a statement such as `CREATE TABLE` the number has no meaning: it can be the count of an earlier statement. Raises for a statement that returns rows, for a broken constraint and for any SQL error.
-- `query(sql, parameters)`: runs one statement that only reads, and returns all of its rows in memory. When nothing matches, `rows` is empty and `columns` is still filled. Add a `LIMIT` when the table may be large. Raises for a statement that changes data and for any SQL error.
+- `query(sql, parameters)`: runs one statement that returns rows, and returns all of them in memory. When nothing matches, `rows` is empty and `columns` is still filled. Add a `LIMIT` when the table may be large. The statement can be an `INSERT`, `UPDATE` or `DELETE` with `RETURNING`, for example to get the id of a new row. SQLite returns those rows in no fixed order. Such a statement takes effect as a whole: when it fails, when a deadline ends it or when a row cannot be read, all of its changes are undone and `query` raises an error. Raises for a write without `RETURNING` and for any SQL error.
+
+```luau features=sqlite
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+sqlite.with_open(ctx, ":memory:", function(db)
+    db:execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT)")
+    local added = db:query("INSERT INTO tasks (title) VALUES (?) RETURNING id", {"write docs"})
+    print("added", added.rows[1][1])
+    local removed = db:query("DELETE FROM tasks RETURNING id, title")
+    print("removed", removed.rows[1][1], removed.rows[1][2])
+end)
+```
+
+```text
+added	1
+removed	1	write docs
+```
 
 ## type Connection
 
@@ -351,7 +372,7 @@ A running transaction. It stops working when its callback ends.
 
 A connection that can only read, from `with_read_only` and the `validate` callback of `with_owned_file`.
 
-- `query(sql, parameters)`: works as `Statements.query` does.
+- `query(sql, parameters)`: works as `Statements.query` does, but raises for every statement that changes data, also with `RETURNING`.
 - `user_version`: returns the schema version, as `Connection.user_version` does.
 - `journal_mode`: returns the journal mode, as `Connection.journal_mode` does.
 
