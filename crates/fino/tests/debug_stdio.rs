@@ -472,3 +472,66 @@ fn closing_the_command_pipe_interrupts_running_luau() {
     client.event("terminated");
     client.close();
 }
+
+#[test]
+fn an_uncaught_table_reports_its_message_and_the_line_that_raised_it() {
+    let project = tempfile::tempdir().unwrap();
+    let source = project.path().join("refuse.luau");
+    let value = "setmetatable({}, {__tostring = function() return 'refused' end})";
+    for (first, call, continues) in [
+        (
+            "-- fino: script",
+            "task.with_timeout(ctx, 60, refuse)",
+            false,
+        ),
+        ("-- no marker", "task.with_timeout(ctx, 60, refuse)", false),
+        (
+            "-- fino: script",
+            "task.scope(ctx, function() task.with_timeout(ctx, 60, refuse) end)",
+            true,
+        ),
+        ("-- fino: script", "refuse()", true),
+    ] {
+        fs::write(
+            &source,
+            format!(
+                "{first}\n\
+                 local task = require('@fino/task')\n\
+                 local ctx = ...\n\
+                 local function refuse()\n\
+                 error({value})\n\
+                 end\n\
+                 {call}\n"
+            ),
+        )
+        .unwrap();
+        let mut client = Client::start(fino(), project.path());
+        client.initialize();
+        if continues {
+            client.request(
+                "setBreakpoints",
+                json!({"source": {"path": source}, "breakpoints": [{"line": 7}]}),
+            );
+        }
+        client.request("configurationDone", json!({}));
+        client.request("launch", json!({"program": source}));
+        if continues {
+            let stopped = client.event("stopped");
+            client.request("continue", json!({"threadId": stopped["threadId"]}));
+        }
+        let output = client.event("output");
+        assert_eq!(output["category"], "stderr", "{output}");
+        let text = output["output"].as_str().unwrap();
+        assert!(
+            text.starts_with("runtime error: refused\nstack traceback:\n"),
+            "{text}"
+        );
+        for line in ["refuse.luau:5: in function", "refuse.luau:7: in function"] {
+            assert!(text.contains(line), "{call}: {line:?} in\n{text}");
+        }
+        assert_eq!(client.event("exited")["exitCode"], 1);
+        client.event("terminated");
+        client.request("disconnect", json!({}));
+        client.close();
+    }
+}

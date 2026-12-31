@@ -191,6 +191,38 @@ return run(...)
     }
 
     #[test]
+    fn session_and_progress_callbacks_raise_the_original_value()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let lua = Lua::new();
+        let interrupt = InterruptHandle::default();
+        let ctx = lua.create_table()?;
+        fino::mcp::install(&lua, &ctx, interrupt.clone())?;
+        let source = r#"
+local ctx, runner, peer, marker = ...
+local mcp = require("@fino/mcp")
+local server = {command = runner, args = {peer, marker}}
+local refusal = {code = "x"}
+local ok, err = pcall(mcp.with_stdio, ctx, server, function() error(refusal) end)
+assert(not ok and rawequal(err, refusal), "session callback")
+
+local inner = nil
+ok, err = pcall(mcp.with_stdio, ctx, server, function(client)
+    local _
+    _, inner = pcall(client.call_tool, "burst", {})
+    error(inner)
+end, {on_progress = function() error(refusal) end})
+assert(rawequal(inner, refusal), "progress callback")
+assert(not ok and rawequal(err, refusal), "progress callback outside the session")
+"#;
+        let main = fino::load_inline(&lua, fino::InlineLanguage::Luau, source)?;
+        let marker = root.path().join("marker");
+        interrupt
+            .run(|| main.call::<()>((&ctx, FINO, peer().to_str(), marker.to_str().unwrap())))?;
+        Ok(())
+    }
+
+    #[test]
     fn stdio_obeys_host_deadline_and_interrupt_and_reaps_before_vm_reuse()
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;

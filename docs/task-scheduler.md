@@ -22,7 +22,7 @@ end)
 - `wait(seconds?)` yields the current task and returns the elapsed time in seconds when it resumes. An omitted duration queues the continuation for the next turn.
 - Each scheduled callback has a `cancel()` handle. It closes queued or suspended work and returns whether it cancelled anything. `scope.cancel()` requests cancellation of everything owned by the scope. The current callback can return or yield with `wait()`, and the scheduler rejects new work in that scope.
 - `task.channel(scope)` hands values from one task to another, and its `next(timeout?, accept?)` waits for one with a limit and a filter. [task.channel](reference/task.md#taskchannel)
-- An uncaught callback error aborts the scope and closes pending work. Errors from an immediate `spawn` can be caught by its caller. A later scope starts with a new queue in the same VM. The CLI's task clock uses the same interrupt handle as the runner and reports Ctrl-C through the existing evaluation interruption path.
+- An uncaught callback error aborts the scope and closes pending work. Errors from an immediate `spawn` can be caught by its caller. A raised table leaves `task.scope` and `task.with_timeout` as the same table. A later scope starts with a new queue in the same VM. The CLI's task clock uses the same interrupt handle as the runner and reports Ctrl-C through the existing evaluation interruption path.
 
 ## Test with a host clock
 

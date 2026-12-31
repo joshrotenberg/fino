@@ -587,7 +587,7 @@ fn load_parsed(
         let value = match run_args {
             Some(mut args) if luau => {
                 args.push_front(Value::Table(records[0].clone()));
-                run_entry.call(args)?
+                crate::call(lua, &run_entry, args)?
             }
             _ => load_module.call(&records[0])?,
         };
