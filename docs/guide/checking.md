@@ -150,7 +150,7 @@ fino check pause.luau
 <!-- sample: stderr -->
 
 ```text
-pause.luau:7:35: TypeError: Unknown option 'timeout_ms'. Did you mean 'timeout'? Accepted options: cwd, env, input, max_output, stderr, stdout, timeout
+pause.luau:7:35: TypeError: Unknown option 'timeout_ms'. Did you mean 'timeout'? Accepted options: cwd, env, grace, input, max_output, stderr, stdout, timeout
 ...
 ```
 
