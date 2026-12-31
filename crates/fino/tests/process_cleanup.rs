@@ -390,3 +390,209 @@ fn sigterm_ends_a_repl_with_or_without_an_evaluation() -> io::Result<()> {
     }
     Ok(())
 }
+
+/// A program with a helper in another process group, which only the program
+/// itself can stop. It does so on SIGTERM, after writing more than a pipe holds.
+/// A program in a terminal gets SIGHUP too when Fino is killed.
+/// It reports `r` once the helper has left the group.
+const HELPED: &str = r#"exec 3>"$1"
+perl -e 'setpgrp(0, 0); exec "/bin/sleep", "60"' & helper=$!
+trap 'head -c 200000 /dev/zero; kill $helper; printf c >&3; exit 0' TERM HUP
+until kill -0 -$helper 2>/dev/null; do :; done
+printf r >&3
+while :; do wait; done"#;
+
+/// Long, because Fino has to go on as soon as everything has ended.
+fn with_grace(start: &str) -> String {
+    format!(
+        "local options = {{grace = 30}}\nlocal source = [==[{HELPED}]==]\n\
+         local argv = {{\"/bin/sh\", \"-c\", source, \"sh\", fifo}}\n{start}"
+    )
+}
+
+/// `/bin/sh` ends at SIGTERM. The program that it runs cleans up.
+const NESTED: &str =
+    r#"process.shell(ctx, '/bin/sh -c "$1" sh "$2"; true', {source, fifo}, options)"#;
+
+const GRACEFUL: [(&str, &str); 5] = [
+    ("nested shell", NESTED),
+    ("shell", "process.shell(ctx, source, {fifo}, options)"),
+    (
+        "spawn",
+        "task.scope(ctx, function(scope) process.spawn(ctx, scope, argv, options).wait() end)",
+    ),
+    (
+        "pipeline",
+        "task.scope(ctx, function(scope) process.pipeline(ctx, scope, {argv}, options).wait() end)",
+    ),
+    (
+        "spawn_pty",
+        "task.scope(ctx, function(scope) process.spawn_pty(ctx, scope, argv, options).wait() end)",
+    ),
+];
+
+#[test]
+fn a_grace_period_lets_children_clean_up_when_fino_ends() -> io::Result<()> {
+    for (name, start) in GRACEFUL {
+        for sent in [Signal::TERM, Signal::KILL] {
+            let case = format!("{name} {sent:?}");
+            let mut fixture = Fixture::new()?;
+            let mut fino = fixture.command(&with_grace(start))?.spawn()?;
+            fixture.wait_for(b"r");
+            let started = Instant::now();
+            signal(&fino, sent);
+            fino.wait()?;
+            assert!(started.elapsed() < Duration::from_secs(15), "{case}");
+            // Nobody reads the output of a killed Fino, so head fails there.
+            fixture.wait_for(b"c");
+            fixture.assert_no_child_left(&case);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_grace_period_applies_to_a_deadline_and_a_cancelled_scope() -> io::Result<()> {
+    let nested = format!("options.timeout = 2\nassert(not pcall(function() {NESTED} end))");
+    for (name, start) in [
+        ("nested timeout", nested.as_str()),
+        (
+            "timeout",
+            "options.timeout = 2\n\
+             local ok, failure = pcall(process.shell, ctx, source, {fifo}, options)\n\
+             assert(not ok and string.find(tostring(failure), \"timeout\", 1, true))",
+        ),
+        (
+            "cancel",
+            "task.scope(ctx, function(scope)\n\
+             process.spawn(ctx, scope, argv, options)\n\
+             scope.wait(2)\nscope.cancel()\nend)",
+        ),
+    ] {
+        let mut fixture = Fixture::new()?;
+        let started = Instant::now();
+        let output = fixture.command(&with_grace(start))?.output()?;
+        assert!(output.status.success(), "{name}: {output:?}");
+        assert!(started.elapsed() < Duration::from_secs(15), "{name}");
+        fixture.wait_for(b"rc");
+        fixture.assert_no_child_left(name);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pipeline_stage_can_finish_when_its_input_ends() -> io::Result<()> {
+    // The first stage ends once its input does and its errors are read.
+    let body = r#"local producer = [==[trap 'head -c 200000 /dev/zero >&2; cat; exit 0' TERM
+echo line; while :; do sleep 0.05; done]==]
+local consumer = [==[exec 3>"$1"; trap "" TERM; read line; printf r >&3
+echo ready; cat; printf c >&3]==]
+task.scope(ctx, function(scope)
+    local pipeline = process.pipeline(ctx, scope, {
+        {"/bin/sh", "-c", producer}, {"/bin/sh", "-c", consumer, "sh", fifo},
+    }, {grace = 30})
+    assert(pipeline.read_stdout() == "ready\n")
+end)"#;
+    let mut fixture = Fixture::new()?;
+    let started = Instant::now();
+    let output = fixture.command(body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert!(started.elapsed() < Duration::from_secs(15));
+    fixture.wait_for(b"rc");
+    fixture.assert_no_child_left("pipeline");
+    Ok(())
+}
+
+#[test]
+fn a_child_that_ignores_sigterm_is_killed_after_the_grace_period() -> io::Result<()> {
+    let source = "trap \\\"\\\" TERM; exec 3>$1; printf r >&3; while :; do sleep 0.1; done";
+    let run = format!("process.shell(ctx, \"{source}\", {{fifo}}, {{timeout = 0.3, grace = 0.5}})");
+
+    let mut fixture = Fixture::new()?;
+    let body = format!("assert(not pcall(function() {run} end))");
+    let started = Instant::now();
+    let output = fixture.command(&body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert!(started.elapsed() >= Duration::from_millis(800));
+    fixture.wait_for(b"r");
+    fixture.assert_no_child_left("deadline");
+
+    // The guard keeps to the same period.
+    let mut fixture = Fixture::new()?;
+    let mut fino = fixture
+        .command(&run.replace("timeout = 0.3, ", ""))?
+        .spawn()?;
+    fixture.wait_for(b"r");
+    let started = Instant::now();
+    signal(&fino, Signal::KILL);
+    fino.wait()?;
+    fixture.assert_no_child_left("guard");
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    Ok(())
+}
+
+#[test]
+fn an_invalid_grace_period_is_rejected() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let body = r#"for _, grace in {0, -1, 0 / 0, 3601, "1"} :: {any} do
+    local ok, failure = pcall(process.run, ctx, {"true"}, {grace = grace})
+    assert(not ok and string.find(tostring(failure), "grace must be", 1, true), tostring(failure))
+end"#;
+    let output = fixture.command(body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    Ok(())
+}
+
+#[test]
+fn a_second_sigterm_leaves_the_rest_of_the_grace_period() -> io::Result<()> {
+    let source = r#"exec 3>"$1"; trap 'printf t >&3' TERM; printf r >&3
+while :; do sleep 0.05; done"#;
+    let mut fixture = Fixture::new()?;
+    let mut fino = fixture
+        .command(&format!(
+            "process.shell(ctx, [==[{source}]==], {{fifo}}, {{grace = 2}})"
+        ))?
+        .spawn()?;
+    fixture.wait_for(b"r");
+    let started = Instant::now();
+    signal(&fino, Signal::TERM);
+    fixture.wait_for(b"t");
+    thread::sleep(Duration::from_millis(1_200));
+    signal(&fino, Signal::TERM);
+    assert_eq!(fino.wait()?.code(), Some(143));
+    assert!(started.elapsed() < Duration::from_millis(1_900));
+    let mut seen = Vec::new();
+    while let Err(error) = fixture.witness.read_to_end(&mut seen) {
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(started.elapsed() < LIMIT);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(seen, b"", "SIGTERM came twice");
+    assert!(started.elapsed() >= Duration::from_millis(1_900));
+    assert!(started.elapsed() < Duration::from_millis(3_000));
+    Ok(())
+}
+
+#[test]
+fn a_terminal_with_a_grace_period_hangs_up_when_its_scope_ends() -> io::Result<()> {
+    let mut fixture = Fixture::new()?;
+    // The background program ends through the hangup. The handle stays in use.
+    let body = r#"local source = 'exec 3>"$1"; /bin/sleep 60 & printf r >&3; exit 0'
+local terminal
+task.scope(ctx, function(scope)
+    terminal = process.spawn_pty(ctx, scope, {"/bin/sh", "-c", source, "sh", fifo}, {grace = 5})
+    terminal.wait()
+end)
+print("closed")
+io.read_line(ctx)
+print(terminal.pid)"#;
+    let mut fino = fixture.command(body)?.stdin(Stdio::piped()).spawn()?;
+    let mut line = String::new();
+    BufReader::new(fino.stdout.take().unwrap()).read_line(&mut line)?;
+    assert_eq!(line, "closed\n");
+    fixture.wait_for(b"r");
+    fixture.assert_no_child_left("terminal");
+    drop(fino.stdin.take());
+    fino.wait()?;
+    Ok(())
+}

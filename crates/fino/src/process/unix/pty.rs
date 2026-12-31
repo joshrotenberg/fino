@@ -15,7 +15,7 @@ use rustix::{
 };
 
 use super::{
-    PIPE_CHUNK, Relief, command,
+    DRAIN_CHUNKS, PIPE_CHUNK, Relief, command,
     launch::{Group, Stdio},
     live::{LiveChild, io_error, start, would_retry},
 };
@@ -133,6 +133,16 @@ impl Terminal {
             self.line = None;
         }
     }
+
+    fn discard(&mut self) {
+        let mut buffer = [0; PIPE_CHUNK];
+        // A program that never stops writing must not hold up the caller.
+        for _ in 0..DRAIN_CHUNKS {
+            if !matches!(self.take(&mut buffer), Ok(1..)) {
+                break;
+            }
+        }
+    }
 }
 
 impl Master {
@@ -155,6 +165,7 @@ impl Master {
         match relief {
             Relief::Keep => terminal.keep(UNREAD_LIMIT),
             Relief::KeepRest => terminal.keep_rest(),
+            Relief::Discard => terminal.discard(),
             Relief::HangUp => *slot = None,
         }
     }
@@ -295,7 +306,6 @@ pub(in crate::process) fn spawn_pty(
         Stdio::File(slave.try_clone().map_err(terminal_error)?.into()),
         Stdio::File(slave.into()),
     ];
-    let program = &request.argv[0];
     let watch = Watch::new(&file, Direction::Both);
     let signals = watch.as_ref().map(|it| (it.readable(), it.writable()));
     // The child needs it in place when it is dropped after an error below.
@@ -308,7 +318,7 @@ pub(in crate::process) fn spawn_pty(
         }),
         since_end: None,
     });
-    let mut child = start(&launch, program, streams, Group::Session, OP, interrupt)
+    let mut child = start(&launch, &request, streams, Group::Session, OP, interrupt)
         .inspect_err(|_| *master.0.borrow_mut() = None)?;
     let terminal = master.clone();
     child.terminal = Some(Box::new(move |relief| terminal.relieve(relief)));

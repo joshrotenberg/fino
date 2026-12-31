@@ -7,6 +7,7 @@ export type StreamMode = "capture" | "inherit"
 export type RunOptions = {
     cwd: string?,
     env: {[string]: string | false}?,
+    grace: number?,
     input: string?,
     max_output: number?,
     timeout: number?,
@@ -29,6 +30,7 @@ export type Context = {
 export type SpawnOptions = {
     cwd: string?,
     env: {[string]: string | false}?,
+    grace: number?,
 }
 export type ExitStatus = {
     success: boolean,
@@ -85,6 +87,7 @@ export type Pipeline = {
 export type PtyOptions = {
     cwd: string?,
     env: {[string]: string | false}?,
+    grace: number?,
     rows: number?,
     columns: number?,
 }

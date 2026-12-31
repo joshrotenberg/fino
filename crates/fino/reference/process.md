@@ -12,7 +12,7 @@ Runs a program, waits for it to exit and returns the result. By default it captu
 
 Raises when the program cannot be started, passes a limit or runs out of time. The text of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
 
-- `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
+- `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`. An executable file that the system does not recognize, such as a script without a `#!` line, is run with `/bin/sh`.
 - `timeout`: the `timeout` option ran out.
 - `output-limit`: the captured output passed `max_output`. The output captured so far is lost.
 - `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited.
@@ -346,6 +346,7 @@ Options for `process.run` and `process.shell`. An unknown key raises an error.
 
 - `cwd`: the working directory of the program. Default: the directory of the script's own process.
 - `env`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
+- `grace`: how long the program has to clean up, in seconds, a number above 0 and at most 3600. When Fino stops the program, it sends SIGTERM to the program's process group first, and SIGKILL to what is left of the group when the time is up. It goes on as soon as the whole group has ended. The script waits meanwhile, so a call with a `timeout` can take that much longer. It also applies when Fino itself ends. Default: none, which kills the group at once.
 - `input`: the bytes to send to standard input, up to 16 MiB. Default: empty.
 - `max_output`: the most bytes to capture from both streams together, from 1 to 16777216. Default 1048576, which is 1 MiB.
 - `timeout`: the time limit in seconds, a number above 0. Fractions are allowed. Default: none.
@@ -370,6 +371,7 @@ Options for `process.spawn`, `process.spawn_shell` and `process.pipeline`. An un
 
 - `cwd`: the working directory of the program. Default: the directory of the script's own process.
 - `env`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
+- `grace`: how long the program has to clean up when its scope ends or Fino does, in seconds, a number above 0 and at most 3600. SIGTERM comes first, and SIGKILL for what is left of its process group when the time is up. The whole script waits until the group has ended, and children stop one after the other, except that all stages of a pipeline are asked at once. Ctrl-C does not cut the wait short. Default: none, which kills the group at once.
 
 ## type Child
 
@@ -401,6 +403,7 @@ Options for `process.spawn_pty`.
 
 - `cwd`: the working directory of the program. Default: the directory of the script's own process.
 - `env`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
+- `grace`: how long the program has to clean up, as in `SpawnOptions`. A program also gets the hangup signal `HUP` when Fino is killed, because its terminal closes. Default: none.
 - `rows`: the height of the terminal, from 1 to 65535. Default 24.
 - `columns`: the width of the terminal, from 1 to 65535. Default 80.
 

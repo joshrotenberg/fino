@@ -335,3 +335,106 @@ fn a_failed_dependency_stops_later_initializers_and_groups_take_no_arguments() {
     assert_success(&success);
     assert_eq!(lf(&success.stdout), b"first\ninitializer\nlater\n");
 }
+
+#[test]
+fn a_plain_script_runs_once_for_each_task_that_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(
+        dir.join("fino.toml"),
+        "version = 1\n[tasks.first]\nfile = 'plain.luau'\n\
+         [tasks.second]\nfile = 'plain.luau'\ndepends = ['first']\n\
+         [tasks.named]\nfile = 'plain.luau'\ntask = 'named'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("plain.luau"),
+        "local ctx, argv = ...\nprint(type(ctx), argv and #argv)",
+    )
+    .unwrap();
+
+    let output = run(dir, &["tasks", "run", "second", "a", "b"]);
+    assert_success(&output);
+    assert_eq!(lf(&output.stdout), b"table\t0\ntable\t2\n");
+
+    // A named task is an export, so its file is a module.
+    let named = run(dir, &["tasks", "run", "named"]);
+    assert_error(&named, "expected a module export table, got nil");
+    assert_eq!(lf(&named.stdout), b"nil\tnil\n");
+}
+
+/// Prints what it finds in `...` whenever its chunk runs.
+const TOOL: &str = r#"local ctx, argv = ...
+print("load", type(ctx), argv and table.concat(argv, "|"))
+return {main = function(_, given) print("main", table.concat(given, "|")) end}"#;
+
+fn tool_project(dir: &Path) {
+    for (name, source) in [
+        ("tool", TOOL),
+        ("shared", "return {}"),
+        ("before", "require('./shared').tool = require('./tool')"),
+        (
+            "after",
+            "print('same', require('./tool') == require('./shared').tool)",
+        ),
+        ("cycle", "require('./back')"),
+        ("back", "return require('./cycle')"),
+    ] {
+        fs::write(dir.join(format!("{name}.luau")), source).unwrap();
+    }
+    fs::write(
+        dir.join("fino.toml"),
+        "version = 1\n[tasks.before]\nfile = 'before.luau'\n\
+         [tasks.required]\nfile = 'tool.luau'\ndepends = ['before']\n\
+         [tasks.after]\nfile = 'after.luau'\ndepends = ['required']\n\
+         [tasks.a]\nfile = 'tool.luau'\n\
+         [tasks.b]\nfile = 'tool.luau'\ndepends = ['a']\n\
+         [tasks.load]\nfile = 'before.luau'\ndepends = ['a']\n\
+         [tasks.cycle]\nfile = 'cycle.luau'\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_task_script_that_returns_a_table_gets_the_values_of_its_own_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    tool_project(dir);
+
+    // Another task has already loaded the file as a module.
+    let required = run(dir, &["tasks", "run", "required", "x", "y"]);
+    assert_success(&required);
+    assert_eq!(
+        lf(&required.stdout),
+        b"load\tnil\tnil\nload\ttable\tx|y\nmain\tx|y\n"
+    );
+    // Another task has already run the file.
+    let twice = run(dir, &["tasks", "run", "b", "x"]);
+    assert_success(&twice);
+    assert_eq!(
+        lf(&twice.stdout),
+        b"load\ttable\t\nmain\t\nload\ttable\tx\nmain\tx\n"
+    );
+}
+
+#[test]
+fn a_run_leaves_the_module_of_its_file_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    tool_project(dir);
+
+    // A later `require` gets the table that the first one got.
+    let after = run(dir, &["tasks", "run", "after"]);
+    assert_success(&after);
+    assert_eq!(
+        lf(&after.stdout),
+        b"load\tnil\tnil\nload\ttable\t\nmain\t\nsame\ttrue\n"
+    );
+    // The first `require` after a run loads the module, without values.
+    let load = run(dir, &["tasks", "run", "load"]);
+    assert_success(&load);
+    assert_eq!(lf(&load.stdout), b"load\ttable\t\nmain\t\nload\tnil\tnil\n");
+
+    let cycle = run(dir, &["tasks", "run", "cycle"]);
+    assert_error(&cycle, "cyclic import: ");
+}

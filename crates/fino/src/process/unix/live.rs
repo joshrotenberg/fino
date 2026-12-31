@@ -16,6 +16,7 @@ use std::{
     process::{ChildStdout, Command},
     rc::Rc,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use mlua::{AnyUserData, Error, ErrorContext, Function, Lua, LuaString, Table, Value};
@@ -138,25 +139,41 @@ impl LiveChild {
         watches.exit = None;
     }
 
+    /// Begin the child's grace period before its turn to be stopped.
+    fn ask(&self) {
+        *self.watches.borrow_mut() = Watches::default();
+        if let Some(child) = self.child.lock().unwrap().as_mut() {
+            child.child.stdin.take();
+            child.ask();
+        }
+    }
+
+    /// See [`OwnedChild::ending`].
+    fn ending(&self) -> Option<Duration> {
+        self.child.lock().unwrap().as_mut()?.ending()
+    }
+
     fn close(&self) -> mlua::Result<()> {
         *self.watches.borrow_mut() = Watches::default();
         let Some(mut child) = self.child.lock().unwrap().take() else {
             return Ok(());
         };
         child.child.stdin.take();
-        child.child.stdout.take();
-        child.child.stderr.take();
         if child.reaped {
             return Ok(());
         }
-        let killed = child
-            .kill()
+        let stopped = child
+            .stop(|| ())
             .map_err(|error| io_error(self.operation, error));
+        // Nobody reads from here on. A child that could not be killed, as one
+        // of another user, would wait for that when it writes.
+        child.child.stdout.take();
+        child.child.stderr.take();
         let waited = child
             .wait()
             .map(|_| ())
             .map_err(|error| io_error(self.operation, error));
-        match (killed, waited) {
+        match (stopped, waited) {
             (Err(error), Err(reap)) => Err(error.context(format!("reap: {reap}"))),
             (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
             (Ok(()), Ok(())) => Ok(()),
@@ -369,8 +386,14 @@ pub(in crate::process) fn spawn(
         command(&request).map_err(|error| Error::external(error.for_operation(operation)))?;
     let handle = LiveChild::register(&owner, operation)?;
     let streams = [Stdio::Piped, Stdio::Piped, Stdio::Piped];
-    let program = &request.argv[0];
-    let child = start(&command, program, streams, Group::Own, operation, interrupt)?;
+    let child = start(
+        &command,
+        &request,
+        streams,
+        Group::Own,
+        operation,
+        interrupt,
+    )?;
     let result = handle.prepare(lua, &child)?;
     handle.attach(child);
     Ok(result)
@@ -378,17 +401,19 @@ pub(in crate::process) fn spawn(
 
 pub(super) fn start(
     command: &Command,
-    program: &str,
+    request: &Request,
     streams: [Stdio; 3],
     group: Group,
     operation: Operation,
     interrupt: &InterruptHandle,
 ) -> mlua::Result<OwnedChild> {
     interrupt.check()?;
-    launch::spawn(command, streams, group)
-        .map(OwnedChild::new)
+    launch::spawn(command, streams, group, request.grace)
+        .map(|child| OwnedChild::new(child, request.grace))
         .map_err(|error| {
-            Error::external(ProcessError::launch(command, program, error).for_operation(operation))
+            Error::external(
+                ProcessError::launch(command, &request.argv[0], error).for_operation(operation),
+            )
         })
 }
 
@@ -412,8 +437,7 @@ pub(in crate::process) fn spawn_pipeline(
         });
         let streams = [stdin, Stdio::Piped, Stdio::Piped];
         let handle = LiveChild::register(&owner, operation)?;
-        let program = &request.argv[0];
-        let mut child = start(&command, program, streams, Group::Own, operation, interrupt)
+        let mut child = start(&command, request, streams, Group::Own, operation, interrupt)
             .map_err(|error| error.context(format!("pipeline stage {}", index + 1)))?;
         if index + 1 < requests.len() {
             // Hand off the blocking pipe before configuring the host-facing ends.
@@ -424,9 +448,21 @@ pub(in crate::process) fn spawn_pipeline(
     }
 
     // A partial launch leaves every started child owned by the Rust stack.
+    let mut stages = Vec::with_capacity(pending.len());
     for (handle, child) in pending {
+        stages.push(handle.clone());
         handle.attach(child);
     }
+    // Cleanup runs in reverse order, so this comes first. A stage can end by
+    // itself only when the one that writes to it ends too, so all of them use
+    // the same time.
+    owner.register(move || {
+        stages.iter().for_each(LiveChild::ask);
+        while let Some(pause) = stages.iter().filter_map(LiveChild::ending).min() {
+            std::thread::sleep(pause);
+        }
+        Ok(())
+    })?;
     result.set_readonly(true);
     Ok(result)
 }
