@@ -57,7 +57,7 @@ The launcher writes one complete JSON line to stdout and then exits with the sta
 | 124 | The deadline expired. |
 | 1 | Another provider or protocol error occurred. |
 
-Anticipated errors are reported through the JSON result with no traceback. The deadline covers the provider process and its pipes. The Unix fixtures verify direct-child cleanup on timeout. Process-tree cleanup remains pending for descendants and for Fino termination. [#271](https://github.com/joshrotenberg/fino/issues/271) · [#310](https://github.com/joshrotenberg/fino/issues/310)
+Anticipated errors are reported through the JSON result with no traceback. The deadline covers the provider process and its pipes. On Linux and macOS, Fino cleans up the provider's process group on timeout and when Fino receives SIGTERM, including when the direct provider has exited and a descendant still holds a pipe open. SIGTERM ends the launcher with status 143. A descendant that leaves the provider's process group is outside this cleanup. [#323](https://github.com/joshrotenberg/fino/pull/323)
 
 ## Verify with fixtures
 
@@ -71,4 +71,4 @@ target/debug/fino check "$runner/verify.luau"
 target/debug/fino "$runner/verify.luau" "$PWD/target/debug/fino" "$PWD/$runner"
 ```
 
-The last command prints `agent runner fixtures passed for source and standalone`. It checks the launcher exit statuses and JSON fields for both protocols, including malformed requests and streams, oversized stdout, partial text retained on fractional deadlines, and direct-child cleanup. Both entry points use deterministic shell fixtures and synthetic input.
+The last command prints `agent runner fixtures passed for source and standalone`. It checks the launcher exit statuses and JSON fields for both protocols, including malformed requests and streams, oversized stdout, partial text retained on fractional deadlines, and direct-child cleanup. For each provider and entry point, a FIFO witnesses descendant cleanup after a timeout, after the direct provider has exited, and after a SIGTERM sent to the launcher started by the verifier. Both entry points use deterministic shell fixtures and synthetic input.

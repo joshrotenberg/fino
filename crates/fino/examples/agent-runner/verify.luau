@@ -90,12 +90,59 @@ local function verify(command: {string}, dir: string)
     end
 end
 
+local function verifyLifecycle(command: {string})
+    for _, provider in {"claude", "codex"} do
+        for _, mode in {"timeout-tree", "timeout-after-exit", "term-tree"} do
+            task.with_timeout(ctx, 10, function()
+                task.scope(ctx, function(scope)
+                    local dir = fs.temp_dir(ctx, scope, "/tmp")
+                    local label = provider .. " " .. mode
+                    local fifo = process.run(ctx, {"/usr/bin/mkfifo", "witness"}, {cwd = dir, timeout = 2})
+                    assert(fifo.success, label .. ": " .. (fifo.stderr or "mkfifo failed"))
+                    local witness = process.spawn(ctx, scope, {"/bin/cat", "witness"}, {cwd = dir})
+                    fs.write(ctx, path.join(ctx, dir, "request.json"), json.encode({
+                        provider = provider, prompt = mode, executable = fixture, cwd = dir,
+                        timeout = if mode == "term-tree" then 15 else 2,
+                    }))
+                    local args = table.clone(command)
+                    table.insert(args, "request.json")
+
+                    if mode == "term-tree" then
+                        local runner = process.spawn(ctx, scope, args, {cwd = dir})
+                        assert(witness.read_stdout(1) == "r", label .. ": fixture never became ready")
+                        assert(runner.signal("TERM"), label .. ": could not signal fixture runner")
+                        local exited = runner.wait()
+                        assert(exited.status == 143 and exited.signal == nil, label .. ": expected a clean exit with status 143")
+                    else
+                        local result = process.run(ctx, args, {cwd = dir, timeout = 7, max_output = 65536})
+                        assert(result.status == 124 and result.stderr == "", label .. ": expected launcher status 124")
+                        local line = assert((result.stdout or ""):match("^([^\n]+)\n$"),
+                            label .. ": expected one complete JSON line")
+                        local value = json.decode(line) :: {[string]: unknown}
+                        assert(value.provider == provider and value.status == "timeout" and value.text == "partial answer"
+                            and value.error == "deadline_exceeded", label .. ": " .. line)
+                    end
+
+                    if mode ~= "term-tree" then
+                        assert(witness.read_stdout(1) == "r", label .. ": fixture never became ready")
+                    end
+                    -- EOF proves every writer closed, even when the system has not reaped an orphan yet.
+                    assert(witness.read_stdout(1) == nil and witness.wait().success,
+                        label .. ": expected the witness to close")
+                end)
+            end)
+        end
+    end
+end
+
 task.scope(ctx, function(scope)
     local dir = fs.temp_dir(ctx, scope, "/tmp")
     verify({fino, source}, dir)
+    verifyLifecycle({fino, source})
     local bundle = path.join(ctx, dir, "agent-runner")
     local build = process.run(ctx, {fino, "build", source, "-o", bundle}, {timeout = 30})
     assert(build.success, tostring(build.stderr))
     verify({bundle}, dir)
+    verifyLifecycle({bundle})
 end)
 print("agent runner fixtures passed for source and standalone")

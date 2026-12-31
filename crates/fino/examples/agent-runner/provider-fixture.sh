@@ -52,6 +52,30 @@ literal "prompt"; $HOME')
             }
         }'
         ;;
+    timeout-tree|term-tree)
+        # Both the provider and its child hold the witness open.
+        exec 3>witness
+        /bin/sleep 30 &
+        printf r >&3
+        wait
+        ;;
+    timeout-after-exit)
+        exec 3>witness
+        # The descendant reports readiness only after its original parent exits.
+        # Keep its inherited stdout open when the direct provider exits.
+        /bin/sh -c '
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                parent=$(ps -o ppid= -p "$$" | tr -d "[:space:]")
+                if [ -n "$parent" ] && [ "$parent" != "$1" ]; then
+                    printf r >&3
+                    exec /bin/sleep 30
+                fi
+                /bin/sleep 0.05
+            done
+            exit 66
+        ' descendant "$$" &
+        exit 0
+        ;;
     timeout)
         printf '%s\n' "$$" > child.pid
         printf '%s' '{"type":'
