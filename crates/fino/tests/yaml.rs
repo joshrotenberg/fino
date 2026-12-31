@@ -2,7 +2,7 @@ use std::{fs, path::Path, process::Command};
 
 use fino::{
     Entry,
-    mlua::{self, Function, Lua, Value},
+    mlua::{self, Function, Lua, Table, Value},
 };
 
 const FIXTURE: &str = concat!(
@@ -82,13 +82,17 @@ return {}
     Ok(())
 }
 
-#[test]
-fn rejects_unsupported_data_at_a_source_location_and_bounds_input() -> mlua::Result<()> {
+fn decoder(lua: &Lua) -> mlua::Result<Function> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("module.luau");
     fs::write(&path, "return require('@fino/yaml')")?;
+    fino::load_module(lua, &path)?.raw_get("decode")
+}
+
+#[test]
+fn rejects_unsupported_data_at_a_source_location_and_bounds_input() -> mlua::Result<()> {
     let lua = Lua::new();
-    let decode: Function = fino::load_module(&lua, &path)?.raw_get("decode")?;
+    let decode = decoder(&lua)?;
     for (input, why) in [
         ("", "expected one YAML document"),
         ("a: x\u{1}y", "line 1, column 5: invalid literal"),
@@ -132,5 +136,92 @@ fn rejects_unsupported_data_at_a_source_location_and_bounds_input() -> mlua::Res
         let err = decode.call::<Value>(input).unwrap_err().to_string();
         assert!(err.contains(why), "{err}");
     }
+    Ok(())
+}
+
+fn list(items: usize) -> String {
+    format!("[{}0]", "0,".repeat(items - 1))
+}
+
+#[test]
+fn a_collection_in_brackets_has_a_size_limit() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let decode = decoder(&lua)?;
+    let length = |input: String| decode.call::<Table>(input).map(|list| list.raw_len());
+    // The opening bracket and the marks around the document count too.
+    assert_eq!(length(list(999_990))?, 999_990);
+    for (input, at) in [
+        (list(1_000_001), "line 1, column 1:"),
+        (format!("- a\n- {}\n", list(1_000_001)), "line 2, column 3:"),
+        (format!("{{a: {}}}", list(1_000_001)), "line 1, column 1:"),
+        (format!("{{{}: 1}}", list(1_000_001)), "line 1, column 1:"),
+        (list(1_000_001).replace("0,", "[],"), "line 1, column 1:"),
+    ] {
+        let error = decode.call::<Value>(input).unwrap_err().to_string();
+        assert!(error.contains("in brackets has too many items"), "{error}");
+        assert!(error.contains(at), "{error}");
+    }
+    // A map takes more of the limit, and a pair in a list is a map too.
+    let row = "{a: 1, b: 2},";
+    for (item, accepted) in [(row, 160_000), ("a: 1,", 285_000)] {
+        let source = |items| format!("[{}]", item.repeat(items));
+        assert_eq!(length(source(accepted))?, accepted);
+        let error = decode
+            .call::<Value>(source(accepted + 10_000))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("line 1, column 1: list or map in brackets has too many items"),
+            "{error}"
+        );
+    }
+    // The limit is reached before the parser knows where this key starts.
+    let error = decode
+        .call::<Value>(format!("a: 1\n{}: 2", list(1_000_001)))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("yaml.decode: line 2, column "), "{error}");
+    assert!(error.contains("in brackets has too many items"), "{error}");
+    // Quoted items count once, like plain ones.
+    let quoted = format!("[{}'a b c d']", "'a b c d',".repeat(900_000));
+    assert_eq!(length(quoted)?, 900_001);
+    Ok(())
+}
+
+#[test]
+fn text_and_a_list_after_a_key_do_not_reach_the_limit_for_brackets() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let decode = decoder(&lua)?;
+    let map: Table = decode.call(format!("a: {}", list(1_100_000)))?;
+    assert_eq!(map.raw_get::<Table>("a")?.raw_len(), 1_100_000);
+    let (words, marks) = ("a b ".repeat(1_100_000), "a,".repeat(2_100_000));
+    for text in [
+        format!("['{words}', \"{marks}\"]"),
+        format!("- '{words}'\n- {marks}\n# {marks}\n"),
+        format!("- |\n{}- 1", "  [\n".repeat(2_100_000)),
+    ] {
+        assert_eq!(decode.call::<Table>(text)?.raw_len(), 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_document_has_a_limit_on_lists_maps_and_keys() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let decode = decoder(&lua)?;
+    // The outer map, its key and the list make three, and each `:,` is a map
+    // with one key.
+    let maps = |count| format!("a: [{}]", ":,".repeat(count));
+    let map: Table = decode.call(maps(1_499_998))?;
+    assert_eq!(map.raw_get::<Table>("a")?.raw_len(), 1_499_998);
+    let error = decode
+        .call::<Value>(maps(1_499_999))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("yaml.decode: line 1, column 3000001: ")
+            && error.contains("document has more than 3000000 lists, maps and keys"),
+        "{error}"
+    );
     Ok(())
 }
