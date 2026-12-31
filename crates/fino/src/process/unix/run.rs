@@ -12,7 +12,7 @@ use super::{
 use crate::{
     InterruptHandle,
     event_loop::{Alarm, Direction, Signal, Watch},
-    process::{Capture, Operation, ProcessError, Request},
+    process::{Capture, LimitMode, Operation, ProcessError, Request},
     task_resources::{Registration, ResourceOwner},
 };
 use std::{
@@ -342,7 +342,7 @@ impl Run {
     }
 
     fn outcome(&mut self) -> mlua::Result<Capture> {
-        let capture = std::mem::take(&mut self.capture);
+        let mut capture = std::mem::take(&mut self.capture);
         let cleanup = self.cleanup.join("; ");
         match self.failure.take() {
             None if cleanup.is_empty() => Ok(capture),
@@ -352,6 +352,14 @@ impl Run {
                 Err(error.context(format!("process cleanup: {cleanup}")))
             }
             Some(Failure::Process(mut failure)) => {
+                // A program that could not be stopped is an error in any case.
+                if self.request.on_limit == LimitMode::Return
+                    && cleanup.is_empty()
+                    && let Some(option) = failure.limit()
+                {
+                    capture.stopped_by = Some(option);
+                    return Ok(capture);
+                }
                 if !cleanup.is_empty() {
                     failure.message.push_str(&format!("; cleanup: {cleanup}"));
                 }

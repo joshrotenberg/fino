@@ -62,13 +62,13 @@ The check and both builds are silent on success. Only the two apps write to stdo
 --help|two words
 ```
 
-Both apps receive `--help` literally and `two words` as one argument. A leading `-i` has special meaning and opens the REPL after the program runs.
+Both apps receive `--help` literally and `two words` as one argument. Every argument reaches the script. `FINO_REPL=1 ./args-source` opens the REPL after the program runs.
 
 All calls to `fino` happen before the directory change, so a relative entry in `PATH` works. The recipient runs both files with an empty `PATH` after the inputs and build directory are gone. The outer subshell cleans up the temporary directory on exit.
 
 ## What to send
 
-Send either executable for this example. Each contains the runner and its Luau VM, so the recipient can run it without installing Fino. The default build bundles the module sources. `--bytecode` precompiles them and leaves the sources out. Module, function and field names, string constants and line numbers stay in the bytecode, so an error still names the file and line. In a bytecode app started with `-i`, `:source` reports that the app's functions have no source. Use the default build to keep it.
+Send either executable for this example. Each contains the runner and its Luau VM, so the recipient can run it without installing Fino. The default build bundles the module sources. `--bytecode` precompiles them and leaves the sources out. Module, function and field names, string constants and line numbers stay in the bytecode, so an error still names the file and line. In a bytecode app started with `FINO_REPL=1`, `:source` reports that the app's functions have no source. Use the default build to keep it.
 
 Build with a runner for the recipient’s operating system and architecture. `fino build` does not cross-compile. Keep bytecode with the runner that compiled it and rebuild from source when changing runners.
 

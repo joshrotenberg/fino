@@ -32,10 +32,26 @@ const NO_SOURCE: &str = "no Luau source for 'refresh' (main.luau:5): \
     a --bytecode build leaves it out. Build without --bytecode to keep it.";
 
 fn run(program: &Path, dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
+    run_with(program, dir, args, &[], stdin)
+}
+
+/// Run a built app that opens the prompt after its script.
+fn run_prompt(app: &Path, dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
+    run_with(app, dir, args, &[("FINO_REPL", "1")], stdin)
+}
+
+fn run_with(
+    program: &Path,
+    dir: &Path,
+    args: &[&str],
+    environment: &[(&str, &str)],
+    stdin: &[u8],
+) -> Output {
     let mut child = Command::new(program)
         .current_dir(dir)
         .env_clear()
         .env("PATH", "")
+        .envs(environment.iter().copied())
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -141,10 +157,10 @@ workspace.total
             .expect("start Python PTY harness");
         assert_success(&terminal);
     }
-    let lookup = run(
+    let lookup = run_prompt(
         &relocated,
         install.path(),
-        &["-i", "coffee"],
+        &["coffee"],
         b":help refresh\n:source refresh\n",
     );
     assert_success(&lookup);
@@ -165,11 +181,11 @@ workspace.total
         assert_same(&actual, &expected);
     }
     assert_same(
-        &run(&relocated, install.path(), &["-i", "coffee"], edit),
+        &run_prompt(&relocated, install.path(), &["coffee"], edit),
         &expected_edit,
     );
     assert_same(
-        &run(&relocated, install.path(), &["-i", "coffee"], unfinished),
+        &run_prompt(&relocated, install.path(), &["coffee"], unfinished),
         &expected_error,
     );
 }
@@ -283,10 +299,10 @@ return {fail = fail}
     }
 
     // Fino's own modules and functions typed at the prompt keep their source.
-    let lookup = run(
+    let lookup = run_prompt(
         &bytecode,
         dir,
-        &["-i"],
+        &[],
         b":source workspace.show\n\
           :source workspace.join\n\
           function twice(n) return n * 2 end\n\
