@@ -48,8 +48,8 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [gzip](gzip.md): Compress and decompress bytes in the gzip format. Exports `compress`, `decompress`.
 - [hash](hash.md): Compute SHA-256 digests. Exports `sha256`.
 - [host](host.md): Give a script typed access to its context and command-line arguments. Exports `arguments`.
-- [http](http.md): Make HTTP requests, serve HTTP on the local machine and use WebSockets. Exports `request`, `listen`, `websocket`, `listen_websocket`.
-- [io](io.md): Read standard input and write standard output and standard error. Exports `read`, `read_line`, `write`, `write_line`, `write_error`, `write_error_line`.
+- [http](http.md): Make HTTP requests, serve HTTP on the local machine and use WebSockets. Exports `request`, `fetch`, `listen`, `websocket`, `listen_websocket`.
+- [io](io.md): Read standard input and write standard output and standard error. Exports `read`, `read_all`, `read_line`, `write`, `write_line`, `write_error`, `write_error_line`.
 - [json](json.md): Encode Luau values as JSON text and decode JSON text to Luau values. Exports `encode`, `decode`, `array`, `is_array`, `null`.
 - [jsonrpc](jsonrpc.md): Encode, decode and validate JSON-RPC 2.0 messages. Exports `encode`, `decode`.
 - [mcp](mcp.md): Call tools on Model Context Protocol servers. Exports `with_stdio`, `with_http`, `failure`.
