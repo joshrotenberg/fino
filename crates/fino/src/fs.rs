@@ -6,6 +6,7 @@ use std::{
 
 use mlua::{BorrowedStr, Error, Lua, MaybeSend, Table, Value};
 
+use crate::paths::path_string;
 pub use read::bounded_file_reader;
 
 mod glob;
@@ -14,16 +15,9 @@ mod rename;
 mod symlink;
 mod temporary;
 mod tree;
+#[cfg(feature = "host")]
 mod watch;
 mod write;
-
-pub(crate) fn path_string(value: &Value, operation: &str) -> mlua::Result<BorrowedStr> {
-    let Value::String(path) = value else {
-        return Err(Error::runtime(format!("{operation} expects a string path")));
-    };
-    path.to_str()
-        .map_err(|_| Error::runtime(format!("{operation} expects a UTF-8 path")))
-}
 
 fn path_error(operation: &str, path: &str, error: io::Error) -> Error {
     Error::runtime(format!("{operation} {path:?}: {error}"))
@@ -375,6 +369,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
     provider.raw_set("glob", lua.create_function(glob::matching_files)?)?;
     provider.raw_set("temp_dir", lua.create_function(temporary::dir)?)?;
     provider.raw_set("temp_file", lua.create_function(temporary::file)?)?;
+    #[cfg(feature = "host")]
     provider.raw_set("watch", lua.create_function(watch::begin)?)?;
     Ok(provider)
 }

@@ -16,8 +16,8 @@ use rustls::version;
 
 use super::*;
 use crate::{
-    DeadlineExceeded, Entry, InlineLanguage, InterruptHandle,
-    http::{HttpError, module_with_resolver, tls},
+    DeadlineExceeded, Entry, HttpError, InlineLanguage, InterruptHandle,
+    http::{module_with_resolver, tls},
     load_entry, load_inline, standard_context,
 };
 

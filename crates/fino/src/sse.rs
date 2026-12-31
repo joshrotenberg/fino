@@ -1,8 +1,9 @@
 use mlua::{Lua, LuaString, Table, UserData, UserDataMethods};
 
-use super::{CHUNK, HttpError};
-use crate::InterruptHandle;
+use crate::{HttpError, InterruptHandle};
 
+/// The most bytes a decoder takes at a time, and what the HTTP provider reads.
+pub(crate) const CHUNK: usize = 16 * 1024;
 const LIMIT: usize = 1024 * 1024;
 const MAX_EXACT_INTEGER: u64 = (1 << 53) - 1;
 
