@@ -297,7 +297,12 @@ fn read_all_uses_a_read_function_that_replaces_the_one_of_the_cli() -> io::Resul
             r#"local ctx = ...
             local fake = table.clone(ctx.io)
             local parts = {"abc", "def"}
-            fake.read = function(size) return table.remove(parts, 1) end
+            fake.read = function(size)
+                local part = table.remove(parts, 1)
+                -- `gsub` also returns a count, which must not end the input.
+                if part == nil then return nil end
+                return string.gsub(part, "x", "")
+            end
             print(require("@fino/io").read_all({io = fake}))"#,
         ])
         .stdin(Stdio::null())

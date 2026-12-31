@@ -34,7 +34,7 @@ return {
                 error(`io.read_all: the input is larger than {limit} bytes`, 2)
             end
             table.insert(parts, part)
-            if ended then
+            if ended == true then
                 return table.concat(parts)
             end
         end
