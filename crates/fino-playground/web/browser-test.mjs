@@ -118,10 +118,70 @@ const checks = {
     assert.equal(output, '');
     ({ output } = await press(page, 'Run', 'local ctx = ...\nrequire("@fino/http").request(ctx, {url = "http://localhost/"})\n'));
     assert.match(output, /http\.request is not available in the playground/);
-    // Files do not outlive the run.
-    const probe = 'local fs = require("@fino/fs")\nlocal ctx = ...\nprint(#fs.list(ctx, "."))\nfs.write(ctx, "a.txt", "a")\n';
-    assert.equal((await press(page, 'Run', probe)).output, '1\n');
-    assert.equal((await press(page, 'Run', probe)).output, '1\n');
+    for (const button of ['Run', 'Check']) {
+      ({ status, output } = await press(page, button, 'require("@fino/mcp")\n'));
+      assert.match(status, button === 'Run' ? /^Failed with status 1/ : /^Problems found/);
+      assert.match(output, /@fino\/mcp is not part of this build of Fino/);
+    }
+  },
+
+  async 'keeps nothing from one run to the next'() {
+    const page = await open(await newPage(), 'playground.html');
+    // Every directory that exists at the start, with its entries.
+    const list = `local fs = require("@fino/fs")
+local ctx = ...
+local function visit(path: string)
+    for _, entry in fs.list(ctx, path .. "/") do
+        local inner = \`{path}/{entry.name}\`
+        print(inner)
+        if entry.kind == "directory" and entry.name ~= "proc" and entry.name ~= "dev" then visit(inner) end
+    end
+end
+visit("")
+`;
+    const before = await press(page, 'Run', list);
+    assert.match(before.status, /^Finished/);
+    assert.match(before.output, /main\.luau/);
+    const head = 'local fs = require("@fino/fs")\nlocal ctx = ...\n';
+    for (const change of [
+      'fs.write(ctx, "a.txt", "a")\nfs.write(ctx, "/kept.txt", "a")\nfs.write(ctx, "../kept.txt", "a")\nfs.mkdir(ctx, "/home/other")\n',
+      'fs.rmdir(ctx, "/tmp", {recursive = true})\nfs.write(ctx, "/tmp", "x")\n',
+      // More than half of the space, twice.
+      'fs.write(ctx, "/large", string.rep("x", 40 * 1024 * 1024))\n',
+      'fs.write(ctx, "/large", string.rep("x", 40 * 1024 * 1024))\n',
+    ]) {
+      const { status, output } = await press(page, 'Run', head + change);
+      assert.match(status, /^Finished/, change + output);
+      assert.equal((await press(page, 'Run', list)).output, before.output, change);
+    }
+  },
+
+  async 'starts again after the module cannot be made'() {
+    const page = await newPage();
+    await page.addInitScript(() => {
+      const { postMessage } = Worker.prototype;
+      // Refuses the second run as the worker does when it has no instance.
+      let runs = 0;
+      Worker.prototype.postMessage = function post(message) {
+        runs += 1;
+        if (runs === 2) this.onmessage({ data: { type: 'failed', message: 'no instance' } });
+        else postMessage.call(this, message);
+      };
+    });
+    await open(page, 'playground.html');
+    assert.match((await press(page, 'Run', 'print(1)\n')).status, /^Finished/);
+    assert.match((await press(page, 'Run', 'print(2)\n')).status, /^The script ended the playground: no instance/);
+    assert.equal((await press(page, 'Run', 'print(3)\n')).output, '3\n');
+  },
+
+  async 'runs often without running out of memory'() {
+    const page = await open(await newPage(), 'playground.html');
+    // Each run makes the memory of its instance large.
+    const source = 'local t = {}\nfor i = 1, 100 do t[i] = string.rep("x", 1e6) .. i end\nprint(#t)\n';
+    for (let turn = 0; turn < 60; turn += 1) {
+      const { status, output } = await press(page, 'Run', source);
+      assert.match(status, /^Finished/, `run ${turn}: ${output}`);
+    }
   },
 
   async 'ends scripts that do not end'() {
@@ -164,6 +224,16 @@ const checks = {
     await page.click('a:text-is("Licenses of the code in the playground")');
     assert.equal(page.url(), `${base}${directory}/THIRD-PARTY-NOTICES.txt`);
     assert.match(await page.textContent('body'), /^THIRD-PARTY NOTICES\n/);
+    // On the other pages the link comes with the module.
+    await open(page, 'reference/csv.html');
+    const bar = page.locator('main .fino-bar').first();
+    const link = bar.locator('a:text-is("Licenses")');
+    assert.equal(await link.isVisible(), false);
+    await bar.locator('button').first().click();
+    await settled(bar);
+    assert.ok(await link.isVisible());
+    await link.click();
+    assert.equal(page.url(), `${base}${directory}/THIRD-PARTY-NOTICES.txt`);
   },
 
   async 'says so when WebAssembly is missing'() {

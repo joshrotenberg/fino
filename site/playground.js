@@ -72,6 +72,7 @@
           resolve('Stopped.');
         };
         ready.then(() => {
+          view.loaded();
           if (cancelled) return;
           view.status(request.check ? 'Checking…' : 'Running…');
           const timer = setTimeout(() => {
@@ -115,14 +116,22 @@
 
   // The status line and the output below `buttons`. Screen readers announce
   // the status line, and the output can be scrolled with the keyboard.
-  function createView(buttons) {
+  function createView(buttons, directory) {
     const status = element('span', { className: 'fino-status' });
     status.setAttribute('role', 'status');
     const output = element('pre', { className: 'fino-output', tabIndex: 0, hidden: true });
     output.setAttribute('role', 'region');
     output.setAttribute('aria-label', 'Output');
     const cancel = element('button', { type: 'button', textContent: 'Stop', hidden: true });
-    const bar = element('div', { className: 'fino-bar' }, ...buttons, cancel, status);
+    // Shown once the reader has the module.
+    const licenses = element('a', {
+      className: 'fino-licenses',
+      href: `${path_to_root}${directory}/THIRD-PARTY-NOTICES.txt`,
+      title: 'Licenses of the code in the playground',
+      textContent: 'Licenses',
+      hidden: true,
+    });
+    const bar = element('div', { className: 'fino-bar' }, ...buttons, cancel, status, licenses);
     const view = {
       parts: [bar, output],
       running: false,
@@ -138,6 +147,9 @@
         if (document.activeElement === cancel) buttons[0].focus();
         cancel.hidden = true;
         for (const button of buttons) button.removeAttribute('aria-disabled');
+      },
+      loaded() {
+        licenses.hidden = false;
       },
       status(text) {
         status.textContent = text;
@@ -156,7 +168,7 @@
     const code = block?.matches('pre') ? block.querySelector('code') : undefined;
     if (!code) return;
     const button = element('button', { type: 'button', textContent: 'Run' });
-    const view = createView([button]);
+    const view = createView([button], sample.directory);
     button.addEventListener('click', () => {
       run(sample.directory, view, {
         path: sample.path,
@@ -175,7 +187,7 @@
     source.setAttribute('aria-describedby', 'fino-keys');
     const runButton = element('button', { type: 'button', textContent: 'Run' });
     const checkButton = element('button', { type: 'button', textContent: 'Check' });
-    const view = createView([runButton, checkButton]);
+    const view = createView([runButton, checkButton], directory);
     const send = (check) => run(directory, view, { path: 'main.luau', args: [], files: {}, source: source.value, check });
     runButton.addEventListener('click', () => send(false));
     checkButton.addEventListener('click', () => send(true));

@@ -101,21 +101,6 @@ export async function load(createFino, options = {}) {
   };
 }
 
-/// Removes everything below `path`.
-export function clear(FS, path) {
-  for (const name of FS.readdir(path)) {
-    if (name === '.' || name === '..') continue;
-    const entry = `${path}/${name}`;
-    if (FS.isDir(FS.lstat(entry).mode)) {
-      FS.chmod(entry, 0o777);
-      clear(FS, entry);
-      FS.rmdir(entry);
-    } else {
-      FS.unlink(entry);
-    }
-  }
-}
-
 /// Writes `files`, a table from path to text or bytes, below `directory`. A
 /// path that ends with `/` is a directory.
 export function place(FS, directory, files) {

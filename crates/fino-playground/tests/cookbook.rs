@@ -156,6 +156,22 @@ fn cookbook_scripts_pass_their_cases() {
 fn a_call_that_needs_an_operating_system_names_itself() {
     for (call, name) in [
         ("require('@fino/process').run(ctx, {'ls'})", "process.run"),
+        ("require('@fino/process').shell(ctx, 'ls')", "process.run"),
+        (
+            "require('@fino/task').scope(ctx, function(scope) \
+             require('@fino/process').spawn(ctx, scope, {'ls'}) end)",
+            "process.spawn",
+        ),
+        (
+            "require('@fino/task').scope(ctx, function(scope) \
+             require('@fino/process').pipeline(ctx, scope, {{'ls'}}) end)",
+            "process.pipeline",
+        ),
+        (
+            "require('@fino/task').scope(ctx, function(scope) \
+             require('@fino/fs').watch(ctx, scope, '.') end)",
+            "fs.watch",
+        ),
         (
             "require('@fino/http').request(ctx, {url = 'http://localhost'})",
             "http.request",

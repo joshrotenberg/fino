@@ -36,6 +36,10 @@
 .fino-status {
     font-size: 0.9em;
 }
+.fino-licenses {
+    margin-inline-start: auto;
+    font-size: 0.8em;
+}
 pre.fino-output {
     max-height: 24rem;
     overflow: auto;

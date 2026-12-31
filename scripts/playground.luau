@@ -41,6 +41,18 @@ local ONLY_TESTS: {[string]: boolean} = {["cli.mjs"] = true, ["browser-test.mjs"
 -- The directory that the pages show in error messages, also in `worker.mjs`.
 local SHOWN = "/home/ada/demo"
 local AT_ONCE = 4
+-- Text of the errors for what the playground does not have.
+local MISSING = {
+    "is not available in the playground", "is not part of this build of Fino",
+    "requires a filesystem grant", "requires a process grant",
+}
+-- How many samples of a page give another result here for a known reason.
+local DIFFERENT: {[string]: number} = {
+    -- The number of a system error.
+    ["guide/errors.md"] = 1,
+    -- A file that an earlier sample of the page made.
+    ["guide/files.md"] = 2,
+}
 local BUILT = `target/{TARGET}/release`
 -- The parts of each library in the module, for the notices.
 local LINK_MAP = `{BUILT}/fino_playground.map`
@@ -149,19 +161,23 @@ local function trials(page: string): {Trial}
                 page = page, line = block.first, body = block.body, before = before, after = after,
                 path = options.name or "sample.luau", args = json.array(args), files = table.clone(files),
             },
-            status = tonumber(options.fails) or 0,
+            status = tonumber(options.fails or string.match(block.lead, "%(ends with exit status (%d+)%)")) or 0,
         }
         for next_index = index + 1, #blocks do
             local shown = blocks[next_index]
-            if shown.options.output or (next_index == index + 1 and shown.lead == "Output:") then
+            if shown.options.output or shown.lead == "Output:" then
                 trial.stdout = shown.body
-            elseif shown.options.stderr then
+            elseif shown.options.stderr or shown.lead == "Standard error:" then
                 trial.stderr = shown.body
             else
                 break
             end
         end
         table.insert(found, trial)
+        -- In the reference, a file is only there for the example below it.
+        if string.sub(page, 1, 10) == "reference/" then
+            files = {}
+        end
     end
     return found
 end
@@ -231,6 +247,20 @@ local function run(scope: task.Scope, command: {string}, sample: Sample): Result
     return {status = exit.status, stdout = shown(output), stderr = shown(errors)}
 end
 
+--- Whether a sample cannot have its result here: it uses something that is
+--- missing, or it reads standard input.
+local function excused(sample: Sample): boolean
+    local result = assert(sample.result)
+    for _, text in MISSING do
+        if string.find(result.stdout .. result.stderr, text, 1, true) then
+            return true
+        end
+    end
+    return string.find(sample.body, "io.read", 1, true) ~= nil
+end
+
+local NO_OUTPUT = "prints nothing"
+
 --- Why the page cannot offer to run this sample, or nil when it can.
 local function problem(scope: task.Scope, cli: string, trial: Trial): string?
     local result = run(scope, {"node", cli}, trial.sample)
@@ -245,7 +275,7 @@ local function problem(scope: task.Scope, cli: string, trial: Trial): string?
     elseif trial.stderr then
         return nil
     elseif result.stdout == "" then
-        return "prints nothing"
+        return NO_OUTPUT
     end
     local native = run(scope, {"fino"}, trial.sample)
     return if native.stdout == result.stdout then nil else "other output than the fino command"
@@ -261,6 +291,7 @@ local function run_samples()
         end
     end
     local working: {Sample} = {}
+    local different: {[string]: number} = {}
     local started = 0
     task.scope(ctx, function(scope)
         for _ = 1, AT_ONCE do
@@ -270,7 +301,11 @@ local function run_samples()
                     local trial = all[started]
                     local reason = problem(scope, cli, trial)
                     if reason then
-                        io.write_line(ctx, `{trial.sample.page}:{trial.sample.line}: {reason}`)
+                        local page = trial.sample.page
+                        io.write_line(ctx, `{page}:{trial.sample.line}: {reason}`)
+                        if reason ~= NO_OUTPUT and not excused(trial.sample) then
+                            different[page] = (different[page] or 0) + 1
+                        end
                     else
                         table.insert(working, trial.sample)
                     end
@@ -286,6 +321,21 @@ local function run_samples()
     io.write_line(ctx, `{#working} of {#all} samples run in the playground`)
     if #working == 0 then
         process.exit(ctx, 1, "no sample runs, so the module does not work")
+    end
+    local wrong: {string} = {}
+    for page, count in different do
+        if count ~= DIFFERENT[page] then
+            table.insert(wrong, `{page}: {count} samples give another result here, {DIFFERENT[page] or 0} are known`)
+        end
+    end
+    for page in DIFFERENT do
+        if not different[page] then
+            table.insert(wrong, `{page}: no sample gives another result here, so remove it from DIFFERENT`)
+        end
+    end
+    if #wrong > 0 then
+        table.sort(wrong)
+        process.exit(ctx, 1, table.concat(wrong, "\n"))
     end
 end
 

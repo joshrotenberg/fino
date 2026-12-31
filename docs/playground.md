@@ -46,6 +46,6 @@ A script ends after 5 seconds. Luau values can take 256 MiB of memory.
 
 ## What does not work
 
-A browser page cannot start programs, listen on a port or open a database file. `process`, `http`, `tcp`, `sqlite`, `mcp` and `fs.watch` can be required and checked, and a call to them fails with an error such as `process.run is not available in the playground. Install Fino to run this script.`
+A browser page cannot start programs, listen on a port or open a database file. `process`, `http`, `tcp`, `sqlite` and `fs.watch` can be required and checked, and a call to them fails with an error such as `process.run is not available in the playground. Install Fino to run this script.` `@fino/mcp` is not part of the playground, so **Run** and **Check** both report an error where a script requires it.
 
 There is no standard input, and there are no arguments. `process.exit` works. The number at the end of a file error differs from the one on your system: a missing file is `os error 44` here.
