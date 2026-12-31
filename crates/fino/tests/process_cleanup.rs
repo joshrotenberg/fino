@@ -110,7 +110,6 @@ impl Fixture {
         assert_eq!(seen, expected);
     }
 
-    /// Wait until no process holds the FIFO open.
     /// What the children still write until the last of them has ended.
     fn rest(&mut self) -> Vec<u8> {
         let started = Instant::now();
@@ -123,6 +122,7 @@ impl Fixture {
         seen
     }
 
+    /// Wait until no process holds the FIFO open.
     fn assert_no_child_left(&mut self, case: &str) {
         let started = Instant::now();
         let mut buffer = [0; 16];
@@ -544,6 +544,20 @@ fn a_child_that_ignores_sigterm_is_killed_after_the_grace_period() -> io::Result
     assert!(started.elapsed() >= Duration::from_millis(2_500));
     fixture.wait_for(b"r");
     fixture.assert_no_child_left("deadline");
+
+    // Three stages use the same period when the fourth cannot start.
+    let stage = format!("{{\"/bin/sh\", \"-c\", \"{source}\", \"sh\", fifo}}");
+    let body = format!(
+        "task.scope(ctx, function(scope)\n\
+         assert(not pcall(process.pipeline, ctx, scope, {{{stage}, {stage}, {stage}, \
+         {{\"/nonexistent\"}}}}, {{grace = 4}}))\nend)"
+    );
+    let mut fixture = Fixture::new()?;
+    let started = Instant::now();
+    let output = fixture.command(&body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert!(started.elapsed() < Duration::from_secs(8));
+    fixture.assert_no_child_left("failed pipeline");
 
     // The guard keeps to the same period.
     let mut fixture = Fixture::new()?;

@@ -143,7 +143,6 @@ impl LiveChild {
     fn ask(&self) {
         *self.watches.borrow_mut() = Watches::default();
         if let Some(child) = self.child.lock().unwrap().as_mut() {
-            child.child.stdin.take();
             child.ask();
         }
     }
@@ -158,7 +157,6 @@ impl LiveChild {
         let Some(mut child) = self.child.lock().unwrap().take() else {
             return Ok(());
         };
-        child.child.stdin.take();
         if child.reaped {
             return Ok(());
         }
@@ -417,6 +415,22 @@ pub(super) fn start(
         })
 }
 
+/// The stages of a pipeline that is being started. After an error they use the
+/// same time to end, and are killed when they are dropped.
+struct Pending(Vec<(LiveChild, OwnedChild)>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.iter_mut().for_each(|(_, child)| child.ask());
+        while let Some(pause) = (self.0.iter_mut())
+            .filter_map(|(_, child)| child.ending())
+            .min()
+        {
+            std::thread::sleep(pause);
+        }
+    }
+}
+
 pub(in crate::process) fn spawn_pipeline(
     lua: &Lua,
     owner: AnyUserData,
@@ -426,7 +440,7 @@ pub(in crate::process) fn spawn_pipeline(
     let operation = Operation::Pipeline;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let result = lua.create_table_with_capacity(requests.len(), 0)?;
-    let mut pending = Vec::with_capacity(requests.len());
+    let mut pending = Pending(Vec::with_capacity(requests.len()));
     let mut upstream = None;
 
     for (index, request) in requests.iter().enumerate() {
@@ -444,12 +458,12 @@ pub(in crate::process) fn spawn_pipeline(
             upstream = Some(child.child.stdout.take().expect("piped stdout"));
         }
         result.raw_set(index + 1, handle.prepare(lua, &child)?)?;
-        pending.push((handle, child));
+        pending.0.push((handle, child));
     }
 
     // A partial launch leaves every started child owned by the Rust stack.
-    let mut stages = Vec::with_capacity(pending.len());
-    for (handle, child) in pending {
+    let mut stages = Vec::with_capacity(requests.len());
+    for (handle, child) in pending.0.drain(..) {
         stages.push(handle.clone());
         handle.attach(child);
     }
