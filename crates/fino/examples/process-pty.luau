@@ -55,7 +55,11 @@ local second = task.scope(ctx, function(scope)
         /bin/stty -echo isig intr '^C' </dev/tty
         trap 'printf "interrupted\n"; exit 7' INT
         printf 'ready\n'
-        IFS= read -r ignored </dev/tty
+        # A shell runs a trap between commands. An interrupt just before
+        # `read` blocks would wait for input, so this loops over short ones.
+        while :; do
+            /bin/sleep 0.1 || :
+        done
     ]=]})
     assert(readLine(terminal.read) == "ready")
     terminal.write(string.char(3))
