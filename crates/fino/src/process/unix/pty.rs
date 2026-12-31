@@ -345,7 +345,9 @@ mod tests {
     }
 
     fn write(program: &mut File, sent: &mut Vec<u8>, count: usize) {
-        let bytes: Vec<u8> = (0..count).map(|at| (sent.len() + at) as u8).collect();
+        let bytes: Vec<u8> = (0..count)
+            .map(|at| ((sent.len() + at) % 251) as u8)
+            .collect();
         program.write_all(&bytes).unwrap();
         sent.extend(bytes);
     }
@@ -368,7 +370,7 @@ mod tests {
             let mut rounds = 0;
             while terminal.line.is_some() {
                 rounds += 1;
-                assert!(rounds < 100, "the terminal stays open");
+                assert!(rounds <= UNREAD_LIMIT / 4096, "the terminal stays open");
                 write(&mut program, &mut sent, 4096);
                 terminal.keep_rest();
                 if reads {
