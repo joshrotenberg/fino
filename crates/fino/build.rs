@@ -29,9 +29,10 @@ fn main() {
         // `fino build` inserts one Mach-O segment command and section header.
         println!("cargo::rustc-link-arg-bin=fino=-Wl,-headerpad,1000");
     }
-    // The type checker recurses through nested types on the main thread.
-    // Windows gives that thread 1 MiB, which a debug build exceeds on the
-    // standard modules. Reserve the 8 MiB that Linux and macOS give it.
+    // `fino build` and the REPL parse on the main thread, and the parser
+    // recurses with the source. Windows gives that thread 1 MiB, which a debug
+    // build can exceed on an ordinary script. Reserve the 8 MiB that Linux and
+    // macOS give it. `fino check` has a thread of its own.
     let env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     match (env::var("CARGO_CFG_TARGET_OS").as_deref(), env.as_str()) {
         (Ok("windows"), "msvc") => {

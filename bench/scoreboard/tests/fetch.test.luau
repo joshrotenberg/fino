@@ -155,6 +155,14 @@ return {
                 local problem: string?
                 tree, index, problem = fetch.fetch_upstream_bench(cache, spec, RULE)
                 test.equal(problem, nil)
+                -- On a busy machine, the shell's last look can be from before
+                -- the unpacking. The tree stays, so its next look finds it.
+                for _ = 1, 1000 do
+                    if fs.read(ctx, `{directory}/seen`):find(kept[1], 1, true) then
+                        break
+                    end
+                    scope.wait(0.01)
+                end
                 scope.cancel()
             end)
             assert(tree ~= nil and index ~= nil, "nothing was fetched")
@@ -169,7 +177,7 @@ return {
             local name = assert(tree:match("[^/]+$"))
             test.equal(support.names_in(ctx, `{cache.directory}/data`), {name, `{name}.tree-sha256`})
             local seen = fs.read(ctx, `{directory}/seen`)
-            support.contains(seen, kept[1]) -- the shell did look during the second pass
+            support.contains(seen, kept[1]) -- the shell did look at the unpacked files
             support.lacks(seen, ".gz")
             for _, hidden in held do
                 support.lacks(seen, hidden)

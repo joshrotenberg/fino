@@ -462,7 +462,33 @@ pub fn inline_report(
     check_graph(&id, id.as_ref(), sources)
 }
 
+/// The parser and the analyzer recurse with the source. Their own stack keeps
+/// the result independent of the thread that asks for the check.
+const STACK_SIZE: usize = 8 * 1024 * 1024;
+
 fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> CheckReport {
+    // The playground has no threads. Its link options give the caller this stack.
+    if cfg!(target_os = "emscripten") {
+        return analyze_graph(id, path, sources);
+    }
+    std::thread::scope(|scope| {
+        let checker = std::thread::Builder::new()
+            .name("fino-check".to_owned())
+            .stack_size(STACK_SIZE)
+            .spawn_scoped(scope, || analyze_graph(id, path, sources));
+        match checker.map(|checker| checker.join()) {
+            Ok(Ok(report)) => report,
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(error) => CheckReport::failed(CheckDiagnostic::error(
+                "AnalyzerError",
+                format!("cannot start the checker: {error}"),
+                None,
+            )),
+        }
+    })
+}
+
+fn analyze_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> CheckReport {
     let mut analyzer = Analyzer {
         sources,
         ids: HashMap::new(),

@@ -136,11 +136,8 @@ fn exit_line(exit: &ScriptExit) -> Option<Vec<u8>> {
 
 fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
     if let Some(payload) = image::payload()? {
-        let (interactive, argv) = match args.split_first() {
-            Some((flag, rest)) if flag == "-i" => (true, rest),
-            _ => (false, args.as_slice()),
-        };
-        run(Program::Standalone(payload), argv, interactive, false)?;
+        let interactive = take_prompt_request();
+        run(Program::Standalone(payload), &args, interactive, false)?;
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -211,6 +208,20 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         _ => run_source(args, false, mcp)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Whether `FINO_REPL` asks a built app for the prompt. Every argument belongs
+/// to the script. The variable is removed, so that neither the script nor a
+/// built app that it starts gets it.
+fn take_prompt_request() -> bool {
+    const NAME: &str = "FINO_REPL";
+    let Some(value) = env::var_os(NAME) else {
+        return false;
+    };
+    // SAFETY: only `child_guard::enter` and `image::payload` have run, and
+    // neither starts a thread.
+    unsafe { env::remove_var(NAME) };
+    !value.is_empty() && value != "0"
 }
 
 fn requests_help(args: &[OsString]) -> bool {
@@ -549,8 +560,8 @@ fn run_in_vm(
     let (path, task, file, environment) = match program {
         Program::File(path, task) => {
             let file = interrupt.run(|| {
-                if task.is_some() {
-                    fino::load_file(lua, path).map(Some)
+                if let Some(name) = task {
+                    load_task_file(lua, path, name).map(Some)
                 } else {
                     fino::load_file_for_run(lua, path, &ctx, &argv)
                 }
@@ -751,8 +762,8 @@ fn run_project_plan(
                 let args = if name == selected { argv } else { &[] };
                 let execute = || {
                     let argv = arguments(lua, args)?;
-                    let loaded = if select.is_some() {
-                        Some(fino::load_file(lua, file)?)
+                    let loaded = if let Some(name) = select {
+                        Some(load_task_file(lua, file, name)?)
                     } else {
                         fino::load_file_for_run(lua, file, &ctx, &argv)?
                     };
@@ -847,6 +858,17 @@ fn arguments(lua: &Lua, args: &[OsString]) -> mlua::Result<Table> {
         argv.raw_set(index + 1, lua.create_string(arg.as_encoded_bytes())?)?;
     }
     Ok(argv)
+}
+
+fn load_task_file(lua: &Lua, path: &Path, name: &OsStr) -> mlua::Result<LoadedFile> {
+    fino::load_file_for_task(lua, path)?.ok_or_else(|| {
+        mlua::Error::runtime(format!(
+            "{}: no task {name:?}, because the file returned nothing. \
+             Return a table with a `tasks` table from it, or run it without a task name \
+             (in fino.toml, remove `task`)",
+            path.display()
+        ))
+    })
 }
 
 fn entry_function(

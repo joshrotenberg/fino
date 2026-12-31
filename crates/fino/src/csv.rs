@@ -1,4 +1,6 @@
 //! Header-neutral CSV over dense Luau arrays and byte strings.
+use std::io::Read;
+
 use ::csv::{ByteRecord, QuoteStyle, ReaderBuilder, Terminator, WriterBuilder};
 use mlua::{Error, Lua, LuaString, Table, Value};
 
@@ -74,6 +76,17 @@ fn encode(lua: &Lua, value: Value) -> mlua::Result<LuaString> {
     lua.create_string(bytes)
 }
 
+/// A last row that is read after the text. An open quote takes it into its field.
+const SENTINEL: &[u8] = b"\nX";
+
+fn line_breaks(text: &[u8]) -> usize {
+    let next = text.iter().skip(1).map(Some).chain([None]);
+    text.iter()
+        .zip(next)
+        .filter(|&(&byte, next)| byte == b'\n' || byte == b'\r' && next != Some(&b'\n'))
+        .count()
+}
+
 fn decode(lua: &Lua, value: Value) -> mlua::Result<Table> {
     InterruptHandle::check_active()?;
     let Value::String(text) = value else {
@@ -83,7 +96,8 @@ fn decode(lua: &Lua, value: Value) -> mlua::Result<Table> {
     let mut reader = ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
-        .from_reader(bytes.as_ref());
+        .from_reader(bytes.as_ref().chain(SENTINEL));
+    let end = (bytes.len() + SENTINEL.len()) as u64;
     let rows = lua.create_table()?;
     let mut record = ByteRecord::new();
     let mut index = 1;
@@ -95,6 +109,17 @@ fn decode(lua: &Lua, value: Value) -> mlua::Result<Table> {
         InterruptHandle::check_active()?;
         if !has_row {
             break;
+        }
+        if reader.position().byte() == end {
+            let last = &record[record.len() - 1];
+            let Some(open) = last.strip_suffix(SENTINEL) else {
+                break;
+            };
+            return Err(Error::runtime(format!(
+                "csv.decode: the quote that opens row {index} field {} on line {} is never closed",
+                record.len(),
+                1 + line_breaks(&bytes) - line_breaks(open),
+            )));
         }
         let row = lua.create_table_with_capacity(record.len(), 0)?;
         for (column, field) in record.iter().enumerate() {

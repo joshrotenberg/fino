@@ -42,9 +42,9 @@ Parses CSV text and returns its rows. Rows may have different lengths, and a mis
 
 A row ends with a line feed, a carriage return or both. Empty lines are skipped. Spaces around a field are kept, and a quote after a space is ordinary text: `a, "b, c"` has three fields and `a,"b, c"` has two. A field in double quotes can hold commas, line breaks and doubled quotes. A byte order mark at the start of the text is removed.
 
-Malformed quoting does not raise an error. A quoted field that is never closed takes the rest of the document, and text after a closing quote is added to the field. Check the number of fields in each row when the input may be damaged.
+Text after a closing quote is added to the field, and does not raise an error. Check the number of fields in each row when the input may be damaged.
 
-Raises an error when `text` is not a string.
+Raises an error when a quoted field is never closed, and when `text` is not a string. For an open quote the message gives its row, field and line, counted from 1.
 
 ```luau
 --!strict
@@ -58,14 +58,13 @@ for _, row in rows do
 end
 print(#csv.decode(""))
 
--- The closing quote is missing, so the second line becomes part of the field.
-local damaged = csv.decode('1,"open\n2,closed\n')
-print(#damaged, #damaged[1])
+local ok, message = pcall(csv.decode, 'item,price\n"Tea,4.50\nMug,7\n')
+print(ok, message)
 ```
 
 ```text
 Tea, green	4.5
 Mug	nil
 0
-1	2
+false	csv.decode: the quote that opens row 2 field 1 on line 2 is never closed
 ```

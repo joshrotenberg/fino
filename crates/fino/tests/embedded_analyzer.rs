@@ -59,6 +59,30 @@ fn analysis_parser_flags_are_independent_of_the_runtime_parser() {
 }
 
 #[test]
+fn a_check_does_not_depend_on_the_stack_of_its_caller() {
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/cookbook/link-check.luau");
+    let source = fs::read_to_string(&script).unwrap();
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let namespaces = fino::Namespaces::default;
+            let saved = fino::check_file_report(&script, namespaces());
+            assert!(saved.ok, "{saved}");
+            let inline = fino::InlineLanguage::Luau;
+            let report = fino::check_inline_report(inline, &source, namespaces());
+            assert!(report.ok, "{report}");
+            let broken = format!("{source}\nlocal wrong: number = \"text\"\n");
+            let report = fino::check_inline_report(inline, &broken, namespaces());
+            assert!(!report.ok);
+            assert_eq!(report.diagnostics[0].code, "TypeError");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn embedded_check_preserves_warnings_modes_and_type_functions() {
     let dir = tempfile::tempdir().unwrap();
     let check = |source: &str| {
