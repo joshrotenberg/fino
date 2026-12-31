@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Fino has not had a public release. Security fixes land on `main`. After 0.1.0, fixes will go to the latest released version.
+Security fixes land on `main` and go out with the next release. Only the latest release gets them.
 
 ## Report a vulnerability
 
