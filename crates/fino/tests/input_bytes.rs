@@ -218,6 +218,7 @@ fn a_read_that_runs_out_of_time_keeps_its_input_for_the_next_read() -> io::Resul
         assert(io.read(ctx, 2) == "ab")
         assert(io.read(ctx, 100) == "c")
         assert(io.read(ctx, 100) == "d\n")
+        io.write(ctx, ".")
         late(io.read_all)
         assert(io.read_line(ctx) == "one")
         assert(io.read(ctx, 1) == "t")
@@ -228,12 +229,7 @@ fn a_read_that_runs_out_of_time_keeps_its_input_for_the_next_read() -> io::Resul
         let mut dot = [0];
         for part in [&b"first"[..], b" li", b"ne\nabc", b"d\n", b"one\ntwo\n"] {
             input.write_all(part)?;
-            // The last part before a dot is the one that was read too late.
-            if part != b"d\n" {
-                output.read_exact(&mut dot)?;
-            } else {
-                thread::sleep(Duration::from_millis(50));
-            }
+            output.read_exact(&mut dot)?;
         }
         input.write_all(b"end")
     })?;
@@ -290,5 +286,23 @@ fn input_that_arrives_around_the_time_limit_is_never_lost() -> io::Result<()> {
         Ok(())
     })?;
     assert_eq!(output, format!("{LINES}\ttrue\n"));
+    Ok(())
+}
+
+#[test]
+fn read_all_uses_a_read_function_that_replaces_the_one_of_the_cli() -> io::Result<()> {
+    let result = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .args([
+            "-e",
+            r#"local ctx = ...
+            local fake = table.clone(ctx.io)
+            local parts = {"abc", "def"}
+            fake.read = function(size) return table.remove(parts, 1) end
+            print(require("@fino/io").read_all({io = fake}))"#,
+        ])
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"abcdef\n");
     Ok(())
 }

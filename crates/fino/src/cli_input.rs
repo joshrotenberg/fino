@@ -91,7 +91,10 @@ impl Input {
         let input = self.clone();
         io.raw_set(
             "read",
-            lua.create_function(move |lua, size: Value| {
+            // `io.read_all` also passes its limit. It then gets all the input in
+            // one call, and `true`. A `read` that replaces this one can ignore
+            // the limit and return parts.
+            lua.create_function(move |lua, (size, all): (Value, Option<f64>)| {
                 let size = match size {
                     Value::Integer(size) if (1..=16_384).contains(&size) => size as usize,
                     _ => {
@@ -100,20 +103,10 @@ impl Input {
                         ));
                     }
                 };
-                let bytes = input.read(true, Want::Piece(size))?;
-                if bytes.is_empty() {
-                    Ok(None)
-                } else {
-                    lua.create_string(bytes).map(Some)
-                }
-            })?,
-        )?;
-        let input = self.clone();
-        io.raw_set(
-            "read_all",
-            // `io.read_all` checks the limit and reports input that is over it.
-            lua.create_function(move |lua, limit: f64| {
-                lua.create_string(input.read(true, Want::All(limit as u64))?)
+                let want = all.map_or(Want::Piece(size), |limit| Want::All(limit as u64));
+                let bytes = input.read(true, want)?;
+                let bytes = (!bytes.is_empty()).then(|| lua.create_string(bytes));
+                Ok((bytes.transpose()?, all.map(|_| true)))
             })?,
         )?;
         let input = self.clone();

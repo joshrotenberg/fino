@@ -277,7 +277,7 @@ warning: no name given, using world
 
 `ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
 
-- `ByteInputContext`: `ctx.io.read`, `ctx.io.read_all`
+- `ByteInputContext`: `ctx.io.read`
 - `InputContext`: `ctx.io.read_line`
 - `WriteContext`: `ctx.io.write`
 - `OutputContext`: `ctx.io.write_line`

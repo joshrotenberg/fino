@@ -74,9 +74,10 @@ impl std::error::Error for DeadlineExceeded {}
 struct Deadline {
     at: Instant,
     delivered: Cell<Option<Instant>>,
-    // Input was handed to the script in time. The first safepoint after the
-    // deadline then starts the interval below instead of raising, and a body
-    // that returns before the expiry is raised returns its values.
+    // Input was handed to the script before the deadline, and an error could
+    // lose it. The first safepoint after the deadline then starts the interval
+    // below instead of raising, and a body that returns before the expiry is
+    // raised returns its values.
     handed: Cell<bool>,
     // The deadline of the caller, which is the later one.
     parent: Option<Rc<Deadline>>,
@@ -213,9 +214,9 @@ impl InterruptHandle {
     }
 
     /// Say that a read took input that is lost unless the script receives it.
-    /// The call that read it has checked the deadline. A deadline that passes
-    /// on the way back to the script then waits for up to
-    /// [`DEADLINE_HOOK_INTERVAL`], so that the script can store or return it.
+    /// The call that read it has checked the deadline. When the deadline passes
+    /// later, Luau code gets [`DEADLINE_HOOK_INTERVAL`] from its next safepoint
+    /// to store or return the input. A native check still raises at once.
     #[doc(hidden)]
     pub fn hand_over() {
         ACTIVE.with_borrow(|active| {

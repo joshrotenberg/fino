@@ -13,12 +13,7 @@ local io_types = require("@fino/io-types")
 ### type ByteInputContext
 
 ```luau
-type ByteInputContext = {
-    read io: {
-        read read: ((maxBytes: number) -> string?)?,
-        read read_all: ((maxBytes: number) -> string)?,
-    },
-}
+type ByteInputContext = {read io: {read read: ((maxBytes: number) -> string?)?}}
 ```
 
 ### type InputContext
