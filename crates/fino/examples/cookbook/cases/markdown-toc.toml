@@ -176,6 +176,13 @@ status = 1
 stderr_contains = "with only a list between them, not: 2024 was a good year"
 
 [[case]]
+name = "heading that is not UTF-8"
+args = ["README.md"]
+files = { "README.md" = { base64 = "IyBUb29sCjwhLS0gdG9jIC0tPgo8IS0tIC90b2MgLS0+CiMjIENhZukK" } }
+status = 1
+stderr_contains = "README.md:4: the heading is not UTF-8"
+
+[[case]]
 name = "no closing marker"
 args = ["README.md"]
 files = { "README.md" = "<!-- toc -->\n## A\n" }
