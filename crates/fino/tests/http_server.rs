@@ -1860,8 +1860,8 @@ task.scope(ctx, function(scope)
 end)
 "#,
     )?;
-    // A client that fails sends nothing, and the script would wait for it
-    // for ever. The deadline ends that wait.
+    // A client that fails sends nothing, and the script would wait forever.
+    // The deadline ends that wait.
     let served = stop.run_until(Instant::now() + 2 * TIMEOUT, || script.call::<()>(ctx));
     let Ok(shapes) = client.join() else {
         panic!("the client failed, and the script gave {served:?}");
