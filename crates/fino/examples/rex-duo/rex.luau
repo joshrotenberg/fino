@@ -255,8 +255,9 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
         return report.event
     end
 
-    -- The next report that was not delivered before.
-    local function take(): Event?
+    -- The next report that was not delivered before. `heard` says that the
+    -- listener had a turn since the last call.
+    local function take(heard: boolean): Event?
         while #arrived > 0 do
             local report = arrived[1]
             local state = known[report.event.block]
@@ -281,14 +282,18 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
             end
         end
         for block, state in known do
-            if not state.exited and os.clock() - state.since >= GRACE then
-                local found = state.status
+            local found = state.status
+            if not state.exited and (found ~= nil or state.gone) and os.clock() - state.since >= GRACE then
+                if not heard then
+                    -- Something else may have held up the listener all the time.
+                    scope.wait(TICK)
+                    return take(true)
+                end
                 if found ~= nil then
                     state.status = nil
                     return deliver(state, found)
-                elseif state.gone then
-                    return deliver(state, exited(block))
                 end
+                return deliver(state, exited(block))
             end
         end
         return nil
@@ -311,7 +316,7 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
             -- The listener reads what arrived since the last call.
             scope.wait(TICK)
             while true do
-                local event = take()
+                local event = take(false)
                 if event ~= nil then
                     if accept(event) then
                         return event

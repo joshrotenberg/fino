@@ -286,6 +286,42 @@ exit 3"#,
     assert_eq!(output, expected.repeat(2));
 }
 
+/// Another task keeps the script busy for longer than the grace.
+#[test]
+fn a_busy_task_loses_no_report() {
+    let desk = Desk::new("0");
+    desk.before_rex(r#"[ "$1" != block ] || sleep 0.3"#);
+    desk.program(
+        "program",
+        r#"while [ ! -e "$REX_STAND_IN/listening" ]; do sleep 0.05; done
+i=0
+while [ $i -lt 40 ]; do
+i=$((i + 1))
+rex report working "" "$i"
+sleep 0.1
+done
+exit 3"#,
+    );
+    let output = desk.script(
+        r#"    local process = require("@fino/process")
+    local busy = scope.spawn(function()
+        while true do
+            scope.wait(0.01)
+            process.run(ctx, {"sleep", "0.8"})
+        end
+    end)
+    local count = 0
+    session.wait(60, function(event)
+        count += 1
+        return event.state == "exited"
+    end)
+    print(count)
+    busy.cancel()
+    session.close()"#,
+    );
+    assert_eq!(output, "41\n");
+}
+
 /// The exit arrives as an event before the grace for the report is over.
 #[test]
 fn a_report_that_a_look_found_comes_before_the_exit() {
