@@ -3,7 +3,7 @@
 use std::{fs, process::Command};
 
 use fino::{
-    InterruptHandle, Interrupted, ScriptExit,
+    InterruptHandle, Interrupted,
     mlua::{self, Function, Lua, Table, Value},
 };
 
@@ -521,7 +521,8 @@ fn an_exit_passes_through_a_transaction_and_a_deadline_with_its_status() -> mlua
         let error = uncaught(&format!(
             "local ctx = ...\nlocal function leave() ctx.process.exit(7, 'stop') end\n{body}"
         ))?;
-        let exit = ScriptExit::from_error(&error).unwrap_or_else(|| panic!("{body}: {error}"));
+        let exit =
+            fino::ScriptExit::from_error(&error).unwrap_or_else(|| panic!("{body}: {error}"));
         assert_eq!(exit.status(), 7, "{body}");
         assert_eq!(exit.message(), Some(&b"stop"[..]), "{body}");
     }
