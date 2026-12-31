@@ -1,6 +1,7 @@
 --!strict
+-- verify.py stages this file beside agent.luau from examples/agent-runner.
 -- Fixture adapter for the subset of the provider contract exercised by the peer.
-local agent = require("@fino/agent")
+local agent = require("./agent")
 local task = require("@fino/task")
 
 type Run = {
@@ -117,7 +118,8 @@ local function exercise(scope: task.Scope, client: any, oneShotClient: any, work
     local provider: agent.Provider = {
         start = function(request: agent.Request): agent.Run
             local run = allocateRun(nil)
-            run.operation = oneShotClient:stream(request.prompt, {timeout_ms = request.timeout_ms}, {
+            local timeout = if request.timeout then math.ceil(request.timeout * 1000) else nil
+            run.operation = oneShotClient:stream(request.prompt, {timeout_ms = timeout}, {
                 on_event = function(event: any)
                     local item = event.data.item
                     if event.type == "item.completed" and item.type == "agent_message" then

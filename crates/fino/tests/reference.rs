@@ -249,7 +249,6 @@ fn pages_say_which_fields_and_contexts_a_script_gets() {
     for (name, expected) in [
         ("process.md", satisfied),
         ("fs.md", satisfied),
-        ("agent.md", "only a program that embeds Fino can."),
         ("mcp.md", "`fino --mcp` adds it when the script runs."),
     ] {
         assert!(page(name).contains(expected), "{name}: {expected}");
