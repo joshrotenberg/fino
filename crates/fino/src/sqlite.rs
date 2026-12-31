@@ -15,7 +15,8 @@ use std::{
 };
 
 use mlua::{
-    AnyUserData, Error, Function, Lua, MultiValue, Table, UserData, UserDataMethods, Value,
+    AnyUserData, Error, FromLua, Function, Lua, MultiValue, Table, UserData, UserDataFields,
+    UserDataMethods, Value,
 };
 use rusqlite::{
     ErrorCode, OpenFlags, Statement, TransactionBehavior,
@@ -25,7 +26,7 @@ use rusqlite::{
     types::{Value as SqlValue, ValueRef},
 };
 
-use crate::{InterruptHandle, fs::path_string, seconds};
+use crate::{InterruptHandle, fs::path_string, scoped_call, seconds};
 
 pub use rusqlite::Connection;
 
@@ -187,6 +188,11 @@ impl Drop for ScriptStatement<'_> {
 }
 
 impl UserData for Database {
+    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+        // A method made by mlua cannot raise a Luau value, so this is a field.
+        fields.add_field_function_get("transaction", |lua, _| transaction_function(lua));
+    }
+
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("execute", |_, db, (sql, args): (String, Option<Table>)| {
             check_idle(&db.connection)?;
@@ -213,68 +219,112 @@ impl UserData for Database {
             }
             set_journal_mode(&db.connection, &mode)
         });
-        methods.add_method_mut(
-            "transaction",
-            |lua, db, (callback, options): (Function, Option<Table>)| {
-                InterruptHandle::check_active()?;
-                check_idle(&db.connection)?;
-                // Without a mode a Rust host keeps the default it set on its connection.
-                let tx = sql_result(match transaction_mode(options)? {
-                    Some(behavior) => db.connection.transaction_with_behavior(behavior),
-                    None => db.connection.transaction(),
-                })?;
-                let result = lua.scope(|scope| {
-                    let methods = lua.create_table()?;
-                    methods.raw_set(
-                        "execute",
-                        scope.create_function(
-                            |_, (_, sql, args): (Value, String, Option<Table>)| {
-                                check_transaction(&tx)?;
-                                execute(&tx, &db.script, &sql, args)
-                            },
-                        )?,
-                    )?;
-                    methods.raw_set(
-                        "execute_many",
-                        scope.create_function(|_, (_, sql, rows): (Value, String, Table)| {
-                            check_transaction(&tx)?;
-                            execute_many(&tx, &db.script, &sql, rows)
-                        })?,
-                    )?;
-                    methods.raw_set(
-                        "query",
-                        scope.create_function(
-                            |lua, (_, sql, args): (Value, String, Option<Table>)| {
-                                check_transaction(&tx)?;
-                                query(lua, &tx, &db.script, &sql, args)
-                            },
-                        )?,
-                    )?;
-                    methods.raw_set(
-                        "user_version",
-                        scope.create_function(|_, _: Value| {
-                            check_transaction(&tx)?;
-                            user_version(&tx)
-                        })?,
-                    )?;
-                    methods.raw_set(
-                        "set_user_version",
-                        scope.create_function(|_, (_, version): (Value, Value)| {
-                            check_transaction(&tx)?;
-                            set_user_version(&tx, &version)
-                        })?,
-                    )?;
-                    methods.set_readonly(true);
-                    callback.call::<MultiValue>(methods)
-                });
-                let value = result?;
-                InterruptHandle::check_active()?;
-                check_transaction(&tx)?;
-                sql_result(tx.commit())?;
-                Ok(value)
-            },
-        );
     }
+}
+
+fn transaction_function(lua: &Lua) -> mlua::Result<Function> {
+    const NAME: &str = "fino.sqlite.transaction";
+    if let Some(function) = lua.named_registry_value::<Option<Function>>(NAME)? {
+        return Ok(function);
+    }
+    let function = scoped_call::function(lua, |lua, args: MultiValue| {
+        let mut args = args.into_iter();
+        let db = args.next();
+        let mut next = || args.next().unwrap_or(Value::Nil);
+        let (callback, options) = (next(), next());
+        let Some(Value::UserData(db)) = db else {
+            let from = db.as_ref().map_or("missing argument", Value::type_name);
+            return Err(bad_transaction_argument(
+                1,
+                Error::FromLuaConversionError {
+                    from,
+                    to: "userdata".to_owned(),
+                    message: db.map(|_| "expected userdata of type 'Database'".to_owned()),
+                },
+            ));
+        };
+        let callback = Function::from_lua(callback, lua)
+            .map_err(|error| bad_transaction_argument(2, error))?;
+        let options =
+            FromLua::from_lua(options, lua).map_err(|error| bad_transaction_argument(3, error))?;
+        db.borrow_mut_scoped(|db| transaction(lua, db, callback, options))
+            .map_err(|error| match error {
+                Error::UserDataBorrowMutError => Error::RecursiveMutCallback,
+                error => bad_transaction_argument(1, error),
+            })?
+    })?;
+    lua.set_named_registry_value(NAME, &function)?;
+    Ok(function)
+}
+
+/// The error mlua reports for a wrong argument of a userdata method.
+fn bad_transaction_argument(pos: usize, cause: Error) -> Error {
+    Error::BadArgument {
+        to: Some("Database.transaction".to_owned()),
+        pos,
+        name: (pos == 1).then(|| "self".to_owned()),
+        cause: cause.into(),
+    }
+}
+
+fn transaction(
+    lua: &Lua,
+    db: &mut Database,
+    callback: Function,
+    options: Option<Table>,
+) -> mlua::Result<MultiValue> {
+    InterruptHandle::check_active()?;
+    check_idle(&db.connection)?;
+    // Without a mode a Rust host keeps the default it set on its connection.
+    let tx = sql_result(match transaction_mode(options)? {
+        Some(behavior) => db.connection.transaction_with_behavior(behavior),
+        None => db.connection.transaction(),
+    })?;
+    let result = lua.scope(|scope| {
+        let methods = lua.create_table()?;
+        methods.raw_set(
+            "execute",
+            scope.create_function(|_, (_, sql, args): (Value, String, Option<Table>)| {
+                check_transaction(&tx)?;
+                execute(&tx, &db.script, &sql, args)
+            })?,
+        )?;
+        methods.raw_set(
+            "execute_many",
+            scope.create_function(|_, (_, sql, rows): (Value, String, Table)| {
+                check_transaction(&tx)?;
+                execute_many(&tx, &db.script, &sql, rows)
+            })?,
+        )?;
+        methods.raw_set(
+            "query",
+            scope.create_function(|lua, (_, sql, args): (Value, String, Option<Table>)| {
+                check_transaction(&tx)?;
+                query(lua, &tx, &db.script, &sql, args)
+            })?,
+        )?;
+        methods.raw_set(
+            "user_version",
+            scope.create_function(|_, _: Value| {
+                check_transaction(&tx)?;
+                user_version(&tx)
+            })?,
+        )?;
+        methods.raw_set(
+            "set_user_version",
+            scope.create_function(|_, (_, version): (Value, Value)| {
+                check_transaction(&tx)?;
+                set_user_version(&tx, &version)
+            })?,
+        )?;
+        methods.set_readonly(true);
+        scoped_call::call::<MultiValue>(lua, &callback, methods)
+    });
+    let value = result?;
+    InterruptHandle::check_active()?;
+    check_transaction(&tx)?;
+    sql_result(tx.commit())?;
+    Ok(value)
 }
 
 fn check_idle(connection: &Connection) -> mlua::Result<()> {
@@ -721,7 +771,7 @@ fn with_reader(
             scope.create_function(|_, _: Value| journal_mode(&db.connection))?,
         )?;
         reader.set_readonly(true);
-        callback.call::<MultiValue>(reader)
+        scoped_call::call::<MultiValue>(lua, &callback, reader)
     })
 }
 
@@ -908,7 +958,8 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     ] {
         provider.raw_set(
             method,
-            lua.create_function(
+            scoped_call::function(
+                lua,
                 move |lua, (path, callback, options): (Value, Function, Option<Table>)| {
                     InterruptHandle::check_active()?;
                     let operation = if method == "with_open" {
@@ -930,7 +981,7 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
                         return with_reader(lua, connection, options, callback);
                     }
                     with_connection_with_options(lua, connection, options, |db| {
-                        callback.call::<MultiValue>(db)
+                        scoped_call::call::<MultiValue>(lua, &callback, db)
                     })
                 },
             )?,
@@ -939,7 +990,8 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     #[cfg(unix)]
     provider.raw_set(
         "with_owned_file",
-        lua.create_function(
+        scoped_call::function(
+            lua,
             |lua, (path, validate, callback): (Value, Option<Function>, Function)| {
                 InterruptHandle::check_active()?;
                 let path = path_string(&path, "sqlite.with_owned_file")?;
@@ -952,7 +1004,7 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     )?;
     provider.raw_set(
         "with_snapshot",
-        lua.create_function(|lua, (path, callback): (Value, Function)| {
+        scoped_call::function(lua, |lua, (path, callback): (Value, Function)| {
             let path = path_string(&path, "sqlite.with_snapshot")?;
             if path.is_empty() || path.starts_with("file:") || path == ":memory:" {
                 return Err(Error::runtime(
@@ -964,7 +1016,7 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
             let copy = snapshot(&path, destination)?;
             with_connection(lua, copy, |db| {
                 InterruptHandle::check_active()?;
-                callback.call::<MultiValue>(db)
+                scoped_call::call::<MultiValue>(lua, &callback, db)
             })
         })?,
     )?;

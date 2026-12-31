@@ -649,6 +649,8 @@ mod unix {
         grace: Duration,
         /// When the grace period began.
         asked: Option<Instant>,
+        /// Why an earlier stop could not kill the group, for the next one.
+        refused: Option<io::Error>,
         terminal: Option<Box<dyn Fn(Relief)>>,
     }
 
@@ -659,6 +661,7 @@ mod unix {
                 reaped: false,
                 grace,
                 asked: None,
+                refused: None,
                 terminal: None,
             }
         }
@@ -727,12 +730,12 @@ mod unix {
         /// left to end, or `None` when it is time to kill it. This keeps the
         /// child's output moving, so that a full pipe does not hold it up.
         fn ending(&mut self) -> Option<Duration> {
-            let asked = self.asked?;
             drain(&mut self.child.stdout, &mut Vec::new(), 0, 0);
             drain(&mut self.child.stderr, &mut Vec::new(), 0, 0);
             if let Some(relieve) = &self.terminal {
                 relieve(Relief::Discard);
             }
+            let asked = self.asked?;
             let left = self.grace.saturating_sub(asked.elapsed());
             let exited = !matches!(self.has_exited(), Ok(false));
             // A shell ends at once, while its program cleans up.
@@ -751,14 +754,21 @@ mod unix {
         /// the group has that long to end. `drain` empties pipes that the
         /// caller has taken from the child.
         fn stop(&mut self, mut drain: impl FnMut()) -> io::Result<()> {
+            if let Some(error) = self.refused.take() {
+                return Err(error);
+            }
             self.ask();
             while let Some(pause) = self.ending() {
                 drain();
                 std::thread::sleep(pause);
             }
             let killed = self.kill();
-            // Not before, or a program could take its input as complete.
+            // Not before, or a program could take its input as complete. One
+            // that could not be killed, as one of another user, must not wait
+            // for input or for a reader.
             self.child.stdin.take();
+            self.child.stdout.take();
+            self.child.stderr.take();
             killed
         }
 

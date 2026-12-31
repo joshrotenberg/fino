@@ -7,9 +7,9 @@ use std::{
     sync::Arc,
 };
 
-use mlua::{Error, ErrorContext, Function, Lua, UserData, Value};
+use mlua::{Error, ErrorContext, Function, Lua, MultiValue, UserData};
 
-use crate::{errors::message, event_loop::WakeQueue, output::ClosedStdout};
+use crate::{errors::message, event_loop::WakeQueue, output::ClosedStdout, scoped_call};
 
 // Cleanups run on the VM thread, so they can hold that thread's loop sources.
 type Cleanup = Box<dyn FnOnce() -> mlua::Result<()>>;
@@ -107,10 +107,10 @@ impl Drop for CloseOnDrop {
     }
 }
 
-pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<Value> {
+pub(crate) fn with_resources(lua: &Lua, run: Function) -> mlua::Result<MultiValue> {
     let owner = CloseOnDrop(ResourceOwner::new()?);
     let token = lua.create_userdata(owner.0.clone())?;
-    let result = run.call::<Value>(token);
+    let result = scoped_call::call::<MultiValue>(lua, &run, token);
     match (result, owner.0.close()) {
         (Err(error), Err(cleanup)) => {
             ClosedStdout::note_failed_cleanup(&error);

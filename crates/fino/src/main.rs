@@ -589,7 +589,9 @@ fn run_in_vm(
     };
     if let Some(input) = input {
         let workspace = match function {
-            Some(function) => interrupt.run(|| function.call::<Value>((&ctx, &argv)))?,
+            Some(function) => {
+                interrupt.run(|| fino::call::<Value>(lua, &function, (&ctx, &argv)))?
+            }
             None => Value::Nil,
         };
         let exports = exports.map_or_else(|| lua.create_table(), Ok)?;
@@ -607,7 +609,7 @@ fn run_in_vm(
         cli_repl::install_print(lua)?;
         let tostring: Function = lua.globals().get("tostring")?;
         let text = interrupt.run(|| {
-            let value: Value = function.call((ctx, argv))?;
+            let value: Value = fino::call(lua, &function, (ctx, argv))?;
             interrupt.check()?;
             if value.is_nil() {
                 return Ok(None);
@@ -621,7 +623,7 @@ fn run_in_vm(
             stdout.flush()?;
         }
     } else {
-        interrupt.run(|| function.call::<()>((ctx, argv)))?;
+        interrupt.run(|| fino::call::<()>(lua, &function, (ctx, argv)))?;
     }
     Ok(())
 }
@@ -757,7 +759,7 @@ fn run_project_plan(
                     // A plain script that returned nothing has already run.
                     let Some(loaded) = loaded else { return Ok(()) };
                     let (function, _) = entry_function(lua, file, loaded.entry, select)?;
-                    function.call::<()>((&ctx, argv))
+                    fino::call::<()>(lua, &function, (&ctx, argv))
                 };
                 let result = execute();
                 match interrupt.take_exit() {
