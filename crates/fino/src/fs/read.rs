@@ -39,9 +39,10 @@ pub fn bounded_file_reader<R: Read>(
     })
 }
 
-// Files from this size are read into the string itself. It is well above
-// LUA_BUFFERSIZE, up to which `luaL_Strbuf` keeps the bytes in the struct.
-const DIRECT_READ_BYTES: usize = 64 * 1024;
+// Files from this size are read into the string itself. Below it the copy costs
+// too little to measure. It must stay above LUA_BUFFERSIZE, up to which
+// `luaL_Strbuf` keeps the bytes in the struct.
+const DIRECT_READ_BYTES: usize = 1024 * 1024;
 
 /// Build the disk provider's `ctx.fs.read(path)`.
 pub(super) fn whole_file_reader(lua: &Lua) -> mlua::Result<Function> {
@@ -113,15 +114,18 @@ unsafe fn fill(reader: &mut impl Read, storage: *mut u8, size: usize) -> io::Res
     // `Read` wants initialized bytes. Clearing one piece at a time, just before
     // it is read, keeps that in the processor's cache.
     const PIECE: usize = 256 * 1024;
-    let mut filled = 0;
+    let (mut filled, mut cleared) = (0, 0);
     while filled < size {
-        let length = PIECE.min(size - filled);
-        // SAFETY: the piece lies within the `size` bytes the caller vouches for.
-        let piece = unsafe {
-            let start = storage.add(filled);
-            start.write_bytes(0, length);
-            std::slice::from_raw_parts_mut(start, length)
-        };
+        if filled == cleared {
+            let length = PIECE.min(size - cleared);
+            // SAFETY: the piece lies within the `size` bytes the caller vouches
+            // for.
+            unsafe { storage.add(cleared).write_bytes(0, length) };
+            cleared += length;
+        }
+        // SAFETY: as above, and the bytes up to `cleared` are initialized.
+        let piece =
+            unsafe { std::slice::from_raw_parts_mut(storage.add(filled), cleared - filled) };
         match reader.read(piece) {
             Ok(0) => break,
             Ok(count) => filled += count,

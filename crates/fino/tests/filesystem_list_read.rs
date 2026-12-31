@@ -73,7 +73,7 @@ fn read_returns_the_bytes_of_files_of_any_size_and_names_the_path_in_errors() ->
     // Around the size from which a file is read into the string itself, and
     // around the size of one piece of such a read.
     for size in [
-        0, 1, 511, 512, 65_535, 65_536, 65_537, 262_144, 262_145, 1_000_003,
+        0, 1, 65_536, 1_048_575, 1_048_576, 1_048_577, 1_310_720, 1_310_721, 3_000_001,
     ] {
         let bytes: Vec<u8> = (0..size).map(|index: u32| (index % 253) as u8).collect();
         fs::write(&path, &bytes)?;
