@@ -22,6 +22,8 @@ mod loopback;
 mod peer_fixture;
 #[path = "http_loopback/redirects.rs"]
 mod redirects;
+#[path = "http_loopback/request.rs"]
+mod request;
 #[path = "http_loopback/sse.rs"]
 mod sse;
 #[path = "http_loopback/tls.rs"]

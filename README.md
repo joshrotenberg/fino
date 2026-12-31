@@ -113,10 +113,7 @@ The module reference describes every function with its options, limits and error
 
 ## Status
 
-Fino 0.1.0 is a preview, so names and options can still change between releases. The [changelog](CHANGELOG.md) marks breaking changes from 0.1.0 on. Two known limits of the preview:
-
-- `fino check` reports an unknown key only in an option table written where the checker knows its type, such as the call itself. Most providers also reject an unknown key when the script runs. [Checked options](docs/check-diagnostics.md#option-keys-and-module-functions)
-- The CSV decoder accepts unterminated quoted fields and can treat later records as part of the same field. Validate input separately when your workflow must reject malformed CSV. [CSV](docs/guide/csv.md#rules-of-the-format)
+Fino 0.1.0 is a preview, so names and options can still change between releases. The [changelog](CHANGELOG.md) marks breaking changes from 0.1.0 on. A known limit of the preview: `fino check` reports an unknown key only in an option table written where the checker knows its type, such as the call itself. Most providers also reject an unknown key when the script runs. [Checked options](docs/check-diagnostics.md#option-keys-and-module-functions)
 
 The [runtime roadmap](docs/runtime-plan.md) tracks Lune and Lute compatibility, Bun-style workflows, and agent namespaces.
 
