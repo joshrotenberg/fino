@@ -1,6 +1,6 @@
 # SQLite
 
-`@fino/sqlite` keeps data in an SQLite database file. It needs a Fino built with the `sqlite` feature, as in the [install steps](install.md).
+`@fino/sqlite` keeps data in an SQLite database file. It is part of a default build of Fino.
 
 Every function, option and limit: [`sqlite`](../reference/sqlite.md) in the module reference.
 
