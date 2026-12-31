@@ -10,7 +10,9 @@ setup = [
     ["git", "commit", "--quiet", "--allow-empty", "-m", "tabbed\tsecond"],
 ]
 args = ["1"]
-stdout_json = '[{"hash": "2635489", "author": "Cook", "subject": "tabbed\tsecond"}]'
+stdout = '''
+[{"author":"Cook","hash":"2635489","subject":"tabbed\tsecond"}]
+'''
 
 [[case]]
 name = "outside a repository"

@@ -82,7 +82,6 @@ Git sees a fixed author `Cook <cook@example.com>`, a fixed date of 2026-01-02 03
 | --- | --- |
 | `status` | Exit status. Default 0. |
 | `stdout` | Exact output. Default empty. |
-| `stdout_json` | JSON text to compare as a value. Use it for JSON objects, because the order of encoded keys is not fixed. |
 | `stdout_matches` | A regular expression for the whole output. Use it only for text that changes between runs. |
 | `stderr` | Exact error output. Use it for a script that ends with `process.exit`, so that a traceback fails the case. |
 | `stderr_contains` | A part of the error output. Use it for an error that prints a traceback. A nonzero status needs `stderr` or `stderr_contains`. |

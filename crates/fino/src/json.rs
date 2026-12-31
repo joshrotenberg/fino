@@ -5,7 +5,7 @@
 //! accept. The serde_json reference path below then produces the result or,
 //! far more often, the error message.
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashSet,
     ffi::c_void,
     io,
@@ -32,6 +32,7 @@ mod tests;
 pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 127;
 pub(crate) const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+const TOO_LARGE: &str = "encoded document exceeds 16 MiB";
 const UNSAFE_INTEGER: &str = "integer exceeds the safe Luau range";
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
@@ -91,7 +92,8 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     Ok(exports)
 }
 
-/// Encode a Luau value using the same shape rules as `@fino/json`.
+/// Encode a Luau value as `json.encode` in `@fino/json` does: the same shape
+/// rules, and object keys sorted by their UTF-8 bytes at every level.
 pub fn encode_json(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
     encode(lua, value)
 }
@@ -211,7 +213,7 @@ fn encode(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
         InterruptHandle::check_active()?;
         return Ok(bytes);
     }
-    reference_encode(value)
+    reference_encode(lua, value)
 }
 
 fn reference_decode(lua: &Lua, text: &str) -> mlua::Result<Value> {
@@ -263,9 +265,11 @@ fn line_feeds(bytes: &[u8]) -> impl Iterator<Item = usize> {
         .map(|(offset, _)| offset)
 }
 
-fn reference_encode(value: Value) -> mlua::Result<Vec<u8>> {
+fn reference_encode(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
     let state = Encoding {
+        lua,
         active: RefCell::default(),
+        copied: Cell::default(),
     };
     let mut bytes = Output(Vec::new());
     let result = serde_json::to_writer(&mut bytes, &state.value(value, 0));
@@ -323,12 +327,15 @@ fn write_number<S: Serializer>(number: f64, serializer: S) -> Result<S::Ok, S::E
     }
 }
 
-struct Encoding {
+struct Encoding<'a> {
+    lua: &'a Lua,
     active: RefCell<HashSet<*const c_void>>,
+    /// Bytes that the keys copied so far add to the output at the least.
+    copied: Cell<usize>,
 }
 
-impl Encoding {
-    fn value(&self, value: Value, depth: usize) -> Encoded<'_> {
+impl<'a> Encoding<'a> {
+    fn value(&'a self, value: Value, depth: usize) -> Encoded<'a> {
         Encoded {
             state: self,
             value,
@@ -338,7 +345,7 @@ impl Encoding {
 }
 
 struct Encoded<'a> {
-    state: &'a Encoding,
+    state: &'a Encoding<'a>,
     value: Value,
     depth: usize,
 }
@@ -378,12 +385,12 @@ impl Serialize for Encoded<'_> {
 impl Encoded<'_> {
     fn table<S: Serializer>(&self, table: &Table, serializer: S) -> Result<S::Ok, S::Error> {
         let depth = self.depth + 1;
-        let shape = shape(table, marks::contains(table)).map_err(|error| match error {
+        let raised = |error| match error {
             // `encode` already wraps the Serde error in a runtime error.
             Error::RuntimeError(message) => S::Error::custom(message),
             other => S::Error::custom(other),
-        })?;
-        match shape {
+        };
+        match shape(table, marks::contains(table)).map_err(raised)? {
             Shape::Array(len) => {
                 let mut array = serializer.serialize_seq(Some(len))?;
                 for index in 1..=len {
@@ -393,9 +400,32 @@ impl Encoded<'_> {
                 array.end()
             }
             Shape::Object => {
+                let mut keys = Vec::new();
+                table
+                    .for_each::<mlua::LuaString, Value>(|key, _| {
+                        InterruptHandle::check_active()?;
+                        let key = key.as_bytes();
+                        // Quotes, a colon and one byte of value. Each open
+                        // object holds copies of its keys, so stop as soon as
+                        // they cannot fit in the output.
+                        let copied = self.state.copied.get().saturating_add(key.len() + 4);
+                        if copied > MAX_BYTES {
+                            return Err(Error::runtime(TOO_LARGE));
+                        }
+                        self.state.copied.set(copied);
+                        keys.push(key.to_vec());
+                        Ok(())
+                    })
+                    .map_err(raised)?;
+                keys.sort_unstable();
                 let mut object = serializer.serialize_map(None)?;
-                for pair in table.pairs::<mlua::LuaString, Value>() {
-                    let (key, value) = pair.map_err(S::Error::custom)?;
+                for key in keys {
+                    let key = self
+                        .state
+                        .lua
+                        .create_string(key)
+                        .map_err(S::Error::custom)?;
+                    let value = table.raw_get(&key).map_err(S::Error::custom)?;
                     let key = key.to_str().map_err(S::Error::custom)?;
                     object.serialize_entry(key.as_ref(), &self.state.value(value, depth))?;
                 }
@@ -410,7 +440,7 @@ struct Output(Vec<u8>);
 impl io::Write for Output {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > MAX_BYTES - self.0.len() {
-            return Err(io::Error::other("encoded document exceeds 16 MiB"));
+            return Err(io::Error::other(TOO_LARGE));
         }
         self.0.extend_from_slice(bytes);
         Ok(bytes.len())
