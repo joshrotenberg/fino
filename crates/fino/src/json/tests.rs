@@ -16,7 +16,7 @@ use super::*;
 
 /// Every observable property of a value: types, number bits, string bytes,
 /// array marks and the order in which each table yields its fields.
-fn describe(lua: &Lua, value: &Value, out: &mut String) {
+fn describe(value: &Value, out: &mut String) {
     match value {
         Value::Nil => out.push_str("nil"),
         Value::Boolean(flag) => write!(out, "{flag}").unwrap(),
@@ -30,9 +30,9 @@ fn describe(lua: &Lua, value: &Value, out: &mut String) {
             write!(out, "t{marked}(").unwrap();
             for pair in table.pairs::<Value, Value>() {
                 let (key, value) = pair.unwrap();
-                describe(lua, &key, out);
+                describe(&key, out);
                 out.push('=');
-                describe(lua, &value, out);
+                describe(&value, out);
                 out.push(',');
             }
             out.push(')');
@@ -115,7 +115,7 @@ impl Harness {
 
     fn described(&self, value: &Value) -> String {
         let mut out = String::new();
-        describe(&self.lua, value, &mut out);
+        describe(value, &mut out);
         out
     }
 
