@@ -446,7 +446,7 @@ Parameters replace the `?` marks in the SQL, in order. Always pass data this way
 Type name in a script: `sqlite.Statements`.
 
 - `read Statements:execute(sql: string, parameters: {Value}?): number`: runs one statement that returns no rows and returns the number of rows it inserted, updated or deleted. That number does not include rows changed by triggers or foreign keys. After a statement such as `CREATE TABLE` the number has no meaning: it can be the count of an earlier statement. Raises for a statement that returns rows, for a broken constraint and for any SQL error.
-- `read Statements:query(sql: string, parameters: {Value}?): Result`: runs one statement that returns rows, and returns all of them in memory. When nothing matches, `rows` is empty and `columns` is still filled. Add a `LIMIT` when the table may be large. The statement can be an `INSERT`, `UPDATE` or `DELETE` with `RETURNING`, for example to get the id of a new row. SQLite returns those rows in no fixed order. Such a statement takes effect as a whole: when it fails, when a deadline ends it or when a row cannot be read, all of its changes are undone and `query` raises an error. Raises for a write without `RETURNING` and for any SQL error.
+- `read Statements:query(sql: string, parameters: {Value}?): Result`: runs one statement that returns rows, and returns all of them in memory. When nothing matches, `rows` is empty and `columns` is still filled. Add a `LIMIT` when the table may be large. The statement can be an `INSERT`, `UPDATE` or `DELETE` with `RETURNING`, for example to get the id of a new row. SQLite returns those rows in no fixed order. Such a statement takes effect as a whole: when it fails, when a deadline ends it or when a row cannot be read, all of its changes are undone and `query` raises an error. Use `sqlite.with_read_only` for SQL that must not change data. `EXPLAIN` and `EXPLAIN QUERY PLAN` work before every statement, also before a write without `RETURNING`, and change nothing. Raises for a write without `RETURNING` and for any SQL error.
 
 Example (needs a build with the `sqlite` feature):
 
@@ -518,7 +518,7 @@ A connection that can only read, from `with_read_only` and the `validate` callba
 
 Type name in a script: `sqlite.Reader`.
 
-- `read Reader:query(sql: string, parameters: {Value}?): Result`: works as `Statements.query` does, but raises for every statement that changes data, also with `RETURNING`.
+- `read Reader:query(sql: string, parameters: {Value}?): Result`: works as `Statements.query` does, but raises for every statement that changes data, also with `RETURNING` or after `EXPLAIN`.
 - `read Reader:user_version(): number`: returns the schema version, as `Connection.user_version` does.
 - `read Reader:journal_mode(): string`: returns the journal mode, as `Connection.journal_mode` does.
 

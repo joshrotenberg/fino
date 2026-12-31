@@ -1740,7 +1740,7 @@ fn returning(script: &str) -> Result<i64, Box<dyn std::error::Error>> {
             assert(not ok and string.find(tostring(err), text, 1, true), tostring(err))
         end
         function count(db) return db:query("SELECT count(*) FROM entries").rows[1][1] end
-        ctx.sqlite.with_open(path, function(db) body(db, ctx) end)
+        ctx.sqlite.with_open(path, function(db) body(db, ctx, path) end)
         "#,
     )
     .call::<()>((
@@ -1758,7 +1758,7 @@ fn returning(script: &str) -> Result<i64, Box<dyn std::error::Error>> {
 fn a_write_with_returning_gives_its_rows_and_is_saved() -> Result<(), Box<dyn std::error::Error>> {
     let rows = returning(
         r#"
-        local db = ...
+        local db, ctx, path = ...
         local function exercise(handle, name)
             local added = handle:query("INSERT INTO entries (name) VALUES (?), (?) RETURNING id AS key, name",
                 {name, name .. "2"})
@@ -1790,6 +1790,14 @@ fn a_write_with_returning_gives_its_rows_and_is_saved() -> Result<(), Box<dyn st
         end
         refuses(db)
         db:transaction(refuses)
+        for _, sql in {"EXPLAIN DELETE FROM entries", "EXPLAIN QUERY PLAN DELETE FROM entries RETURNING id"} do
+            local before = count(db)
+            assert(#db:query(sql).columns > 0 and count(db) == before, sql)
+            db:transaction(function(tx) assert(#tx:query(sql).columns > 0 and count(tx) == before, sql) end)
+            ctx.sqlite.with_read_only(path, function(reader)
+                fails("on a read-only connection", reader.query, reader, sql)
+            end)
+        end
         fails("not authorized", db.query, db, "PRAGMA user_version = 3")
         fails("not authorized", db.query, db, "SAVEPOINT fino_statement")
         "#,
