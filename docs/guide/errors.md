@@ -53,7 +53,10 @@ The traceback lists the calls that led to the error, innermost first. The last l
 | 2 | `fino test` selected no test, or its arguments are wrong. Scripts also use 2 for wrong arguments. |
 | 130 | You pressed Ctrl-C (Unix). |
 | 141 | The program that reads standard output [stopped first](#output-into-a-program-that-stops-early). |
+| 143 | Another program ended Fino with `SIGTERM`, as `kill` does (Unix). |
 | Another number | The script chose it with [`process.exit`](#exit-with-a-status). |
+
+Ctrl-C and `SIGTERM` release what the script's task scopes own first, such as temporary directories and child programs. A script can catch the interruption from Ctrl-C and go on. `SIGTERM` ends it. A second `SIGTERM` a second or more later ends Fino at once, for a native call that does not return.
 
 Return early to end with 0, and raise an error to end with 1. A shell sees the difference.
 

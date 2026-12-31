@@ -16,6 +16,8 @@ mod project_watch;
 mod repl_text;
 mod test_runner;
 
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 use std::{
     env,
     error::Error,
@@ -23,6 +25,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use fino::{
@@ -72,9 +75,20 @@ const READONLY_HINT: &str = "hint: if the table is a builtin library such as str
     local text = setmetatable({}, {__index = string})";
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    fino::child_guard::enter();
+    let status = run_cli();
+    #[cfg(unix)]
+    fino::child_guard::finish();
+    status
+}
+
+fn run_cli() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
         Ok(status) => status,
-        Err(e) if cli_stdout::is_closed(&*e) => ExitCode::from(cli_stdout::CLOSED_STATUS),
+        Err(e) if cli_stdout::is_closed(&*e) && !terminated() => {
+            ExitCode::from(cli_stdout::CLOSED_STATUS)
+        }
         Err(e) => {
             let error = e.downcast_ref::<mlua::Error>();
             if let Some(exit) = error.and_then(ScriptExit::from_error) {
@@ -89,7 +103,9 @@ fn main() -> ExitCode {
             if message.contains("attempt to modify a readonly table") {
                 let _ = writeln!(stderr, "{READONLY_HINT}");
             }
-            if error
+            if terminated() {
+                ExitCode::from(143)
+            } else if error
                 .and_then(mlua::Error::downcast_ref::<Interrupted>)
                 .is_some()
             {
@@ -448,19 +464,75 @@ fn with_vm<T>(
     execute(&lua)
 }
 
+/// A second SIGTERM ends Fino at once if it comes this much later. Tools like
+/// `timeout` signal a process and then its group, which is one request.
+#[cfg(unix)]
+const TERMINATE_AGAIN_MS: u64 = 1_000;
+
+/// When SIGTERM first arrived, in milliseconds after `cli_interrupt`, plus one.
+static TERMINATED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether SIGTERM arrived. Fino then ends once the current operation has
+/// cleaned up, also where Ctrl-C returns to a prompt.
+fn terminated() -> bool {
+    TERMINATED.load(Ordering::Relaxed) != 0
+}
+
+/// Record SIGTERM. Returns whether it repeats an earlier one that has not
+/// ended Fino. Safe to call from a signal handler.
+#[cfg(unix)]
+fn note_termination(elapsed: Duration) -> bool {
+    let now = elapsed.as_millis() as u64 + 1;
+    match TERMINATED.compare_exchange(0, now, Ordering::Relaxed, Ordering::Relaxed) {
+        Ok(_) => false,
+        Err(first) => now.saturating_sub(first) >= TERMINATE_AGAIN_MS,
+    }
+}
+
+/// Whether the parent process had this one ignore SIGTERM.
+#[cfg(unix)]
+fn ignores_sigterm() -> bool {
+    let mut action = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: only queries the disposition, and reads it after a success.
+    unsafe {
+        libc::sigaction(libc::SIGTERM, std::ptr::null(), action.as_mut_ptr()) == 0
+            && action.assume_init().sa_sigaction == libc::SIG_IGN
+    }
+}
+
+/// The one path for SIGINT and SIGTERM. Both interrupt the running operation,
+/// so its scopes release their resources and stop their children. With no
+/// operation there is nothing to release. A script cannot go on after SIGTERM,
+/// and a second one ends Fino even in a native call that does not return.
 fn cli_interrupt() -> Result<InterruptHandle, Box<dyn Error>> {
     let interrupt = InterruptHandle::default();
     #[cfg(unix)]
     {
+        use signal_hook::{consts, low_level};
+
         let handle = interrupt.clone();
         // SAFETY: the handler only touches lock-free atomics or exits the process.
         unsafe {
-            signal_hook::low_level::register(signal_hook::consts::SIGINT, move || {
+            low_level::register(consts::SIGINT, move || {
                 if !handle.request() {
-                    signal_hook::low_level::exit(130);
+                    low_level::exit(130);
                 }
             })
         }?;
+        let handle = interrupt.clone();
+        let started = Instant::now();
+        if !ignores_sigterm() {
+            // SAFETY: as above, and it reads the monotonic clock. The guard
+            // stops the children if this exits.
+            unsafe {
+                low_level::register(consts::SIGTERM, move || {
+                    let again = note_termination(started.elapsed());
+                    if again || !handle.request_end() {
+                        low_level::exit(143);
+                    }
+                })
+            }?;
+        }
     }
     Ok(interrupt)
 }
