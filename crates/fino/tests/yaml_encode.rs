@@ -79,8 +79,8 @@ for _, value in {
     -- YAML 1.1 and 1.2 booleans and nulls, in any case.
     "true", "False", "yes", "No", "on", "OFF", "y", "N", "null", "Null", "~", "",
     -- Numbers, including octal, base 60 and the forms with underscores.
-    -- One parser reads an exponent alone as a number.
-    "e07", "E-7",
+    -- Some parsers take a number without digits before its exponent.
+    "e07", "E-7", ".e5", ".E+7", ".e-2", "e1_0", "_1", "._1", ".5e3",
     "1", "1.0", "-1", "+1", "010", "0x1f", "0o17", "1e3", ".5", ".inf", "-.INF", ".nan", "1_000", "12:30:45",
     "1.2.3",
     -- Dates, and the merge and default keys of YAML 1.1.
@@ -95,7 +95,7 @@ for _, value in {
 end
 for _, value in {
     "a", "a b", "_a", "/usr/bin", "./build", "../a", ".github", "https://example.com/a?b=c#d", "a:b", "a#b", "a, b",
-    "a [b] {c}", "it's", 'say "hi"', "\\d+", "nullable", "yes please", "é", "雪", "😀", "$HOME", "(a)", "a - b",
+    "a [b] {c}", "it's", 'say "hi"', "\\d+", "nullable", "yes please", "é", "雪", "😀", "$HOME", "(a)", "a - b", "e", ".e", ".e5x", "beef",
 } do
     text(value, value)
 end
@@ -259,5 +259,19 @@ for _ = 1, 60 do
     twice = {twice, twice}
 end
 assert(problem(twice) == limit)
+"#);
+}
+
+#[test]
+fn a_map_can_have_more_keys_than_luas_stack_has_room_for() {
+    run(r#"
+local map = {}
+for index = 1, 1100000 do
+    map[string.format("k%07d", index)] = 1
+end
+local text = yaml.encode({map = map})
+assert(#text == #"map:\n" + 1100000 * #"  k0000001: 1\n")
+assert(string.sub(text, 1, 32) == "map:\n  k0000001: 1\n  k0000002: 1")
+assert(string.sub(text, -14) == "  k1100000: 1\n")
 "#);
 }

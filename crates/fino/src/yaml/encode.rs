@@ -29,6 +29,7 @@ pub(super) fn document(
         arrays,
         active: HashSet::new(),
         entries: 0,
+        pending: 0,
     };
     encoder.value(value, Place::Root, 0, &ValuePath::Root("yaml.encode"))?;
     lua.create_string(encoder.output)
@@ -52,6 +53,8 @@ struct Encoder<'a> {
     active: HashSet<*const c_void>,
     /// Lists, maps and keys, which `yaml.decode` limits.
     entries: usize,
+    /// Bytes of the keys that are copied and not yet written.
+    pending: usize,
 }
 
 impl Encoder<'_> {
@@ -135,7 +138,7 @@ impl Encoder<'_> {
         path: &ValuePath<'_>,
         invalid_utf8: &str,
     ) -> mlua::Result<mlua::BorrowedStr> {
-        if text.as_bytes().len() > MAX_BYTES - self.output.len() {
+        if text.as_bytes().len() + self.pending > MAX_BYTES - self.output.len() {
             return Err(Error::runtime("yaml.encode: document exceeds 16 MiB"));
         }
         text.to_str().map_err(|_| path.error(invalid_utf8))
@@ -176,28 +179,38 @@ impl Encoder<'_> {
                 }
             }
             Shape::Object => {
-                let mut keys = Vec::new();
-                table.for_each::<LuaString, Value>(|key, _| {
-                    keys.push(key);
-                    Ok(())
-                })?;
+                let keys = self.keys(table, path)?;
                 if keys.is_empty() {
                     self.scalar("{}", place)?;
                 }
-                // Luau strings compare by their bytes.
-                keys.sort_unstable();
                 for (index, key) in keys.iter().enumerate() {
-                    self.count()?;
-                    let value = table.raw_get(key)?;
-                    let key = self.text(key, path, "table key must be valid UTF-8")?;
+                    self.pending -= key.len();
+                    let value = table.raw_get(key.as_str())?;
                     self.start_line(index == 0, place, indent)?;
-                    self.key(&key, indent)?;
-                    self.value(value, Place::Entry, indent + 2, &ValuePath::Key(path, &key))?;
+                    self.key(key, indent)?;
+                    self.value(value, Place::Entry, indent + 2, &ValuePath::Key(path, key))?;
                 }
             }
         }
         self.active.remove(&id);
         Ok(())
+    }
+
+    /// The keys of a map in order. They are copied, because Lua's stack has
+    /// room for about a million strings that Rust holds, and a map can have
+    /// more keys. The limits of the document end the copying early.
+    fn keys(&mut self, table: &Table, path: &ValuePath<'_>) -> mlua::Result<Vec<String>> {
+        let mut keys = Vec::new();
+        table.for_each::<LuaString, Value>(|key, _| {
+            self.count()?;
+            let key = self.text(&key, path, "table key must be valid UTF-8")?;
+            self.pending += key.len();
+            keys.push(key.to_owned());
+            Ok(())
+        })?;
+        // Strings compare by their bytes.
+        keys.sort_unstable();
+        Ok(keys)
     }
 
     /// Start the line of a list item or map entry.
@@ -279,12 +292,13 @@ fn is_reserved(text: &str) -> bool {
     const WORDS: [&str; 11] = [
         "true", "false", "null", "yes", "no", "on", "off", "y", "n", ".inf", ".nan",
     ];
-    // The `yaml` package for Node.js reads `e07` as a number under YAML 1.1.
-    let exponent = text.strip_prefix(['e', 'E']).is_some_and(|rest| {
-        let digits = rest.strip_prefix(['+', '-']).unwrap_or(rest);
-        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-    });
-    exponent || WORDS.iter().any(|word| text.eq_ignore_ascii_case(word))
+    // Parsers of YAML 1.1 differ on where a number can have its point,
+    // exponent and underscores. Some read `e07`, `.e5` or `.E+7` as one.
+    let number = text.contains(|ch: char| ch.is_ascii_digit())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || b"+-._,eE".contains(&byte));
+    number || WORDS.iter().any(|word| text.eq_ignore_ascii_case(word))
 }
 
 /// Characters that a document cannot hold as they are, and spaces and line
