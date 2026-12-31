@@ -10,7 +10,7 @@ local process = require("@fino/process")
 
 `process.exit` ends the script with a status of your choice. `process.id` and `process.exit` work everywhere. The other functions need Unix, and `process.spawn_pty` needs macOS or Linux. On Windows they raise an error that says so.
 
-Choose by what you need. `process.run` starts a program, waits for it and returns its output. `process.shell` does the same for a line of shell code. `process.spawn` starts a program that keeps running while the script talks to it. A program that exits with a failure is a normal result: check `result.success`. An error is raised only when the program cannot start, passes a limit or a deadline, or when an argument is invalid.
+Choose by what you need. `process.run` starts a program, waits for it and returns its output. `process.shell` does the same for a line of shell code. `process.spawn` starts a program that keeps running while the script talks to it. A program that exits with a failure is a normal result: check `result.success`. An error is raised only when the program cannot start, passes a limit or a deadline, or when an argument is invalid. With `on_limit = "return"`, a limit gives a result too.
 
 A program is given as an array of its name and arguments. No shell reads them, so spaces and quotes need no escaping. A name without a slash is looked up in `PATH`. A relative path such as `./tool` starts at the working directory of the program, which `cwd` can change.
 
@@ -38,10 +38,12 @@ Raises when the program cannot be started, passes a limit or runs out of time. T
 
 - `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`. An executable file that the system does not recognize, such as a script without a `#!` line, is run with `/bin/sh`.
 - `timeout`: the `timeout` option ran out.
-- `output-limit`: the captured output passed `max_output`. The output captured so far is lost.
+- `output-limit`: the captured output passed `max_output`.
 - `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited.
 
-After any of these errors except `spawn`, Fino has killed the program and every process in its group, also when the program itself had exited. After a call that returns a result, a process that the program left in the background keeps running. To start such a process, send its output elsewhere: `process.shell(ctx, "sleep 60 >/dev/null 2>&1 &")`.
+The output captured until a `timeout` or an `output-limit` is lost, unless the call has the option `on_limit = "return"`. It then returns a result, with `stopped_by` set, in place of these two errors. A program that Fino cannot stop, such as one of another user, still raises the error.
+
+After any of these errors except `spawn`, and after a result with `stopped_by`, Fino has killed the program and every process in its group, also when the program itself had exited. After any other result, a process that the program left in the background keeps running. To start such a process, send its output elsewhere: `process.shell(ctx, "sleep 60 >/dev/null 2>&1 &")`.
 
 When Fino itself ends during the call, through Ctrl-C, SIGTERM or, on macOS and Linux, SIGKILL, the program and its group are killed too. The `grace` option gives them time before that.
 
@@ -487,6 +489,7 @@ Type name in a script: `process.RunOptions`.
 - `grace: number?`: how long the program has to clean up, in seconds, a number above 0 and at most 3600. When Fino stops the program, it sends SIGTERM to the program's process group first, and SIGKILL to what is left of the group when the time is up. It goes on as soon as the whole group has ended. The call waits meanwhile, so one with a `timeout` can take that much longer. When a scope is cancelled or fails, the whole script waits. It also applies when Fino itself ends, and Ctrl-C does not cut it short. Default: none, which kills the group at once.
 - `input: string?`: the bytes to send to standard input, up to 16 MiB. Default: empty.
 - `max_output: number?`: the most bytes to capture from both streams together, from 1 to 16777216. Default 1048576, which is 1 MiB.
+- `on_limit: ("raise" | "return")?`: what happens when the program passes `timeout` or `max_output`. `"raise"` raises an error. `"return"` returns a result with the output captured until then and, with `grace`, what the program wrote while it ended, up to `max_output`. The program and its group are stopped in both cases. Default `"raise"`.
 - `timeout: number?`: the time limit in seconds, a number above 0. Fractions are allowed. Default: none.
 - `stdout: ("capture" | "inherit")?`: `"capture"` returns the output in the result. `"inherit"` sends it straight to the script's own standard output, where it does not count toward `max_output`. Default `"capture"`.
 - `stderr: ("capture" | "inherit")?`: the same choice for standard error. Default `"capture"`.
@@ -497,13 +500,14 @@ How a program ended and what it wrote.
 
 Type name in a script: `process.RunResult`.
 
-- `success: boolean`: `true` when the exit status is 0.
+- `success: boolean`: `true` when the exit status is 0 and `stopped_by` is `nil`.
 - `status: number`: the exit status, or 128 plus the signal number when a signal ended the program.
 - `signal: number?`: the number of the signal that ended the program, or `nil`.
 - `stdout: string?`: the captured standard output, or `nil` when `stdout` was `"inherit"`.
 - `stderr: string?`: the captured standard error, or `nil` when `stderr` was `"inherit"`.
 - `stdin_bytes: number`: how many bytes of `input` were written to the program.
 - `stdin_complete: boolean`: `false` when the program closed its input or exited before all of `input` was written.
+- `stopped_by: ("timeout" | "max_output")?`: with `on_limit = "return"`, the name of the option whose limit the program passed, `"timeout"` or `"max_output"`. `status` then says how the program ended, usually 137 for SIGKILL. The output can end in the middle of a line or of a UTF-8 character. Otherwise `nil`.
 
 ### type SpawnOptions
 

@@ -207,6 +207,34 @@ false	ctx.process.run: timeout: exceeded 0.1 s deadline
 
 Set `stdout = "inherit"` or `stderr = "inherit"` to show the output while the program runs instead of capturing it.
 
+## Keep the output of a command that takes too long
+
+With `on_limit = "return"`, a command that passes its `timeout` gives a result instead of an error. `stopped_by` names the limit, and the result has what the command printed until then.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+local result = process.shell(ctx, "echo connecting; sleep 10", {}, {timeout = 0.5, on_limit = "return"})
+if result.stopped_by == "timeout" then
+    print("no answer in time. It printed:", result.stdout)
+elseif not result.success then
+    print("failed with status", result.status)
+end
+```
+
+<!-- sample: output -->
+
+```text
+no answer in time. It printed:	connecting
+
+```
+
+It does the same for `max_output`, with `stopped_by` set to `"max_output"`. `success` is `false` in both cases.
+
 ## Allow more output
 
 Fino keeps at most 1 MiB of output, counting standard output and standard error together. A command that prints more is stopped and raises an error. Commands such as `git log` and `find` reach this quickly. Raise the limit with `max_output`, in bytes, up to 16 MiB.

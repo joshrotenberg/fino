@@ -10,6 +10,7 @@ export type RunOptions = {
     grace: number?,
     input: string?,
     max_output: number?,
+    on_limit: ("raise" | "return")?,
     timeout: number?,
     stdout: StreamMode?,
     stderr: StreamMode?,
@@ -22,6 +23,7 @@ export type RunResult = {
     stderr: string?,
     stdin_bytes: number,
     stdin_complete: boolean,
+    stopped_by: ("timeout" | "max_output")?,
 }
 export type Context = {
     read process: {read run: (Args, RunOptions?) -> RunResult},

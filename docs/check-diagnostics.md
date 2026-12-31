@@ -100,7 +100,7 @@ process.run(ctx, argv, {timeout_ms = 1000})
 <!-- sample: stderr -->
 
 ```text
-main.luau:6:25: TypeError: Unknown option 'timeout_ms'. Did you mean 'timeout'? Accepted options: cwd, env, grace, input, max_output, stderr, stdout, timeout
+main.luau:6:25: TypeError: Unknown option 'timeout_ms'. Did you mean 'timeout'? Accepted options: cwd, env, grace, input, max_output, on_limit, stderr, stdout, timeout
 ...
 ```
 
