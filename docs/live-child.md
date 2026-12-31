@@ -139,7 +139,9 @@ local output = terminal.read(4096)
 
 - The `rows` and `columns` options default to 24 and 80. The provider also accepts `cwd` and `env`. The same dimension range applies to `resize(rows, columns)`, from 1 to 65,535.
 - `write(data)` sends terminal input and `read(size?)` returns merged terminal output in chunks up to 8 KiB, or `nil` at EOF. Terminal modes determine echo, line buffering, and control characters. With the usual terminal interrupt mode, writing `string.char(3)` sends Ctrl-C to the terminal's foreground process group.
-- `signal(name)` addresses the spawned child's process group and `wait()` reports the direct child's exit status. Reading to EOF can wait for other processes holding the slave open. Scope cleanup terminates the process group while the host still owns the direct child, reaps that child, and closes the master. The kernel delivers terminal hangup according to foreground job control. [Runnable terminal fixture](../crates/fino/examples/process-pty.luau) · [CLI and embedding tests](../crates/fino/tests/process_pty.rs)
+- Output that the script has not read yet can still be read after the program has ended. `wait()` alone does not return while a program waits for room to write: 64 KiB or less can be unread.
+- On macOS a program ends only once its output is read or the script waits for it with `wait()`. `read()` reports the end when the program ends, also when the program closed its terminal before. When another process keeps writing after the program has ended, `wait()` keeps 64 KiB of that and closes the terminal.
+- `signal(name)` addresses the spawned child's process group and `wait()` reports the direct child's exit status. Reading to EOF can wait for other processes holding the slave open. Scope cleanup terminates the process group while the host still owns the direct child, closes the master, and reaps that child. The kernel delivers terminal hangup according to foreground job control. [Runnable terminal fixture](../crates/fino/examples/process-pty.luau) · [CLI and embedding tests](../crates/fino/tests/process_pty.rs)
 
 ## Process ids and liveness
 

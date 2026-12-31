@@ -62,7 +62,7 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [test](test.md): Compare values and expect errors in test files that `fino test` runs. Exports `equal`, `throws`.
 - [time](time.md): Read the current time and convert between RFC 3339 timestamps and Unix time. Exports `now`, `parse_rfc3339`, `format_rfc3339`.
 - [toml](toml.md): Read and write TOML documents. Exports `decode`, `encode`, `array`, `datetime`.
-- [yaml](yaml.md): Read YAML documents. Exports `decode`, `null`.
+- [yaml](yaml.md): Read and write YAML documents. Exports `decode`, `encode`, `array`, `null`.
 - [@lune/fs](lune-fs.md): Read files and list directories with the function names that the Lune runtime uses, for scripts written for Lune. Exports `readFile`, `readDir`.
 - [@lune/process](lune-process.md): Run programs with the function names that the Lune runtime uses, for scripts written for Lune. Exports `exec`.
 
