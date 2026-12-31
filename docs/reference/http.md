@@ -367,7 +367,7 @@ http.websocket(ctx: Context, scope: task.Scope, url: string): WebSocket
 
 Opens a WebSocket connection to a `ws://` or `wss://` URL and returns it when the handshake is done. The URL follows the same rules as in `http.request`, and `wss://` checks certificates in the same way. You cannot add headers or name a subprotocol.
 
-Raises when the connection or the handshake fails. A server that answers with a normal HTTP status, a redirect included, gives an error of the kind `websocket_handshake`.
+Raises when the connection or the handshake fails. A server that answers with a normal HTTP status, a redirect included, gives an error of the kind `websocket_handshake`. Cancelling a task that waits in `http.websocket` closes the connection.
 
 Example:
 

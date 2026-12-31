@@ -404,6 +404,13 @@ pub(super) fn connect(
             )),
         })?,
     )?;
+    // For a caller that stops waiting. The socket that `poll_open` returned
+    // has the worker then, and is closed through `try_send`.
+    let abandoned = worker.clone();
+    result.raw_set(
+        "close",
+        lua.create_function(move |_, ()| abandoned.close())?,
+    )?;
     let opened = Signal::default();
     result.raw_set("ready", opened.clone())?;
     result.set_readonly(true);
