@@ -1,17 +1,43 @@
-Convert between RFC 3339 timestamps and Unix time.
+Read the current time and convert between RFC 3339 timestamps and Unix time.
 
 A timestamp is text such as `2024-02-29T12:30:00Z`. Unix time here is a number of milliseconds since 1970-01-01 UTC. The functions do not take a `ctx`.
 
-This module only converts. Luau's own `os` functions cover the rest, and they count in seconds, so multiply or divide by 1000 between the two:
+Luau's own `os` functions cover the rest, and they count in seconds, so multiply or divide by 1000 between the two:
 
-- The current time: `os.time()` returns whole seconds.
+- The current time in whole seconds: `os.time()`.
 - A date from its parts: `os.time({year = 2024, month = 2, day = 29, hour = 0})`. It reads the parts as UTC. Without `hour` it uses 12.
 - Date arithmetic: `os.time` accepts parts outside their range, so `day = 31 + 30` in January is 1 March in a leap year. For a fixed number of days, add 86400 seconds for each.
 - The parts of a time: `os.date("!*t", seconds)` returns a table with `year`, `month`, `day`, `hour`, `min`, `sec`, `yday` and `wday`, where Sunday is 1.
 - Other formats: `os.date("!%d %b %Y", seconds)`. The `!` means UTC. Without it the result is in the time zone of the computer.
-- Measuring how long something takes: the difference between two calls of `os.clock()`, in seconds.
+- Measuring how long something takes: the difference between two calls of `os.clock()`, in seconds. It does not jump when the clock of the computer is set.
 
 `os.time` returns `nil` for dates before 1970. Fino has no named time zones, no parser for other date formats and no type for a duration. To sleep, use `scope.wait` from `@fino/task`.
+
+## now
+
+Returns the current Unix time in milliseconds, the unit that `format_rfc3339` takes and `parse_rfc3339` returns. The result is a whole number, rounded down. Two calls in the same millisecond return the same number.
+
+This is the wall clock of the computer. It can jump forward or back when someone sets it or when it is synchronized, so a later call can return a smaller number. To measure how long something takes, use the difference between two calls of `os.clock()`.
+
+```luau
+--!strict
+local time = require("@fino/time")
+
+local now = time.now()
+print(now % 1 == 0, time.parse_rfc3339(time.format_rfc3339(now)) == now)
+
+local start = os.clock()
+local total = 0
+for number = 1, 1000 do
+    total += number
+end
+print(total, os.clock() - start >= 0)
+```
+
+```text
+true	true
+500500	true
+```
 
 ## parse_rfc3339
 
@@ -61,7 +87,8 @@ print(time.format_rfc3339(time.parse_rfc3339("2024-01-31T09:00:00Z") + 30 * day)
 local first = os.time({year = 2024, month = 12 + 1, day = 1, hour = 0})
 print(time.format_rfc3339(first * 1000))
 
-local now = time.format_rfc3339(os.time() * 1000)
+-- The current time without a fraction.
+local now = time.format_rfc3339(time.now() // 1000 * 1000)
 print(#now)
 ```
 

@@ -17,6 +17,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - A [cookbook](crates/fino/examples/cookbook) of a hundred everyday scripts.
 - `HttpLimits` and `install_http_with_limits` in the Rust embedding API. A host sets how many connections an `http.listen` server keeps, its read, idle and write timeouts, and how many response bytes it holds for peers that have not taken them. [HTTP](docs/http.md#the-listener)
 - An optional `events` table on a custom task clock, through which a provider wakes the task that waits for it. [Task scheduler](docs/task-scheduler.md)
+- `time.now()` returns the current Unix time in whole milliseconds, the unit that `time.format_rfc3339` takes. [Convert timestamps](docs/guide/text-and-bytes.md#convert-timestamps)
 - `process.exit(ctx, status, message?)` ends a script with a status from 0 to 255 and an optional line on stderr. [Exit with a status](docs/guide/errors.md#exit-with-a-status)
 - `fino check` errors for an unknown key in a standard module's option table, and for a missing module function by module name.
 - `fino help` prints the usage text, like `fino --help`.
