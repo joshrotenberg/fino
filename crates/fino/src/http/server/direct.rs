@@ -24,6 +24,7 @@ use hyper::StatusCode;
 use mlua::{Function, Lua, ffi};
 
 use super::{Guard, Lines, Server, Written};
+use crate::task_scheduler::nothing_is_interrupted;
 
 // The upvalues of every function here, after the server. Luau interns a
 // string each time it is given as text, which costs more than the table
@@ -259,7 +260,12 @@ pub(super) unsafe extern "C-unwind" fn take(state: *mut ffi::lua_State) -> c_int
         // Clear before looking, so a request queued afterwards is not missed.
         server.accept.clear();
         server.reap(&mut borrowed);
-        if borrowed.front().is_none() && server.looks_ahead(&mut borrowed) {
+        // A look sends responses and closes connections whose peers have gone,
+        // which a task may count on not to happen before it waits.
+        if borrowed.front().is_none()
+            && server.looks_ahead(&mut borrowed)
+            && nothing_is_interrupted(state)
+        {
             // The handlers of the loop borrow the state themselves.
             drop(borrowed);
             server.event_loop.look();

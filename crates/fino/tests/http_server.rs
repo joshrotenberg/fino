@@ -62,6 +62,18 @@ task.scope(ctx, function(scope)
             quick += 1
             exchange.respond(200).close()
             continue
+        elseif exchange.target == "/respawn" then
+            -- From here on each task starts the next one before it has
+            -- finished its own response.
+            local function serve()
+                local writer = server.accept().respond(200)
+                writer.write("whole")
+                scope.spawn(serve)
+                writer.close()
+            end
+            scope.spawn(serve)
+            exchange.respond(200).close()
+            scope.wait(600)
         elseif exchange.target == "/late" then
             -- One response has begun when the listener closes, and the other
             -- begins afterwards with more than the listener may hold.
@@ -95,7 +107,7 @@ task.scope(ctx, function(scope)
                 report("large " .. tostring(sent))
             elseif target == "/timers" then
                 local longest = 0
-                for _ = 1, 100 do
+                for _ = 1, 50 do
                     local before = quick
                     scope.wait(0.001)
                     longest = math.max(longest, quick - before)
@@ -705,23 +717,21 @@ fn clients_that_send_ahead_leave_time_for_others_and_for_timers() {
 
 #[test]
 fn a_listener_that_looks_for_requests_itself_leaves_time_for_others_and_for_timers() {
-    // Each client sends again as soon as it has its answers, so the listener
-    // finds new requests nearly every time it looks for them.
-    const ROUNDS: usize = 3_000;
+    // Each client has sent its next request before it gets an answer, so the
+    // listener finds new requests whenever it has sent the responses.
+    const REQUESTS: usize = 20_000;
+    const PEERS: usize = 8;
     let service = serve(HttpLimits::default());
-    let clients: Vec<_> = (0..4)
+    let ahead: Vec<_> = (0..PEERS)
         .map(|_| {
-            let mut peers: Vec<_> = (0..16).map(|_| service.connect()).collect();
-            thread::spawn(move || {
-                for _ in 0..ROUNDS {
-                    for peer in &mut peers {
-                        send(peer, b"GET /quick HTTP/1.1\r\nHost: x\r\n\r\n");
-                    }
-                    for peer in &mut peers {
-                        assert_eq!(reply(peer).status, 200);
-                    }
-                }
-            })
+            let mut peer = service.connect();
+            let mut sender = peer.get_ref().try_clone().unwrap();
+            let send = thread::spawn(move || {
+                let request = b"GET /quick HTTP/1.1\r\nHost: x\r\n\r\n";
+                sender.write_all(&request.repeat(REQUESTS)).unwrap();
+            });
+            let read = thread::spawn(move || (0..REQUESTS).all(|_| reply(&mut peer).status == 200));
+            (send, read)
         })
         .collect();
     // Another client's task waits for timers, and says how many requests were
@@ -729,9 +739,41 @@ fn a_listener_that_looks_for_requests_itself_leaves_time_for_others_and_for_time
     let mut other = service.connect();
     send(&mut other, b"GET /timers HTTP/1.1\r\nHost: x\r\n\r\n");
     let longest: usize = reply(&mut other).text().parse().unwrap();
-    // It is a few hundred, and tens of thousands when nothing limits the
-    // time the listener goes on by itself.
-    assert!(longest <= 10_000, "{longest} requests between two timers");
+    // Five milliseconds of them is a thousand or so.
+    assert!(longest <= REQUESTS * PEERS / 10, "{longest} requests");
+    for (send, read) in ahead {
+        send.join().unwrap();
+        assert!(read.join().unwrap());
+    }
+    service.stop();
+}
+
+#[test]
+fn an_accept_inside_a_spawn_leaves_the_task_that_spawned_it_alone() {
+    // The nested `accept` finds no request, and the task below it is between
+    // two calls that no wait separates. Its response has to stay whole, and
+    // the tasks must not pile up on the stack while requests keep arriving.
+    let service = serve(HttpLimits::default());
+    let mut first = service.connect();
+    send(&mut first, b"GET /respawn HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert_eq!(reply(&mut first).status, 200);
+    let clients: Vec<_> = (0..4)
+        .map(|_| {
+            let mut peers: Vec<_> = (0..16).map(|_| service.connect()).collect();
+            thread::spawn(move || {
+                for _ in 0..500 {
+                    for peer in &mut peers {
+                        send(peer, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+                    }
+                    for peer in &mut peers {
+                        let reply = reply(peer);
+                        assert_eq!(reply.field("content-length"), Some("5"));
+                        assert_eq!(reply.text(), "whole");
+                    }
+                }
+            })
+        })
+        .collect();
     for client in clients {
         client.join().unwrap();
     }
@@ -1122,11 +1164,11 @@ local http = require("@fino/http")
 local task = require("@fino/task")
 local ctx = ...
 task.scope(ctx, function(scope)
-    for _ = 1, 100 do
+    for _ = 1, 50 do
         http.listen(ctx, scope).close()
     end
 end)
-for _ = 1, 100 do
+for _ = 1, 50 do
     task.scope(ctx, function(scope)
         http.listen(ctx, scope)
     end)

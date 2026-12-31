@@ -74,10 +74,10 @@ const COLLECT_CYCLES: u8 = 2;
 // ever running empty, and the script from ever parking. The unit tests hold
 // a batch for as long as a slow machine takes to fill the output limit.
 const TURN: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 5 });
-// How long `accept` may look for new requests itself, instead of parking the
-// task, after the scheduler last had the loop. A client that waits for its
-// answer before it sends again often has the next request on its way by the
-// time the queue is empty, and parking costs more than looking.
+// How long after the first of them `accept` may look for new requests itself, instead
+// of parking the task. A client that waits for its answer before it sends
+// again often has the next request on its way by the time the queue is empty,
+// and parking costs more than looking.
 const LOOK_AHEAD: Duration = Duration::from_millis(1);
 const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
@@ -264,12 +264,12 @@ struct State {
     flush_requested: bool,
     /// When `accept` handed out its first request since the loop's last
     /// turn, and whether it now leaves the rest of the queue for the next.
-    turn: Option<Instant>,
+    /// The scheduler's last turn of the loop, and when `accept` handed out
+    /// the first request after it.
+    turn: Option<(u64, Instant)>,
     paused: bool,
     /// Requests handed out since the queue was last empty.
     batch: usize,
-    /// The scheduler's turn in which `accept` began to look ahead, and when.
-    ahead: (u64, Option<Instant>),
     /// Response bytes held unsent across all connections.
     output: usize,
     /// The listener stopped accepting at the connection limit.
@@ -698,9 +698,13 @@ impl Server {
     /// flush before the next poll wakes it again.
     fn turn_over(&self, state: &mut State) -> bool {
         let now = Instant::now();
-        let since = *state.turn.get_or_insert(now);
+        let turn = self.event_loop.turns();
+        let since = match state.turn {
+            Some((last, since)) if last == turn => since,
+            _ => now,
+        };
+        state.turn = Some((turn, since));
         state.paused = now - since >= TURN;
-        // The flush also starts the next turn's time.
         self.request_turn(state);
         state.paused
     }
@@ -711,15 +715,12 @@ impl Server {
     /// reading its answer. The time limit lets the script's timers and other
     /// tasks run however many requests a look finds.
     fn looks_ahead(&self, state: &mut State) -> bool {
-        if std::mem::take(&mut state.batch) < 2 || self.check(state).is_err() {
-            return false;
-        }
-        let now = Instant::now();
-        let turn = self.event_loop.turns();
-        if state.ahead.0 != turn {
-            state.ahead = (turn, None);
-        }
-        now - *state.ahead.1.get_or_insert(now) < LOOK_AHEAD
+        let several = std::mem::take(&mut state.batch) > 1;
+        several
+            && state.turn.is_some_and(|(turn, since)| {
+                turn == self.event_loop.turns() && since.elapsed() < LOOK_AHEAD
+            })
+            && self.check(state).is_ok()
     }
 
     fn request_turn(&self, state: &mut State) {
@@ -1843,7 +1844,6 @@ impl Handler for Server {
         state.flush_requested = false;
         self.flush_finished(state);
         self.flush_dirty(state);
-        state.turn = None;
         if std::mem::take(&mut state.paused) {
             self.accept.notify_all();
         }
@@ -1983,7 +1983,6 @@ pub(super) fn listen(
             turn: None,
             paused: false,
             batch: 0,
-            ahead: (0, None),
             output: 0,
             full: false,
             failure: None,
