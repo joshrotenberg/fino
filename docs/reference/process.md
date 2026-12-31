@@ -47,7 +47,7 @@ When Fino itself ends during the call, through Ctrl-C, SIGTERM or, on macOS and 
 
 A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
-In a task of a scope, the other tasks go on while the program runs, so several tasks can run programs at the same time. Cancelling the task or its scope stops the program and its group, as a `timeout` does. `handle.cancel()` returns at once, and the scope stays open until the program is gone. When the task calls `process.run` inside `task.with_timeout` or in a coroutine of its own, the other tasks wait until it returns. Outside a scope, the whole script waits.
+In a task of a scope, the other tasks go on while the program runs, so several tasks can run programs at the same time. Cancelling the task or its scope stops the program and its group, as a `timeout` does. `handle.cancel()` returns at once, and the scope stays open until the program is gone. Fino looks at the `timeout` when the task gets a turn, so another task that keeps the thread delays it, and a program that has ended by then does not time out. When the task calls `process.run` inside `task.with_timeout` or in a coroutine of its own, the other tasks wait until it returns. Outside a scope, the whole script waits.
 
 Example (Unix only, because Fino starts no programs on Windows):
 

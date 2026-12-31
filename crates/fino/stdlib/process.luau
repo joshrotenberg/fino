@@ -174,14 +174,14 @@ end
 local function run(ctx: Context, argv: Args, options: RunOptions?): RunResult
     check(ctx, "process", "process.run")
     local provider: RunProvider = ctx.process :: any
-    local begin = provider.begin_run
     -- A task lets the scope's other tasks run while it waits. It cannot do so
     -- from a callback of native code, such as the body of `task.with_timeout`.
     local scope = task.current_scope()
-    if begin ~= nil and scope ~= nil and coroutine.isyieldable() then
+    if scope ~= nil and coroutine.isyieldable() then
+        local begin = provider.begin_run
         -- A cancelled scope and one without a host owner cannot own a program.
         local owned, owner = pcall(scope.resource_owner)
-        local running = if owned then begin(owner, provider.run, argv, options) else nil
+        local running = if begin ~= nil and owned then begin(owner, provider.run, argv, options) else nil
         if running ~= nil then
             return runIn(scope, running)
         end
