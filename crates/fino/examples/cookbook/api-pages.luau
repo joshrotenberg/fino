@@ -34,28 +34,22 @@ end
 
 local items = json.array({} :: {unknown})
 task.with_timeout(ctx, 300, function()
-    task.scope(ctx, function(scope)
-        local url: string? = first
-        local pages = 0
-        while url ~= nil do
-            pages += 1
-            assert(pages <= MAX_PAGES, `stopped after {MAX_PAGES} pages`)
-            local response = http.request(ctx, scope, url, {headers = {
-                {name = "accept", value = "application/json"},
-                {name = "user-agent", value = "api-pages"}, -- GitHub refuses a request without one
-            }})
-            assert(response.status == 200, `GET {url} returned {response.status}`)
-            local parts: {string} = {}
-            for chunk in response.read do
-                table.insert(parts, chunk)
-            end
-            local page = json.decode(table.concat(parts))
-            assert(json.is_array(page), `{url} is not a JSON array`)
-            for _, item in page :: {unknown} do
-                table.insert(items, item)
-            end
-            url = nextLink(response.headers, url)
+    local url: string? = first
+    local pages = 0
+    while url ~= nil do
+        pages += 1
+        assert(pages <= MAX_PAGES, `stopped after {MAX_PAGES} pages`)
+        local reply = http.fetch(ctx, url, {headers = {
+            {name = "accept", value = "application/json"},
+            {name = "user-agent", value = "api-pages"}, -- GitHub refuses a request without one
+        }})
+        assert(reply.status == 200, `GET {url} returned {reply.status}`)
+        local page = json.decode(reply.body)
+        assert(json.is_array(page), `{url} is not a JSON array`)
+        for _, item in page :: {unknown} do
+            table.insert(items, item)
         end
-    end)
+        url = nextLink(reply.headers, url)
+    end
 end)
 io.write_line(ctx, json.encode(items))
