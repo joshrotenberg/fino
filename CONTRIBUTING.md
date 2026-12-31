@@ -96,7 +96,7 @@ mdbook build site
 mdbook-lint lint README.md docs crates/fino/examples/cookbook/README.md
 ```
 
-Each push to `main` deploys the site to GitHub Pages with [pages.yml](.github/workflows/pages.yml). Without Pages in the repository settings, that workflow deploys nothing and says so in its summary.
+A push to `main` deploys the site to GitHub Pages with [pages.yml](.github/workflows/pages.yml). Without Pages in the repository settings, that workflow deploys nothing and says so in its summary.
 
 ## Commits and pull request titles
 
