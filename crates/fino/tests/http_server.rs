@@ -1116,6 +1116,9 @@ fn a_peer_that_never_reads_holds_one_response_and_delays_nobody() {
         send(&mut peer, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
         assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
         slowest = slowest.max(asked.elapsed());
+        // Each closed connection keeps its port for a while, and macOS has
+        // 16,384 of them for all tests.
+        thread::sleep(Duration::from_millis(5));
     }
     assert!(slowest < timeout, "a peer waited {slowest:?}");
 
