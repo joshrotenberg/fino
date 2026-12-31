@@ -2,7 +2,7 @@ Call tools on Model Context Protocol servers.
 
 The module is a client. A connection lasts for one callback: `mcp.with_stdio` starts a program and talks to it through its standard input and output, and `mcp.with_http` connects to a server that is already running. Both pass a `Client` to the callback, close the connection when the callback ends, and return the first value that the callback returned.
 
-The module needs a `fino` that was built with the `mcp` feature, and the `--mcp` option in front of the script: `fino --mcp script.luau` and `fino --mcp check script.luau`. Without the option, `require("@fino/mcp")` raises an error. `ctx.mcp` is not part of `host.Context`, so a strict script casts its context as the examples do.
+The module needs the `--mcp` option in front of the script: `fino --mcp script.luau` and `fino --mcp check script.luau`. Without the option, `require("@fino/mcp")` raises an error. In a build made without the `mcp` feature, the option itself is an error. `ctx.mcp` is not part of `host.Context`, so a strict script casts its context as the examples do.
 
 While a request waits for the server, the whole script waits. Other tasks do not run.
 

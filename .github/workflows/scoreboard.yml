@@ -30,11 +30,11 @@ jobs:
           persist-credentials: false # the job runs downloaded runtime binaries
       - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends hyperfine wrk time unzip xz-utils
       - run: rustup toolchain install 1.100.1 --profile minimal
-      - run: cargo +1.100.1 build --locked --release -p fino --bin fino --features mcp,sqlite
+      - run: cargo +1.100.1 build --locked --profile dist -p fino --bin fino --features mcp,sqlite
       - name: Check the harness, and test the ranking, the suite rules, the exit status, the page and the fetch filter
         run: |
-          for file in bench/scoreboard/*.luau bench/scoreboard/{tests,support}/*.luau bench/scoreboard/programs/*/{fino,luau}.luau; do target/release/fino check "$file"; done
-          target/release/fino test bench/scoreboard/tests
+          for file in bench/scoreboard/*.luau bench/scoreboard/{tests,support}/*.luau bench/scoreboard/programs/*/{fino,luau}.luau; do target/dist/fino check "$file"; done
+          target/dist/fino test bench/scoreboard/tests
       # The build is a column under test: no --baseline, so nothing Fino fails is
       # excused and scoreboard.luau exits 1 for as long as main fails any row. The
       # next step decides the job: it passes when the only problems are the ones
@@ -46,14 +46,14 @@ jobs:
           QUICK: ${{ inputs.quick && '--quick' || '' }}
         run: |
           status=0
-          target/release/fino bench/scoreboard/scoreboard.luau --fino "${GITHUB_SHA::7}=target/release/fino" --out scoreboard-out $QUICK || status=$?
+          target/dist/fino bench/scoreboard/scoreboard.luau --fino "${GITHUB_SHA::7}=target/dist/fino" --out scoreboard-out $QUICK || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
       - name: Compare the problems with known-main.json
         env:
           STATUS: ${{ steps.run.outputs.status }}
         run: |
           set -o pipefail # the status is known_main.luau's, not tee's
-          target/release/fino bench/scoreboard/known_main.luau scoreboard-out/results.json --fino "${GITHUB_SHA::7}" --exit-status "$STATUS" | tee -a "$GITHUB_STEP_SUMMARY"
+          target/dist/fino bench/scoreboard/known_main.luau scoreboard-out/results.json --fino "${GITHUB_SHA::7}" --exit-status "$STATUS" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

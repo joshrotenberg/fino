@@ -1116,6 +1116,10 @@ fn a_peer_that_never_reads_holds_one_response_and_delays_nobody() {
         send(&mut peer, b"GET /fair HTTP/1.1\r\nHost: x\r\n\r\n");
         assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
         slowest = slowest.max(asked.elapsed());
+        // The system keeps the port of a closed connection for a while, and
+        // macOS has 16,384. Without this pause a fast machine uses them all
+        // up here and leaves none for the tests that run at the same time.
+        thread::sleep(Duration::from_millis(1));
     }
     assert!(slowest < timeout, "a peer waited {slowest:?}");
 
@@ -1800,7 +1804,9 @@ fn the_fast_path_and_the_polling_protocol_give_a_script_the_same_tables() -> mlu
         shapes
     });
     let lua = Lua::new();
-    let ctx = fino::standard_context(&lua, InterruptHandle::default())?;
+    let stop = InterruptHandle::default();
+    stop.install_vm_hook(&lua);
+    let ctx = fino::standard_context(&lua, stop.clone())?;
     fino::install_http(&lua, &ctx)?;
     lua.globals().raw_set(
         "report",
@@ -1808,7 +1814,7 @@ fn the_fast_path_and_the_polling_protocol_give_a_script_the_same_tables() -> mlu
             report.send(line).map_err(mlua::Error::external)
         })?,
     )?;
-    fino::load_inline(
+    let script = fino::load_inline(
         &lua,
         InlineLanguage::Luau,
         r#"
@@ -1853,9 +1859,14 @@ task.scope(ctx, function(scope)
     end
 end)
 "#,
-    )?
-    .call::<()>(ctx)?;
-    let shapes = client.join().unwrap();
+    )?;
+    // A client that fails sends nothing, and the script would wait forever.
+    // The deadline ends that wait.
+    let served = stop.run_until(Instant::now() + 2 * TIMEOUT, || script.call::<()>(ctx));
+    let Ok(shapes) = client.join() else {
+        panic!("the client failed, and the script gave {served:?}");
+    };
+    served?;
     assert_eq!(shapes[0], shapes[1]);
     let exchange = "frozen body=,headers={open 1={open name=host,value=x},2={open name=x-one,value=1}},method=POST,respond=function,target=/shape?q=1";
     assert_eq!(
