@@ -8,7 +8,7 @@ use std::io::{BufReader, IsTerminal};
 
 use fino::{
     InterruptHandle,
-    mlua::{self, Lua, Table, Value},
+    mlua::{self, Lua, MultiValue, Table, Value},
 };
 
 /// The script and the piped REPL consume the same buffered stream. Interactive
@@ -105,8 +105,14 @@ impl Input {
                 };
                 let want = all.map_or(Want::Piece(size), |limit| Want::All(limit as u64));
                 let bytes = input.read(true, want)?;
-                let bytes = (!bytes.is_empty()).then(|| lua.create_string(bytes));
-                Ok((bytes.transpose()?, all.map(|_| true)))
+                let bytes = if bytes.is_empty() {
+                    Value::Nil
+                } else {
+                    Value::String(lua.create_string(bytes)?)
+                };
+                let mut values = vec![bytes];
+                values.extend(all.map(|_| Value::Boolean(true)));
+                Ok(MultiValue::from_vec(values))
             })?,
         )?;
         let input = self.clone();
