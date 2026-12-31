@@ -52,12 +52,12 @@ print(#fs.read_bounded(ctx, "small.txt", 6))
 local ok, message = pcall(function()
     return fs.read_bounded(ctx, "small.txt", 5)
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 ```text
 6
-false	runtime error: fs.read_bounded "small.txt": input exceeds 5 bytes
+false	fs.read_bounded "small.txt": input exceeds 5 bytes
 ```
 
 ## read_lines
@@ -116,13 +116,13 @@ second
 
 ## write_new
 
-Creates a file with the given permissions and contents. Use it for a file that others must not read, because `fs.write` cannot set permissions. It works on Linux and macOS and raises on other systems.
+Creates a file with the given permissions and contents. Use it for a file that others must not read, because `fs.write` cannot set permissions. No function changes the permissions of an existing file. On Linux and macOS, run `chmod` with `process.run`. `fs.write_new` works on Linux and macOS and raises on other systems.
 
 `mode` is a whole number from 0 to 511 with the permission bits of Unix. They are usually written in base 8, which `tonumber` reads: `tonumber("600", 8)` lets only the owner read and write. The process can have a `umask` that removes some of the bits, but the file never gets more than `mode` allows.
 
 The file appears with all its contents at once. Raises when anything exists at the path, a symbolic link included, and when the directory does not exist.
 
-```luau platforms=unix
+```luau platforms=unix reason="`fs.write_new` raises on Windows"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
@@ -221,7 +221,7 @@ Creates a symbolic link at `link` that points to `target`. The target text is st
 
 `targetKind` is `"file"` by default. Only Windows uses it: pass `"directory"` there for a link to a directory. Windows also needs permission to create symbolic links.
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows needs a permission to create symbolic links"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
@@ -242,7 +242,7 @@ print(fs.read(ctx, "current/version.txt"))
 
 Returns the target text of a symbolic link, whether or not the target exists. Raises when the path is missing or is not a symbolic link.
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows needs a permission to create symbolic links"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
@@ -265,7 +265,7 @@ Gives an existing file a second name on the same filesystem. Both names refer to
 12345
 ```
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows reports no link count"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
@@ -328,7 +328,7 @@ Copies a directory and everything in it. `destination` is the full path of the n
 
 Symbolic links are copied as links with the same target text. Permissions are kept, and copied files get new modification times. The source must be a real directory, and the destination cannot be inside it. It works on macOS, Linux and Android and raises elsewhere.
 
-```luau platforms=linux,macos
+```luau platforms=linux,macos reason="the function raises an error elsewhere"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")
@@ -483,7 +483,7 @@ Returns the paths of the files under `directory` that match `pattern`, sorted. E
 
 In a pattern, `*` matches any text within one name, `?` matches one character, `[abc]` matches one of the listed characters, and `**` matches any number of directories. Always separate names with `/`. Names that start with a dot match like any other name. Raises for a malformed pattern and for a pattern that is absolute or contains `.` or `..` as a name.
 
-```luau platforms=unix
+```luau platforms=unix reason="Windows prints `\` in some of these paths"
 --!strict
 -- fino: script
 local fs = require("@fino/fs")

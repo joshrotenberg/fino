@@ -2,7 +2,11 @@
 
 Luau's own `string` functions cover most text work: `string.split`, `string.find`, `string.gsub` with [Lua patterns](https://luau.org/library#string-library), `string.format`. The modules on this page add regular expressions, timestamps, Base64, gzip and checksums. They take strings and need no `ctx`.
 
-## Find a regular-expression match
+Every function, option and limit: [`regex`](../reference/regex.md), [`time`](../reference/time.md), [`base64`](../reference/base64.md), [`gzip`](../reference/gzip.md) and [`hash`](../reference/hash.md) in the module reference.
+
+## Search with a regular expression
+
+`regex.find` returns the first match, or `nil` when there is none. `regex.find_all` returns every match.
 
 ```luau
 --!strict
@@ -13,6 +17,11 @@ if match ~= nil then
     print(match.text, match.start, match.finish)
 end
 print(regex.find("(?i)TEA", "green tea") ~= nil, regex.find("x+", "green tea"))
+
+local LINE = [[(?<level>[A-Z]+): (?<message>.+)]]
+for _, found in regex.find_all(LINE, "WARN: disk is full\nERROR: no answer") do
+    print(found.groups.level, found.groups[2])
+end
 ```
 
 <!-- sample: output -->
@@ -20,15 +29,109 @@ print(regex.find("(?i)TEA", "green tea") ~= nil, regex.find("x+", "green tea"))
 ```text
 2026-12-30	13	22
 true	nil
+WARN	disk is full
+ERROR	no answer
 ```
 
-`require("@fino/regex").find(pattern, text)` returns the first match as a read-only record with `text`, `start` and `finish` fields, or `nil` on a miss. The positions are one-based UTF-8 byte indices, both inclusive, so `string.sub(text, match.start, match.finish)` returns the matched text. For an empty match, `finish == start - 1`. [Strict example](../../crates/fino/examples/runtime-compat/fino-regex.luau) · [CLI and embedding tests](../../crates/fino/tests/regex.rs)
+A match is a read-only record with `text`, `start`, `finish` and `groups` fields. The positions are one-based UTF-8 byte indices, both inclusive, so `string.sub(text, match.start, match.finish)` returns the matched text. For an empty match, `finish == start - 1`. `groups` holds the text of each `(...)` in the pattern by number, and of each `(?<name>...)` by name as well. A group that did not take part in the match is `nil`. [Strict example](../../crates/fino/examples/runtime-compat/fino-regex.luau) · [CLI and embedding tests](../../crates/fino/tests/regex.rs)
 
-Each call compiles a Rust regex and searches one UTF-8 string. Unicode classes, alternation and inline flags are supported. Backreferences, look-around and malformed syntax raise errors. Limits are 4 KiB of pattern text and 1 MiB of input text. The approximate compiled-size limit is 4 MiB for inputs through 256 KiB, then decreases inversely with the input length to 1 MiB at maximum input size. Fino checks for interruption around compilation and search. [Pattern syntax](https://docs.rs/regex/1.13.2/regex/#syntax) · [Pinned runtime comparison](../runtime-compatibility.md#regular-expression-matching)
+Each call compiles a Rust regex and searches one UTF-8 string. Unicode classes, alternation and inline flags are supported. Backreferences, look-around and malformed syntax raise errors. Limits are 4 KiB of pattern text and 1 MiB of input text. The approximate compiled-size limit is 4 MiB for inputs through 256 KiB, then decreases inversely with the input length to 1 MiB at maximum input size. Fino checks for interruption around compilation and after each match. [Pattern syntax](https://docs.rs/regex/1.13.2/regex/#syntax) · [Pinned runtime comparison](../runtime-compatibility.md#regular-expression-matching)
+
+## Replace with a regular expression
+
+`regex.replace_all` replaces every match. In the replacement, `$1` stands for the first group and `${name}` for a named one. Write `$$` for a dollar sign. Pass a function to compute the new text from each match.
+
+```luau
+--!strict
+local regex = require("@fino/regex")
+
+print(regex.replace_all([[(\w+)\((\d+)\)]], "tea(2), cake(10)", "$2 x $1"))
+print(regex.replace_all("[0-9]+", "tea 2, cake 10", function(match)
+    return tostring((tonumber(match.text) or 0) * 2)
+end))
+```
+
+<!-- sample: output -->
+
+```text
+2 x tea, 10 x cake
+tea 4, cake 20
+```
+
+## Put a hyphen in a Lua pattern
+
+`fino check` warns about the string patterns `[%d-]` and `[%s-]`.
+
+<!-- sample: file=dates.luau -->
+
+```luau
+--!strict
+print(string.match("due 2026-12-30", "[%d-]+"))
+```
+
+```sh
+fino check dates.luau
+```
+
+<!-- sample: stderr -->
+
+```text
+dates.luau:2:38: FormatString: Invalid match pattern: character range can't include character sets
+print(string.match("due 2026-12-30", "[%d-]+"))
+                                     ^
+```
+
+Inside `[]`, a hyphen makes a range such as `a-z`. A class such as `%d` cannot be the start or the end of a range, so the checker takes the hyphen for a mistake. It is a warning: the exit status is 0, and the pattern matches digits and hyphens when the script runs. Write `%-` for a hyphen to avoid the warning.
+
+```luau
+--!strict
+print(string.match("due 2026-12-30", "[%d%-]+"))
+print((string.gsub("green tea - hot", "[%s%-]+", "_")))
+```
+
+<!-- sample: output -->
+
+```text
+2026-12-30
+green_tea_hot
+```
+
+## Count the characters of a string
+
+`#text` counts bytes. In UTF-8, a letter such as `ï` takes more than one byte. `utf8.len` counts the code points, which are the characters of most text. `string.sub` cuts at bytes too, so use `utf8.offset` to find where a character starts.
+
+```luau
+--!strict
+local word = "naïve"
+print(#word, utf8.len(word))
+
+local function first(text: string, count: number): string
+    local after = utf8.offset(text, count + 1)
+    return if after == nil then text else string.sub(text, 1, after - 1)
+end
+print(first(word, 3), first(word, 9))
+
+for _, code in utf8.codes("né") do
+    print(utf8.char(code))
+end
+print(utf8.len("caf\xE9"))
+```
+
+<!-- sample: output -->
+
+```text
+6	5
+naï	naïve
+n
+é
+nil	4
+```
+
+For text that is not valid UTF-8, `utf8.len` returns `nil` and the position of the first wrong byte. `utf8.codes` raises an error for such text, and `utf8.offset` can. Test text from outside with `utf8.len` first. An accent that is stored separately from its letter counts as one more, and so does each part of a combined emoji. `string.upper` and `string.lower` change only the letters A to Z. The cookbook script [text-table](../../crates/fino/examples/cookbook/text-table.luau) uses `utf8.len` to align columns. [Sort text](arrays.md#sort-text)
 
 ## Convert timestamps
 
-`os.time()` returns the current time in seconds and `os.date` formats it. `os.date` uses the local time zone. A `!` at the start of the format selects UTC.
+`os.time()` returns the current time in seconds and `os.date` formats it. `time.now()` returns it in milliseconds. `os.date` uses the local time zone. A `!` at the start of the format selects UTC.
 
 ```luau
 --!strict
@@ -42,7 +145,7 @@ local day = 24 * 60 * 60
 local noon = 1798632000
 print(os.date("!%Y-%m-%d %H:%M", noon), os.date("!%Y-%m-%d", noon - day))
 print(time.format_rfc3339(noon * 1000))
-assert(time.format_rfc3339(os.time() * 1000) ~= "")
+assert(time.format_rfc3339(time.now()) ~= "")
 ```
 
 <!-- sample: output -->
@@ -53,7 +156,7 @@ backup-...-...-....txt
 2026-12-30T12:00:00Z
 ```
 
-`os.time() - day` is the same time yesterday. `@fino/time` converts RFC 3339 timestamps, which many APIs use. It counts milliseconds, so multiply seconds by 1000.
+`os.time() - day` is the same time yesterday. `@fino/time` converts RFC 3339 timestamps, which many APIs use. It counts milliseconds, so multiply seconds by 1000. `time.now()` is a wall clock, which can jump when the clock of the computer is set. To measure how long something takes, use the difference between two calls of `os.clock()`.
 
 `require("@fino/time").parse_rfc3339(text)` returns signed Unix milliseconds. `format_rfc3339(millis)` returns a UTC timestamp with uppercase `T` and `Z`, omitting zero fractional seconds and trimming trailing fractional zeros. Both operations are deterministic in the CLI and a caller-owned VM.
 

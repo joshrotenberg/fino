@@ -150,7 +150,7 @@ The child prints its start lines, waits a second, and prints its finish line bef
 <!-- sample: same-directory fails=1 -->
 
 ```sh
-FINO_DEMO_TIMEOUT_MS=200 fino tasks run stream
+FINO_DEMO_TIMEOUT=0.2 fino tasks run stream
 ```
 
 <!-- sample: stderr -->
@@ -163,7 +163,7 @@ stack traceback:
 ...
 ```
 
-`timeout` is an optional finite number of seconds greater than 0. Fractions work. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the still-owned process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. If the direct child was already reaped, Fino closes any remaining capture pipes. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](../../crates/fino/tests/unix_process.rs)
+`timeout` is an optional finite number of seconds greater than 0. Fractions work. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the child's process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. That includes background programs whose direct child has already ended. Every other failed call stops them too. A call that completes leaves them running. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](../../crates/fino/tests/unix_process.rs)
 
 ## Build and move line-total
 
@@ -172,7 +172,7 @@ From a release build, try line-total with the runner and inputs copied outside t
 <!-- sample: checkout -->
 
 ```sh
-cargo build --release --locked --features mcp,sqlite
+cargo build --release --locked
 demo=$(mktemp -d)
 cp target/release/fino "$demo/fino"
 cp -R crates/fino/examples/line-total "$demo/source"
@@ -196,12 +196,12 @@ coffee 18.00
 
 The recipient needs only the executable for line-total. Scripts that invoke external programs still need those programs at runtime. The standalone app passes arguments such as `--help` and `task` to the script. A leading `-i` enters the live REPL after the script runs. Rebuild after saving changes to the source files.
 
-Start either executable with `-i` in the same directory. Both formats carry the original Luau source even after the build directory is removed.
+Start either executable with `-i` in the same directory. The default build carries the original Luau source even after the build directory is removed.
 
 <!-- sample: transcript same-directory -->
 
 ```text
-$ ./line-total-bytecode -i coffee
+$ ./line-total -i coffee
 coffee 18.00
 fino=> :help refresh
 refresh (1 parameter)
@@ -212,5 +212,7 @@ local function refresh(row: rows.Row): rows.Row
     return rows.discount(10, row)
 end
 ```
+
+In `line-total-bytecode`, `:help refresh` prints the same two lines. `:source refresh` reports that the build has no source.
 
 Use `fino check FILE` for static type diagnostics before building. Packaging runs in the installed Fino runner. [Local install and relocation rehearsal](../runtime-qualification.md#installed-runner-and-relocated-apps)

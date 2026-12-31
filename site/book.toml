@@ -10,6 +10,9 @@ build-dir = "../target/site"
 create-missing = false
 
 [output.html]
+# GitHub Pages serves the site under this path. Only the page for a missing
+# address needs it, because every other link is relative.
+site-url = "/fino/"
 git-repository-url = "https://github.com/joshrotenberg/fino"
 edit-url-template = "https://github.com/joshrotenberg/fino/edit/main/site/{path}"
 no-section-label = true

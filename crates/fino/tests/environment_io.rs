@@ -327,6 +327,8 @@ print("7 print")
 fn closed_stdout_only_consumes_batch_print_writes_and_flushes() -> io::Result<()> {
     use std::{path::Path, process::Stdio};
 
+    // A write to a closed stdout that nothing catches ends without a message.
+    const QUIET: (i32, &str) = (141, "");
     const CLOSED: &str = r#"-- fino: script
 local ctx, argv = ...
 local io = require("@fino/io")
@@ -353,7 +355,7 @@ io.write_error_line(ctx, "tail reached")
         root: &Path,
         program: impl AsRef<Path>,
         args: &[&str],
-        failure: Option<&str>,
+        failure: Option<(i32, &str)>,
     ) -> io::Result<()> {
         let tail = root.join("tail");
         let (reader, writer) = io::pipe()?;
@@ -363,12 +365,13 @@ io.write_error_line(ctx, "tail reached")
             .args(args)
             .stdout(Stdio::from(writer))
             .output()?;
-        if let Some(message) = failure {
-            assert_eq!(output.status.code(), Some(1), "{output:?}");
+        if let Some((status, message)) = failure {
+            assert_eq!(output.status.code(), Some(status), "{output:?}");
             assert!(
                 String::from_utf8_lossy(&output.stderr).contains(message),
                 "{output:?}"
             );
+            assert_eq!(output.stderr.is_empty(), message.is_empty(), "{output:?}");
             assert!(!tail.exists(), "{args:?}");
         } else {
             assert!(output.status.success(), "{output:?}");
@@ -394,15 +397,15 @@ io.write_error_line(ctx, "tail reached")
     check(root, fino, &["closed.luau"], None)?;
     check(root, fino, &["tasks", "run", "closed"], None)?;
     check(root, fino, &["closed.luau", "caught-error"], None)?;
-    check(root, fino, &["-i", "closed.luau"], Some("Broken pipe"))?;
-    check(root, fino, &["-e", CLOSED], Some("Broken pipe"))?;
-    check(root, fino, &["shebang.luau"], Some("Broken pipe"))?;
-    check(root, fino, &["closed.luau", "write"], Some("Broken pipe"))?;
+    check(root, fino, &["-i", "closed.luau"], Some(QUIET))?;
+    check(root, fino, &["-e", CLOSED], Some(QUIET))?;
+    check(root, fino, &["shebang.luau"], Some(QUIET))?;
+    check(root, fino, &["closed.luau", "write"], Some(QUIET))?;
     check(
         root,
         fino,
         &["closed.luau", "conversion-error"],
-        Some("conversion failed"),
+        Some((1, "conversion failed")),
     )?;
 
     #[cfg(any(
@@ -412,7 +415,7 @@ io.write_error_line(ctx, "tail reached")
     for (name, flags, entry, failure) in [
         ("source", [].as_slice(), "closed.luau", None),
         ("bytecode", &["--bytecode"], "closed.luau", None),
-        ("shebang", &[], "shebang.luau", Some("Broken pipe")),
+        ("shebang", &[], "shebang.luau", Some(QUIET)),
     ] {
         let output = Command::new(fino)
             .current_dir(root)
@@ -422,7 +425,7 @@ io.write_error_line(ctx, "tail reached")
             .output()?;
         assert!(output.status.success(), "{output:?}");
         check(root, root.join(name), &[], failure)?;
-        check(root, root.join(name), &["write"], Some("Broken pipe"))?;
+        check(root, root.join(name), &["write"], Some(QUIET))?;
     }
     Ok(())
 }

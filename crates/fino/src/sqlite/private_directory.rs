@@ -43,9 +43,12 @@ use windows_sys::{
             TOKEN_USER, TokenUser,
         },
         Storage::FileSystem::{
-            FILE_ALL_ACCESS, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_LIST_DIRECTORY, FILE_NAME_OPENED, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            FILE_TRAVERSE, GetFinalPathNameByHandleW, READ_CONTROL, SYNCHRONIZE,
+            DELETE, FILE_ALL_ACCESS, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_INFO,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
+            FILE_LIST_DIRECTORY, FILE_NAME_OPENED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo, FileIdInfo,
+            GetFileInformationByHandleEx, GetFinalPathNameByHandleW, READ_CONTROL, SYNCHRONIZE,
+            SetFileInformationByHandle,
         },
         System::{
             IO::IO_STATUS_BLOCK,
@@ -75,6 +78,13 @@ pub(super) struct PrivateDirectory {
 
 impl PrivateDirectory {
     pub(super) fn create_in(parent: &Path) -> io::Result<Self> {
+        Self::create_with_path_lookup(parent, final_path)
+    }
+
+    fn create_with_path_lookup(
+        parent: &Path,
+        lookup: impl FnOnce(&File) -> io::Result<PathBuf>,
+    ) -> io::Result<Self> {
         let user = current_user()?;
         let opened = File::options()
             .access_mode(FILE_TRAVERSE)
@@ -91,16 +101,26 @@ impl PrivateDirectory {
             })?;
         let named = created.path().to_owned();
         let handle = created.into_file();
-        let path = final_path(&handle).inspect_err(|_| {
-            // Nothing is inside yet, and this only removes an empty directory.
-            let _ = fs::remove_dir(named);
-        })?;
-        let directory = Self {
+        let path = match lookup(&handle) {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = remove_empty_directory(handle, &named);
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!(
+                        "could not resolve the final path of snapshot directory {named:?} under TMP {parent:?}: {error}"
+                    ),
+                ));
+            }
+        };
+        if let Err(error) = verify(&handle, &path, parent, sid(&user)) {
+            let _ = remove_empty_directory(handle, &path);
+            return Err(error);
+        }
+        Ok(Self {
             handle: Some(handle),
             path,
-        };
-        directory.verify(sid(&user))?;
-        Ok(directory)
+        })
     }
 
     /// The full path with junctions and symbolic links resolved. It has the
@@ -108,34 +128,92 @@ impl PrivateDirectory {
     pub(super) fn path(&self) -> &Path {
         &self.path
     }
+}
 
-    /// A file system without access control lists ignores the requested one, and
-    /// a network file system can change it.
-    fn verify(&self, user: PSID) -> io::Result<()> {
-        let handle = self.handle.as_ref().expect("open until drop");
-        if is_private(handle, user)? {
-            Ok(())
-        } else {
-            Err(io::Error::other(
-                "the temporary directory does not support private permissions",
-            ))
-        }
+// A file system can ignore or change the requested access control list.
+fn verify(handle: &File, path: &Path, parent: &Path, user: PSID) -> io::Result<()> {
+    match is_private(handle, user) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(io::Error::other(format!(
+            "snapshot directory {path:?} under TMP {parent:?} does not support private permissions"
+        ))),
+        Err(error) => Err(io::Error::new(
+            error.kind(),
+            format!(
+                "could not verify private permissions for snapshot directory {path:?} under TMP {parent:?}: {error}"
+            ),
+        )),
     }
 }
 
 impl Drop for PrivateDirectory {
     fn drop(&mut self) {
         // Remove the files while the handle still keeps the directory in place.
-        // Another user can then at most move an empty directory.
         if let Ok(entries) = fs::read_dir(&self.path) {
             for entry in entries.flatten() {
                 let _ = fs::remove_file(entry.path());
             }
         }
-        self.handle = None;
-        // This does not follow a junction that took the place of the directory.
-        let _ = fs::remove_dir_all(&self.path);
+        let handle = self.handle.take().expect("open until drop");
+        let _ = remove_empty_directory(handle, &self.path);
     }
+}
+
+fn open_for_cleanup(path: &Path, access: u32) -> io::Result<File> {
+    File::options()
+        .access_mode(access)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+fn directory_id(handle: &File) -> io::Result<(u64, [u8; 16])> {
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: the handle is live and the buffer is writable for FILE_ID_INFO.
+    check(unsafe {
+        GetFileInformationByHandleEx(
+            handle.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    })?;
+    if info.FileId.Identifier == [0; 16] {
+        return Err(io::Error::other(
+            "snapshot directory has no usable file identity",
+        ));
+    }
+    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
+fn remove_empty_directory(guard: File, path: &Path) -> io::Result<()> {
+    // Keep the original object alive with a handle that permits deletion so
+    // its file ID cannot be recycled after the guard closes.
+    let original = open_for_cleanup(path, FILE_READ_ATTRIBUTES)?;
+    if directory_id(&original)? != directory_id(&guard)? {
+        return Ok(());
+    }
+    drop(guard);
+    remove_empty_if_same(&original, path)
+}
+
+fn remove_empty_if_same(original: &File, path: &Path) -> io::Result<()> {
+    let directory = open_for_cleanup(path, DELETE | FILE_READ_ATTRIBUTES)?;
+    if directory_id(&directory)? != directory_id(original)? {
+        return Ok(());
+    }
+    // Windows refuses deletion of a nonempty directory. Deleting through this
+    // handle keeps the identity check and the operation on the same object.
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: the handle has DELETE access and the input lives through the call.
+    check(unsafe {
+        SetFileInformationByHandle(
+            directory.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const disposition).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    })
 }
 
 /// Create the directory `name` in `parent` and return the handle from that call.
@@ -197,7 +275,7 @@ fn create(parent: &File, name: &OsStr, user: PSID) -> io::Result<File> {
         let status = NtCreateFile(
             &mut handle,
             // Windows applies share modes only to handles with data access.
-            FILE_LIST_DIRECTORY | READ_CONTROL | SYNCHRONIZE,
+            FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
             &attributes,
             &mut status_block,
             ptr::null(),
@@ -387,11 +465,77 @@ mod tests {
                 .join(directory.path().file_name().expect("directory name"));
             run(Command::new("icacls").arg(&path).args(change))?;
             assert!(!is_private(handle, sid(&user))?, "{change:?}");
-            assert!(directory.verify(sid(&user)).is_err(), "{change:?}");
+            let error = verify(handle, directory.path(), parent.path(), sid(&user)).unwrap_err();
+            let message = error.to_string();
+            assert!(
+                message.contains(&format!("TMP {:?}", parent.path())),
+                "{message}"
+            );
+            assert!(
+                message.contains(&format!("{:?}", directory.path())),
+                "{message}"
+            );
         }
         let plain = parent.path().join("plain");
         fs::create_dir(&plain)?;
         assert!(!is_private(&open(&plain)?, sid(&user))?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_final_path_lookup_removes_the_empty_directory() -> Result<(), Failure> {
+        let parent = tempfile::tempdir()?;
+        let result = PrivateDirectory::create_with_path_lookup(parent.path(), |_| {
+            let entry = fs::read_dir(parent.path())?
+                .next()
+                .expect("snapshot entry")?;
+            assert!(
+                fs::remove_dir(entry.path()).is_err(),
+                "the creation handle is still open"
+            );
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "injected lookup failure",
+            ))
+        });
+        let error = result.err().expect("final path lookup failed");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        let message = error.to_string();
+        assert!(
+            message.contains("final path") && message.contains("injected lookup failure"),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("TMP {:?}", parent.path())),
+            "{message}"
+        );
+        assert!(message.contains("fino-snapshot-"), "{message}");
+        assert_eq!(fs::read_dir(parent.path())?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_cleanup_refuses_a_replacement_and_a_nonempty_original() -> Result<(), Failure> {
+        let parent = tempfile::tempdir()?;
+        let original_path = parent.path().join("original");
+        let replacement_path = parent.path().join("replacement");
+        fs::create_dir(&original_path)?;
+        fs::create_dir(&replacement_path)?;
+        let original = open_for_cleanup(&original_path, FILE_READ_ATTRIBUTES)?;
+
+        remove_empty_if_same(&original, &replacement_path)?;
+        assert!(replacement_path.is_dir());
+        fs::write(replacement_path.join("keep"), b"replacement")?;
+        remove_empty_if_same(&original, &replacement_path)?;
+        assert_eq!(fs::read(replacement_path.join("keep"))?, b"replacement");
+
+        fs::write(original_path.join("keep"), b"original")?;
+        assert!(remove_empty_if_same(&original, &original_path).is_err());
+        assert_eq!(fs::read(original_path.join("keep"))?, b"original");
+        fs::remove_file(original_path.join("keep"))?;
+        remove_empty_if_same(&original, &original_path)?;
+        drop(original);
+        assert!(!original_path.exists());
         Ok(())
     }
 

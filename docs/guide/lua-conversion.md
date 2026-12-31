@@ -19,6 +19,8 @@ For conversion on load, put `-- fino: lua51` or `-- fino: lua54` on the first no
 
 The experimental converter accepts a subset of Lua 5.1 and 5.4 and emits code with Luau runtime semantics. It preserves Lua 5.1's literal interpretation of legacy escape spellings such as `\x` and `\z`, supports single initialized Lua 5.4 `<const>` locals, and reports some incompatible constructs at their original locations. Source must use LF or CRLF line endings. Lua 5.4 integer arithmetic, proper tail calls, automatic LuaRocks package resolution, and native Lua extension modules are outside this preview's compatibility contract. [Stock Lua and LuaRocks qualification](../../crates/fino/examples/lua-conversion-rocks)
 
+Lua wrappers that expect `luv`, `dkjson` or POSIX stdin can load Fino's shared Luau host through [local dependencies](../local-lua-dependencies.md#scoped-wrapper-host).
+
 ## Changes to builtin libraries
 
 A Lua module cannot add to `string`, `table` or another builtin library, because [Fino's builtins are read-only](builtins.md). Conversion checks the statements that run when the module loads.

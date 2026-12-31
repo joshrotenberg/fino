@@ -111,6 +111,18 @@ fn conversion_preserves_keys_and_checks_numeric_and_input_limits() -> mlua::Resu
     for (source, message) in [
         ("n = 9007199254740992", "line 1, column 5: integer exceeds"),
         ("n = -9007199254740992", "line 1, column 5: integer exceeds"),
+        (
+            "n = 99999999999999999999",
+            "line 1, column 5: integer exceeds",
+        ),
+        (
+            "n = 0xffffffffffffffffffff",
+            "line 1, column 5: integer exceeds",
+        ),
+        ("n = 0x", "line 1, column 5: invalid integer"),
+        ("n = 0o", "line 1, column 5: invalid integer"),
+        ("n = 0b", "line 1, column 5: invalid integer"),
+        ("n = 1_0\u{660}", "line 1, column 5: invalid integer"),
         ("n = 1e999", "line 1, column 5: float is out of range"),
         ("n = 1\nn = 2", "line 2, column 1"),
     ] {
@@ -120,8 +132,8 @@ fn conversion_preserves_keys_and_checks_numeric_and_input_limits() -> mlua::Resu
     for (input, message) in [
         (lua.create_string([0xff])?, "valid UTF-8"),
         (
-            lua.create_string(vec![b' '; 16 * 1024 * 1024 + 1])?,
-            "exceeds 16 MiB",
+            lua.create_string(vec![b' '; 4 * 1024 * 1024 + 1])?,
+            "exceeds 4 MiB",
         ),
     ] {
         assert!(
@@ -130,6 +142,36 @@ fn conversion_preserves_keys_and_checks_numeric_and_input_limits() -> mlua::Resu
                 .unwrap_err()
                 .to_string()
                 .contains(message)
+        );
+    }
+    // Each item is two tables, or two arrays, next to the outer array.
+    for item in ["{a.b=0},", "[[]],", "{a={}},"] {
+        let source = |items| format!("a=[{}]", item.repeat(items));
+        assert_eq!(
+            decode
+                .call::<Table>(source(124_999))?
+                .raw_get::<Table>("a")?
+                .raw_len(),
+            124_999
+        );
+        let error = decode
+            .call::<Table>(source(125_000))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("line 1, column ")
+                && error.contains("document has more than 250000 tables and arrays"),
+            "{error}"
+        );
+    }
+    for source in [
+        "[[a]]\n[[a.b]]\n".repeat(83_334),
+        "[a.b.c]\n".repeat(83_334),
+    ] {
+        let error = decode.call::<Table>(source).unwrap_err().to_string();
+        assert!(
+            error.contains("line ") && error.contains("tables and arrays"),
+            "{error}"
         );
     }
     assert!(
@@ -190,7 +232,8 @@ doc.localTime = toml.datetime("1979-05-27 07:32:00")
 doc.stamp = toml.datetime("1979-05-27T07:32:00.120-07:00")
 assert(doc.stamp.text == "1979-05-27T07:32:00.120-07:00")
 doc.text = doc.day.text
-doc.numbers = {0, -0.0, 9007199254740991, 9007199254740992, 1e100, math.huge, -math.huge, 0/0}
+local nan = math.abs(0/0)
+doc.numbers = {0, -0.0, 9007199254740991, 9007199254740992, 1e100, math.huge, -math.huge, nan, -nan}
 local shared = {port = 42}
 doc.nodes = toml.array({shared, shared})
 return {text = toml.encode(doc)}
@@ -219,6 +262,15 @@ return {text = toml.encode(doc)}
     assert_eq!(numbers[5].as_float(), Some(f64::INFINITY));
     assert_eq!(numbers[6].as_float(), Some(f64::NEG_INFINITY));
     assert!(numbers[7].as_float().unwrap().is_nan());
+    assert!(numbers[8].as_float().unwrap().is_nan());
+    let encoded_numbers = text
+        .lines()
+        .find(|line| line.starts_with("numbers = "))
+        .unwrap();
+    assert!(
+        encoded_numbers.ends_with(",inf,-inf,nan,nan]"),
+        "{encoded_numbers}"
+    );
     Ok(())
 }
 
@@ -240,22 +292,51 @@ fn encoder_rejects_invalid_shapes_and_stays_usable_after_errors() -> mlua::Resul
             "local x = {}; local t = x; for _ = 1,65 do t.v = {}; t = t.v end; return x",
             "64 levels",
         ),
-        (
-            "return {bytes = string.rep('a', 16 * 1024 * 1024)}",
-            "16 MiB",
-        ),
+        ("return {bytes = string.rep('a', 4 * 1024 * 1024)}", "4 MiB"),
     ] {
         let table: Table = lua.load(source).eval()?;
         let err = encode.call::<String>(table).unwrap_err().to_string();
         assert!(err.contains(message), "{err}");
     }
+    for (source, expected) in [
+        (
+            "return {a = {1, b = 2}}",
+            r#"toml.encode: $["a"]: expected a dense array without extra fields"#,
+        ),
+        (
+            r#"return {a = "private\xffvalue"}"#,
+            r#"toml.encode: $["a"]: string value must be valid UTF-8"#,
+        ),
+        (
+            r#"return {nested = {{["a\nb"] = "\xff"}}}"#,
+            r#"toml.encode: $["nested"][1]["a\nb"]: string value must be valid UTF-8"#,
+        ),
+        (
+            r#"return {a = {["private\xffkey"] = 1}}"#,
+            r#"toml.encode: $["a"]: table key must be valid UTF-8"#,
+        ),
+        (
+            r#"return {[string.rep("a", 32) .. "unprinted"] = "\xff"}"#,
+            r#"toml.encode: $["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"]: string value must be valid UTF-8"#,
+        ),
+    ] {
+        let table: Table = lua.load(source).eval()?;
+        let error = encode.call::<String>(table).unwrap_err();
+        assert!(
+            error.chain().any(|cause| matches!(
+                cause.downcast_ref::<mlua::Error>(),
+                Some(mlua::Error::RuntimeError(message)) if message == expected
+            )),
+            "expected {expected:?}, got {error}"
+        );
+    }
     // The byte budget wins before UTF-8 validation or TOML formatting.
-    let oversized = lua.create_string(vec![0xff; 16 * 1024 * 1024 + 1])?;
+    let oversized = lua.create_string(vec![0xff; 4 * 1024 * 1024 + 1])?;
     let long_key = lua.create_table_from([(oversized.clone(), true)])?;
     let long_value = lua.create_table_from([("value", oversized)])?;
     for table in [long_key, long_value] {
         let error = encode.call::<String>(table).unwrap_err().to_string();
-        assert!(error.contains("16 MiB"), "{error}");
+        assert!(error.contains("4 MiB"), "{error}");
     }
     let date: Function = api.raw_get("datetime")?;
     for bad in ["1979-02-30", "1979-05-27\nx = 1", "3.5"] {

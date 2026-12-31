@@ -123,6 +123,7 @@ fn load(
     let lua = Lua::new();
     super::super::cli_repl::install_batch_print(&lua)?;
     fino::freeze_builtins(&lua)?;
+    fino::shorten_caught_errors(&lua)?;
     let ctx = lua.create_table()?;
     if let Some(directory) = directory {
         ctx.raw_set(

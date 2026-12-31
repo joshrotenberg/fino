@@ -32,7 +32,7 @@ stderr = "the payload is not valid: it is not a JSON object\n"
 name = "payload that is not Base64"
 stdin = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.a*b.c2ln\n"
 status = 1
-stderr = "the payload is not valid: runtime error: base64.decode: Invalid symbol 42, offset 1.\n"
+stderr = "the payload is not valid: base64.decode: Invalid symbol 42, offset 1.\n"
 
 [[case]]
 name = "exp that is not a number"

@@ -11,7 +11,7 @@ use toml_writer::TomlWrite;
 use super::{MAX_BYTES, MAX_VALUE_DEPTH};
 use crate::{
     InterruptHandle,
-    data_tables::{Shape, shape},
+    data_tables::{Shape, ValuePath, shape},
     json::MAX_SAFE_INTEGER,
 };
 
@@ -28,7 +28,7 @@ pub(super) fn datetime(_: &Lua, value: Value) -> mlua::Result<DateLiteral> {
         return Err(Error::runtime("toml.datetime expects a string"));
     };
     if text.as_bytes().len() > MAX_BYTES {
-        return Err(Error::runtime("toml.datetime: literal exceeds 16 MiB"));
+        return Err(Error::runtime("toml.datetime: literal exceeds 4 MiB"));
     }
     text.to_str()?
         .parse::<Datetime>()
@@ -46,18 +46,23 @@ pub(super) fn document(lua: &Lua, value: Value, arrays: &Table) -> mlua::Result<
         arrays,
         active: HashSet::new(),
     };
-    writer.table(table, 0)?;
+    writer.table(table, 0, &ValuePath::Root("toml.encode"))?;
     lua.create_string(writer.output.0)
 }
 
 struct Output(String);
 
 impl Output {
-    fn text(&self, text: &LuaString) -> mlua::Result<mlua::BorrowedStr> {
+    fn text(
+        &self,
+        text: &LuaString,
+        path: &ValuePath<'_>,
+        invalid_utf8: &str,
+    ) -> mlua::Result<mlua::BorrowedStr> {
         if text.as_bytes().len() > MAX_BYTES - self.0.len() {
             return Err(limit(fmt::Error));
         }
-        text.to_str()
+        text.to_str().map_err(|_| path.error(invalid_utf8))
     }
 }
 
@@ -72,7 +77,7 @@ impl Write for Output {
 }
 
 fn limit(_: fmt::Error) -> Error {
-    Error::runtime("toml.encode: document exceeds 16 MiB")
+    Error::runtime("toml.encode: document exceeds 4 MiB")
 }
 
 struct Encoder<'a> {
@@ -82,7 +87,7 @@ struct Encoder<'a> {
 }
 
 impl Encoder<'_> {
-    fn value(&mut self, value: Value, depth: u32) -> mlua::Result<()> {
+    fn value(&mut self, value: Value, depth: u32, path: &ValuePath<'_>) -> mlua::Result<()> {
         InterruptHandle::check_active()?;
         if depth > MAX_VALUE_DEPTH {
             return Err(Error::runtime(
@@ -91,7 +96,9 @@ impl Encoder<'_> {
         }
         match value {
             Value::String(text) => {
-                let text = self.output.text(&text)?;
+                let text = self
+                    .output
+                    .text(&text, path, "string value must be valid UTF-8")?;
                 self.output.value(text.as_ref())
             }
             Value::Boolean(value) => self.output.value(value),
@@ -106,11 +113,14 @@ impl Encoder<'_> {
             {
                 self.output.value(value as i64)
             }
+            Value::Number(value) if value.is_nan() => self.output.write_str("nan"),
             Value::Number(value) => self.output.value(value),
-            Value::Table(table) => return self.table(table, depth),
+            Value::Table(table) => return self.table(table, depth, path),
             Value::UserData(data) if data.is::<DateLiteral>() => {
                 let literal = data.borrow::<DateLiteral>()?;
-                let text = self.output.text(&literal.0)?;
+                let text =
+                    self.output
+                        .text(&literal.0, path, "datetime literal must be valid UTF-8")?;
                 self.output.write_str(text.as_ref())
             }
             other => {
@@ -123,13 +133,17 @@ impl Encoder<'_> {
         .map_err(limit)
     }
 
-    fn table(&mut self, table: Table, depth: u32) -> mlua::Result<()> {
+    fn table(&mut self, table: Table, depth: u32, path: &ValuePath<'_>) -> mlua::Result<()> {
         let id = table.to_pointer();
         if !self.active.insert(id) {
             return Err(Error::runtime("toml.encode: cyclic table"));
         }
         let marked: Option<bool> = self.arrays.raw_get(&table)?;
-        match shape(&table, marked.unwrap_or(false))? {
+        let shape = shape(&table, marked.unwrap_or(false)).map_err(|error| match error {
+            Error::RuntimeError(message) => path.error(&message),
+            other => other,
+        })?;
+        match shape {
             Shape::Array(_) if depth == 0 => {
                 return Err(Error::runtime(
                     "toml.encode expects a string-keyed document",
@@ -141,7 +155,11 @@ impl Encoder<'_> {
                     if index > 1 {
                         self.output.val_sep().map_err(limit)?;
                     }
-                    self.value(table.raw_get(index)?, depth + 1)?;
+                    self.value(
+                        table.raw_get(index)?,
+                        depth + 1,
+                        &ValuePath::Index(path, index),
+                    )?;
                 }
                 self.output.close_array().map_err(limit)?;
             }
@@ -154,10 +172,12 @@ impl Encoder<'_> {
                     if index != 0 && depth != 0 {
                         self.output.val_sep().map_err(limit)?;
                     }
-                    let key = self.output.text(&key)?;
+                    let key = self
+                        .output
+                        .text(&key, path, "table key must be valid UTF-8")?;
                     self.output.key(key.as_ref()).map_err(limit)?;
                     self.output.write_str(" = ").map_err(limit)?;
-                    self.value(value, depth + 1)?;
+                    self.value(value, depth + 1, &ValuePath::Key(path, key.as_ref()))?;
                     if depth == 0 {
                         self.output.newline().map_err(limit)?;
                     }

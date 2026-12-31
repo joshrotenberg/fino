@@ -120,6 +120,15 @@ local function run(ctx: host.Context & mcp.Context, args: mcp.Args)
         assert(not ok and failure.kind == "protocol" and failure.code == -32602)
         local validShape, shapeError = pcall(client.call_tool, "bad_shape", {})
         assert(not validShape and assert(mcp.failure(ctx, shapeError)).kind == "protocol")
+        assert(assert(client.call_tool("number", {text = "1e15"}).structuredContent).value == 1e15)
+        for _, text in {"9007199254740993", "123456789012345678901", "-123456789012345678901"} do
+            local exact, unsafe = pcall(client.call_tool, "number", {text = text})
+            assert(not exact, text)
+            assert(string.find(tostring(unsafe), "integer exceeds the safe Luau range") ~= nil)
+            local listed, unlisted = pcall(client.list_tools)
+            assert(not listed, text)
+            assert(string.find(tostring(unlisted), "integer exceeds the safe Luau range") ~= nil)
+        end
         local completed, timeout = pcall(client.call_tool, "pending", {})
         assert(not completed and assert(mcp.failure(ctx, timeout)).kind == "timeout")
         assert(assert(client.call_tool("fast", {}).structuredContent).value == 42)
@@ -178,6 +187,38 @@ return run(...)
             dir.path().join("host").to_str().unwrap(),
         ])?;
         assert_eq!(interrupt.run(|| main.call::<i32>((&ctx, argv)))?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn session_and_progress_callbacks_raise_the_original_value()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let lua = Lua::new();
+        let interrupt = InterruptHandle::default();
+        let ctx = lua.create_table()?;
+        fino::mcp::install(&lua, &ctx, interrupt.clone())?;
+        let source = r#"
+local ctx, runner, peer, marker = ...
+local mcp = require("@fino/mcp")
+local server = {command = runner, args = {peer, marker}}
+local refusal = {code = "x"}
+local ok, err = pcall(mcp.with_stdio, ctx, server, function() error(refusal) end)
+assert(not ok and rawequal(err, refusal), "session callback")
+
+local inner = nil
+ok, err = pcall(mcp.with_stdio, ctx, server, function(client)
+    local _
+    _, inner = pcall(client.call_tool, "burst", {})
+    error(inner)
+end, {on_progress = function() error(refusal) end})
+assert(rawequal(inner, refusal), "progress callback")
+assert(not ok and rawequal(err, refusal), "progress callback outside the session")
+"#;
+        let main = fino::load_inline(&lua, fino::InlineLanguage::Luau, source)?;
+        let marker = root.path().join("marker");
+        interrupt
+            .run(|| main.call::<()>((&ctx, FINO, peer().to_str(), marker.to_str().unwrap())))?;
         Ok(())
     }
 

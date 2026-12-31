@@ -2,6 +2,8 @@
 
 This page has the exact rules of `@fino/env` and `@fino/io`. [Arguments, environment, input and output](arguments.md) shows the everyday use.
 
+Every function, option and limit: [`env`](../reference/env.md) and [`io`](../reference/io.md) in the module reference.
+
 ## Environment and output
 
 `@fino/env` looks up a variable through `ctx.env`. An absent variable returns `nil` and a defined empty variable returns `""`. Names must be UTF-8. On Unix, values preserve the original bytes. On Windows, values use Rust’s OS-string encoding, and a console stream requires valid UTF-8.
@@ -32,6 +34,6 @@ return {main = function(ctx)
 end}
 ```
 
-For a binary pipe, `io.read(ctx, maxBytes)` returns a nonempty string of at most `maxBytes` or `nil` on EOF. Pass an integer from 1 through 16,384. A short read can return as soon as bytes arrive, while the writer is still open. CR, LF, NUL and invalid UTF-8 are preserved. A terminal's configured line discipline still applies. Byte reads, line reads and piped REPL commands consume the same buffered input. An embedding host that grants binary input supplies `ctx.io.read(maxBytes)` with these semantics. [Binary copy example](../../crates/fino/examples/stdio-bytes.luau) · [Runtime comparison](../runtime-compatibility.md#terminal-input)
+For a binary pipe, `io.read(ctx, maxBytes)` returns a nonempty string of at most `maxBytes` or `nil` on EOF. Pass an integer from 1 through 16,384. A short read can return as soon as bytes arrive, while the writer is still open. CR, LF, NUL and invalid UTF-8 are preserved. A terminal's configured line discipline still applies. Byte reads, line reads and piped REPL commands consume the same buffered input. An embedding host that grants binary input supplies `ctx.io.read(maxBytes)` with these semantics. `io.read_all(ctx, max_bytes?)` calls it until EOF and returns everything, or raises when there are more than `max_bytes` bytes, 16 MiB unless set. [Binary copy example](../../crates/fino/examples/stdio-bytes.luau) · [Runtime comparison](../runtime-compatibility.md#terminal-input)
 
 A piped REPL and its scripts take turns reading the same stream. In a terminal, the script reads from stdin during evaluation, and the editor handles commands when control returns to the prompt. On Unix, Ctrl-C interrupts a waiting read and leaves a live REPL usable. On Unix, a script read from a terminal reopens the stdin device for interruptible reads, so the device must be accessible to the runner. An embedded host supplies `ctx.io.read_line` to choose the input source. [Input contract](../../crates/fino/stdlib/io-types.luau) · [CLI and embedding tests](../../crates/fino/tests/input.rs)

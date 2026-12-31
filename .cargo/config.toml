@@ -1,0 +1,6 @@
+# Luau checks its internal assertions unless NDEBUG is defined, and neither the
+# cc crate nor luau0-src defines it. Both C++ builds, luau0-src's and
+# crates/fino/build.rs, read this variable. A debug build keeps the assertions:
+# it defines LUAU_ENABLE_ASSERT, which wins over NDEBUG.
+[env]
+LUAU_CXXFLAGS = "-DNDEBUG"

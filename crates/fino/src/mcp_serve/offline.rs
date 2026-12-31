@@ -129,13 +129,19 @@ impl Budget<'_> {
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
-        writeln!(io::stdout().lock(), "{USAGE}")?;
+        writeln!(crate::cli_stdout::stdout(), "{USAGE}")?;
         return Ok(());
     }
     let options = Options::parse(args)?;
     let cancelled = Arc::new(AtomicBool::new(false));
     flag::register(SIGINT, cancelled.clone())?;
     flag::register(SIGTERM, cancelled.clone())?;
+    // SAFETY: the handler only stores to an atomic.
+    unsafe {
+        signal_hook::low_level::register(SIGTERM, || {
+            crate::note_termination(Duration::ZERO);
+        })
+    }?;
     let budget = Budget {
         deadline: Some(Instant::now() + STARTUP),
         cancelled: Some(&cancelled),
@@ -524,6 +530,15 @@ fn wait(child: &mut Child, budget: Budget<'_>) -> Result<ExitStatus, Box<dyn Err
     let pid = Pid::from_raw(child.id() as i32).expect("child PID");
     if kill_process_group(pid, Signal::KILL).is_err() {
         let _ = child.kill();
+    }
+    // On macOS a process that is being forked can miss a signal sent to its
+    // group. Repeat it until only zombies are left, which is an error there.
+    #[cfg(not(target_os = "linux"))]
+    for _ in 0..250 {
+        thread::sleep(Duration::from_millis(1));
+        if kill_process_group(pid, Signal::KILL).is_err() {
+            break;
+        }
     }
     let stop = Instant::now() + Duration::from_secs(2);
     let cleanup = loop {

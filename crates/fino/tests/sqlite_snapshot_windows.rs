@@ -225,6 +225,20 @@ fn a_snapshot_under_a_shared_parent_grants_access_to_the_current_user_only() -> 
 }
 
 #[test]
+fn a_snapshot_cleans_up_under_a_non_ascii_tmp() -> Result<(), Failure> {
+    let root = tempfile::tempdir()?;
+    let directory = root.path().join("tmp-雪-é");
+    fs::create_dir(&directory)?;
+    let parent = shared_parent(&directory)?;
+    run_child(
+        "child_checks_the_snapshot_under_the_configured_parent",
+        &parent,
+    )?;
+    assert_eq!(fs::read_dir(parent)?.count(), 0);
+    Ok(())
+}
+
+#[test]
 fn child_checks_where_temporary_data_goes() -> Result<(), Failure> {
     let Some(parent) = child_parent()? else {
         return Ok(());

@@ -8,7 +8,7 @@ There is no published release yet, so build Fino from a checkout. You need Git, 
 git clone https://github.com/joshrotenberg/fino
 cd fino
 rustup toolchain install 1.100.1
-cargo +1.100.1 build --release --locked -p fino --bin fino --features mcp,sqlite
+cargo +1.100.1 build --release --locked -p fino --bin fino
 ```
 
 The binary is `target/release/fino`. Copy it to a directory on your `PATH`, for example `~/.local/bin`. The rest of this book calls it `fino`.
@@ -25,19 +25,21 @@ fino --version
 fino 0.1.0
 ```
 
-## Optional features
+## Build features
 
-Three parts are optional and chosen at build time with `--features`.
+Three parts are Cargo features, chosen at build time. Two of them are on by default.
 
-| Feature | What it adds |
-| --- | --- |
-| `sqlite` | The `@fino/sqlite` module. SQLite itself is part of the binary. |
-| `mcp` | The `@fino/mcp` module and the `fino mcp` commands. Pass `--mcp` when you run them. |
-| `lua-conversion` | `fino convert`, which translates [Lua modules](lua-conversion.md). |
+| Feature | Default | What it adds |
+| --- | --- | --- |
+| `sqlite` | On | The `@fino/sqlite` module. SQLite itself is part of the binary. |
+| `mcp` | On | The `@fino/mcp` module and the `fino mcp` commands. Pass `--mcp` when you run them. |
+| `lua-conversion` | Off | `fino convert`, which translates [Lua modules](lua-conversion.md). |
+
+Add a feature with `--features lua-conversion`. Leave the default ones out with `--no-default-features`, and name the one you want to keep with `--features` after it.
 
 ## Archives
 
-The planned 0.1.0 archives target macOS 15 arm64 and Ubuntu 24.04 Linux x86-64 with the `mcp,sqlite` features. Public hosted qualification and reviewed archives are pending. [Archive install instructions](../../release/QUICKSTART.md) · [Local release rehearsal](../../release/README.md#local-rehearsal)
+The planned 0.1.0 archives target macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer, both with the `mcp,sqlite` features. Public hosted qualification and reviewed archives are pending. [Archive install instructions](../../release/QUICKSTART.md) · [Local release rehearsal](../../release/README.md#local-rehearsal)
 
 ## Platforms
 

@@ -2,6 +2,8 @@
 
 `@fino/fs` reads, writes, lists and changes files. `@fino/path` joins and splits paths. Paths are text, and a relative path starts at the current working directory. When an operation fails, the function raises an error that names the path and the reason.
 
+Every function, option and limit: [`fs`](../reference/fs.md) and [`path`](../reference/path.md) in the module reference.
+
 ## Read and write a file
 
 `fs.read` returns the whole file as a string. `fs.write` creates the file or replaces everything in it. The directory must exist.
@@ -156,6 +158,43 @@ print(#fs.read_lines(ctx, "archive/2026/todo.txt"))
 
 The destination of a copy or move is the full new path, not a directory to put the file in. Without `overwrite = true`, an existing destination raises an error. `fs.move_file` moves files, not directories. To move a directory, run `mv` with [`process.run`](commands.md). `fs.write` refuses a path that is a symbolic link, which many configuration files in a home directory are. Write to the file that the link points to. [Every operation and option](../filesystem-operations.md)
 
+## Change the permissions of a file
+
+`@fino/fs` has no function that changes the permissions of an existing file. Run `chmod` on macOS and Linux. `info.mode` from `fs.metadata` holds the permissions as a number.
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local process = require("@fino/process")
+local ctx = host.arguments(...)
+
+local function chmod(mode: string, file: string)
+    local result = process.run(ctx, {"chmod", "--", mode, file})
+    if not result.success then
+        error(`cannot change the permissions of {file}: {result.stderr}`, 0)
+    end
+end
+
+fs.write(ctx, "hello.sh", "#!/bin/sh\necho hello\n")
+chmod("755", "./hello.sh")
+print(process.run(ctx, {"./hello.sh"}).stdout)
+
+fs.write(ctx, "hello.sh", "#!/bin/sh\necho hello again\n")
+print(string.format("%o", assert(assert(fs.metadata(ctx, "hello.sh")).mode)))
+```
+
+<!-- sample: output -->
+
+```text
+hello
+
+755
+```
+
+The `--` lets the name of the file start with a dash. `fs.write` keeps the permissions of a file that it replaces. For a secret, create the file with [`fs.write_new`](#read-and-write-a-file). With `fs.write` and then `chmod`, others may be able to read the file before the change.
+
 ## List and search a directory
 
 `fs.list` returns the entries directly inside a directory. `fs.walk` visits everything below it. `fs.glob` returns the files that match a pattern, where `**` stands for any number of directories. Matching is case-sensitive and includes names that start with a dot.
@@ -203,7 +242,7 @@ logo.svg	site/images
 
 ## Use a temporary directory
 
-A temporary directory belongs to a task scope and is deleted when the scope ends, also after an error or Ctrl-C. It stays behind when another program ends Fino with a signal such as `SIGTERM`.
+A temporary directory belongs to a task scope and is deleted when the scope ends, also after an error, Ctrl-C or `SIGTERM`. It stays behind when Fino is killed with `SIGKILL`.
 
 ```luau
 --!strict

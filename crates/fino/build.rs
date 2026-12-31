@@ -29,6 +29,19 @@ fn main() {
         // `fino build` inserts one Mach-O segment command and section header.
         println!("cargo::rustc-link-arg-bin=fino=-Wl,-headerpad,1000");
     }
+    // The type checker recurses through nested types on the main thread.
+    // Windows gives that thread 1 MiB, which a debug build exceeds on the
+    // standard modules. Reserve the 8 MiB that Linux and macOS give it.
+    let env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    match (env::var("CARGO_CFG_TARGET_OS").as_deref(), env.as_str()) {
+        (Ok("windows"), "msvc") => {
+            println!("cargo::rustc-link-arg-bin=fino=/STACK:8388608");
+        }
+        (Ok("windows"), "gnu") => {
+            println!("cargo::rustc-link-arg-bin=fino=-Wl,--stack,8388608");
+        }
+        _ => {}
+    }
     link_runner();
 }
 
@@ -160,6 +173,10 @@ fn build_analyzer() {
         .define("LUAI_MAXCSTACK", "1000000")
         .define("FINO_ANALYSIS_SHARED_PARSE_ERRORS", None)
         .file("native/analyze.cpp")
+        // These read the VM's own structures. Its version is checked above.
+        .include(upstream.join("VM/src"))
+        .file("native/frame.cpp")
+        .file("native/table.cpp")
         .file(upstream.join("Ast/src/Parser.cpp"));
     let flags =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("native/analysis_flags.h");

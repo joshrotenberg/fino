@@ -1,24 +1,63 @@
 # Scripts and modules
 
-A Fino file is one of three things: a plain script, a script that receives `ctx` and `argv`, or a module that other files load.
+A Fino file is a script that you run, or a module that other files load. How the file is used decides which one it is.
 
-## Plain scripts
+## Scripts
 
-A `.luau` file with neither a `-- fino: script` marker nor a `#!` line runs directly with `fino FILE` when it returns nothing or a single `nil`. It gets no context and no arguments, so it suits calculations and quick tests.
+`fino FILE` runs a `.luau` file with two values: the host context `ctx` and a 1-based array of the script arguments, `argv`. The file reads them from `...`.
+
+<!-- sample: file=show.luau -->
 
 ```luau
-print(os.date("!%Y-%m-%d", 0))
+--!strict
+local ctx, argv = ...
+print(require("@fino/fs").read(ctx, argv[1]))
+```
+
+```sh
+echo "buy tea" > note.txt
+fino show.luau note.txt
 ```
 
 <!-- sample: output -->
 
 ```text
-1970-01-01
+buy tea
+
 ```
 
-## Scripts with ctx and argv
+A file is the script in these cases:
 
-Put `-- fino: script` at the top of a `.luau` file. Only a `#!` line and Luau directives such as `--!strict` and `--!native` can come before it. After any other comment or code, the marker has no effect and `...` is empty. The runner calls the file with the host context and a 1-based array of script arguments. Pass the `...` of the file to `host.arguments` from `@fino/host` to bind both values with their types. Use the marker when the script needs `ctx` and `argv`, returns a value for the [interactive workspace](repl.md), or runs as a [project task](tasks.md).
+| Run | The file's `...` |
+| --- | --- |
+| `fino FILE` or `fino -i FILE` | `ctx` and the arguments after the file name |
+| A [project task](tasks.md) with a `file` and no `task` key | `ctx` and the arguments of the task |
+| The entry file of an [executable](build.md), in either format | `ctx` and the arguments of the executable |
+| `fino -e SOURCE` | `ctx` and the arguments after the source |
+| `fino debug --stdio` | `ctx` and the `args` of the launch request |
+| `require`, `fino task FILE NAME`, a project task with a `task` key, `fino test` | Nothing. The file is a module |
+
+A `.lua` file is always a module, so its `...` is empty.
+
+The type checker gives `...` the type `any`, so it does not see a mistake in the use of `ctx` or `argv`. Pass `...` to `host.arguments` from `@fino/host` to get both values with their types. The longer examples in this book do that.
+
+A script returns nothing, a single `nil`, or a [table with a `main` function](#split-a-script-into-modules). Any other result is an error.
+
+A run and a `require` of the same file are separate. Each run starts the file again with its own values, and `require` gets the module, which loads without values and only once.
+
+## Mark a file as a script
+
+`-- fino: script` at the top of a `.luau` file is optional. It changes these things:
+
+- The file can return any value. With `-i`, the first one becomes `workspace` in the [Fino prompt](repl.md). Otherwise it is ignored.
+- Loading the file with `require` is an error.
+- `fino task FILE NAME` fails before the file runs.
+- The [debugger](../debugger-workflow.md) can stop at a breakpoint while the file runs. Without the marker it can stop only in a `main` function and in what `main` calls.
+- A [Rust host](embedding.md#run-a-script-from-rust) gets the file as a script that it calls with its own context.
+
+A `#!` line at the start of the file does the same, also for `require` and `fino task FILE NAME`. A direct run then prints the first returned value, unless it is `nil`.
+
+Only a `#!` line and Luau directives such as `--!strict` and `--!native` can come before the marker. After any other comment or code it has no effect.
 
 ```luau
 --!strict
@@ -51,7 +90,7 @@ fino build --bytecode "$script" -o hello-luau
 hello
 ```
 
-With `-i`, the first returned value becomes `workspace` in the [Fino prompt](repl.md). The prompt also has the same `ctx` and `argv` tables. A script can omit its return value.
+The prompt also has the same `ctx` and `argv` tables.
 
 <!-- sample: transcript checkout -->
 
@@ -139,6 +178,52 @@ fino double.luau 21
 
 [Typed imports and runtime validation](../../crates/fino/examples/type-exports)
 
+## Find the directory of the script
+
+A relative path starts at the directory where you run `fino`, not at the script. Fino has no function that returns the location of the script. On macOS and Linux, `debug.info(1, "s")` gives the absolute path of the file that calls it, and `path.dirname` takes the directory from it.
+
+<!-- sample: file=tools/motto.luau files="tools/" -->
+
+```luau
+--!strict
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local path = require("@fino/path")
+local ctx = host.arguments(...)
+
+local file = debug.info(1, "s")
+if string.sub(file, 1, 1) ~= "/" then
+    error(`cannot tell where this script is: {file}`, 0)
+end
+local directory = path.dirname(ctx, file)
+print(fs.read(ctx, path.join(ctx, directory, "motto.txt")))
+```
+
+```sh
+echo "measure twice" > tools/motto.txt
+ln -s tools/motto.luau motto
+mkdir elsewhere
+cd elsewhere
+fino ../tools/motto.luau
+fino ../motto
+```
+
+<!-- sample: output -->
+
+```text
+measure twice
+
+measure twice
+
+```
+
+Symbolic links are resolved, so the result is the directory of the real file. Keep the test for `/`. The text is not a full path in two cases:
+
+- A path longer than 255 bytes loses its beginning and starts with `...`.
+- In an [executable](build.md), the text is a relative name such as `motto.luau`.
+
+A script that must work in these cases can take the directory as an argument. Fixed data can also go into a [module](#split-a-script-into-modules). `require` starts at the file that contains it, and `fino build` includes the module.
+
 ## Evaluate a line
 
 `fino -e` runs Luau text and prints its first non-nil result. A script file whose first line is `#!/usr/bin/env fino` can run the same code and prints the result in the same way.
@@ -159,14 +244,13 @@ chmod +x answer.luau
 
 ## Make a script a command
 
-On Unix, a script can run by its own name. Put `#!/usr/bin/env fino` on the first line, before `--!strict` and the marker. Save this as `greet.luau`.
+On Unix, a script can run by its own name. Put `#!/usr/bin/env fino` on the first line, before `--!strict`. Save this as `greet.luau`.
 
 <!-- sample: file=greet.luau -->
 
 ```luau
 #!/usr/bin/env fino
 --!strict
--- fino: script
 local host = require("@fino/host")
 local _ctx, argv = host.arguments(...)
 
@@ -188,7 +272,7 @@ hello, Ada
 hello, --help
 ```
 
-Every argument reaches the script, also `--help`. The file name must end in `.luau` or `.lua`. A file with a `#!` line gets `ctx` and `argv` even without the marker, also as a [project task](tasks.md).
+Every argument reaches the script, also `--help`. The file name must end in `.luau` or `.lua`. A script with a `#!` line can return any value. A direct run prints the first one, unless it is `nil`.
 
 A symbolic link gives the script a shorter name. Put the link in a directory on your `PATH` to call it from anywhere.
 

@@ -14,8 +14,10 @@ use crate::{
     json::MAX_SAFE_INTEGER,
 };
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_VALUE_DEPTH: u32 = 64;
+/// The parser's tree takes up to a kilobyte for each table or array.
+const MAX_CONTAINERS: usize = 250_000;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let exports = lua.create_table()?;
@@ -46,13 +48,13 @@ fn decode(lua: &Lua, value: Value, arrays: &Table) -> mlua::Result<Table> {
     };
     let bytes = text.as_bytes();
     if bytes.len() > MAX_BYTES {
-        return Err(Error::runtime("toml.decode: document exceeds 16 MiB"));
+        return Err(Error::runtime("toml.decode: document exceeds 4 MiB"));
     }
     let source = std::str::from_utf8(&bytes)
         .map_err(|_| Error::runtime("toml.decode: document must be valid UTF-8"))?;
-    let depth = check_value_depth(source);
+    let size = check_size(source);
     InterruptHandle::check_active()?;
-    depth?;
+    size?;
     let parsed = DeTable::parse(source);
     InterruptHandle::check_active()?;
     let parsed = parsed
@@ -61,22 +63,28 @@ fn decode(lua: &Lua, value: Value, arrays: &Table) -> mlua::Result<Table> {
 }
 
 // A dotted key can create several tables inside one inline table. Count their
-// combined depth before the TOML parser allocates its recursively owned tree.
-fn check_value_depth(source: &str) -> mlua::Result<()> {
+// combined depth, and all tables and arrays, before the TOML parser allocates its
+// recursively owned tree. A table counts each time a header or a dotted key
+// names it.
+fn check_size(source: &str) -> mlua::Result<()> {
     let tokens = toml_parser::Source::new(source).lex().into_vec();
     let mut parents = Vec::new();
     let mut key_parts = 0;
+    let mut containers = 0;
     let mut too_deep = None;
+    let mut too_many = None;
     let mut visit = |event: Event| {
         let parent = parents.last().copied().unwrap_or(0);
         let depth = match event.kind() {
             EventKind::SimpleKey => {
                 key_parts += 1;
+                containers += usize::from(key_parts > 1);
                 parent + key_parts
             }
             EventKind::Scalar | EventKind::ArrayOpen | EventKind::InlineTableOpen => {
                 let depth = parent + key_parts.max(1);
                 if event.kind() != EventKind::Scalar {
+                    containers += 1;
                     parents.push(depth);
                 }
                 key_parts = 0;
@@ -88,12 +96,16 @@ fn check_value_depth(source: &str) -> mlua::Result<()> {
             }
             EventKind::StdTableClose | EventKind::ArrayTableClose => {
                 key_parts = 0;
-                return;
+                containers += 1;
+                0
             }
             _ => return,
         };
         if depth > MAX_VALUE_DEPTH {
             too_deep.get_or_insert(event.span().start());
+        }
+        if containers > MAX_CONTAINERS {
+            too_many.get_or_insert(event.span().start());
         }
     };
     let mut error = None;
@@ -131,6 +143,13 @@ fn check_value_depth(source: &str) -> mlua::Result<()> {
             source,
             Some(offset),
             "value nesting exceeds 64 levels",
+        ));
+    }
+    if let Some(offset) = too_many {
+        return Err(source_error(
+            source,
+            Some(offset),
+            "document has more than 250000 tables and arrays",
         ));
     }
     Ok(())
@@ -177,11 +196,17 @@ fn decode_value(
         DeValue::String(text) => lua.create_string(text.as_ref()).map(Value::String),
         DeValue::Boolean(value) => Ok(Value::Boolean(*value)),
         DeValue::Integer(value) => {
-            let n = i64::from_str_radix(value.as_str(), value.radix())
-                .ok()
-                .filter(|n| (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(n))
-                .ok_or_else(|| error("integer exceeds the safe Luau range"))?;
-            Ok(Value::Number(n as f64))
+            // The parser leaves missing and invalid digits to its caller.
+            use std::num::IntErrorKind::{NegOverflow, PosOverflow};
+            match i64::from_str_radix(value.as_str(), value.radix()) {
+                Ok(n) if (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&n) => {
+                    Ok(Value::Number(n as f64))
+                }
+                Err(why) if !matches!(why.kind(), PosOverflow | NegOverflow) => {
+                    Err(error("invalid integer"))
+                }
+                _ => Err(error("integer exceeds the safe Luau range")),
+            }
         }
         DeValue::Float(_) => f64::deserialize(ValueDeserializer::from(item.clone()))
             .map(Value::Number)

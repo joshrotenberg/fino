@@ -1,6 +1,8 @@
 # TOML and YAML
 
-Use TOML for configuration that people write and scripts read. Fino can also write a new TOML file, but it cannot change one and keep its comments. YAML files can be read but not written.
+Use TOML for configuration that people write and scripts read. Fino can also write new TOML and YAML files, but it cannot change one and keep its comments.
+
+Every function, option and limit: [`toml`](../reference/toml.md) and [`yaml`](../reference/yaml.md) in the module reference.
 
 ## Read a configuration file
 
@@ -38,7 +40,7 @@ demo	8081	data.db
 
 ## Decode TOML
 
-`require("@fino/toml").decode(text)` takes a UTF-8 TOML document up to 16 MiB and returns a `toml.Document` in the CLI or a caller-owned VM. TOML tables use string keys, arrays use dense 1-based indices, and arrays of tables follow the same rules. The exported `toml.Value` type covers tables, arrays, booleans, numbers and strings. A missing key reads as `nil`. Within each assignment, the decoder accepts up to 64 levels of keys and array elements, counting from the current table header. A header can contain up to 64 key components. [Typed module](../../crates/fino/stdlib/toml.luau)
+`require("@fino/toml").decode(text)` takes a UTF-8 TOML document up to 4 MiB, with at most 250,000 tables and arrays, and returns a `toml.Document` in the CLI or a caller-owned VM. TOML tables use string keys, arrays use dense 1-based indices, and arrays of tables follow the same rules. The exported `toml.Value` type covers tables, arrays, booleans, numbers and strings. A missing key reads as `nil`. Within each assignment, the decoder accepts up to 64 levels of keys and array elements, counting from the current table header. A header can contain up to 64 key components. [Typed module](../../crates/fino/stdlib/toml.luau)
 
 ```luau
 --!strict
@@ -75,7 +77,7 @@ print(toml.encode(config))
 
 `toml.datetime(text)` validates a local date, time, date-time or offset date-time and retains its spelling in a read-only `.text` field. The encoder emits this value as a TOML literal. Ordinary strings always encode as strings. To retain a decoded field’s TOML date type when writing it again, pass its string through `toml.datetime`.
 
-Integral Luau numbers within the safe integer range encode as TOML integers. Other numbers, including negative zero, infinities and NaN, encode as floats. The encoder accepts 64 levels from the root and writes at most 16 MiB. Cycles, mixed keys, sparse arrays, invalid UTF-8 and unsupported value types raise errors. Repeated references to an acyclic table encode its contents at each occurrence. Key order is unspecified. [Strict encoding fixture](../../crates/fino/examples/runtime-compat/fino-toml-encode.luau)
+Integral Luau numbers within the safe integer range encode as TOML integers. Other numbers, including negative zero, infinities and NaN, encode as floats. The encoder accepts 64 levels from the root and writes at most 4 MiB. It does not count tables and arrays, so `toml.decode` can refuse a document with more than 250,000 of them that `toml.encode` wrote. Cycles, mixed keys, sparse arrays, invalid UTF-8 and unsupported value types raise errors. Repeated references to an acyclic table encode its contents at each occurrence. Key order is unspecified. [Strict encoding fixture](../../crates/fino/examples/runtime-compat/fino-toml-encode.luau)
 
 ## Change one value in a file
 
@@ -142,4 +144,40 @@ demo	8081	true	nil
 
 Plain values accept `true`, `false`, `null` and their title-case and uppercase forms, plus `~` for null. Signed decimal integers and unsigned `0x` hexadecimal and `0o` octal integers must be within ±9,007,199,254,740,991. Decimal fractions and exponent notation use finite Luau numbers. Source text uses YAML’s printable character set, including inside quotes. Double-quoted escapes can express control characters. Quoted and block scalars produce strings. Other plain text, including dates and `on`, stays text.
 
-The decoder accepts up to 64 nested collections. It rejects duplicate keys, complex keys, anchors, aliases, explicit node tags and additional documents. A syntax or representation error includes a one-based line and character column. Empty or comment-only input requires an explicit document marker or a value. Empty sequences and mappings are both ordinary empty Luau tables. [Runtime comparison](../runtime-compatibility.md#yaml-decoding)
+The decoder accepts up to 64 nested collections. A document can have up to 3,000,000 lists, maps and map keys together. A list or map in brackets can have about a million numbers or strings, and fewer items in a map or in a list of lists or maps, unless it starts on the same line as its `key:` in block style. Read a large JSON document with `json.decode`. The decoder rejects duplicate keys, complex keys, anchors, aliases, explicit node tags and additional documents. A syntax or representation error includes a one-based line and character column. Empty or comment-only input requires an explicit document marker or a value. Empty sequences and mappings are both ordinary empty Luau tables, and `yaml.encode` still writes each as what it was. [Runtime comparison](../runtime-compatibility.md#yaml-decoding)
+
+## Write YAML
+
+`yaml.encode(value)` returns YAML text for the same values that `decode` returns.
+
+```luau
+--!strict
+local yaml = require("@fino/yaml")
+
+local text = yaml.encode({
+    name = "test",
+    env = {RELEASED = "2026-12-30", DEBUG = "no"},
+    steps = {{run = "cargo fmt --check\ncargo test\n"}},
+    needs = yaml.array(),
+})
+print(text)
+```
+
+<!-- sample: output -->
+
+```text
+env:
+  DEBUG: "no"
+  RELEASED: "2026-12-30"
+name: test
+needs: []
+steps:
+  - run: |
+      cargo fmt --check
+      cargo test
+
+```
+
+Keys are sorted, so the same value always gives the same text. Text that another parser could read as a boolean, a null, a number or a date is quoted. That includes words such as `yes`, `no` and `on`, which YAML 1.1 reads as booleans. An empty table is written as `{}`. Use `yaml.array()` for an empty list.
+
+Do not use it to change one value in a file that people edit: comments, blank lines and the order of the keys are lost. A value that YAML cannot hold raises an error that names its place, as in `yaml.encode: $["steps"][1]: cannot encode function`. [Strict encoding fixture](../../crates/fino/examples/runtime-compat/fino-yaml-encode.luau) · [Tests](../../crates/fino/tests/yaml_encode.rs)
