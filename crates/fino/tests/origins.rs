@@ -65,16 +65,24 @@ fn standard_modules() -> BTreeSet<String> {
     names
 }
 
-/// The keys of the tables in a manifest that name dependencies which are not
-/// only for tests.
+/// The dependencies in a manifest that are not only for tests.
 fn dependencies(manifest: &str) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut inside = false;
-    for line in read(manifest).lines() {
+    for line in read(manifest).lines().map(str::trim) {
         if let Some(table) = line.strip_prefix('[') {
-            inside = table.ends_with("dependencies]") && !table.contains("dev-dependencies");
-        } else if inside && let Some((name, _)) = line.split_once(" = ") {
-            names.insert(name.to_owned());
+            let table = table.split(']').next().unwrap_or(table);
+            let shipped = !table.contains("dev-dependencies");
+            inside = shipped && table.ends_with("dependencies");
+            // `[dependencies.NAME]` gives one dependency a table of its own.
+            if shipped && let Some((_, name)) = table.split_once("dependencies.") {
+                names.insert(name.to_owned());
+            }
+        } else if inside
+            && !line.starts_with('#')
+            && let Some((name, _)) = line.split_once('=')
+        {
+            names.insert(name.trim().to_owned());
         }
     }
     names
@@ -83,7 +91,11 @@ fn dependencies(manifest: &str) -> BTreeSet<String> {
 #[test]
 fn every_standard_module_has_a_row() {
     let page = read(PAGE);
-    let own = &rows(&page, "### For scripts") | &rows(&page, "### Behind other modules");
+    let scripts = rows(&page, "### For scripts");
+    let behind = rows(&page, "### Behind other modules");
+    let twice: Vec<_> = scripts.intersection(&behind).collect();
+    assert!(twice.is_empty(), "{PAGE}: two rows for {twice:?}");
+    let own = &scripts | &behind;
     let others = rows(&page, OTHER_RUNTIMES);
     assert_listed("standard modules", &(&own | &others), &standard_modules());
     for name in &own {
@@ -101,7 +113,9 @@ fn every_standard_module_has_a_row() {
 fn every_vendored_directory_has_a_row() {
     let vendored = fs::read_dir(root().join("vendor"))
         .unwrap()
-        .map(|entry| format!("vendor/{}", entry.unwrap().file_name().display()))
+        .map(Result::unwrap)
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| format!("vendor/{}", entry.file_name().display()))
         .collect();
     let listed = rows(&read(PAGE), "## Vendored code");
     assert_listed("vendored directories", &listed, &vendored);
