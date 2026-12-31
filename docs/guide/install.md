@@ -1,6 +1,40 @@
 # Install Fino
 
-There is no published release yet, so build Fino from a checkout. You need Git, the Rust 1.100.1 toolchain installed through [rustup](https://rustup.rs), and a native C and C++ toolchain with C++17 support.
+Fino is one executable. Take it from a release archive, or build it from a checkout of the repository.
+
+## Install from an archive
+
+The [releases page](https://github.com/joshrotenberg/fino/releases) has an archive for each of these systems, with the `mcp` and `sqlite` features. If it has none for your system, [build from a checkout](#build-from-a-checkout).
+
+| System | Archive |
+| --- | --- |
+| macOS 15 or newer, Apple silicon | `fino-0.1.0-macos-arm64.tar.gz` |
+| Linux, x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12 | `fino-0.1.0-linux-x86_64.tar.gz` |
+
+Download the archive and `SHA256SUMS` to one directory. Check the archive, extract it and copy `fino` to a directory on your `PATH`. This uses `~/.local/bin`:
+
+<!-- sample: skip="it needs a downloaded archive" -->
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf fino-0.1.0-linux-x86_64.tar.gz
+mkdir -p ~/.local/bin
+cp fino-0.1.0-linux-x86_64/fino ~/.local/bin/
+```
+
+On macOS, use the macOS file name and `shasum -a 256` in place of `sha256sum`. The macOS binary is not notarized by Apple. If macOS refuses to open a copy that a browser downloaded, remove the mark the browser left:
+
+<!-- sample: skip="it needs a downloaded archive" -->
+
+```sh
+xattr -d com.apple.quarantine ~/.local/bin/fino
+```
+
+The archive also holds the licenses and a small example. [Run Fino from the archive](../../release/QUICKSTART.md)
+
+## Build from a checkout
+
+You need Git, the Rust 1.100.1 toolchain installed through [rustup](https://rustup.rs), and a native C and C++ toolchain with C++17 support.
 
 <!-- sample: skip="it clones the repository and compiles for several minutes, and CI builds the same package" -->
 
@@ -36,10 +70,6 @@ Three parts are Cargo features, chosen at build time. Two of them are on by defa
 | `lua-conversion` | Off | `fino convert`, which translates [Lua modules](lua-conversion.md). |
 
 Add a feature with `--features lua-conversion`. Leave the default ones out with `--no-default-features`, and name the one you want to keep with `--features` after it.
-
-## Archives
-
-The planned 0.1.0 archives target macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer, both with the `mcp,sqlite` features. Public hosted qualification and reviewed archives are pending. [Archive install instructions](../../release/QUICKSTART.md) · [Local release rehearsal](../../release/README.md#local-rehearsal)
 
 ## Platforms
 
