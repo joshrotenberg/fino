@@ -46,9 +46,9 @@ def check(executable):
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
         with subprocess.Popen(
-            [executable, "-i", "coffee"],
+            [executable, "coffee"],
             stdin=slave, stdout=slave, stderr=slave,
-            env={"PATH": "", "TERM": "xterm-256color"},
+            env={"PATH": "", "TERM": "xterm-256color", "FINO_REPL": "1"},
             preexec_fn=controlling_terminal,
         ) as child:
             os.close(slave)

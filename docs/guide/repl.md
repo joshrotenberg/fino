@@ -24,7 +24,7 @@ A vector field displays as `_G.vector.create(x, y, z)`. The qualified name still
 
 ## Inspect and complete a live row
 
-Start a script or an executable with `-i`, here the same line-total example. Inspection reads the fields on the row returned by `main`.
+Start a script with `-i`, here the same line-total example. An executable from `fino build` opens the prompt with `FINO_REPL=1`, as in `FINO_REPL=1 ./line-total coffee`. Inspection reads the fields on the row returned by `main`.
 
 <!-- sample: transcript checkout -->
 
