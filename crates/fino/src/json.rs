@@ -101,7 +101,8 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     Ok(exports)
 }
 
-/// Encode a Luau value using the same shape rules as `@fino/json`.
+/// Encode a Luau value as `json.encode` in `@fino/json` does: the same shape
+/// rules, and object keys sorted by their UTF-8 bytes at every level.
 pub fn encode_json(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
     encode(lua, &marks::holder(lua)?, value)
 }
@@ -412,9 +413,23 @@ impl Encoded<'_> {
                 array.end()
             }
             Shape::Object => {
+                let mut keys = Vec::new();
+                table
+                    .for_each::<mlua::LuaString, Value>(|key, _| {
+                        InterruptHandle::check_active()?;
+                        keys.push(key.as_bytes().to_vec());
+                        Ok(())
+                    })
+                    .map_err(S::Error::custom)?;
+                keys.sort_unstable();
                 let mut object = serializer.serialize_map(None)?;
-                for pair in table.pairs::<mlua::LuaString, Value>() {
-                    let (key, value) = pair.map_err(S::Error::custom)?;
+                for key in keys {
+                    let key = self
+                        .state
+                        .lua
+                        .create_string(key)
+                        .map_err(S::Error::custom)?;
+                    let value = table.raw_get(&key).map_err(S::Error::custom)?;
                     let key = key.to_str().map_err(S::Error::custom)?;
                     object.serialize_entry(key.as_ref(), &self.state.value(value, depth))?;
                 }

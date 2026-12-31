@@ -98,7 +98,7 @@ print(saved.paid, #saved.items)
 true	3
 ```
 
-`json.encode` writes one line. It has no option for indentation, and the order of keys is not fixed. To format a file for people, pipe the output into a tool such as `jq`.
+`json.encode` writes one line. The keys of each object are sorted by their UTF-8 bytes, so equal values give the same text, and two versions of a file can be compared line by line after formatting. It has no option for indentation or for another order. To format a file for people, pipe the output into a tool such as `jq`.
 
 ## Empty arrays and null
 

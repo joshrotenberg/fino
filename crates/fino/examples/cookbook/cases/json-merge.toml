@@ -3,7 +3,9 @@ job = "Text and data formats"
 [[case]]
 name = "merges nested objects and replaces lists"
 args = ["base.json", "prod.json"]
-stdout_json = '{"name":"demo","db":{"host":"db.example.com","port":5432,"options":{}},"tags":["prod"],"proxy":null}'
+stdout = '''
+{"db":{"host":"db.example.com","options":{},"port":5432},"name":"demo","proxy":null,"tags":["prod"]}
+'''
 [case.files]
 "base.json" = '{"name":"demo","db":{"host":"localhost","port":5432,"options":{}},"tags":["a","b"],"proxy":{"port":1}}'
 "prod.json" = '{"db":{"host":"db.example.com"},"tags":["prod"],"proxy":null}'
@@ -12,7 +14,9 @@ stdout_json = '{"name":"demo","db":{"host":"db.example.com","port":5432,"options
 name = "object replaces a plain value"
 args = ["base.json", "prod.json"]
 files = { "base.json" = '{"log":"info","list":[]}', "prod.json" = '{"log":{"level":"warn"}}' }
-stdout_json = '{"log":{"level":"warn"},"list":[]}'
+stdout = '''
+{"list":[],"log":{"level":"warn"}}
+'''
 
 [[case]]
 name = "list at the top"
