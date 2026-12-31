@@ -8,7 +8,7 @@ Fino is a general-purpose Luau runtime with a lean toward agent tooling. The goa
 
 ## Layout
 
-- Active code is in `crates/fino` (CLI, REPL, Rust library, standard library) and `crates/fino-convert` (optional Lua source conversion).
+- Active code is in `crates/fino` (CLI, REPL, Rust library, standard library), `crates/fino-convert` (optional Lua source conversion) and `crates/fino-playground` (the WebAssembly build for the documentation site).
 - A namespace has a typed Luau module in `crates/fino/stdlib` and an entry in `crates/fino/src/stdlib.rs`. A namespace that needs the operating system also has a Rust provider in `crates/fino/src`. Change the parts a namespace has together.
 - Runnable examples are in `crates/fino/examples`. Start with the [cookbook](crates/fino/examples/cookbook). Integration tests are in `crates/fino/tests`.
 - The live roadmap is [docs/runtime-plan.md](docs/runtime-plan.md).

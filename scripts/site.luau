@@ -6,11 +6,14 @@
 --    and its relative links keep working.
 -- 3. The generated pages in docs/reference become the last part of the book.
 --    Without that directory nothing is added.
+-- 4. The samples that `playground.luau samples` found to work in the browser
+--    get the data for their Run button. Without its list there are no buttons.
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local json = require("@fino/json")
 local paths = require("@fino/path")
+local samples = require("./doc-samples")
 local ctx, argv = host.arguments(...)
 
 type Chapter = {
@@ -147,6 +150,62 @@ local function page(name: string, file: string, parents: {string}): Chapter
     }
 end
 
+type Sample = {
+    page: string, line: number, body: string, before: string, after: string,
+    path: string, args: {string}, files: {[string]: string},
+}
+
+local list = paths.join(ctx, repository, "target/playground/site.json")
+local playground: {directory: string, samples: {Sample}}? = nil
+if fs.metadata(ctx, list) ~= nil then
+    playground = json.decode(fs.read(ctx, list)) :: any
+end
+
+--- The data that site/playground.js reads.
+local function data(value: unknown): string
+    local text = string.gsub(json.encode(value), "<", "\\u003c")
+    return `<script type="application/json" class="fino-playground">{text}</script>`
+end
+
+--- Marks the samples of a page that run in the playground. The data goes in
+--- with `fill` after the links are rewritten, because it can look like one.
+local function mark(file: string, text: string): (string, (string) -> string)
+    local values: {string} = {}
+    if playground == nil then
+        return text, function(marked) return marked end
+    end
+    local function marker(value: string): string
+        table.insert(values, value)
+        return `<!-- playground {#values} -->`
+    end
+    local lines = string.split(text, "\n")
+    if file == "playground.md" then
+        table.insert(lines, "\n" .. marker(data({directory = playground.directory})))
+    else
+        for _, block in samples.blocks(text) do
+            for _, sample in playground.samples do
+                -- The page can have changed since the samples ran.
+                if sample.page == file and sample.line == block.first and sample.body == block.body then
+                    local indent = string.match(lines[block.first], "^%s*") or ""
+                    lines[block.last] ..= "\n" .. indent .. marker(data({
+                        directory = playground.directory,
+                        path = sample.path,
+                        args = json.array(sample.args),
+                        files = sample.files,
+                        before = sample.before,
+                        after = sample.after,
+                    }))
+                end
+            end
+        end
+    end
+    return table.concat(lines, "\n"), function(marked)
+        return (string.gsub(marked, "<!%-%- playground (%d+) %-%->", function(index): string
+            return values[assert(tonumber(index))]
+        end))
+    end
+end
+
 -- mdBook 0.5 calls the list `items`. Version 0.4 called it `sections`.
 local items: {any} = book.items or book.sections
 
@@ -172,7 +231,8 @@ end)
 each_chapter(items, function(chapter)
     if type(chapter.source_path) == "string" then
         local base = dirname(`{docs}/{chapter.source_path}`)
-        chapter.content = rewrite(chapter.content, base, base)
+        local marked, fill = mark(chapter.source_path, chapter.content)
+        chapter.content = fill(rewrite(marked, base, base))
     end
 end)
 io.write(ctx, json.encode(book))

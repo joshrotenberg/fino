@@ -30,6 +30,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - A run-time error that names the function when a standard module function is called without the script context.
 - `fino doc` prints the reference of the standard library, and `fino doc --json` prints it for programs, one function on each line. [JSON](docs/reference/README.md#json)
 - `task.channel(scope)` hands values from one task to another. `next(timeout?, accept?)` waits for a value, with a limit in seconds and a filter. [task.channel](docs/reference/task.md#taskchannel)
+- A [playground](docs/playground.md) on the documentation site. It runs and checks a script in the browser, and the samples that work there have a Run button.
 
 ### Changed
 

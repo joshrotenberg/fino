@@ -180,6 +180,14 @@ fn build_analyzer() {
         .file(upstream.join("Ast/src/Parser.cpp"));
     let flags =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("native/analysis_flags.h");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("emscripten") {
+        // A web page loads this build, so prefer size. luau0-src compiles the
+        // VM with the same two flags, and exceptions cross between the two.
+        build
+            .opt_level_str("s")
+            .flag("-fexceptions")
+            .flag("-fwasm-exceptions");
+    }
     let compiler = build.get_compiler();
     if compiler.is_like_msvc() {
         build.flag("/EHsc").flag(format!("/FI{}", flags.display()));

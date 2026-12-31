@@ -14,6 +14,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// The command that the harness runs. The browser playground has another one.
+fn fino() -> String {
+    env!("CARGO_BIN_EXE_fino").into()
+}
+
+fn feature_enabled(name: &str) -> bool {
+    (name == "mcp" && cfg!(feature = "mcp")) || (name == "sqlite" && cfg!(feature = "sqlite"))
+}
+
 fn cookbook() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/cookbook")
 }

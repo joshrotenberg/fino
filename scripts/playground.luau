@@ -1,0 +1,272 @@
+--!strict
+-- Build and check the browser playground. CONTRIBUTING.md lists what it needs.
+-- Usage: fino scripts/playground.luau build | samples | install SITE
+--   build         compile the module into target/playground/dist
+--   samples       run the samples of the documentation in it, and list the
+--                 ones that work in target/playground/site.json for the site
+--   install SITE  copy the module into a built site
+-- Run it from the repository root.
+local fs = require("@fino/fs")
+local hash = require("@fino/hash")
+local host = require("@fino/host")
+local io = require("@fino/io")
+local json = require("@fino/json")
+local process = require("@fino/process")
+local samples = require("./doc-samples")
+local task = require("@fino/task")
+local ctx, argv = host.arguments(...)
+
+type Result = {status: number, stdout: string, stderr: string}
+type Sample = {
+    page: string,
+    line: number,
+    body: string,
+    before: string,
+    after: string,
+    path: string,
+    args: {string},
+    files: {[string]: string},
+    -- What the run printed, for the browser test.
+    result: Result?,
+}
+type Trial = {sample: Sample, status: number, stdout: string?, stderr: string?}
+
+local TARGET = "wasm32-unknown-emscripten"
+local OUT = "target/playground"
+local DIST = OUT .. "/dist"
+local WEB = "crates/fino-playground/web"
+-- The checks need these. The site does not.
+local ONLY_TESTS: {[string]: boolean} = {["cli.mjs"] = true, ["browser-test.mjs"] = true}
+-- The directory that the pages show in error messages, also in `worker.mjs`.
+local SHOWN = "/home/ada/demo"
+local AT_ONCE = 4
+
+local function build()
+    local result = process.run(ctx, {
+        "cargo", "build", "--locked", "--release", "--manifest-path", "crates/fino-playground/Cargo.toml",
+        "--target-dir", "target", "--target", TARGET,
+    }, {stdout = "inherit", stderr = "inherit"})
+    if not result.success then
+        process.exit(ctx, 1, "the build failed")
+    end
+    if fs.metadata(ctx, DIST) then
+        fs.rmdir(ctx, DIST, {recursive = true})
+    end
+    fs.mkdir(ctx, DIST, {parents = true})
+    local built = `target/{TARGET}/release`
+    fs.copy_file(ctx, `{built}/fino-playground.js`, `{DIST}/fino-playground.js`)
+    fs.copy_file(ctx, `{built}/fino_playground.wasm`, `{DIST}/fino_playground.wasm`)
+    for _, entry in fs.list(ctx, WEB) do
+        fs.copy_file(ctx, `{WEB}/{entry.name}`, `{DIST}/{entry.name}`)
+    end
+end
+
+--- The files that the site serves, in a directory named after their content. A
+--- browser that kept an old file can then never mix it with a new one.
+local function served(): ({string}, string)
+    local names: {string} = {}
+    local sums: {string} = {}
+    for _, entry in fs.list(ctx, DIST) do
+        if not ONLY_TESTS[entry.name] then
+            table.insert(names, entry.name)
+            table.insert(sums, hash.sha256(fs.read(ctx, `{DIST}/{entry.name}`)))
+        end
+    end
+    return names, `playground/{string.sub(hash.sha256(table.concat(sums)), 1, 12)}`
+end
+
+local function install(site: string)
+    local names, directory = served()
+    if fs.metadata(ctx, `{site}/playground`) then
+        fs.rmdir(ctx, `{site}/playground`, {recursive = true})
+    end
+    fs.mkdir(ctx, `{site}/{directory}`, {parents = true})
+    for _, name in names do
+        fs.copy_file(ctx, `{DIST}/{name}`, `{site}/{directory}/{name}`)
+    end
+end
+
+--- Every complete script of a page, with what the page says about its result.
+local function trials(page: string): {Trial}
+    local found: {Trial} = {}
+    local files: {[string]: string} = {}
+    local blocks = samples.blocks(fs.read(ctx, `docs/{page}`))
+    for index, block in blocks do
+        local options = block.options
+        for _, name in string.split(options.files or "", ",") do
+            if name ~= "" then
+                files[name] = if string.sub(name, -1) == "/" then "" else "sample\n"
+            end
+        end
+        local before, after = samples.wrapping(block)
+        -- The reference names the file of a block in the text above it.
+        local name = options.file or string.match(block.lead, "^File `([^`]+)`:$")
+        if name then
+            files[name] = before .. block.body .. after
+            continue
+        end
+        -- A block without a statement that needs a module is a signature.
+        if block.lang ~= "luau" or options.skip or options.check or options.mcp
+            or not string.find(before .. block.body, "require(", 1, true) then
+            continue
+        end
+        local arguments = options.args or string.match(block.lead, "%(run with the arguments `([^`]+)`%)") or ""
+        local args: {string} = {}
+        for word in string.gmatch(arguments, "%S+") do
+            table.insert(args, word)
+        end
+        local trial: Trial = {
+            sample = {
+                page = page, line = block.first, body = block.body, before = before, after = after,
+                path = options.name or "sample.luau", args = json.array(args), files = table.clone(files),
+            },
+            status = tonumber(options.fails) or 0,
+        }
+        for next_index = index + 1, #blocks do
+            local shown = blocks[next_index]
+            if shown.options.output or (next_index == index + 1 and shown.lead == "Output:") then
+                trial.stdout = shown.body
+            elseif shown.options.stderr then
+                trial.stderr = shown.body
+            else
+                break
+            end
+        end
+        table.insert(found, trial)
+    end
+    return found
+end
+
+--- Compares output with the text of a page, in which `...` stands for any text.
+local function matches(expected: string, actual: string): boolean
+    local function trimmed(text: string): string
+        return (string.gsub(text, "%s+$", ""))
+    end
+    local parts = string.split(trimmed(expected), "...")
+    local rest = trimmed(actual)
+    if #parts == 1 then
+        return parts[1] == rest
+    end
+    if string.sub(rest, 1, #parts[1]) ~= parts[1] then
+        return false
+    end
+    rest = string.sub(rest, #parts[1] + 1)
+    for index = 2, #parts - 1 do
+        local _, last = string.find(rest, parts[index], 1, true)
+        if not last then
+            return false
+        end
+        rest = string.sub(rest, last + 1)
+    end
+    local ending = parts[#parts]
+    return ending == "" or (#rest >= #ending and string.sub(rest, -#ending) == ending)
+end
+
+local function run(scope: task.Scope, command: {string}, sample: Sample): Result
+    local directory = fs.temp_dir(ctx, scope)
+    local function write(name: string, text: string)
+        local path = `{directory}/{name}`
+        if string.sub(name, -1) == "/" then
+            fs.mkdir(ctx, path, {parents = true})
+            return
+        end
+        fs.mkdir(ctx, assert(string.match(path, "^(.*)/")), {parents = true})
+        fs.write(ctx, path, text)
+    end
+    for name, text in sample.files do
+        write(name, text)
+    end
+    write(sample.path, sample.before .. sample.body .. sample.after)
+    local arguments = table.clone(command)
+    table.insert(arguments, sample.path)
+    table.move(sample.args, 1, #sample.args, #arguments + 1, arguments)
+    local child = process.spawn(ctx, scope, arguments, {cwd = directory})
+    child.close_stdin()
+    local output: {string} = {}
+    local errors: {string} = {}
+    local finished = task.channel(scope) :: task.Channel<true>
+    scope.spawn(function()
+        for chunk in child.read_stderr do
+            table.insert(errors, chunk)
+        end
+        finished.send(true)
+    end)
+    for chunk in child.read_stdout do
+        table.insert(output, chunk)
+    end
+    finished.next()
+    local exit = child.wait()
+    local function shown(chunks: {string}): string
+        return (string.gsub(table.concat(chunks), string.gsub(directory, "%p", "%%%0"), SHOWN))
+    end
+    return {status = exit.status, stdout = shown(output), stderr = shown(errors)}
+end
+
+--- Why the page cannot offer to run this sample, or nil when it can.
+local function problem(scope: task.Scope, cli: string, trial: Trial): string?
+    local result = run(scope, {"node", cli}, trial.sample)
+    trial.sample.result = result
+    if result.status ~= trial.status then
+        local first = string.match(result.stderr, "[^\n]+") or `status {result.status}`
+        return first
+    elseif trial.stderr and not matches(trial.stderr, result.stderr) then
+        return "other text on standard error than the page shows"
+    elseif trial.stdout then
+        return if matches(trial.stdout, result.stdout) then nil else "other output than the page shows"
+    elseif trial.stderr then
+        return nil
+    elseif result.stdout == "" then
+        return "prints nothing"
+    end
+    local native = run(scope, {"fino"}, trial.sample)
+    return if native.stdout == result.stdout then nil else "other output than the fino command"
+end
+
+local function run_samples()
+    local root = string.gsub(process.run(ctx, {"pwd"}).stdout or "", "\n$", "")
+    local cli = `{root}/{DIST}/cli.mjs`
+    local all: {Trial} = {}
+    for _, path in fs.glob(ctx, "docs", "**/*.md") do
+        for _, trial in trials(string.sub(path, #"docs/" + 1)) do
+            table.insert(all, trial)
+        end
+    end
+    local working: {Sample} = {}
+    local started = 0
+    task.scope(ctx, function(scope)
+        for _ = 1, AT_ONCE do
+            scope.spawn(function()
+                while started < #all do
+                    started += 1
+                    local trial = all[started]
+                    local reason = problem(scope, cli, trial)
+                    if reason then
+                        io.write_line(ctx, `{trial.sample.page}:{trial.sample.line}: {reason}`)
+                    else
+                        table.insert(working, trial.sample)
+                    end
+                end
+            end)
+        end
+    end)
+    table.sort(working, function(a: Sample, b: Sample): boolean
+        return if a.page == b.page then a.line < b.line else a.page < b.page
+    end)
+    local _, directory = served()
+    fs.write(ctx, `{OUT}/site.json`, json.encode({directory = directory, samples = json.array(working)}))
+    io.write_line(ctx, `{#working} of {#all} samples run in the playground`)
+    if #working == 0 then
+        process.exit(ctx, 1, "no sample runs, so the module does not work")
+    end
+end
+
+local command, site = argv[1], argv[2]
+if command == "build" and #argv == 1 then
+    build()
+elseif command == "samples" and #argv == 1 then
+    run_samples()
+elseif command == "install" and #argv == 2 then
+    install(site)
+else
+    process.exit(ctx, 2, "usage: fino scripts/playground.luau build | samples | install SITE")
+end

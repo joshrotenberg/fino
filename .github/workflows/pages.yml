@@ -52,8 +52,8 @@ jobs:
           fi
           echo "deploy=true" >> "$GITHUB_OUTPUT"
 
-  # The same steps and the same job name as in ci.yml, so this job restores
-  # the cache that the job there saves.
+  # The job name and the first steps are those of the job in ci.yml, so this job
+  # restores the cache that the job there saves.
   docs:
     needs: settings
     if: needs.settings.outputs.deploy == 'true'
@@ -72,8 +72,14 @@ jobs:
           save-if: false
       - run: cargo install --locked mdbook@0.5.4
       - run: cargo build --locked -p fino --bin fino --features mcp,sqlite
-      - name: Build the site
-        run: PATH="$PWD/target/debug:$PATH" mdbook build site
+      - uses: ./.github/actions/emsdk
+      - name: Build the site and its playground
+        run: |
+          export PATH="$PWD/target/debug:$PATH"
+          fino scripts/playground.luau build
+          fino scripts/playground.luau samples
+          mdbook build site
+          fino scripts/playground.luau install target/site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: target/site

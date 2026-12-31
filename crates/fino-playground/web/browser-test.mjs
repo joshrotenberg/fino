@@ -1,0 +1,227 @@
+// Presses the buttons of a built site in Chromium.
+// Usage: node browser-test.mjs SITE SITE_JSON [SCREENSHOT_DIRECTORY]
+// CHROMIUM names the browser. Without it, Playwright uses the installed Chrome.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { extname, join, normalize, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+const [site, list, pictures] = process.argv.slice(2);
+const root = resolve(site);
+const { directory, samples } = JSON.parse(readFileSync(list, 'utf8'));
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? 'playwright-core');
+
+const types = {
+  '.css': 'text/css', '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
+  '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.woff2': 'font/woff2',
+};
+const packed = new Map();
+let requests = [];
+const server = createServer((request, response) => {
+  const path = normalize(decodeURIComponent(new URL(request.url, 'http://localhost').pathname));
+  requests.push(path);
+  const file = join(root, path);
+  if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) {
+    response.writeHead(404).end();
+    return;
+  }
+  if (!packed.has(file)) packed.set(file, gzipSync(readFileSync(file)));
+  response.writeHead(200, {
+    'cache-control': 'max-age=600',
+    'content-encoding': 'gzip',
+    'content-type': types[extname(file)] ?? 'application/octet-stream',
+  }).end(packed.get(file));
+});
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const base = `http://127.0.0.1:${server.address().port}/`;
+
+const browser = await chromium.launch(
+  process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: 'chrome' },
+);
+
+async function open(page, name) {
+  await page.goto(base + name);
+  return page;
+}
+
+async function newPage(options = {}) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  page.on('request', (request) => assert.ok(request.url().startsWith(base), `request to ${request.url()}`));
+  page.on('pageerror', (error) => assert.fail(`page error: ${error.message}`));
+  return page;
+}
+
+const ended = /^(Finished|Failed|Stopped|No problems|Problems|This browser|The playground|The script ended)/;
+const settled = async (scope) => {
+  const status = scope.locator('.fino-status').first();
+  for (let turn = 0; turn < 600; turn += 1) {
+    const text = await status.textContent();
+    if (ended.test(text)) return text;
+    await new Promise((done) => setTimeout(done, 25));
+  }
+  assert.fail(`still ${await status.textContent()}`);
+};
+
+async function press(page, button, source) {
+  if (source !== undefined) await page.fill('#fino-source', source);
+  await page.click(`#fino-playground button:text-is("${button}")`);
+  const status = await settled(page.locator('#fino-playground'));
+  return { status, output: await page.locator('#fino-playground .fino-output').textContent() };
+}
+
+const checks = {
+  async 'loads nothing before the first press, and once after it'() {
+    const page = await newPage();
+    requests = [];
+    await open(page, 'playground.html');
+    const served = () => requests.filter((path) => path.startsWith(`/${directory}/`));
+    assert.deepEqual(served(), []);
+    // Measured inside the page, from the press to the first output.
+    const time = () => page.evaluate(() => new Promise((done) => {
+      const output = document.querySelector('#fino-playground .fino-output');
+      const start = performance.now();
+      const observer = new MutationObserver(() => {
+        if (!output.textContent) return;
+        observer.disconnect();
+        done(performance.now() - start);
+      });
+      observer.observe(output, { childList: true });
+      document.querySelector('#fino-playground button').click();
+    }));
+    const first = await time();
+    assert.match(await settled(page.locator('#fino-playground')), /^Finished/);
+    assert.equal(await page.locator('.fino-output').textContent(), '{"items":2,"total":16.5}\n');
+    assert.equal(served().length, 4, served().join(' '));
+    const second = await time();
+    await settled(page.locator('#fino-playground'));
+    assert.equal(served().length, 4);
+    console.log(`  press to output: ${first.toFixed(0)} ms, then ${second.toFixed(0)} ms`);
+    for (const path of served()) {
+      const file = join(root, path);
+      console.log(`  ${path.split('/').pop()}: ${statSync(file).size} bytes, ${packed.get(file).length} with gzip`);
+    }
+  },
+
+  async 'reports errors and problems'() {
+    const page = await open(await newPage(), 'playground.html');
+    let { status, output } = await press(page, 'Run', 'local config = {} :: any\n\nprint(config.server.port)\n');
+    assert.match(status, /^Failed with status 1/);
+    assert.match(output, /main\.luau:3: attempt to index nil with 'port'/);
+    ({ status, output } = await press(page, 'Check', '--!strict\nlocal n: number = "one"\nprint(n)\n'));
+    assert.match(status, /^Problems found/);
+    assert.match(output, /main\.luau:2:19/);
+    ({ status, output } = await press(page, 'Check', '--!strict\nprint(1)\n'));
+    assert.match(status, /^No problems found/);
+    assert.equal(output, '');
+    ({ output } = await press(page, 'Run', 'local ctx = ...\nrequire("@fino/http").request(ctx, {url = "http://localhost/"})\n'));
+    assert.match(output, /http\.request is not available in the playground/);
+    // Files do not outlive the run.
+    const probe = 'local fs = require("@fino/fs")\nlocal ctx = ...\nprint(#fs.list(ctx, "."))\nfs.write(ctx, "a.txt", "a")\n';
+    assert.equal((await press(page, 'Run', probe)).output, '1\n');
+    assert.equal((await press(page, 'Run', probe)).output, '1\n');
+  },
+
+  async 'ends scripts that do not end'() {
+    const page = await open(await newPage(), 'playground.html');
+    let { status, output } = await press(page, 'Run', 'while true do end\n');
+    assert.match(status, /^Failed with status 1 after 5\d\d\d ms/);
+    assert.match(output, /deadline exceeded/);
+    ({ status } = await press(page, 'Run', 'while true do pcall(function() while true do end end) end\n'));
+    assert.equal(status, 'Stopped: the script ran for too long.');
+    ({ status } = await press(page, 'Run', 'print("alive")\n'));
+    assert.match(status, /^Finished/);
+    await page.fill('#fino-source', 'print("on")\nwhile true do end\n');
+    await page.click('#fino-playground button:text-is("Run")');
+    await page.locator('.fino-output:text("on")').waitFor();
+    await page.click('#fino-playground button:text-is("Stop")');
+    assert.equal(await settled(page.locator('#fino-playground')), 'Stopped.');
+    ({ output } = await press(page, 'Run', 'for _ = 1, 1e6 do print(("x"):rep(100)) end\n'));
+    assert.match(output, /The rest of the output is not shown\.\n$/);
+    assert.ok(output.length < 1.2e6);
+  },
+
+  async 'works from the keyboard'() {
+    const page = await open(await newPage(), 'playground.html');
+    await page.focus('#fino-source');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('s');
+    assert.ok(page.url().endsWith('/playground.html'));
+    await page.fill('#fino-source', 'print("typed")\n');
+    await page.keyboard.press('Control+Enter');
+    assert.match(await settled(page.locator('#fino-playground')), /^Finished/);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Check');
+    await page.keyboard.press('Enter');
+    assert.match(await settled(page.locator('#fino-playground')), /^No problems/);
+  },
+
+  async 'says so when WebAssembly is missing'() {
+    const page = await newPage();
+    await page.addInitScript(() => delete globalThis.WebAssembly);
+    await open(page, 'playground.html');
+    const { status } = await press(page, 'Run');
+    assert.match(status, /^This browser does not support WebAssembly/);
+  },
+
+  async 'runs every listed sample'() {
+    const page = await newPage();
+    const pages = new Map();
+    for (const sample of samples) pages.set(sample.page, [...(pages.get(sample.page) ?? []), sample]);
+    let count = 0;
+    const different = [];
+    for (const [name, expected] of pages) {
+      await open(page, name.replace(/README\.md$/, 'index.md').replace(/\.md$/, '.html'));
+      const bars = page.locator('main .fino-bar');
+      assert.equal(await bars.count(), expected.length, name);
+      for (let index = 0; index < expected.length; index += 1) {
+        const bar = bars.nth(index);
+        await bar.locator('button').first().click();
+        const status = await settled(bar);
+        const place = `${name}:${expected[index].line}`;
+        const { result } = expected[index];
+        assert.match(status, result.status === 0 ? /^Finished in/ : new RegExp(`^Failed with status ${result.status} `), place);
+        const output = page.locator('main .fino-output').nth(index);
+        const errors = (await output.locator('.fino-error').allTextContents()).join('');
+        const text = await output.evaluate((shown) =>
+          [...shown.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.data).join(''));
+        if (text !== result.stdout || errors !== result.stderr) different.push({ place, text, errors, result });
+        count += 1;
+      }
+    }
+    assert.deepEqual(different, []);
+    console.log(`  ${count} samples on ${pages.size} pages`);
+  },
+};
+
+let failed = 0;
+for (const [name, check] of Object.entries(checks)) {
+  try {
+    await check();
+    console.log(`ok ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`FAILED ${name}\n${error.stack}`);
+  }
+}
+
+if (pictures) {
+  for (const colorScheme of ['light', 'dark']) {
+    const page = await newPage({ colorScheme, deviceScaleFactor: 2, viewport: { width: 1200, height: 900 } });
+    await open(page, 'playground.html');
+    await press(page, 'Run');
+    await page.screenshot({ path: join(pictures, `page-${colorScheme}.png`) });
+    await open(page, 'reference/csv.html');
+    const bar = page.locator('main .fino-bar').first();
+    await bar.locator('button').first().click();
+    await settled(bar);
+    await page.locator('main .fino-output').first().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(pictures, `sample-${colorScheme}.png`) });
+  }
+}
+await browser.close();
+server.close();
+process.exitCode = failed === 0 ? 0 : 1;

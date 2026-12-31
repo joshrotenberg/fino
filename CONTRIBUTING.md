@@ -22,6 +22,7 @@ The build script also compiles each `crates/fino/stdlib/*.luau` file to bytecode
 - For a built-in module, start with its typed API in [stdlib](crates/fino/stdlib). For example, [trace `@fino/toml`](docs/runtime-namespaces.md#trace-a-built-in-module) from its [Luau declaration](crates/fino/stdlib/toml.luau) to its [Rust implementation](crates/fino/src/toml.rs). The [module registry](crates/fino/src/stdlib.rs) supplies identities and source to the checker, loader and bundler. For modules that use host capabilities, follow the [namespace and provider contract](docs/runtime-namespaces.md).
 - [Integration tests](crates/fino/tests) exercise the CLI and Rust host. They share runnable [examples](crates/fino/examples), including the pinned [runtime compatibility fixtures](crates/fino/examples/runtime-compat). Repository tools such as the [PR queue](scripts/pr-review-queue.luau) live under `scripts/`.
 - The optional [fino-convert crate](crates/fino-convert) handles Lua source conversion.
+- The [fino-playground crate](crates/fino-playground) is the WebAssembly build for the documentation site.
 
 ## Propose a namespace
 
@@ -97,6 +98,21 @@ mdbook-lint lint README.md docs crates/fino/examples/cookbook/README.md
 ```
 
 A push to `main` deploys the site to GitHub Pages with [pages.yml](.github/workflows/pages.yml). Without Pages in the repository settings, that workflow deploys nothing and says so in its summary.
+
+### The playground
+
+The [playground](docs/playground.md) and the Run buttons need the WebAssembly build. Without it the site builds as before and has no buttons. It takes the Rust target `wasm32-unknown-emscripten`, Node, and [Emscripten 4.0.23](.github/actions/emsdk/action.yml) with `emcc` on `PATH`.
+
+```sh
+rustup target add wasm32-unknown-emscripten
+fino scripts/playground.luau build
+cargo test --locked --manifest-path crates/fino-playground/Cargo.toml --target-dir target -- --include-ignored --nocapture
+fino scripts/playground.luau samples
+mdbook build site
+fino scripts/playground.luau install target/site
+```
+
+`samples` runs the samples of the pages in the module. One gets a button when it ends with the status and the output that its page shows, or the output of the `fino` command, and prints something. No list is kept by hand. The [browser test](crates/fino-playground/web/browser-test.mjs) then presses every button. It needs Chrome and Playwright, which [playground.yml](.github/workflows/playground.yml) installs. That workflow runs when one of the files involved changes, and it is not a required check.
 
 ## Commits and pull request titles
 

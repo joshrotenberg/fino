@@ -24,7 +24,7 @@ pub fn bounded_file_reader<R: Read>(
         let invalid =
             || Error::runtime("fs.read_bounded expects a non-negative safe integer byte limit");
         let limit = match limit {
-            Value::Integer(n) if (0..=MAX_SAFE_INTEGER).contains(&n) => n as u64,
+            Value::Integer(n) if n >= 0 && n as u64 <= MAX_SAFE_INTEGER as u64 => n as u64,
             Value::Number(n)
                 if (0.0..=MAX_SAFE_INTEGER as f64).contains(&n) && n.fract() == 0.0 =>
             {

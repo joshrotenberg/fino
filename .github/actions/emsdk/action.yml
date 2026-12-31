@@ -1,0 +1,27 @@
+name: Emscripten
+description: Install the pinned Emscripten SDK and the Rust target for the browser playground.
+
+runs:
+  using: composite
+  steps:
+    # The cache also keeps the system libraries that the first link compiles.
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/emsdk
+        key: emsdk-4.0.23-${{ runner.os }}-${{ runner.arch }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        git init --quiet ~/emsdk
+        cd ~/emsdk
+        # The commit of the tag 4.0.23.
+        git fetch --quiet --depth 1 https://github.com/emscripten-core/emsdk edd18ad591c79d6dd4ab74a718caca49d21d8fa2
+        git checkout --quiet FETCH_HEAD
+        ./emsdk install 4.0.23
+        ./emsdk activate 4.0.23
+    - shell: bash
+      run: |
+        rustup target add wasm32-unknown-emscripten
+        echo "$HOME/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+        echo "EMSDK=$HOME/emsdk" >> "$GITHUB_ENV"
