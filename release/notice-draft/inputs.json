@@ -388,7 +388,7 @@
         {"path": "src/retained/forwarding_impls.rs", "kind": "published copy of shared forwarding source"}
       ],
       "gaps": [
-        "Verify contributor attribution completeness and any Apple SDK permission or notice required for compiled bindings. The pinned workspace statement documents scope and the SDK caveat."
+        "Upstream leaves two points open: whether its contributor attribution is complete, and whether Apple's SDK terms allow distributing compiled bindings or require another notice. The choice for Fino 0.1.0 leaves both open: its macOS archive ships the later upstream license texts and the pinned workspace statement with the SDK caveat (issue 144)."
       ]
     },
     "objc2-core-services-0.3.2": {
@@ -441,7 +441,7 @@
         }
       ],
       "gaps": [
-        "Verify contributor attribution completeness and any Apple SDK permission or notice required for compiled bindings. The pinned workspace statement documents scope and the SDK caveat."
+        "Upstream leaves two points open: whether its contributor attribution is complete, and whether Apple's SDK terms allow distributing compiled bindings or require another notice. The choice for Fino 0.1.0 leaves both open: its macOS archive ships the later upstream license texts and the pinned workspace statement with the SDK caveat (issue 144)."
       ]
     },
     "uuid-simd-0.8.0": {
@@ -492,10 +492,10 @@
       "source_sha256": "810b13d1480a7a2efa66fe356d7e551d2ba3548823a69a4df5a6597f2beb35e5",
       "checkout_inputs": {
         "paths": ["vendor/luau-analysis"],
-        "sha256": "047a4f253d99524eac1912ab76538dc5a2f14b169bb741f67362d8eacb3ceda4"
+        "sha256": "e246a781cf64c712ed82673277716f6f95ba37050a379e48f6efabbf96d384d2"
       },
       "context": [
-        "Fino compiles the modified vendored analyzer and parser. See vendor/luau-analysis/README.md for the modifications. The archive digest identifies the upstream provenance recorded there. The vendored checkout is separately checked against the audited tree."
+        "Fino compiles the modified vendored analyzer and parser. See vendor/luau-analysis/README.md for the modifications. The archive digest identifies the upstream provenance recorded there. The vendored checkout is separately checked against the audited tree. VM/src holds six unmodified headers, equal to the ones in luau0-src 0.24.1+luau748."
       ],
       "notices": {
         "vendor/luau-analysis/LICENSE.txt": {"sha256": "c7c6f287cc2594eec205aac1a5561d2a9d12c375483aff6b32f379da99544f84"},

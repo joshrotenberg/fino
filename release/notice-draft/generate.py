@@ -32,7 +32,7 @@ RUST_ARCHIVES = {
     ("rustc", "x86_64-unknown-linux-gnu"): "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
 }
 AUDITED_REVISION = "1baf864b748154f34475f287b2e5d98dc124983f"
-LOCK_SHA256 = "76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1"
+LOCK_SHA256 = "d4dfc1ce5606aea00c96db8cc6bd4986ee81f92653175662bb8fa8886c8ac224"
 TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu"}
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NOTICE = re.compile(r"^(?:licen[cs]es?|notices?|copyrights?|copying|unlicense|authors)(?:$|[._-])", re.I)
