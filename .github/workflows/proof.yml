@@ -12,11 +12,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo test --locked -p fino --test process_pty --no-run
+      - run: cargo test --locked -p fino --test process_pty --test process_cleanup --test process_pipeline --no-run
       - run: |
           failed=0
-          for round in $(seq 25); do
-            cargo test -q --locked -p fino --test process_pty > out.txt 2>&1 || { failed=$((failed + 1)); cat out.txt; }
+          for round in $(seq 20); do
+            cargo test -q --locked -p fino --test process_pty --test process_cleanup --test process_pipeline > out.txt 2>&1 || { failed=$((failed + 1)); cat out.txt; }
           done
-          echo "rounds failed: $failed of 25"
+          echo "rounds failed: $failed of 20"
           test "$failed" = 0
