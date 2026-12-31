@@ -50,11 +50,14 @@ local function loadModule(module)
     return module.value
 end
 
--- Run the entry as a script. Its result is not the module that a later require
--- gets. An error ends the program, so it passes through with its traceback.
+-- Run the entry as a script. A later require loads the file again, in an
+-- environment of its own. An error ends the program, so it passes through with
+-- its traceback.
 local function runEntry(module, ...)
+    local chunk = module.chunk
+    module.chunk = nil
     stack[1], module.loading = module.name, 1
-    local results = pack(module.chunk(...))
+    local results = pack(chunk(...))
     stack[1], module.loading = nil, nil
     if results.n > 1 then error(module.name .. ": module must return a single export", 2) end
     return results[1]
@@ -500,7 +503,6 @@ fn load_parsed(
             let chunk = lua.create_function(move |lua, ()| native.initialize(lua))?;
             record.raw_set("chunk", chunk)?;
         } else {
-            let environment = modules::environment_with_require(lua, require.clone())?;
             let chunk_name = format!("@{}", module.name);
             // A source payload may come from anywhere, so its text decides
             // whether a module is a shipped one. Bytecode is trusted, and the
@@ -512,24 +514,35 @@ fn load_parsed(
             } else {
                 None
             };
-            match source {
-                Some(source) => {
-                    introspection::remember(lua, &environment, &chunk_name, source)?;
-                    if stdlib::is_shipped_source(&module.name, source) {
-                        stdlib::mark_environment(lua, &environment)?;
+            let new_environment = || {
+                let environment = modules::environment_with_require(lua, require.clone())?;
+                match source {
+                    Some(source) => {
+                        introspection::remember(lua, &environment, &chunk_name, source)?;
+                        if stdlib::is_shipped_source(&module.name, source) {
+                            stdlib::mark_environment(lua, &environment)?;
+                        }
                     }
+                    None if mode == ChunkMode::Binary => {
+                        introspection::remember_bytecode(lua, &environment, &chunk_name)?;
+                    }
+                    None => {}
                 }
-                None if mode == ChunkMode::Binary => {
-                    introspection::remember_bytecode(lua, &environment, &chunk_name)?;
-                }
-                None => {}
-            }
+                mlua::Result::Ok(environment)
+            };
             if id == 0 {
                 // The entry runs next. The loader compiles every other
                 // module at its first `require`.
-                let chunk = lua.load(content).set_mode(mode).set_name(chunk_name);
-                record.raw_set("chunk", modules::load_chunk(lua, chunk, &environment)?)?;
-            } else {
+                let chunk = lua
+                    .load(content)
+                    .set_mode(mode)
+                    .set_name(chunk_name.as_str());
+                let chunk = modules::load_chunk(lua, chunk, &new_environment()?)?;
+                record.raw_set("chunk", chunk)?;
+            }
+            // An entry that runs as a script is not the module of its file.
+            if id != 0 || run_args.is_some() {
+                record.raw_set("environment", new_environment()?)?;
                 let content = content.to_vec();
                 let load = lua.create_function(move |lua, environment: Table| {
                     let chunk = lua
@@ -539,7 +552,6 @@ fn load_parsed(
                     modules::load_chunk(lua, chunk, &environment)
                 })?;
                 record.raw_set("load", load)?;
-                record.raw_set("environment", environment)?;
             }
         }
         if id == 0 {

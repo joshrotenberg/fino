@@ -79,7 +79,7 @@ depends = ["check", "count"]
 
 Fino resolves `file` relative to the manifest directory. Use trusted project files. Paths may include parent components, and Fino rejects absolute paths. A file can be a [script](scripts.md#scripts) or a module. A module runs its `main` by default. Set `task` to select an export from its `tasks` table. A task with dependencies can omit `file` to act as a group.
 
-Fino resolves the selected dependency graph before running any code. It reports missing dependencies and cycles, runs dependencies in the order they are declared, and runs each task once per invocation. Tasks share one VM and host context, start from the manifest directory, and stop at the first raised error. Only the selected task gets the literal command-line arguments. Dependencies get an empty array, and groups take no arguments. [Integration tests](../../crates/fino/tests/project_tasks.rs)
+Fino resolves the selected dependency graph before running any code. It reports missing dependencies and cycles, runs dependencies in the order they are declared, and runs each task once per invocation. Tasks share one VM and host context, but a task that runs a `.luau` file without a `task` key starts the file again and shares no state with other uses of it, so keep shared state in a separate module that the files require. Tasks start from the manifest directory, and stop at the first raised error. Only the selected task gets the literal command-line arguments. Dependencies get an empty array, and groups take no arguments. [Integration tests](../../crates/fino/tests/project_tasks.rs)
 
 ### End a task early
 

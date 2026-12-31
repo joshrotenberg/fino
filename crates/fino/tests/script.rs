@@ -608,10 +608,14 @@ fn an_unmarked_script_receives_values_in_both_executable_formats() {
 fn an_executable_loads_and_fails_like_its_source() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    // `main` loads the file that is running, this time as a module.
+    // `main` loads the file that is running, this time as a module with
+    // globals of its own.
     fs::write(
         dir.join("again.luau"),
-        format!("{VALUES}return {{main = function() require('./back').load() end}}"),
+        format!(
+            "{VALUES}seen = (seen or 0) + 1\nprint('seen', seen)\n\
+             return {{main = function() require('./back').load() end}}"
+        ),
     )
     .unwrap();
     fs::write(
@@ -635,7 +639,10 @@ fn an_executable_loads_and_fails_like_its_source() {
                 run_plain(&dir.join(app), dir, &["x"], b"")
             }
         };
-        assert_output(&run_file("again"), b"2\ttable\tx\n0\tnil\tnone\n");
+        assert_output(
+            &run_file("again"),
+            b"2\ttable\tx\nseen\t1\n0\tnil\tnone\nseen\t1\n",
+        );
         for (name, texts) in [
             ("cycle", &["cyclic import: "][..]),
             // The traceback names every line that led to the error.
