@@ -121,7 +121,8 @@ fn two_agents_work_side_by_side() {
     let desk = Desk::new("0");
     desk.program(
         "claude",
-        r#"rex report working "" "Reading"
+        r#"while [ ! -e "$REX_STAND_IN/listening" ]; do sleep 0.05; done
+rex report working "" "Reading"
 rex report blocked question "Which branch?"
 rex report working
 echo "one bug" >.duo/claude.md
@@ -142,7 +143,7 @@ exit 4"#,
     Command::new("kill").arg(sleeper.trim()).status().unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
-    // The first answer can be ready before the script listens. It then shows
+    // A look can overtake the events on a slow machine. The script then sees
     // only where the agent stands now.
     let asked = "claude needs you: question Which branch?\n";
     assert_eq!(

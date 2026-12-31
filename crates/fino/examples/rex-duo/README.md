@@ -45,7 +45,6 @@ A program that ends takes its block with it. A block that is gone from the list 
 
 ## Limits
 
-- `rex events` outlives Fino when Fino is killed. [#310](https://github.com/joshrotenberg/fino/issues/310)
 - An agent that sends no status only shows up when it exits. [Which agents send it](../agent-status/README.md)
 - The output of `rex split`, `rex block ls` and `rex events` is that of Rex 1.0.1, API revision 31, on macOS. The event for an exit follows the documentation. The result of `program_status` is a guess: an object with a list named `records`. `duo.luau` has not been run in Rex with real agents yet. [#326](https://github.com/joshrotenberg/fino/issues/326)
 
