@@ -42,7 +42,6 @@ A script that reads arguments, files or the network starts with the same few lin
 
 ```luau
 --!strict
--- fino: script
 local host = require("@fino/host")
 local _ctx, argv = host.arguments(...)
 
@@ -65,9 +64,8 @@ hello, Ada
 What the first lines do:
 
 - `--!strict` turns on full type checking for `fino check`.
-- `-- fino: script` marks the file as a script that receives values from Fino. Without the marker the script still runs, but `...` is empty. Keep it above other comments, or it has no effect. [Scripts and modules](scripts.md) has the exact rule.
 - `require` loads a module. Names that start with `@fino/` are part of the binary.
-- `host.arguments(...)` returns two values. `argv` is the list of arguments, and `argv[1]` is the first one, because Luau counts from 1. The other value is the context: the script's access to files, processes, the network and the terminal. This script does not use it, and the underscore in `_ctx` tells `fino check` so. Other scripts call it `ctx`.
+- `...` stands for the values that Fino passes to the script. `host.arguments(...)` returns them with their types. There are two. `argv` is the list of arguments, and `argv[1]` is the first one, because Luau counts from 1. The other value is the context: the script's access to files, processes, the network and the terminal. This script does not use it, and the underscore in `_ctx` tells `fino check` so. Other scripts call it `ctx`.
 
 Pass `ctx` as the first argument to every standard library function that touches the outside world, such as `fs.read(ctx, path)`. Functions that only compute, such as `json.decode(text)`, do not take it.
 
@@ -79,7 +77,6 @@ This version keeps a guest list. It reads the list when the file exists, adds a 
 
 ```luau
 --!strict
--- fino: script
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local process = require("@fino/process")

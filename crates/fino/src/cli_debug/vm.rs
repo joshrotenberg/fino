@@ -235,6 +235,9 @@ pub(super) fn resume(
         _ => Outcome::Failed(match value {
             Value::String(text) => text.to_string_lossy(),
             Value::Error(error) => error.to_string(),
+            value if status == ffi::LUA_ERRRUN => {
+                fino::uncaught_in_thread(lua, thread, value)?.to_string()
+            }
             _ => format!("Luau exited with status {status}"),
         }),
     })

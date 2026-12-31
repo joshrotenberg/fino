@@ -28,7 +28,7 @@ Some limits apply to every connection:
 
 - One call runs one statement. Two statements in one string raise an error.
 - `PRAGMA`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `ATTACH`, `DETACH`, `VACUUM` and `load_extension` raise an error. The `pragma_` functions, such as `pragma_table_info`, do too. Use `transaction` for transactions, `user_version` and `set_journal_mode` for these two settings, and read `sqlite_schema` to list tables.
-- A statement that changes data cannot return rows, so `RETURNING` does not work. Use `SELECT last_insert_rowid()` for the new id.
+- `INSERT`, `UPDATE` and `DELETE` with `RETURNING` run through `query`, which returns the rows. `execute` takes only statements without rows.
 - Foreign keys are enforced.
 - One statement takes at most 32766 parameters, and one string or blob holds at most 1000000000 bytes.
 - When another connection holds a lock, a statement waits up to 5 seconds and then raises `database is locked`. SQLite does not always wait: a transaction that has read and then writes, and `set_journal_mode`, can raise it at once. `busy_timeout` in `sqlite.OpenOptions` changes this time. The whole script waits, including other tasks. `sqlite.failure` recognises the error.
@@ -37,12 +37,16 @@ Some limits apply to every connection:
 
 - [`sqlite.null`](#sqlitenull): Stands for SQL `NULL` in parameters.
 - [`sqlite.integer`](#sqliteinteger): Returns a parameter for a whole number of up to 64 bits, written as decimal text.
+- [`sqlite.records`](#sqliterecords): Returns the rows of a result as one table for each row, with the column names as keys.
+- [`sqlite.is_null`](#sqliteis_null): Returns `true` when a result cell is `NULL` and `false` for every other cell.
+- [`sqlite.text`](#sqlitetext): Returns the string in a result cell, and `nil` for a `NULL`.
+- [`sqlite.number`](#sqlitenumber): Returns the number in a result cell, and `nil` for a `NULL`.
 - [`sqlite.with_open`](#sqlitewith_open): Opens a database file for reading and writing, and creates it when it does not exist.
 - [`sqlite.with_snapshot`](#sqlitewith_snapshot): Copies an existing database to a private temporary file and opens the copy.
 - [`sqlite.with_read_only`](#sqlitewith_read_only): Opens an existing database for reading.
 - [`sqlite.with_owned_file`](#sqlitewith_owned_file): Opens a database file that no other connection can use until the callback ends.
 - [`sqlite.failure`](#sqlitefailure): Returns a `Failure` when `err`, a value caught by `pcall`, says that a lock stopped a call.
-- Types: [`Null`](#type-null), [`Integer`](#type-integer), [`Connection`](#type-connection), [`OpenOptions`](#type-openoptions), [`Statements`](#type-statements), [`Transaction`](#type-transaction), [`TransactionOptions`](#type-transactionoptions), [`Value`](#type-value), [`Result`](#type-result), [`Reader`](#type-reader), [`Failure`](#type-failure)
+- Types: [`Null`](#type-null), [`Integer`](#type-integer), [`Result`](#type-result), [`Value`](#type-value), [`Connection`](#type-connection), [`OpenOptions`](#type-openoptions), [`Statements`](#type-statements), [`Transaction`](#type-transaction), [`TransactionOptions`](#type-transactionoptions), [`Reader`](#type-reader), [`Failure`](#type-failure)
 
 ## sqlite.null
 
@@ -52,7 +56,7 @@ sqlite.null: Null
 
 Stands for SQL `NULL` in parameters. Luau's `nil` cannot be a parameter, because it would leave a gap in the array.
 
-A `NULL` in a result is a different table with the same content, so `cell == sqlite.null` is `false`. Test for a table whose `kind` is `"null"`, as the example does. You can also avoid it in SQL with `coalesce(column, '')` or `column IS NULL`.
+A `NULL` in a result is a different table with the same content, so `cell == sqlite.null` is `false`, and `if cell then` runs for a `NULL`. Test with `sqlite.is_null`. You can also avoid it in SQL with `coalesce(column, '')` or `column IS NULL`.
 
 Example (needs a build with the `sqlite` feature):
 
@@ -63,15 +67,11 @@ local host = require("@fino/host")
 local sqlite = require("@fino/sqlite")
 local ctx = host.arguments(...)
 
-local function is_null(cell: sqlite.Value): boolean
-    return type(cell) == "table" and cell.kind == "null"
-end
-
 sqlite.with_open(ctx, ":memory:", function(db)
     db:execute("CREATE TABLE people (name TEXT, email TEXT)")
     db:execute("INSERT INTO people VALUES (?, ?)", {"Ada", sqlite.null})
     local email = db:query("SELECT email FROM people").rows[1][1]
-    print(is_null(email), email == sqlite.null)
+    print(sqlite.is_null(email), email == sqlite.null)
 end)
 ```
 
@@ -119,6 +119,145 @@ Output:
 ```text
 number	7
 large	9223372036854775807
+```
+
+## sqlite.records
+
+```luau
+sqlite.records(result: Result): {{[string]: Value}}
+```
+
+Returns the rows of a result as one table for each row, with the column names as keys. The order of the rows stays the same. The cells are the ones in `result`, which does not change. The type of one such table is `sqlite.Record`. `fino check` does not know the column names, so a wrong name gives `nil`. `sqlite.is_null`, `sqlite.text` and `sqlite.number` raise an error for it.
+
+Raises an error when two columns have the same name, also when there are no rows. Rename one with `AS`. Names that differ only in case are two names. A computed column has its expression as its name, so give it one with `AS` as well.
+
+Example (needs a build with the `sqlite` feature):
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+sqlite.with_open(ctx, ":memory:", function(db)
+    db:execute("CREATE TABLE people (name TEXT, age INTEGER)")
+    db:execute("INSERT INTO people VALUES ('Ada', 36), ('Grace', NULL)")
+    for _, person in sqlite.records(db:query("SELECT name, age FROM people ORDER BY name")) do
+        print(person.name, sqlite.number(person.age) or "unknown")
+    end
+    local ok, message = pcall(function()
+        return sqlite.records(db:query("SELECT a.name, b.name FROM people a, people b"))
+    end)
+    print(ok, string.match(tostring(message), "sqlite%.records.*"))
+end)
+```
+
+Output:
+
+```text
+Ada	36
+Grace	unknown
+false	sqlite.records: two columns are named "name". Give one another name with AS
+```
+
+## sqlite.is_null
+
+```luau
+sqlite.is_null(value: Value): boolean
+```
+
+Returns `true` when a result cell is `NULL` and `false` for every other cell. Raises an error for `nil`, which a wrong column name gives.
+
+`fino check` does not narrow the type of the cell after `is_null`. Use `sqlite.text` or `sqlite.number` to get a cell with a known type.
+
+Example (needs a build with the `sqlite` feature):
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local row = sqlite.with_open(ctx, ":memory:", function(db)
+    return db:query("SELECT NULL, '', 0").rows[1]
+end)
+print(sqlite.is_null(row[1]), sqlite.is_null(row[2]), sqlite.is_null(row[3]))
+```
+
+Output:
+
+```text
+true	false	false
+```
+
+## sqlite.text
+
+```luau
+sqlite.text(value: Value): string?
+```
+
+Returns the string in a result cell, and `nil` for a `NULL`. Use `or` for a default, or `assert` when the column cannot be `NULL`.
+
+Raises an error for a number, a buffer and an integer, because it converts nothing. Convert in SQL with `CAST(column AS TEXT)`. It also raises for `nil`, which a wrong column name gives.
+
+Example (needs a build with the `sqlite` feature):
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local row = sqlite.with_open(ctx, ":memory:", function(db)
+    return sqlite.records(db:query("SELECT 'Ada' AS name, NULL AS email, 36 AS age"))[1]
+end)
+local name: string = assert(sqlite.text(row.name))
+print(string.upper(name), sqlite.text(row.email) or "no email")
+print(pcall(sqlite.text, row.age))
+```
+
+Output:
+
+```text
+ADA	no email
+false	sqlite.text: expected a string or NULL, got a number
+```
+
+## sqlite.number
+
+```luau
+sqlite.number(value: Value): number?
+```
+
+Returns the number in a result cell, and `nil` for a `NULL`.
+
+Raises an error for a string and a buffer, because it converts nothing. Convert in SQL with `CAST(column AS INTEGER)` or `CAST(column AS REAL)`. It raises for a `sqlite.Integer` beyond plus or minus 9007199254740991 too, which would lose digits as a number. Read its `decimal` field. A smaller one, such as `sqlite.integer("5")`, gives its number. It also raises for `nil`, which a wrong column name gives.
+
+Example (needs a build with the `sqlite` feature):
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local row = sqlite.with_open(ctx, ":memory:", function(db)
+    return sqlite.records(db:query("SELECT 3 AS amount, NULL AS price, 9007199254740993 AS id"))[1]
+end)
+local amount: number = assert(sqlite.number(row.amount))
+print(amount * 2, sqlite.number(row.price) or 0)
+print(pcall(sqlite.number, row.id))
+```
+
+Output:
+
+```text
+6	0
+false	sqlite.number: a number cannot hold the integer 9007199254740993 exactly. Read its decimal field
 ```
 
 ## sqlite.with_open
@@ -377,6 +516,25 @@ Type name in a script: `sqlite.Integer`.
 - `read kind: "integer"`: always `"integer"`.
 - `read decimal: string`: the number as decimal text.
 
+### type Result
+
+The rows from `query`. Rows and cells are arrays in the order of the SQL. `sqlite.records` gives the rows by column name.
+
+Type name in a script: `sqlite.Result`.
+
+- `columns: {string}`: the column names, in order. Two columns can have the same name. Without `AS`, a computed column has its expression as its name.
+- `rows: {{Value}}`: one array of cells for each row. Every row has as many cells as `columns`, because `NULL` is a table and not `nil`.
+
+### type Value
+
+```luau
+type Value = Null | Integer | string | number | buffer
+```
+
+A parameter or a result cell. Booleans, `nil`, `nan`, infinite numbers and text that is not UTF-8 are not accepted as parameters. A result can hold an infinite number, but text that is not UTF-8 raises an error. Read such text with `CAST(column AS BLOB)`.
+
+Type name in a script: `sqlite.Value`.
+
 ### type Connection
 
 An open database, passed to the callback of `with_open`, `with_snapshot` and `with_owned_file`.
@@ -446,7 +604,32 @@ Parameters replace the `?` marks in the SQL, in order. Always pass data this way
 Type name in a script: `sqlite.Statements`.
 
 - `read Statements:execute(sql: string, parameters: {Value}?): number`: runs one statement that returns no rows and returns the number of rows it inserted, updated or deleted. That number does not include rows changed by triggers or foreign keys. After a statement such as `CREATE TABLE` the number has no meaning: it can be the count of an earlier statement. Raises for a statement that returns rows, for a broken constraint and for any SQL error.
-- `read Statements:query(sql: string, parameters: {Value}?): Result`: runs one statement that only reads, and returns all of its rows in memory. When nothing matches, `rows` is empty and `columns` is still filled. Add a `LIMIT` when the table may be large. Raises for a statement that changes data and for any SQL error.
+- `read Statements:query(sql: string, parameters: {Value}?): Result`: runs one statement that returns rows, and returns all of them in memory. When nothing matches, `rows` is empty and `columns` is still filled. Add a `LIMIT` when the table may be large. The statement can be an `INSERT`, `UPDATE` or `DELETE` with `RETURNING`, for example to get the id of a new row. SQLite returns those rows in no fixed order. Such a statement takes effect as a whole: when it fails, when a deadline ends it or when a row cannot be read, all of its changes are undone and `query` raises an error. Use `sqlite.with_read_only` for SQL that must not change data. `EXPLAIN` and `EXPLAIN QUERY PLAN` work before every statement, also before a write without `RETURNING`, and change nothing. Raises for a write without `RETURNING` and for any SQL error.
+
+Example (needs a build with the `sqlite` feature):
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+sqlite.with_open(ctx, ":memory:", function(db)
+    db:execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT)")
+    local added = db:query("INSERT INTO tasks (title) VALUES (?) RETURNING id", {"write docs"})
+    print("added", added.rows[1][1])
+    local removed = db:query("DELETE FROM tasks RETURNING id, title")
+    print("removed", removed.rows[1][1], removed.rows[1][2])
+end)
+```
+
+Output:
+
+```text
+added	1
+removed	1	write docs
+```
 
 ### type Transaction
 
@@ -468,32 +651,13 @@ Type name in a script: `sqlite.TransactionOptions`.
 
 - `read mode: ("deferred" | "immediate")?`: `"immediate"` takes the write lock at the start and waits for it up to `busy_timeout`. Use it for a transaction that reads and then writes. `"deferred"` takes the lock at the first change. After a read, that change can fail at once with `database is locked`, whatever the timeout. Default `"deferred"`.
 
-### type Value
-
-```luau
-type Value = Null | Integer | string | number | buffer
-```
-
-A parameter or a result cell. Booleans, `nil`, `nan`, infinite numbers and text that is not UTF-8 are not accepted as parameters. A result can hold an infinite number, but text that is not UTF-8 raises an error. Read such text with `CAST(column AS BLOB)`.
-
-Type name in a script: `sqlite.Value`.
-
-### type Result
-
-The rows from `query`. Rows and cells are arrays in the order of the SQL. To use names, find the position of a name in `columns`.
-
-Type name in a script: `sqlite.Result`.
-
-- `columns: {string}`: the column names, in order. Two columns can have the same name. Without `AS`, a computed column has its expression as its name.
-- `rows: {{Value}}`: one array of cells for each row. Every row has as many cells as `columns`, because `NULL` is a table and not `nil`.
-
 ### type Reader
 
 A connection that can only read, from `with_read_only` and the `validate` callback of `with_owned_file`.
 
 Type name in a script: `sqlite.Reader`.
 
-- `read Reader:query(sql: string, parameters: {Value}?): Result`: works as `Statements.query` does.
+- `read Reader:query(sql: string, parameters: {Value}?): Result`: works as `Statements.query` does, but raises for every statement that changes data, also with `RETURNING` or after `EXPLAIN`.
 - `read Reader:user_version(): number`: returns the schema version, as `Connection.user_version` does.
 - `read Reader:journal_mode(): string`: returns the journal mode, as `Connection.journal_mode` does.
 
@@ -511,6 +675,7 @@ Type name in a script: `sqlite.Failure`.
 The signatures on this page write these types out in full.
 
 - `sqlite.Parameters` = `{Value}`
+- `sqlite.Record` = `{[string]: Value}`
 - `sqlite.JournalMode` = `"delete" | "wal"`
 
 ## Context types

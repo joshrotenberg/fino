@@ -5,7 +5,7 @@
 //! accept. The serde_json reference path below then produces the result or,
 //! far more often, the error message.
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashSet,
     ffi::c_void,
     io,
@@ -32,36 +32,30 @@ mod tests;
 pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 127;
 pub(crate) const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+const TOO_LARGE: &str = "encoded document exceeds 16 MiB";
 const UNSAFE_INTEGER: &str = "integer exceeds the safe Luau range";
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
-    let arrays = marks::holder(lua)?;
     let exports = lua.create_table()?;
     exports.raw_set("null", Value::NULL)?;
-    let marks = arrays.clone();
     exports.raw_set(
         "encode",
-        lua.create_function(move |lua, value: Value| {
-            lua.create_string(encode(lua, &marks, value)?)
-        })?,
+        lua.create_function(|lua, value: Value| lua.create_string(encode(lua, value)?))?,
     )?;
-    let marks = arrays.clone();
     exports.raw_set(
         "is_array",
-        lua.create_function(move |lua, value: Value| {
+        lua.create_function(|_, value: Value| {
             let Value::Table(table) = value else {
                 return Ok(false);
             };
-            let marked = marks::contains(lua, &marks, &table)?;
-            let array = matches!(shape(&table, marked), Ok(Shape::Array(_)));
+            let array = matches!(shape(&table, marks::contains(&table)), Ok(Shape::Array(_)));
             InterruptHandle::check_active()?;
             Ok(array)
         })?,
     )?;
-    let marks = arrays.clone();
     exports.raw_set(
         "decode",
-        lua.create_function(move |lua, value: Value| {
+        lua.create_function(|lua, value: Value| {
             InterruptHandle::check_active()?;
             let Value::String(text) = value else {
                 return Err(Error::runtime("json.decode expects a string"));
@@ -72,10 +66,7 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
             }
             let text = std::str::from_utf8(bytes.as_ref())
                 .map_err(|_| Error::runtime("json.decode: document must be valid UTF-8"))?;
-            let direct = marks::with(lua, &marks, |slots| {
-                decode::decode(lua, &marks, slots, text.as_bytes())
-            })?;
-            let resume = match direct {
+            let resume = match decode::decode(lua, text.as_bytes())? {
                 decode::Outcome::Decoded(value) => {
                     InterruptHandle::check_active()?;
                     return Ok(value);
@@ -86,14 +77,14 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
                 InterruptHandle::check_active()?;
                 return Err(Error::runtime(message));
             }
-            reference_decode(lua, &marks, text)
+            reference_decode(lua, text)
         })?,
     )?;
     exports.raw_set(
         "array",
-        lua.create_function(move |lua, value: Value| {
+        lua.create_function(|lua, value: Value| {
             let array = array_values(lua, value, "json.array")?;
-            marks::insert(lua, &arrays, &array)?;
+            marks::insert(&array);
             Ok(array)
         })?,
     )?;
@@ -101,9 +92,10 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     Ok(exports)
 }
 
-/// Encode a Luau value using the same shape rules as `@fino/json`.
+/// Encode a Luau value as `json.encode` in `@fino/json` does: the same shape
+/// rules, and object keys sorted by their UTF-8 bytes at every level.
 pub fn encode_json(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
-    encode(lua, &marks::holder(lua)?, value)
+    encode(lua, value)
 }
 
 /// Convert parsed JSON to Luau, preserving the shape of empty arrays.
@@ -112,13 +104,13 @@ pub fn encode_json(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
 /// longer tells an integer beyond 64 bits from a number such as `1e22`, so
 /// both are errors here.
 pub fn json_to_luau(lua: &Lua, value: Json) -> mlua::Result<Value> {
-    decode(lua, &marks::holder(lua)?, value, &LongIntegers::Unknown)
+    decode(lua, value, &LongIntegers::Unknown)
 }
 
 /// Convert `value`, which was parsed from the valid document `text`.
 pub(crate) fn parsed_to_luau(lua: &Lua, value: Json, text: &[u8]) -> mlua::Result<Value> {
     let integers = LongIntegers::In(text, OnceCell::new());
-    decode(lua, &marks::holder(lua)?, value, &integers)
+    decode(lua, value, &integers)
 }
 
 /// Write a value that was parsed without `json.decode` as text for it. An
@@ -210,29 +202,26 @@ fn long_integers(text: &[u8]) -> HashSet<u64> {
     found
 }
 
-fn encode(lua: &Lua, arrays: &Table, value: Value) -> mlua::Result<Vec<u8>> {
+fn encode(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
     // Only a Rust caller has an integer that a Luau number cannot hold.
     if let Value::Integer(integer) = value
         && integer as f64 as i128 != i128::from(integer)
     {
         return Err(Error::runtime(format!("json.encode: {UNSAFE_INTEGER}")));
     }
-    let direct = marks::with(lua, arrays, |slots| {
-        encode::encode(lua, arrays, slots, &value)
-    })?;
-    if let Some(bytes) = direct {
+    if let Some(bytes) = encode::encode(lua, &value)? {
         InterruptHandle::check_active()?;
         return Ok(bytes);
     }
-    reference_encode(lua, arrays, value)
+    reference_encode(lua, value)
 }
 
-fn reference_decode(lua: &Lua, arrays: &Table, text: &str) -> mlua::Result<Value> {
+fn reference_decode(lua: &Lua, text: &str) -> mlua::Result<Value> {
     let parsed = serde_json::from_str(text);
     InterruptHandle::check_active()?;
     let parsed = parsed.map_err(|error| Error::runtime(format!("json.decode: {error}")))?;
     let integers = LongIntegers::In(text.as_bytes(), OnceCell::new());
-    decode(lua, arrays, parsed, &integers)
+    decode(lua, parsed, &integers)
 }
 
 /// The reference parser's error for `text`, found without parsing what the
@@ -276,11 +265,11 @@ fn line_feeds(bytes: &[u8]) -> impl Iterator<Item = usize> {
         .map(|(offset, _)| offset)
 }
 
-fn reference_encode(lua: &Lua, arrays: &Table, value: Value) -> mlua::Result<Vec<u8>> {
+fn reference_encode(lua: &Lua, value: Value) -> mlua::Result<Vec<u8>> {
     let state = Encoding {
         lua,
-        arrays,
         active: RefCell::default(),
+        copied: Cell::default(),
     };
     let mut bytes = Output(Vec::new());
     let result = serde_json::to_writer(&mut bytes, &state.value(value, 0));
@@ -290,7 +279,7 @@ fn reference_encode(lua: &Lua, arrays: &Table, value: Value) -> mlua::Result<Vec
     Ok(bytes.0)
 }
 
-fn decode(lua: &Lua, arrays: &Table, value: Json, integers: &LongIntegers) -> mlua::Result<Value> {
+fn decode(lua: &Lua, value: Json, integers: &LongIntegers) -> mlua::Result<Value> {
     InterruptHandle::check_active()?;
     match value {
         Json::Null => Ok(Value::NULL),
@@ -313,15 +302,15 @@ fn decode(lua: &Lua, arrays: &Table, value: Json, integers: &LongIntegers) -> ml
         Json::Array(values) => {
             let table = lua.create_table_with_capacity(values.len(), 0)?;
             for (index, item) in values.into_iter().enumerate() {
-                table.raw_set(index + 1, decode(lua, arrays, item, integers)?)?;
+                table.raw_set(index + 1, decode(lua, item, integers)?)?;
             }
-            marks::insert(lua, arrays, &table)?;
+            marks::insert(&table);
             Ok(Value::Table(table))
         }
         Json::Object(values) => {
             let table = lua.create_table_with_capacity(0, values.len())?;
             for (key, item) in values {
-                table.raw_set(key, decode(lua, arrays, item, integers)?)?;
+                table.raw_set(key, decode(lua, item, integers)?)?;
             }
             Ok(Value::Table(table))
         }
@@ -340,8 +329,9 @@ fn write_number<S: Serializer>(number: f64, serializer: S) -> Result<S::Ok, S::E
 
 struct Encoding<'a> {
     lua: &'a Lua,
-    arrays: &'a Table,
     active: RefCell<HashSet<*const c_void>>,
+    /// Bytes that the keys copied so far add to the output at the least.
+    copied: Cell<usize>,
 }
 
 impl<'a> Encoding<'a> {
@@ -394,15 +384,13 @@ impl Serialize for Encoded<'_> {
 
 impl Encoded<'_> {
     fn table<S: Serializer>(&self, table: &Table, serializer: S) -> Result<S::Ok, S::Error> {
-        let marked =
-            marks::contains(self.state.lua, self.state.arrays, table).map_err(S::Error::custom)?;
         let depth = self.depth + 1;
-        let shape = shape(table, marked).map_err(|error| match error {
+        let raised = |error| match error {
             // `encode` already wraps the Serde error in a runtime error.
             Error::RuntimeError(message) => S::Error::custom(message),
             other => S::Error::custom(other),
-        })?;
-        match shape {
+        };
+        match shape(table, marks::contains(table)).map_err(raised)? {
             Shape::Array(len) => {
                 let mut array = serializer.serialize_seq(Some(len))?;
                 for index in 1..=len {
@@ -412,9 +400,32 @@ impl Encoded<'_> {
                 array.end()
             }
             Shape::Object => {
+                let mut keys = Vec::new();
+                table
+                    .for_each::<mlua::LuaString, Value>(|key, _| {
+                        InterruptHandle::check_active()?;
+                        let key = key.as_bytes();
+                        // Quotes, a colon and one byte of value. Each open
+                        // object holds copies of its keys, so stop as soon as
+                        // they cannot fit in the output.
+                        let copied = self.state.copied.get().saturating_add(key.len() + 4);
+                        if copied > MAX_BYTES {
+                            return Err(Error::runtime(TOO_LARGE));
+                        }
+                        self.state.copied.set(copied);
+                        keys.push(key.to_vec());
+                        Ok(())
+                    })
+                    .map_err(raised)?;
+                keys.sort_unstable();
                 let mut object = serializer.serialize_map(None)?;
-                for pair in table.pairs::<mlua::LuaString, Value>() {
-                    let (key, value) = pair.map_err(S::Error::custom)?;
+                for key in keys {
+                    let key = self
+                        .state
+                        .lua
+                        .create_string(key)
+                        .map_err(S::Error::custom)?;
+                    let value = table.raw_get(&key).map_err(S::Error::custom)?;
                     let key = key.to_str().map_err(S::Error::custom)?;
                     object.serialize_entry(key.as_ref(), &self.state.value(value, depth))?;
                 }
@@ -429,7 +440,7 @@ struct Output(Vec<u8>);
 impl io::Write for Output {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > MAX_BYTES - self.0.len() {
-            return Err(io::Error::other("encoded document exceeds 16 MiB"));
+            return Err(io::Error::other(TOO_LARGE));
         }
         self.0.extend_from_slice(bytes);
         Ok(bytes.len())

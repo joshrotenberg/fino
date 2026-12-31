@@ -8,11 +8,12 @@ Every script `NAME.luau` in the parent directory has one manifest here, `NAME.to
 
    ```luau
    --!strict
-   -- fino: script
    -- One line that says what the script does.
    -- Usage: fino NAME.luau FILE
    -- Replaces: `the shell command` or a short name of the Python, Lune or Babashka script
    ```
+
+   A script needs no `-- fino: script` line. The scripts that have one work the same without it.
 
 2. Write `cases/NAME.toml` with at least one success case and one failure case for each platform.
 3. Run the script's cases. The files are read when the test runs, so nothing is compiled again after an edit.
@@ -81,7 +82,6 @@ Git sees a fixed author `Cook <cook@example.com>`, a fixed date of 2026-01-02 03
 | --- | --- |
 | `status` | Exit status. Default 0. |
 | `stdout` | Exact output. Default empty. |
-| `stdout_json` | JSON text to compare as a value. Use it for JSON objects, because the order of encoded keys is not fixed. |
 | `stdout_matches` | A regular expression for the whole output. Use it only for text that changes between runs. |
 | `stderr` | Exact error output. Use it for a script that ends with `process.exit`, so that a traceback fails the case. |
 | `stderr_contains` | A part of the error output. Use it for an error that prints a traceback. A nonzero status needs `stderr` or `stderr_contains`. |

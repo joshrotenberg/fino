@@ -5,6 +5,7 @@ mod cli_input;
 #[cfg(unix)]
 mod cli_output;
 mod cli_repl;
+mod cli_stdout;
 mod image;
 #[cfg(unix)]
 mod local_repl;
@@ -31,6 +32,8 @@ use fino::{
     Entry, InlineLanguage, InterruptHandle, Interrupted, LoadedFile, ScriptExit,
     mlua::{self, ErrorContext, Function, Lua, Table, Value},
 };
+
+use cli_stdout::stdout;
 
 const USAGE: &str = "\
 Usage: fino [-i] FILE [ARG ...]
@@ -83,6 +86,9 @@ fn main() -> ExitCode {
 fn run_cli() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
         Ok(status) => status,
+        Err(e) if cli_stdout::is_closed(&*e) && !terminated() => {
+            ExitCode::from(cli_stdout::CLOSED_STATUS)
+        }
         Err(e) => {
             let error = e.downcast_ref::<mlua::Error>();
             if let Some(exit) = error.and_then(ScriptExit::from_error) {
@@ -113,7 +119,7 @@ fn run_cli() -> ExitCode {
 
 /// Report a script's exit. Output errors do not change the status it chose.
 fn report_exit(exit: &ScriptExit) {
-    let _ = io::stdout().lock().flush();
+    let _ = stdout().flush();
     if let Some(line) = exit_line(exit) {
         let _ = io::stderr().lock().write_all(&line);
     }
@@ -157,11 +163,9 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         .with_lune_fs()
         .with_lune_process();
     match first.to_str() {
-        Some("--help" | "-h" | "help") if rest.is_empty() => {
-            writeln!(io::stdout().lock(), "{USAGE}")?
-        }
+        Some("--help" | "-h" | "help") if rest.is_empty() => writeln!(stdout(), "{USAGE}")?,
         Some("--version" | "-V") if rest.is_empty() => {
-            writeln!(io::stdout().lock(), "fino {}", env!("CARGO_PKG_VERSION"))?
+            writeln!(stdout(), "fino {}", env!("CARGO_PKG_VERSION"))?
         }
         Some("check") => {
             #[cfg(feature = "mcp")]
@@ -185,7 +189,7 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             #[cfg(not(unix))]
             return Err("the stdio REPL service currently requires Unix".into());
         }
-        Some("repl") if requests_help(rest) => writeln!(io::stdout().lock(), "{REPL_USAGE}")?,
+        Some("repl") if requests_help(rest) => writeln!(stdout(), "{REPL_USAGE}")?,
         // Other forms historically run a local source entry named `repl`.
         Some("repl") if !is_source_entry(Path::new(first)) => return Err(REPL_USAGE.into()),
         Some("debug") if rest == ["--stdio"] => {
@@ -194,7 +198,7 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
             #[cfg(not(unix))]
             return Err("the stdio debugger currently requires Unix".into());
         }
-        Some("debug") if requests_help(rest) => writeln!(io::stdout().lock(), "{DEBUG_USAGE}")?,
+        Some("debug") if requests_help(rest) => writeln!(stdout(), "{DEBUG_USAGE}")?,
         Some("debug") if !is_source_entry(Path::new(first)) => return Err(DEBUG_USAGE.into()),
         Some("test") => return test_runner::run(rest, mcp),
         Some("mcp") if mcp => {
@@ -240,7 +244,7 @@ fn convert(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if let [flag] = args
         && (flag == "--help" || flag == "-h")
     {
-        writeln!(io::stdout().lock(), "{CONVERT_USAGE}")?;
+        writeln!(stdout(), "{CONVERT_USAGE}")?;
         return Ok(());
     }
     #[cfg(not(feature = "lua-conversion"))]
@@ -270,7 +274,7 @@ fn convert(args: &[OsString]) -> Result<(), Box<dyn Error>> {
                     let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
                     format!("{}:{line}:{column}: {error}", path.display())
                 })?;
-        let mut stdout = io::stdout().lock();
+        let mut stdout = stdout();
         if json {
             serde_json::to_writer(&mut stdout, &converted)?;
             writeln!(stdout)?;
@@ -287,7 +291,7 @@ fn check(args: &[OsString], namespaces: fino::Namespaces) -> Result<ExitCode, Bo
         _ => (false, args),
     };
     if requests_help(args) {
-        writeln!(io::stdout().lock(), "{CHECK_USAGE}")?;
+        writeln!(stdout(), "{CHECK_USAGE}")?;
         return Ok(ExitCode::SUCCESS);
     }
     let report = if args.first().is_some_and(|arg| is_inline_flag(arg)) {
@@ -311,7 +315,7 @@ fn check(args: &[OsString], namespaces: fino::Namespaces) -> Result<ExitCode, Bo
         }
         fino::check_file_report(path, namespaces)
     };
-    let mut stdout = io::stdout().lock();
+    let mut stdout = stdout();
     serde_json::to_writer(&mut stdout, &report)?;
     writeln!(stdout)?;
     Ok(if report.ok {
@@ -325,7 +329,7 @@ fn build(args: &[OsString], namespaces: fino::Namespaces) -> Result<(), Box<dyn 
     if let [flag] = args
         && (flag == "--help" || flag == "-h")
     {
-        writeln!(io::stdout().lock(), "{BUILD_USAGE}")?;
+        writeln!(stdout(), "{BUILD_USAGE}")?;
         return Ok(());
     }
     let (bytecode, args) = match args.split_first() {
@@ -384,7 +388,7 @@ fn run_source(args: &[OsString], interactive: bool, mcp: bool) -> Result<(), Box
     }
     let (path, task, args) = if entry == "task" {
         if requests_help(rest) {
-            writeln!(io::stdout().lock(), "{TASK_USAGE}")?;
+            writeln!(stdout(), "{TASK_USAGE}")?;
             return Ok(());
         }
         let [file, task, argv @ ..] = rest else {
@@ -541,13 +545,14 @@ fn run_in_vm(
     input: Option<&cli_input::Input>,
     ctx: Table,
 ) -> Result<(), Box<dyn Error>> {
+    let argv = arguments(lua, args)?;
     let (path, task, file, environment) = match program {
         Program::File(path, task) => {
             let file = interrupt.run(|| {
                 if task.is_some() {
                     fino::load_file(lua, path).map(Some)
                 } else {
-                    fino::load_file_for_run(lua, path)
+                    fino::load_file_for_run(lua, path, &ctx, &argv)
                 }
             })?;
             (path.to_owned(), task, file, None)
@@ -570,8 +575,8 @@ fn run_in_vm(
         Program::Standalone(payload) => {
             // SAFETY: this resource comes from the running native image. The
             // builder pairs bytecode with the very runner that compiled it.
-            let (name, file, environment) =
-                interrupt.run(|| unsafe { fino::bundle::load_entry_for_run(lua, payload) })?;
+            let (name, file, environment) = interrupt
+                .run(|| unsafe { fino::bundle::load_entry_for_run(lua, payload, &ctx, &argv) })?;
             (PathBuf::from(name), None, file, Some(environment))
         }
     };
@@ -582,10 +587,11 @@ fn run_in_vm(
         }
         None => (None, None, false),
     };
-    let argv = arguments(lua, args)?;
     if let Some(input) = input {
         let workspace = match function {
-            Some(function) => interrupt.run(|| function.call::<Value>((&ctx, &argv)))?,
+            Some(function) => {
+                interrupt.run(|| fino::call::<Value>(lua, &function, (&ctx, &argv)))?
+            }
             None => Value::Nil,
         };
         let exports = exports.map_or_else(|| lua.create_table(), Ok)?;
@@ -603,7 +609,7 @@ fn run_in_vm(
         cli_repl::install_print(lua)?;
         let tostring: Function = lua.globals().get("tostring")?;
         let text = interrupt.run(|| {
-            let value: Value = function.call((ctx, argv))?;
+            let value: Value = fino::call(lua, &function, (ctx, argv))?;
             interrupt.check()?;
             if value.is_nil() {
                 return Ok(None);
@@ -611,13 +617,13 @@ fn run_in_vm(
             tostring.call::<mlua::LuaString>(value).map(Some)
         })?;
         if let Some(text) = text {
-            let mut stdout = io::stdout().lock();
+            let mut stdout = stdout();
             stdout.write_all(&text.as_bytes())?;
             writeln!(stdout)?;
             stdout.flush()?;
         }
     } else {
-        interrupt.run(|| function.call::<()>((ctx, argv)))?;
+        interrupt.run(|| fino::call::<()>(lua, &function, (ctx, argv)))?;
     }
     Ok(())
 }
@@ -633,7 +639,7 @@ fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
     let command = match args {
         [] => None,
         args if requests_help(args) => {
-            writeln!(io::stdout().lock(), "{TASKS_USAGE}")?;
+            writeln!(stdout(), "{TASKS_USAGE}")?;
             return Ok(());
         }
         [command, rest @ ..] if command == "run" || command == "watch" => {
@@ -644,7 +650,7 @@ fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
                 TASKS_RUN_USAGE
             };
             if !literal_help && requests_help(rest) {
-                writeln!(io::stdout().lock(), "{usage}")?;
+                writeln!(stdout(), "{usage}")?;
                 return Ok(());
             }
             let (name, argv) = match rest {
@@ -661,7 +667,7 @@ fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
     };
     let project = project::Project::discover(&env::current_dir()?)?;
     let Some((watch, selected, argv)) = command else {
-        let mut out = io::stdout().lock();
+        let mut out = stdout();
         for (name, task) in &project.tasks {
             match &task.description {
                 Some(description) => {
@@ -693,6 +699,10 @@ fn project_tasks(args: &[OsString], mcp: bool) -> Result<(), Box<dyn Error>> {
             });
             interrupt.check()?;
             if let Err(error) = result {
+                if cli_stdout::is_closed(&*error) {
+                    // No later run can print either.
+                    return Err(cli_stdout::closed());
+                }
                 match error
                     .downcast_ref::<mlua::Error>()
                     .and_then(ScriptExit::from_error)
@@ -740,9 +750,16 @@ fn run_project_plan(
                 let select = task.task.as_deref().map(OsStr::new);
                 let args = if name == selected { argv } else { &[] };
                 let execute = || {
-                    let entry = fino::load_entry(lua, file)?;
-                    let (function, _) = entry_function(lua, file, entry, select)?;
-                    function.call::<()>((&ctx, arguments(lua, args)?))
+                    let argv = arguments(lua, args)?;
+                    let loaded = if select.is_some() {
+                        Some(fino::load_file(lua, file)?)
+                    } else {
+                        fino::load_file_for_run(lua, file, &ctx, &argv)?
+                    };
+                    // A plain script that returned nothing has already run.
+                    let Some(loaded) = loaded else { return Ok(()) };
+                    let (function, _) = entry_function(lua, file, loaded.entry, select)?;
+                    fino::call::<()>(lua, &function, (&ctx, argv))
                 };
                 let result = execute();
                 match interrupt.take_exit() {
@@ -789,6 +806,7 @@ fn cli_context(
     ctx.raw_set("fs", filesystem)?;
     ctx.raw_set("path", fino::native_paths(lua)?)?;
     let io = fino::standard_io(lua)?;
+    cli_stdout::install(lua, &io)?;
     if let Some(input) = input {
         input.install(lua, &io)?;
     }

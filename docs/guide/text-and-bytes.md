@@ -4,7 +4,9 @@ Luau's own `string` functions cover most text work: `string.split`, `string.find
 
 Every function, option and limit: [`regex`](../reference/regex.md), [`time`](../reference/time.md), [`base64`](../reference/base64.md), [`gzip`](../reference/gzip.md) and [`hash`](../reference/hash.md) in the module reference.
 
-## Find a regular-expression match
+## Search with a regular expression
+
+`regex.find` returns the first match, or `nil` when there is none. `regex.find_all` returns every match.
 
 ```luau
 --!strict
@@ -15,6 +17,11 @@ if match ~= nil then
     print(match.text, match.start, match.finish)
 end
 print(regex.find("(?i)TEA", "green tea") ~= nil, regex.find("x+", "green tea"))
+
+local LINE = [[(?<level>[A-Z]+): (?<message>.+)]]
+for _, found in regex.find_all(LINE, "WARN: disk is full\nERROR: no answer") do
+    print(found.groups.level, found.groups[2])
+end
 ```
 
 <!-- sample: output -->
@@ -22,11 +29,34 @@ print(regex.find("(?i)TEA", "green tea") ~= nil, regex.find("x+", "green tea"))
 ```text
 2026-12-30	13	22
 true	nil
+WARN	disk is full
+ERROR	no answer
 ```
 
-`require("@fino/regex").find(pattern, text)` returns the first match as a read-only record with `text`, `start` and `finish` fields, or `nil` on a miss. The positions are one-based UTF-8 byte indices, both inclusive, so `string.sub(text, match.start, match.finish)` returns the matched text. For an empty match, `finish == start - 1`. [Strict example](../../crates/fino/examples/runtime-compat/fino-regex.luau) · [CLI and embedding tests](../../crates/fino/tests/regex.rs)
+A match is a read-only record with `text`, `start`, `finish` and `groups` fields. The positions are one-based UTF-8 byte indices, both inclusive, so `string.sub(text, match.start, match.finish)` returns the matched text. For an empty match, `finish == start - 1`. `groups` holds the text of each `(...)` in the pattern by number, and of each `(?<name>...)` by name as well. A group that did not take part in the match is `nil`. [Strict example](../../crates/fino/examples/runtime-compat/fino-regex.luau) · [CLI and embedding tests](../../crates/fino/tests/regex.rs)
 
-Each call compiles a Rust regex and searches one UTF-8 string. Unicode classes, alternation and inline flags are supported. Backreferences, look-around and malformed syntax raise errors. Limits are 4 KiB of pattern text and 1 MiB of input text. The approximate compiled-size limit is 4 MiB for inputs through 256 KiB, then decreases inversely with the input length to 1 MiB at maximum input size. Fino checks for interruption around compilation and search. [Pattern syntax](https://docs.rs/regex/1.13.2/regex/#syntax) · [Pinned runtime comparison](../runtime-compatibility.md#regular-expression-matching)
+Each call compiles a Rust regex and searches one UTF-8 string. Unicode classes, alternation and inline flags are supported. Backreferences, look-around and malformed syntax raise errors. Limits are 4 KiB of pattern text and 1 MiB of input text. The approximate compiled-size limit is 4 MiB for inputs through 256 KiB, then decreases inversely with the input length to 1 MiB at maximum input size. Fino checks for interruption around compilation and after each match. [Pattern syntax](https://docs.rs/regex/1.13.2/regex/#syntax) · [Pinned runtime comparison](../runtime-compatibility.md#regular-expression-matching)
+
+## Replace with a regular expression
+
+`regex.replace_all` replaces every match. In the replacement, `$1` stands for the first group and `${name}` for a named one. Write `$$` for a dollar sign. Pass a function to compute the new text from each match.
+
+```luau
+--!strict
+local regex = require("@fino/regex")
+
+print(regex.replace_all([[(\w+)\((\d+)\)]], "tea(2), cake(10)", "$2 x $1"))
+print(regex.replace_all("[0-9]+", "tea 2, cake 10", function(match)
+    return tostring((tonumber(match.text) or 0) * 2)
+end))
+```
+
+<!-- sample: output -->
+
+```text
+2 x tea, 10 x cake
+tea 4, cake 20
+```
 
 ## Put a hyphen in a Lua pattern
 

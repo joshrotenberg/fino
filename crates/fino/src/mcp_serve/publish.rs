@@ -132,14 +132,14 @@ impl Artifact {
 
 pub(super) fn inspect(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if requests_help(args) {
-        writeln!(io::stdout().lock(), "{INSPECT_USAGE}")?;
+        writeln!(crate::cli_stdout::stdout(), "{INSPECT_USAGE}")?;
         return Ok(());
     }
     let [artifact] = args else {
         return Err(INSPECT_USAGE.into());
     };
     let artifact = Artifact::read(Path::new(artifact))?;
-    let mut output = io::stdout().lock();
+    let mut output = crate::cli_stdout::stdout();
     serde_json::to_writer_pretty(&mut output, &artifact.manifest)?;
     writeln!(output)?;
     Ok(())
@@ -170,7 +170,7 @@ impl Error for OutputCollision {
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if requests_help(args) {
-        writeln!(io::stdout().lock(), "{PUBLISH_USAGE}")?;
+        writeln!(crate::cli_stdout::stdout(), "{PUBLISH_USAGE}")?;
         return Ok(());
     }
     let (capabilities, args) = match args {

@@ -10,6 +10,7 @@ use std::path::Path;
 use crate::{
     introspection,
     modules::{self, SourceFiles},
+    scoped_call,
 };
 
 const COMMAND_HELP: &str = "\
@@ -111,9 +112,8 @@ impl Repl {
                     ":{command} expects a Luau expression"
                 )));
             }
-            let value = self
-                .compile(&format!("return {expression}"), &name)?
-                .call::<Value>(())?;
+            let function = self.compile(&format!("return {expression}"), &name)?;
+            let value: Value = scoped_call::call(&self.lua, &function, ())?;
             let result = match (command, value) {
                 ("inspect", value) => inspect::inspect(&value)?,
                 (_, Value::Function(function)) => {
@@ -147,7 +147,7 @@ impl Repl {
         if text.contains("function") {
             introspection::remember(&self.lua, &self.environment, &name, text)?;
         }
-        function.call(()).map(ReplInput::Values)
+        scoped_call::call(&self.lua, &function, ()).map(ReplInput::Values)
     }
 
     fn compile(&self, source: &str, name: &str) -> mlua::Result<Function> {

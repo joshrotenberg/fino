@@ -15,17 +15,18 @@ use std::{
 };
 
 use mlua::{
-    AnyUserData, Error, Function, Lua, MultiValue, Table, UserData, UserDataMethods, Value,
+    AnyUserData, Error, FromLua, Function, Lua, MultiValue, Table, UserData, UserDataFields,
+    UserDataMethods, Value,
 };
 use rusqlite::{
-    ErrorCode, OpenFlags, Statement, TransactionBehavior,
+    ErrorCode, OpenFlags, Statement, Transaction, TransactionBehavior,
     config::DbConfig,
     hooks::{AuthAction, AuthContext, Authorization},
     params_from_iter,
     types::{Value as SqlValue, ValueRef},
 };
 
-use crate::{InterruptHandle, fs::path_string, seconds};
+use crate::{InterruptHandle, fs::path_string, scoped_call, seconds};
 
 pub use rusqlite::Connection;
 
@@ -187,6 +188,11 @@ impl Drop for ScriptStatement<'_> {
 }
 
 impl UserData for Database {
+    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+        // A method made by mlua cannot raise a Luau value, so this is a field.
+        fields.add_field_function_get("transaction", |lua, _| transaction_function(lua));
+    }
+
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("execute", |_, db, (sql, args): (String, Option<Table>)| {
             check_idle(&db.connection)?;
@@ -194,7 +200,7 @@ impl UserData for Database {
         });
         methods.add_method("query", |lua, db, (sql, args): (String, Option<Table>)| {
             check_idle(&db.connection)?;
-            query(lua, &db.connection, &db.script, &sql, args)
+            query(lua, &db.connection, &db.script, &sql, args, Access::Write)
         });
         methods.add_method("user_version", |_, db, ()| {
             check_idle(&db.connection)?;
@@ -213,68 +219,112 @@ impl UserData for Database {
             }
             set_journal_mode(&db.connection, &mode)
         });
-        methods.add_method_mut(
-            "transaction",
-            |lua, db, (callback, options): (Function, Option<Table>)| {
-                InterruptHandle::check_active()?;
-                check_idle(&db.connection)?;
-                // Without a mode a Rust host keeps the default it set on its connection.
-                let tx = sql_result(match transaction_mode(options)? {
-                    Some(behavior) => db.connection.transaction_with_behavior(behavior),
-                    None => db.connection.transaction(),
-                })?;
-                let result = lua.scope(|scope| {
-                    let methods = lua.create_table()?;
-                    methods.raw_set(
-                        "execute",
-                        scope.create_function(
-                            |_, (_, sql, args): (Value, String, Option<Table>)| {
-                                check_transaction(&tx)?;
-                                execute(&tx, &db.script, &sql, args)
-                            },
-                        )?,
-                    )?;
-                    methods.raw_set(
-                        "execute_many",
-                        scope.create_function(|_, (_, sql, rows): (Value, String, Table)| {
-                            check_transaction(&tx)?;
-                            execute_many(&tx, &db.script, &sql, rows)
-                        })?,
-                    )?;
-                    methods.raw_set(
-                        "query",
-                        scope.create_function(
-                            |lua, (_, sql, args): (Value, String, Option<Table>)| {
-                                check_transaction(&tx)?;
-                                query(lua, &tx, &db.script, &sql, args)
-                            },
-                        )?,
-                    )?;
-                    methods.raw_set(
-                        "user_version",
-                        scope.create_function(|_, _: Value| {
-                            check_transaction(&tx)?;
-                            user_version(&tx)
-                        })?,
-                    )?;
-                    methods.raw_set(
-                        "set_user_version",
-                        scope.create_function(|_, (_, version): (Value, Value)| {
-                            check_transaction(&tx)?;
-                            set_user_version(&tx, &version)
-                        })?,
-                    )?;
-                    methods.set_readonly(true);
-                    callback.call::<MultiValue>(methods)
-                });
-                let value = result?;
-                InterruptHandle::check_active()?;
-                check_transaction(&tx)?;
-                sql_result(tx.commit())?;
-                Ok(value)
-            },
-        );
     }
+}
+
+fn transaction_function(lua: &Lua) -> mlua::Result<Function> {
+    const NAME: &str = "fino.sqlite.transaction";
+    if let Some(function) = lua.named_registry_value::<Option<Function>>(NAME)? {
+        return Ok(function);
+    }
+    let function = scoped_call::function(lua, |lua, args: MultiValue| {
+        let mut args = args.into_iter();
+        let db = args.next();
+        let mut next = || args.next().unwrap_or(Value::Nil);
+        let (callback, options) = (next(), next());
+        let Some(Value::UserData(db)) = db else {
+            let from = db.as_ref().map_or("missing argument", Value::type_name);
+            return Err(bad_transaction_argument(
+                1,
+                Error::FromLuaConversionError {
+                    from,
+                    to: "userdata".to_owned(),
+                    message: db.map(|_| "expected userdata of type 'Database'".to_owned()),
+                },
+            ));
+        };
+        let callback = Function::from_lua(callback, lua)
+            .map_err(|error| bad_transaction_argument(2, error))?;
+        let options =
+            FromLua::from_lua(options, lua).map_err(|error| bad_transaction_argument(3, error))?;
+        db.borrow_mut_scoped(|db| transaction(lua, db, callback, options))
+            .map_err(|error| match error {
+                Error::UserDataBorrowMutError => Error::RecursiveMutCallback,
+                error => bad_transaction_argument(1, error),
+            })?
+    })?;
+    lua.set_named_registry_value(NAME, &function)?;
+    Ok(function)
+}
+
+/// The error mlua reports for a wrong argument of a userdata method.
+fn bad_transaction_argument(pos: usize, cause: Error) -> Error {
+    Error::BadArgument {
+        to: Some("Database.transaction".to_owned()),
+        pos,
+        name: (pos == 1).then(|| "self".to_owned()),
+        cause: cause.into(),
+    }
+}
+
+fn transaction(
+    lua: &Lua,
+    db: &mut Database,
+    callback: Function,
+    options: Option<Table>,
+) -> mlua::Result<MultiValue> {
+    InterruptHandle::check_active()?;
+    check_idle(&db.connection)?;
+    // Without a mode a Rust host keeps the default it set on its connection.
+    let tx = sql_result(match transaction_mode(options)? {
+        Some(behavior) => db.connection.transaction_with_behavior(behavior),
+        None => db.connection.transaction(),
+    })?;
+    let result = lua.scope(|scope| {
+        let methods = lua.create_table()?;
+        methods.raw_set(
+            "execute",
+            scope.create_function(|_, (_, sql, args): (Value, String, Option<Table>)| {
+                check_transaction(&tx)?;
+                execute(&tx, &db.script, &sql, args)
+            })?,
+        )?;
+        methods.raw_set(
+            "execute_many",
+            scope.create_function(|_, (_, sql, rows): (Value, String, Table)| {
+                check_transaction(&tx)?;
+                execute_many(&tx, &db.script, &sql, rows)
+            })?,
+        )?;
+        methods.raw_set(
+            "query",
+            scope.create_function(|lua, (_, sql, args): (Value, String, Option<Table>)| {
+                check_transaction(&tx)?;
+                query(lua, &tx, &db.script, &sql, args, Access::Write)
+            })?,
+        )?;
+        methods.raw_set(
+            "user_version",
+            scope.create_function(|_, _: Value| {
+                check_transaction(&tx)?;
+                user_version(&tx)
+            })?,
+        )?;
+        methods.raw_set(
+            "set_user_version",
+            scope.create_function(|_, (_, version): (Value, Value)| {
+                check_transaction(&tx)?;
+                set_user_version(&tx, &version)
+            })?,
+        )?;
+        methods.set_readonly(true);
+        scoped_call::call::<MultiValue>(lua, &callback, methods)
+    });
+    let value = result?;
+    InterruptHandle::check_active()?;
+    check_transaction(&tx)?;
+    sql_result(tx.commit())?;
+    Ok(value)
 }
 
 fn check_idle(connection: &Connection) -> mlua::Result<()> {
@@ -535,22 +585,122 @@ fn execute_many(
         .ok_or_else(|| Error::runtime("SQLite execute_many row count overflow"))
 }
 
+/// Whether a query may be a statement that writes and returns rows.
+#[derive(Clone, Copy, PartialEq)]
+enum Access {
+    Read,
+    Write,
+}
+
+/// Makes one writing statement take effect completely or not at all. Dropping
+/// it without `commit` undoes what the statement changed.
+///
+/// SQLite makes every change of a statement with RETURNING at its first step,
+/// before it returns a row. A failure while Fino reads the rows would otherwise
+/// leave the changes in place.
+///
+/// Its SQL is the host's, so it runs while the script flag is clear.
+enum StatementWrite<'a> {
+    /// The statement's own transaction.
+    Whole(Transaction<'a>),
+    /// Part of the transaction that the script opened.
+    Nested(Savepoint<'a>),
+}
+
+struct Savepoint<'a> {
+    connection: &'a Connection,
+    released: bool,
+}
+
+impl Drop for Savepoint<'_> {
+    fn drop(&mut self) {
+        // Some errors already rolled back the script's whole transaction.
+        if self.released || self.connection.is_autocommit() {
+            return;
+        }
+        let undone = self
+            .connection
+            .execute_batch("ROLLBACK TO fino_statement; RELEASE fino_statement");
+        if undone.is_err() {
+            // The script must not commit half a statement. Its transaction
+            // reports the rollback at its next use.
+            let _ = self.connection.execute_batch("ROLLBACK");
+        }
+    }
+}
+
+impl<'a> StatementWrite<'a> {
+    fn begin(connection: &'a Connection) -> mlua::Result<Self> {
+        InterruptHandle::check_active()?;
+        if connection.is_autocommit() {
+            let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Deferred);
+            return sql_result(transaction).map(Self::Whole);
+        }
+        sql_result(connection.execute_batch("SAVEPOINT fino_statement"))?;
+        Ok(Self::Nested(Savepoint {
+            connection,
+            released: false,
+        }))
+    }
+
+    fn commit(self) -> mlua::Result<()> {
+        InterruptHandle::check_active()?;
+        match self {
+            Self::Whole(transaction) => sql_result(transaction.commit()),
+            Self::Nested(mut savepoint) => {
+                sql_result(savepoint.connection.execute_batch("RELEASE fino_statement"))?;
+                savepoint.released = true;
+                Ok(())
+            }
+        }
+    }
+}
+
 fn query(
     lua: &Lua,
     connection: &Connection,
     script: &AtomicBool,
     sql: &str,
     args: Option<Table>,
+    access: Access,
 ) -> mlua::Result<Table> {
-    let _guard = ScriptStatement::enter(script)?;
-    check_statement(sql)?;
-    let mut statement = sql_result(connection.prepare(sql))?;
-    if !statement.readonly() || statement.column_count() == 0 {
+    let mut statement = {
+        let _guard = ScriptStatement::enter(script)?;
+        check_statement(sql)?;
+        sql_result(connection.prepare(sql))?
+    };
+    let writes = !statement.readonly();
+    if writes && access == Access::Read {
         return Err(Error::runtime(
-            "SQLite query requires a read-only statement with results",
+            "SQLite query requires a read-only statement with results on a read-only connection",
+        ));
+    }
+    if statement.column_count() == 0 {
+        return Err(Error::runtime(
+            "SQLite query requires a read-only statement with results, or a write with RETURNING. \
+             Use execute for a statement without results",
         ));
     }
     let params = parameters(args, statement.parameter_count())?;
+    let write = writes
+        .then(|| StatementWrite::begin(connection))
+        .transpose()?;
+    let result = {
+        let _guard = ScriptStatement::enter(script)?;
+        read_rows(lua, &mut statement, params)?
+    };
+    if let Some(write) = write {
+        write.commit()?;
+    }
+    Ok(result)
+}
+
+/// Run the statement to its end. Its cursor is closed when this returns.
+fn read_rows(
+    lua: &Lua,
+    statement: &mut Statement<'_>,
+    params: Vec<SqlValue>,
+) -> mlua::Result<Table> {
     let width = statement.column_count();
     let columns = lua.create_sequence_from(statement.column_names())?;
     let rows = lua.create_table()?;
@@ -709,7 +859,7 @@ fn with_reader(
         reader.raw_set(
             "query",
             scope.create_function(|lua, (_, sql, args): (Table, String, Option<Table>)| {
-                query(lua, &db.connection, &db.script, &sql, args)
+                query(lua, &db.connection, &db.script, &sql, args, Access::Read)
             })?,
         )?;
         reader.raw_set(
@@ -721,7 +871,7 @@ fn with_reader(
             scope.create_function(|_, _: Value| journal_mode(&db.connection))?,
         )?;
         reader.set_readonly(true);
-        callback.call::<MultiValue>(reader)
+        scoped_call::call::<MultiValue>(lua, &callback, reader)
     })
 }
 
@@ -908,7 +1058,8 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     ] {
         provider.raw_set(
             method,
-            lua.create_function(
+            scoped_call::function(
+                lua,
                 move |lua, (path, callback, options): (Value, Function, Option<Table>)| {
                     InterruptHandle::check_active()?;
                     let operation = if method == "with_open" {
@@ -930,7 +1081,7 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
                         return with_reader(lua, connection, options, callback);
                     }
                     with_connection_with_options(lua, connection, options, |db| {
-                        callback.call::<MultiValue>(db)
+                        scoped_call::call::<MultiValue>(lua, &callback, db)
                     })
                 },
             )?,
@@ -939,7 +1090,8 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     #[cfg(unix)]
     provider.raw_set(
         "with_owned_file",
-        lua.create_function(
+        scoped_call::function(
+            lua,
             |lua, (path, validate, callback): (Value, Option<Function>, Function)| {
                 InterruptHandle::check_active()?;
                 let path = path_string(&path, "sqlite.with_owned_file")?;
@@ -952,7 +1104,7 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     )?;
     provider.raw_set(
         "with_snapshot",
-        lua.create_function(|lua, (path, callback): (Value, Function)| {
+        scoped_call::function(lua, |lua, (path, callback): (Value, Function)| {
             let path = path_string(&path, "sqlite.with_snapshot")?;
             if path.is_empty() || path.starts_with("file:") || path == ":memory:" {
                 return Err(Error::runtime(
@@ -964,7 +1116,7 @@ pub fn install(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
             let copy = snapshot(&path, destination)?;
             with_connection(lua, copy, |db| {
                 InterruptHandle::check_active()?;
-                callback.call::<MultiValue>(db)
+                scoped_call::call::<MultiValue>(lua, &callback, db)
             })
         })?,
     )?;
@@ -1325,6 +1477,28 @@ mod tests {
                 assert_rolled_back(&database, &other)?;
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_write_with_returning_that_cannot_commit_is_undone()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // In rollback-journal mode an open reader lets a writer write, and
+        // blocks its commit. The rows are read by then.
+        let (_root, mut database, other) = visits("DELETE")?;
+        other.execute_batch("BEGIN; SELECT count(*) FROM visits")?;
+        let lua = Lua::new();
+        let work = lua
+            .load(
+                "local db = ... db:query(\"INSERT INTO visits VALUES ('script') RETURNING name\")",
+            )
+            .into_function()?;
+        let error = lua
+            .scope(|scope| work.call::<()>(scope.create_userdata_ref_mut(&mut database)?))
+            .unwrap_err();
+        assert!(failure(&lua, Value::Error(Box::new(error)))?.is_some());
+        other.execute_batch("ROLLBACK")?;
+        assert_rolled_back(&database, &other)?;
         Ok(())
     }
 

@@ -16,6 +16,7 @@ use std::{
     process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus},
     ptr,
     sync::atomic::AtomicI32,
+    time::Duration,
 };
 
 use rustix::process::{Pid, WaitId, WaitIdOptions, WaitOptions, waitid, waitpid};
@@ -55,6 +56,13 @@ impl Child {
         self.process.as_raw_nonzero().get().unsigned_abs()
     }
 
+    /// See [`Entry::asked`].
+    pub(super) fn asked(&self, left: Duration) {
+        if let Some(entry) = &self.entry {
+            entry.asked(left);
+        }
+    }
+
     pub(super) fn process(&self) -> Pid {
         self.process
     }
@@ -67,6 +75,39 @@ impl Child {
         }
         let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         Ok(waitid(WaitId::Pid(self.process), options)?.is_some())
+    }
+
+    /// Whether the child runs no more code of its own, although it may not have
+    /// ended yet. A program on macOS can wait here for its terminal.
+    #[cfg(target_os = "macos")]
+    pub(super) fn is_exiting(&self) -> bool {
+        // From <sys/proc_info.h>. The libc crate does not have it.
+        const PROC_FLAG_INEXIT: u32 = 4;
+        if self.status.is_some() {
+            return true;
+        }
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdshortinfo>::zeroed();
+        let size = size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+        // The short form also answers for a program of another user, as sudo
+        // is one.
+        // SAFETY: the kernel writes at most `size` bytes, and zeroes are valid.
+        let (written, error, info) = unsafe {
+            let process = self.process.as_raw_nonzero().get();
+            let form = libc::PROC_PIDT_SHORTBSDINFO;
+            let written = libc::proc_pidinfo(process, form, 0, info.as_mut_ptr().cast(), size);
+            (written, io::Error::last_os_error(), info.assume_init())
+        };
+        if written == size {
+            info.pbsi_flags & PROC_FLAG_INEXIT != 0
+        } else {
+            // A child that is almost gone is not found, but it is not reaped.
+            error.raw_os_error() == Some(libc::ESRCH)
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn is_exiting(&self) -> bool {
+        matches!(self.has_exited(), Ok(true))
     }
 
     /// Reap the child if it has ended.
@@ -96,8 +137,14 @@ impl Child {
 
 /// Start `command` with the given stdin, stdout and stderr. The guard knows
 /// its process group before the program runs.
-pub(super) fn spawn(command: &Command, stdio: [Stdio; 3], group: Group) -> io::Result<Child> {
-    let entry = Entry::reserve()?;
+/// If Fino is killed, the group has the `grace` period between two signals.
+pub(super) fn spawn(
+    command: &Command,
+    stdio: [Stdio; 3],
+    group: Group,
+    grace: Duration,
+) -> io::Result<Child> {
+    let entry = Entry::reserve(grace)?;
     let mut parent = [const { None::<OwnedFd> }; 3];
     let mut child = [const { None::<OwnedFd> }; 3];
     for (index, stdio) in stdio.into_iter().enumerate() {

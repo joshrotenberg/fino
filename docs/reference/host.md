@@ -10,22 +10,23 @@ local host = require("@fino/host")
 
 Fino passes two values to a script: a context and an array of arguments. The context, `ctx`, holds the access to files, processes, the network and everything else outside the script. Functions that need it take it as their first argument. `host.arguments(...)` gives both values their types, so that `fino check` can check their use.
 
-A script file starts in one of two ways:
+The `.luau` file that `fino FILE` runs is a script and gets the two values. So does the file of a project task and the entry file of an executable. No special line is needed. `local ctx, argv = ...` works too, and both values then have the type `any`.
 
-- With the line `-- fino: script`. Only blank lines and lines that start with `--!`, such as `--!strict`, may come before it. Any other line above it, a comment included, turns the file into a module.
-- With `#!/usr/bin/env fino`, or another `#!` line, as the very first line. Such a script also prints the first value that it returns, unless that is `nil`. `fino -e CODE` works in the same way.
+Two optional first lines change what a script may return. Without them it returns nothing, `nil` or a table with a `main` function:
 
-Fino runs any other file as a module: `...` is empty, `ctx` is `nil`, and the first module function that gets it raises an error such as `fs.read: the first argument must be the script context (ctx), got nil`. `fino check` does not report a missing or misplaced line.
+- With the line `-- fino: script`, the script can return any value, and no other file can load it with `require`. `fino task FILE NAME` refuses it as well. Only a `#!` line, blank lines and lines that start with `--!`, such as `--!strict`, may come before it. After any other line it has no effect.
+- With `#!/usr/bin/env fino`, or another `#!` line, as the very first line, the same applies: any return value, no `require` and no `fino task FILE NAME`. A direct run prints the first one, unless that is `nil`. `fino -e CODE` works in the same way.
 
-Files that a script loads with `require` do not get the two values. Pass `ctx` to their functions, with the type `host.Context`.
+Files that a script loads with `require`, and every `.lua` file, are modules. Their `...` is empty, so `ctx` is `nil`, and the first module function that gets it raises an error such as `fs.read: the first argument must be the script context (ctx), got nil`. `fino check` does not report this. Pass `ctx` to the functions of a module, with the type `host.Context`.
 
-A file can export functions instead of using the comment. `fino FILE` calls the exported function `main` with the context and the arguments: `return {main = function(ctx: host.Context, argv: host.Args) ... end}`.
+A file can also export functions. `fino FILE` calls the exported function `main` with the context and the arguments: `return {main = function(ctx: host.Context, argv: host.Args) ... end}`.
 
 A script ends with one of these exit statuses:
 
 - 0 when it reaches its end or returns. A returned value does not change the status, and only a script with a `#!` line prints it.
 - 1 when it raises an error that nothing catches. The message and a stack trace go to standard error.
 - 130 when it is interrupted with Ctrl-C on Unix.
+- 141, without a message, when it does not catch the error of a write to a standard output that nothing reads any more, as in `fino FILE | head`.
 - The status that it passes to `process.exit(ctx, status, message)`, which can also print a message without a stack trace. [`process`](process.md) describes it. There is no `os.exit`.
 
 - [`host.arguments`](#hostarguments): Returns the context and the arguments it was given, unchanged.

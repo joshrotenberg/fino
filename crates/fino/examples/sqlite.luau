@@ -12,7 +12,9 @@ local function exercise(db: sqlite.Connection): string
     local row = assert(result.rows[1])
     local note, blob, wide = row[2], row[3], row[4]
     assert(#result.rows == 1 and result.columns[4] == "sequence" and row[1] == name)
-    assert(type(note) == "table" and note.kind == "null")
+    assert(sqlite.is_null(note) and sqlite.text(note) == nil and not sqlite.is_null(blob))
+    local entry = sqlite.records(result)[1]
+    assert(sqlite.text(entry.name) == name and entry.payload == blob)
     assert(typeof(blob) == "buffer" and buffer.tostring(blob) == buffer.tostring(payload))
     assert(type(wide) == "table" and wide.kind == "integer" and wide.decimal == sequence.decimal)
 
@@ -47,7 +49,7 @@ local function exercise(db: sqlite.Connection): string
     assert(not reverted, "transaction had already rolled back")
     assert(not pcall(function() db:query("SELECT ?") end), "missing binding accepted")
     assert(not pcall(function() db:execute("INSERT INTO entries (name) VALUES ('multi'); DELETE FROM entries") end))
-    assert(not pcall(function() db:query("DELETE FROM entries RETURNING name") end), "query accepted a write")
+    assert(not pcall(function() db:query("DELETE FROM entries") end), "query accepted a write without rows")
     assert(not pcall(function() db:query("PRAGMA busy_timeout = 1") end), "query accepted a connection setting")
     assert(not pcall(function() db:query("SELECT CAST(x'ff' AS TEXT)") end), "query accepted invalid UTF-8 TEXT")
     assert(db:query("SELECT count(*) FROM entries").rows[1][1] == 2)

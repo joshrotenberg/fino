@@ -271,7 +271,13 @@ pub(super) fn with_owned(
         sidecars(path, true, None)?;
     }
     owner.with_database(path, |database| {
-        lua.scope(|scope| callback.call::<MultiValue>(scope.create_userdata_ref_mut(database)?))
+        lua.scope(|scope| {
+            crate::scoped_call::call::<MultiValue>(
+                lua,
+                &callback,
+                scope.create_userdata_ref_mut(database)?,
+            )
+        })
     })
 }
 
