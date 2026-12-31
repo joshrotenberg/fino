@@ -19,7 +19,7 @@ The request takes these fields.
 | `timeout` | Optional turn deadline in seconds. Accepts fractions from 0.001 to 1800 seconds, inclusive. Defaults to 60 seconds. |
 | `access` | Optional. `read` is the default. `write` lets the turn change files in `cwd` and `directories`. |
 | `network` | Optional. `true` allows network access from commands, web fetches and web search. Defaults to `false`. |
-| `directories` | Optional list of extra directories the turn works in, relative to the caller. |
+| `directories` | Optional list of extra directories the turn works in, relative to the caller. With Codex and `write`, a path cannot contain `*`, `?`, `[` or `]`. |
 | `keep_env` | Optional list of environment variables to keep although they look like credentials. The agent's commands see them too. |
 | `settings` | Optional. `none` is the default, `user` loads your own settings of the CLI, and `project` loads yours and those in the working directory. |
 | `executable` | Optional executable override, intended for fixture runs or a caller-owned wrapper. Defaults to the provider command on PATH. Use an absolute path for a fixture. |
@@ -28,7 +28,7 @@ An unknown field or a value of the wrong type is an error. The request file limi
 
 ## What the agent can do
 
-One request means the same on both CLIs. The runner sets their sandbox, permission and settings flags, whatever your own configuration says. [access.luau](access.luau)
+One request means the same on both CLIs. The runner sets their sandbox, permission and settings flags, and by default ignores your own configuration. [access.luau](access.luau)
 
 | | `read` | `write` |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ One request means the same on both CLIs. The runner sets their sandbox, permissi
 | Reach the network | Only with `network` | Only with `network` |
 | Ask for more | Refused | Refused |
 
-A turn cannot commit. Commit its changes yourself after you read them. Temporary files are an exception to the table: Claude's commands can write to their own temporary directory in both modes, and Codex's to `/tmp` and `TMPDIR` with `write`.
+A turn cannot commit. Commit its changes yourself after you read them. The Git metadata of a repository nested below one of the directories is not protected. Temporary files are an exception to the table: Claude's commands can write to their own temporary directory in both modes, and Codex's to `/tmp` and `TMPDIR` with `write`.
 
 - **Credential files.** Neither CLI's tools can read `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.npmrc`, the logins of `gh`, `git`, `gcloud`, Azure and others, or the CLIs' own logins. `CREDENTIAL_PATHS` in access.luau is the list. A request that names one of them as a directory is invalid.
 - **Environment.** The CLI starts without variables whose names look like credentials, such as `GITHUB_TOKEN`, `MY_API_KEY` and `SSH_AUTH_SOCK`, and without the ones that name the agent session the runner was called from. It keeps its own login variables: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` for Codex. Its commands do not see those. A login through a cloud provider needs its variables in `keep_env`.
@@ -50,7 +50,8 @@ This is a safer default, not a security boundary. These stay open:
 - A variable that a shell startup file exports. Commands on both CLIs can read those files and run them.
 - A credential in a variable with an ordinary name, or inside a URL such as `HTTPS_PROXY`.
 - The macOS keychain.
-- With `user` or `project`, hooks, MCP servers and connectors run outside the sandbox with your access, and your sandbox settings can add writable paths.
+- With `user` or `project`, your configuration can undo the table. Hooks, MCP servers and connectors run outside the sandbox with your access. In your Claude settings, a command that `sandbox.excludedCommands` and an allow rule both match also does, with your login variables, even with `read`. `sandbox.filesystem.allowRead` can open credential files again, and `allowWrite` can add writable paths, as `writable_roots` can for Codex.
+- With `network`, Codex's commands on Linux can reach servers on your own machine. Claude's cannot.
 - What the agent reads goes to its provider.
 
 **Requirements.** Claude Code 2.1.341 or later, because an older one ignores settings it does not know. On Linux its sandbox needs `bwrap` and `socat`. Codex refuses a setting it does not know. It was checked with 0.170.0, 0.176.0 and 0.180.0.
@@ -80,15 +81,15 @@ A successful fixture run returns these fields. JSON key order is unspecified.
 | Error code | Meaning |
 | --- | --- |
 | `invalid_request` | An argument or request file is missing, unreadable, larger than 1 MiB, or invalid. |
-| `unsupported_version` | Claude Code is older than 2.1.341, or its version could not be read. |
-| `not_started` | The provider failed before it started the turn. It refused an option, has no working sandbox or is not logged in. Run it by hand to see its message. |
+| `unsupported_version` | Claude Code is older than 2.1.341, or its version could not be read within 10 seconds. |
+| `not_started` | The provider failed before it started the turn. It refused an option or has no working sandbox. Run it by hand to see its message. |
 | `obsolete_timeout_ms` | The request contains `timeout_ms`. Use `timeout` in seconds, even when supplying a fraction. |
 | `spawn_failed` | The provider process could not start. |
 | `process_io` | A process operation or scope cleanup failed. The provider's stderr is drained and discarded. |
 | `deadline_exceeded` | The deadline expired while running or draining the provider. |
 | `output_limit` | A stdout record exceeded 1 MiB or total stdout exceeded 8 MiB. The runner cancels the process scope. |
 | `invalid_stream` | Stdout contained invalid JSON or an invalid event the runner uses. |
-| `provider_failed` | A provider event reported failure. |
+| `provider_failed` | A provider event reported failure, for example because the CLI is not logged in. |
 | `child_exit` | The provider exited unsuccessfully. |
 | `prompt_incomplete` | The provider closed stdin before the runner transferred the prompt. |
 | `missing_completion` | The provider exited without its completion event. |

@@ -72,7 +72,8 @@ local function readRequest(ctx: host.Context, filename: string): Request?
     end
     assert(type(timeout) == "number" and timeout >= 0.001 and timeout <= 1800,
         "expected a timeout between 0.001 and 1800 seconds")
-    local mode, settings = request.access or "read", request.settings or "none"
+    local mode = if request.access == nil then "read" else request.access
+    local settings = if request.settings == nil then "none" else request.settings
     assert(mode == "read" or mode == "write", "expected read or write")
     assert(settings == "none" or settings == "user" or settings == "project", "expected none, user or project")
     local keep = strings(request.keep_env, "invalid keep_env")

@@ -95,8 +95,9 @@ local SECRETS = {
     "GITHUB_TOKEN", "github_token", "MY_API_KEY", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID",
     "DB_PASS", "MYSQL_PWD", "PGPASSWORD", "DATABASE_URL", "SENTRY_DSN", "GH_PAT", "SSH_AUTH_SOCK", "GIT_ASKPASS",
     "GOOGLE_APPLICATION_CREDENTIALS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
+    "SSHPASS", "BW_SESSION", "OP_SESSION_team",
 }
-local ORDINARY = {"PATH", "PWD", "OLDPWD", "HOME", "LANG", "XAUTHORITY", "KEYBOARD", "MAX_THINKING_TOKENS", "GIT_CONFIG_GLOBAL"}
+local ORDINARY = {"PATH", "PWD", "OLDPWD", "HOME", "LANG", "XAUTHORITY", "KEYBOARD", "XDG_SESSION_ID", "MAX_THINKING_TOKENS", "GIT_CONFIG_GLOBAL"}
 for _, name in SECRETS do assert(access.looks_secret(name), name .. " should be removed") end
 for _, name in ORDINARY do assert(not access.looks_secret(name), name .. " should stay") end
 
@@ -104,12 +105,17 @@ for _, name in ORDINARY do assert(not access.looks_secret(name), name .. " shoul
 local function verifyAccess(command: {string}, parent: string)
     local home = path.join(ctx, parent, "home")
     fs.mkdir(ctx, path.join(ctx, home, ".ssh"), {parents = true})
+    fs.mkdir(ctx, path.join(ctx, home, "dotfiles"))
+    fs.write(ctx, path.join(ctx, home, "dotfiles/npmrc"), "")
+    fs.symlink(ctx, "dotfiles/npmrc", path.join(ctx, home, ".npmrc"))
     local extra = path.join(ctx, parent, "extra")
     fs.mkdir(ctx, extra)
     local work = path.join(ctx, parent, "work")
     fs.mkdir(ctx, work)
     local old = path.join(ctx, parent, "old-claude")
     fs.write_new(ctx, old, "#!/bin/sh\necho '2.1.340 (Claude Code)'\n", 0b111_101_101)
+    local pattern = path.join(ctx, parent, "extra[1]")
+    fs.mkdir(ctx, pattern)
     local variables: {[string]: string | false} = {
         HOME = home, PLAIN = "kept", GITHUB_TOKEN = "x", MY_API_KEY = "x", KEPT_TOKEN = "x",
         CLAUDECODE = "1", CODEX_THREAD_ID = "x", ANTHROPIC_API_KEY = "x", CODEX_API_KEY = "x",
@@ -161,6 +167,7 @@ local function verifyAccess(command: {string}, parent: string)
                 assert(sandbox.enabled and sandbox.failIfUnavailable and not sandbox.allowUnsandboxedCommands, label)
                 assert(sandbox.network.deniedDomains[1] == "*" and sandbox.network.allowedDomains == nil, label)
                 assert(table.find(sandbox.filesystem.denyRead, realHome .. "/.ssh"), label)
+                assert(table.find(sandbox.filesystem.denyRead, realHome .. "/dotfiles/npmrc"), label)
                 assert(table.find(settings.permissions.deny, "Read(/" .. realHome .. "/.ssh/**)"), label)
                 local hidden = json.encode(sandbox.credentials.envVars)
                 has(hidden, '"ANTHROPIC_API_KEY"', label)
@@ -177,6 +184,8 @@ local function verifyAccess(command: {string}, parent: string)
                 has(arguments, '\ndefault_permissions="fino_runner"\n', label)
                 has(arguments, '{"extends"=' .. (if mode == "read" then '":read-only"' else '":workspace"'), label)
                 has(arguments, '"' .. realHome .. '/.ssh"="deny"', label)
+                has(arguments, '"' .. realHome .. '/dotfiles/npmrc"="deny"', label)
+                lacks(arguments, '/.npmrc"', label)
                 has(arguments, '"network"={enabled=false}', label)
                 has(arguments, '\napproval_policy="never"\n', label)
                 has(arguments, '\nweb_search="disabled"\n', label)
@@ -203,14 +212,18 @@ local function verifyAccess(command: {string}, parent: string)
     end
 
     for _, fields in {
-        {access = "all"}, {access = json.null}, {network = "yes"}, {settings = "all"},
+        {access = "all"}, {access = json.null}, {access = false}, {settings = false}, {network = "yes"}, {settings = "all"},
         {directories = extra}, {directories = {path.join(ctx, parent, "absent")}}, {directories = {1}},
         {directories = {path.join(ctx, home, ".ssh")}}, {cwd = path.join(ctx, home, ".ssh")},
         {keep_env = {"A=B"}}, {keep_env = {""}}, {sandbox = "off"},
     } :: {{[string]: unknown}} do
         call(fields, "invalid_request")
     end
+    call({access = "write", directories = {pattern}}, "invalid_request")
     call({provider = "claude", executable = old}, "unsupported_version")
+    call({provider = "claude", executable = "./old-claude", cwd = parent}, "unsupported_version")
+    call({provider = "claude", executable = "/bin/cat"}, "unsupported_version")
+    call({provider = "claude", executable = path.join(ctx, parent, "absent")}, "spawn_failed")
     -- Codex rejects a setting it does not know, so its version is not read.
     call({provider = "codex", executable = old}, "invalid_stream")
 end
