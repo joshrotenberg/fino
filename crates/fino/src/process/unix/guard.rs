@@ -117,8 +117,8 @@ pub fn enter() {
     }
 }
 
-/// Whether this is the `fino` program, which never changes its environment, and
-/// not some other Rust host.
+/// Whether this is the `fino` program, which changes its environment only before
+/// it runs a script, and not some other Rust host.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn is_program() -> bool {
     PROGRAM.get().is_some()
