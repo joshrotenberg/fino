@@ -39,7 +39,7 @@ const ACCEPTED_JSON: &[&str] = &[
 ];
 
 /// JSONTestSuite's `test_transform` files and what they encode as after
-/// decoding. `None` is a rejected document. The order of keys is unspecified.
+/// decoding. `None` is a rejected document.
 const TRANSFORMED_JSON: &[(&str, Option<&str>)] = &[
     ("number_-9223372036854775808.json", None),
     ("number_-9223372036854775809.json", None),
@@ -64,7 +64,7 @@ const TRANSFORMED_JSON: &[(&str, Option<&str>)] = &[
     ("string_3_invalid_codepoints.json", None),
     ("string_with_escaped_NULL.json", Some(r#"["A\u0000B"]"#)),
 ];
-const NFC_AND_NFD: &str = r#"{"\u00e9":"NFC","e\u0301":"NFD"}"#;
+const NFC_AND_NFD: &str = "{\"e\u{301}\":\"NFD\",\"\u{e9}\":\"NFC\"}";
 
 const KNOWN_TOML: Known = &[];
 
@@ -326,16 +326,15 @@ fn as_f64(value: &Json) -> Json {
 fn json_transformations() {
     let root = suite("json/test_transform");
     let json = Module::load("json");
-    let parse = |text: &[u8]| serde_json::from_slice::<Json>(text).unwrap();
     let actual = files(&root, "json").into_iter().map(|name| {
         let source = fs::read(root.join(&name)).unwrap();
         let value = json.decode(&source).ok();
-        let encoded = value.map(|value| parse(&json.encode(value).unwrap().as_bytes()));
+        let encoded = value.map(|value| json.encode(value).unwrap().to_string_lossy());
         (name, encoded)
     });
     let expected = TRANSFORMED_JSON
         .iter()
-        .map(|(name, text)| (name.to_string(), text.map(|text| parse(text.as_bytes()))));
+        .map(|(name, text)| (name.to_string(), text.map(str::to_owned)));
     assert_eq!(
         actual.collect::<Vec<_>>(),
         expected.collect::<Vec<_>>(),

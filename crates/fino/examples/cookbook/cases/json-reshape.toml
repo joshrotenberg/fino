@@ -4,7 +4,9 @@ job = "Text and data formats"
 name = "keeps the named fields"
 args = ["a", "c"]
 stdin = '[{"a":1,"b":2,"c":null},{"a":3}]'
-stdout_json = '[{"a":1,"c":null},{"a":3}]'
+stdout = '''
+[{"a":1,"c":null},{"a":3}]
+'''
 
 [[case]]
 name = "no fields"

@@ -3,7 +3,9 @@ job = "HTTP and networking"
 [[case]]
 name = "three pages, absolute and relative links"
 args = ["{http}/items"]
-stdout_json = '[{"id":1},{"id":2},{"id":3}]'
+stdout = '''
+[{"id":1},{"id":2},{"id":3}]
+'''
 [[case.http]]
 path = "/items"
 headers = { link = '<{http}/items?page=2>; rel="next", <{http}/items?page=3>; rel="last"' }
