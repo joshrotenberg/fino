@@ -463,7 +463,11 @@ impl Scope {
     /// range, and changes nothing. A closed scope runs nothing more, so there
     /// is nothing to queue.
     fn schedule(&mut self, slot: u32, now: f64, seconds: f64, started: f64) -> bool {
-        let deadline = now + seconds;
+        self.schedule_at(slot, now, now + seconds, started)
+    }
+
+    /// Queue a task for a deadline that is not before `now`.
+    fn schedule_at(&mut self, slot: u32, now: f64, deadline: f64, started: f64) -> bool {
         if deadline.is_nan() || deadline >= f64::INFINITY {
             return false;
         }
@@ -992,7 +996,8 @@ unsafe fn park(cx: Cx, slot: u32) {
 /// Make the task in `slot` wait for a channel, for `seconds` or, when that is
 /// NaN, without a limit. The top of the stack is its cleanup. The table below
 /// it learns the slot and the arrival number, by which `rouse` finds the wait,
-/// and has the channel's list of waiters in `list`. Pops both.
+/// and has the channel's list of waiters in `list`. It also learns the
+/// deadline, which holds if the same table waits again. Pops both.
 unsafe fn enlist(cx: Cx, slot: u32, seconds: f64) {
     // SAFETY: `listen` checked the two values and passed the fields' names, so
     // the stores add no key. The task is idle, so the clock cannot cancel it,
@@ -1010,11 +1015,22 @@ unsafe fn enlist(cx: Cx, slot: u32, seconds: f64) {
             task.started = f64::NAN;
         } else {
             let now = read_clock(cx);
-            schedule(cx, slot, now, seconds, now);
+            let set = ffi::lua_rawgetfield(state, waiter, c"deadline".as_ptr());
+            let deadline = if set == ffi::LUA_TNUMBER {
+                now.max(ffi::lua_tonumber(state, -1))
+            } else {
+                now + seconds
+            };
+            ffi::lua_pop(state, 1);
+            if !(*scope).schedule_at(slot, now, deadline, now) {
+                raise(cx, DEADLINE_RANGE);
+            }
             if (*scope).closed {
                 ffi::lua_settop(state, waiter - 1);
                 return;
             }
+            ffi::lua_pushnumber(state, deadline);
+            ffi::lua_rawsetfield(state, waiter, c"deadline".as_ptr());
         }
         ffi::lua_rawgeti_(state, cx.refs, ABANDONS);
         ffi::lua_pushvalue(state, waiter + 1);
@@ -1217,13 +1233,16 @@ unsafe fn close_task(state: *mut lua_State, scope: *mut Scope, slot: u32) -> c_i
             TIMER => (*scope).remove_timer(slot),
             LISTENING => (*scope).listening -= 1,
             READY if listens => {
-                // The task may hold a value of the channel. Those who still
-                // wait look again.
+                // The task may hold a value of the channel. The one that has
+                // waited longest wakes up to hand such values out.
+                record(scope, slot).state = DROPPED;
                 ffi::lua_settop(state, CANCEL_THREADS);
                 push_ref(cx, EVENTS, slot);
                 if ffi::lua_type(state, -1) == ffi::LUA_TTABLE {
+                    ffi::lua_pushboolean(state, 1);
+                    ffi::lua_rawsetfield(state, -2, c"freed".as_ptr());
                     ffi::lua_rawgetfield(state, -1, c"first".as_ptr());
-                    rouse_from(state, scope);
+                    rouse_from(state, scope, false);
                 }
             }
             _ => {}
@@ -1417,8 +1436,8 @@ unsafe extern "C-unwind" fn wait(state: *mut lua_State) -> c_int {
     }
 }
 
-/// `listen(waiter, seconds?, cleanup) -> elapsed`: wait until `rouse` ends the
-/// wait or the time is up. `task-channel.luau` alone calls this.
+/// `listen(waiter, seconds?, cleanup)`: wait until `rouse` ends the wait or the
+/// time is up. `task-channel.luau` alone calls this.
 unsafe extern "C-unwind" fn listen(state: *mut lua_State) -> c_int {
     // SAFETY: as for `wait`.
     unsafe {
@@ -1466,10 +1485,12 @@ unsafe extern "C-unwind" fn rouse(state: *mut lua_State) -> c_int {
     }
 }
 
-/// End the wait of the table on top of the stack and of those behind it, which
-/// its field `after` leads to, and set `roused` in each that waited. Leaves one
-/// value in its place.
-unsafe fn rouse_from(state: *mut lua_State, scope: *mut Scope) {
+/// End the wait of the table on top of the stack and, if `all`, of those behind
+/// it, which its field `after` leads to. Without `all`, end the first wait that
+/// still stands, unless one before it has ended and its task did not run yet.
+/// A table whose wait ends learns the new arrival number, and `roused` is set.
+/// Leaves one value in the table's place.
+unsafe fn rouse_from(state: *mut lua_State, scope: *mut Scope, all: bool) {
     // SAFETY: the stack has room for two more values. Nothing here runs Luau.
     unsafe {
         let top = ffi::lua_gettop(state);
@@ -1478,9 +1499,15 @@ unsafe fn rouse_from(state: *mut lua_State, scope: *mut Scope) {
             ffi::lua_rawgetfield(state, top, c"order".as_ptr());
             let slot = ffi::lua_tonumber(state, top + 1);
             let order = ffi::lua_tonumber(state, top + 2);
-            if (*scope).rouse(slot, order).is_some() {
+            let waits = (*scope).waits(slot, order).is_some();
+            if let Some(order) = (*scope).rouse(slot, order) {
+                ffi::lua_pushnumber(state, order as f64);
+                ffi::lua_rawsetfield(state, top, c"order".as_ptr());
                 ffi::lua_pushboolean(state, 1);
                 ffi::lua_rawsetfield(state, top, c"roused".as_ptr());
+            }
+            if waits && !all {
+                break;
             }
             ffi::lua_rawgetfield(state, top, c"after".as_ptr());
             ffi::lua_replace(state, top);
@@ -1495,7 +1522,7 @@ unsafe extern "C-unwind" fn rouse_all(state: *mut lua_State) -> c_int {
     unsafe {
         let scope = cx(state).scope;
         ffi::lua_settop(state, 1);
-        rouse_from(state, scope);
+        rouse_from(state, scope, true);
         0
     }
 }

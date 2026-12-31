@@ -718,3 +718,79 @@ for round = 1, 3000 do
 end
 "#);
 }
+
+/// What a cancelled task held goes to the others in the order they began to
+/// wait, before newer values and before a task that asks later.
+#[test]
+fn a_cancelled_receiver_costs_nobody_their_turn() {
+    run(r#"
+local function two(value: number)
+    return value == 2
+end
+task.scope(fake, function(scope)
+    local channel = task.channel<<number>>(scope)
+    local got: {string} = {}
+    local function wait(name: string, accept: ((number) -> boolean)?): task.Handle
+        return scope.spawn(function()
+            table.insert(got, `{name}:{channel.next(5, accept)}`)
+        end)
+    end
+    local holder = wait("holder")
+    channel.send(1)
+    wait("a", two)
+    local next = wait("b")
+    holder.cancel()
+    -- `a` is awake to hand 1 out. It has not run yet.
+    next.cancel()
+    wait("c")
+    channel.send(2)
+    wait("d", two)
+    channel.send(2)
+    scope.wait(6)
+    table.sort(got)
+    assert(table.concat(got, " ") == "a:2 c:1 d:2", table.concat(got, " "))
+end)
+
+-- The task that woke up to hand a value out is cancelled too.
+task.scope(fake, function(scope)
+    local channel = task.channel<<number>>(scope)
+    local holder = scope.spawn(function() channel.next() end)
+    channel.send(1)
+    local first = scope.spawn(function() channel.next(nil, two) end)
+    local got: number? = nil
+    scope.spawn(function() got = channel.next() end)
+    holder.cancel()
+    first.cancel()
+    scope.wait()
+    scope.wait()
+    assert(got == 1)
+end)
+"#);
+}
+
+/// A task that wakes up for nothing goes on waiting until its first deadline.
+#[test]
+fn a_wake_up_for_nothing_does_not_move_the_deadline() {
+    run(r#"
+task.scope(fake, function(scope)
+    local channel = task.channel<<number>>(scope)
+    channel.send(0)
+    local ended: {number} = {}
+    for _, limit in {0.11, 0.3, 0.7} do
+        scope.spawn(function()
+            local _, reason = channel.next(limit, function() return false end)
+            assert(reason == "timeout" and time == limit, `{time} for {limit}`)
+            table.insert(ended, limit)
+        end)
+    end
+    for value = 1, 70 do
+        local holder = scope.spawn(function() channel.next() end)
+        channel.send(value)
+        holder.cancel()
+        scope.wait(0.01)
+    end
+    scope.wait(1)
+    assert(#ended == 3)
+end)
+"#);
+}

@@ -20,12 +20,13 @@ export type Open = (
 -- What a channel needs of its scope. A wait is named by the slot and the
 -- arrival number that `listen` stores in the waiter. None of the last three
 -- runs any Luau, so an interrupt cannot strike in the middle of one.
-export type Listen = (waiter: any, seconds: number?, cleanup: () -> ()) -> number?
+export type Listen = (waiter: any, seconds: number?, cleanup: () -> ()) -> ()
 -- Ends a wait. Returns the task's new arrival number, or nil if it is over.
 export type Rouse = (slot: number, order: number) -> number?
--- Ends the wait of this waiter and of those that its `after` leads to, and sets
--- `roused` in them. Cancelling a task that `rouse` woke does the same for the
--- waiter's `list`.
+-- Ends the wait of this waiter and of those that its `after` leads to. Each gets
+-- its new arrival number and `roused`. Cancelling a task after its wait has
+-- ended does the same for the first of the waiter's `list`, and sets `freed` in
+-- the list.
 export type RouseAll = (waiter: any) -> ()
 -- Whether the task still is where `listen` or `rouse` put it, and can go on.
 export type Waits = (slot: number, order: number) -> boolean
