@@ -453,16 +453,18 @@ pub(in crate::process) fn spawn_pipeline(
         stages.push(handle.clone());
         handle.attach(child);
     }
-    // Cleanup runs in reverse order, so this comes first. A stage can end by
-    // itself only when the one that writes to it ends too, so all of them use
-    // the same time.
-    owner.register(move || {
-        stages.iter().for_each(LiveChild::ask);
-        while let Some(pause) = stages.iter().filter_map(LiveChild::ending).min() {
-            std::thread::sleep(pause);
-        }
-        Ok(())
-    })?;
+    if requests.iter().any(|request| !request.grace.is_zero()) {
+        // Cleanup runs in reverse order, so this comes first. A stage can end
+        // by itself only when the one that writes to it ends too, so all of
+        // them use the same time.
+        owner.register(move || {
+            stages.iter().for_each(LiveChild::ask);
+            while let Some(pause) = stages.iter().filter_map(LiveChild::ending).min() {
+                std::thread::sleep(pause);
+            }
+            Ok(())
+        })?;
+    }
     result.set_readonly(true);
     Ok(result)
 }

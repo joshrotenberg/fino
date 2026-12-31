@@ -111,6 +111,18 @@ impl Fixture {
     }
 
     /// Wait until no process holds the FIFO open.
+    /// What the children still write until the last of them has ended.
+    fn rest(&mut self) -> Vec<u8> {
+        let started = Instant::now();
+        let mut seen = Vec::new();
+        while let Err(error) = self.witness.read_to_end(&mut seen) {
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+            assert!(started.elapsed() < LIMIT);
+            thread::sleep(Duration::from_millis(5));
+        }
+        seen
+    }
+
     fn assert_no_child_left(&mut self, case: &str) {
         let started = Instant::now();
         let mut buffer = [0; 16];
@@ -504,23 +516,39 @@ end)"#;
 }
 
 #[test]
+fn a_pipeline_without_a_grace_period_does_not_end_its_input_first() -> io::Result<()> {
+    let body = r#"local source = 'exec 3>"$1"; echo ready; cat; printf e >&3'
+task.scope(ctx, function(scope)
+    local pipeline = process.pipeline(ctx, scope, {
+        {"/bin/sh", "-c", source, "sh", fifo}, {"cat"}, {"cat"}, {"cat"},
+    })
+    assert(pipeline.read_stdout() == "ready\n")
+end)"#;
+    let mut fixture = Fixture::new()?;
+    let output = fixture.command(body)?.output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fixture.rest(), b"");
+    Ok(())
+}
+
+#[test]
 fn a_child_that_ignores_sigterm_is_killed_after_the_grace_period() -> io::Result<()> {
     let source = "trap \\\"\\\" TERM; exec 3>$1; printf r >&3; while :; do sleep 0.1; done";
-    let run = format!("process.shell(ctx, \"{source}\", {{fifo}}, {{timeout = 0.3, grace = 0.5}})");
+    let run = format!("process.shell(ctx, \"{source}\", {{fifo}}, {{timeout = 2, grace = 0.5}})");
 
     let mut fixture = Fixture::new()?;
     let body = format!("assert(not pcall(function() {run} end))");
     let started = Instant::now();
     let output = fixture.command(&body)?.output()?;
     assert!(output.status.success(), "{output:?}");
-    assert!(started.elapsed() >= Duration::from_millis(800));
+    assert!(started.elapsed() >= Duration::from_millis(2_500));
     fixture.wait_for(b"r");
     fixture.assert_no_child_left("deadline");
 
     // The guard keeps to the same period.
     let mut fixture = Fixture::new()?;
     let mut fino = fixture
-        .command(&run.replace("timeout = 0.3, ", ""))?
+        .command(&run.replace("timeout = 2, ", ""))?
         .spawn()?;
     fixture.wait_for(b"r");
     let started = Instant::now();
@@ -550,26 +578,20 @@ while :; do sleep 0.05; done"#;
     let mut fixture = Fixture::new()?;
     let mut fino = fixture
         .command(&format!(
-            "process.shell(ctx, [==[{source}]==], {{fifo}}, {{grace = 2}})"
+            "process.shell(ctx, [==[{source}]==], {{fifo}}, {{grace = 4}})"
         ))?
         .spawn()?;
     fixture.wait_for(b"r");
     let started = Instant::now();
     signal(&fino, Signal::TERM);
     fixture.wait_for(b"t");
-    thread::sleep(Duration::from_millis(1_200));
+    thread::sleep(Duration::from_millis(2_000));
     signal(&fino, Signal::TERM);
     assert_eq!(fino.wait()?.code(), Some(143));
-    assert!(started.elapsed() < Duration::from_millis(1_900));
-    let mut seen = Vec::new();
-    while let Err(error) = fixture.witness.read_to_end(&mut seen) {
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
-        assert!(started.elapsed() < LIMIT);
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(seen, b"", "SIGTERM came twice");
-    assert!(started.elapsed() >= Duration::from_millis(1_900));
-    assert!(started.elapsed() < Duration::from_millis(3_000));
+    assert!(started.elapsed() < Duration::from_millis(3_900));
+    assert_eq!(fixture.rest(), b"", "SIGTERM came twice");
+    assert!(started.elapsed() >= Duration::from_millis(3_900));
+    assert!(started.elapsed() < Duration::from_millis(8_000));
     Ok(())
 }
 

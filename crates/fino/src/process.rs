@@ -797,7 +797,8 @@ mod unix {
     impl Drop for OwnedChild {
         fn drop(&mut self) {
             if !self.reaped {
-                let _ = self.kill();
+                self.child.stdin.take();
+                let _ = self.stop(|| ());
                 let _ = self.wait();
             }
         }
@@ -879,9 +880,12 @@ mod unix {
                 })
             })
         };
-        // One pass can miss a process that is forked meanwhile by a member
-        // that then ends.
-        found() || found()
+        // The leader is still there. If it does not show, nothing here tells
+        // whether the others are. One pass can miss a process that is forked
+        // meanwhile by a member that then ends.
+        !std::path::Path::new(&format!("/proc/{}/stat", group.as_raw_nonzero())).exists()
+            || found()
+            || found()
     }
 
     /// macOS rejects a signal to a group that only has zombies left.
