@@ -163,7 +163,7 @@ stack traceback:
 ...
 ```
 
-`timeout` is an optional finite number of seconds greater than 0. Fractions work. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the child's process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`. That includes background programs whose direct child has already ended. Every other failed call stops them too. A call that completes leaves them running. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](../../crates/fino/tests/unix_process.rs)
+`timeout` is an optional finite number of seconds greater than 0. Fractions work. The monotonic clock starts after spawn and includes capture draining. Fino checks for completion when each poll wakes before testing the deadline. On expiry, Fino kills the child's process group and reaps the direct child before raising a `ProcessError` with kind `"timeout"`, or before returning the output so far with `on_limit = "return"`. That includes background programs whose direct child has already ended. Every other failed call stops them too. A call whose program ends within its limits leaves them running. A Rust embedder can read the partial captured bytes with `ProcessError::partial_output()`. The wall time includes spawn and OS cleanup. [Live streaming and cleanup tests](../../crates/fino/tests/unix_process.rs)
 
 ## Build and move line-total
 

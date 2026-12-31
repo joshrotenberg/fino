@@ -31,6 +31,7 @@ The first release, a preview of the Luau runtime and project automation. The cha
 - `fino help` prints the usage text, like `fino --help`.
 - A run-time error that names the function when a standard module function is called without the script context.
 - `fino doc` prints the reference of the standard library, and `fino doc --json` prints it for programs, one function on each line. [JSON](docs/reference/README.md#json)
+- `process.run` and `process.shell` take `on_limit = "return"`. A command that passes `timeout` or `max_output` then gives a result with its output until that point, and `stopped_by` names the option. [`process.run`](docs/reference/process.md#processrun)
 - `task.channel(scope)` hands values from one task to another. `next(timeout?, accept?)` waits for a value, with a limit in seconds and a filter. [task.channel](docs/reference/task.md#taskchannel)
 
 ### Changed
