@@ -1117,8 +1117,8 @@ fn a_peer_that_never_reads_holds_one_response_and_delays_nobody() {
         assert_eq!(reply(&mut peer).text(), "GET /fair 0:");
         slowest = slowest.max(asked.elapsed());
         // The system keeps the port of a closed connection for a while, and
-        // macOS has 16,384. A fast machine would use them all up here and
-        // leave none for the tests that run at the same time.
+        // macOS has 16,384. Without this pause a fast machine uses them all
+        // up here and leaves none for the tests that run at the same time.
         thread::sleep(Duration::from_millis(1));
     }
     assert!(slowest < timeout, "a peer waited {slowest:?}");
@@ -1860,9 +1860,12 @@ task.scope(ctx, function(scope)
 end)
 "#,
     )?;
-    // A client that fails sends nothing, and the script would wait for it.
+    // A client that fails sends nothing, and the script would wait for it
+    // for ever. The deadline ends that wait.
     let served = stop.run_until(Instant::now() + 2 * TIMEOUT, || script.call::<()>(ctx));
-    let shapes = client.join().unwrap();
+    let Ok(shapes) = client.join() else {
+        panic!("the client failed, and the script gave {served:?}");
+    };
     served?;
     assert_eq!(shapes[0], shapes[1]);
     let exchange = "frozen body=,headers={open 1={open name=host,value=x},2={open name=x-one,value=1}},method=POST,respond=function,target=/shape?q=1";
