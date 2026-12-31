@@ -17,6 +17,11 @@ unsafe extern "C" {
     fn fino_is_marked_array(table: *const c_void) -> bool;
 }
 
+/// Whether `native/table.cpp` knows the layout of a Luau value. It is built
+/// for vectors of three components, and a host can choose four through mlua,
+/// which makes every value larger. A table's header is the same for both.
+const KNOWN_VALUES: bool = size_of::<mlua::Vector>() == 3 * size_of::<f32>();
+
 /// Replace the top `count` stack values with a marked table that lists them.
 ///
 /// # Safety
@@ -24,8 +29,19 @@ unsafe extern "C" {
 /// `state` must hold `count` values above the current call's base and have a
 /// free slot. Luau raises an error when it cannot allocate the table.
 pub(super) unsafe fn collect(state: *mut ffi::lua_State, count: c_int) {
-    // SAFETY: the caller guarantees the values and the slot.
-    unsafe { fino_new_array(state, count) }
+    // SAFETY: the caller guarantees the values and the slot. The new table
+    // goes below its values, and each store pops the last of them.
+    unsafe {
+        if KNOWN_VALUES {
+            return fino_new_array(state, count);
+        }
+        ffi::lua_createtable(state, count, 0);
+        ffi::lua_insert(state, -(count + 1));
+        for slot in (1..=count).rev() {
+            ffi::lua_rawseti_(state, -(slot + 1), slot);
+        }
+        mark(state, -1);
+    }
 }
 
 /// Mark the table in `table`.
