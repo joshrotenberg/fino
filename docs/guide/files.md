@@ -242,7 +242,7 @@ logo.svg	site/images
 
 ## Use a temporary directory
 
-A temporary directory belongs to a task scope and is deleted when the scope ends, also after an error or Ctrl-C. It stays behind when another program ends Fino with a signal such as `SIGTERM`.
+A temporary directory belongs to a task scope and is deleted when the scope ends, also after an error, Ctrl-C or `SIGTERM`. It stays behind when Fino is killed with `SIGKILL`.
 
 ```luau
 --!strict

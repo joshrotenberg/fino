@@ -2,7 +2,7 @@
 
 The manual [release candidate workflow](../.github/workflows/release-candidate.yml)
 checks the dispatch SHA on macOS 15 arm64 and Ubuntu 24.04 x86_64. Both lanes
-run the default package tests and the selected release-feature tests. macOS
+run the package tests without the default features and the selected release-feature tests. macOS
 also verifies the pinned Lune and Lute archives and runs the compatibility
 comparison. [Compatibility pins](../docs/runtime-compatibility.md#release-pins)
 
