@@ -5,6 +5,8 @@ export type Value = boolean | number | string | Null | {Value} | Mapping
 
 type Module = {
     read decode: (string) -> Value,
+    read encode: (value: unknown) -> string,
+    read array: <T>({T}?) -> {T},
     read null: Null,
 }
 

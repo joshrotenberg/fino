@@ -134,7 +134,7 @@ impl Error for MissingRoot {
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if requests_help(args) {
-        writeln!(io::stdout().lock(), "{USAGE}")?;
+        writeln!(crate::cli_stdout::stdout(), "{USAGE}")?;
         return Ok(());
     }
     let Some((command, args)) = args.split_first() else {
@@ -153,7 +153,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         return Err(USAGE.into());
     }
     if requests_help(args) {
-        writeln!(io::stdout().lock(), "{SERVE_USAGE}")?;
+        writeln!(crate::cli_stdout::stdout(), "{SERVE_USAGE}")?;
         return Ok(());
     }
     let (http, args) = match args {

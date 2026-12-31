@@ -1,6 +1,6 @@
 //! `fino doc`: the module reference from `docs/reference`, embedded in the
 //! binary and printed as plain text or JSON.
-use std::{error::Error, ffi::OsString, fmt::Write as _, io, io::Write as _};
+use std::{error::Error, ffi::OsString, fmt::Write as _, io::Write as _};
 
 use serde_json::{Value, json};
 
@@ -72,7 +72,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [name] if !is_flag(name) => find(&name.to_string_lossy())?,
         _ => return Err(USAGE.into()),
     };
-    io::stdout().lock().write_all(text.as_bytes())?;
+    crate::cli_stdout::stdout().write_all(text.as_bytes())?;
     Ok(())
 }
 
