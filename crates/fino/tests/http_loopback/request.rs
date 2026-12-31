@@ -1,9 +1,16 @@
+use std::{
+    io::{Read, Write},
+    net::{Ipv4Addr, TcpListener},
+    thread,
+    time::Duration,
+};
+
 use super::fetch::{PRELUDE, passes};
 
 /// Fino allows 32 requests and listeners at once, so a loop of 40 fails at its
 /// end if the requests before it were not released.
 #[test]
-fn a_cancelled_request_releases_its_connection_whatever_the_size_of_the_body() {
+fn a_cancelled_request_releases_its_connection() {
     passes(&format!(
         r#"{PRELUDE}
 task.scope(ctx, function(scope)
@@ -36,16 +43,48 @@ task.scope(ctx, function(scope)
             assert(request.cancel())
         end
     end
-    for _ = 1, 40 do
-        local before = served
-        local request = scope.spawn(function()
-            http.request(ctx, scope, server.url .. "/silent")
-        end)
-        while served == before do scope.wait(0.001) end
-        assert(request.cancel())
-    end
     assert(http.fetch(ctx, server.url .. "/large").status == 200)
     scope.cancel()
+end)
+"#
+    ));
+}
+
+/// The peer answers from a thread of its own while the script keeps its thread
+/// busy, so the head and the start of the body are there when the task that
+/// waits for them is cancelled.
+#[test]
+fn a_cancelled_request_releases_its_connection_when_a_large_body_has_arrived() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for socket in listener.incoming() {
+            let mut socket = socket.unwrap();
+            thread::spawn(move || {
+                let _ = socket.read(&mut [0; 1024]);
+                // Lets the task begin to wait.
+                thread::sleep(Duration::from_millis(5));
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 400000\r\n\r\n");
+                let _ = socket.write_all(&[b'x'; 400_000]);
+            });
+        }
+    });
+    passes(&format!(
+        r#"{PRELUDE}
+task.scope(ctx, function(scope)
+    for _ = 1, 40 do
+        local response: http.Response? = nil
+        local request = scope.spawn(function()
+            response = http.request(ctx, scope, "{url}")
+        end)
+        local started = os.clock()
+        while os.clock() - started < 0.02 do end
+        if not request.cancel() then
+            -- On a busy machine, the answer can be there before the task waits.
+            assert(response).close()
+        end
+    end
+    assert(#http.fetch(ctx, "{url}").body == 400000)
 end)
 "#
     ));
