@@ -125,6 +125,32 @@ const checks = {
     }
   },
 
+  async 'reports a script that is nested too deeply'() {
+    const page = await newPage();
+    await page.addInitScript(() => {
+      globalThis.made = 0;
+      globalThis.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          globalThis.made += 1;
+        }
+      };
+    });
+    await open(page, 'playground.html');
+    for (const [source, expected] of [
+      [`print(${'('.repeat(900)}1${')'.repeat(900)})`, /Code is too complex to typecheck!/],
+      [`print(${'{'.repeat(30000)}1${'}'.repeat(30000)})`, /Exceeded allowed recursion depth/],
+      [`require('@fino/json')\nprint(${'1 + '.repeat(30000)}1)`, /^The script is nested too deeply for the playground\./],
+    ]) {
+      const { status, output } = await press(page, 'Check', `--!strict\n${source}\n`);
+      assert.match(status, /^Problems found/);
+      assert.match(output, expected);
+    }
+    assert.match((await press(page, 'Check', '--!strict\nprint(1)\n')).status, /^No problems found/);
+    // The worker outlives all of them.
+    assert.equal(await page.evaluate(() => globalThis.made), 1);
+  },
+
   async 'keeps nothing from one run to the next'() {
     const page = await open(await newPage(), 'playground.html');
     // Every directory that exists at the start, with its entries.

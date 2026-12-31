@@ -98,6 +98,13 @@ export async function load(createFino, options = {}) {
       const request = module.stringToNewUTF8(JSON.stringify({ path, args, env, timeout, check }));
       try {
         return module._fino_run(request);
+      } catch (error) {
+        // Browsers give a worker less stack than a program has. Each run has its
+        // own instance, so nothing else is lost.
+        if (!/call stack|recursion/i.test(error?.message)) throw error;
+        flush('stderr');
+        onOutput('stderr', new TextEncoder().encode('The script is nested too deeply for the playground. Install Fino to run or check it.\n'));
+        return 1;
       } finally {
         flush('stdout');
         flush('stderr');

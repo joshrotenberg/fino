@@ -219,6 +219,64 @@ fn run(source: &str, timeout: &str) -> (Option<i32>, String, String) {
     (status.code(), text(stdout), text(stderr))
 }
 
+/// `fino check` runs the checker on a thread, which this build does not have.
+#[test]
+#[ignore = "needs the WebAssembly build and Node"]
+fn check_reports_what_the_command_reports() {
+    let check = |path: &Path| {
+        let output = Command::new(fino())
+            .args(["check", path.file_name().unwrap().to_str().unwrap()])
+            .current_dir(path.parent().unwrap())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        (output.status.code(), stderr)
+    };
+    let mut scripts: Vec<PathBuf> = fs::read_dir(root().join("crates/fino/examples/cookbook"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "luau")
+        })
+        .collect();
+    scripts.sort_by_key(|path| std::cmp::Reverse(fs::metadata(path).unwrap().len()));
+    for path in &scripts[..5] {
+        assert_eq!(check(path), (Some(0), String::new()), "{}", path.display());
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.luau");
+    let nested =
+        |open: &str, close: &str, depth| format!("{}1{}", open.repeat(depth), close.repeat(depth));
+    for (source, expected) in [
+        (
+            "local wrong: number = 'text'".to_owned(),
+            "main.luau:2:23: TypeError: ",
+        ),
+        (
+            format!("print({})", nested("(", ")", 900)),
+            "Code is too complex to typecheck!",
+        ),
+        (
+            format!("print({})", nested("{", "}", 30_000)),
+            "SyntaxError: Exceeded allowed recursion depth",
+        ),
+        // The search for imports goes deeper here than the stack of Node.
+        (
+            format!("require('@fino/json')\nprint({}1)", "1 + ".repeat(30_000)),
+            "The script is nested too deeply for the playground.",
+        ),
+    ] {
+        fs::write(&path, format!("--!strict\n{source}\n")).unwrap();
+        let (status, stderr) = check(&path);
+        let start: String = stderr.chars().take(300).collect();
+        assert_eq!(status, Some(1), "{start}");
+        assert!(stderr.contains(expected), "{expected}: {start}");
+    }
+}
+
 /// Luau integers have 32 bits in mlua on this target. Larger whole numbers
 /// come back as floats and must not lose anything.
 #[test]
