@@ -21,6 +21,7 @@ end)
 - `spawn(callback)` starts the callback immediately and returns when it first waits or finishes. `defer(callback)` queues the callback for the next scheduler turn. `delay(seconds, callback)` queues it for a deadline. Equal deadlines run in insertion order.
 - `wait(seconds?)` yields the current task and returns the elapsed time in seconds when it resumes. An omitted duration queues the continuation for the next turn.
 - Each scheduled callback has a `cancel()` handle. It closes queued or suspended work and returns whether it cancelled anything. `scope.cancel()` requests cancellation of everything owned by the scope. The current callback can return or yield with `wait()`, and the scheduler rejects new work in that scope.
+- `task.channel(scope)` hands values from one task to another, and its `next(timeout?, accept?)` waits for one with a limit and a filter. [task.channel](reference/task.md#taskchannel)
 - An uncaught callback error aborts the scope and closes pending work. Errors from an immediate `spawn` can be caught by its caller. A later scope starts with a new queue in the same VM. The CLI's task clock uses the same interrupt handle as the runner and reports Ctrl-C through the existing evaluation interruption path.
 
 ## Test with a host clock
@@ -44,7 +45,7 @@ What the functions of a custom clock may do:
 
 - `wait_until` and `events.wait` may yield, to whatever runs the script in a coroutine.
 - `events.disarm`, `events.pass` and the cleanup of a cancelled task run in the coroutine that calls `cancel()`. In a task they may call `scope.wait`, and the task that is being cancelled stays as it was until they return. If it ran on in the meantime, `cancel()` applies to whatever it waits for by then. If they raise, the task is not cancelled, and `cancel()` can be called again.
-- `now` and `events.arm` must return without yielding. A yield in them raises `attempt to yield across metamethod/C-call boundary`, and `scope.wait` in them raises an error too.
+- `now` and `events.arm` must return without yielding, and must not use a channel of the scope. A yield in them raises `attempt to yield across metamethod/C-call boundary`, and `scope.wait` in them raises an error too.
 - `events.wait` must return how many slots it stored, as a number.
 
 A task that `spawn` starts runs on the native stack of its caller. Luau allows about 200 levels of tasks that spawn one another and then raises `C stack overflow`. Each `pcall(scope.spawn, callback)` or `xpcall(scope.spawn, handler, callback)` counts twice, so such calls nest about 100 levels deep. `pcall(function() scope.spawn(callback) end)` counts once.
