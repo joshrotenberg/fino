@@ -46,7 +46,7 @@
 //!
 //! # Reach
 //!
-//! Only `@fino/task` can require this module, but a script can find that
+//! Only `@fino/task` and its channel can require this module, but a script can find that
 //! module's `require` through `getfenv`. So nothing here trusts its caller
 //! for more than the types it checks.
 
@@ -111,6 +111,7 @@ struct Job {
 
 const HAS_EVENT: u8 = 1;
 const HAS_ABANDON: u8 = 2;
+const IN_CHANNEL: u8 = 4;
 
 // What a task's last yield was.
 const FOREIGN: u8 = 0;
@@ -146,7 +147,8 @@ const HOST: c_int = 2;
 const OWNER: c_int = 3;
 /// The array the host stores fired event slots in.
 const FIRED: c_int = 4;
-/// The host event each task waits for or was woken by, by task slot.
+/// The host event each task waits for or was woken by, or the list of the
+/// channel it waits for, by task slot.
 const EVENTS: c_int = 5;
 /// The cleanup of each task that waits for a host event or a channel, by
 /// task slot.
@@ -696,7 +698,7 @@ unsafe fn clear_event(cx: Cx, slot: u32) {
     unsafe {
         let task = record(cx.scope, slot);
         let flags = std::mem::take(&mut task.flags);
-        if flags & HAS_EVENT != 0 {
+        if flags & (HAS_EVENT | IN_CHANNEL) != 0 {
             clear_ref(cx, EVENTS, slot);
         }
         if flags & HAS_ABANDON != 0 {
@@ -872,7 +874,8 @@ unsafe fn resume(cx: Cx, slot: u32, elapsed: f64, driver: bool) {
         (*shared).scope.set(outer.2);
 
         if status == ffi::LUA_YIELD {
-            // Only `scope.wait` records a yield, so the task is suspended in it.
+            // Only `wait` and `listen` record a yield, so the task is
+            // suspended in one of them.
             let yielded = if (*scope).yielder == worker {
                 (*scope).yielded
             } else {
@@ -988,8 +991,8 @@ unsafe fn park(cx: Cx, slot: u32) {
 
 /// Make the task in `slot` wait for a channel, for `seconds` or, when that is
 /// NaN, without a limit. The top of the stack is its cleanup. The table below
-/// it learns the slot and the arrival number, by which `rouse` finds the wait.
-/// Pops both.
+/// it learns the slot and the arrival number, by which `rouse` finds the wait,
+/// and has the channel's list of waiters in `list`. Pops both.
 unsafe fn enlist(cx: Cx, slot: u32, seconds: f64) {
     // SAFETY: `listen` checked the two values and passed the fields' names, so
     // the stores add no key. The task is idle, so the clock cannot cancel it,
@@ -1016,8 +1019,11 @@ unsafe fn enlist(cx: Cx, slot: u32, seconds: f64) {
         ffi::lua_rawgeti_(state, cx.refs, ABANDONS);
         ffi::lua_pushvalue(state, waiter + 1);
         ffi::lua_rawseti_(state, -2, slot as c_int + 1);
-        ffi::lua_pop(state, 1);
-        record(scope, slot).flags |= HAS_ABANDON;
+        ffi::lua_rawgeti_(state, cx.refs, EVENTS);
+        ffi::lua_rawgetfield(state, waiter, c"list".as_ptr());
+        ffi::lua_rawseti_(state, -2, slot as c_int + 1);
+        ffi::lua_pop(state, 2);
+        record(scope, slot).flags |= HAS_ABANDON | IN_CHANNEL;
         let order = record(scope, slot).order;
         ffi::lua_pushnumber(state, f64::from(slot));
         ffi::lua_rawsetfield(state, waiter, c"slot".as_ptr());
@@ -1206,9 +1212,20 @@ unsafe fn close_task(state: *mut lua_State, scope: *mut Scope, slot: u32) -> c_i
         let task = record(scope, slot);
         let (waits, worker) = (task.state, task.thread);
         let cleans = task.flags & HAS_ABANDON != 0;
+        let listens = task.flags & IN_CHANNEL != 0;
         match waits {
             TIMER => (*scope).remove_timer(slot),
             LISTENING => (*scope).listening -= 1,
+            READY if listens => {
+                // The task may hold a value of the channel. Those who still
+                // wait look again.
+                ffi::lua_settop(state, CANCEL_THREADS);
+                push_ref(cx, EVENTS, slot);
+                if ffi::lua_type(state, -1) == ffi::LUA_TTABLE {
+                    ffi::lua_rawgetfield(state, -1, c"first".as_ptr());
+                    rouse_from(state, scope);
+                }
+            }
             _ => {}
         }
         ffi::lua_settop(state, CANCEL_THREADS);
@@ -1449,21 +1466,36 @@ unsafe extern "C-unwind" fn rouse(state: *mut lua_State) -> c_int {
     }
 }
 
-/// `rouse_all(waiter?)`: end the wait of this table and of those behind it,
-/// which its field `after` leads to.
+/// End the wait of the table on top of the stack and of those behind it, which
+/// its field `after` leads to, and set `roused` in each that waited. Leaves one
+/// value in its place.
+unsafe fn rouse_from(state: *mut lua_State, scope: *mut Scope) {
+    // SAFETY: the stack has room for two more values. Nothing here runs Luau.
+    unsafe {
+        let top = ffi::lua_gettop(state);
+        while ffi::lua_type(state, top) == ffi::LUA_TTABLE {
+            ffi::lua_rawgetfield(state, top, c"slot".as_ptr());
+            ffi::lua_rawgetfield(state, top, c"order".as_ptr());
+            let slot = ffi::lua_tonumber(state, top + 1);
+            let order = ffi::lua_tonumber(state, top + 2);
+            if (*scope).rouse(slot, order).is_some() {
+                ffi::lua_pushboolean(state, 1);
+                ffi::lua_rawsetfield(state, top, c"roused".as_ptr());
+            }
+            ffi::lua_rawgetfield(state, top, c"after".as_ptr());
+            ffi::lua_replace(state, top);
+            ffi::lua_settop(state, top);
+        }
+    }
+}
+
+/// `rouse_all(waiter?)`: `rouse_from` for `close`.
 unsafe extern "C-unwind" fn rouse_all(state: *mut lua_State) -> c_int {
-    // SAFETY: as for `rouse`. The loop keeps one table on the stack.
+    // SAFETY: as for `rouse`.
     unsafe {
         let scope = cx(state).scope;
         ffi::lua_settop(state, 1);
-        while ffi::lua_type(state, 1) == ffi::LUA_TTABLE {
-            ffi::lua_rawgetfield(state, 1, c"slot".as_ptr());
-            ffi::lua_rawgetfield(state, 1, c"order".as_ptr());
-            (*scope).rouse(ffi::lua_tonumber(state, 2), ffi::lua_tonumber(state, 3));
-            ffi::lua_rawgetfield(state, 1, c"after".as_ptr());
-            ffi::lua_replace(state, 1);
-            ffi::lua_settop(state, 1);
-        }
+        rouse_from(state, scope);
         0
     }
 }

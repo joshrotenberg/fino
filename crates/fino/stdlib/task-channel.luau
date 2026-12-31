@@ -28,6 +28,12 @@ type Waiter<T> = {
     after: Waiter<T>?,
     -- Whether it has left the list.
     gone: boolean,
+    -- The channel's list, for the scheduler: when it cancels a task that is
+    -- about to receive a value, it ends the waits on the list, and each task
+    -- looks for the value itself. No Luau runs in between.
+    list: {first: Waiter<T>?, last: Waiter<T>?},
+    -- Whether the wait ended that way, or by `close`.
+    roused: boolean,
     -- Where its task waits. The scheduler fills them in.
     slot: number,
     order: number,
@@ -106,9 +112,8 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
     end
 
     -- Let a waiter go on, with `item` or because its filter failed for it, and
-    -- return whether it still waited. `fresh` puts the item on the list.
-    -- Everything after `rouse` is whole.
-    local function finish(waiter: Waiter<T>, item: Item<T>, failed: boolean, fresh: boolean): boolean
+    -- return whether it still waited. Everything after `rouse` is whole.
+    local function finish(waiter: Waiter<T>, item: Item<T>, failed: boolean): boolean
         local order = rouse(waiter.slot, waiter.order)
         if order == nil then
             return false
@@ -131,16 +136,14 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
         else
             waiter.item = item
             item.holder = waiter
-            if fresh then
-                local last = items.last
-                item.before = last
-                if last == nil then
-                    items.first = item
-                else
-                    last.after = item
-                end
-                items.last = item
+            local last = items.last
+            item.before = last
+            if last == nil then
+                items.first = item
+            else
+                last.after = item
             end
+            items.last = item
         end
         return true
     end
@@ -151,13 +154,12 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
         return holder == nil or not waits(holder.slot, holder.order)
     end
 
-    -- Give an item to the task that has waited longest and takes it.
-    local function offer(item: Item<T>, fresh: boolean): boolean
+    -- Give a new item to the task that has waited longest and takes it.
+    local function offer(item: Item<T>): boolean
         local waiter = waiters.first
         while waiter ~= nil do
-            if waiter.gone then
-                -- A filter cancelled a task, and that served or removed it.
-            elseif not waits(waiter.slot, waiter.order) then
+            if not waits(waiter.slot, waiter.order) then
+                -- It was cancelled, or it is about to look for itself.
                 leave(waiter)
             else
                 local accept = waiter.accept
@@ -165,7 +167,7 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
                 if accept ~= nil then
                     ok, answer = takes(accept, item.value)
                 end
-                if (not ok or answer) and finish(waiter, item, not ok, fresh) and ok then
+                if (not ok or answer) and finish(waiter, item, not ok) and ok then
                     return true
                 end
             end
@@ -182,7 +184,7 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
             error("channel is closed", 2)
         end
         local item: Item<T> = {value = value :: T, holder = nil, before = nil, after = nil}
-        if not offer(item, true) then
+        if not offer(item) then
             -- Whole.
             local last = items.last
             item.before = last
@@ -253,6 +255,8 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
                 before = last,
                 after = nil,
                 gone = false,
+                list = waiters,
+                roused = false,
                 slot = 0,
                 order = 0,
             }
@@ -264,14 +268,10 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
             waiters.last = waiter
             local waited, elapsed = pcall(listen :: any, waiter, left, function()
                 -- The task was cancelled.
-                local held = waiter.item
-                if held == nil then
+                if waiter.item == nil then
                     leave(waiter)
                 else
                     freed += 1
-                    if closed or not offer(held, false) then
-                        held.holder = nil
-                    end
                 end
             end)
             local received, failed = waiter.item, waiter.failed
@@ -285,23 +285,18 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
                     error("channel.next can only wait in a task of the scope that the channel was made with, and not in an accept function", 2)
                 end
                 error(elapsed, 0)
-            elseif failed == nil then
-                -- The time is up or the channel is closed. A value can still
-                -- have arrived.
-                left = 0
-            else
-                if left ~= nil then
-                    left = math.max(0, left - elapsed)
+            elseif failed ~= nil and accept ~= nil then
+                -- The filter failed in the task that sent. Its error belongs
+                -- here, but a deadline of that task does not. Asking again
+                -- tells which it was.
+                local ok, failure = takes(accept, failed.value)
+                if not ok then
+                    error(failure, 0)
                 end
-                if accept ~= nil then
-                    -- The filter failed in another task. Its error belongs
-                    -- here, but a deadline of that task does not. Asking again
-                    -- tells which it was.
-                    local ok, failure = takes(accept, failed.value)
-                    if not ok then
-                        error(failure, 0)
-                    end
-                end
+            end
+            if left ~= nil then
+                -- One more look when the time is up.
+                left = if failed ~= nil or waiter.roused then math.max(0, left - elapsed) else 0
             end
         end
     end

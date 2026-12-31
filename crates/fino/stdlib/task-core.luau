@@ -23,7 +23,9 @@ export type Open = (
 export type Listen = (waiter: any, seconds: number?, cleanup: () -> ()) -> number?
 -- Ends a wait. Returns the task's new arrival number, or nil if it is over.
 export type Rouse = (slot: number, order: number) -> number?
--- Ends the wait of this waiter and of those that its `after` leads to.
+-- Ends the wait of this waiter and of those that its `after` leads to, and sets
+-- `roused` in them. Cancelling a task that `rouse` woke does the same for the
+-- waiter's `list`.
 export type RouseAll = (waiter: any) -> ()
 -- Whether the task still is where `listen` or `rouse` put it, and can go on.
 export type Waits = (slot: number, order: number) -> boolean

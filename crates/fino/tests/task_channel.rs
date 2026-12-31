@@ -455,7 +455,7 @@ assert(turns < 30, turns)
 "#);
 }
 
-/// A deadline of the sender can strike at any call inside `send` and `close`.
+/// A deadline of the sender can strike at any call inside `send`.
 /// It must not lose a waiting task, and the channel stays usable.
 #[test]
 fn a_deadline_that_ends_the_sender_leaves_the_channel_whole() {
@@ -668,5 +668,53 @@ task.scope(fake, function(scope)
     scope.wait()
     assert(table.concat(seen, " ") == "1 closed", table.concat(seen, " "))
 end)
+"#);
+}
+
+/// A task that waits beside the cancelled one gets the value it held, also when
+/// a deadline strikes in the task that cancels.
+#[test]
+fn a_deadline_that_ends_the_canceller_wakes_those_who_wait() {
+    run(r#"
+for round = 1, 3000 do
+    task.scope(ctx, function(scope)
+        local channel = task.channel<<number>>(scope)
+        local got: {number} = {}
+        local holder = scope.spawn(function() channel.next() end)
+        channel.send(1)
+        scope.spawn(function() table.insert(got, channel.next() or 0) end)
+        scope.spawn(function() table.insert(got, channel.next(5, function(value) return value == 2 end) or 0) end)
+        pcall(task.with_timeout, ctx, 0.000002 + round % 100 * 0.0000005, holder.cancel)
+        holder.cancel()
+        channel.send(2)
+        scope.wait()
+        scope.wait()
+        assert(got[1] == 1 and got[2] == 2, `round {round}: {table.concat(got, " ")}`)
+    end)
+end
+"#);
+}
+
+/// `close` either happens whole or not at all.
+#[test]
+fn a_deadline_that_ends_the_closer_leaves_no_task_behind() {
+    run(r#"
+for round = 1, 3000 do
+    task.scope(ctx, function(scope)
+        local channel = task.channel<<number>>(scope)
+        local reasons: {string} = {}
+        for _ = 1, 3 do
+            scope.spawn(function() table.insert(reasons, select(2, channel.next()) or "") end)
+        end
+        pcall(task.with_timeout, ctx, 0.000002 + round % 100 * 0.0000005, channel.close)
+        local open = pcall(channel.send, 1)
+        scope.wait()
+        scope.wait()
+        assert(#reasons == if open then 1 else 3, `round {round}: {table.concat(reasons, " ")}`)
+        channel.close()
+        scope.wait()
+        assert(#reasons == 3)
+    end)
+end
 "#);
 }
