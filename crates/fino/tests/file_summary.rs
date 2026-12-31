@@ -295,7 +295,7 @@ fn the_task_and_script_write_the_same_csv_from_cli_and_rust() -> fino::mlua::Res
 
 #[cfg(unix)]
 #[test]
-fn file_summary_reports_stdout_failure() -> std::io::Result<()> {
+fn file_summary_ends_quietly_when_stdout_is_closed() -> std::io::Result<()> {
     use std::{os::fd::OwnedFd, os::unix::net::UnixStream, process::Stdio};
 
     let dir = tempfile::tempdir()?;
@@ -308,7 +308,22 @@ fn file_summary_reports_stdout_failure() -> std::io::Result<()> {
         .stdout(Stdio::from(OwnedFd::from(writer)))
         .stderr(Stdio::piped())
         .output()?;
-    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(output.status.code(), Some(141), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn file_summary_reports_stdout_failure() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::write(dir.path().join("file.txt"), "one")?;
+    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .arg(script())
+        .arg(dir.path())
+        .stdout(fs::File::options().write(true).open("/dev/full")?)
+        .output()?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("stdout:"));
     Ok(())
 }

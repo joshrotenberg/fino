@@ -63,6 +63,8 @@ pub use mlua;
 use mlua::{Function, IntoLuaMulti, Lua, Table, Value};
 pub use modules::{FileChunkHook, freeze_builtins, restore_builtins, set_file_chunk_hook};
 pub use namespaces::{Namespaces, install_lune_fs, install_lune_process};
+#[doc(hidden)]
+pub use output::{ClosedStdout, NoReader};
 pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
 pub use process::ProcessError;
