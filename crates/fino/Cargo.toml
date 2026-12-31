@@ -44,7 +44,8 @@ reqwest = { version = "0.13", default-features = false, optional = true }
 rusqlite = { version = "0.43", default-features = false, features = ["backup", "bundled", "hooks"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustyline = { version = "19.0", default-features = false }
-saphyr-parser = "0.4"
+# `yaml.decode` counts tokens by the calls that this version makes (`src/yaml/input.rs`).
+saphyr-parser = "=0.4.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.10"
@@ -66,11 +67,10 @@ rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "
 
 [target.'cfg(unix)'.dependencies]
 errno = "0.3"
-rustix = { version = "1.1", features = ["event", "fs", "process", "pty", "stdio", "termios"] }
-signal-hook = "0.3.18"
-
-[target.'cfg(target_os = "linux")'.dependencies]
+# Starts children and the process that stops them if Fino is killed.
 libc = "0.2"
+rustix = { version = "1.1", features = ["event", "fs", "mm", "process", "pty", "shm", "stdio", "termios"] }
+signal-hook = "0.3.18"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_SystemServices"] }

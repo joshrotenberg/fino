@@ -7,7 +7,7 @@ Tables become Luau tables with string keys, and arrays become tables with number
 - Dates and times decode to strings. Use `toml.datetime` to write one.
 - Whole numbers beyond plus or minus 9007199254740991 raise an error in `toml.decode`.
 
-Decoding and encoding each work on whole documents up to 16 MiB. Values nest up to 64 levels. Comments and layout are not kept when a document is decoded and encoded again.
+Decoding and encoding each work on whole documents up to 4 MiB. Values nest up to 64 levels. Comments and layout are not kept when a document is decoded and encoded again.
 
 ## decode(text)
 
@@ -17,7 +17,7 @@ A date or time becomes a string with the exact text from the document, such as `
 
 The values have the type `toml.Value`. In strict mode, check the type or cast the result, as the example does.
 
-Raises an error with the line and column for text that is not valid TOML, for a repeated key, for a float that is out of range and for a whole number beyond plus or minus 9007199254740991. It also raises for text that is not UTF-8 or is too large. Quote a larger number in the document to read it as text.
+Raises an error with the line and column for text that is not valid TOML, for a repeated key, for a float that is out of range and for a whole number beyond plus or minus 9007199254740991. It also raises for text that is not UTF-8 or is too large, and for a document with more than 250,000 tables and arrays. A table counts each time that a header or a dotted key names it. Quote a larger number in the document to read it as text.
 
 ```luau
 --!strict
@@ -51,7 +51,7 @@ A table with the keys `1` to `n` becomes an array. An empty table becomes `{}` u
 
 A whole number up to plus or minus 9007199254740991 is written as an integer. A larger one is written as a float, such as `9007199254740992.0`.
 
-Raises an error when `document` is not a table with string keys, and for a function, thread, buffer or `json.null`. It also raises for a table that mixes string and number keys or has gaps, a table that contains itself, text that is not UTF-8, more than 64 levels and output over 16 MiB. `yaml.null` is an ordinary table, so it is written as `{kind = "null"}`.
+Raises an error when `document` is not a table with string keys, and for a function, thread, buffer or `json.null`. It also raises for a table that mixes string and number keys or has gaps, a table that contains itself, text that is not UTF-8, more than 64 levels and output over 4 MiB. A document with more than 250,000 tables and arrays is written, but `toml.decode` does not read it. `yaml.null` is an ordinary table, so it is written as `{kind = "null"}`.
 
 ```luau
 --!strict

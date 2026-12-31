@@ -13,11 +13,13 @@ Runs a program, waits for it to exit and returns the result. By default it captu
 Raises when the program cannot be started, passes a limit or runs out of time. The text of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
 
 - `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
-- `timeout`: the `timeout` option ran out. If the program was still running, Fino killed it and every process in its group.
-- `output-limit`: the captured output passed `max_output`. If the program was still running, Fino killed it and every process in its group. The output captured so far is lost.
-- `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited. That process keeps running.
+- `timeout`: the `timeout` option ran out.
+- `output-limit`: the captured output passed `max_output`. The output captured so far is lost.
+- `pipe-open-after-exit`: a background process that the program started kept the output open for a quarter of a second after the program exited.
 
-Once the program itself has exited, Fino does not stop the processes that it left in the background, whichever of these errors is raised. `process.shell(ctx, "sleep 60 & exit 0", nil, {timeout = 0.1})` raises `timeout`, and the `sleep` runs on. End the command with `wait` to keep the program alive until its background processes finish. Then a timeout stops them too.
+After any of these errors except `spawn`, Fino has killed the program and every process in its group, also when the program itself had exited. After a call that returns a result, a process that the program left in the background keeps running. To start such a process, send its output elsewhere: `process.shell(ctx, "sleep 60 >/dev/null 2>&1 &")`.
+
+When Fino itself ends during the call, through Ctrl-C, SIGTERM or, on macOS and Linux, SIGKILL, the program and its group are killed too.
 
 A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
@@ -82,7 +84,7 @@ IT'S SAFE; REALLY
 
 Starts a program and returns at once with a `Child`, so that the script can write to it and read from it while it runs. All three standard streams are pipes.
 
-The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and every process in its group. Call `child.wait()` first to let the child finish. After `child.wait()` has returned, Fino kills nothing: a background process that the child left behind keeps running. Read both output streams of a program that writes a lot, because a full pipe stops it.
+The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and every process in its group. On macOS and Linux that also happens when Fino itself is killed. Call `child.wait()` first to let the child finish. After `child.wait()` has returned, Fino kills nothing: a background process that the child left behind keeps running. Read both output streams of a program that writes a lot, because a full pipe stops it.
 
 ```luau platforms=unix reason="Fino starts no programs on Windows"
 --!strict
