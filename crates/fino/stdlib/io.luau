@@ -17,12 +17,15 @@ return {
         if type(limit) ~= "number" or not (limit >= 0 and limit % 1 == 0) then
             error("io.read_all: max_bytes must be a whole number, zero or greater", 2)
         end
-        local read = assert(ctx.io.read, "host does not provide byte input")
+        -- The CLI also takes the limit. It then returns all the input at once, and
+        -- `true`, so that it can keep the input when a time limit ends the call.
+        local read: (number, number) -> (string?, boolean?) =
+            assert(ctx.io.read, "host does not provide byte input") :: any
         local parts: {string} = {}
         local size = 0
         while true do
             -- One byte over the limit is enough to tell that there is more.
-            local part = read(math.min(CHUNK, limit - size + 1))
+            local part, ended = read(math.min(CHUNK, limit - size + 1), limit - size)
             if part == nil then
                 return table.concat(parts)
             end
@@ -31,6 +34,9 @@ return {
                 error(`io.read_all: the input is larger than {limit} bytes`, 2)
             end
             table.insert(parts, part)
+            if ended == true then
+                return table.concat(parts)
+            end
         end
     end,
     read_line = function(ctx: types.InputContext): string?

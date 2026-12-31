@@ -74,6 +74,13 @@ impl std::error::Error for DeadlineExceeded {}
 struct Deadline {
     at: Instant,
     delivered: Cell<Option<Instant>>,
+    // Input was handed to the script before the deadline, and an error could
+    // lose it. The first safepoint after the deadline then starts the interval
+    // below instead of raising, and a body that returns before the expiry is
+    // raised returns its values.
+    handed: Cell<bool>,
+    // The deadline of the caller, which is the later one.
+    parent: Option<Rc<Deadline>>,
 }
 
 impl Deadline {
@@ -90,6 +97,10 @@ impl Deadline {
         if hook || last.is_none() {
             self.delivered.set(Some(now));
         }
+        if hook && last.is_none() && self.handed.get() {
+            return false;
+        }
+        self.handed.set(false);
         true
     }
 }
@@ -202,6 +213,36 @@ impl InterruptHandle {
         })
     }
 
+    /// Say that a read took input that is lost unless the script receives it.
+    /// The call that read it has checked the deadline. When the deadline passes
+    /// later, Luau code gets [`DEADLINE_HOOK_INTERVAL`] from its next safepoint
+    /// to store or return the input. A native check still raises at once.
+    #[doc(hidden)]
+    pub fn hand_over() {
+        ACTIVE.with_borrow(|active| {
+            let mut next = active.as_ref().and_then(|active| active.deadline.as_ref());
+            while let Some(deadline) = next {
+                deadline.handed.set(true);
+                next = deadline.parent.as_ref();
+            }
+        });
+    }
+
+    /// Check the deadline of an operation that has its result.
+    fn check_returned() -> mlua::Result<()> {
+        let handed = ACTIVE.with_borrow(|active| {
+            active
+                .as_ref()
+                .and_then(|active| active.deadline.as_deref())
+                .is_some_and(|deadline| deadline.handed.get())
+        });
+        if handed {
+            Ok(())
+        } else {
+            Self::check_deadline(false)
+        }
+    }
+
     fn check_deadline(hook: bool) -> mlua::Result<()> {
         let expired = ACTIVE.with_borrow(|active| {
             active
@@ -266,14 +307,18 @@ impl InterruptHandle {
 
     /// Check a script's exit, interruption and the caller's deadline in a cooperative callback.
     pub fn check(&self) -> mlua::Result<()> {
+        self.check_requests()?;
+        Self::check_deadline(false)
+    }
+
+    fn check_requests(&self) -> mlua::Result<()> {
         self.check_exit()?;
         let state = self.0.active.load(Ordering::Acquire);
         if state & REQUESTED != 0 {
             self.take_pending(state);
-            Err(mlua::Error::external(Interrupted))
-        } else {
-            Self::check_deadline(false)
+            return Err(mlua::Error::external(Interrupted));
         }
+        Ok(())
     }
 
     /// Connect this handle to an owned VM. An embedding application can keep
@@ -445,6 +490,8 @@ impl InterruptHandle {
                     Some(Rc::new(Deadline {
                         at,
                         delivered: Cell::new(None),
+                        handed: Cell::new(false),
+                        parent: inherited,
                     }))
                 }
                 _ => inherited,
@@ -475,7 +522,8 @@ struct Operation {
 impl Operation {
     fn finish(&self) -> mlua::Result<()> {
         if !self.owns {
-            return self.handle.check();
+            self.handle.check_requests()?;
+            return InterruptHandle::check_returned();
         }
         // Settle the last request and close the signal handler's active
         // operation in one step. Drop releases ownership afterward.
@@ -483,7 +531,7 @@ impl Operation {
         if state & REQUESTED != 0 {
             return Err(mlua::Error::external(Interrupted));
         }
-        InterruptHandle::check_deadline(false)
+        InterruptHandle::check_returned()
     }
 }
 
@@ -913,6 +961,8 @@ mod tests {
         let deadline = Deadline {
             at,
             delivered: Cell::new(None),
+            handed: Cell::new(false),
+            parent: None,
         };
         assert!(deadline.expired_at(at, true));
         assert!(!deadline.expired_at(at, true));
@@ -926,6 +976,52 @@ mod tests {
         assert!(error.downcast_ref::<DeadlineExceeded>().is_some());
         drop(operation);
         assert!(matches!(handle.hook(&lua), Ok(mlua::VmState::Continue)));
+    }
+
+    #[test]
+    fn input_handed_over_in_time_reaches_the_script_after_the_deadline() -> mlua::Result<()> {
+        let at = Instant::now();
+        let deadline = Deadline {
+            at,
+            delivered: Cell::new(None),
+            handed: Cell::new(true),
+            parent: None,
+        };
+        // The interval starts at the first safepoint, however late it is.
+        let first = at + DEADLINE_HOOK_INTERVAL * 10;
+        assert!(!deadline.expired_at(first, true));
+        assert!(!deadline.expired_at(first + DEADLINE_HOOK_INTERVAL / 2, true));
+        assert!(deadline.handed.get());
+        assert!(deadline.expired_at(first + DEADLINE_HOOK_INTERVAL, true));
+        assert!(!deadline.handed.get());
+
+        // A native check after the deadline raises, and the body is then late.
+        deadline.handed.set(true);
+        assert!(deadline.expired_at(first, false));
+        assert!(!deadline.handed.get());
+
+        let handle = InterruptHandle::default();
+        let late = |hand_over: bool| {
+            let soon = Instant::now() + Duration::from_millis(20);
+            // Both deadlines have passed when the body returns.
+            handle.run_until(soon + Duration::from_millis(1), || {
+                handle.run_until(soon, || {
+                    if hand_over {
+                        InterruptHandle::hand_over();
+                    }
+                    thread::sleep(Duration::from_millis(40));
+                    Ok("input")
+                })
+            })
+        };
+        assert_eq!(late(true)?, "input");
+        assert!(
+            late(false)
+                .unwrap_err()
+                .downcast_ref::<DeadlineExceeded>()
+                .is_some()
+        );
+        Ok(())
     }
 
     #[test]
