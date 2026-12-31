@@ -160,7 +160,7 @@ print(regex.replace_all(DATE, "due 2026-12-30", "${day}.${month}.${year}"))
 print(regex.replace_all([[(\w+)@(\w+)]], "ada@home, bob@work", "$2:$1"))
 print(regex.replace_all([[\d+]], "tea 3, cake 5", "$$$0"))
 
-print(regex.replace_all([[\b[a-z]]], "green tea", function(match)
+print(regex.replace_all([=[\b[a-z]]=], "green tea", function(match)
     return string.upper(match.text)
 end))
 
