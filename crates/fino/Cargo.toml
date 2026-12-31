@@ -45,7 +45,8 @@ reqwest = { version = "0.13", default-features = false, optional = true }
 rusqlite = { version = "0.43", default-features = false, features = ["backup", "bundled", "hooks"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustyline = { version = "19.0", default-features = false }
-saphyr-parser = "0.4"
+# `yaml.decode` counts tokens by the calls that this version makes (`src/yaml/input.rs`).
+saphyr-parser = "=0.4.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.10"

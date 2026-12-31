@@ -39,7 +39,7 @@ Add a feature with `--features lua-conversion`. Leave the default ones out with 
 
 ## Archives
 
-The planned 0.1.0 archives target macOS 15 arm64 and Ubuntu 24.04 Linux x86-64 with the `mcp,sqlite` features. Public hosted qualification and reviewed archives are pending. [Archive install instructions](../../release/QUICKSTART.md) · [Local release rehearsal](../../release/README.md#local-rehearsal)
+The planned 0.1.0 archives target macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer, both with the `mcp,sqlite` features. Public hosted qualification and reviewed archives are pending. [Archive install instructions](../../release/QUICKSTART.md) · [Local release rehearsal](../../release/README.md#local-rehearsal)
 
 ## Platforms
 
