@@ -1,6 +1,6 @@
 # Luau agent providers
 
-[agent.luau](../crates/fino/examples/agent-runner/agent.luau) defines the script-facing types for one-shot runs and resident sessions. It is a file beside the [agent runner](../crates/fino/examples/agent-runner/README.md) and does not ship in Fino. Copy it into your project and load it by path, as in `local agent = require("./agent")`. To run agent operations, the caller supplies an `agent.Provider` in its context. `agent.connect(ctx)` returns that capability or raises an error when the host has omitted it. Fino's standard context supplies no agent provider.
+[agent.luau](../crates/fino/examples/agent-runner/agent.luau) defines the script-facing types for one-shot runs and resident sessions. It is a file beside the [agent runner](../crates/fino/examples/agent-runner/README.md) and does not ship in Fino. Copy it into your project and load it by path, as in `local agent = require("./agent")`. To run agent operations, the caller supplies an `agent.Provider` in its context. `agent.connect(ctx)` returns that capability or raises an error when the host has omitted it. Fino's standard context supplies no agent provider, so a strict script passes its context with a cast: `agent.connect(ctx :: agent.Context)`.
 
 The runner starts one turn and defines its own request and result types.
 
@@ -19,9 +19,9 @@ The request carries an optional provider-local profile name. A follow-up carries
 
 ## Event journal
 
-Start with cursor `0` and pass the returned cursor to the next `read_events(run_id, cursor)`. A page contains one run's events in ascending sequence order. The cursor is the sequence of the last returned event, or the supplied cursor for an empty page. Pages are bounded and reads leave earlier events available for replay. Keep the cursor alongside its run ID. An empty page can mean the run is still active. Reading an unknown run or an invalid cursor raises an error.
+Start with cursor `0` and pass the returned cursor to the next `read_events(run_id, cursor)`. A page contains one run's events in ascending sequence order. The cursor is the sequence of the last returned event, or the supplied cursor for an empty page. The first event has sequence 1. Pages are bounded and reads leave earlier events available for replay. Keep the cursor alongside its run ID. An empty page can mean the run is still active. Reading an unknown run or an invalid cursor raises an error.
 
-Events distinguish start, text deltas, tool call phases, and a single finished outcome. The finished event settles the run with a succeeded, failed, or cancelled outcome. An interrupt acknowledgement means the request was accepted. The session stays busy until the provider records settlement. A later turn uses a new run ID, so interrupting an old run cannot stop it. A provider instance owns its journal lifetime and assigns IDs without reuse.
+Events distinguish start, text deltas, tool call phases, and a single finished outcome. The `started` and `completed` events of one tool call share a `call_id`. The finished event settles the run with a succeeded, failed, or cancelled outcome. An interrupt acknowledgement means the request was accepted. The session stays busy until the provider records settlement. A later turn uses a new run ID, so interrupting an old run cannot stop it. The events of a released session stay readable. A provider instance owns its journal lifetime and assigns IDs without reuse.
 
 ## Deterministic fixture
 
