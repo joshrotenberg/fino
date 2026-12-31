@@ -27,13 +27,47 @@ A whole number in that range is always stored as INTEGER, also `2.0`, so `SELECT
 Some limits apply to every connection:
 
 - One call runs one statement. Two statements in one string raise an error.
-- `PRAGMA`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `ATTACH`, `DETACH`, `VACUUM` and `load_extension` raise an error. The `pragma_` functions, such as `pragma_table_info`, do too. Use `transaction` for transactions, `user_version` and `set_journal_mode` for these two settings, and read `sqlite_schema` to list tables.
+- `PRAGMA`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `ATTACH`, `DETACH`, `VACUUM` and the functions `load_extension` and `fts3_tokenizer` raise an error. The `pragma_` functions, such as `pragma_table_info`, do too. Use `transaction` for transactions, `user_version` and `set_journal_mode` for these two settings, and read `sqlite_schema` to list tables.
 - `INSERT`, `UPDATE` and `DELETE` with `RETURNING` run through `query`, which returns the rows. `execute` takes only statements without rows.
 - Foreign keys are enforced.
 - One statement takes at most 32766 parameters, and one string or blob holds at most 1000000000 bytes.
 - When another connection holds a lock, a statement waits up to 5 seconds and then raises `database is locked`. SQLite does not always wait: a transaction that has read and then writes, and `set_journal_mode`, can raise it at once. `busy_timeout` in `sqlite.OpenOptions` changes this time. The whole script waits, including other tasks. `sqlite.failure` recognises the error.
 - `task.with_timeout` stops a statement that runs too long and a wait for a lock.
 - `scope.wait` from `task.scope` raises an error inside the callbacks of this module.
+
+For full-text search, create a table with `CREATE VIRTUAL TABLE pages USING fts5(title, body)`, fill it with `INSERT`, and search it with `MATCH`. `ORDER BY rank` puts the best match first, and `snippet` cuts out the part that matches. The text after `MATCH` is a small language in which `-`, `*` and `"` have a meaning, so put user input in double quotes and double the quotes inside it. For the id of a new row use `SELECT last_insert_rowid()`, because `RETURNING rowid` gives `-1` for these tables. FTS4, FTS3 and R*Tree tables work too. The internal tables, such as `pages_data`, cannot be changed directly.
+
+Example (needs a build with the `sqlite` feature):
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local function quote(word: string): string
+    return '"' .. string.gsub(word, '"', '""') .. '"'
+end
+
+sqlite.with_open(ctx, ":memory:", function(db)
+    db:execute("CREATE VIRTUAL TABLE pages USING fts5(title, body)")
+    db:execute("INSERT INTO pages VALUES ('Tea', 'Boil water, then add the tea.'), ('Mugs', 'Wash with hot water.')")
+    local found = db:query([[
+        SELECT title, snippet(pages, 1, '[', ']', '...', 4) AS part
+        FROM pages WHERE pages MATCH ? ORDER BY rank
+    ]], {quote("tea")})
+    for _, page in sqlite.records(found) do
+        print(page.title, page.part)
+    end
+end)
+```
+
+Output:
+
+```text
+Tea	...then add the [tea].
+```
 
 - [`sqlite.null`](#sqlitenull): Stands for SQL `NULL` in parameters.
 - [`sqlite.integer`](#sqliteinteger): Returns a parameter for a whole number of up to 64 bits, written as decimal text.
@@ -639,7 +673,7 @@ Type name in a script: `sqlite.Transaction`.
 
 It also has every member of `Statements`.
 
-- `read Transaction:execute_many(sql: string, rows: {{Value}}): number`: runs one statement once for each array of parameters in `rows`, and returns the total number of changed rows. Unlike `execute`, the total includes rows changed by triggers and foreign keys. An empty `rows` changes nothing and returns `0`. When one row fails, it raises an error. Let the error leave the callback to undo the earlier rows too.
+- `read Transaction:execute_many(sql: string, rows: {{Value}}): number`: runs one statement once for each array of parameters in `rows`, and returns the total number of changed rows. Unlike `execute`, the total includes rows changed by triggers and foreign keys, and those in the internal tables of a full-text or R*Tree table. An empty `rows` changes nothing and returns `0`. When one row fails, it raises an error. Let the error leave the callback to undo the earlier rows too.
 - `read Transaction:user_version(): number`: returns the schema version, as `Connection.user_version` does.
 - `read Transaction:set_user_version(version: number): ()`: sets the schema version to a whole number from -2147483648 to 2147483647. It is saved or undone with the rest of the transaction.
 

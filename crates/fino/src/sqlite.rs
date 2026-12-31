@@ -10,7 +10,7 @@ use std::{
     str,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -86,7 +86,7 @@ fn bounded_busy_handler(budget: Duration) -> impl FnMut(i32) -> bool + Send + 's
 
 struct Database {
     connection: Connection,
-    script: Arc<AtomicBool>,
+    script: Arc<ScriptState>,
     /// The callback of `db:transaction` runs. SQLite's own state is not enough:
     /// it can roll the transaction back while the callback goes on.
     in_transaction: Cell<bool>,
@@ -133,28 +133,14 @@ impl Database {
             .set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
             .map_err(Error::external)?;
 
-        let script = Arc::new(AtomicBool::new(false));
+        let script = Arc::new(ScriptState::default());
         let authorizing = Arc::clone(&script);
         connection
             .authorizer(Some(move |context: AuthContext<'_>| {
-                let denied = match context.action {
-                    AuthAction::Transaction { .. }
-                    | AuthAction::Savepoint { .. }
-                    | AuthAction::Attach { .. }
-                    | AuthAction::Detach { .. }
-                    | AuthAction::Pragma { .. }
-                    // For a bound ATTACH filename, SQLite supplies a null argument
-                    // and rusqlite reports an Unknown action rather than Attach.
-                    | AuthAction::Unknown { .. } => true,
-                    AuthAction::Function { function_name } => {
-                        function_name.eq_ignore_ascii_case("load_extension")
-                    }
-                    _ => false,
-                };
-                if denied && authorizing.load(Ordering::Relaxed) {
-                    Authorization::Deny
-                } else {
+                if authorizing.allows(&context) {
                     Authorization::Allow
+                } else {
+                    Authorization::Deny
                 }
             }))
             .map_err(Error::external)?;
@@ -162,9 +148,7 @@ impl Database {
         connection
             .progress_handler(
                 1000,
-                Some(move || {
-                    progressing.load(Ordering::Relaxed) && InterruptHandle::check_active().is_err()
-                }),
+                Some(move || progressing.is_active() && InterruptHandle::check_active().is_err()),
             )
             .map_err(Error::external)?;
         Ok(Self {
@@ -211,19 +195,92 @@ impl Drop for InTransaction<'_> {
     }
 }
 
-struct ScriptStatement<'a>(&'a AtomicBool);
+/// Which SQL the authorizer sees. SQLite calls it when it compiles a
+/// statement. The text of a script is compiled in `PREPARING`. What a virtual
+/// table compiles for its own use while the script's statement runs comes in
+/// `RUNNING`.
+#[derive(Default)]
+struct ScriptState {
+    phase: AtomicU8,
+    /// A statement on this connection named `pragma_page_size`. That function
+    /// runs `PRAGMA page_size` in the same form as a virtual table does. The
+    /// flag stays set, because FTS5 keeps its statements between calls.
+    names_page_size: AtomicBool,
+}
+
+const HOST: u8 = 0;
+const PREPARING: u8 = 1;
+const RUNNING: u8 = 2;
+
+impl ScriptState {
+    fn is_active(&self) -> bool {
+        self.phase.load(Ordering::Relaxed) != HOST
+    }
+
+    fn allows(&self, context: &AuthContext<'_>) -> bool {
+        if !self.is_active() {
+            return true;
+        }
+        match context.action {
+            // FTS5 reads the data version to see whether another connection
+            // changed its index. R*Tree, FTS3 and FTS4 read the page size to
+            // choose the size of their nodes. Neither read changes anything.
+            // They name the schema, which `pragma_data_version` cannot do.
+            AuthAction::Pragma {
+                pragma_name: name @ ("data_version" | "page_size"),
+                pragma_value: None,
+            } => {
+                context.database_name.is_some()
+                    && self.phase.load(Ordering::Relaxed) == RUNNING
+                    && (name == "data_version" || !self.names_page_size.load(Ordering::Relaxed))
+            }
+            AuthAction::Transaction { .. }
+            | AuthAction::Savepoint { .. }
+            | AuthAction::Attach { .. }
+            | AuthAction::Detach { .. }
+            | AuthAction::Pragma { .. }
+            // For a bound ATTACH filename, SQLite supplies a null argument
+            // and rusqlite reports an Unknown action rather than Attach.
+            | AuthAction::Unknown { .. } => false,
+            // `fts3_tokenizer` takes and returns native addresses.
+            AuthAction::Function { function_name } => !["load_extension", "fts3_tokenizer"]
+                .iter()
+                .any(|refused| function_name.eq_ignore_ascii_case(refused)),
+            AuthAction::Read { table_name, .. } => {
+                if table_name.eq_ignore_ascii_case("pragma_page_size") {
+                    self.names_page_size.store(true, Ordering::Relaxed);
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+}
+
+/// Marks a phase of a script's statement until it drops.
+struct ScriptStatement<'a>(&'a ScriptState);
 
 impl<'a> ScriptStatement<'a> {
-    fn enter(script: &'a AtomicBool) -> mlua::Result<Self> {
+    /// Compile the text of a script.
+    fn prepare(script: &'a ScriptState) -> mlua::Result<Self> {
+        Self::enter(script, PREPARING)
+    }
+
+    /// Run the statement that was compiled last.
+    fn run(script: &'a ScriptState) -> mlua::Result<Self> {
+        Self::enter(script, RUNNING)
+    }
+
+    fn enter(script: &'a ScriptState, phase: u8) -> mlua::Result<Self> {
         InterruptHandle::check_active()?;
-        script.store(true, Ordering::Relaxed);
+        script.phase.store(phase, Ordering::Relaxed);
         Ok(Self(script))
     }
 }
 
 impl Drop for ScriptStatement<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Relaxed);
+        self.0.phase.store(HOST, Ordering::Relaxed);
     }
 }
 
@@ -579,7 +636,12 @@ fn counts_rows(keyword: &str) -> bool {
         .any(|counted| keyword.eq_ignore_ascii_case(counted))
 }
 
-fn prepare_execute<'a>(connection: &'a Connection, sql: &str) -> mlua::Result<Statement<'a>> {
+fn prepare_execute<'a>(
+    connection: &'a Connection,
+    script: &ScriptState,
+    sql: &str,
+) -> mlua::Result<Statement<'a>> {
+    let _guard = ScriptStatement::prepare(script)?;
     check_statement(sql)?;
     let statement = sql_result(connection.prepare(sql))?;
     if statement.column_count() != 0 {
@@ -597,12 +659,13 @@ fn execute_bound(statement: &mut Statement<'_>, args: Option<Table>) -> mlua::Re
 
 fn execute(
     connection: &Connection,
-    script: &AtomicBool,
+    script: &ScriptState,
     sql: &str,
     args: Option<Table>,
 ) -> mlua::Result<usize> {
-    let _guard = ScriptStatement::enter(script)?;
-    let changed = execute_bound(&mut prepare_execute(connection, sql)?, args)?;
+    let mut statement = prepare_execute(connection, script, sql)?;
+    let _guard = ScriptStatement::run(script)?;
+    let changed = execute_bound(&mut statement, args)?;
     Ok(if counts_rows(check_statement(sql)?) {
         changed
     } else {
@@ -612,17 +675,17 @@ fn execute(
 
 fn execute_many(
     connection: &Connection,
-    script: &AtomicBool,
+    script: &ScriptState,
     sql: &str,
     rows: Table,
 ) -> mlua::Result<u64> {
-    let _guard = ScriptStatement::enter(script)?;
     let invalid =
         || Error::runtime("SQLite execute_many expects a dense array of parameter arrays");
     let count = rows.raw_len();
     check_array_keys(&rows, count, invalid)?;
 
-    let mut statement = prepare_execute(connection, sql)?;
+    let mut statement = prepare_execute(connection, script, sql)?;
+    let _guard = ScriptStatement::run(script)?;
     // SQLite leaves its per-statement DML count unchanged after a statement
     // such as CREATE INDEX. The connection total gives this batch its own count.
     let before = connection.total_changes();
@@ -713,13 +776,13 @@ impl<'a> StatementWrite<'a> {
 fn query(
     lua: &Lua,
     connection: &Connection,
-    script: &AtomicBool,
+    script: &ScriptState,
     sql: &str,
     args: Option<Table>,
     access: Access,
 ) -> mlua::Result<Table> {
     let mut statement = {
-        let _guard = ScriptStatement::enter(script)?;
+        let _guard = ScriptStatement::prepare(script)?;
         check_statement(sql)?;
         sql_result(connection.prepare(sql))?
     };
@@ -740,7 +803,7 @@ fn query(
         .then(|| StatementWrite::begin(connection))
         .transpose()?;
     let result = {
-        let _guard = ScriptStatement::enter(script)?;
+        let _guard = ScriptStatement::run(script)?;
         read_rows(lua, &mut statement, params)?
     };
     if let Some(write) = write {

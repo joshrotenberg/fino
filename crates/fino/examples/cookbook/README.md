@@ -128,6 +128,7 @@ For wrong usage, a script says what is wrong on stderr, without a stack tracebac
 | Script | What it does | Command | Replaces |
 | --- | --- | --- | --- |
 | [csv-to-sqlite](csv-to-sqlite.luau) | Load a CSV file with a header into a new SQLite table. | `fino csv-to-sqlite.luau CSV DATABASE TABLE` | `sqlite3 shop.db '.import --csv items.csv items'` (shell) |
+| [markdown-search](markdown-search.luau) | Search the Markdown files below a directory for words, and print the best matches first. | `fino markdown-search.luau DIRECTORY WORD...` | `grep -rilw --include='*.md' WORD notes` (shell), which does not rank the files |
 | [sqlite-counter](sqlite-counter.luau) | Keep state between runs: count how often each name has been seen. | `fino sqlite-counter.luau DATABASE NAME` | `sqlite3 visits.db "INSERT ... ON CONFLICT DO UPDATE ..."` (shell) |
 | [sqlite-migrate](sqlite-migrate.luau) | Apply numbered .sql files to a SQLite database, each one once and in order. | `fino sqlite-migrate.luau DATABASE DIRECTORY` | `for f in migrations/*.sql; do sqlite3 app.db < "$f"; done` (shell) |
 | [sqlite-query](sqlite-query.luau) | Run a query on a SQLite database and print the rows as an aligned table. | `fino sqlite-query.luau DATABASE SQL [VALUE ...]` | `sqlite3 -header -column shop.db 'SELECT * FROM items'` (shell) |

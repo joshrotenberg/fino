@@ -38,6 +38,46 @@ The same strict Luau fixture runs against in-memory and file-backed databases fr
 
 [Luau fixture](../crates/fino/examples/sqlite.luau) · [Tests](../crates/fino/tests/sqlite.rs) · [Networking and data epic #10](https://github.com/joshrotenberg/fino/issues/10)
 
+## Search text
+
+SQLite's FTS5, FTS4, FTS3 and R*Tree modules are part of Fino. Their tables can be created, written, searched, renamed and dropped, inside and outside a transaction. `with_read_only` and `with_snapshot` can search them. External content tables, `fts5vocab` and the FTS5 commands such as `rebuild`, `optimize`, `integrity-check` and `delete-all` work as [SQLite describes them](https://www.sqlite.org/fts5.html).
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+sqlite.with_open(ctx, "notes.db", function(db)
+    db:execute("CREATE VIRTUAL TABLE notes USING fts5(title, body, tokenize = 'porter unicode61')")
+    db:execute("INSERT INTO notes VALUES ('Release', 'Run every test before a release.'), ('Garden', 'Water the tomatoes.')")
+end)
+sqlite.with_read_only(ctx, "notes.db", function(db)
+    local found = db:query([[
+        SELECT title, highlight(notes, 1, '[', ']') AS body
+        FROM notes WHERE notes MATCH ? ORDER BY rank
+    ]], {'"running" "tests"'})
+    for _, note in sqlite.records(found) do
+        print(note.title, note.body)
+    end
+end)
+```
+
+<!-- sample: output -->
+
+```text
+Release	[Run] every [test] before a release.
+```
+
+- `db:execute` returns the rows of the table itself. The total of `tx:execute_many` also includes the internal tables of the index. A command such as `INSERT INTO notes (notes) VALUES ('rebuild')` counts as one row.
+- `RETURNING rowid` gives `-1`, as [SQLite documents](https://www.sqlite.org/lang_returning.html). Use `SELECT last_insert_rowid()`.
+- The modules read `PRAGMA data_version` and `PRAGMA page_size` for their own use, and Fino allows that. The same PRAGMAs, and the `pragma_` functions, are refused in the SQL of a script. After a statement that names `pragma_page_size`, R*Tree tables can no longer be created on that connection.
+- `SELECT optimize(t)` of FTS3 and FTS4 raises `authorization denied`, because it opens a savepoint. `INSERT INTO t (t) VALUES ('optimize')` does the same work.
+- The SQL function `fts3_tokenizer` is refused, because it takes a native address. The built-in tokenizers work.
+
+The cookbook script [markdown-search](../crates/fino/examples/cookbook/markdown-search.luau) searches a directory of Markdown files.
+
 ## Share a database file with other processes
 
 Another connection can hold a lock the script needs. Three parts of the API cover that case.
