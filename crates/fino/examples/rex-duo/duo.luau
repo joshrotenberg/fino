@@ -11,7 +11,7 @@ local ctx, argv = host.arguments(...)
 local directory = argv[1]
 local subject = argv[2]
 local limit = tonumber(argv[3] or "1800")
-if directory == nil or subject == nil or tonumber(subject) ~= nil or limit == nil or #argv > 3 then
+if directory == nil or subject == nil or subject == "" or limit == nil or #argv > 3 then
     error("usage: fino duo.luau DIRECTORY WHAT [SECONDS], where WHAT is such as 'the last commit'", 0)
 end
 
@@ -38,31 +38,37 @@ task.scope(ctx, function(scope)
     local session = rex.open(ctx, scope, {cwd = directory, command = {"claude", job("claude", "correctness")}})
     local other = session.split({cwd = directory, command = {"codex", job("codex", "missing tests")}})
     local names: {[string]: string} = {[session.first] = "claude", [other] = "codex"}
-    local started: {[string]: boolean} = {}
+    local busy: {[string]: boolean} = {}
     io.write_line(ctx, `open in Rex: {session.id}`)
 
     local deadline = os.clock() + limit
     while next(names) ~= nil do
         local event = session.wait(math.max(0, deadline - os.clock()), function(event)
             if event.state == "working" then
-                started[event.block] = true
+                busy[event.block] = true
                 return false
             end
-            -- An agent is also idle before it starts.
-            return names[event.block] ~= nil and (event.state ~= "idle" or started[event.block] == true)
+            -- An agent is also idle before it starts, and after it is done.
+            return names[event.block] ~= nil and (event.state ~= "idle" or busy[event.block] == true)
         end)
         if event == nil then
             for _, name in names do
-                io.write_line(ctx, `{name}: no answer in {limit} seconds`)
+                if fs.metadata(ctx, answer(name)) ~= nil then
+                    io.write_line(ctx, `{name}: not finished in {limit} seconds. Its answer so far:`)
+                    io.write_line(ctx, fs.read(ctx, answer(name)))
+                else
+                    io.write_line(ctx, `{name}: no answer in {limit} seconds`)
+                end
             end
             break
         end
+        busy[event.block] = false
         local name = names[event.block]
+        local found = fs.metadata(ctx, answer(name)) ~= nil
         if event.state == "blocked" then
             io.write_line(ctx, `{name} needs you: {event.kind or "input"} {event.message or ""}`)
-        elseif event.state == "exited" or event.state == "done" and fs.metadata(ctx, answer(name)) ~= nil then
+        elseif event.state == "exited" or found and event.state ~= "error" then
             names[event.block] = nil
-            local found = fs.metadata(ctx, answer(name)) ~= nil
             io.write_line(ctx, `{name}: {event.state}{if found then "" else ", and it wrote no answer"}`)
             if found then
                 io.write_line(ctx, fs.read(ctx, answer(name)))
@@ -70,7 +76,7 @@ task.scope(ctx, function(scope)
         else
             -- It can go on, by itself or with your help.
             local message = if event.message ~= nil then `: {event.message}` else ""
-            io.write_line(ctx, `{name}: {event.state}, and no answer yet{message}`)
+            io.write_line(ctx, `{name}: {event.state}, and not finished{message}`)
         end
     end
     session.detach()

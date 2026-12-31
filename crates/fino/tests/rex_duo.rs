@@ -168,11 +168,12 @@ rex report working
 rex report error "" "Limit reached"
 sleep 3
 rex report working
+rex report done
 rex report idle
 sleep 3
 rex report working
 echo "one bug" >.duo/claude-review.md
-rex report done
+rex report idle
 sleep 3"#,
     );
     desk.program("codex", "exit 4");
@@ -184,8 +185,32 @@ sleep 3"#,
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
         stdout.replace("codex: exited, and it wrote no answer\n", ""),
-        "open in Rex: session:0001\nclaude: error, and no answer yet: Limit reached\n\
-         claude: idle, and no answer yet\nclaude: done\none bug\n\n"
+        "open in Rex: session:0001\nclaude: error, and not finished: Limit reached\n\
+         claude: done, and not finished\nclaude: idle\none bug\n\n"
+    );
+}
+
+#[test]
+fn an_unfinished_answer_is_shown_when_the_time_is_up() {
+    let desk = Desk::new("0");
+    desk.program(
+        "claude",
+        r#"rex report working
+echo "half" >.duo/claude-review.md
+sleep 6"#,
+    );
+    desk.program("codex", "sleep 6");
+    let script = example().join("duo.luau");
+    let work = desk.dir.path().join("work");
+    let (script, work) = (script.to_str().unwrap(), work.to_str().unwrap());
+    let output = desk.fino(&[script, work, "the last commit", "2"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let claude = "claude: not finished in 2 seconds. Its answer so far:\nhalf\n\n";
+    assert!(stdout.contains(claude), "{stdout}");
+    assert!(
+        stdout.contains("codex: no answer in 2 seconds\n"),
+        "{stdout}"
     );
 }
 
@@ -193,7 +218,7 @@ sleep 3"#,
 fn a_run_without_something_to_review_is_refused() {
     let desk = Desk::new("0");
     let script = example().join("duo.luau");
-    for more in [&[][..], &["600"][..]] {
+    for more in [&[][..], &[""][..]] {
         let output = desk.fino(&[&[script.to_str().unwrap(), "."][..], more].concat());
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
