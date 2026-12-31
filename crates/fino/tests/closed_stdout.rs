@@ -98,6 +98,58 @@ fn scopes_release_what_they_own_before_the_quiet_end() {
     assert_eq!(fs::read_dir(dir.join("parent")).unwrap().count(), 0);
 }
 
+/// The end of a scope cannot remove a temporary directory that has become a file.
+#[cfg(unix)]
+#[test]
+fn a_failed_cleanup_is_still_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::create_dir(dir.join("parent")).unwrap();
+    let body = |write: &str| {
+        format!(
+            r#"task.scope(ctx, function(scope)
+                local path = fs.temp_dir(ctx, scope, "parent")
+                fs.rmdir(ctx, path)
+                fs.write(ctx, path, "")
+                {write}
+            end)"#
+        )
+    };
+    let assert_reported = |output: &Output, context: &str| {
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        for text in [
+            context,
+            "task scope cleanup failed (fs.temp_dir cleanup: ",
+            ") after this error",
+            // The text of the first error, which the system gives.
+            &io::Error::from_raw_os_error(libc::EPIPE).to_string(),
+        ] {
+            assert!(error.contains(text), "{text:?} is not in {error}");
+        }
+    };
+
+    let write = body(r#"io.write(ctx, "x")"#);
+    assert_reported(&script(dir, &write), "stdout: ");
+    // An outer scope that ends well does not hide it.
+    let nested = format!("task.scope(ctx, function() {write} end)");
+    assert_reported(&script(dir, &nested), "stdout: ");
+    // `print` raises an I/O error with `-e`.
+    let source = format!("{HEADER}{}", body(r#"print("x")"#));
+    assert_reported(&run(Path::new(FINO), dir, &["-e", &source]), "");
+    // The name of a project task alone is not a second failure.
+    fs::write(
+        dir.join("fino.toml"),
+        "version = 1\n[tasks.broken]\nfile = 'main.luau'\n[tasks.plain]\nfile = 'plain.luau'\n",
+    )
+    .unwrap();
+    let plain = format!(r#"{HEADER}io.write(ctx, "x")"#);
+    fs::write(dir.join("plain.luau"), plain).unwrap();
+    let task = |name| run(Path::new(FINO), dir, &["tasks", "run", name]);
+    assert_reported(&task("broken"), "project task \"broken\"");
+    assert_quiet(&task("plain"));
+}
+
 #[test]
 fn a_caught_write_and_a_print_let_the_script_go_on() {
     let dir = tempfile::tempdir().unwrap();

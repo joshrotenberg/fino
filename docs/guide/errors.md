@@ -308,7 +308,7 @@ line	1
 line	2
 ```
 
-- Scopes end as they do after any other error, so child processes and temporary directories are cleaned up.
+- Scopes end as they do after any other error: they stop their child processes and remove their temporary directories. If that clean-up fails, the script prints the message of both failures and ends with status 1.
 - `pcall` catches the error. Raise the same value again with `error(err, 0)` to end quietly after your own clean-up. An error with a new text is an ordinary failure with status 1.
 - `print` in a script file, a project task or an executable ignores a closed output, and the script goes on. With `fino -e`, with `-i` and in a file with a `#!` line that is not a project task, `print` raises the error too.
 - The output of Fino's own commands ends in the same way, as in `fino doc | head`.

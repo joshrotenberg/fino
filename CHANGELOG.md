@@ -66,7 +66,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - `http.listen` spends less CPU on each request. On a four-core Linux machine under `wrk -t2 -c8`, a short plaintext response takes about 8 microseconds of CPU, where it took 67, and the listener answers about 70,000 requests a second, where it answered 1,450. It keeps the strings of a request head of up to 1,024 bytes that arrives again, and every exchange still has its own `headers` table and rows.
 - A declared body over 1 MiB is refused with 413 before any of it is read.
 - A request whose handler drops it unanswered gets its 503, and a response whose writer is dropped ends, within a few seconds even when the script does nothing else. The listener runs Luau's collector in millisecond slices for an exchange that Luau has left untouched for a second or two, and ever more rarely for one that stays open.
-- An error from writing to a closed stdout that nothing catches ends `fino` with status 141 and no message, as in `fino doc | head`. It used to print `Broken pipe` with a traceback and exit with status 1. [Output into a program that stops early](docs/guide/errors.md#output-into-a-program-that-stops-early)
+- **Breaking:** an error from writing to a closed stdout that nothing catches ends `fino` with status 141 and no message, as in `fino doc | head`. It used to print `Broken pipe` with a traceback and exit with status 1. A caller that tested for either tests for status 141 instead, and a script that wants its own message or status catches the error. A failed clean-up of a scope is still reported, with status 1. [Output into a program that stops early](docs/guide/errors.md#output-into-a-program-that-stops-early)
 
 ### Fixed
 
