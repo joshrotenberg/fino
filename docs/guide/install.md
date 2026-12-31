@@ -1,5 +1,7 @@
 # Install Fino
 
+Fino is one executable. Take it from a release archive, or build it from a checkout of the repository.
+
 ## Install from an archive
 
 The [releases page](https://github.com/joshrotenberg/fino/releases) has an archive for each of these systems, with the `mcp` and `sqlite` features. If it has none for your system, [build from a checkout](#build-from-a-checkout).
