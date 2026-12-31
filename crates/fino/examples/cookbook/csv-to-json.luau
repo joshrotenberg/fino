@@ -14,15 +14,7 @@ local ctx, argv = host.arguments(...)
 
 if #argv ~= 1 then process.exit(ctx, 2, "usage: csv-to-json.luau FILE") end
 local file = argv[1]
--- Reads the rows, and fails when a quoted field is never closed and swallows the rest of the file.
-local function read_rows(file: string): {{string}}
-    local rows = csv.decode(fs.read(ctx, file) .. "\nEND\n")
-    if table.concat(table.remove(rows) or {}) ~= "END" then
-        error(`{file}: a quote opened in row {#rows + 1} is never closed`, 0)
-    end
-    return rows
-end
-local rows = read_rows(file)
+local rows = csv.decode(fs.read(ctx, file))
 local header = table.remove(rows, 1) or error(`{file}: no header row`, 0)
 for index, column in header do
     if table.find(header, column) ~= index then
