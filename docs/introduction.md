@@ -46,4 +46,4 @@ fino count.luau notes
 - The [module reference](reference/README.md) describes every function with its options, limits and errors. `fino doc fs` prints the page of a module in a terminal, and `fino doc fs.read` prints one entry.
 - [Check scripts](guide/checking.md), [test them](guide/testing.md), group them into [project tasks](guide/tasks.md) and [build one executable](guide/build.md).
 
-Fino's test suite runs or checks the examples in this book, except a few that need another program, an account, an optional feature or a long build. The installation commands are one of them. Fino is in development before its first release, so names can still change.
+Fino's test suite runs or checks the examples in this book, except a few that need another program, an account, an optional feature or a long build. The installation commands are one of them. Fino 0.1.0 is a preview, so names can still change.
