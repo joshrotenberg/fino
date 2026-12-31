@@ -12,15 +12,16 @@ To sleep, open a scope and call its `wait` function. The time is in seconds: `ta
 
 All tasks share one thread and take turns. A task runs until it waits or finishes, and only then can another task run. `scope.wait` gives the others a turn. So do the functions that take a `scope` and have to wait, such as `http.request`, and the functions of what they return, such as `child.wait` and `watch.next`. Everything else keeps every other task waiting until it returns: `io.read`, `io.read_line`, `process.run`, the functions in `fs`, a long calculation, and a `task.scope` inside another scope.
 
-Fino has no clean-up callbacks. What a scope owns, such as a child process, a connection or a temporary directory, is released when the scope ends, also after an error, a cancellation, a deadline or Ctrl-C. `scope.defer` is not a clean-up function: it starts a task on the next turn.
+Fino has no clean-up callbacks. What a scope owns, such as a child process, a connection or a temporary directory, is released when the scope ends, also after an error, a cancellation, a deadline, Ctrl-C or `SIGTERM`. `scope.defer` is not a clean-up function: it starts a task on the next turn.
 
 For clean-up of your own, put `pcall` around `task.scope` and write the clean-up after it. Code inside a task is not a safe place, because a cancelled task stops at its `wait` and never continues, even inside `pcall`. What the clean-up can use depends on what stopped the work:
 
 - After an error or a cancelled scope, everything works.
 - After a deadline, everything works outside the `task.with_timeout` call. Inside it, many functions raise the deadline error again, including `fs.remove_file`, `process.run` and a wait in a new `task.scope`.
 - After Ctrl-C on Unix, `print`, `io.write` and `fs.write` still work. Many other functions raise `evaluation interrupted` each time, including `fs.remove_file`, `fs.rmdir`, `process.run` and a wait in a new `task.scope`. Use `fs.temp_dir` or `fs.temp_file` for files that must not stay behind.
+- After `SIGTERM` on Unix, nothing of the script runs any more, code after `pcall` included. Only what scopes own is released.
 
-A script that is ended by another signal, such as `SIGTERM`, does no clean-up at all. Its temporary files stay.
+A script that is killed with `SIGKILL` does no clean-up. Its temporary files stay. On macOS and Linux its child processes are stopped.
 
 - [`task.scope`](#taskscope): Calls `body` with a new `Scope`, waits until the body and every task in the scope have finished, and returns `"completed"`.
 - [`task.with_timeout`](#taskwith_timeout): Calls `body` and returns what it returns, but raises `evaluation deadline exceeded` when `seconds` run out first.

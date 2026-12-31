@@ -1,15 +1,15 @@
 {
   "linked_archives": {
     "gcc-runtime-libraries": {
-      "version": "13.3.0",
+      "version": "11.4.0",
       "targets": [
         "linux-x86_64"
       ],
       "license": "GPL-3.0-or-later WITH GCC-exception-3.1, with the permissive notices in the texts",
-      "source_url": "https://launchpad.net/ubuntu/+source/gcc-13",
+      "source_url": "https://launchpad.net/ubuntu/+source/gcc-11",
       "reader_note": "The executable contains parts of libstdc++ and libgcc_eh. The GCC Runtime Library Exception allows that in a program under other terms.",
       "context": [
-        "crates/fino/build.rs links libstdc++.a and libgcc_eh.a from the Ubuntu 24.04 compiler packages into the fino binary. The texts come from the GCC 13.3.0 release tag that those packages are built from.",
+        "crates/fino/build.rs links libstdc++.a and libgcc_eh.a from the Ubuntu 22.04 compiler packages into the fino binary. The texts come from the GCC 11.4.0 release tag that those packages are built from.",
         "The linked libstdc++ members are listed in native-evidence.md. They leave out the members with fast_float and Ryu, which have terms of their own. cp-demangle.o comes from libiberty, whose file header allows linking it into any program without restriction."
       ]
     }
