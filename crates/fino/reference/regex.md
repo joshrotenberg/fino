@@ -1,12 +1,13 @@
-Search text with regular expressions.
+Search and replace text with regular expressions.
 
-The module has one function, which finds the first match. It does not return capture groups, find all matches, replace or split.
+`find` returns the first match, `find_all` returns every match, and `replace_all` replaces every match. A match holds the text of its capture groups, by number and by name.
 
 Patterns use the syntax of the Rust [`regex`](https://docs.rs/regex/1/regex/#syntax) crate:
 
 - Characters: `.`, classes such as `[a-z]` and `[^0-9]`, `\d`, `\w`, `\s` and their opposites `\D`, `\W`, `\S`, and Unicode classes such as `\p{Greek}`.
 - Repetition: `*`, `+`, `?`, `{2}`, `{2,}` and `{2,5}`. Each takes as much as it can. Add `?`, as in `.*?`, to take as little as it can.
-- Alternatives and groups: `a|b`, `(...)` and `(?:...)`. The first alternative that matches wins, not the longest.
+- Alternatives: `a|b`. The first alternative that matches wins, not the longest.
+- Groups: `(...)` captures the text it matches, `(?<name>...)` also gives the group a name, and `(?:...)` only groups. Groups are numbered from 1 by their opening parentheses.
 - Positions: `^` and `$` for the start and end of the text, and `\b` for a word boundary.
 - Flags: `(?i)` ignores case, `(?m)` lets `^` and `$` match at each line, `(?s)` lets `.` match a line break, and `(?x)` ignores spaces and comments in the pattern.
 
@@ -18,7 +19,7 @@ Write a pattern as `[[\d+]]`, because a backslash in a quoted Luau string starts
 
 Returns the first match of `pattern` in `text`, or `nil` when there is none. The match can start anywhere in the text. Put the pattern between `^` and `$` to test the whole text.
 
-A pattern can be up to 4 KiB, and a text up to 1 MiB. Both must be UTF-8. The compiled pattern is limited to 4 MiB for a text up to 256 KiB. For a longer text the limit falls in proportion, down to 1 MiB for a text of 1 MiB. Large counts of Unicode classes reach it: `\w{83}` works on a short text and `\w{84}` raises `Compiled regex exceeds size limit`, and on a text of 1 MiB the largest is `\w{20}`. ASCII classes such as `[A-Za-z0-9_]` allow much larger counts. Groups can nest 250 deep. The pattern is compiled on every call.
+A pattern can be up to 4 KiB, and a text up to 1 MiB. Both must be UTF-8. The compiled pattern is limited to 4 MiB for a text up to 256 KiB. For a longer text the limit falls in proportion, down to 1 MiB for a text of 1 MiB. Large counts of Unicode classes reach it: `\w{83}` works on a short text and `\w{84}` raises `Compiled regex exceeds size limit`, and on a text of 1 MiB the largest is `\w{20}`. ASCII classes such as `[A-Za-z0-9_]` allow much larger counts. Groups can nest 250 deep, and a pattern can capture up to 100 groups. Finding the groups takes longer than finding the match, so write `(?:...)` for a group that you do not read. The pattern is compiled on every call.
 
 Raises when an input passes a limit or is not UTF-8, and when the pattern is not valid. The error for a pattern that is not valid has several lines and points at the problem.
 
@@ -47,25 +48,89 @@ nil
 false	true
 ```
 
-To find every match, search again in the rest of the text. In each new search, `^` and `\b` treat the start of the rest as the start of the text. This loop needs a pattern that cannot match empty text.
+Parentheses capture parts of the match. Read a group from `groups` by number or name. A group that did not take part in the match is `nil`, so strict mode asks for a check or a default.
 
 ```luau
 --!strict
 local regex = require("@fino/regex")
 
-local rest = "Fixes #12, #40 and #7"
-local match = regex.find([[#[0-9]+]], rest)
-while match do
-    print(match.text)
-    rest = string.sub(rest, match.finish + 1)
-    match = regex.find([[#[0-9]+]], rest)
+local ADDRESS = [[(?<host>[a-z.]+)(:(?<port>[0-9]+))?]]
+for _, text in {"localhost:8080", "example.com"} do
+    local match = assert(regex.find(ADDRESS, text))
+    print(match.groups.host, match.groups[1], match.groups.port or "no port")
 end
 ```
 
 ```text
-#12
-#40
-#7
+localhost	localhost	8080
+example.com	example.com	no port
+```
+
+## find_all
+
+Returns every match of `pattern` in `text`, from left to right, as a list. The list is empty when there is no match. Each item is the same kind of table that `find` returns, and its positions count from the start of the whole text.
+
+Matches do not overlap: each search starts where the last match ended. A pattern that can match empty text also gives empty matches, but none directly after another match.
+
+The limits and errors of `find` apply. A result can have up to 500,000 matches and captured groups together, with up to 16 MiB of text. A larger one raises.
+
+```luau
+--!strict
+local regex = require("@fino/regex")
+
+for _, match in regex.find_all([[#([0-9]+)]], "Fixes #12, #40 and #7") do
+    print(match.text, match.groups[1], match.start)
+end
+
+local settings: {[string]: string} = {}
+for _, match in regex.find_all([[(?<key>\w+)=(?<value>\S*)]], "mode=fast depth=3") do
+    settings[match.groups.key or ""] = match.groups.value
+end
+print(settings.mode, settings.depth)
+print(#regex.find_all("z", "Fixes #12"))
+```
+
+```text
+#12	12	7
+#40	40	12
+#7	7	20
+fast	3
+0
+```
+
+## replace_all
+
+Returns `text` with every match of `pattern` replaced. Text without a match is returned as it is.
+
+With a string as `replacement`, `$1` and `${1}` stand for the text of group 1, `${name}` for a named group and `$0` for the whole match. Write `$$` for a dollar sign. All digits after `$` belong to the number, so write `${1}0` to put a zero after group 1. A group that did not take part in the match gives empty text. In a Luau string between backticks, `{` starts an expression, so use another kind of quotes for a replacement with `${name}`.
+
+With a function as `replacement`, the function receives each match and returns the text for it. The text it returns is used as it is, and `$` has no meaning in it. An error in the function ends the call. To replace only some matches, return `match.text` for the others.
+
+The limits and errors of `find` apply. The replacement string can be up to 1 MiB and the result up to 16 MiB. With a function, the limits of `find_all` apply too. Raises when the replacement string refers to a group that the pattern does not have, or has a `$` that is not one of the forms above. Raises when the function returns anything but a string.
+
+```luau
+--!strict
+local regex = require("@fino/regex")
+
+local DATE = [[(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})]]
+print(regex.replace_all(DATE, "due 2026-12-30", "${day}.${month}.${year}"))
+print(regex.replace_all([[(\w+)@(\w+)]], "ada@home, bob@work", "$2:$1"))
+print(regex.replace_all([[\d+]], "tea 3, cake 5", "$$$0"))
+
+print(regex.replace_all([=[\b[a-z]]=], "green tea", function(match)
+    return string.upper(match.text)
+end))
+
+local ok, message = pcall(regex.replace_all, [[(\d+)]], "10", "$2")
+print(ok, message)
+```
+
+```text
+due 30.12.2026
+home:ada, work:bob
+tea $3, cake $5
+Green Tea
+false	regex.replace_all: the pattern has no group "2" for the replacement
 ```
 
 ## type Match
@@ -75,3 +140,8 @@ One match. The table is read-only. `string.sub(text, match.start, match.finish)`
 - `start`: Position of the first byte of the match, counted from 1. Positions count bytes, not characters, so `é` takes two.
 - `finish`: Position of the last byte of the match. For a match of empty text, it is `start - 1`.
 - `text`: The matched text.
+- `groups`: The text of the capture groups.
+
+## type Groups
+
+The text of the groups of one match. The table is read-only. Index it with the number of a group or with its name. A named group has a number too. The value is `nil` for a group that did not take part in the match and for one that the pattern does not have. `#` does not count groups reliably, because such a group leaves a gap.

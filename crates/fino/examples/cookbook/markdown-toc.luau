@@ -15,9 +15,7 @@ local file = argv[1] or process.exit(ctx, 2, "usage: markdown-toc.luau FILE")
 local out: {string}, links: {string}, used: {[string]: number} = {}, {}, {}
 local fence: string?, place, first, ending = nil, "before", 0, ""
 local function anchor(title: string): string
-    local slug = string.gsub(string.lower(title), utf8.charpattern, function(char)
-        return if char == " " then "-" elseif string.match(char, "[%w_-]") or (#char > 1 and regex.find("\\w", char)) then char else ""
-    end)
+    local slug = string.gsub(regex.replace_all("[^\\w -]", string.lower(title), ""), " ", "-")
     local unique = slug
     while used[unique] ~= nil do
         used[slug] += 1
