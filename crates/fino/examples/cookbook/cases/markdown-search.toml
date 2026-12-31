@@ -1,0 +1,43 @@
+job = "SQLite"
+features = ["sqlite"]
+
+[[case]]
+name = "prints the best match first and marks the words"
+args = ["notes", "RUN", "test"]
+stdout = """
+notes{sep}short.md
+    [Run] the [tests].
+notes{sep}deep{sep}long.md
+    # Release Before a release, [running] every [test] once is enough. After that...
+"""
+[case.files]
+"notes/short.md" = "Run the tests.\n"
+"notes/deep/long.md" = "# Release\n\nBefore a release, running every test once is enough.\nAfter that, write the notes, build the archives and ask someone else to try them.\n"
+"notes/other.md" = "Only run is here.\n"
+"notes/code.txt" = "run test\n"
+
+[[case]]
+name = "takes the signs of the search language as text"
+args = ["notes", "re-run*"]
+files = { "notes/a.md" = "Please re-run it.\n", "notes/b.md" = "run\n" }
+stdout = "notes{sep}a.md\n    Please [re-run] it.\n"
+
+[[case]]
+name = "skips a file that is not UTF-8"
+args = ["notes", "tea"]
+files = { "notes/a.md" = "tea\n", "notes/b.md" = { base64 = "dGVhIP8K" } }
+stdout = "notes{sep}a.md\n    [tea]\n"
+stderr = "notes{sep}b.md: skipped, because it is not UTF-8\n"
+
+[[case]]
+name = "no match prints nothing"
+args = ["notes", "coffee"]
+files = { "notes/a.md" = "tea\n" }
+status = 1
+stderr = ""
+
+[[case]]
+name = "usage"
+args = ["notes"]
+status = 2
+stderr = "usage: markdown-search.luau DIRECTORY WORD...\n"

@@ -2282,3 +2282,192 @@ end)
     }
     Ok(())
 }
+
+#[test]
+fn full_text_tables_can_be_written_searched_and_dropped() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("text.sqlite3");
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, Default::default())?;
+    sqlite::install(&lua, &ctx)?;
+    lua.load(
+        r#"
+        local ctx, path = ...
+        local function hits(handle, name, word)
+            local titles = {}
+            for _, row in handle:query(`SELECT title FROM {name} WHERE {name} MATCH ? ORDER BY title`, {word}).rows do
+                table.insert(titles, row[1])
+            end
+            return table.concat(titles, ",")
+        end
+        local function exercise(handle)
+            local function count(expected, sql, ...)
+                local got = handle:execute(sql, ...)
+                assert(got == expected, `{sql}: {got}, not {expected}`)
+            end
+            count(0, "CREATE VIRTUAL TABLE t USING fts5(title, body, tokenize = 'porter unicode61')")
+            count(3, "INSERT INTO t VALUES ('a', 'run the tests'), ('b', 'running far away, or just a short run'), ('c', 'sleep')")
+            assert(handle:query("SELECT last_insert_rowid()").rows[1][1] == 3)
+            assert(hits(handle, "t", "runs") == "a,b")
+            local best = handle:query("SELECT title, snippet(t, 1, '[', ']', '...', 3), typeof(bm25(t)) FROM t WHERE t MATCH 'test' ORDER BY rank").rows[1]
+            assert(best[1] == "a" and best[2] == "run the [tests]" and best[3] == "real", best[2])
+            count(1, "UPDATE t SET body = 'sleep' WHERE title = 'a'")
+            assert(hits(handle, "t", "sleep") == "a,c")
+            count(2, "DELETE FROM t WHERE t MATCH 'sleep'")
+            count(0, "UPDATE t SET body = 'x' WHERE t MATCH 'sleep'")
+            for _, command in {"rebuild", "optimize", "integrity-check"} do
+                count(1, "INSERT INTO t (t) VALUES (?)", {command})
+            end
+            count(1, "INSERT INTO t (t, rank) VALUES ('rank', 'bm25(10.0, 5.0)')")
+            count(0, "CREATE VIRTUAL TABLE terms USING fts5vocab(t, row)")
+            assert(handle:query("SELECT doc FROM terms WHERE term = 'run'").rows[1][1] == 1)
+            count(0, "DROP TABLE terms")
+            count(0, "ALTER TABLE t RENAME TO moved")
+            assert(hits(handle, "moved", "far") == "b")
+            count(0, "DROP TABLE moved")
+
+            -- An index over an ordinary table, filled by a trigger.
+            count(0, "CREATE TABLE pages (id INTEGER PRIMARY KEY, title, body)")
+            count(1, "INSERT INTO pages VALUES (1, 'first', 'tea')")
+            count(0, "CREATE VIRTUAL TABLE i USING fts5(title, body, content = 'pages', content_rowid = 'id')")
+            count(1, "INSERT INTO i (i) VALUES ('rebuild')")
+            count(0, "CREATE TRIGGER fill AFTER INSERT ON pages BEGIN INSERT INTO i (rowid, title, body) VALUES (new.id, new.title, new.body); END")
+            count(1, "INSERT INTO pages VALUES (2, 'second', 'more tea')")
+            assert(hits(handle, "i", "tea") == "first,second")
+            count(1, "INSERT INTO i (i) VALUES ('delete-all')")
+            assert(hits(handle, "i", "tea") == "")
+            count(0, "DROP TABLE i")
+            count(0, "DROP TABLE pages")
+
+            for _, module in {"fts3", "fts4"} do
+                count(0, `CREATE VIRTUAL TABLE old USING {module}(title, body, tokenize=porter)`)
+                count(2, "INSERT INTO old VALUES ('a', 'running'), ('b', 'sleep')")
+                assert(hits(handle, "old", "run") == "a")
+                count(1, "INSERT INTO old (old) VALUES ('optimize')")
+                count(0, "DROP TABLE old")
+            end
+            count(0, "CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1)")
+            count(2, "INSERT INTO boxes VALUES (1, 0, 1), (2, 5, 6)")
+            assert(handle:query("SELECT id FROM boxes WHERE x1 > 5").rows[1][1] == 2)
+            count(1, "DELETE FROM boxes WHERE id = 1")
+            count(0, "DROP TABLE boxes")
+        end
+        for _, file in {":memory:", path} do
+            ctx.sqlite.with_open(file, function(db)
+                exercise(db)
+                db:transaction(exercise)
+                assert(db:query("SELECT count(*) FROM sqlite_schema WHERE name <> 'sqlite_stat1'").rows[1][1] == 0)
+            end)
+        end
+
+        ctx.sqlite.with_open(path, function(db)
+            db:execute("CREATE VIRTUAL TABLE t USING fts5(title, body)")
+            db:execute("INSERT INTO t VALUES ('kept', 'word')")
+            assert(not pcall(db.transaction, db, function(tx)
+                tx:execute("INSERT INTO t VALUES ('undone', 'word')")
+                assert(hits(tx, "t", "word") == "kept,undone")
+                error("stop")
+            end))
+            assert(hits(db, "t", "word") == "kept")
+            -- A row that cannot be read undoes the write, with its index.
+            assert(not pcall(function()
+                db:query("INSERT INTO t VALUES ('undone', 'word') RETURNING CAST(x'ff' AS TEXT)")
+            end))
+            assert(hits(db, "t", "word") == "kept")
+            -- The index of this connection follows a write of another one.
+            ctx.sqlite.with_open(path, function(other) other:execute("INSERT INTO t VALUES ('other', 'word')") end)
+            assert(hits(db, "t", "word") == "kept,other")
+
+            local endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) INSERT INTO t SELECT 'late', 'word' FROM n"
+            local ok, err = pcall(ctx.task.with_timeout, 0.1, function() db:execute(endless) end)
+            assert(not ok and string.find(tostring(err), "deadline exceeded", 1, true), tostring(err))
+            assert(hits(db, "t", "word") == "kept,other")
+            db:execute("INSERT INTO t (t) VALUES ('integrity-check')")
+        end)
+        ctx.sqlite.with_snapshot(path, function(copy)
+            copy:execute("DELETE FROM t WHERE title = 'other'")
+            assert(hits(copy, "t", "word") == "kept")
+        end)
+        ctx.sqlite.with_read_only(path, function(reader)
+            assert(hits(reader, "t", "word") == "kept,other")
+            for _, sql in {"INSERT INTO t (t) VALUES ('optimize')", "DELETE FROM t RETURNING title"} do
+                assert(not pcall(function() reader:query(sql) end), sql)
+            end
+        end)
+    "#,
+    )
+    .call::<()>((ctx, disk.to_str()))?;
+    Ok(())
+}
+
+#[test]
+fn full_text_tables_open_no_pragma_function_or_internal_table_to_a_script()
+-> Result<(), Box<dyn std::error::Error>> {
+    let lua = Lua::new();
+    let script = lua
+        .load(
+            r#"
+        local db = ...
+        db:execute("CREATE VIRTUAL TABLE t USING fts5(x)")
+        db:execute("INSERT INTO t VALUES ('word')")
+        db:execute("CREATE VIRTUAL TABLE old USING fts4(x)")
+        db:execute("CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1)")
+        db:execute("CREATE VIEW sizes AS SELECT page_size FROM pragma_page_size")
+        local address = buffer.create(8)
+        local function exercise(handle)
+            local function refused(reason, sql, ...)
+                for _, method in {"query", "execute"} do
+                    local ok, err = pcall(handle[method], handle, sql, ...)
+                    assert(not ok and string.find(tostring(err), reason, 1, true), `{method} {sql}: {err}`)
+                end
+            end
+            local function denied(sql, ...)
+                local ok, err = pcall(handle.query, handle, sql, ...)
+                local text = tostring(err)
+                -- SQLite uses the second text for an error inside a virtual table.
+                assert(not ok and (string.find(text, "not authorized", 1, true) or string.find(text, "authorization denied", 1, true)), `{sql}: {err}`)
+            end
+            for _, name in {"data_version", "page_size", "user_version", "journal_mode", "synchronous"} do
+                for _, prefix in {"", "main.", "'main'.", "temp."} do
+                    refused("not authorized", `PRAGMA {prefix}{name}`)
+                    refused("not authorized", `EXPLAIN PRAGMA {prefix}{name}`)
+                end
+                refused("not authorized", `PRAGMA main.{name} = 1`)
+                refused("not authorized", `/* note */ ; pragma main.{name}(1)`)
+                denied(`SELECT * FROM pragma_{name}`)
+                -- Together with a search, which makes FTS5 read its PRAGMA.
+                denied(`SELECT * FROM t, pragma_{name} WHERE t MATCH 'word'`)
+                denied(`SELECT x FROM t WHERE t MATCH 'word' AND EXISTS (SELECT 1 FROM pragma_{name})`)
+            end
+            denied("SELECT * FROM PRAGMA_page_size WHERE schema = 'main'")
+            denied("SELECT * FROM pragma_page_size('main')")
+            denied("SELECT * FROM sizes")
+            denied("SELECT * FROM pragma_table_info('t')")
+            denied("SELECT fts3_tokenizer('simple')")
+            denied("SELECT FTS3_Tokenizer(?)", {"simple"})
+            denied("SELECT fts3_tokenizer(?, ?)", {"mine", address})
+            for _, name in {"t_data", "t_content", "t_config", "old_content", "old_segments", "boxes_node"} do
+                refused("may not be modified", `DELETE FROM {name}`)
+                refused("may not be dropped", `DROP TABLE {name}`)
+            end
+            assert(#handle:query("SELECT x FROM t WHERE t MATCH 'word'").rows == 1)
+        end
+        exercise(db)
+        db:transaction(exercise)
+
+        -- FTS5 reads the view with its own statement, and keeps it for the next call.
+        db:execute("CREATE VIEW content AS SELECT 1 AS id, page_size AS x FROM pragma_page_size WHERE schema = 'main'")
+        db:execute("CREATE VIRTUAL TABLE outside USING fts5(x, content = 'content', content_rowid = 'id')")
+        db:execute("INSERT INTO outside (rowid, x) VALUES (1, 'word')")
+        for _ = 1, 3 do
+            assert(not pcall(function() db:query("SELECT x FROM outside WHERE outside MATCH 'word'") end))
+        end
+    "#,
+        )
+        .into_function()?;
+    sqlite::with_connection(&lua, Connection::open_in_memory()?, |db| {
+        script.call::<()>(db)
+    })?;
+    Ok(())
+}

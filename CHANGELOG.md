@@ -16,7 +16,7 @@ The first release, a preview of the Luau runtime and project automation. The cha
 - Standalone executables in source and bytecode form.
 - A Rust embedding API.
 - Cargo features: MCP over stdio and Streamable HTTP (`mcp`) and SQLite (`sqlite`), both on by default, and experimental Lua source conversion (`lua-conversion`).
-- A [cookbook](crates/fino/examples/cookbook) of a hundred everyday scripts.
+- A [cookbook](crates/fino/examples/cookbook) of 101 everyday scripts.
 - `HttpLimits` and `install_http_with_limits` in the Rust embedding API. A host sets how many connections an `http.listen` server keeps, its read, idle and write timeouts, and how many response bytes it holds for peers that have not taken them. [HTTP](docs/http.md#the-listener)
 - An optional `events` table on a custom task clock, through which a provider wakes the task that waits for it. [Task scheduler](docs/task-scheduler.md)
 - `time.now()` returns the current Unix time in whole milliseconds, the unit that `time.format_rfc3339` takes. [Convert timestamps](docs/guide/text-and-bytes.md#convert-timestamps)
@@ -88,6 +88,8 @@ The first release, a preview of the Luau runtime and project automation. The cha
 
 ### Fixed
 
+- FTS5 full-text tables in `@fino/sqlite` can be written and searched, and R*Tree tables can be created. Both raised `authorization denied` or `not authorized`. [Full-text search](docs/sqlite.md#search-text)
+- The SQL function `fts3_tokenizer` raises `not authorized` in `@fino/sqlite`. It takes a native address, so a script could crash the process with it.
 - `db:execute` and `tx:execute` in `@fino/sqlite` return `0` after a statement that changes no rows, such as `CREATE TABLE`. They returned the count of an earlier statement.
 - In `@fino/sqlite`, a transaction on one connection can run inside a transaction on another. Using a connection inside its own transaction raises an error that says to use the argument of the callback, where it was `error borrowing userdata` or `mutable callback called recursively`.
 - On Windows the `fino` command has an 8 MiB main stack, as on Linux and macOS, so `fino check` can follow deeply nested types. It had 1 MiB.
