@@ -234,6 +234,20 @@ struct Shared {
     scope: Cell<*mut c_void>,
 }
 
+thread_local! {
+    /// The task that runs on this thread, and how many tasks below it on the
+    /// stack are inside a `spawn` that has not returned.
+    static RUNNING: Cell<(*mut lua_State, u32)> = const { Cell::new((std::ptr::null_mut(), 0)) };
+}
+
+/// Whether the code that runs in `state` could wait at this point without
+/// another task being in the middle of its work. That is so for a task that a
+/// scheduler resumed, and not for one that is still inside the `spawn` that
+/// started it.
+pub(crate) fn nothing_is_interrupted(state: *mut lua_State) -> bool {
+    RUNNING.get() == (state, 0)
+}
+
 struct Scope {
     shared: *const Shared,
     /// The standard clock's reading, or null for a clock that is called.
@@ -861,6 +875,8 @@ unsafe fn resume(cx: Cx, slot: u32, elapsed: f64, driver: bool) {
         (*scope).active = worker;
         (*shared).task.set(worker);
         (*shared).scope.set(scope.cast());
+        let below = RUNNING.get();
+        RUNNING.set((worker, below.1 + u32::from(!driver)));
         (*scope).yielded = FOREIGN;
         if elapsed.is_nan() {
             ffi::lua_pushnil(worker);
@@ -876,6 +892,7 @@ unsafe fn resume(cx: Cx, slot: u32, elapsed: f64, driver: bool) {
         (*scope).active = outer.0;
         (*shared).task.set(outer.1);
         (*shared).scope.set(outer.2);
+        RUNNING.set(below);
 
         if status == ffi::LUA_YIELD {
             // Only `wait` and `listen` record a yield, so the task is
