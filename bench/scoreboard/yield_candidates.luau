@@ -2,7 +2,7 @@
 -- Measure every yield a tasks program offers, to choose the one the scoreboard
 -- uses.
 --
---     fino bench/scoreboard/yield_candidates.luau --fino main=target/release/fino
+--     fino bench/scoreboard/yield_candidates.luau --fino main=target/dist/fino
 --
 -- The tasks rows give each runtime the fastest yield that lets other tasks and
 -- due timers run. This script is how that is decided, and how to dispute it.

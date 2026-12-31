@@ -174,32 +174,40 @@ local function serve_once(run: measure.Run, runtime: types.Runtime, wanted: Load
             scope.wait(0.02)
         end
 
-        local first = get(ctx, port, target, 5)
-        local before = reply_problem(wanted.test, first)
-        if before ~= nil then
-            return `before the run: {before}`
+        -- What the load measured, or what was wrong with an answer.
+        local function measured(): Load | string
+            local first = get(ctx, port, target, 5)
+            local before = reply_problem(wanted.test, first)
+            if before ~= nil then
+                return `before the run: {before}`
+            end
+            local expected = `{run.work}/expected-body`
+            fs.write(ctx, expected, first.body)
+            local url = `http://127.0.0.1:{port}/{target}`
+            if settings.http_warmup_seconds > 0 then
+                wrk_once(run, wanted.wrk, url, wanted.connections, settings.http_warmup_seconds, expected)
+            end
+            local result = wrk_once(run, wanted.wrk, url, wanted.connections, settings.http_seconds, expected)
+            local wrong = result.wrong_status + result.wrong_body
+            if wrong > 0 then
+                return `{text.grouped(wrong)} of {text.grouped(result.responses)} responses were wrong`
+                    .. ` ({text.grouped(result.wrong_status)} by status, {text.grouped(result.wrong_body)} by body)`
+            elseif result.responses == 0 then
+                return "no responses"
+            end
+            local after = reply_problem(wanted.test, get(ctx, port, target, 5))
+            return if after ~= nil then `after the run: {after}` else result
         end
-        local expected = `{run.work}/expected-body`
-        fs.write(ctx, expected, first.body)
-        local url = `http://127.0.0.1:{port}/{target}`
-        if settings.http_warmup_seconds > 0 then
-            wrk_once(run, wanted.wrk, url, wanted.connections, settings.http_warmup_seconds, expected)
-        end
-        local result = wrk_once(run, wanted.wrk, url, wanted.connections, settings.http_seconds, expected)
+
+        local ok, result = system.try(ctx, measured)
+        -- Look at the server first: a client's error says less when it is gone.
         local code = exited()
         if code ~= nil then
             return text.trim(`server exited during the run (exit {code}) {output()}`)
-        end
-        local wrong = result.wrong_status + result.wrong_body
-        if wrong > 0 then
-            return `{text.grouped(wrong)} of {text.grouped(result.responses)} responses were wrong`
-                .. ` ({text.grouped(result.wrong_status)} by status, {text.grouped(result.wrong_body)} by body)`
-        elseif result.responses == 0 then
-            return "no responses"
-        end
-        local after = reply_problem(wanted.test, get(ctx, port, target, 5))
-        if after ~= nil then
-            return `after the run: {after}`
+        elseif not ok then
+            error(result, 0)
+        elseif type(result) == "string" then
+            return result
         end
         rows.add(wanted.row, runtime.id, result.responses / (result.duration_us / 1e6), {
             socket_errors = result.connect_errors + result.read_errors + result.write_errors + result.timeouts,
