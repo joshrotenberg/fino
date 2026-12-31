@@ -117,6 +117,13 @@ pub fn enter() {
     }
 }
 
+/// Whether this is the `fino` program, which never changes its environment, and
+/// not some other Rust host.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn is_program() -> bool {
+    PROGRAM.get().is_some()
+}
+
 /// End the guard before an orderly exit, so that it does not become an orphan.
 pub fn finish() {
     let Some(registry) = REGISTRY.lock().unwrap().take() else {
