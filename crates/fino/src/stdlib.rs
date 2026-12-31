@@ -165,6 +165,7 @@ pub(crate) enum Module {
     SseParser,
     Sqlite,
     Task,
+    TaskChannel,
     TaskCore,
     TaskTypes,
     Tcp,
@@ -208,6 +209,7 @@ impl Module {
             "@fino/sse-parser" => Some(Self::SseParser),
             "@fino/sqlite" => Some(Self::Sqlite),
             "@fino/task" => Some(Self::Task),
+            "@fino/task-channel" => Some(Self::TaskChannel),
             "@fino/task-core" => Some(Self::TaskCore),
             "@fino/task-types" => Some(Self::TaskTypes),
             "@fino/tcp" => Some(Self::Tcp),
@@ -223,10 +225,15 @@ impl Module {
         }
     }
 
-    /// Whether only the module it belongs to may require this one. To
+    /// Whether only the modules it belongs to may require this one. To
     /// anything else its name is unknown.
     pub(crate) fn hidden_from(self, importer: &ModuleId) -> bool {
-        self == Self::TaskCore && *importer != ModuleId::Standard(Self::Task)
+        let task = *importer == ModuleId::Standard(Self::Task);
+        match self {
+            Self::TaskCore => !task && *importer != ModuleId::Standard(Self::TaskChannel),
+            Self::TaskChannel => !task,
+            _ => false,
+        }
     }
 
     pub(crate) fn path(self) -> &'static str {
@@ -258,6 +265,7 @@ impl Module {
             Self::SseParser => "@fino/sse-parser.luau",
             Self::Sqlite => "@fino/sqlite.luau",
             Self::Task => "@fino/task.luau",
+            Self::TaskChannel => "@fino/task-channel.luau",
             Self::TaskCore => "@fino/task-core.luau",
             Self::TaskTypes => "@fino/task-types.luau",
             Self::Tcp => "@fino/tcp.luau",
@@ -345,6 +353,7 @@ impl Module {
             Self::SseParser => include_str!("../stdlib/sse-parser.luau"),
             Self::Sqlite => include_str!("../stdlib/sqlite.luau"),
             Self::Task => include_str!("../stdlib/task.luau"),
+            Self::TaskChannel => include_str!("../stdlib/task-channel.luau"),
             Self::TaskCore => include_str!("../stdlib/task-core.luau"),
             Self::TaskTypes => include_str!("../stdlib/task-types.luau"),
             Self::Tcp => include_str!("../stdlib/tcp.luau"),
