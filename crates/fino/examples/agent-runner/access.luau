@@ -108,12 +108,13 @@ end
 local function follow(ctx: host.Context, home: string, location: string): string
     local current = location
     local parent = path.dirname(ctx, location)
-    if parent ~= home and fs.metadata(ctx, parent) then
-        -- A dangling link has nothing to protect, so its path stays as it is.
-        local ok, directory = pcall(resolve, ctx, parent)
-        if ok then
-            current = path.join(ctx, directory, assert(path.basename(ctx, location)))
-        end
+    if parent ~= home then
+        -- A parent that is dangling, looping, no directory or unreadable leaves the path as it is.
+        pcall(function()
+            if fs.metadata(ctx, parent) then
+                current = path.join(ctx, resolve(ctx, parent), assert(path.basename(ctx, location)))
+            end
+        end)
     end
     for _ = 1, 16 do
         -- read_link raises for a path that is missing or not a link, which ends the walk.
