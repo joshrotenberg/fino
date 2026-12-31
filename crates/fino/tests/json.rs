@@ -449,6 +449,121 @@ fn encoding_keeps_its_results_and_messages_for_edge_values() -> fino::mlua::Resu
 }
 
 #[test]
+fn encoding_sorts_object_keys_by_their_bytes() -> fino::mlua::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.luau");
+    fs::write(&entry, SCRIPT)?;
+    let lua = Lua::new();
+    let json: Table = fino::load_module(&lua, &entry)?.raw_get("json")?;
+    let encode: Function = json.raw_get("encode")?;
+    for (source, expected) in [
+        (
+            "{seat = 'a', state = 'held', last_seen = '1m ago', host = 'x', owes = {}}",
+            r#"{"host":"x","last_seen":"1m ago","owes":{},"seat":"a","state":"held"}"#,
+        ),
+        (
+            "{b = {{d = 1, c = 2}, {f = {h = 1, g = 2}, e = 3}}, a = 4}",
+            r#"{"a":4,"b":[{"c":2,"d":1},{"e":3,"f":{"g":2,"h":1}}]}"#,
+        ),
+        (
+            "{item2 = 1, item10 = 2, item1 = 3, Item = 4, item = 5, [''] = 6}",
+            r#"{"":6,"Item":4,"item":5,"item1":3,"item10":2,"item2":1}"#,
+        ),
+        (
+            "{long_prefix_b = 1, long_prefix_a = 2, long_prefix_ = 3}",
+            r#"{"long_prefix_":3,"long_prefix_a":2,"long_prefix_b":1}"#,
+        ),
+        // The bytes of the key count, not those of its escaped text, where
+        // the line feed would follow the space as a backslash.
+        (
+            r"{[' '] = 1, ['\n'] = 2, ['a\0'] = 3, a = 4}",
+            r#"{"\n":2," ":1,"a":4,"a\u0000":3}"#,
+        ),
+        // UTF-16 would put the emoji, a surrogate pair, before U+FF5E.
+        (
+            "{['\u{1f600}'] = 1, ['\u{ff5e}'] = 2, ['\u{e9}'] = 3, z = 4}",
+            "{\"z\":4,\"\u{e9}\":3,\"\u{ff5e}\":2,\"\u{1f600}\":1}",
+        ),
+    ] {
+        let value: Value = lua.load(format!("return {source}")).eval()?;
+        assert_eq!(encode.call::<String>(&value)?, expected, "{source}");
+        assert_eq!(
+            fino::encode_json(&lua, value)?,
+            expected.as_bytes(),
+            "{source}"
+        );
+    }
+
+    // Luau's own sort agrees, and the way a table was filled does not matter.
+    lua.load(
+        r#"local json = ...
+        local keys, up, down = {}, {}, {}
+        for index = 1, 5000 do
+            keys[index] = "key" .. index
+            up[keys[index]] = index
+        end
+        for index = 5000, 1, -1 do down[keys[index]] = index end
+        for index = 1, 5000 do down["gone" .. index] = true end
+        for index = 1, 5000 do down["gone" .. index] = nil end
+        table.sort(keys)
+        local parts = {}
+        for index, key in keys do parts[index] = `"{key}":{up[key]}` end
+        local expected = `\{{table.concat(parts, ",")}}`
+        assert(json.encode(up) == expected)
+        assert(json.encode(down) == expected)"#,
+    )
+    .call(&json)
+}
+
+#[test]
+fn encoding_a_document_again_keeps_no_second_copy() -> fino::mlua::Result<()> {
+    const FIELDS: usize = 20;
+    const FIELD: usize = 32 * 1024;
+
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("entry.luau");
+    fs::write(&entry, SCRIPT)?;
+    let lua = Lua::new();
+    let json: Table = fino::load_module(&lua, &entry)?.raw_get("json")?;
+    // A new document in the order that `json.encode` writes.
+    let document = lua.create_function(|lua, round: usize| {
+        let fields: Vec<_> = (0..FIELDS)
+            .map(|field| {
+                format!(
+                    "\"f{field:02}\":\"{round:04}{field:04}{}\"",
+                    "x".repeat(FIELD)
+                )
+            })
+            .collect();
+        lua.create_string(format!("{{{}}}", fields.join(",")))
+    })?;
+    let live = lua.create_function(|lua, ()| {
+        lua.gc_collect()?;
+        lua.gc_collect()?;
+        Ok(lua.used_memory())
+    })?;
+    let grown: usize = lua
+        .load(
+            r#"local json, document, live = ...
+            local before, highest = live(), 0
+            for round = 1, 8 do
+                local text = document(round)
+                local value = json.decode(text)
+                local encoded = json.encode(value)
+                assert(encoded == text)
+                highest = math.max(highest, live())
+            end
+            return highest - before"#,
+        )
+        .call((&json, document, live))?;
+    // The document and its fields, and nothing from the rounds before. A copy
+    // of the text or an object that stays reachable adds as much as either.
+    let expected = 2 * FIELDS * FIELD;
+    assert!(grown < expected + FIELD, "{grown} for {expected}");
+    Ok(())
+}
+
+#[test]
 fn documents_may_fill_the_size_limit_and_no_more() -> fino::mlua::Result<()> {
     const LIMIT: usize = 16 * 1024 * 1024;
 

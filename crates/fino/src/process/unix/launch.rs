@@ -16,6 +16,7 @@ use std::{
     process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus},
     ptr,
     sync::atomic::AtomicI32,
+    time::Duration,
 };
 
 use rustix::process::{Pid, WaitId, WaitIdOptions, WaitOptions, waitid, waitpid};
@@ -53,6 +54,13 @@ pub(super) struct Child {
 impl Child {
     pub(super) fn id(&self) -> u32 {
         self.process.as_raw_nonzero().get().unsigned_abs()
+    }
+
+    /// See [`Entry::asked`].
+    pub(super) fn asked(&self, left: Duration) {
+        if let Some(entry) = &self.entry {
+            entry.asked(left);
+        }
     }
 
     pub(super) fn process(&self) -> Pid {
@@ -129,8 +137,14 @@ impl Child {
 
 /// Start `command` with the given stdin, stdout and stderr. The guard knows
 /// its process group before the program runs.
-pub(super) fn spawn(command: &Command, stdio: [Stdio; 3], group: Group) -> io::Result<Child> {
-    let entry = Entry::reserve()?;
+/// If Fino is killed, the group has the `grace` period between two signals.
+pub(super) fn spawn(
+    command: &Command,
+    stdio: [Stdio; 3],
+    group: Group,
+    grace: Duration,
+) -> io::Result<Child> {
+    let entry = Entry::reserve(grace)?;
     let mut parent = [const { None::<OwnedFd> }; 3];
     let mut child = [const { None::<OwnedFd> }; 3];
     for (index, stdio) in stdio.into_iter().enumerate() {

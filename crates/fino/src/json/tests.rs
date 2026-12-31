@@ -195,7 +195,7 @@ impl Harness {
     /// Compare both encoders on one value.
     fn value(&self, name: &str, value: &Value, tally: &mut Tally) {
         tally.compared += 1;
-        let reference = reference_encode(value.clone());
+        let reference = reference_encode(&self.lua, value.clone());
         let direct = direct_encode(&self.lua, value);
         let public = self.encode.call::<mlua::LuaString>(value);
         match (&reference, &public) {
@@ -1002,6 +1002,20 @@ const VALUES: &[&str] = &[
     "(function() local t = setmetatable({1, 2}, {__index = function() return 9 end}) return t end)()",
     "(function() local t = setmetatable({}, {__index = {a = 1}, __len = function() return 5 end}) return t end)()",
     "(function() local t = setmetatable({a = 1}, {__iter = function() return next, {b = 2} end}) return t end)()",
+    // The order of the keys: prefixes, ties in the first eight bytes, zero
+    // bytes, escapes, text beyond ASCII and nested objects.
+    "{b = 1, a = 2, B = 3, [''] = 4, ab = 5, aa = 6, ['10'] = 7, ['9'] = 8}",
+    "{prefix_9 = 1, prefix_10 = 2, prefix_ = 3, prefix = 4, ['prefix_1\\0'] = 5, prefix_1 = 6}",
+    "{['a\\0'] = 1, a = 2, ['a\\0\\0'] = 3, ['\\0'] = 4, [''] = 5}",
+    "{['\\n'] = 1, [' '] = 2, ['\"'] = 3, ['#'] = 4, ['\\\\'] = 5, [']'] = 6}",
+    "{['\\u{e9}'] = 1, z = 2, ['\\u{ff5e}'] = 3, ['\\u{1f600}'] = 4}",
+    "{z = {b = {d = 1, c = 2}, a = {{y = 1, x = 2}}}, y = {}}",
+    "(function() local t = {a = 1, b = 2, c = 3} t.b = nil t.d = 4 return t end)()",
+    // More fields than stay on the stack, above and below other levels.
+    "(function() local function object(depth) local t = {} for i = 1, 40 do t['f' .. i] = i end if depth > 0 then t.f0 = {{object(depth - 1)}} t.f99 = t.f0 end return t end return object(5) end)()",
+    "(function() local t = nest(80) for _ = 1, 40 do t = {b = 1, a = t, c = 2, d = 3, e = 4, f = 5, g = 6, h = 7, i = 8} end return t end)()",
+    "(function() local t = {} for i = 1, 16 do t['f' .. i] = {[3] = i, [2] = {}, [1] = {b = i, a = i}} end return t end)()",
+    "(function() local t = {} for i = 1, 100000 do t['key' .. i] = i end t.a = t return t end)()",
     "nest(1)",
     "nest(126)",
     "nest(127)",
@@ -1047,6 +1061,34 @@ fn the_direct_encoder_agrees_with_the_reference_on_luau_values() {
     assert!(tally.declined.is_empty(), "{:?}", tally.declined);
     assert!(tally.identical > 60, "{}", tally.identical);
     assert!(tally.rejected > 40, "{}", tally.rejected);
+}
+
+#[test]
+fn the_reference_encoder_bounds_the_keys_it_copies() {
+    let harness = Harness::new();
+    let encode = |source: String| {
+        let value: Value = harness.lua.load(source).eval().unwrap();
+        reference_encode(&harness.lua, value)
+    };
+    // Every level has a key of 15 MiB that sorts after the one that leads
+    // down. Copying the keys of all levels would reach the function.
+    let error = encode(
+        "local key = string.rep('k', 15 * 1024 * 1024)
+        local value = {a = print}
+        for _ = 1, 100 do value = {a = value, [key] = 1} end
+        return value"
+            .to_owned(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "runtime error: json.encode: encoded document exceeds 16 MiB"
+    );
+
+    // The bound rejects nothing that fits: `{"k":1}` with a longer key.
+    let full = |length: usize| format!("return {{[string.rep('k', {length})] = 1}}");
+    assert_eq!(encode(full(MAX_BYTES - 6)).unwrap().len(), MAX_BYTES);
+    assert!(encode(full(MAX_BYTES - 5)).is_err());
 }
 
 #[test]

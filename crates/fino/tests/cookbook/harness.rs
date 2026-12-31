@@ -77,7 +77,6 @@ struct Case {
     #[serde(default)]
     status: i32,
     stdout: Option<Content>,
-    stdout_json: Option<String>,
     stdout_matches: Option<String>,
     stderr: Option<String>,
     stderr_contains: Option<String>,
@@ -233,13 +232,8 @@ fn validate(script: &str, manifest: &Manifest) -> Result<(), String> {
         {
             return fail("verify needs a command in run");
         }
-        let outputs = [
-            case.stdout.is_some(),
-            case.stdout_json.is_some(),
-            case.stdout_matches.is_some(),
-        ];
-        if outputs.iter().filter(|given| **given).count() > 1 {
-            return fail("give only one of stdout, stdout_json and stdout_matches");
+        if case.stdout.is_some() && case.stdout_matches.is_some() {
+            return fail("give only one of stdout and stdout_matches");
         }
         if case.stderr.is_some() && case.stderr_contains.is_some() {
             return fail("give only one of stderr and stderr_contains");
@@ -992,24 +986,7 @@ fn compare_stdout(
     problems: &mut Vec<String>,
 ) -> Result<(), String> {
     let text = String::from_utf8_lossy(actual);
-    if let Some(expected) = &case.stdout_json {
-        let expected: serde_json::Value = serde_json::from_str(&expand(expected))
-            .map_err(|error| format!("stdout_json is not JSON: {error}"))?;
-        match serde_json::from_str::<serde_json::Value>(&text) {
-            Ok(value) if value == expected => {}
-            Ok(value) => problems.push(format!(
-                "stdout JSON differs (- expected, + actual)\n{}",
-                diff(
-                    &serde_json::to_string_pretty(&expected).unwrap(),
-                    &serde_json::to_string_pretty(&value).unwrap()
-                )
-            )),
-            Err(error) => problems.push(format!(
-                "stdout is not one JSON value: {error}\nstdout was:\n{}",
-                indent(&text)
-            )),
-        }
-    } else if let Some(pattern) = &case.stdout_matches {
+    if let Some(pattern) = &case.stdout_matches {
         let pattern = expand(pattern);
         let regex = regex::Regex::new(&format!("^(?:{})$", pattern.trim_end_matches('\n')))
             .map_err(|error| format!("stdout_matches: {error}"))?;
