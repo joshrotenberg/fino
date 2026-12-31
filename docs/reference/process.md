@@ -588,9 +588,9 @@ Type name in a script: `process.Pty`.
 - `read pid: number`: the process ID.
 - `read Pty.signal(name: SignalName): boolean`: sends a signal to the program and its process group, as `Child.signal` does.
 - `read Pty.write(data: string): ()`: types bytes into the terminal. End a line with `\n`. `string.char(3)` is Ctrl-C.
-- `read Pty.read(size: number?): string?`: waits for output and returns the next piece, or `nil` when every program has closed the terminal. A piece has at most `size` bytes, from 1 to 8192. Default 8192.
+- `read Pty.read(size: number?): string?`: waits for output and returns the next piece, or `nil` when every program has closed the terminal. On macOS that is when the program has ended. A piece has at most `size` bytes, from 1 to 8192. Default 8192.
 - `read Pty.resize(rows: number, columns: number): ()`: changes the size of the terminal. Both numbers go from 1 to 65535.
-- `read Pty.wait(): ExitStatus`: waits for the program to exit and returns its status.
+- `read Pty.wait(): ExitStatus`: waits for the program to exit and returns its status. It does not read: a program that has 64 KiB of unread output can stop until something reads it.
 
 ## Short type names
 

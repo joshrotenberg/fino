@@ -77,12 +77,13 @@ impl Terminal {
         }
     }
 
-    /// Move unread output aside, for later reads.
-    fn keep(&mut self) {
+    /// Move unread output aside, for later reads, until `limit` bytes wait.
+    fn keep(&mut self, limit: usize) {
         let mut buffer = [0; PIPE_CHUNK];
         let before = self.unread.len();
-        while self.unread.len() < UNREAD_LIMIT {
-            match self.file.read(&mut buffer) {
+        while self.unread.len() < limit {
+            let room = PIPE_CHUNK.min(limit - self.unread.len());
+            match self.file.read(&mut buffer[..room]) {
                 Ok(count) if count > 0 => self.unread.extend(&buffer[..count]),
                 _ => break,
             }
@@ -121,7 +122,15 @@ impl Master {
             return;
         };
         match unread {
-            Unread::Keep => terminal.keep(),
+            Unread::Keep => terminal.keep(UNREAD_LIMIT),
+            Unread::KeepRest => {
+                // The terminal holds a few kilobytes at most. More can only
+                // come from another process that goes on writing.
+                terminal.keep(2 * UNREAD_LIMIT);
+                if terminal.unread.len() >= 2 * UNREAD_LIMIT {
+                    terminal.discard();
+                }
+            }
             Unread::Drop => terminal.discard(),
         }
     }

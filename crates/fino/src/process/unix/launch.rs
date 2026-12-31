@@ -69,6 +69,33 @@ impl Child {
         Ok(waitid(WaitId::Pid(self.process), options)?.is_some())
     }
 
+    /// Whether the child runs no more code of its own, although it may not have
+    /// ended yet. A program on macOS can wait here for its terminal.
+    #[cfg(target_os = "macos")]
+    pub(super) fn is_exiting(&self) -> bool {
+        // From <sys/proc_info.h>. The libc crate does not have it.
+        const PROC_FLAG_INEXIT: u32 = 4;
+        if self.status.is_some() {
+            return true;
+        }
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+        let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: the kernel writes at most `size` bytes, and zeroes are valid.
+        let (written, info) = unsafe {
+            let process = self.process.as_raw_nonzero().get();
+            let info_type = libc::PROC_PIDTBSDINFO;
+            let written = libc::proc_pidinfo(process, info_type, 0, info.as_mut_ptr().cast(), size);
+            (written, info.assume_init())
+        };
+        // A process that is almost gone is not found, but it is not reaped.
+        written != size || info.pbi_flags & PROC_FLAG_INEXIT != 0
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn is_exiting(&self) -> bool {
+        matches!(self.has_exited(), Ok(true))
+    }
+
     /// Reap the child if it has ended.
     pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.status.is_none() && self.has_exited()? {
