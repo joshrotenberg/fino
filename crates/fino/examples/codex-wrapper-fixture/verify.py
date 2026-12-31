@@ -11,6 +11,7 @@ import tempfile
 
 
 FIXTURE = Path(__file__).resolve().parent
+AGENT_TYPES = FIXTURE.parent / "agent-runner" / "agent.luau"
 WRAPPER_HOST = FIXTURE.parents[3] / "lib" / "lua-wrapper-host"
 REVISIONS = {
     "codex": "4ccf7ad938a636dbbfb4fe2e25c0604e6b06ad89",
@@ -81,6 +82,7 @@ def prepare(work, checkouts):
 
     if "codex" in checkouts:
         shutil.copyfile(FIXTURE / "resident-agent.luau", work / "resident-agent.luau")
+        shutil.copyfile(AGENT_TYPES, work / "agent.luau")
 
 
 def run_fixture(runner, args, work, env, expected_summaries):

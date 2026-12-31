@@ -4,7 +4,7 @@ use std::{
 };
 
 use fino::{
-    InlineLanguage, load_module,
+    load_module,
     mlua::{Function, Lua, Table, Value},
 };
 
@@ -17,7 +17,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 #[test]
-fn stdlib_agent_types_and_mock_work_in_the_cli() {
+fn agent_types_and_mock_work_in_the_cli() {
     let entry = fixture("main.luau");
     let check = Command::new(env!("CARGO_BIN_EXE_fino"))
         .arg("check")
@@ -69,15 +69,23 @@ fn agent_operations_require_an_explicit_context_grant() -> fino::mlua::Result<()
 
 #[test]
 fn the_checker_rejects_a_non_string_run_id() {
-    let error = fino::check_inline(
-        InlineLanguage::Luau,
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        fixture("../agent-runner/agent.luau"),
+        dir.path().join("agent.luau"),
+    )
+    .unwrap();
+    let entry = dir.path().join("entry.luau");
+    std::fs::write(
+        &entry,
         r#"--!strict
-local agent = require("@fino/agent")
+local agent = require("./agent")
 return function(ctx: agent.Context)
     return agent.connect(ctx).interrupt(42)
 end"#,
     )
-    .unwrap_err();
+    .unwrap();
+    let error = fino::check_file(&entry).unwrap_err();
     assert!(
         error.contains("interrupt(42)") && error.contains("'string'") && error.contains("'number'"),
         "{error}"

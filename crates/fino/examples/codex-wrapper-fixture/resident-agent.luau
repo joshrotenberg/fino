@@ -1,6 +1,7 @@
 --!strict
+-- verify.py stages this file beside agent.luau from examples/agent-runner.
 -- Fixture adapter for the subset of the provider contract exercised by the peer.
-local agent = require("@fino/agent")
+local agent = require("./agent")
 local task = require("@fino/task")
 
 type Run = {
@@ -40,6 +41,7 @@ end
 local function exercise(scope: task.Scope, client: any, oneShotClient: any, work: string)
     local runs: {[string]: Run} = {}
     local nextRun, nextSession = 0, 0
+    local oneShotOptions: any = nil
     local session: Session? = nil
 
     local function allocateRun(sessionId: string?): Run
@@ -117,7 +119,9 @@ local function exercise(scope: task.Scope, client: any, oneShotClient: any, work
     local provider: agent.Provider = {
         start = function(request: agent.Request): agent.Run
             local run = allocateRun(nil)
-            run.operation = oneShotClient:stream(request.prompt, {timeout_ms = request.timeout_ms}, {
+            local timeout = if request.timeout then math.ceil(request.timeout * 1000) else nil
+            oneShotOptions = {timeout_ms = timeout}
+            run.operation = oneShotClient:stream(request.prompt, oneShotOptions, {
                 on_event = function(event: any)
                     local item = event.data.item
                     if event.type == "item.completed" and item.type == "agent_message" then
@@ -283,8 +287,9 @@ local function exercise(scope: task.Scope, client: any, oneShotClient: any, work
     assert(replayed.kind == "finished" and replayed.outcome.state == "cancelled")
     journal(first.id, 2, {})
 
-    local oneShot = connected.start({prompt = "one-shot after release"})
+    local oneShot = connected.start({prompt = "one-shot after release", timeout = 2.5})
     assert(oneShot.session_id == nil)
+    assert(oneShotOptions.timeout_ms == 2500, "the wrapper takes milliseconds")
     local oneShotState = runs[oneShot.id]
     await(scope, function() return oneShotState.settled end)
     local events = journal(oneShot.id, 0, {"started", "text", "text", "finished"})

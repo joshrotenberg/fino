@@ -1,9 +1,11 @@
 --!strict
-local check = require("@fino/context-check").check
+-- Types for a provider of one-shot runs and resident sessions.
+-- The contract is in docs/agent-provider.md. run.luau has its own, smaller types.
 
 export type Turn = {
     read prompt: string,
-    read timeout_ms: number?,
+    -- Seconds, with fractions. The provider sets the default.
+    read timeout: number?,
 }
 export type Request = Turn & {read profile: string?}
 export type Run = {read id: string, read session_id: string?}
@@ -48,7 +50,6 @@ export type Provider = {
 export type Context = {read agent: Provider?}
 
 local function connect(ctx: Context): Provider
-    check(ctx, "agent", "agent.connect", true)
     return assert(ctx.agent, "host does not provide an agent provider")
 end
 

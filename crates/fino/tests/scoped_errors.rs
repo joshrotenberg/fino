@@ -3,7 +3,7 @@
 use std::{fs, process::Command};
 
 use fino::{
-    InterruptHandle, Interrupted, ScriptExit,
+    InterruptHandle, Interrupted,
     mlua::{self, Function, Lua, Table, Value},
 };
 
@@ -143,7 +143,8 @@ sqlite.with_open(ctx, ":memory:", function(db)
     assert(message(db) == "bad argument #2 to `Database.transaction`: error converting Lua nil to function")
     assert(message(db, print, 5) == "bad argument #3 to `Database.transaction`: error converting Lua integer to table",
         message(db, print, 5))
-    assert(message(db, function() db:transaction(print) end) == "mutable callback called recursively")
+    local nested = message(db, function() db:transaction(print) end)
+    assert(nested == "runtime error: SQLite transactions cannot be nested on one connection. Use the argument of the db:transaction callback, such as tx in db:transaction(function(tx) ... end)", nested)
 end)
 "#,
         None,
@@ -521,7 +522,8 @@ fn an_exit_passes_through_a_transaction_and_a_deadline_with_its_status() -> mlua
         let error = uncaught(&format!(
             "local ctx = ...\nlocal function leave() ctx.process.exit(7, 'stop') end\n{body}"
         ))?;
-        let exit = ScriptExit::from_error(&error).unwrap_or_else(|| panic!("{body}: {error}"));
+        let exit =
+            fino::ScriptExit::from_error(&error).unwrap_or_else(|| panic!("{body}: {error}"));
         assert_eq!(exit.status(), 7, "{body}");
         assert_eq!(exit.message(), Some(&b"stop"[..]), "{body}");
     }

@@ -1852,9 +1852,6 @@ impl Builder<'_> {
         }
         for service in &services {
             let source = match service.as_str() {
-                "agent" => {
-                    "The `fino` command does not supply it, only a program that embeds Fino can."
-                }
                 "mcp" => "`fino --mcp` adds it when the script runs.",
                 _ => {
                     self.problems.push(format!(
