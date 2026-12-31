@@ -173,6 +173,9 @@ fn build_analyzer() {
         .define("LUAI_MAXCSTACK", "1000000")
         .define("FINO_ANALYSIS_SHARED_PARSE_ERRORS", None)
         .file("native/analyze.cpp")
+        // Reads a call frame of the VM, whose version is checked above.
+        .include(upstream.join("VM/src"))
+        .file("native/frame.cpp")
         .file(upstream.join("Ast/src/Parser.cpp"));
     let flags =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("native/analysis_flags.h");

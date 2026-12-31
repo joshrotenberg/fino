@@ -32,7 +32,7 @@ RUST_ARCHIVES = {
     ("rustc", "x86_64-unknown-linux-gnu"): "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
 }
 AUDITED_REVISION = "1baf864b748154f34475f287b2e5d98dc124983f"
-LOCK_SHA256 = "76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1"
+LOCK_SHA256 = "d4dfc1ce5606aea00c96db8cc6bd4986ee81f92653175662bb8fa8886c8ac224"
 TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu"}
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NOTICE = re.compile(r"^(?:licen[cs]es?|notices?|copyrights?|copying|unlicense|authors)(?:$|[._-])", re.I)
@@ -437,13 +437,15 @@ def collect_rust(draft, toolchain, target, host_triple, inputs, texts):
 NATIVE = {
     "macos-arm64": {
         "system": "macOS 15.8.3 arm64 with SDK 15.5",
+        "revision": AUDITED_REVISION,
         "runner_sha256": "cbbe85539e2ecb639f5f477517e0b004b30d8a4d53d60708c594374e306000b8",
         "table": ("macos-objects.tsv", "a67957a4637bf7ed692b1fdfdcdb4a45c894f8e9d2c8d2eaecca6648065bbe03"),
     },
     "linux-x86_64": {
-        "system": "Ubuntu 24.04 x86_64 with GCC 13.3.0 and glibc 2.39",
-        "runner_sha256": "bc0220022a37438e9860e85a9e3246bde4ffee0a429a983554029f7578c38373",
-        "table": ("linux-objects.tsv", "24ea1e2fa0fb4712e1334029ff46fa621144d58279165763bd7cca55725cd50c"),
+        "system": "Ubuntu 22.04 x86_64 with GCC 11.4.0 and glibc 2.35",
+        "revision": "2112779bace41a520dde168ad300b6093a24f178",
+        "runner_sha256": "f1b9bd62abc50da16e069750bbfa479a3d68896a13d60965a37e2f6e6c30d6df",
+        "table": ("linux-objects.tsv", "ee63b19ac7c5c1ff711833acd96d4412612199875e75578190def86f42a96c3d"),
     },
 }
 
@@ -453,7 +455,7 @@ def native_observations(stem):
     name, table_sha256 = recorded["table"]
     table = pinned_checkout_bytes(HERE / name, table_sha256)
     return {
-        "status": f"rehearsal link of {AUDITED_REVISION} on {recorded['system']}",
+        "status": f"rehearsal link of {recorded['revision']} on {recorded['system']}",
         "runner_sha256": recorded["runner_sha256"],
         "link_map_object_table_sha256": table_sha256,
         "link_map_objects": list(csv.DictReader(io.StringIO(table.decode()), delimiter="\t")),

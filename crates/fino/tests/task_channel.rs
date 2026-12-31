@@ -600,3 +600,73 @@ task.scope({task = clock} :: any, function(scope)
 end)
 "#);
 }
+
+/// While a filter looks at one value, it cancels the task that holds another.
+/// That value then goes to the same waiting task or to one behind it.
+#[test]
+fn a_waiting_task_gets_one_value_when_a_filter_cancels() {
+    run(r#"
+task.scope(fake, function(scope)
+    local channel = task.channel<<number>>(scope)
+    local holder = scope.spawn(function() channel.next() end)
+    local got: {number} = {}
+    scope.spawn(function()
+        for _ = 1, 2 do
+            local value = channel.next(1, function()
+                holder.cancel()
+                return true
+            end)
+            table.insert(got, value or 0)
+        end
+    end)
+    channel.send(1)
+    channel.send(2)
+    scope.wait(0.5)
+    assert(table.concat(got, " ") == "1 2", table.concat(got, " "))
+end)
+
+task.scope(fake, function(scope)
+    local channel = task.channel<<number>>(scope)
+    local holder = scope.spawn(function() channel.next() end)
+    local first: task.Handle
+    first = scope.spawn(function()
+        channel.next(nil, function()
+            first.cancel()
+            holder.cancel()
+            return true
+        end)
+    end)
+    local got: {[string]: number?} = {}
+    scope.spawn(function() got.second = channel.next() end)
+    scope.spawn(function() got.third = channel.next() end)
+    channel.send(1)
+    channel.send(2)
+    scope.wait()
+    scope.wait()
+    assert(got.second == 1 and got.third == 2)
+end)
+"#);
+}
+
+/// The value comes back from a cancelled receiver after `close`.
+#[test]
+fn a_closed_channel_gives_its_last_values_to_waiting_tasks() {
+    run(r#"
+task.scope(fake, function(scope)
+    local channel = task.channel<<number>>(scope)
+    local holder = scope.spawn(function() channel.next() end)
+    local seen = {}
+    scope.spawn(function()
+        for _ = 1, 2 do
+            local value, reason = channel.next()
+            table.insert(seen, tostring(value or reason))
+        end
+    end)
+    channel.send(1)
+    channel.close()
+    holder.cancel()
+    scope.wait()
+    assert(table.concat(seen, " ") == "1 closed", table.concat(seen, " "))
+end)
+"#);
+}

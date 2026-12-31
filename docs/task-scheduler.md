@@ -39,6 +39,17 @@ The fixture cancels a running scope with sleeping work and a queued timer. A sec
 
 A scope keeps its timers in deadline order and its runnable tasks in a queue, so the cost of resuming a task does not grow with the number of tasks that are waiting.
 
+The queues and the loop that resumes tasks are native code. A task costs its coroutine and a small record, and its `cancel()` handle only when the caller of `spawn`, `defer` or `delay` uses the result. The scheduler looks `now`, `wait_until` and the `events` functions of a custom clock up each time it calls them. [Scheduler core](../crates/fino/src/task_scheduler.rs) · [Comparison with the earlier Luau scheduler on random programs](../crates/fino/tests/task_differential.rs)
+
+What the functions of a custom clock may do:
+
+- `wait_until` and `events.wait` may yield, to whatever runs the script in a coroutine.
+- `events.disarm`, `events.pass` and the cleanup of a cancelled task run in the coroutine that calls `cancel()`. In a task they may call `scope.wait`, and the task that is being cancelled stays as it was until they return. If it ran on in the meantime, `cancel()` applies to whatever it waits for by then. If they raise, the task is not cancelled, and `cancel()` can be called again.
+- `now` and `events.arm` must return without yielding. A yield in them raises `attempt to yield across metamethod/C-call boundary`, and `scope.wait` in them raises an error too.
+- `events.wait` must return how many slots it stored, as a number.
+
+A task that `spawn` starts runs on the native stack of its caller. Luau allows about 200 levels of tasks that spawn one another and then raises `C stack overflow`. Each `pcall(scope.spawn, callback)` or `xpcall(scope.spawn, handler, callback)` counts twice, so such calls nest about 100 levels deep. `pcall(function() scope.spawn(callback) end)` counts once.
+
 The standard host also gives each scope a Rust resource owner. It runs cleanup after the Luau scheduler returns or unwinds. A custom clock can continue to use timers with just its clock functions. [Scope-owned child handles](live-child.md)
 
 ## Waiting without polling

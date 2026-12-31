@@ -403,7 +403,8 @@ impl SourceFiles {
     }
 
     pub fn resolve(&self, importer: &ModuleId, spec: &str) -> Result<ModuleId, String> {
-        if let Some(module) = stdlib::Module::named(spec) {
+        let standard = stdlib::Module::named(spec).filter(|module| !module.hidden_from(importer));
+        if let Some(module) = standard {
             if let Some(namespace) = module.namespace() {
                 self.namespaces
                     .require(namespace, self.candidates.is_some())?;
@@ -681,7 +682,9 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
     let importer = id.clone();
     let files = files.clone();
     let require = lua.create_function(move |lua, spec: String| {
-        if spec.starts_with('@') && stdlib::Module::named(&spec).is_none() {
+        let known =
+            stdlib::Module::named(&spec).is_some_and(|module| !module.hidden_from(&importer));
+        if spec.starts_with('@') && !known {
             let result = lua
                 .globals()
                 .get::<Function>("require")

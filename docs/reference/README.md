@@ -80,7 +80,6 @@ These support the modules above. Scripts rarely need them.
 - [io-types](io-types.md): Holds the context types for `@fino/io`.
 - [path-types](path-types.md): Holds the context types for `@fino/path`.
 - [sse-parser](sse-parser.md): Decodes the text of an event stream for `@fino/sse`.
-- [task-channel](task-channel.md): Holds the channel that `@fino/task` exports as `task.channel`.
 - [task-types](task-types.md): Holds the types that `@fino/task` uses.
 
 ## JSON

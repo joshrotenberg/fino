@@ -1,4 +1,6 @@
 --!strict
+-- Static signature. The runtime implementation is `host` in src/stdlib.rs, so
+-- these imports are read by the type checker and never run.
 local env = require("@fino/env-types")
 local fs = require("@fino/fs-types")
 local http = require("@fino/http")
