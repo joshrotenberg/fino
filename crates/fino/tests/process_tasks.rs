@@ -185,6 +185,37 @@ const CASES: &[(&str, &str)] = &[
         r#"process.run(ctx, {"yes"}, {max_output = 6})"#,
         "ctx.process.run: output-limit: combined output exceeded max_output | output-limit None Some((\"y\\ny\\ny\\n\"",
     ),
+    // `on_limit` returns that output instead.
+    (
+        r#"process.shell(ctx, "echo out; echo err >&2; sleep 20", nil, {timeout = 0.7, on_limit = "return"})"#,
+        "signal: Integer(9), status: Integer(137), stderr: \"err\\n\", stdin_bytes: Integer(0), stdin_complete: Boolean(true), stdout: \"out\\n\", stopped_by: \"timeout\", success: Boolean(false)",
+    ),
+    (
+        r#"process.run(ctx, {"yes"}, {max_output = 6, on_limit = "return"})"#,
+        "stdout: \"y\\ny\\ny\\n\", stopped_by: \"max_output\", success: Boolean(false)",
+    ),
+    // The program ends by itself with status 0 in its grace period.
+    (
+        r#"process.shell(ctx, "exec 2>/dev/null; trap 'echo bye; exit 0' TERM; echo out; while :; do sleep 0.05; done", nil, {timeout = 0.7, grace = 20, on_limit = "return"})"#,
+        "status: Integer(0), stderr: \"\", stdin_bytes: Integer(0), stdin_complete: Boolean(true), stdout: \"out\\nbye\\n\", stopped_by: \"timeout\", success: Boolean(false)",
+    ),
+    // The option changes neither a result within the limits nor other errors.
+    (
+        r#"process.shell(ctx, "printf 123456; exit 3", nil, {timeout = 20, max_output = 6, on_limit = "return"})"#,
+        "status: Integer(3), stderr: \"\", stdin_bytes: Integer(0), stdin_complete: Boolean(true), stdout: \"123456\", success: Boolean(false)",
+    ),
+    (
+        r#"process.shell(ctx, "echo out; sleep 20 &", nil, {on_limit = "return"})"#,
+        "ctx.process.run: pipe-open-after-exit: ",
+    ),
+    (
+        r#"process.run(ctx, {"no-such-program"}, {on_limit = "return"})"#,
+        "ctx.process.run: spawn: ",
+    ),
+    (
+        r#"process.run(ctx, {"true"}, {on_limit = "keep"} :: any)"#,
+        "ctx.process.run: on_limit must be raise or return",
+    ),
     (
         r#"process.shell(ctx, "printf 12345; printf 6 >&2", nil, {max_output = 6})"#,
         "status: Integer(0)",
