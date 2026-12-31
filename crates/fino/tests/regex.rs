@@ -203,6 +203,35 @@ show(tostring(regex.find("(a)", "b")))"#
 }
 
 #[test]
+fn json_encodes_a_match_only_when_its_groups_are_a_list_or_empty() {
+    assert_eq!(
+        lines(
+            r#"local json = require("@fino/json")
+local function encode(pattern)
+    local match = assert(regex.find(pattern, "ab"))
+    local ok, text = pcall(json.encode, match)
+    show(tostring(ok), if ok then json.encode(match.groups) else tostring(text))
+end
+encode("a")
+encode("(a)(b)")
+encode("(a)(x)?")
+encode("(x)?(a)")
+encode("(?<first>a)")
+local match = assert(regex.find("(?<first>a)", "ab"))
+show(json.encode(match.text), json.encode({first = match.groups.first}))"#
+        ),
+        [
+            "true|{}",
+            r#"true|["a","b"]"#,
+            r#"true|["a"]"#,
+            "false|json.encode: expected a dense array without extra fields",
+            "false|json.encode: expected a dense array without extra fields",
+            r#""a"|{"first":"a"}"#,
+        ]
+    );
+}
+
+#[test]
 fn every_match_is_found_from_left_to_right() {
     assert_eq!(
         lines(

@@ -24,7 +24,7 @@ local function anchor(title: string): string
     used[unique] = 0
     return unique
 end
-for _, raw in string.split(fs.read(ctx, file), "\n") do
+for number, raw in string.split(fs.read(ctx, file), "\n") do
     local line = string.gsub(raw, "\r$", "")
     if place == "inside" and line ~= "<!-- /toc -->" and line ~= "<!-- tocstop -->" then
         local item = string.match(line, "^%s*$") or string.match(line, "^%s*[-*+] ") or string.match(line, "^%s*%d+[.)] ")
@@ -45,6 +45,9 @@ for _, raw in string.split(fs.read(ctx, file), "\n") do
     end
     local marks, heading = string.match(line, "^(#+)%s+(.-)%s*$")
     if fence == nil and marks ~= nil and heading ~= nil then
+        if utf8.len(heading) == nil then
+            error(`{file}:{number}: the heading is not UTF-8`, 0)
+        end
         -- Drop closing marks and images, and keep only the text of links.
         local title = string.gsub(string.gsub(heading, "%s+#+$", ""), "!%[[^%]]*%]%([^)]*%)%s*", "")
         title = string.gsub(title, "%[([^%]]*)%]%([^)]*%)", "%1")

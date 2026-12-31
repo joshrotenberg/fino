@@ -19,7 +19,9 @@ Write a pattern as `[[\d+]]`, because a backslash in a quoted Luau string starts
 
 Returns the first match of `pattern` in `text`, or `nil` when there is none. The match can start anywhere in the text. Put the pattern between `^` and `$` to test the whole text.
 
-A pattern can be up to 4 KiB, and a text up to 1 MiB. Both must be UTF-8. The compiled pattern is limited to 4 MiB for a text up to 256 KiB. For a longer text the limit falls in proportion, down to 1 MiB for a text of 1 MiB. Large counts of Unicode classes reach it: `\w{83}` works on a short text and `\w{84}` raises `Compiled regex exceeds size limit`, and on a text of 1 MiB the largest is `\w{20}`. ASCII classes such as `[A-Za-z0-9_]` allow much larger counts. Groups can nest 250 deep, and a pattern can capture up to 100 groups. Finding the groups takes longer than finding the match, so write `(?:...)` for a group that you do not read. The pattern is compiled on every call.
+A pattern can be up to 4 KiB, and a text up to 1 MiB. Both must be UTF-8. The compiled pattern is limited to 4 MiB for a text up to 256 KiB. For a longer text the limit falls in proportion, down to 1 MiB for a text of 1 MiB. Large counts of Unicode classes reach it: `\w{83}` works on a short text and `\w{84}` raises `Compiled regex exceeds size limit`, and on a text of 1 MiB the largest is `\w{20}`. ASCII classes such as `[A-Za-z0-9_]` allow much larger counts. Groups can nest 250 deep, and a pattern can capture up to 100 groups. The match and the text of its groups can take up to 16 MiB together. Nested groups can reach that, because each one repeats the text inside it. The pattern is compiled on every call.
+
+Groups can make a search much slower. On 1 MiB of text, an optimized build took about 10 milliseconds for `(a+)` and 18 seconds for `^([a-z]{1,900})+$`, which takes 50 milliseconds with `(?:...)`. Write `(?:...)` for a group that you do not read. A deadline or Ctrl-C cannot stop a single search. It takes effect when the search ends, and in `find_all` and `replace_all` between two matches.
 
 Raises when an input passes a limit or is not UTF-8, and when the pattern is not valid. The error for a pattern that is not valid has several lines and points at the problem.
 
@@ -137,6 +139,8 @@ false	regex.replace_all: the pattern has no group "2" for the replacement
 
 One match. The table is read-only. `string.sub(text, match.start, match.finish)` gives `match.text`.
 
+`json.encode` raises for a match whose `groups` it cannot write. See [Groups](#type-groups).
+
 - `start`: Position of the first byte of the match, counted from 1. Positions count bytes, not characters, so `é` takes two.
 - `finish`: Position of the last byte of the match. For a match of empty text, it is `start - 1`.
 - `text`: The matched text.
@@ -145,3 +149,5 @@ One match. The table is read-only. `string.sub(text, match.start, match.finish)`
 ## type Groups
 
 The text of the groups of one match. The table is read-only. Index it with the number of a group or with its name. A named group has a number too. The value is `nil` for a group that did not take part in the match and for one that the pattern does not have. `#` does not count groups reliably, because such a group leaves a gap.
+
+`json.encode` raises for this table, and for a match that holds it, when the pattern has a named group, because names and numbers are mixed. It also raises when a group has text and one before it does not, because of the gap. Encode `match.text`, or a table of the groups that you want, such as `{year = match.groups.year}`.
