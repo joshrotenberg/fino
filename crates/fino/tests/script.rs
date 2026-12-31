@@ -106,7 +106,11 @@ fn plain_luau_finishes_once_and_can_open_an_interactive_workspace() {
     assert_eq!(named.status.code(), Some(1), "{named:?}");
     assert_eq!(named.stdout, b"42\n");
     assert!(
-        String::from_utf8_lossy(&named.stderr).contains("expected a module export table, got nil")
+        String::from_utf8_lossy(&named.stderr).contains(
+            "plain.luau: no task \"report\", because the file returned nothing. \
+             Return a table with a `tasks` table from it, or run it without a task name"
+        ),
+        "{named:?}"
     );
 
     for (name, source, diagnostic) in [
