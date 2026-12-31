@@ -1,0 +1,93 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# A deployment that has started finishes. Of the runs that wait, GitHub keeps
+# the newest.
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: 1.100.1
+
+jobs:
+  # Nothing is built or deployed until the maintainer has turned Pages on.
+  settings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: read
+    outputs:
+      deploy: ${{ steps.pages.outputs.deploy }}
+    steps:
+      - name: Look for Pages in the repository settings
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          skip() {
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing was deployed. $1" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            skip "The site is deployed from main only, and this run is for $GITHUB_REF."
+          fi
+          if source=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2> problem); then
+            if [ "$source" != workflow ]; then
+              skip "Pages is on, but its source is a branch. Choose GitHub Actions as the source in Settings, Pages."
+            fi
+          elif grep -q "HTTP 404" problem; then
+            skip "Pages is off. To turn it on, choose GitHub Actions as the source in Settings, Pages, and run this workflow again."
+          else
+            cat problem >&2
+            exit 1
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+
+  # The same steps and the same job name as in ci.yml, so this job restores
+  # the cache that the job there saves.
+  docs:
+    needs: settings
+    if: needs.settings.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+      - run: rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: cargo install --locked mdbook@0.5.4
+      - run: cargo build --locked -p fino --bin fino --features mcp,sqlite
+      - name: Build the site
+        run: PATH="$PWD/target/debug:$PATH" mdbook build site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: target/site
+
+  deploy:
+    needs: docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

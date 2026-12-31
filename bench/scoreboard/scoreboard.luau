@@ -1,7 +1,7 @@
 --!strict
 -- Build the Fino scoreboard: one table of Luau runtimes, measured head to head.
 --
---     fino bench/scoreboard/scoreboard.luau --fino main=target/release/fino
+--     fino bench/scoreboard/scoreboard.luau --fino main=target/dist/fino
 --
 -- downloads the runtimes pinned in manifest.json, runs every row for every
 -- runtime and writes results.json and a self-contained index.html. See

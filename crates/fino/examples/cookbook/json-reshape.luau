@@ -11,18 +11,8 @@ local ctx, argv = host.arguments(...)
 
 if #argv == 0 then process.exit(ctx, 2, "usage: json-reshape.luau FIELD [FIELD ...] < input.json") end
 
--- Stop at the JSON decoder's 16 MiB limit instead of buffering input it cannot accept.
-local chunks: {string} = {}
-local size = 0
-local chunk = io.read(ctx, 16384)
-while chunk ~= nil do
-    size += #chunk
-    assert(size <= 16 * 1024 * 1024, "input is larger than 16 MiB")
-    table.insert(chunks, chunk)
-    chunk = io.read(ctx, 16384)
-end
-
-local rows = json.decode(table.concat(chunks))
+-- read_all stops at 16 MiB, which is also the limit of the JSON decoder.
+local rows = json.decode(io.read_all(ctx))
 assert(json.is_array(rows), "input must be a JSON array")
 
 local kept = json.array()
