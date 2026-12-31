@@ -54,6 +54,18 @@ raises("scope", function(body) task.scope(ctx, body) end)
 raises("scope task", function(body)
     task.scope(ctx, function(scope) scope.spawn(function() scope.wait(0) body() end) end)
 end)
+raises("scope timer", function(body)
+    task.scope(ctx, function(scope)
+        scope.spawn(function() scope.wait(60) end)
+        scope.spawn(function() scope.wait(0.001) body() end)
+    end)
+end)
+raises("scope in a task", function(body)
+    task.scope(ctx, function(outer)
+        outer.spawn(function() outer.wait(0) task.scope(ctx, body) end)
+    end)
+end)
+raises("spawn", function(body) task.scope(ctx, function(scope) scope.spawn(body) end) end)
 raises("nested", function(body)
     task.with_timeout(ctx, 60, function() task.scope(ctx, body) end)
 end)
@@ -199,7 +211,7 @@ fn a_busy_callback_stops_for_a_deadline_and_a_request_and_rolls_back() -> mlua::
         .into_function()?;
     let nothing = lua.create_function(|_, ()| Ok(()))?;
     let error = interrupt
-        .run(|| fino::scoped_call::call::<()>(&lua, &run, (&ctx, 0.05, nothing)))
+        .run(|| fino::call::<()>(&lua, &run, (&ctx, 0.05, nothing)))
         .unwrap_err();
     assert!(
         error.downcast_ref::<fino::DeadlineExceeded>().is_some(),
@@ -216,7 +228,7 @@ fn a_busy_callback_stops_for_a_deadline_and_a_request_and_rolls_back() -> mlua::
     let started =
         lua.create_function(move |_, ()| started.send(()).map_err(mlua::Error::external))?;
     let error = interrupt
-        .run(|| fino::scoped_call::call::<()>(&lua, &run, (&ctx, 60, started)))
+        .run(|| fino::call::<()>(&lua, &run, (&ctx, 60, started)))
         .unwrap_err();
     assert!(thread.join().unwrap());
     assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
@@ -306,7 +318,7 @@ fn raising_one_value_many_times_keeps_its_error_text_short() -> mlua::Result<()>
                  {body}"
             );
             let main = fino::load_inline(&lua, fino::InlineLanguage::Luau, &source)?;
-            let error = fino::scoped_call::call::<()>(&lua, &main, (ctx, count)).unwrap_err();
+            let error = fino::call::<()>(&lua, &main, (ctx, count)).unwrap_err();
             Ok(error.to_string())
         };
         let (few, many) = (text(2)?, text(200)?);
@@ -325,12 +337,12 @@ fn a_panic_in_a_callback_reaches_the_host_as_a_panic() -> mlua::Result<()> {
         .load("local ctx, boom = ...; ctx.task.with_timeout(60, function() ctx.task.with_resources(function() boom() end) end)")
         .into_function()?;
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        fino::scoped_call::call::<()>(&lua, &run, (&ctx, boom))
+        fino::call::<()>(&lua, &run, (&ctx, boom))
     }));
     let payload = caught.expect_err("the panic became an error");
     assert_eq!(payload.downcast_ref::<&str>(), Some(&"host panic"));
     // The VM and the next scoped call still work.
-    let sum: i64 = fino::scoped_call::call(
+    let sum: i64 = fino::call(
         &lua,
         &lua.load("local ctx = ...; return ctx.task.with_timeout(60, function() return 1 + 1 end)")
             .into_function()?,
@@ -393,7 +405,7 @@ assert(results.n == 5000 and results[5000] == "x")
     assert_eq!(result, Ok(()));
 }
 
-/// Run a chunk with `scoped_call::call`, as a host runs a script.
+/// Run a chunk with `fino::call`, as a host runs a script.
 fn uncaught(source: &str) -> mlua::Result<mlua::Error> {
     let lua = Lua::new();
     let interrupt = InterruptHandle::default();
@@ -403,7 +415,7 @@ fn uncaught(source: &str) -> mlua::Result<mlua::Error> {
     fino::sqlite::install(&lua, &ctx)?;
     let main = lua.load(source).set_name("=main").into_function()?;
     // Without `InterruptHandle::run`, only the error can carry an exit.
-    Ok(fino::scoped_call::call::<()>(&lua, &main, ctx).unwrap_err())
+    Ok(fino::call::<()>(&lua, &main, ctx).unwrap_err())
 }
 
 #[test]

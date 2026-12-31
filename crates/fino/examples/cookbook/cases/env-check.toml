@@ -18,13 +18,13 @@ name = "missing keys"
 args = ["prod.env"]
 files = { "prod.env" = "HOST=a\n", ".env.example" = "HOST=\nPORT=\nTOKEN=\n" }
 status = 1
-stderr_contains = "prod.env is missing PORT, TOKEN"
+stderr = "prod.env is missing PORT, TOKEN\n"
 
 [[case]]
 name = "line without a value"
 files = { ".env" = "HOST=a\nPORT\n", ".env.example" = "" }
-status = 1
-stderr_contains = ".env:2: expected KEY=VALUE"
+status = 2
+stderr = ".env:2: expected KEY=VALUE\n"
 
 [[case]]
 name = "no file"

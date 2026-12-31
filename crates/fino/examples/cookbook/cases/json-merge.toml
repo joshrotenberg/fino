@@ -26,7 +26,7 @@ name = "invalid JSON"
 args = ["base.json", "prod.json"]
 files = { "base.json" = '{"a":1,}', "prod.json" = "{}" }
 status = 1
-stderr_contains = "base.json: runtime error: json.decode: trailing comma at line 1 column 8"
+stderr_contains = "base.json: json.decode: trailing comma at line 1 column 8"
 
 [[case]]
 name = "byte order mark"
@@ -36,5 +36,5 @@ stdout = "{\"a\":1}\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: json-merge.luau BASE OVERRIDE"
+status = 2
+stderr = "usage: json-merge.luau BASE OVERRIDE\n"

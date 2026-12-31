@@ -1,6 +1,6 @@
 --!strict
 local host = require("@fino/host")
-local wrapperHost = require("./wrapper-host")
+local wrapperHost = require("./lua-wrapper-host/host")
 local supportHost = require("wrapper_host")
 local luv = require("luv")
 local dkjson = require("dkjson")

@@ -24,9 +24,9 @@ json.encode(value: unknown): string
 
 Returns `value` as compact JSON text, without spaces or line breaks. A table with string keys becomes an object. A table with the keys `1` to `n` becomes an array. An empty table becomes `{}`. It becomes `[]` when it came from `json.array`, or from a `[]` that `json.decode` read. A key with the value `nil` is absent from the table, so it is absent from the output.
 
-The order of object keys is not specified.
+The order of object keys is not specified. A whole number beyond plus or minus 9007199254740991 is written with a fraction or an exponent, such as `9007199254740992.0` or `1e+22`.
 
-Raises an error for `nil`, a function, thread, buffer or userdata value, a table that mixes string and number keys or has gaps, a table that contains itself, text that is not UTF-8, `nan` or an infinite number, and a whole number beyond plus or minus 9007199254740991.
+Raises an error for `nil`, a function, thread, buffer or userdata value, a table that mixes string and number keys or has gaps, a table that contains itself, text that is not UTF-8, and `nan` or an infinite number.
 
 Example:
 
@@ -39,7 +39,7 @@ print(json.encode({"text", 1.5, true, json.null}))
 print(json.encode({}), json.encode(json.array()))
 
 local ok, message = pcall(json.encode, {1, 2, name = "mixed"})
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:
@@ -48,7 +48,7 @@ Output:
 {"ports":[8080,8443]}
 ["text",1.5,true,null]
 {}	[]
-false	runtime error: json.encode: expected a dense array without extra fields
+false	json.encode: expected a dense array without extra fields
 ```
 
 ## json.decode
@@ -61,7 +61,7 @@ Parses one JSON document and returns its value. Objects become tables with strin
 
 The result has the type `unknown`. In strict mode, check the type or cast the result before you use it, as the example does.
 
-Raises an error for text that is not valid JSON, with the line and column of the problem. It also raises for text that is not UTF-8 and for whole numbers beyond plus or minus 9007199254740991.
+Raises an error for text that is not valid JSON, with the line and column of the problem. It also raises for text that is not UTF-8 and for integers beyond plus or minus 9007199254740991, which could lose digits. A number with a fraction or an exponent, such as `1e22`, has no such limit.
 
 Example:
 
@@ -74,14 +74,14 @@ local release = json.decode('{"name": "fino", "tags": ["luau", "rust"]}') :: Rel
 print(release.name, #release.tags)
 
 local ok, message = pcall(json.decode, '{"name": }')
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 ```
 
 Output:
 
 ```text
 fino	2
-false	runtime error: json.decode: expected value at line 1 column 10
+false	json.decode: expected value at line 1 column 10
 ```
 
 ## json.array

@@ -34,7 +34,7 @@ process.run(ctx: Context, argv: {string}, options: RunOptions?): RunResult
 
 Runs a program, waits for it to exit and returns the result. By default it captures standard output and standard error as strings, gives the program empty standard input and sets no time limit.
 
-Raises when the program cannot be started, passes a limit or runs out of time. The first line of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
+Raises when the program cannot be started, passes a limit or runs out of time. The text of the error has the form `ctx.process.run: KIND: DETAIL`. The kind says what happened:
 
 - `spawn`: the program could not be started. A program that does not exist gives `spawn: "NAME": No such file or directory`, and a missing `cwd` gives `spawn: cwd "NAME": No such file or directory`.
 - `timeout`: the `timeout` option ran out. If the program was still running, Fino killed it and every process in its group.
@@ -45,7 +45,7 @@ Once the program itself has exited, Fino does not stop the processes that it lef
 
 A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -63,13 +63,13 @@ print(missing.success, missing.status ~= 0, #assert(missing.stderr) > 0)
 local ok, message = pcall(function()
     return process.run(ctx, {"sleep", "5"}, {timeout = 0.05})
 end)
-print(ok, string.split(tostring(message), "\n")[1])
+print(ok, message)
 print(string.find(tostring(message), ": timeout: ", 1, true) ~= nil)
 
 local started, reason = pcall(function()
     return process.run(ctx, {"no-such-program"})
 end)
-print(started, string.split(tostring(reason), "\n")[1])
+print(started, reason)
 ```
 
 Output:
@@ -99,7 +99,7 @@ Runs `source` with `/bin/sh -c` and returns the result, with the same options an
 
 Pass values as `args` and refer to them as `"$1"`, `"$2"` or `"$@"` in quotes. Do not join them into `source`, where the shell would read them as code. Pass `nil` for `args` when you only need options.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -134,7 +134,7 @@ Starts a program and returns at once with a `Child`, so that the script can writ
 
 The child belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino kills the child and every process in its group. Call `child.wait()` first to let the child finish. After `child.wait()` has returned, Fino kills nothing: a background process that the child left behind keeps running. Read both output streams of a program that writes a lot, because a full pipe stops it.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -175,7 +175,7 @@ process.spawn_shell(
 
 Starts `source` with `/bin/sh -c` and returns a `Child`, as `process.spawn` does. `args` become `"$1"`, `"$2"` and so on, as in `process.shell`.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -215,7 +215,7 @@ Starts several programs and connects the standard output of each to the standard
 
 If one stage cannot start, the function stops the stages that did and raises. The pipeline belongs to `scope`, as a child from `process.spawn` does. Close the input when you have nothing more to write, or the first program can wait for ever.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -258,7 +258,7 @@ process.spawn_pty(
 
 Starts a program in its own terminal, for programs that behave differently without one or that ask for passwords. Output and errors arrive together through `read`. The terminal usually echoes what you write and ends lines with `\r\n`. The program belongs to `scope`, as a child from `process.spawn` does. A background process that the program leaves behind ends when the program exits or the scope ends, unless it ignores the hangup signal `HUP`.
 
-Example (Linux and macOS only):
+Example (Linux and macOS only, because the function works nowhere else):
 
 ```luau
 --!strict
@@ -320,7 +320,7 @@ process.parent_id(ctx: IdentityContext): number?
 
 Returns the process ID of the parent, which is the program that started this one. Returns `nil` when the parent is outside the PID namespace of this process, as in some containers. When the parent exits, the system assigns another one, so the value can change. Raises an error on Windows.
 
-Example (Unix only):
+Example (Unix only, because both functions raise an error on Windows):
 
 ```luau
 --!strict
@@ -361,7 +361,7 @@ Only processes in the PID namespace of the script are visible. A process outside
 
 Raises an error when `pid` is not a whole number from 1 to 2147483647, and on Windows for every `pid`.
 
-Example (Unix only):
+Example (Unix only, because Fino starts no programs on Windows):
 
 ```luau
 --!strict
@@ -428,7 +428,7 @@ Task scopes around the call close first, as they do for an error: their tasks an
 
 `pcall` does not stop an exit. The code after that `pcall` does not run either, so do not put clean-up there. Use a `task.scope` for it.
 
-For the type checker, a bare call is not the end of a function. Write `return process.exit(...)`, or `value or process.exit(...)`, when the code after it relies on a value that is not `nil`, as the example does.
+For the type checker, a bare call is not the end of a branch. When the code after it relies on a value that is not `nil`, write `value or process.exit(...)`, or put `error("unreachable")` after the call. `return process.exit(...)` passes the check in a function whose written return type is one value, as in the example. Elsewhere the check can reject it.
 
 Under `fino test`, an exit fails the test that calls it, whatever its status, and the next test runs.
 
@@ -631,11 +631,15 @@ type LivePipes =
         read pid: number,
         read signal: ((SignalName) -> boolean)?,
         read try_wait: () -> ExitStatus?,
+        read exited: unknown?,
     }
     & {
         read try_write: (data: string, offset: number) -> number,
         read close_stdin: () -> (),
         read try_read_stdout: (size: number?) -> string?,
         read try_read_stderr: (size: number?) -> string?,
+        read stdin_ready: unknown?,
+        read stdout_ready: unknown?,
+        read stderr_ready: unknown?,
     }
 ```

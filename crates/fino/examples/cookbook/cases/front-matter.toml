@@ -51,10 +51,10 @@ stderr_contains = "posts: no .md files"
 [[case]]
 name = "too many arguments"
 args = ["a", "b", "c"]
-status = 1
-stderr_contains = "usage: front-matter.luau"
+status = 2
+stderr = "usage: front-matter.luau DIRECTORY\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: front-matter.luau DIRECTORY"
+status = 2
+stderr = "usage: front-matter.luau DIRECTORY\n"

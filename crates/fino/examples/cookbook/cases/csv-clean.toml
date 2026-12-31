@@ -38,10 +38,10 @@ stderr_contains = "a.csv: a quote opened in row 2 is never closed"
 name = "two files"
 args = ["a.csv", "b.csv"]
 files = { "a.csv" = "a\n", "b.csv" = "b\n" }
-status = 1
-stderr_contains = "usage: csv-clean.luau FILE"
+status = 2
+stderr = "usage: csv-clean.luau FILE\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: csv-clean.luau FILE"
+status = 2
+stderr = "usage: csv-clean.luau FILE\n"

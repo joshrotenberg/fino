@@ -1,7 +1,7 @@
 use std::{fs, path::Path, process::Command};
 
 use fino::{
-    InlineLanguage,
+    Entry,
     mlua::{Function, Lua},
 };
 
@@ -99,16 +99,66 @@ fn dotted_dependencies_and_aliases_resolve_in_check_and_both_hosts() {
 }
 
 #[test]
-fn the_wrapper_adapter_uses_the_current_scope_for_cached_modules() -> mlua::Result<()> {
+fn the_former_wrapper_host_names_are_unknown_to_both_loaders_and_checkers() {
+    let dir = tempfile::tempdir().unwrap();
+    let lua = Lua::new();
+    let names = [
+        "@fino/lua-wrapper-host",
+        "@fino/lua-wrapper-host/luv",
+        "@fino/lua-wrapper-host/dkjson",
+        "@fino/lua-wrapper-host/posix-stdin",
+    ];
+    for (index, name) in names.into_iter().enumerate() {
+        let entry = dir.path().join(format!("probe-{index}.luau"));
+        fs::write(&entry, format!("--!strict\nreturn require({name:?})\n")).unwrap();
+        let expected = format!("unknown standard module {name:?}");
+        for args in [&["check"][..], &[]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+                .args(args)
+                .arg(&entry)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains(&expected), "{error}");
+        }
+        let error = fino::check_file(&entry).unwrap_err();
+        assert!(error.contains(&expected), "{error}");
+        let error = fino::load_module(&lua, &entry).unwrap_err().to_string();
+        assert!(error.contains(&expected), "{error}");
+    }
+}
+
+fn run_wrapper_test(source: &str) -> mlua::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/lua-wrapper-host");
+    for file in ["host.luau", "luv.luau"] {
+        fs::copy(library.join(file), root.join(file)).unwrap();
+    }
+    fs::write(
+        root.join("fino.modules.toml"),
+        "[aliases]\nwrapper_host = './host.luau'\nluv = './luv.luau'\n",
+    )
+    .unwrap();
+    let entry = root.join("test.luau");
+    fs::write(&entry, format!("-- fino: script\n{source}")).unwrap();
+
     let lua = Lua::new();
     let context = fino::standard_context(&lua, Default::default())?;
-    let program = fino::load_inline(
-        &lua,
-        InlineLanguage::Luau,
+    let Entry::Script(program) = fino::load_entry(&lua, &entry)? else {
+        panic!("expected a script entry");
+    };
+    program.call::<()>(context)
+}
+
+#[test]
+fn the_wrapper_adapter_uses_the_current_scope_for_cached_modules() -> mlua::Result<()> {
+    run_wrapper_test(
         r#"
         local task = require("@fino/task")
-        local host = require("@fino/lua-wrapper-host")
-        local uv = require("@fino/lua-wrapper-host/luv")
+        local host = require("wrapper_host")
+        local uv = require("luv")
         local ctx = ...
         local function settings(cwd)
             return {cwd = cwd, environment = {TEST = cwd}, spawn = function() error("unexpected spawn") end}
@@ -158,20 +208,15 @@ fn the_wrapper_adapter_uses_the_current_scope_for_cached_modules() -> mlua::Resu
             assert(uv.cwd() == "next" and not pcall(saved))
         end)
         "#,
-    )?;
-    program.call::<()>(context)
+    )
 }
 
 #[test]
 fn detached_wrapper_methods_use_the_original_handle_and_scope() -> mlua::Result<()> {
-    let lua = Lua::new();
-    let context = fino::standard_context(&lua, Default::default())?;
-    let program = fino::load_inline(
-        &lua,
-        InlineLanguage::Luau,
+    run_wrapper_test(
         r#"
-        local host = require("@fino/lua-wrapper-host")
-        local uv = require("@fino/lua-wrapper-host/luv")
+        local host = require("wrapper_host")
+        local uv = require("luv")
         local ctx = ...
         local readCount = 0
         local settings = {
@@ -227,8 +272,7 @@ fn detached_wrapper_methods_use_the_original_handle_and_scope() -> mlua::Result<
             assert(not pcall(start, receiver, 0, 0, function() end))
         end)
         "#,
-    )?;
-    program.call::<()>(context)
+    )
 }
 
 #[test]

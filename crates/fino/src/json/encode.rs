@@ -7,11 +7,11 @@
 use std::os::raw::c_int;
 
 use mlua::{Error, Lua, Table, Value, ffi};
-use serde::Serializer as _;
 
 use super::{
-    MAX_BYTES, MAX_DEPTH, MAX_SAFE_INTEGER,
+    MAX_BYTES, MAX_DEPTH,
     marks::{self, Slots},
+    write_number,
 };
 use crate::InterruptHandle;
 
@@ -137,16 +137,7 @@ impl Encoder<'_> {
         }
         // serde_json's own writers keep the digits identical to the
         // reference path. Writing to a vector cannot fail.
-        let mut writer = serde_json::Serializer::new(&mut self.out);
-        let written = if number.fract() == 0.0 {
-            if number.abs() > MAX_SAFE_INTEGER as f64 {
-                return false;
-            }
-            writer.serialize_i64(number as i64)
-        } else {
-            writer.serialize_f64(number)
-        };
-        written.is_ok()
+        write_number(number, &mut serde_json::Serializer::new(&mut self.out)).is_ok()
     }
 
     unsafe fn string(&mut self, state: *mut ffi::lua_State, slot: c_int) -> bool {

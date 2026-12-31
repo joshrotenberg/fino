@@ -3,6 +3,10 @@
 The tests start the runner at the path that Cargo compiled into them, which
 holds the binary of the profile they were built with. This puts the runner
 under test at that path while they run, then puts the first one back.
+
+Cargo tells a test where Cargo is, and the documentation tests build examples
+with it. Set CARGO to the absolute path of the toolchain's Cargo, and
+RUSTUP_TOOLCHAIN to its name, because that Cargo runs the `rustc` on PATH.
 """
 
 import argparse
@@ -47,6 +51,8 @@ def main():
         "options", nargs="*", help="options for each test binary, such as `-- --test-threads=1`",
     )
     arguments = parser.parse_args()
+    if not os.path.isabs(os.environ.get("CARGO", "")):
+        parser.error("set CARGO to the absolute path of Cargo, as `rustup which cargo` prints it")
     built, tests = artifacts(arguments.artifacts)
     saved = built.with_name(built.name + ".built")
     failed = []

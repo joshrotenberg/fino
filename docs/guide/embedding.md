@@ -36,11 +36,15 @@ On Apple Silicon, the discount helper was executing natively immediately before 
 
 In Rust, `fino::load_entry(&lua, path)` returns an `Entry::Script(function)` for a top-level script. It compiles the script without running it. Call `function.call::<mlua::Value>((&ctx, &argv))` in the same VM to run it with your providers and get the first returned value. Provide the services the script uses. If you change a loaded module into a script on disk, use a fresh VM to pick up the change. [Rust and CLI tests](../../crates/fino/tests/script.rs)
 
-To get the line that raised any uncaught error, run the script with `fino::scoped_call::call::<mlua::Value>(&lua, &function, (&ctx, &argv))`, as the `fino` command does. It takes the same arguments and returns the same results as `function.call`. The two differ for a table that a script raises inside a Fino callback, such as `db:transaction` or `task.with_timeout`, and does not catch. With `function.call`, the traceback starts where that callback ended and leaves out the lines inside it. Strings and native errors keep their full traceback either way. [Tests](../../crates/fino/tests/scoped_errors.rs)
+To get the line that raised any uncaught error, run the script with `fino::call::<mlua::Value>(&lua, &function, (&ctx, &argv))`, as the `fino` command does. It takes the same arguments and returns the same results as `function.call`. The two differ for a table that a script raises inside a Fino callback, such as `db:transaction` or `task.with_timeout`, and does not catch. With `function.call`, the traceback starts where that callback ended and leaves out the lines inside it. Strings and native errors keep their full traceback either way. [Tests](../../crates/fino/tests/scoped_errors.rs)
 
 ## Receive an exit
 
 When a script calls [`process.exit`](errors.md#exit-with-a-status), a Rust host gets a `fino::ScriptExit` error value with the status and the message. The host process does not end. Call the script inside `InterruptHandle::run`, which returns the exit even when the script caught it. To stop the script at its next call after it catches one, install the handle's VM hook. [Tests](../../crates/fino/tests/script_exit.rs)
+
+## Shorten caught errors
+
+A host VM keeps mlua's full text for a native error that a script catches: a `runtime error:` prefix and a stack traceback. Call `fino::shorten_caught_errors(&lua)` to give scripts [the message alone](errors.md#catch-an-error), as the `fino` command does. The error value is the same either way, so `downcast_ref` finds the same types.
 
 ## Freeze the builtins
 

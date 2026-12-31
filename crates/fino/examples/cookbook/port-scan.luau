@@ -1,17 +1,18 @@
 --!strict
 -- fino: script
 -- Print which of the given ports on this machine accept connections.
--- Checks 127.0.0.1 and fails when no port is open.
+-- Checks 127.0.0.1. Exits with 1 when no port is open, and 2 for wrong usage.
 -- A port that gives no answer holds the script up until the system gives up, which can take minutes.
 -- Usage: fino port-scan.luau PORT|FIRST-LAST [...]
 -- Replaces: `for p in 3000 5432 8080; do nc -z 127.0.0.1 $p && echo $p; done` (shell)
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local task = require("@fino/task")
 local tcp = require("@fino/tcp")
 local ctx, argv = host.arguments(...)
 
-assert(#argv > 0, "usage: port-scan.luau PORT|FIRST-LAST [...]")
+if #argv == 0 then process.exit(ctx, 2, "usage: port-scan.luau PORT|FIRST-LAST [...]") end
 local WORKERS = 16
 
 local ports: {number} = {}
@@ -20,7 +21,7 @@ for _, argument in argv do
     local first = tonumber(from or string.match(argument, "^%d+$") or "") or 0
     local last = tonumber(to) or first
     if first < 1 or last > 65535 or first > last then
-        error(`"{argument}" is not a port or a range such as 8000-8010`, 0)
+        process.exit(ctx, 2, `"{argument}" is not a port or a range such as 8000-8010`)
     end
     for port = first, last do
         table.insert(ports, port)
@@ -52,5 +53,5 @@ for _, port in ports do
     end
 end
 if count == 0 then
-    error(`none of {#ports} ports are open`, 0)
+    process.exit(ctx, 1, `none of {#ports} ports are open`)
 end

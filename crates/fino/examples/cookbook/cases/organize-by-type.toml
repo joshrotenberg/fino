@@ -54,10 +54,10 @@ stdout = "moved 0 files\n"
 name = "directory in a repository's own data"
 args = ["--write", "p.git/hooks"]
 files = { "p.git/HEAD" = "ref: refs/heads/main", "p.git/objects/" = "", "p.git/hooks/pre-push.sample" = "x" }
-status = 1
-stderr_contains = "p.git/hooks belongs to Git"
+status = 2
+stderr = "p.git/hooks belongs to Git\n"
 
 [[case]]
 name = "usage"
-status = 1
-stderr_contains = "usage: organize-by-type.luau"
+status = 2
+stderr = "usage: organize-by-type.luau [--write] DIRECTORY\n"

@@ -31,8 +31,10 @@ full_moon = { version = "3.1.0", features = ["luau"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 glob = "0.3.4"
 http-body-util = "0.1"
+httparse = "1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+mio = { version = "1", features = ["net", "os-ext", "os-poll"] }
 mlua = { version = "=0.12.3", features = ["luau-jit"] }
 # The native analyzer shares the VM and compiler even in a downstream Cargo workspace.
 mlua-sys = "=0.14.0"
@@ -63,11 +65,15 @@ webpki-roots = "1"
 rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }
 
 [target.'cfg(unix)'.dependencies]
+errno = "0.3"
 rustix = { version = "1.1", features = ["event", "fs", "process", "pty", "stdio", "termios"] }
 signal-hook = "0.3.18"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_SystemServices"] }
+windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_SystemServices"] }
 
 [target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), all(target_os = "linux", target_pointer_width = "64"), windows))'.dependencies]
 libsui = "0.16.4"

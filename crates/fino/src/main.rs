@@ -27,7 +27,6 @@ use std::{
 use fino::{
     Entry, InlineLanguage, InterruptHandle, Interrupted, LoadedFile, ScriptExit,
     mlua::{self, ErrorContext, Function, Lua, Table, Value},
-    scoped_call,
 };
 
 const USAGE: &str = "\
@@ -44,7 +43,7 @@ Usage: fino [-i] FILE [ARG ...]
        fino check [--json] [--lang luau] -e SOURCE
        fino convert [--json] --from lua51|lua54 FILE
        fino build [--bytecode] FILE -o APP
-       fino doc [MODULE | MODULE.NAME]
+       fino doc [--json] [MODULE | MODULE.NAME]
        fino --mcp COMMAND ...    Enable @fino/mcp for checking or running scripts
        fino --mcp mcp serve [--http ADDRESS] --root DIRECTORY TOOL
        fino --mcp mcp serve [--http ADDRESS] [--root DIRECTORY] --artifact ARTIFACT
@@ -439,6 +438,7 @@ fn with_vm<T>(
     let lua = Lua::new();
     lua.set_compiler(fino::standard_module_compiler());
     fino::freeze_builtins(&lua)?;
+    fino::shorten_caught_errors(&lua)?;
     if interactive {
         cli_repl::install_print(&lua)?;
     }
@@ -516,7 +516,7 @@ fn run_in_vm(
     if let Some(input) = input {
         let workspace = match function {
             Some(function) => {
-                interrupt.run(|| scoped_call::call::<Value>(lua, &function, (&ctx, &argv)))?
+                interrupt.run(|| fino::call::<Value>(lua, &function, (&ctx, &argv)))?
             }
             None => Value::Nil,
         };
@@ -535,7 +535,7 @@ fn run_in_vm(
         cli_repl::install_print(lua)?;
         let tostring: Function = lua.globals().get("tostring")?;
         let text = interrupt.run(|| {
-            let value: Value = scoped_call::call(lua, &function, (ctx, argv))?;
+            let value: Value = fino::call(lua, &function, (ctx, argv))?;
             interrupt.check()?;
             if value.is_nil() {
                 return Ok(None);
@@ -549,7 +549,7 @@ fn run_in_vm(
             stdout.flush()?;
         }
     } else {
-        interrupt.run(|| scoped_call::call::<()>(lua, &function, (ctx, argv)))?;
+        interrupt.run(|| fino::call::<()>(lua, &function, (ctx, argv)))?;
     }
     Ok(())
 }
@@ -674,7 +674,7 @@ fn run_project_plan(
                 let execute = || {
                     let entry = fino::load_entry(lua, file)?;
                     let (function, _) = entry_function(lua, file, entry, select)?;
-                    scoped_call::call::<()>(lua, &function, (&ctx, arguments(lua, args)?))
+                    fino::call::<()>(lua, &function, (&ctx, arguments(lua, args)?))
                 };
                 let result = execute();
                 match interrupt.take_exit() {

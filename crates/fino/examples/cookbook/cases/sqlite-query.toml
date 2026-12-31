@@ -55,8 +55,8 @@ stderr_contains = "unable to open database file"
 [[case]]
 name = "no query"
 args = ["shop.db"]
-status = 1
-stderr_contains = "usage: sqlite-query.luau"
+status = 2
+stderr = "usage: sqlite-query.luau DATABASE SQL [VALUE ...]\n"
 
 [[case]]
 name = "number that the query casts"

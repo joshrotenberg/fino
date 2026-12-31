@@ -2,6 +2,7 @@
 -- fino: script
 -- Run programs together and put the name of each in front of its lines.
 -- Ctrl-C stops all of them. When one fails, the others go on and the script fails at the end.
+-- Exits with 1 when a program fails, and 2 for wrong usage.
 -- Usage: fino prefix-output.luau NAME=COMMAND_LINE ...
 -- Replaces: `npm run dev 2>&1 | sed 's/^/web: /' & cargo run 2>&1 | sed 's/^/api: /' & wait` (shell)
 local host = require("@fino/host")
@@ -10,12 +11,13 @@ local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
-assert(#argv > 0, "usage: prefix-output.luau NAME=COMMAND_LINE ...")
+if #argv == 0 then process.exit(ctx, 2, "usage: prefix-output.luau NAME=COMMAND_LINE ...") end
 local programs: {{name: string, line: string}} = {}
 for _, argument in argv do
     local name, line = string.match(argument, "^([^=]+)=(.+)$")
     if name == nil or line == nil then
-        error(`"{argument}" is not NAME=COMMAND_LINE`, 0)
+        process.exit(ctx, 2, `"{argument}" is not NAME=COMMAND_LINE`)
+        return -- so that the checker knows that the values below are not nil
     end
     table.insert(programs, {name = name, line = line})
 end
@@ -50,5 +52,5 @@ task.scope(ctx, function(scope)
     end
 end)
 if #failed > 0 then
-    error(`failed: {table.concat(failed, ", ")}`, 0)
+    process.exit(ctx, 1, `failed: {table.concat(failed, ", ")}`)
 end

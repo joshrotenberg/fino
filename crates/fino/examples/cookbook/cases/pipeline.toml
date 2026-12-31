@@ -23,5 +23,5 @@ stdout = "0 unique words\n"
 [[case]]
 name = "directory instead of a file"
 args = ["{dir}"]
-status = 1
-stderr_contains = "is not a regular file"
+status = 2
+stderr = "{dir} is not a regular file\n"

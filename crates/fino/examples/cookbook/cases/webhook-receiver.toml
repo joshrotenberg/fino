@@ -39,7 +39,7 @@ method = "POST"
 headers = { x-webhook-token = "s3cret" }
 body = "n=5"
 status = 400
-response = "runtime error: json.decode: expected ident at line 1 column 2\n"
+response = "json.decode: expected ident at line 1 column 2\n"
 [[case.client]]
 path = "/"
 status = 405
@@ -77,8 +77,8 @@ response = "not saved\n"
 [[case]]
 name = "no token"
 args = ["events.jsonl"]
-status = 1
-stderr_contains = "set WEBHOOK_TOKEN to the token that the sender uses"
+status = 2
+stderr = "set WEBHOOK_TOKEN to the token that the sender uses\n"
 
 [[case]]
 name = "old file without a last line break"
@@ -94,3 +94,14 @@ method = "POST"
 headers = { x-webhook-token = "s3cret" }
 body = '{"n":1}'
 response = "saved\n"
+
+[[case]]
+name = "usage"
+status = 2
+stderr = "usage: webhook-receiver.luau FILE [PORT]\n"
+
+[[case]]
+name = "port out of range"
+args = ["events.jsonl", "70000"]
+status = 2
+stderr = "PORT must be a whole number from 0 to 65535\n"

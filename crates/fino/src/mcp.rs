@@ -23,7 +23,7 @@ use tower_mcp::{
 
 use crate::{
     DeadlineExceeded, InlineLanguage, InterruptHandle, Interrupted, Namespaces, check,
-    namespaces::McpEnabled, scoped_call, seconds,
+    json::text_to_decode, namespaces::McpEnabled, scoped_call, seconds,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -333,7 +333,7 @@ fn with_client<T: ClientTransport>(
                 "list_tools",
                 scope.create_function(|_, ()| {
                     let tools = requests.run(client.list_all_tools(), None)?;
-                    serde_json::to_string(&tools).map_err(Error::external)
+                    text_to_decode(&tools)
                 })?,
             )?;
             session.raw_set(
@@ -343,7 +343,7 @@ fn with_client<T: ClientTransport>(
                     lua,
                     scope.create_function(|_, (name, args): (String, String)| {
                         let result = requests
-                            .call_tool_json(&client, &name, &args)
+                            .call_tool_text(&client, &name, &args)
                             .and_then(|text| text.into_lua_multi(lua));
                         scoped_call::settle(lua, result)
                     })?,
@@ -385,7 +385,7 @@ enum Event<T> {
 }
 
 impl Requests<'_> {
-    fn call_tool_json(&self, client: &McpClient, name: &str, args: &str) -> mlua::Result<String> {
+    fn call_tool_text(&self, client: &McpClient, name: &str, args: &str) -> mlua::Result<String> {
         let args: Map<String, Json> =
             serde_json::from_str(args).map_err(|e| McpError::lua("invalid", e))?;
         let result = self.call_tool(client, name, Json::Object(args))?;
@@ -399,7 +399,7 @@ impl Requests<'_> {
                 "tool structuredContent must be an object",
             ));
         }
-        serde_json::to_string(&result).map_err(Error::external)
+        text_to_decode(&result)
     }
 
     fn call_tool(

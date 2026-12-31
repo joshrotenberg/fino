@@ -3,8 +3,9 @@
 -- Compress the .log files in a directory, check each result and remove the original.
 -- Without --write, only list the files. The .gz file keeps the permissions of the log, but gets a new
 -- modification time and belongs to the user who runs this. Lines that are added during the run are lost.
--- A log that cannot be compressed is reported and kept. The others are still done, and the script fails.
+-- A log that cannot be compressed is reported and kept. The others are still done.
 -- A run that is killed can leave a `.fino-*` file, or a .gz next to its log: delete them by hand.
+-- Exits with 1 when a log cannot be compressed, and 2 for wrong usage.
 -- Usage: fino gzip-logs.luau [--write] DIRECTORY
 -- Replaces: `gzip logs/*.log && gzip -t logs/*.gz` (shell)
 local fs = require("@fino/fs")
@@ -16,13 +17,13 @@ local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 local write = argv[1] == "--write"
-local directory = argv[if write then 2 else 1] or error("usage: gzip-logs.luau [--write] DIRECTORY")
+local directory = argv[if write then 2 else 1] or process.exit(ctx, 2, "usage: gzip-logs.luau [--write] DIRECTORY")
 
 -- gzip.compress takes 4 MiB at a time. Compressed parts in a row are one valid .gz file.
 local PART = 4 * 1024 * 1024
 
 local function compress(scope: task.Scope, log: string): string
-    assert(fs.metadata(ctx, log .. ".gz") == nil, `{log}.gz exists already`)
+    if fs.metadata(ctx, log .. ".gz") ~= nil then error(`{log}.gz exists already`, 0) end
     if not write then return log end
     local text, parts = fs.read(ctx, log), {} :: {string}
     for start = 1, math.max(#text, 1), PART do
@@ -58,4 +59,4 @@ end)
 if not write then
     io.write_line(ctx, `{count - failed} files to compress (add --write)`)
 end
-assert(failed == 0, `{failed} of {count} logs cannot be compressed`)
+if failed > 0 then process.exit(ctx, 1, `{failed} of {count} logs cannot be compressed`) end

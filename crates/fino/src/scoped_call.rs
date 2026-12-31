@@ -1,31 +1,12 @@
-//! Run Luau callbacks without losing the error values they raise.
+//! Carry a Luau error value through a native function that runs a script callback.
 //!
-//! A Rust host runs a script with [`call`] to get the message and traceback of
-//! any uncaught value. `mlua::Function::call` works too, but when a table was
-//! raised inside a Fino callback such as `db:transaction` or
-//! `task.with_timeout`, its traceback starts where that callback ended.
-//!
-//! ```
-//! # fn main() -> fino::mlua::Result<()> {
-//! let lua = fino::mlua::Lua::new();
-//! let ctx = fino::standard_context(&lua, fino::InterruptHandle::default())?;
-//! let script = lua
-//!     .load("local ctx = ...\nctx.task.with_timeout(60, function()\nerror({})\nend)")
-//!     .set_name("=main")
-//!     .into_function()?;
-//! let error = fino::scoped_call::call::<()>(&lua, &script, ctx).unwrap_err();
-//! assert!(error.to_string().contains("main:3: in function"));
-//! # Ok(())
-//! # }
-//! ```
-
-// mlua turns an error that is neither a string nor one of its own error
-// objects into text before Rust sees it. A provider that opens a resource,
-// runs a callback and cleans up would therefore replace a raised table with
-// its address. `function` and `call` work as a pair. `call` runs the callback
-// and keeps the raised value beside the usual text. `function` raises that same
-// value again once the provider has cleaned up. Strings and native errors take
-// the path they take in mlua, with the same text and traceback.
+//! mlua turns an error that is neither a string nor one of its own error
+//! objects into text before Rust sees it. A provider that opens a resource,
+//! runs a callback and cleans up would therefore replace a raised table with
+//! its address. [`function`] and [`call`] work as a pair. `call` runs the
+//! callback and keeps the raised value beside the usual text. `function` raises
+//! that same value again once the provider has cleaned up. Strings and native
+//! errors take the path they take in mlua, with the same text and traceback.
 
 use std::{
     ffi::{CStr, c_int},
@@ -80,11 +61,38 @@ impl fmt::Display for Raised {
 
 impl std::error::Error for Raised {}
 
-/// Call a function and report an uncaught value with its message and the
+/// The latest error that [`call`] reported for a raised value.
+pub(crate) fn reported(error: &Error) -> Option<&Error> {
+    match error {
+        Error::ExternalError(source) => source
+            .downcast_ref::<Raised>()
+            .map(|raised| &raised.report.latest),
+        _ => None,
+    }
+}
+
+/// Call a Luau function and report an uncaught error with its message and the
 /// traceback of the line that raised it.
 ///
-/// This is `Function::call` with a different message handler. Errors that are
-/// strings or native errors are the same as with `Function::call`.
+/// This takes the arguments and returns the results of `mlua::Function::call`.
+/// Errors that are strings or native errors are the same with both. They differ
+/// for a table, or another value of the script's own, that was raised inside a
+/// Fino callback such as `db:transaction` or `task.with_timeout`. With
+/// `Function::call`, its traceback starts where that callback ended.
+///
+/// ```
+/// # fn main() -> fino::mlua::Result<()> {
+/// let lua = fino::mlua::Lua::new();
+/// let ctx = fino::standard_context(&lua, fino::InterruptHandle::default())?;
+/// let script = lua
+///     .load("local ctx = ...\nctx.task.with_timeout(60, function()\nerror({})\nend)")
+///     .set_name("=main")
+///     .into_function()?;
+/// let error = fino::call::<()>(&lua, &script, ctx).unwrap_err();
+/// assert!(error.to_string().contains("main:3: in function"));
+/// # Ok(())
+/// # }
+/// ```
 pub fn call<R: FromLuaMulti>(
     lua: &Lua,
     callback: &Function,
@@ -246,7 +254,7 @@ pub(crate) fn settle(lua: &Lua, result: mlua::Result<MultiValue>) -> mlua::Resul
     };
     let support = support(lua)?;
     // mlua adds the stack to an error that leaves a native function.
-    let traceback = traceback(lua)?;
+    let traceback = traceback(lua);
     let wrap = |cause: Error| {
         Value::Error(Box::new(Error::CallbackError {
             traceback,
@@ -340,11 +348,13 @@ fn has_identity(value: &Value) -> bool {
     )
 }
 
-/// The traceback mlua would add in the running native function.
-fn traceback(lua: &Lua) -> mlua::Result<String> {
-    Ok(without_frame_lines(
-        &lua.traceback(None, 0)?.to_string_lossy(),
-    ))
+/// The traceback mlua would add in the running native function. Without memory
+/// for it, the error it belongs to must still get through.
+fn traceback(lua: &Lua) -> String {
+    match lua.traceback(None, 0) {
+        Ok(text) => without_frame_lines(&text.to_string_lossy()),
+        Err(_) => "<traceback unavailable>".to_owned(),
+    }
 }
 
 fn without_frame_lines(text: &str) -> String {

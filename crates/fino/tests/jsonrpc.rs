@@ -24,6 +24,8 @@ local badMessage, invalid = rpc.decode('{"jsonrpc":"2.0","id":1,"result":0,"erro
 assert(badMessage == nil and invalid and invalid.code == -32600)
 local largeResult, conversionError = rpc.decode('{"jsonrpc":"2.0","id":1,"result":9007199254740992}')
 assert(largeResult == nil and conversionError and conversionError.code == -32000)
+assert(decode('{"jsonrpc":"2.0","id":1,"result":1e22}').result == 1e22)
+assert(not rpc.decode('{"jsonrpc":"2.0","id":1,"result":[1e20,100000000000000000000]}'))
 assert(decode(rpc.encode({jsonrpc = "2.0", id = -9007199254740991, result = 0})).id == -9007199254740991)
 assert(not pcall(rpc.encode, {jsonrpc = "1.0", method = "demo"}))
 return true
