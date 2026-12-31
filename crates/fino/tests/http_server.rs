@@ -30,7 +30,7 @@ local task = require("@fino/task")
 local ctx = ...
 task.scope(ctx, function(scope)
     local server = http.listen(ctx, scope)
-    local padded = 0
+    local padded, quick = 0, 0
     local cache = {}
     local held = {}
     local gauging = false
@@ -56,6 +56,11 @@ task.scope(ctx, function(scope)
             other.close()
             first.write(" two")
             first.close()
+            continue
+        elseif exchange.target == "/quick" then
+            -- Answered here, so that the loop goes straight on to the next.
+            quick += 1
+            exchange.respond(200).close()
             continue
         elseif exchange.target == "/late" then
             -- One response has begun when the listener closes, and the other
@@ -88,6 +93,16 @@ task.scope(ctx, function(scope)
                 local sent = writer.write(string.rep("0123456789abcdef", 256 * 1024))
                 writer.close()
                 report("large " .. tostring(sent))
+            elseif target == "/timers" then
+                local longest = 0
+                for _ = 1, 100 do
+                    local before = quick
+                    scope.wait(0.001)
+                    longest = math.max(longest, quick - before)
+                end
+                local writer = exchange.respond(200)
+                writer.write(tostring(longest))
+                writer.close()
             elseif target == "/empty" then
                 exchange.respond(204).close()
             elseif target == "/abandon" then
@@ -686,6 +701,41 @@ fn clients_that_send_ahead_leave_time_for_others_and_for_timers() {
         }
         service.stop();
     }
+}
+
+#[test]
+fn a_listener_that_looks_for_requests_itself_leaves_time_for_others_and_for_timers() {
+    // Each client sends again as soon as it has its answers, so the listener
+    // finds new requests nearly every time it looks for them.
+    const ROUNDS: usize = 3_000;
+    let service = serve(HttpLimits::default());
+    let clients: Vec<_> = (0..4)
+        .map(|_| {
+            let mut peers: Vec<_> = (0..16).map(|_| service.connect()).collect();
+            thread::spawn(move || {
+                for _ in 0..ROUNDS {
+                    for peer in &mut peers {
+                        send(peer, b"GET /quick HTTP/1.1\r\nHost: x\r\n\r\n");
+                    }
+                    for peer in &mut peers {
+                        assert_eq!(reply(peer).status, 200);
+                    }
+                }
+            })
+        })
+        .collect();
+    // Another client's task waits for timers, and says how many requests were
+    // answered between two of them at most.
+    let mut other = service.connect();
+    send(&mut other, b"GET /timers HTTP/1.1\r\nHost: x\r\n\r\n");
+    let longest: usize = reply(&mut other).text().parse().unwrap();
+    // It is a few hundred, and tens of thousands when nothing limits the
+    // time the listener goes on by itself.
+    assert!(longest <= 10_000, "{longest} requests between two timers");
+    for client in clients {
+        client.join().unwrap();
+    }
+    service.stop();
 }
 
 #[test]

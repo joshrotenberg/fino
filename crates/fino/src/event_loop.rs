@@ -6,7 +6,7 @@
 //! [`Signal`], which wakes the tasks that yielded it.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     io,
     rc::Rc,
     sync::{
@@ -222,6 +222,8 @@ pub(crate) struct EventLoop {
     handlers: RefCell<Handlers>,
     timers: RefCell<Vec<(usize, Instant)>>,
     flushes: RefCell<Vec<usize>>,
+    /// How many turns the scheduler has given the loop.
+    turns: Cell<u64>,
     shared: Arc<Shared>,
 }
 
@@ -230,7 +232,7 @@ thread_local! {
     static SLEEP_WAKER: SleepWaker = SleepWaker::default();
     /// Makes this thread behave as if the system refused it a poller.
     #[cfg(test)]
-    pub(crate) static UNAVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static UNAVAILABLE: Cell<bool> = const { Cell::new(false) };
 }
 
 impl EventLoop {
@@ -254,6 +256,7 @@ impl EventLoop {
                 handlers: RefCell::default(),
                 timers: RefCell::default(),
                 flushes: RefCell::default(),
+                turns: Cell::new(0),
                 shared: Arc::new(Shared {
                     waker,
                     sleeping: AtomicBool::new(false),
@@ -329,13 +332,7 @@ impl EventLoop {
         self.handlers.borrow().entries.get(index).cloned().flatten()
     }
 
-    /// Deliver pending work, waiting up to `timeout` for some to arrive.
-    /// `pending` reports wake-ups that already reached the caller's queue.
-    pub(crate) fn turn(&self, timeout: Duration, pending: impl Fn() -> bool) {
-        // A handler never re-enters the loop. Skip the turn if a host does.
-        let Ok(mut events) = self.events.try_borrow_mut() else {
-            return;
-        };
+    fn run_flushes(&self) {
         loop {
             let flushes = std::mem::take(&mut *self.flushes.borrow_mut());
             if flushes.is_empty() {
@@ -347,6 +344,52 @@ impl EventLoop {
                 }
             }
         }
+    }
+
+    fn deliver(&self, events: &Events) {
+        for event in events {
+            let token = event.token();
+            // The caller of `turn` looks at its queue in any case.
+            if token == WAKE {
+                continue;
+            }
+            if let Some(handler) = self.handler(token.0 >> SUB_BITS) {
+                handler.ready(token.0 & SUB_MASK, Readiness::new(event));
+            }
+        }
+    }
+
+    /// The number of the scheduler's last turn. It changes with each.
+    pub(crate) fn turns(&self) -> u64 {
+        self.turns.get()
+    }
+
+    /// Flush, and deliver what the sockets have by now, without giving the
+    /// scheduler its turn. Timers wait for that. The caller limits how long it
+    /// goes on like this, and holds nothing that a handler could need.
+    pub(crate) fn look(&self) {
+        let Ok(mut events) = self.events.try_borrow_mut() else {
+            return;
+        };
+        self.run_flushes();
+        let result = self
+            .poll
+            .borrow_mut()
+            .poll(&mut events, Some(Duration::ZERO));
+        if result.is_ok() {
+            self.deliver(&events);
+        }
+    }
+
+    /// Deliver pending work, waiting up to `timeout` for some to arrive.
+    /// `pending` reports wake-ups that already reached the caller's queue.
+    pub(crate) fn turn(&self, timeout: Duration, pending: impl Fn() -> bool) {
+        // A handler never re-enters the loop. Skip the turn if a host does.
+        let Ok(mut events) = self.events.try_borrow_mut() else {
+            return;
+        };
+        self.turns.set(self.turns.get().wrapping_add(1));
+        self.run_flushes();
 
         let mut timeout = timeout;
         let next_timer = self.timers.borrow().iter().map(|timer| timer.1).min();
@@ -375,15 +418,7 @@ impl EventLoop {
         // An interrupted wait returns no events. The caller checks its own
         // interrupt handle before the next turn.
         if result.is_ok() {
-            for event in events.iter() {
-                let token = event.token();
-                if token == WAKE {
-                    continue;
-                }
-                if let Some(handler) = self.handler(token.0 >> SUB_BITS) {
-                    handler.ready(token.0 & SUB_MASK, Readiness::new(event));
-                }
-            }
+            self.deliver(&events);
         }
         drop(events);
 

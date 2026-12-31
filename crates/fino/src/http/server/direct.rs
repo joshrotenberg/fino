@@ -258,8 +258,19 @@ pub(super) unsafe extern "C-unwind" fn take(state: *mut ffi::lua_State) -> c_int
         };
         // Clear before looking, so a request queued afterwards is not missed.
         server.accept.clear();
+        server.reap(&mut borrowed);
+        if borrowed.front().is_none() && server.looks_ahead(&mut borrowed) {
+            // The handlers of the loop borrow the state themselves.
+            drop(borrowed);
+            server.event_loop.look();
+            let Ok(again) = server.state.try_borrow_mut() else {
+                ffi::lua_pushboolean(state, 0);
+                return 1;
+            };
+            borrowed = again;
+            server.accept.clear();
+        }
         let inner = &mut *borrowed;
-        server.reap(inner);
         let Some(slot) = inner.front() else {
             if server.check(inner).is_ok() {
                 return 0;

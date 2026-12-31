@@ -74,6 +74,11 @@ const COLLECT_CYCLES: u8 = 2;
 // ever running empty, and the script from ever parking. The unit tests hold
 // a batch for as long as a slow machine takes to fill the output limit.
 const TURN: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 5 });
+// How long `accept` may look for new requests itself, instead of parking the
+// task, after the scheduler last had the loop. A client that waits for its
+// answer before it sends again often has the next request on its way by the
+// time the queue is empty, and parking costs more than looking.
+const LOOK_AHEAD: Duration = Duration::from_millis(1);
 const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 // Expired connections are collected in batches at most this often.
@@ -261,6 +266,10 @@ struct State {
     /// turn, and whether it now leaves the rest of the queue for the next.
     turn: Option<Instant>,
     paused: bool,
+    /// Requests handed out since the queue was last empty.
+    batch: usize,
+    /// The scheduler's turn in which `accept` began to look ahead, and when.
+    ahead: (u64, Option<Instant>),
     /// Response bytes held unsent across all connections.
     output: usize,
     /// The listener stopped accepting at the connection limit.
@@ -696,6 +705,23 @@ impl Server {
         state.paused
     }
 
+    /// Whether `accept`, whose queue is empty, has the loop look for requests
+    /// before the task parks. It does after several requests: they come from
+    /// clients that send the next ones about now. A single client is still
+    /// reading its answer. The time limit lets the script's timers and other
+    /// tasks run however many requests a look finds.
+    fn looks_ahead(&self, state: &mut State) -> bool {
+        if std::mem::take(&mut state.batch) < 2 || self.check(state).is_err() {
+            return false;
+        }
+        let now = Instant::now();
+        let turn = self.event_loop.turns();
+        if state.ahead.0 != turn {
+            state.ahead = (turn, None);
+        }
+        now - *state.ahead.1.get_or_insert(now) < LOOK_AHEAD
+    }
+
     fn request_turn(&self, state: &mut State) {
         if !state.flush_requested {
             state.flush_requested = true;
@@ -1105,6 +1131,7 @@ impl Server {
     /// Luau already holds copies of its strings.
     fn hand_over(&self, state: &mut State, slot: usize, id: u64) {
         state.queue.pop_front();
+        state.batch += 1;
         state.serial = id >> SLOT_BITS;
         let Some(connection) = state.connections[slot].as_mut() else {
             return;
@@ -1955,6 +1982,8 @@ pub(super) fn listen(
             flush_requested: false,
             turn: None,
             paused: false,
+            batch: 0,
+            ahead: (0, None),
             output: 0,
             full: false,
             failure: None,
