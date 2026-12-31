@@ -104,7 +104,13 @@ end
 local function list(ctx: types.ListingContext, path: string): {types.Entry}
     check(ctx, "fs", "fs.list")
     local ordered: types.Entries = table.clone(ctx.fs.list(path))
-    table.sort(ordered, function(a: types.Entry, b: types.Entry) return a.name < b.name end)
+    -- Fino's own provider sorts. A provider from a host may not.
+    for index = 2, #ordered do
+        if ordered[index].name < ordered[index - 1].name then
+            table.sort(ordered, function(a: types.Entry, b: types.Entry) return a.name < b.name end)
+            break
+        end
+    end
     return ordered
 end
 

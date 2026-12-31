@@ -73,6 +73,8 @@ enum Ty {
     /// A builtin name, generic parameter, pack or literal, printed as written.
     Text(String),
     Ref(TypeId),
+    /// A type with arguments, such as `Channel<T>`.
+    Applied(Box<Ty>, Vec<Ty>),
     Array(bool, Box<Ty>),
     Table(Vec<TypeEntry>),
     Function {
@@ -201,22 +203,35 @@ impl Scope<'_> {
             TypeInfo::Union(parts) => {
                 Ty::Union(parts.types().iter().map(|ty| self.ty(ty)).collect())
             }
+            TypeInfo::Generic { base, generics, .. } => Ty::Applied(
+                Box::new(self.named(base)),
+                generics.iter().map(|ty| self.ty(ty)).collect(),
+            ),
             TypeInfo::Module {
                 module, type_info, ..
             } => {
                 let alias = name(module);
-                let IndexedTypeInfo::Basic(token) = type_info.as_ref() else {
-                    panic!("{}: unsupported generic type {info}", self.spec);
+                let (token, arguments) = match type_info.as_ref() {
+                    IndexedTypeInfo::Basic(token) => (token, None),
+                    IndexedTypeInfo::Generic { base, generics, .. } => (base, Some(generics)),
+                    other => panic!("{}: unsupported type {other}", self.spec),
                 };
                 let (_, module) = self
                     .requires
                     .iter()
                     .find(|(name, _)| *name == alias)
                     .unwrap_or_else(|| panic!("{}: unknown module alias {alias}", self.spec));
-                Ty::Ref(TypeId {
+                let id = Ty::Ref(TypeId {
                     module: module.clone(),
                     name: name(token),
-                })
+                });
+                match arguments {
+                    None => id,
+                    Some(arguments) => Ty::Applied(
+                        Box::new(id),
+                        arguments.iter().map(|ty| self.ty(ty)).collect(),
+                    ),
+                }
             }
             TypeInfo::Optional { base, .. } => Ty::Optional(Box::new(self.ty(base))),
             TypeInfo::Table { fields, .. } => Ty::Table(
@@ -445,6 +460,23 @@ impl Declarations {
     fn canonical(&self, id: &TypeId) -> TypeId {
         match &self.definition(id).ty {
             Ty::Ref(next) => self.canonical(next),
+            // `export type Channel<T> = types.Channel<T>`, but not a type that
+            // fills in the parameter, such as `types.Channel<string>`.
+            Ty::Applied(base, arguments) => {
+                let arguments: Vec<_> = arguments
+                    .iter()
+                    .map(|ty| ty.text(&|id| id.name.clone()))
+                    .collect();
+                match &**base {
+                    Ty::Ref(next)
+                        if self.definition(id).generics
+                            == format!("<{}>", arguments.join(", ")) =>
+                    {
+                        self.canonical(next)
+                    }
+                    _ => id.clone(),
+                }
+            }
             _ => id.clone(),
         }
     }
@@ -700,6 +732,12 @@ fn visit(ty: &Ty, f: &mut dyn FnMut(&Ty)) {
     match ty {
         Ty::Text(_) | Ty::Ref(_) => {}
         Ty::Array(_, inner) | Ty::Optional(inner) => visit(inner, f),
+        Ty::Applied(base, arguments) => {
+            visit(base, f);
+            for ty in arguments {
+                visit(ty, f);
+            }
+        }
         Ty::Table(entries) => {
             for entry in entries {
                 if let Key::Index(key) = &entry.key {
@@ -735,6 +773,7 @@ fn map(ty: &Ty, f: &dyn Fn(&TypeId) -> Ty) -> Ty {
     match ty {
         Ty::Text(text) => Ty::Text(text.clone()),
         Ty::Ref(id) => f(id),
+        Ty::Applied(base, arguments) => Ty::Applied(Box::new(map(base, f)), all(arguments)),
         Ty::Array(read, inner) => Ty::Array(*read, Box::new(map(inner, f))),
         Ty::Optional(inner) => match map(inner, f) {
             // An inlined alias can be optional already.
@@ -784,6 +823,10 @@ impl Ty {
         match self {
             Ty::Text(text) => text.clone(),
             Ty::Ref(id) => label(id),
+            Ty::Applied(base, arguments) => {
+                let arguments: Vec<_> = arguments.iter().map(|ty| ty.text(label)).collect();
+                format!("{}<{}>", base.text(label), arguments.join(", "))
+            }
             Ty::Array(true, inner) => format!("{{read {}}}", inner.text(label)),
             Ty::Array(false, inner) => format!("{{{}}}", inner.text(label)),
             Ty::Optional(inner) => format!("{}?", inner.grouped(label)),
@@ -1998,7 +2041,10 @@ impl Builder<'_> {
             .iter()
             .find(|def| def.exported && self.id(def) == *id);
         if let Some(def) = reexported {
-            format!("Type name in a script: `{}.{}`.", self.alias, def.name)
+            format!(
+                "Type name in a script: `{}.{}{}`.",
+                self.alias, def.name, def.generics
+            )
         } else if self.declarations.definition(id).exported {
             format!(
                 "Type name in a script: `types.{}`, after `local types = require(\"{}\")`.",
@@ -2299,8 +2345,8 @@ pub fn build() -> Reference {
     let mut reference = Reference::default();
     let mut index = [String::new(), String::new()];
     let mut specs: Vec<_> = declarations.modules.keys().cloned().collect();
-    // Only `@fino/task` can require its native core, so it has no page.
-    specs.retain(|spec| spec != "@fino/task-core");
+    // Only `@fino/task` can require these two, so they have no page.
+    specs.retain(|spec| spec != "@fino/task-core" && spec != "@fino/task-channel");
     // Fino's own modules first, in name order.
     specs.sort_by_key(|spec| (!spec.starts_with("@fino/"), spec.clone()));
     for spec in &specs {

@@ -454,6 +454,21 @@ fn split_payload(payload: &[u8]) -> mlua::Result<(Manifest, &[u8])> {
     Ok((manifest, bytes))
 }
 
+/// Compile a bundled module. `shipped` is the text of a module that ships with
+/// the runner, which a VM can ask to run without native code.
+fn load_module_chunk(
+    lua: &Lua,
+    content: &[u8],
+    mode: ChunkMode,
+    name: &str,
+    environment: &Table,
+    shipped: Option<&str>,
+) -> mlua::Result<Function> {
+    let _interpreted = shipped.and_then(|source| stdlib::interpreting(lua, source));
+    let chunk = lua.load(content).set_mode(mode).set_name(name);
+    modules::load_chunk(lua, chunk, environment)
+}
+
 /// With `run_args`, an unmarked Luau entry runs with them as its `...`.
 fn load_parsed(
     lua: &Lua,
@@ -473,12 +488,15 @@ fn load_parsed(
     let (mode, support) = loader_chunk(manifest.bytecode_abi.as_deref(), loader)?;
     let support_environment = modules::empty_environment(lua)?;
     stdlib::mark_environment(lua, &support_environment)?;
-    let (make_require, load_module, run_entry): (Function, Function, Function) = lua
-        .load(support)
-        .set_mode(mode)
-        .set_name("=Fino bundle loader")
-        .set_environment(support_environment)
-        .call(())?;
+    let support = {
+        let _interpreted = stdlib::interpreting(lua, LOADER);
+        lua.load(support)
+            .set_mode(mode)
+            .set_name("=Fino bundle loader")
+            .set_environment(support_environment)
+            .into_function()?
+    };
+    let (make_require, load_module, run_entry): (Function, Function, Function) = support.call(())?;
 
     let records: Vec<Table> = (0..manifest.modules.len())
         .map(|_| lua.create_table())
@@ -514,14 +532,15 @@ fn load_parsed(
             } else {
                 None
             };
+            let shipped = stdlib::shipped_source(&module.name).filter(|text| source == Some(*text));
             let new_environment = || {
                 let environment = modules::environment_with_require(lua, require.clone())?;
+                if shipped.is_some() {
+                    stdlib::mark_environment(lua, &environment)?;
+                }
                 match source {
                     Some(source) => {
                         introspection::remember(lua, &environment, &chunk_name, source)?;
-                        if stdlib::is_shipped_source(&module.name, source) {
-                            stdlib::mark_environment(lua, &environment)?;
-                        }
                     }
                     None if mode == ChunkMode::Binary => {
                         introspection::remember_bytecode(lua, &environment, &chunk_name)?;
@@ -533,11 +552,9 @@ fn load_parsed(
             if id == 0 {
                 // The entry runs next. The loader compiles every other
                 // module at its first `require`.
-                let chunk = lua
-                    .load(content)
-                    .set_mode(mode)
-                    .set_name(chunk_name.as_str());
-                let chunk = modules::load_chunk(lua, chunk, &new_environment()?)?;
+                let environment = new_environment()?;
+                let chunk =
+                    load_module_chunk(lua, content, mode, &chunk_name, &environment, shipped)?;
                 record.raw_set("chunk", chunk)?;
             }
             // An entry that runs as a script is not the module of its file.
@@ -545,11 +562,7 @@ fn load_parsed(
                 record.raw_set("environment", new_environment()?)?;
                 let content = content.to_vec();
                 let load = lua.create_function(move |lua, environment: Table| {
-                    let chunk = lua
-                        .load(&content[..])
-                        .set_mode(mode)
-                        .set_name(chunk_name.as_str());
-                    modules::load_chunk(lua, chunk, &environment)
+                    load_module_chunk(lua, &content, mode, &chunk_name, &environment, shipped)
                 })?;
                 record.raw_set("load", load)?;
             }
@@ -590,6 +603,7 @@ fn load_parsed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mlua::ffi;
     use std::fs;
 
     #[test]
@@ -714,6 +728,144 @@ mod tests {
             let environment = app.exports.get::<Function>(name)?.environment();
             let mark: Option<bool> = marked.raw_get(environment)?;
             assert_eq!(mark.unwrap_or(false), expected, "{name}");
+        }
+        Ok(())
+    }
+
+    /// Report whether the Luau function at a level of the call stack runs as
+    /// native code. Level 1 is the caller.
+    unsafe extern "C-unwind" fn native_at(state: *mut ffi::lua_State) -> std::ffi::c_int {
+        unsafe {
+            let level = ffi::lua_tointeger(state, 1) as std::ffi::c_int;
+            ffi::lua_pushboolean(state, ffi::lua_incustomexecution(state, level));
+        }
+        1
+    }
+
+    fn native_probe(lua: &Lua) -> mlua::Result<Function> {
+        // SAFETY: the callback uses the C ABI and pushes one boolean.
+        unsafe { lua.create_c_function(native_at) }
+    }
+
+    fn native_supported() -> bool {
+        // SAFETY: this query of the host takes no VM pointers.
+        unsafe { ffi::luau_codegen_supported() != 0 }
+    }
+
+    #[test]
+    fn an_opted_in_vm_interprets_only_the_loader_and_the_shipped_modules() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let entry = dir.path().join("main.luau");
+        // A global lookup leaves native code, so each file keeps the probe in
+        // a local. The second module loads while a function of the script
+        // runs, after shipped modules, and loads another before the third.
+        fs::write(
+            &entry,
+            r#"-- fino: script
+            local probe = probe
+            local array = require("@fino/array")
+            local function own() return probe(1) end
+            local function shipped() return array.map(probe, {1})[1] end
+            local function later() return require("./later") end
+            return {own = own(), shipped = shipped(), later = later()}"#,
+        )?;
+        fs::write(
+            dir.path().join("later.luau"),
+            r#"local probe = probe
+            local sort = require("@fino/array").sort
+            local path = require("@fino/path")
+            local last = require("./last")
+            local function own() return probe(1) end
+            -- Level 1 is this function, 2 the module, 3 pcall and 4 the loader.
+            local function loader()
+                assert(debug.info(4, "s") == "Fino bundle loader")
+                return probe(4)
+            end
+            return {own = own(), loader = loader(), last = last, sort = sort, join = path.join}"#,
+        )?;
+        fs::write(
+            dir.path().join("last.luau"),
+            "local probe = probe\nlocal function own() return probe(1) end\nreturn own()",
+        )?;
+        let bundles = [false, true].map(|bytecode| build(&entry, bytecode).unwrap());
+        dir.close()?;
+        for built in bundles {
+            for (opted_in, enabled) in [(true, true), (false, true), (false, false)] {
+                let lua = Lua::new();
+                lua.enable_jit(enabled);
+                // As in `fino`: a builtin that a script could replace is a
+                // global lookup.
+                crate::freeze_builtins(&lua)?;
+                if opted_in {
+                    stdlib::use_prebuilt_standard_modules(&lua);
+                }
+                lua.globals().set("probe", native_probe(&lua)?)?;
+                // SAFETY: The payload came directly from this runner's compiler.
+                let app = unsafe { load_entry(&lua, &built.payload)? };
+                let Entry::Script(script) = app.entry else {
+                    panic!("the entry is a script");
+                };
+                let result: Table = script.call(())?;
+                let later: Table = result.get("later")?;
+                let native = enabled && native_supported();
+                let case = format!("opted in: {opted_in}, enabled: {enabled}");
+                assert_eq!(result.get::<bool>("own")?, native, "script, {case}");
+                assert_eq!(later.get::<bool>("own")?, native, "module, {case}");
+                assert_eq!(later.get::<bool>("last")?, native, "nested module, {case}");
+                let shipped = native && !opted_in;
+                assert_eq!(result.get::<bool>("shipped")?, shipped, "shipped, {case}");
+                assert_eq!(later.get::<bool>("loader")?, shipped, "loader, {case}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_shipped_module_can_ask_for_native_code_and_a_failed_load_restores_it() -> mlua::Result<()>
+    {
+        let lua = Lua::new();
+        stdlib::use_prebuilt_standard_modules(&lua);
+        let environment = modules::empty_environment(&lua)?;
+        environment.set("probe", native_probe(&lua)?)?;
+        let runs_native = |text: &str, shipped: bool| -> mlua::Result<bool> {
+            let shipped = shipped.then_some(text);
+            let bytecode = Compiler::new().compile(text)?;
+            let [source, bytecode] = [
+                (text.as_bytes(), ChunkMode::Text),
+                (&bytecode[..], ChunkMode::Binary),
+            ]
+            .map(|(content, mode)| {
+                load_module_chunk(&lua, content, mode, "@module.luau", &environment, shipped)?
+                    .call::<Function>(())?
+                    .call::<bool>(())
+            });
+            let source = source?;
+            assert_eq!(source, bytecode?, "{text}");
+            Ok(source)
+        };
+        let plain = "--!strict\nlocal probe = probe\nreturn function() return probe(1) end";
+        let marked =
+            "--!strict\n--!native\nlocal probe = probe\nreturn function() return probe(1) end";
+        assert!(!runs_native(plain, true)?);
+        let function = "local probe = probe\nreturn @native function() return probe(1) end";
+        assert_eq!(runs_native(function, true)?, native_supported());
+        assert_eq!(runs_native(marked, true)?, native_supported());
+        assert_eq!(runs_native(plain, false)?, native_supported());
+
+        for (content, mode) in [
+            (&b"return ("[..], ChunkMode::Text),
+            (&b"\x01"[..], ChunkMode::Binary),
+        ] {
+            let failed = load_module_chunk(
+                &lua,
+                content,
+                mode,
+                "@broken.luau",
+                &environment,
+                Some("return ("),
+            );
+            assert!(failed.is_err());
+            assert_eq!(runs_native(plain, false)?, native_supported());
         }
         Ok(())
     }
