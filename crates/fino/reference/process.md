@@ -23,6 +23,8 @@ When Fino itself ends during the call, through Ctrl-C, SIGTERM or, on macOS and 
 
 A script tells these apart by searching the text of the error. There is no separate field for the kind.
 
+In a task of a scope, the other tasks go on while the program runs, so several tasks can run programs at the same time. Cancelling the task or its scope stops the program and its group, as a `timeout` does. `handle.cancel()` returns at once, and the scope stays open until the program is gone. When the task calls `process.run` inside `task.with_timeout` or in a coroutine of its own, the other tasks wait until it returns. Outside a scope, the whole script waits.
+
 ```luau platforms=unix reason="Fino starts no programs on Windows"
 --!strict
 -- fino: script
@@ -346,7 +348,7 @@ Options for `process.run` and `process.shell`. An unknown key raises an error.
 
 - `cwd`: the working directory of the program. Default: the directory of the script's own process.
 - `env`: environment variables to add or change. A value of `false` removes a variable. Everything else is inherited.
-- `grace`: how long the program has to clean up, in seconds, a number above 0 and at most 3600. When Fino stops the program, it sends SIGTERM to the program's process group first, and SIGKILL to what is left of the group when the time is up. It goes on as soon as the whole group has ended. The script waits meanwhile, so a call with a `timeout` can take that much longer. It also applies when Fino itself ends, and Ctrl-C does not cut it short. Default: none, which kills the group at once.
+- `grace`: how long the program has to clean up, in seconds, a number above 0 and at most 3600. When Fino stops the program, it sends SIGTERM to the program's process group first, and SIGKILL to what is left of the group when the time is up. It goes on as soon as the whole group has ended. The call waits meanwhile, so one with a `timeout` can take that much longer. When a scope is cancelled or fails, the whole script waits. It also applies when Fino itself ends, and Ctrl-C does not cut it short. Default: none, which kills the group at once.
 - `input`: the bytes to send to standard input, up to 16 MiB. Default: empty.
 - `max_output`: the most bytes to capture from both streams together, from 1 to 16777216. Default 1048576, which is 1 MiB.
 - `timeout`: the time limit in seconds, a number above 0. Fractions are allowed. Default: none.

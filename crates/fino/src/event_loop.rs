@@ -544,6 +544,17 @@ struct Notices {
     writable: Signal,
 }
 
+impl Notices {
+    /// Report every change through one signal.
+    #[cfg(unix)]
+    fn joined(signal: &Signal) -> Self {
+        Self {
+            readable: signal.clone(),
+            writable: signal.clone(),
+        }
+    }
+}
+
 impl Handler for Notices {
     fn ready(&self, _sub: usize, readiness: Readiness) {
         if readiness.readable || readiness.closed {
@@ -586,10 +597,30 @@ impl Watch {
     /// platform or the descriptor cannot be watched, and the caller polls.
     #[cfg(unix)]
     pub(crate) fn new(source: &impl std::os::fd::AsRawFd, direction: Direction) -> Option<Self> {
+        Self::open(source, direction, Notices::default())
+    }
+
+    /// Like [`Watch::new`], for a task that waits for one of several sources.
+    /// Every change reaches `signal`, and so does the end of the watch.
+    #[cfg(unix)]
+    pub(crate) fn joined(
+        source: &impl std::os::fd::AsRawFd,
+        direction: Direction,
+        signal: &Signal,
+    ) -> Option<Self> {
+        Self::open(source, direction, Notices::joined(signal))
+    }
+
+    #[cfg(unix)]
+    fn open(
+        source: &impl std::os::fd::AsRawFd,
+        direction: Direction,
+        notices: Notices,
+    ) -> Option<Self> {
         use mio::{Interest, unix::SourceFd};
 
         let event_loop = EventLoop::current().ok()?;
-        let notices = Rc::new(Notices::default());
+        let notices = Rc::new(notices);
         let index = event_loop.add(notices.clone());
         let descriptor = source.as_raw_fd();
         let interest = match direction {
@@ -683,6 +714,36 @@ impl Drop for Watch {
         self.event_loop.remove(self.index);
         // Whoever waits finds the descriptor closed.
         self.retry();
+    }
+}
+
+/// Fires a signal at a set time, for a task that also waits for the signal's
+/// other sources.
+#[cfg(unix)]
+pub(crate) struct Alarm {
+    event_loop: Rc<EventLoop>,
+    index: usize,
+}
+
+#[cfg(unix)]
+impl Alarm {
+    /// Returns `None` when this thread has no loop.
+    pub(crate) fn new(signal: &Signal) -> Option<Self> {
+        let event_loop = EventLoop::current().ok()?;
+        let index = event_loop.add(Rc::new(Notices::joined(signal)));
+        Some(Self { event_loop, index })
+    }
+
+    /// Replace the time that was set before.
+    pub(crate) fn set(&self, at: Option<Instant>) {
+        self.event_loop.set_timer(self.index, at);
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Alarm {
+    fn drop(&mut self) {
+        self.event_loop.remove(self.index);
     }
 }
 
