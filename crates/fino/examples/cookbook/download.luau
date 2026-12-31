@@ -20,8 +20,8 @@ local expected = string.lower(argv[3] or process.exit(ctx, 2, usage))
 if #expected ~= 64 or string.find(expected, "%X") then process.exit(ctx, 2, "SHA256 must be 64 hexadecimal characters") end
 
 -- A location can be a full URL, start at the host, or be relative to the page.
-local function following(response: http.Response, from: string): string
-    for _, header in response.headers do
+local function following(reply: http.FetchResult, from: string): string
+    for _, header in reply.headers do
         if header.name == "location" then
             local target = string.gsub(header.value, "#.*$", "")
             local kept = if string.find(target, "^%a[%w+.-]*:") then "^" -- nothing of the old URL
@@ -35,28 +35,18 @@ local function following(response: http.Response, from: string): string
     error(`{from} redirects without a location`, 0)
 end
 
-local parts: {string} = {}
-task.with_timeout(ctx, 300, function()
-    task.scope(ctx, function(scope)
-        -- max_redirects refuses another host, and release downloads often use one.
-        local response, hops = http.request(ctx, scope, url), 0
-        while table.find({301, 302, 303, 307, 308}, response.status) ~= nil do
-            hops += 1
-            response.close()
-            assert(hops <= 5, "more than 5 redirects")
-            url = following(response, url)
-            response = http.request(ctx, scope, url)
-        end
-        assert(response.status == 200, `GET {url} returned {response.status}`)
-        local size = 0
-        for chunk in response.read do
-            size += #chunk
-            assert(size <= 16 * 1024 * 1024, "the file is larger than 16 MiB, the limit of hash.sha256")
-            table.insert(parts, chunk)
-        end
-    end)
+local contents = task.with_timeout(ctx, 300, function(): string
+    -- max_redirects refuses another host, and release downloads often use one.
+    local reply, hops = http.fetch(ctx, url), 0
+    while table.find({301, 302, 303, 307, 308}, reply.status) ~= nil do
+        hops += 1
+        assert(hops <= 5, "more than 5 redirects")
+        url = following(reply, url)
+        reply = http.fetch(ctx, url)
+    end
+    assert(reply.status == 200, `GET {url} returned {reply.status}`)
+    return reply.body
 end)
-local contents = table.concat(parts)
 local actual = hash.sha256(contents)
 if actual ~= expected then
     process.exit(ctx, 1, `{file} was not written: expected SHA-256 {expected}, got {actual}`)
