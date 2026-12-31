@@ -1,6 +1,6 @@
 Open, query and change SQLite databases.
 
-This module needs a Fino built with `--features sqlite`. Without it, every function that opens a database raises an error. SQLite itself is part of that build.
+SQLite itself is part of a default build of Fino. In a build made without the `sqlite` feature, every function that opens a database raises an error.
 
 Each opener takes the script's `ctx`, a path and a callback. It opens the database, calls the callback with a connection, closes the database and returns what the callback returns. The connection stops working when the callback ends. An error in the callback closes the database and continues to the caller.
 
