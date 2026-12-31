@@ -19,7 +19,7 @@ The **Plan** columns are proposals, not promises. A row that links an issue foll
 
 These two rules hold for every built-in module today.
 
-1. Everything Fino designs is `@fino/<name>`, whatever it is written in and whichever crate it uses. A crate's name does not appear in a module name.
+1. Everything Fino designs is `@fino/<name>`, whatever it is written in and whichever crate it uses. A module is named for what it does, not for the crate behind it.
 2. Another project's prefix is only for compatibility. Such a module has the names, arguments and results of one pinned release and lists where it differs. It calls a `@fino/` provider and offers nothing that `@fino/` lacks.
 
 `@lune/fs` and `@lune/process` keep their names for now, so that a Lune script does not have to change its imports. This is the current choice and can change.
@@ -124,7 +124,7 @@ These are the direct dependencies in [`crates/fino/Cargo.toml`](../crates/fino/C
 | `errno`, `libc`, `rustix`, `signal-hook`, `windows-sys` | System calls and signals | Stays |
 | `rustyline`, `unicode-segmentation` | Line editing in the REPL | Stays |
 | `libsui`, `object` | Puts a script into an executable for `fino build` | Stays |
-| `cc` | Compiles the vendored code when Fino is built | Stays |
+| `cc` | Compiles the vendored code and Fino's own C++ in `crates/fino/native` when Fino is built | Stays |
 
 ## In the repository, not in the binary
 
