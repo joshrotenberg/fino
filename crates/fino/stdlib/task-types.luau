@@ -14,6 +14,12 @@ export type Scope = {
     read resource_owner: () -> unknown,
 }
 
+export type Channel<T> = {
+    read send: (value: T) -> (),
+    read next: (timeout: number?, accept: ((T) -> boolean)?) -> (T?, ("timeout" | "closed")?),
+    read close: () -> (),
+}
+
 -- Optional host wake-ups for tasks that wait on a provider. `arm` registers a
 -- waiting slot and reports whether the event has already fired. `wait` returns
 -- at the deadline, or sooner with the number of fired slots it stored in `fired`.
