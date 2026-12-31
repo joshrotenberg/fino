@@ -15,7 +15,9 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 ## Install
 
-There is no published release yet. Build from a checkout with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
+Archives for macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer are on the [releases page](https://github.com/joshrotenberg/fino/releases). [Install from an archive](docs/guide/install.md#install-from-an-archive)
+
+If it has none for your system, or you want the newest changes, build from a checkout with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
 
 <!-- sample: skip="it clones the repository and compiles for several minutes, and CI builds the same package" -->
 
@@ -111,7 +113,7 @@ The module reference describes every function with its options, limits and error
 
 ## Status
 
-Fino is in development before its first release. The planned 0.1.0 archives target macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer. Two known limits of the preview:
+Fino 0.1.0 is a preview, so names and options can still change between releases. The [changelog](CHANGELOG.md) marks breaking changes from 0.1.0 on. Two known limits of the preview:
 
 - `fino check` reports an unknown key only in an option table written where the checker knows its type, such as the call itself. Most providers also reject an unknown key when the script runs. [Checked options](docs/check-diagnostics.md#option-keys-and-module-functions)
 - The CSV decoder accepts unterminated quoted fields and can treat later records as part of the same field. Validate input separately when your workflow must reject malformed CSV. [CSV](docs/guide/csv.md#rules-of-the-format)
