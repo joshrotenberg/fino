@@ -152,12 +152,12 @@ Each tool handles one call at a time. Calls to different tools can run at the sa
 
 ## Discover and call MCP tools over stdio
 
-Build with the optional `mcp` Cargo feature, then pass `--mcp` before the script or `check` subcommand to enable the `@fino/mcp` import. The file-summary example starts a Unix stdio server, discovers `file_summary` and its schemas, and calls it with a filename.
+Pass `--mcp` before the script or `check` subcommand to enable the `@fino/mcp` import. The file-summary example starts a Unix stdio server, discovers `file_summary` and its schemas, and calls it with a filename.
 
 <!-- sample: checkout -->
 
 ```sh
-cargo build --locked --features mcp
+cargo build --locked
 example="$PWD/crates/fino/examples/mcp-file-summary"
 fixture=$(mktemp -d)
 printf 'one two\n\nlast word' > "$fixture/notes.txt"
@@ -172,7 +172,7 @@ Use `mcp.with_stdio(ctx, {command = executable, args = argv}, callback)`. The ca
 
 Initialization, discovery, and each call have a 10-second default budget. Pass an optional settings table after the session callback to set `timeout` to a finite number of seconds greater than 0 or register `on_progress`. An earlier host operation deadline wins. The progress callback receives updates for the active tool call, including its progress token, current value, and optional total and message. Bursts can coalesce into the latest update. The callback runs on the VM thread and cannot call back into the same connection. The launcher closes the child and expires the client when the session callback returns or raises.
 
-Rust hosts enable the Cargo feature and call `fino::mcp::install(&lua, &ctx, interrupt.clone())` before loading the script. They can check its imports with `fino::mcp::check_file`. The provider is synchronous and runs on the VM's thread. On a Tokio host, drive the VM from a dedicated thread outside the async runtime. [MCP module](../../crates/fino/stdlib/mcp.luau) · [CLI and Rust host parity tests](../../crates/fino/tests/mcp.rs)
+Rust hosts keep the `mcp` Cargo feature, which is on by default, and call `fino::mcp::install(&lua, &ctx, interrupt.clone())` before loading the script. They can check its imports with `fino::mcp::check_file`. The provider is synchronous and runs on the VM's thread. On a Tokio host, drive the VM from a dedicated thread outside the async runtime. [MCP module](../../crates/fino/stdlib/mcp.luau) · [CLI and Rust host parity tests](../../crates/fino/tests/mcp.rs)
 
 ## Serve the same tool over Streamable HTTP
 

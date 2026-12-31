@@ -59,7 +59,7 @@ cargo fmt --all -- --check
 cargo clippy --locked -p fino --all-targets -- -D warnings
 ```
 
-Those commands are for quick iteration. Before every push, run the full set in [AGENTS.md](AGENTS.md#checks-before-every-push), which enables the `mcp` and `sqlite` features for clippy and the test suite. The optional runtime features are `mcp` for MCP, `sqlite` for SQLite, and `lua-conversion` for the converter integration. For example, use `cargo test --locked -p fino --features sqlite --test sqlite` for the SQLite provider. [Cargo features](crates/fino/Cargo.toml)
+Those commands are for quick iteration. Before every push, run the full set in [AGENTS.md](AGENTS.md#checks-before-every-push), which names the `mcp` and `sqlite` features. Both are on by default. `lua-conversion`, for the converter integration, is off. For a build without MCP and SQLite, use `--no-default-features`. [Cargo features](crates/fino/Cargo.toml)
 
 The JSON, TOML, YAML and CSV modules are run against public conformance suites, which stay outside the repository. The first command fetches them at their pinned commits and needs Git and a Unix system. [The test](crates/fino/tests/conformance.rs) lists each known failure with a reason, and it fails when the list and the results differ.
 

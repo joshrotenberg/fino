@@ -1,13 +1,13 @@
 # SQLite provider
 
-`@fino/sqlite` supplies the Luau types and the `with_open` and `with_snapshot` helpers. A CLI built with `--features sqlite` grants the opener in its script context and links the SQLite source shipped by `rusqlite`. A Rust host can consume a connection it selected with `fino::sqlite::with_connection`. The host's normal context leaves the opener absent, so granting one database does not grant general file opens. The consuming API replaces that connection's authorizer and progress hooks and closes it when the callback finishes. Escaped connection and transaction handles expire at the end of their callbacks. [rusqlite connection API](https://docs.rs/rusqlite/0.43.0/rusqlite/struct.Connection.html)
+`@fino/sqlite` supplies the Luau types and the `with_open` and `with_snapshot` helpers. A CLI built with the `sqlite` feature, which is on by default, grants the opener in its script context and links the SQLite source shipped by `rusqlite`. A Rust host can consume a connection it selected with `fino::sqlite::with_connection`. The host's normal context leaves the opener absent, so granting one database does not grant general file opens. The consuming API replaces that connection's authorizer and progress hooks and closes it when the callback finishes. Escaped connection and transaction handles expire at the end of their callbacks. [rusqlite connection API](https://docs.rs/rusqlite/0.43.0/rusqlite/struct.Connection.html)
 
 <!-- sample: checkout -->
 
 ```sh
-cargo run --locked --features sqlite -- check crates/fino/examples/sqlite.luau
-cargo run --locked --features sqlite -- crates/fino/examples/sqlite.luau :memory:
-cargo run --locked --features sqlite -- crates/fino/examples/sqlite.luau new.sqlite3
+cargo run --locked -- check crates/fino/examples/sqlite.luau
+cargo run --locked -- crates/fino/examples/sqlite.luau :memory:
+cargo run --locked -- crates/fino/examples/sqlite.luau new.sqlite3
 ```
 
 `with_open(ctx, path, callback, options)` accepts a file path or `:memory:`. The optional `options` table is described under [Share a database file with other processes](#share-a-database-file-with-other-processes). `db:execute` binds a dense positional parameter array and runs one statement without result columns. `db:query` binds the same kind of parameters and materializes a read-only statement's rows as `{columns, rows}`. Column names and row values are ordered, including duplicate column names. Statements use SQLite placeholders such as `?` and `?1`.
@@ -29,7 +29,7 @@ On Windows, SQLite also keeps its temporary data for the snapshot in process mem
 `db:transaction(callback)` gives the callback a scoped statement handle. A successful callback commits. Callback failures and active evaluation deadlines roll back. Fino prevents a caught SQLite `OR ROLLBACK` error from making later writes outside the transaction. The connection requires a rollback journal and reserves transaction SQL, PRAGMAs, attachments, native extensions, and `VACUUM` for the host. Script SQL cannot run any `PRAGMA`. The schema version and the journal mode are available as methods, described under [Own a database file](#own-a-database-file). SQLite's progress hook observes Fino deadlines and interrupts during statement evaluation. Lock waits on connections Fino opens are bounded as described in the next section. [SQLite transaction semantics](https://www.sqlite.org/lang_transaction.html)
 
 ```sh
-cargo test --locked --features sqlite --test sqlite
+cargo test --locked --test sqlite
 ```
 
 The same strict Luau fixture runs against in-memory and file-backed databases from the CLI and a Rust-owned Lua VM. It checks bound data, NULL and BLOB round trips, the full signed integer representation, callback rollback, commit, and query deadlines. Rust reopens the database files to verify committed rows and the absence of rolled-back writes. An embedding can set its connection options before transferring ownership. On macOS arm64 both paths used bundled SQLite 3.54.1. The CLI reported that version from `sqlite_version()` and `otool` showed no dynamic SQLite library.
@@ -91,7 +91,7 @@ The bounded wait holds for connections Fino opens and for host connections that 
 <!-- sample: checkout -->
 
 ```sh
-cargo run --locked --features sqlite -- crates/fino/examples/sqlite-busy.luau visits.db ada
+cargo run --locked -- crates/fino/examples/sqlite-busy.luau visits.db ada
 ```
 
 [Shared database example](../crates/fino/examples/sqlite-busy.luau)
@@ -179,7 +179,7 @@ The journal fixture writes the page and its cursor in the same transaction. The 
 <!-- sample: checkout -->
 
 ```sh
-cargo build --locked -p fino --features sqlite
+cargo build --locked -p fino
 fixture=crates/fino/examples/sqlite-agent-journal.luau
 target/debug/fino "$fixture" seed journal.sqlite3
 ```
@@ -267,7 +267,7 @@ This opt-in smoke runs Codex app-server separately on a temporary loopback WebSo
 <!-- sample: skip="it needs an authenticated Codex CLI and sends prompts to a model" -->
 
 ```sh
-cargo build --locked -p fino --features sqlite
+cargo build --locked -p fino
 python3 crates/fino/examples/verify-sqlite-agent-crash.py --fino target/debug/fino
 ```
 

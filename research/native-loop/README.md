@@ -33,21 +33,21 @@ Use a codegen-capable release host, Python 3 and a fresh output path. Run from t
 
 ```sh
 export CARGO_TARGET_DIR="$(mktemp -d)/target"
-cargo build --locked --release -p fino --bin fino --example native_loop_probe
+cargo build --locked --release -p fino --no-default-features --bin fino --example native_loop_probe
 out="$(mktemp -d)/native-loop"
 python3 research/native-loop/bench.py \
   --fino "$CARGO_TARGET_DIR/release/fino" \
   --probe "$CARGO_TARGET_DIR/release/examples/native_loop_probe" \
   --out "$out" --compiler /path/to/luau-compile
 FINO_QUALIFICATION_REPORT="$out/qualification.json" \
-  cargo test --locked --release -p fino --test runtime_qualification
-cargo test --locked --release -p fino --test input --test shared_deadline --test unix_process
-cargo test --locked --release -p fino --lib interrupt::
+  cargo test --locked --release -p fino --no-default-features --test runtime_qualification
+cargo test --locked --release -p fino --no-default-features --test input --test shared_deadline --test unix_process
+cargo test --locked --release -p fino --no-default-features --lib interrupt::
 ```
 
 The driver generates both Luau sources per call shape. Each fresh process takes three warmups and nine timed samples using `os.clock()`, checking the checksum `1000001000000` after every call. It rotates the starting case across seven rounds and takes the median of the seven process medians. The driver requires interpreted frames for every JIT-off table trial and native frames for every JIT-on table trial. Every paired frame sample in the embedded variants was stable, including warmups. The saved report includes each process median and SHA-256 hashes of the generated sources, release executables and disassembler. [Measured report](macos-arm64-120b00d.json)
 
-The measured Fino runtime was `120b00db668402c65e2bd9b707a18ff60be6e613`, version 0.1.0, default features. The host ran macOS 27.2.1 (26B131) arm64, Rust 1.100.1 (20ddd0171), Cargo 1.100.1, Apple clang 21.0.0 and Python 3.13.0. Cargo.lock SHA-256 was `76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1`. It pinned mlua 0.12.3, mlua-sys 0.14.0 and luau0-src 0.24.1+luau748.
+The measured Fino runtime was `120b00db668402c65e2bd9b707a18ff60be6e613`, version 0.1.0, without the `mcp` and `sqlite` features, which were off by default then. The host ran macOS 27.2.1 (26B131) arm64, Rust 1.100.1 (20ddd0171), Cargo 1.100.1, Apple clang 21.0.0 and Python 3.13.0. Cargo.lock SHA-256 was `76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1`. It pinned mlua 0.12.3, mlua-sys 0.14.0 and luau0-src 0.24.1+luau748.
 
 The existing release qualification observed interpreter and native frames, delivered a host request as typed `Interrupted` in both and evaluated `return 7` on each same VM afterward. The request-to-result samples were 0.146 and 0.044 ms, respectively. The Unix process, input, shared deadline and six interrupt unit tests passed. An additional interactive PTY run sent Ctrl-C after a ready marker in each billion-iteration call shape and read `workspace.quantity == 17` on the next evaluation in the same CLI. [Qualification harness](../../crates/fino/tests/runtime_qualification.rs)
 
@@ -75,7 +75,7 @@ git archive b70ca2eb56d6b8db7d00fc08a37e23ebd98187bd | tar -x -C "$run/baseline"
 cp crates/fino/examples/native_loop_probe.rs "$run/baseline/crates/fino/examples/"
 CARGO_TARGET_DIR="$run/before" cargo build --manifest-path "$run/baseline/Cargo.toml" \
   --locked --release -p fino --bin fino --example native_loop_probe
-CARGO_TARGET_DIR="$run/after" cargo build --locked --release -p fino --bin fino --example native_loop_probe
+CARGO_TARGET_DIR="$run/after" cargo build --locked --release -p fino --no-default-features --bin fino --example native_loop_probe
 python3 -B research/native-loop/compare.py --before "$run/before/release" \
   --after "$run/after/release" --out "$run/results"
 ```
