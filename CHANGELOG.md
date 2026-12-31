@@ -80,6 +80,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - A declared body over 1 MiB is refused with 413 before any of it is read.
 - A request whose handler drops it unanswered gets its 503, and a response whose writer is dropped ends, within a few seconds even when the script does nothing else. The listener runs Luau's collector in millisecond slices for an exchange that Luau has left untouched for a second or two, and ever more rarely for one that stays open.
 - **Breaking:** an error from writing to a closed stdout that nothing catches ends `fino` with status 141 and no message, as in `fino doc | head`. It used to print `Broken pipe` with a traceback and exit with status 1. A caller that tested for either tests for status 141 instead, and a script that wants its own message or status catches the error. A failed clean-up of a scope is still reported, with status 1. [Output into a program that stops early](docs/guide/errors.md#output-into-a-program-that-stops-early)
+- **Breaking:** the Cargo feature `host`, on by default, holds everything that needs an operating system, and `files` in it holds the disk file provider. A build with `default-features = false` now has only the runtime library. For the earlier result, add `features = ["host"]`. [Leave out the operating system](docs/guide/embedding.md#leave-out-the-operating-system)
 
 ### Fixed
 
