@@ -1956,6 +1956,92 @@ fn a_deadline_undoes_a_running_write_with_returning() -> Result<(), Box<dyn std:
     Ok(())
 }
 
+#[test]
+fn execute_counts_only_the_rows_that_its_own_statement_changed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let lua = Lua::new();
+    let script = lua
+        .load(
+            r#"
+        local db = ...
+        local function exercise(handle)
+            local function count(expected, sql, args)
+                -- Leave a count of three behind, which SQLite keeps for later statements.
+                assert(handle:execute("UPDATE three SET n = n") == 3)
+                local got = handle:execute(sql, args)
+                assert(got == expected, `{sql}: {got}, not {expected}`)
+            end
+            -- Statements that change no rows.
+            count(0, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE, n INTEGER DEFAULT 0)")
+            count(0, "CREATE TABLE IF NOT EXISTS t (id)")
+            count(0, "CREATE TABLE copy AS SELECT * FROM three")
+            count(0, "CREATE INDEX by_n ON t (n)")
+            count(0, "CREATE VIEW names AS SELECT name FROM t")
+            count(0, "ALTER TABLE t ADD COLUMN extra")
+            count(0, "ALTER TABLE t DROP COLUMN extra")
+            count(0, "REINDEX")
+            count(0, "ANALYZE")
+            count(0, "DROP TABLE IF EXISTS missing")
+            count(0, "DROP TABLE copy")
+            count(0, "UPDATE t SET n = 1")
+            count(0, "DELETE FROM t")
+            count(0, "INSERT INTO t (name) SELECT 'x' WHERE 0")
+            -- Dropping a table that others refer to deletes its rows first.
+            count(0, "CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+            count(0, "CREATE TABLE child (parent REFERENCES parent (id) ON DELETE CASCADE)")
+            count(2, "INSERT INTO parent VALUES (1), (2)")
+            count(4, "INSERT INTO child VALUES (1), (1), (1), (2)")
+            count(1, "DELETE FROM parent WHERE id = 1") -- not the three rows that the foreign key deletes
+            count(0, "DROP TABLE parent")
+
+            -- Statements that change rows, also after comments and in any case.
+            count(2, "INSERT INTO t (name) VALUES (?), (?)", {"a", "b"})
+            count(1, "insert into t (name) values ('c')")
+            count(1, "\u{feff}-- note\n/* note */ ; INSERT INTO t (name) VALUES ('d')")
+            count(4, "UPDATE t SET n = n") -- a row counts also when its values stay the same
+            count(1, "WITH picked AS (SELECT 'e' AS name) INSERT INTO t (name) SELECT name FROM picked")
+            count(2, "WITH picked AS (SELECT 'd' AS name UNION SELECT 'e') DELETE FROM t WHERE name IN (SELECT name FROM picked)")
+            count(1, "INSERT OR IGNORE INTO t (name) VALUES ('a'), ('d')")
+            count(0, "INSERT OR IGNORE INTO t (name) VALUES ('a')")
+            count(1, "REPLACE INTO t (name) VALUES ('a')") -- not the row that it replaces
+            count(1, "INSERT OR REPLACE INTO t (name) VALUES ('a')")
+            local upsert = "INSERT INTO t (name) VALUES ('a'), ('z') ON CONFLICT (name) "
+            count(2, upsert .. "DO UPDATE SET n = n + 1")
+            count(0, upsert .. "DO NOTHING")
+
+            -- Only the direct changes count, not those of a trigger.
+            count(0, "CREATE TABLE log (name)")
+            count(0, "CREATE TRIGGER t_log AFTER INSERT ON t BEGIN INSERT INTO log VALUES (new.name), (new.name); END")
+            count(1, "INSERT INTO t (name) VALUES ('logged')")
+            count(2, "DELETE FROM log")
+            count(0, "CREATE TRIGGER names_insert INSTEAD OF INSERT ON names BEGIN INSERT INTO t (name) VALUES (new.name); END")
+            count(0, "INSERT INTO names VALUES ('through the view')")
+            count(1, "DELETE FROM t WHERE name = 'through the view'")
+            count(0, "DROP TRIGGER t_log")
+            count(6, "DELETE FROM t")
+
+            -- The SQL function still sees the last statement that changed rows.
+            handle:execute("UPDATE three SET n = n")
+            handle:execute("CREATE TABLE later (n)")
+            handle:execute("INSERT INTO later VALUES (changes())")
+            assert(handle:query("SELECT n FROM later").rows[1][1] == 3)
+            for _, name in {"t", "child", "log", "later"} do
+                count(0, "DROP TABLE " .. name)
+            end
+            count(0, "DROP VIEW names")
+        end
+        db:execute("CREATE TABLE three (n)")
+        db:execute("INSERT INTO three VALUES (1), (2), (3)")
+        exercise(db)
+        db:transaction(exercise)
+    "#,
+        )
+        .into_function()?;
+    let db = Connection::open_in_memory()?;
+    sqlite::with_connection(&lua, db, |db| script.call::<()>(db))?;
+    Ok(())
+}
+
 /// Runs a script with `ctx`, `fails` and the paths of two new files, and returns
 /// the names that each file holds afterwards.
 fn two_files(script: &str) -> Result<[Vec<String>; 2], Box<dyn std::error::Error>> {
