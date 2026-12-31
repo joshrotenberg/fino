@@ -440,7 +440,11 @@ pub(super) fn run(mcp: bool) -> Result<(), Box<dyn Error>> {
             paused: None,
         };
         for request in inbox.requests {
-            if !session.request(&request)? {
+            let more = session.request(&request)?;
+            if super::terminated() {
+                return Err(mlua::Error::external(Interrupted).into());
+            }
+            if !more {
                 break;
             }
         }

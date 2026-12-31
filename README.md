@@ -109,7 +109,7 @@ The module reference describes every function with its options, limits and error
 
 ## Status
 
-Fino is in development before its first release. The planned 0.1.0 archives target macOS 15 arm64 and Ubuntu 24.04 Linux x86-64. Two known limits of the preview:
+Fino is in development before its first release. The planned 0.1.0 archives target macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer. Two known limits of the preview:
 
 - `fino check` reports an unknown key only in an option table written where the checker knows its type, such as the call itself. Most providers also reject an unknown key when the script runs. [Checked options](docs/check-diagnostics.md#option-keys-and-module-functions)
 - The CSV decoder accepts unterminated quoted fields and can treat later records as part of the same field. Validate input separately when your workflow must reject malformed CSV. [CSV](docs/guide/csv.md#rules-of-the-format)
