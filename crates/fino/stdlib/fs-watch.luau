@@ -11,7 +11,7 @@ export type Watch = {
 local function watch(ctx: types.WatchContext, scope: task.Scope, directory: string, recursive: boolean?): Watch
     check(ctx, "fs", "fs.watch")
     -- The standard provider also returns a host event that fires on a change.
-    local start: any = ctx.fs.watch
+    local start: any = assert(ctx.fs.watch, "file system provider does not support fs.watch")
     local changed: () -> boolean, noticed: unknown? = start(scope.resource_owner(), directory, recursive)
     local function poll(): boolean
         scope.resource_owner()
