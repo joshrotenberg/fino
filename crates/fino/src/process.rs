@@ -614,22 +614,22 @@ mod unix {
             .to_owned()
     }
 
-    /// What becomes of terminal output that nobody has read.
+    /// What to do with a child's terminal, so that unread output there does
+    /// not keep the child from ending.
     #[derive(Clone, Copy)]
-    enum Unread {
+    enum Relief {
         /// Keep what a running program wrote, up to a limit.
         Keep,
-        /// Keep what is left of a program that is ending, so that it can.
+        /// Keep what is left of a program that is ending.
         KeepRest,
-        Drop,
+        /// Close it. Its processes get a hangup and unread output is lost.
+        HangUp,
     }
 
     struct OwnedChild {
         child: Child,
         reaped: bool,
-        /// Takes unread output from the child's terminal where a program
-        /// cannot end before that. Only macOS needs it.
-        terminal: Option<Box<dyn Fn(Unread)>>,
+        terminal: Option<Box<dyn Fn(Relief)>>,
     }
 
     impl OwnedChild {
@@ -641,18 +641,16 @@ mod unix {
             }
         }
 
-        fn empty_terminal(&self, unread: Unread) {
-            if let Some(empty) = &self.terminal {
-                empty(unread);
-            }
-        }
-
+        /// Let the child end although nobody reads its terminal. Only macOS
+        /// makes it wait for that.
         fn keep_output(&self) {
-            if self.terminal.is_some() {
-                self.empty_terminal(if self.child.is_exiting() {
-                    Unread::KeepRest
+            if let Some(relieve) = &self.terminal
+                && cfg!(target_os = "macos")
+            {
+                relieve(if self.child.is_exiting() {
+                    Relief::KeepRest
                 } else {
-                    Unread::Keep
+                    Relief::Keep
                 });
             }
         }
@@ -691,7 +689,6 @@ mod unix {
         /// Kill the whole group. Call this before the direct child is reaped,
         /// also when it has already ended and only background processes remain.
         fn kill(&mut self) -> io::Result<()> {
-            self.empty_terminal(Unread::Drop);
             match self.signal_group(Signal::KILL) {
                 Ok(mut remain) => {
                     // On macOS a process that is being forked can miss a signal
@@ -717,9 +714,8 @@ mod unix {
         }
 
         fn wait(&mut self) -> io::Result<ExitStatus> {
-            while self.terminal.is_some() && !self.has_exited()? {
-                self.empty_terminal(Unread::Drop);
-                std::thread::sleep(KILL_PAUSE);
+            if let Some(relieve) = self.terminal.take() {
+                relieve(Relief::HangUp);
             }
             let status = self.child.wait()?;
             self.reaped = true;
