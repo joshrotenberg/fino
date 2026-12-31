@@ -97,6 +97,26 @@ fn the_checker_reports_a_mistake_in_a_description_once_and_where_it_is() {
             "A list takes no 'default' setting: without a value it is empty.".to_owned(),
         ),
         (
+            "cli.list(cli.flag({}))",
+            "A list takes one value, such as cli.string({}), not a flag.".to_owned(),
+        ),
+        (
+            "cli.list(cli.list(cli.string({})))",
+            "A list takes one value, such as cli.string({}), not a list.".to_owned(),
+        ),
+        (
+            "cli.custom(function(text: string): number | 'auto' return 'auto' end, {default = true})",
+            "Setting 'default' must be a number or a string.".to_owned(),
+        ),
+        (
+            "cli.custom(function(text: string): {year: number} return {year = 1} end, {default = '2026'})",
+            "Setting 'default' must be a table.".to_owned(),
+        ),
+        (
+            "cli.string({['a\\27[31m\\n'] = 1})",
+            format!("Unknown setting 'a\\27[31m\\10'. {SETTINGS}"),
+        ),
+        (
             "cli.list({})",
             "A list takes one value, such as cli.string({}).".to_owned(),
         ),
@@ -246,6 +266,121 @@ end";
     }
 }
 
+#[test]
+fn the_checker_accepts_a_default_of_any_kind_that_the_reader_returns() {
+    let body =
+        "local function level(text: string): number | 'auto' return tonumber(text) or 'auto' end
+local function maybe(text: string): number? return tonumber(text) end
+local function anything(text: string): any return text end
+local loose: any = {}
+local args = cli.parse(ctx, argv, {name = 't', options = {
+    first = cli.custom(level, {default = 3}),
+    second = cli.custom(level, {default = 'auto'}),
+    third = cli.custom(maybe, {default = 1}),
+    fourth = cli.custom(anything, {default = true}),
+    fifth = loose,
+    sixth = cli.list(loose),
+    seventh = if ctx then cli.flag({}) else cli.flag({short = 's'}),
+}})
+local first: number | 'auto', second: number | 'auto' = args.first, args.second
+print(first, second, args.third, args.fourth, args.fifth.x, args.sixth, args.seventh)
+print(cli.parse(ctx, argv, {name = 't', options = loose}).whatever)";
+    for mode in ["--!strict", "--!nonstrict"] {
+        assert_eq!(errors(mode, body), []);
+    }
+}
+
+#[test]
+fn a_setting_that_can_be_nil_gives_a_value_that_can_be_nil() {
+    for (section, settings, optional) in [
+        ("options", "default = text", true),
+        ("arguments", "default = text", true),
+        ("options", "required = yes", true),
+        ("arguments", "optional = yes", true),
+        ("arguments", "required = yes", false),
+        ("options", "default = 'a', env = text", false),
+        ("options", "default = 'a', required = yes", false),
+    ] {
+        let body = format!(
+            "local text: string?, yes: true? = argv[1], nil
+local value: string = cli.parse(ctx, argv, {{name = 't', {section} = {{a = cli.string({{{settings}}})}}}}).a
+print(value)"
+        );
+        let found = errors("--!strict", &body);
+        if optional {
+            assert_eq!(found.len(), 1, "{body}: {found:?}");
+            assert!(
+                found[0].2.contains("but got 'string?'"),
+                "{body}: {found:?}"
+            );
+        } else {
+            assert_eq!(found, [], "{body}");
+        }
+    }
+}
+
+/// A command as a whole usage line, and options after `--`.
+#[test]
+fn a_command_gets_what_its_parent_read_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"local cli = require("@fino/cli")
+local ctx, argv = ...
+local add = cli.command({
+    arguments = {url = cli.string({}), depth = cli.integer({optional = true}), rest = cli.list(cli.string({}))},
+    options = {quiet = cli.flag({short = "q"})},
+})
+local args = cli.parse(ctx, argv, {
+    name = "remote",
+    arguments = {place = cli.string({})},
+    options = {token = cli.string({required = true}), verbose = cli.flag({short = "v"})},
+    commands = {add = add},
+})
+local got = args.command.args
+print(args.place, got.url, got.depth, table.concat(got.rest, ","), got.quiet)
+"#;
+    fs::write(dir.path().join("remote.luau"), source).unwrap();
+    let usage = "usage: remote [OPTIONS] --token TOKEN PLACE";
+    for (args, status, expected) in [
+        (
+            vec!["here", "add"],
+            2,
+            format!(
+                "remote: URL is required\n{usage} add [OPTIONS] URL [DEPTH] [REST...]\ntry 'remote PLACE add --help'\n"
+            ),
+        ),
+        (
+            vec!["-v=3"],
+            2,
+            format!("remote: --verbose takes no value\n{usage} COMMAND\ntry 'remote --help'\n"),
+        ),
+        (
+            vec!["-vnew"],
+            2,
+            format!(
+                "remote: unknown option '-n' in '-vnew'\n{usage} COMMAND\ntry 'remote --help'\n"
+            ),
+        ),
+        (
+            vec!["--token=1", "--", "-here", "add", "--quiet", "-5", "-q"],
+            0,
+            "-here\t--quiet\t-5\t-q\tfalse\n".to_owned(),
+        ),
+        (
+            vec!["--token=1", "here", "add", "-q", "--", "-u"],
+            0,
+            "here\t-u\tnil\t\ttrue\n".to_owned(),
+        ),
+    ] {
+        let output = fino(dir.path(), &[&["remote.luau"], args.as_slice()].concat());
+        assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
+        assert_eq!(
+            text(&output.stdout) + &text(&output.stderr),
+            expected,
+            "{args:?}"
+        );
+    }
+}
+
 /// A script with every kind of value. It prints what it got as sorted JSON.
 const TOOL: &str = r#"--!strict
 local cli = require("@fino/cli")
@@ -380,8 +515,8 @@ fn a_wrong_command_line_exits_with_2_and_says_why() {
         (vec!["a", "--limt", "3"], "unknown option '--limt'"),
         (vec!["a", "--"], ""),
         (vec!["a", "-x"], "unknown option '-x'"),
-        (vec!["a", "-vx"], "unknown option '-x'"),
-        (vec!["a", "-3d"], "unknown option '-3'"),
+        (vec!["a", "-vx"], "unknown option '-x' in '-vx'"),
+        (vec!["a", "-3d"], "unknown option '-3' in '-3d'"),
         (vec!["a", "--="], "unknown option '--'"),
         (vec!["a", "b"], "SECOND: expected a whole number, got 'b'"),
         (vec!["a", "--limit"], "--limit needs a value"),
@@ -482,6 +617,7 @@ local add = cli.command({
         token = cli.string({required = true, env = "TOKEN", help = "Access"}),
         mode = cli.choice({push = "Send only", fetch = "Receive only"}, {optional = true}),
         depth = cli.integer({short = "d", default = 1}),
+        tag = cli.list(cli.string({required = true})),
     },
 })
 local args = cli.parse(ctx, argv, {
@@ -517,7 +653,7 @@ Options:
         format!(
             "Add a remote
 
-usage: remote {path} [OPTIONS] --token TOKEN NAME URL
+usage: remote PLACE {path} [OPTIONS] --token TOKEN --tag TAG NAME URL
 
 Arguments:
   NAME
@@ -530,6 +666,7 @@ Options:
                        fetch  Receive only
                        push   Send only
   -d, --depth DEPTH  [default: 1]
+      --tag TAG      [required]
   -h, --help         Print this help
 "
         )
@@ -540,11 +677,14 @@ Options:
         (vec!["--version"], "remote 0.3.1\n".to_owned()),
         (vec!["-V"], "remote 0.3.1\n".to_owned()),
         (vec!["here", "add", "--help"], add("add")),
+        // The two that the errors below suggest.
+        (vec!["PLACE", "add", "--help"], add("add")),
+        (vec!["PLACE", "group", "add", "--help"], add("group add")),
         (vec!["here", "group", "add", "x", "-dh"], String::new()),
         (vec!["here", "group", "add", "x", "-h"], add("group add")),
         (vec!["here", "list-all"], "here\tlist_all\tnil\n".to_owned()),
         (
-            vec!["here", "group", "add", "--token=1", "a", "b"],
+            vec!["here", "group", "add", "--token=1", "--tag=x", "a", "b"],
             "here\tgroup\tadd\n".to_owned(),
         ),
     ] {
@@ -569,11 +709,11 @@ Options:
         ),
         (
             vec!["here", "group", "add", "a"],
-            "remote: URL is required\nusage: remote group add [OPTIONS] --token TOKEN NAME URL\ntry 'remote group add --help'\n",
+            "remote: URL is required\nusage: remote PLACE group add [OPTIONS] --token TOKEN --tag TAG NAME URL\ntry 'remote PLACE group add --help'\n",
         ),
         (
             vec!["here", "add", "--version"],
-            "remote: unknown option '--version'\nusage: remote add [OPTIONS] --token TOKEN NAME URL\ntry 'remote add --help'\n",
+            "remote: unknown option '--version'\nusage: remote PLACE add [OPTIONS] --token TOKEN --tag TAG NAME URL\ntry 'remote PLACE add --help'\n",
         ),
     ] {
         let output = fino(dir.path(), &[&["remote.luau"], args.as_slice()].concat());
@@ -619,6 +759,7 @@ fn a_mistake_in_a_description_raises_at_the_line_that_has_it() {
         ("try({arguments = {a = cli.list(cli.string({})), b = cli.string({})}})", "cli.try_parse: 'a' takes all the arguments that are left, so 'b' cannot follow it".to_owned()),
         ("try({arguments = {a = cli.string({optional = true}), b = cli.string({})}})", "cli.try_parse: 'b' is required, so it cannot follow 'a', which can be left out".to_owned()),
         ("try({arguments = {a = cli.list(cli.string({}))}, commands = {b = cli.command({})}})", "cli.try_parse: 'a' comes before a command, so it must be one required value".to_owned()),
+        ("try((function() local p = cli.string({}); return {arguments = {a = p, b = p}} end)())", "cli.try_parse: 'a' and 'b' are the same value, which has one place. Describe each with its own call".to_owned()),
         ("try({commands = {}})", "cli.try_parse: 'commands' is empty".to_owned()),
         ("try({commands = {a = {}}})", "cli.try_parse: command 'a' must come from cli.command".to_owned()),
         ("try({commands = {a = cli.command({commands = {b = cli.command({x = 1})}})}})", "cli.try_parse: a b: unknown field 'x'. Accepted fields: about, arguments, commands, options.".to_owned()),

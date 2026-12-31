@@ -3,6 +3,7 @@
 -- Replace a text in every file that matches a glob, and show the counts first.
 -- OLD and NEW are plain text, so dots and slashes need no escapes. Binary files, `.git` and
 -- bare repositories are skipped. Every file is read and checked before the first one is written.
+-- Write -- before the arguments when OLD or NEW starts with a dash.
 -- Exits with 1 when no file matches, and 2 for wrong usage.
 -- Usage: fino replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW
 -- Replaces: `grep -rlI --exclude-dir=.git --include='*.md' OLD docs | xargs sed -i 's/OLD/NEW/g'` (shell)

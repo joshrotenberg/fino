@@ -42,6 +42,12 @@ status = 2
 stderr = "flags: NAME is required\nusage: flags [OPTIONS] NAME\ntry 'flags --help'\n"
 
 [[case]]
+name = "negative count"
+args = ["--times", "-1", "fino"]
+status = 2
+stderr = "--times must be a whole number from 0, not -1\n"
+
+[[case]]
 name = "count that is not a whole number"
 args = ["--times", "1.5", "fino"]
 status = 2

@@ -16,7 +16,8 @@ local process = require("@fino/process")
 export type Param<T, P> = {read value: T, read presence: P}
 
 -- Checks the settings of a parameter that gives `value`, and says what happens when the parameter
--- is not given: "required", "default", "optional", or "unset" when no setting says so.
+-- is not given: "required", "default", "optional", or "unset" when no setting says so. It is
+-- "unsure" for a setting that can be nil, such as `default = env.get(ctx, "EDITOR")`.
 export type function Presence(settings, value)
     if not settings:is("table") then
         return types.singleton("unset")
@@ -25,42 +26,70 @@ export type function Presence(settings, value)
         env = "string", help = "string", placeholder = "string", short = "string",
         optional = "boolean", required = "boolean",
     }
-    -- Whether a value of type `given` can be one of `kind`. Unknown types pass.
-    local function fits(given: any, kind: string): boolean
+    local known = {string = true, number = true, boolean = true, table = true, ["function"] = true, ["nil"] = true}
+    -- The kinds of value that a type can have, or nil when that is not known, as for `any`.
+    local function kindsOf(given: any): {[string]: boolean}?
         if given:is("union") then
+            local all: {[string]: boolean} = {}
             for _, component in given:components() do
-                if fits(component, kind) then
-                    return true
+                local some = kindsOf(component)
+                if some == nil then
+                    return nil
+                end
+                for kind in some do
+                    all[kind] = true
                 end
             end
-            return false
+            return all
         elseif given:is("singleton") then
-            local literal = given:value()
-            return if literal == nil then kind == "nil" else type(literal) == kind
-        elseif given:is("string") or given:is("number") or given:is("boolean") or given:is("table") or given:is("function") then
-            return given:is(kind)
+            return {[type(given:value())] = true}
+        end
+        return if known[given.tag] then {[given.tag] = true} else nil
+    end
+    -- Whether every value of type `given`, apart from nil, is of one of the kinds.
+    local function fits(given: any, accepted: {[string]: boolean}?): boolean
+        local possible = kindsOf(given)
+        if accepted == nil or possible == nil then
+            return true
+        end
+        for kind in possible do
+            if kind ~= "nil" and not accepted[kind] then
+                return false
+            end
         end
         return true
     end
     local found: {[string]: boolean} = {}
+    local unsure = false
     local problems: {string} = {}
     for key, property in settings:properties() do
         local name = key:value() :: string
         local given = property.read :: any
         if name == "default" then
             found.default = true
-            for _, kind in {"string", "number"} do
-                if fits(value, kind) and not fits(given, kind) then
-                    table.insert(problems, `Setting 'default' must be a {kind}.`)
+            local accepted = kindsOf(value)
+            if not fits(given, accepted) then
+                local texts: {string} = {}
+                for kind in accepted :: any do
+                    if kind ~= "nil" then
+                        table.insert(texts, "a " .. kind)
+                    end
                 end
+                table.sort(texts)
+                table.insert(problems, `Setting 'default' must be {table.concat(texts, " or ")}.`)
             end
         elseif kinds[name] == nil then
             table.insert(problems, `Unknown setting '{name}'. Accepted settings: default, env, help, optional, placeholder, required, short.`)
         else
             found[name] = true
-            if not fits(given, kinds[name]) then
+            if not fits(given, {[kinds[name]] = true}) then
                 table.insert(problems, `Setting '{name}' must be {if kinds[name] == "boolean" then "true" else "a string"}.`)
             end
+        end
+        local possible = kindsOf(given)
+        if possible and possible["nil"] then
+            found[name] = false
+            unsure = unsure or name == "default" or name == "optional"
         end
     end
     local presence = "unset"
@@ -71,6 +100,9 @@ export type function Presence(settings, value)
             end
             presence = name
         end
+    end
+    if presence == "unset" and unsure then
+        presence = "unsure"
     end
     -- The checker gives the fields in no fixed order.
     table.sort(problems)
@@ -92,7 +124,7 @@ export type function FlagPresence(settings)
         end
     end
     table.sort(problems)
-    return types.singleton(if #problems == 0 then "default" else "\1" .. table.concat(problems, "\1"))
+    return types.singleton(if #problems == 0 then "flag" else "\1" .. table.concat(problems, "\1"))
 end
 
 -- The type that a parameter gives, so that a list can take a whole parameter. Taken apart by the
@@ -104,15 +136,20 @@ end
 
 -- A list that is not given is empty, so it always has a value.
 export type function ListPresence(item)
+    if item:is("any") or item:is("unknown") then
+        return types.singleton("list")
+    end
     local presence = if item:is("table") then item:readproperty(types.singleton("presence")) else nil
     if presence == nil then
         return types.singleton("\1A list takes one value, such as cli.string({}).")
     end
     local given = if presence:is("singleton") then presence:value() else "unset"
-    if given == "default" or given == "optional" then
+    if given == "flag" or given == "list" then
+        return types.singleton(`\1A list takes one value, such as cli.string(\{}), not a {given}.`)
+    elseif given == "default" or given == "optional" then
         return types.singleton(`\1A list takes no '{given}' setting: without a value it is empty.`)
     end
-    return types.singleton("default")
+    return types.singleton("list")
 end
 
 -- Checks the settings and the choices, which are a table from each name to its help text.
@@ -140,11 +177,15 @@ end
 -- The values that a command line described by `spec` gives.
 export type function Args(spec)
     local problems: {string} = {}
+    local function isOpen(given: any): boolean
+        return given:is("any") or given:is("unknown")
+    end
     local function build(command: any, top: boolean): any
         if not command:is("table") then
             return types.any
         end
         local result = types.newtable()
+        local open = false
         local seen: {[string]: boolean} = {}
         local function field(name: any, value: any)
             local text = name:value()
@@ -165,6 +206,9 @@ export type function Args(spec)
                 end
             elseif section ~= "arguments" and section ~= "options" and section ~= "commands" then
                 table.insert(problems, `Unknown field '{section}'. Accepted fields: about, arguments, commands, options{if top then ", name, version" else ""}.`)
+            elseif isOpen(given) then
+                -- Nothing is known about the values, so the result accepts any name.
+                open = true
             elseif not given:is("table") then
                 table.insert(problems, `'{section}' must be a table.`)
             elseif section == "commands" then
@@ -182,12 +226,14 @@ export type function Args(spec)
                     local param = entry.read :: any
                     local value = if param:is("table") then param:readproperty(types.singleton("value")) else nil
                     local presence = if param:is("table") then param:readproperty(types.singleton("presence")) else nil
-                    if value == nil or presence == nil then
+                    if isOpen(param) or param:is("union") then
+                        field(name, types.any)
+                    elseif value == nil or presence == nil then
                         table.insert(problems, `'{name:value()}' must come from a function such as cli.string.`)
                         field(name, types.any)
                     else
                         local missing = if presence:is("singleton") then presence:value() else "unset"
-                        if missing == "optional" or (missing == "unset" and section == "options") then
+                        if missing == "optional" or missing == "unsure" or (missing == "unset" and section == "options") then
                             value = types.optional(value)
                         end
                         field(name, value)
@@ -195,10 +241,13 @@ export type function Args(spec)
                 end
             end
         end
-        return result
+        return if open then types.any else result
     end
     local result = build(spec, true)
     if #problems > 0 then
+        if not result:is("table") then
+            result = types.newtable()
+        end
         table.sort(problems)
         result:setproperty(types.singleton("\1"), types.singleton("\1" .. table.concat(problems, "\1")))
     end
@@ -208,7 +257,7 @@ end
 -- Args for a whole command line, which also needs a name.
 export type function LineArgs(spec)
     local result = Args(spec)
-    if spec:is("table") and spec:readproperty(types.singleton("name")) == nil then
+    if spec:is("table") and result:is("table") and spec:readproperty(types.singleton("name")) == nil then
         local key = types.singleton("\1")
         local others = result:readproperty(key)
         local problem = "\1The command line needs a 'name', which the help and the errors show."
@@ -444,6 +493,8 @@ local function compile(spec: any, where: string, top: boolean): Command
             fail(`'{entry.name}' is a flag, which belongs in options`)
         elseif entry.param.settings.short then
             fail(`'{entry.name}' is an argument, which has no 'short'`)
+        elseif previous and previous.param == entry.param then
+            fail(`'{previous.name}' and '{entry.name}' are the same value, which has one place. Describe each with its own call`)
         elseif previous and previous.param.kind == "list" then
             fail(`'{previous.name}' takes all the arguments that are left, so '{entry.name}' cannot follow it`)
         elseif previous and omissible(previous) and not omissible(entry) then
@@ -497,8 +548,9 @@ local function names(choices: {[string]: string}): {string}
     return result
 end
 
-local function usage(path: string, spec: Command): string
-    local parts = {path}
+-- `line` is the script and the commands before this one, with what each of them needs.
+local function needs(line: string, spec: Command): string
+    local parts = {line}
     local hidden = 0
     for _, entry in spec.options do
         if entry.param.settings.required then
@@ -514,10 +566,11 @@ local function usage(path: string, spec: Command): string
         local text = entry.placeholder .. (if entry.param.kind == "list" then "..." else "")
         table.insert(parts, if omissible(entry) then `[{text}]` else text)
     end
-    if spec.commands then
-        table.insert(parts, "COMMAND")
-    end
-    return "usage: " .. table.concat(parts, " ")
+    return table.concat(parts, " ")
+end
+
+local function usage(line: string, spec: Command): string
+    return `usage: {needs(line, spec)}{if spec.commands then " COMMAND" else ""}`
 end
 
 type Row = {left: string, text: string, below: {[string]: string}?}
@@ -551,7 +604,7 @@ local function section(title: string, rows: {Row}): string
     return table.concat(lines, "\n") .. "\n"
 end
 
-local function row(left: string, item: Made): Row
+local function row(left: string, item: Made, isOption: boolean): Row
     local settings = item.settings
     local parts: {string} = {}
     if settings.help and settings.help ~= "" then
@@ -565,7 +618,8 @@ local function row(left: string, item: Made): Row
     if choices and not explained then
         table.insert(parts, `[{table.concat(names(choices), ", ")}]`)
     end
-    if settings.required and item.kind ~= "list" then
+    -- The usage line shows which arguments are required.
+    if settings.required and isOption then
         table.insert(parts, "[required]")
     end
     -- A custom default can be a table, which has no useful text.
@@ -578,24 +632,24 @@ local function row(left: string, item: Made): Row
     return {left = left, text = table.concat(parts, " "), below = if explained then choices else nil}
 end
 
-local function help(path: string, spec: Command): string
+local function help(line: string, spec: Command): string
     local arguments: {Row}, options: {Row}, children: {Row} = {}, {}, {}
     for _, child in spec.commands or {} do
         table.insert(children, {left = child.word, text = child.command.about or ""})
     end
     for _, entry in spec.arguments do
-        table.insert(arguments, row(entry.placeholder, entry.param))
+        table.insert(arguments, row(entry.placeholder, entry.param, false))
     end
     for _, entry in spec.options do
         local short = entry.param.settings.short
         local value = if entry.param.kind == "flag" then "" else " " .. entry.placeholder
-        table.insert(options, row(`{if short then `-{short}, ` else "    "}{entry.label}{value}`, entry.param))
+        table.insert(options, row(`{if short then `-{short}, ` else "    "}{entry.label}{value}`, entry.param, true))
     end
     table.insert(options, {left = "-h, --help", text = "Print this help"})
     if spec.version then
         table.insert(options, {left = "-V, --version", text = "Print the version"})
     end
-    return (if spec.about then spec.about .. "\n\n" else "") .. usage(path, spec) .. "\n"
+    return (if spec.about then spec.about .. "\n\n" else "") .. usage(line, spec) .. "\n"
         .. section("Commands", children) .. section("Arguments", arguments) .. section("Options", options)
 end
 
@@ -634,10 +688,15 @@ end
 
 type Outcome = {kind: "args", args: {[string]: any}} | {kind: "help", text: string} | {kind: "error", message: string}
 
-local function read_line(argv: {string}, index: number, spec: Command, path: string, environment: (string) -> string?): Outcome
+-- `path` is what comes before `--help` to get the help of this command, and `line` is the start of
+-- its usage line. `ended` is whether `--` came before.
+local function read_line(
+    argv: {string}, index: number, spec: Command, path: string, line: string, ended: boolean,
+    environment: (string) -> string?
+): Outcome
     local result: {[string]: any} = {}
     local function fail(message: string): Outcome
-        return {kind = "error", message = `{message}\n{usage(path, spec)}\ntry '{path} --help'`}
+        return {kind = "error", message = `{message}\n{usage(line, spec)}\ntry '{path} --help'`}
     end
     local function put(entry: Entry, text: string, source: string?): Outcome?
         local ok, value = convert(entry.param, text)
@@ -682,23 +741,26 @@ local function read_line(argv: {string}, index: number, spec: Command, path: str
         for at = 2, #token do
             local letter = string.sub(token, at, at)
             if letter == "h" then
-                return {kind = "help", text = help(path, spec)}
+                return {kind = "help", text = help(line, spec)}
             elseif letter == "V" and spec.version then
                 return {kind = "help", text = `{path} {spec.version}\n`}
             end
             local entry = spec.short[letter]
             if entry == nil then
-                return fail(`unknown option '-{letter}'`)
+                return fail(`unknown option '-{letter}'{if #token > 2 then ` in '{token}'` else ""}`)
             elseif entry.param.kind ~= "flag" then
                 local rest = string.gsub(string.sub(token, at + 1), "^=", "")
                 return option(entry, if at == #token then nil else rest)
+            end
+            if string.sub(token, at + 1, at + 1) == "=" then
+                return option(entry, "")
             end
             option(entry)
         end
         return nil
     end
 
-    local slot, ended = 1, false
+    local slot = 1
     while index <= #argv do
         local token = argv[index]
         local failed: Outcome? = nil
@@ -712,7 +774,14 @@ local function read_line(argv: {string}, index: number, spec: Command, path: str
             elseif spec.commands then
                 for _, child in spec.commands do
                     if child.word == token then
-                        local inner = read_line(argv, index + 1, child.command, `{path} {token}`, environment)
+                        local before = {path}
+                        for _, argument in spec.arguments do
+                            table.insert(before, argument.placeholder)
+                        end
+                        table.insert(before, token)
+                        local inner = read_line(
+                            argv, index + 1, child.command, table.concat(before, " "), `{needs(line, spec)} {token}`, ended, environment
+                        )
                         if inner.kind ~= "args" then
                             return inner
                         end
@@ -734,7 +803,7 @@ local function read_line(argv: {string}, index: number, spec: Command, path: str
             if entry then
                 failed = option(entry, if string.find(token, "=", 1, true) then attached else nil)
             elseif token == "--help" then
-                return {kind = "help", text = help(path, spec)}
+                return {kind = "help", text = help(line, spec)}
             elseif token == "--version" and spec.version then
                 return {kind = "help", text = `{path} {spec.version}\n`}
             else
@@ -786,7 +855,7 @@ local function start(func: string, argv: any, spec: any, environment: (string) -
     if not ok then
         error(`cli.{func}: {compiled}`, 3)
     end
-    return read_line(argv, 1, compiled :: any, spec.name, environment)
+    return read_line(argv, 1, compiled :: any, spec.name, spec.name, false, environment)
 end
 
 local function try_parse<Spec>(argv: {string}, spec: Spec, environment: {[string]: string}?): Parsed<LineArgs<Spec>>

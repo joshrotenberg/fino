@@ -127,6 +127,7 @@ try 'search --help'
 `fino check` knows the type of each value. `args.limit` is a `number`, `args.format` is `"json" | "text"`, and `args.since` is `string?`, because it has no default. A misspelled `args.limt` is an error.
 
 - An argument is required unless it has `default` or `optional = true`. An option can be left out unless it has `required = true`.
+- Arguments are read in the order in which their `cli` calls run. Write each call inside `arguments`, as here, and the order is the one you see.
 - Options can stand before, between and after arguments. `--` ends them, so `fino search.luau -- --help notes.txt` searches for `--help`.
 - A value that starts with `-` needs `=`, as in `--since=-3d`. A negative number does not.
 

@@ -310,33 +310,56 @@ struct StandardChecks : Luau::AstVisitor
                 mutableModules.insert(table->definitionModuleName);
     }
 
-    // The type functions of a standard module, such as `@fino/cli`, report the
-    // mistakes they find in a call as strings that each start with '\1', in a
-    // property of the call's result or of one branch of it.
-    void reportProblems(const Luau::AstExprCall* call, Luau::TypeId type, size_t depth)
+    // The type functions of `@fino/cli` report the mistakes they find in a call
+    // as strings that each start with '\1'. They are in the property `presence` of
+    // a described value, or in the property "\1" of the values of a command line,
+    // which `try_parse` returns in the property `args` of one branch.
+    void reportProblems(const Luau::AstExprCall* call, Luau::TypeId type)
     {
         type = Luau::follow(type);
         if (auto* alternatives = Luau::get<Luau::UnionType>(type))
         {
             for (const Luau::TypeId& arm : alternatives->options)
-                reportProblems(call, arm, depth);
+                if (Luau::get<Luau::TableType>(Luau::follow(arm)))
+                    reportProblems(call, arm);
+            return;
         }
-        else if (auto* table = Luau::get<Luau::TableType>(type); table && depth > 0)
+        auto* table = Luau::get<Luau::TableType>(type);
+        if (!table)
+            return;
+        for (const char* name : {"presence", "\1"})
         {
-            for (const auto& [_, property] : table->props)
-                if (property.readTy)
-                    reportProblems(call, *property.readTy, depth - 1);
-        }
-        else if (auto* text = Luau::get<Luau::StringSingleton>(Luau::get<Luau::SingletonType>(type)); text && !text->value.empty() && text->value.front() == '\1')
-        {
+            const auto found = table->props.find(name);
+            if (found == table->props.end() || !found->second.readTy)
+                continue;
+            auto* text = Luau::get<Luau::StringSingleton>(Luau::get<Luau::SingletonType>(Luau::follow(*found->second.readTy)));
+            if (!text || text->value.empty() || text->value.front() != '\1')
+                continue;
             for (std::string_view rest = text->value; !rest.empty();)
             {
                 rest.remove_prefix(1);
                 const auto problem = rest.substr(0, rest.find('\1'));
                 rest.remove_prefix(problem.size());
-                findings.push_back({std::nullopt, call->location, std::string(problem)});
+                findings.push_back({std::nullopt, call->location, printable(problem)});
             }
         }
+        const auto kind = table->props.find("kind");
+        const auto args = table->props.find("args");
+        if (kind != table->props.end() && args != table->props.end() && args->second.readTy)
+            if (Luau::get<Luau::TableType>(Luau::follow(*args->second.readTy)))
+                reportProblems(call, *args->second.readTy);
+    }
+
+    // A name in a message can hold control characters, which a terminal acts on.
+    static std::string printable(std::string_view text)
+    {
+        std::string result;
+        for (const char c : text)
+            if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)
+                result += "\\" + std::to_string(static_cast<unsigned char>(c));
+            else
+                result += c;
+        return result;
     }
 
     bool visit(Luau::AstExprCall* call) override
@@ -353,13 +376,14 @@ struct StandardChecks : Luau::AstVisitor
         if (!callee || !Luau::get<Luau::FunctionType>(Luau::follow(*callee)))
             return true;
         const auto& called = Luau::get<Luau::FunctionType>(Luau::follow(*callee))->definition;
-        if (called && called->definitionModuleName && standard.count(*called->definitionModuleName))
+        const auto definer = called && called->definitionModuleName ? standard.find(*called->definitionModuleName) : standard.end();
+        if (definer != standard.end() && definer->second == "@fino/cli")
         {
             // The last call in a list of values has a pack of results.
             const auto* pack = module.astTypePacks.find(call);
             const auto* single = module.astTypes.find(call);
             if (const auto result = pack ? Luau::first(*pack) : single ? std::optional(*single) : std::nullopt)
-                reportProblems(call, *result, 2);
+                reportProblems(call, *result);
         }
         const auto* type = module.astOriginalCallTypes.find(call->func);
         const auto* function = type ? Luau::get<Luau::FunctionType>(Luau::follow(*type)) : nullptr;

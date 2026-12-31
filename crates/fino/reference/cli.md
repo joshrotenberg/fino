@@ -4,28 +4,24 @@ Describe a command line in a table and read it into a typed table.
 
 The table that describes a command line has these fields:
 
-| Field | Meaning |
-| --- | --- |
-| `name` | The name that the help and the errors show. Required |
-| `about` | What the script does. The help starts with it |
-| `version` | Makes `--version` and `-V` print the name and this text |
-| `arguments` | The values that are read by position, by name. They are read in the order in which they are written |
-| `options` | The values that are given as `--name`, by name |
-| `commands` | The subcommands by name, each made with `cli.command` |
+- `name`: The name that the help and the errors show. Required.
+- `about`: What the script does. The help starts with it.
+- `version`: Makes `--version` and `-V` print the name and this text.
+- `arguments`: The values that are read by position, by name. They are read in the order in which the calls that describe them run, so write each call inside this table.
+- `options`: The values that are given as `--name`, by name.
+- `commands`: The subcommands by name, each made with `cli.command`.
 
 A name has letters, digits and underscores. `ignore_case` is `--ignore-case` on the command line and `args.ignore_case` in the script. Arguments and options share one table of results, so each name is used once.
 
 Every function that describes a value takes a table of settings, which can be empty:
 
-| Setting | Meaning |
-| --- | --- |
-| `help` | The text beside the value in the help |
-| `short` | One letter. `short = "n"` also accepts `-n` |
-| `default` | The value when none is given |
-| `env` | An environment variable to read when the command line does not give the value |
-| `placeholder` | The word that stands for the value in the help. The name in capitals otherwise |
-| `required` | `required = true` makes an option necessary, or a list that needs one value or more |
-| `optional` | `optional = true` allows an argument to be left out |
+- `help`: The text beside the value in the help.
+- `short`: One letter. `short = "n"` also accepts `-n`.
+- `default`: The value when none is given.
+- `env`: An environment variable to read when the command line does not give the value.
+- `placeholder`: The word that stands for the value in the help. The name in capitals otherwise.
+- `required`: `required = true` makes an option necessary, or a list that needs one value or more.
+- `optional`: `optional = true` allows an argument to be left out.
 
 An argument is required unless it has `default` or `optional`. An option can be left out unless it has `required`. A value that can be missing has a type such as `string?`. The command line comes before the environment variable, and that comes before the default.
 
@@ -34,14 +30,14 @@ These forms are accepted:
 - `--limit 3`, `--limit=3`, `-n 3` and `-n3`.
 - `-cn3` for the flag `-c` and `-n 3`.
 - Options before, between and after the arguments. The options of the script itself come before the name of a subcommand.
-- `--`, after which every word is an argument.
+- `--`, after which every word is an argument, the name of a subcommand or an argument of it.
 - A negative number as a value or an argument. Another value that starts with `-` needs the form `--since=-3d`.
 
 A mistake in the description raises an error when the script starts. `fino check` finds most of them before that, such as a misspelled setting.
 
 ## parse
 
-Reads `argv` and returns the values by name. `args.command` holds the subcommand when `spec` has `commands`.
+Reads `argv` and returns the values by name, with one field for each argument and option in `spec`. `args.command` holds the subcommand when `spec` has `commands`.
 
 For `--help` or `-h` it prints the help to standard output and ends the script with status 0. `--version` works the same way when `spec` has a `version`. A wrong command line ends the script with status 2. The message goes to standard error, with a usage line and the way to get help.
 
@@ -276,6 +272,8 @@ Options:
 ## custom
 
 Describes a value that the function `read` makes from the text. The type of the value is the type that `read` returns. To refuse a text, `read` raises an error with the reason. Pass `0` as the second argument of `error`, which leaves the position in the script out of the message. `read` must not return `nil`.
+
+`default` is a value of the type that `read` returns, not a text for `read`. `fino check` compares only whether it is a string, a number, a table and so on.
 
 ```luau args="2x3"
 --!strict

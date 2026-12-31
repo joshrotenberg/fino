@@ -2,6 +2,7 @@
 -- fino: script
 -- Rename the files in a directory with a Lua pattern, and show the plan first.
 -- Nothing is renamed without --write, and no file is ever overwritten.
+-- Write -- before the arguments when REPLACEMENT starts with a dash.
 -- Usage: fino rename-files.luau [--write] DIRECTORY PATTERN REPLACEMENT
 -- Replaces: `rename -n 's/\.jpeg$/.jpg/' *.jpeg` (Perl) or a shell loop over `mv`
 local cli = require("@fino/cli")
