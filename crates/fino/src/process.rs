@@ -803,6 +803,9 @@ mod unix {
         fn drop(&mut self) {
             if !self.reaped {
                 let _ = self.stop(|| ());
+                // A child that could not be killed must not wait for a reader.
+                self.child.stdout.take();
+                self.child.stderr.take();
                 let _ = self.wait();
             }
         }

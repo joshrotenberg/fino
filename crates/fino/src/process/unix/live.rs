@@ -117,7 +117,7 @@ impl LiveChild {
         self.table(lua, child.child.id())
     }
 
-    pub(super) fn attach(self, child: OwnedChild) {
+    pub(super) fn attach(&self, child: OwnedChild) {
         *self.child.lock().unwrap() = Some(child);
     }
 
@@ -415,25 +415,33 @@ pub(super) fn start(
         })
 }
 
-/// The stages of a pipeline that is being started. After an error they use the
-/// same time to end, and what is left is killed.
-struct Pending(Vec<(LiveChild, OwnedChild)>);
+/// Stop all stages before the first is reaped. A stage can end by itself only
+/// when the one that writes to it ends too, so all of them use the same time.
+/// The last one is killed first: the end of a stage is the end of the next
+/// one's input, which that one could take as complete. A stage that cannot be
+/// killed, as one of another user, still gets that end.
+fn stop_stages(stages: &[LiveChild]) {
+    stages.iter().for_each(LiveChild::ask);
+    while let Some(pause) = stages.iter().filter_map(LiveChild::ending).min() {
+        std::thread::sleep(pause);
+    }
+    for stage in stages.iter().rev() {
+        if let Some(child) = stage.child.lock().unwrap().as_mut() {
+            // The stage's own cleanup tries again and reports an error.
+            let _ = child.stop(|| ());
+        }
+    }
+}
+
+/// The stages of a pipeline that is being started. An error stops them.
+struct Pending(Vec<LiveChild>);
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        for (handle, child) in &mut self.0 {
-            *handle.watches.borrow_mut() = Watches::default();
-            child.ask();
+        stop_stages(&self.0);
+        for stage in &self.0 {
+            let _ = stage.close();
         }
-        while let Some(pause) = (self.0.iter_mut())
-            .filter_map(|(_, child)| child.ending())
-            .min()
-        {
-            std::thread::sleep(pause);
-        }
-        // The last one first. The end of a stage is the end of the next one's
-        // input, which that one could take as complete.
-        while self.0.pop().is_some() {}
     }
 }
 
@@ -457,35 +465,24 @@ pub(in crate::process) fn spawn_pipeline(
         });
         let streams = [stdin, Stdio::Piped, Stdio::Piped];
         let handle = LiveChild::register(&owner, operation)?;
-        let child = start(&command, request, streams, Group::Own, operation, interrupt)
+        let mut child = start(&command, request, streams, Group::Own, operation, interrupt)
             .map_err(|error| error.context(format!("pipeline stage {}", index + 1)))?;
-        pending.0.push((handle, child));
-        let (handle, child) = pending.0.last_mut().expect("a stage was added");
         if index + 1 < requests.len() {
             // Hand off the blocking pipe before configuring the host-facing ends.
             upstream = Some(child.child.stdout.take().expect("piped stdout"));
         }
-        result.raw_set(index + 1, handle.prepare(lua, child)?)?;
+        handle.attach(child);
+        pending.0.push(handle.clone());
+        let stage = handle.access(|child| handle.prepare(lua, child))?;
+        result.raw_set(index + 1, stage)?;
     }
 
-    // A partial launch leaves every started child owned by the Rust stack.
-    let mut stages = Vec::with_capacity(requests.len());
-    for (handle, child) in pending.0.drain(..) {
-        stages.push(handle.clone());
-        handle.attach(child);
-    }
-    if requests.iter().any(|request| !request.grace.is_zero()) {
-        // Cleanup runs in reverse order, so this comes first. A stage can end
-        // by itself only when the one that writes to it ends too, so all of
-        // them use the same time.
-        owner.register(move || {
-            stages.iter().for_each(LiveChild::ask);
-            while let Some(pause) = stages.iter().filter_map(LiveChild::ending).min() {
-                std::thread::sleep(pause);
-            }
-            Ok(())
-        })?;
-    }
+    let stages = std::mem::take(&mut pending.0);
+    // Cleanup runs in reverse order, so this comes before each stage's own.
+    owner.register(move || {
+        stop_stages(&stages);
+        Ok(())
+    })?;
     result.set_readonly(true);
     Ok(result)
 }
