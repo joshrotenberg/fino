@@ -1,10 +1,21 @@
 --!strict
-local task = require("@fino/task-types")
+local task = require("@fino/task")
 local check = require("@fino/context-check").check
 
 export type Header = {name: string, value: string}
 export type Headers = {Header}
 export type RequestOptions = {method: string?, headers: Headers?, body: string?, max_redirects: number?}
+-- timeout: how many seconds the whole request may take. Default: no limit.
+-- max_bytes: the largest response body to accept. Default 16 MiB.
+export type FetchOptions = {
+    method: string?,
+    headers: Headers?,
+    body: string?,
+    max_redirects: number?,
+    timeout: number?,
+    max_bytes: number?,
+}
+export type FetchResult = {read status: number, read headers: Headers, read body: string}
 
 export type Response = {
     read status: number,
@@ -108,15 +119,18 @@ export type Context = {
         read listen_websocket: ((owner: unknown, port: number?) -> PendingSocketListener)?,
     }?,
 }
+export type FetchContext = Context & task.Context
 
 local POLL = 0.005
+local FETCH_LIMIT = 16 * 1024 * 1024
 
-local function park(scope: task.Scope, event: Event?)
+-- `abandon` runs if the task is cancelled while it waits for the event.
+local function park(scope: task.Scope, event: Event?, abandon: (() -> ())?)
     if event == nil then
         scope.wait(POLL)
     else
         -- The scheduler takes a host event in place of a duration.
-        (scope.wait :: any)(event)
+        (scope.wait :: any)(event, abandon)
     end
 end
 
@@ -159,6 +173,106 @@ local function request(ctx: Context, scope: task.Scope, url: string, options: Re
             client.close()
         end,
     })
+end
+
+type StartRequest = (owner: unknown, url: string, options: RequestOptions?) -> Client
+
+local function fetchIn(
+    scope: task.Scope, start: StartRequest, url: string, options: RequestOptions?, timeout: number?, limit: number
+): FetchResult
+    local client = start(scope.resource_owner(), url, options)
+    local timer: task.Handle? = nil
+    local expired = false
+
+    local function release()
+        if timer ~= nil then
+            timer.cancel()
+        end
+        client.close()
+    end
+
+    local function wait<T>(poll: () -> T?): T
+        while true do
+            -- A closed client looks like one at the end of its body.
+            if expired then
+                error(`@fino/http: timeout: the response was not complete in {timeout} s`, 0)
+            end
+            local result = poll()
+            if result ~= nil then
+                return result
+            end
+            park(scope, client.ready, release)
+        end
+    end
+
+    local ok, result = pcall(function(): FetchResult
+        if timeout ~= nil then
+            timer = scope.delay(timeout, function()
+                expired = true
+                -- This wakes the task that waits for the client.
+                client.close()
+            end)
+        end
+        local head = wait(client.poll_head)
+        local parts: {string} = {}
+        local size = 0
+        local function read(): string?
+            return client.try_read()
+        end
+        while true do
+            local data = wait(read)
+            if #data == 0 then
+                return table.freeze({status = head.status, headers = head.headers, body = table.concat(parts)})
+            end
+            size += #data
+            if size > limit then
+                error(`@fino/http: too_large: the response body is larger than {limit} bytes`, 0)
+            end
+            table.insert(parts, data)
+        end
+    end)
+    release()
+    if not ok then
+        error(result, 0)
+    end
+    return result
+end
+
+local function fetch(ctx: FetchContext, url: string, options: FetchOptions?): FetchResult
+    check(ctx, "http", "http.fetch", true)
+    local provider = assert(ctx.http, "host does not provide HTTP")
+    local start = assert(provider.request, "host does not provide HTTP requests")
+    local timeout: number? = nil
+    local limit = FETCH_LIMIT
+    local requestOptions: RequestOptions? = options
+    if type(options) == "table" then
+        timeout = options.timeout
+        if timeout ~= nil and not (type(timeout) == "number" and timeout > 0 and timeout < math.huge) then
+            error("@fino/http: invalid: timeout must be a finite number of seconds greater than 0", 0)
+        end
+        limit = if options.max_bytes == nil then FETCH_LIMIT else options.max_bytes
+        if not (type(limit) == "number" and limit >= 0 and limit % 1 == 0) then
+            error("@fino/http: invalid: max_bytes must be a whole number, zero or greater", 0)
+        end
+        -- The provider checks the others and refuses a name it does not know.
+        local rest: any = table.clone(options)
+        rest.timeout = nil
+        rest.max_bytes = nil
+        requestOptions = rest
+    end
+
+    -- A task fetches in its own scope, so the scope's other tasks go on. It
+    -- cannot wait there from a callback of native code, such as the body of
+    -- `task.with_timeout`.
+    local running = task.current_scope()
+    if running ~= nil and coroutine.isyieldable() then
+        return fetchIn(running, start, url, requestOptions, timeout, limit)
+    end
+    local result: FetchResult? = nil
+    task.scope(ctx, function(scope)
+        result = fetchIn(scope, start, url, requestOptions, timeout, limit)
+    end)
+    return assert(result)
 end
 
 local function exchangeHandle(scope: task.Scope, exchange: PendingExchange): Exchange
@@ -354,4 +468,4 @@ local function listen_websocket(ctx: Context, scope: task.Scope, port: number?):
     })
 end
 
-return table.freeze({request = request, listen = listen, websocket = websocket, listen_websocket = listen_websocket})
+return table.freeze({request = request, fetch = fetch, listen = listen, websocket = websocket, listen_websocket = listen_websocket})

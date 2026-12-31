@@ -2,9 +2,9 @@ Make HTTP requests, serve HTTP on the local machine and use WebSockets.
 
 The client speaks HTTP/1.1 to `http://` and `https://` addresses. The servers listen on `127.0.0.1` only, without TLS, so other machines cannot reach them.
 
-Every connection belongs to `scope`, which comes from `task.scope`. When the scope ends, Fino closes its connections and servers at once. Functions that wait let other tasks in the scope run.
+To make one request and get the whole response, use `http.fetch`. The other functions take a `scope`, which comes from `task.scope`, and every connection belongs to it. When the scope ends, Fino closes its connections and servers at once. Functions that wait let other tasks in the scope run.
 
-There is no time limit unless you set one. Put `task.with_timeout` around `task.scope`, as the examples do. It covers everything in the scope: name lookup, connecting, TLS and reading. Inside a running scope, `task.with_timeout` alone does not work, because the functions here cannot wait in it.
+There is no time limit unless you set one. `http.fetch` has the option `timeout`. For the others, put `task.with_timeout` around `task.scope`, as the examples do. It covers everything in the scope: name lookup, connecting, TLS and reading. Inside a running scope, `task.with_timeout` alone does not work, because the functions that take a `scope` cannot wait in it. `http.fetch` works there, but the scope's other tasks stop until it returns.
 
 A script can have 32 requests, client WebSockets and servers open at the same time. A request stops counting when its body has arrived in full or its response is closed.
 
@@ -16,6 +16,8 @@ Errors have the form `@fino/http: KIND: DETAIL`. The kinds that a script meets m
 - `tls`: the TLS handshake failed, for example because the certificate is not trusted.
 - `protocol`: the other side did not answer with valid HTTP.
 - `body`: the connection broke while the response body was arriving.
+- `timeout`: `http.fetch` had no complete response within `timeout`.
+- `too_large`: the response body is larger than `max_bytes` of `http.fetch`.
 - `redirect`: a redirect was not allowed. See `max_redirects` in `http.RequestOptions`.
 - `closed`: the server, exchange or WebSocket is already closed.
 - `busy`: 32 requests, client WebSockets and servers are already open.
@@ -126,58 +128,7 @@ server got	POST	tea	3
 201	/orders/7
 ```
 
-A request body can have up to 1 MiB. A response body has no limit, so count the bytes when you do not trust the server. This example sets a time limit and a size limit.
-
-```luau
---!strict
--- fino: script
-local host = require("@fino/host")
-local http = require("@fino/http")
-local task = require("@fino/task")
-local ctx = host.arguments(...)
-
-local function fetch(scope: task.Scope, url: string, limit: number): string
-    local response = http.request(ctx, scope, url)
-    local parts: {string} = {}
-    local size = 0
-    for chunk in response.read do
-        size += #chunk
-        if size > limit then
-            response.close()
-            error("the response is larger than " .. limit .. " bytes", 0)
-        end
-        table.insert(parts, chunk)
-    end
-    return table.concat(parts)
-end
-
-task.with_timeout(ctx, 10, function()
-    task.scope(ctx, function(scope)
-        local server = http.listen(ctx, scope)
-        scope.spawn(function()
-            local writer = server.accept().respond(200)
-            writer.write(string.rep("x", 5000))
-            writer.close()
-        end)
-        print(pcall(fetch, scope, server.url, 1000))
-    end)
-end)
-
-local ok, message = pcall(function()
-    task.with_timeout(ctx, 0.2, function()
-        task.scope(ctx, function(scope)
-            local silent = http.listen(ctx, scope)
-            fetch(scope, silent.url, 1000)
-        end)
-    end)
-end)
-print(ok, message)
-```
-
-```text
-false	the response is larger than 1000 bytes
-false	evaluation deadline exceeded
-```
+A request body can have up to 1 MiB. A response body has no limit, so count the bytes when you do not trust the server, or use `http.fetch`, which does.
 
 Some details matter when you talk to real servers:
 
@@ -187,6 +138,55 @@ Some details matter when you talk to real servers:
 - HTTPS uses TLS 1.2 or 1.3 and always checks the certificate, against root certificates that are part of Fino and not those of the system. To trust others, set the environment variable `FINO_HTTP_CA_FILE` to a PEM file. It replaces the built-in ones.
 - `localhost` always means `127.0.0.1`. Write an IPv6 address in brackets, as in `http://[::1]:8080/`.
 - Cancelling a task that waits in `http.request` does not end the request. It counts toward the limit of 32 until the whole response has arrived. A response body of more than 16 KiB can count until the scope ends.
+
+## fetch
+
+Makes one request and returns the whole response: `status`, `headers` and `body`. It needs no scope. The options are those of `http.request`, and two more: `timeout`, the seconds that the whole request may take, and `max_bytes`, the largest response body to accept.
+
+A status such as 404 or 500 is a normal result. So is a redirect, with status 301, 302 and so on, unless `max_redirects` is set. Check `status` before you use `body`. The function raises when it gets no complete response, when `timeout` seconds have passed and when the body is larger than `max_bytes`. It never returns part of a body.
+
+The connection is closed when the function returns or raises, and when its task is cancelled. In a task of a scope, the other tasks go on while it waits, so several tasks can fetch at the same time. They wait when the task calls it inside `task.with_timeout` or in a coroutine of its own. An outer `task.with_timeout` applies too, and the earlier limit counts. For the URL and what Fino sends, see `http.request`.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local http = require("@fino/http")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+task.scope(ctx, function(scope)
+    -- A server to talk to. It never answers /slow.
+    local server = http.listen(ctx, scope)
+    scope.spawn(function()
+        while true do
+            local exchange = server.accept()
+            if exchange.target == "/slow" then
+                scope.spawn(function()
+                    scope.wait(60)
+                    exchange.respond(503).close()
+                end)
+            else
+                local writer = exchange.respond(200)
+                writer.write(string.rep("x", 5000))
+                writer.close()
+            end
+        end
+    end)
+
+    local reply = http.fetch(ctx, server.url, {timeout = 10})
+    print(reply.status, #reply.body)
+    print(pcall(function() return http.fetch(ctx, server.url, {max_bytes = 1000}) end))
+    print(pcall(function() return http.fetch(ctx, server.url .. "/slow", {timeout = 0.2}) end))
+    scope.cancel()
+end)
+```
+
+```text
+200	5000
+false	@fino/http: too_large: the response body is larger than 1000 bytes
+false	@fino/http: timeout: the response was not complete in 0.2 s
+```
 
 ## listen
 
@@ -399,12 +399,31 @@ TWO
 
 ## type RequestOptions
 
-Options for `http.request` and `sse.open`. An unknown key raises an error. There is no option for a time limit: use `task.with_timeout`.
+Options for `http.request` and `sse.open`. An unknown key raises an error. There is no option for a time limit: use `task.with_timeout`, or `http.fetch` with `timeout`.
 
 - `method`: the request method, sent as you write it, so use capital letters. Default `"GET"`. `"CONNECT"` raises an error.
 - `headers`: the headers to send. See `http.Header` for the names that you may not set. Default: none.
 - `body`: the bytes to send, up to 1 MiB. Default: empty.
 - `max_redirects`: how many redirects to follow, from 0 to 10. Default 0, which returns the redirect response itself. Fino follows a redirect only to the same scheme, host and port, and raises for any other target, so a redirect from `http://` to `https://` raises. It also raises when there are more redirects than the limit. Status 303 turns every request except `HEAD` into a `GET` without a body, and so do 301 and 302 for a `POST`. Other headers, `Authorization` included, are sent again.
+
+## type FetchOptions
+
+Options for `http.fetch`. An unknown key raises an error. `method`, `headers`, `body` and `max_redirects` are those of `http.RequestOptions`. `fino check` refuses a variable of type `http.RequestOptions` here, so declare it as `http.FetchOptions`.
+
+- `method`: the request method. Default `"GET"`.
+- `headers`: the headers to send. Default: none.
+- `body`: the bytes to send, up to 1 MiB. Default: empty.
+- `max_redirects`: how many redirects to follow, from 0 to 10. Default 0, which returns the redirect response itself with its status, such as 302.
+- `timeout`: how many seconds the whole request may take, with redirects and the body. A finite number greater than 0. Default: no limit.
+- `max_bytes`: the largest response body to accept, in bytes. A whole number from 0. Default 16777216, which is 16 MiB.
+
+## type FetchResult
+
+The whole response from `http.fetch`.
+
+- `status`: the status code, such as 200.
+- `headers`: the headers, with names in lowercase. A header that was sent twice appears twice, and its values keep their order.
+- `body`: the bytes of the body, or an empty string.
 
 ## type Response
 

@@ -20,6 +20,7 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - `process.exit(ctx, status, message?)` ends a script with a status from 0 to 255 and an optional line on stderr. [Exit with a status](docs/guide/errors.md#exit-with-a-status)
 - On macOS and Linux, child processes stop when Fino is killed with SIGKILL. A program that has to go on, such as one that cleans up after a killed script, needs a session of its own, for example through `setsid`. [When Fino is killed](docs/live-child.md#when-fino-is-killed)
 - `fino check` errors for an unknown key in a standard module's option table, and for a missing module function by module name.
+- `io.read_all(ctx, max_bytes?)` returns the whole standard input, and `http.fetch(ctx, url, options?)` makes one request and returns its status, headers and body. Both accept up to 16 MiB unless `max_bytes` is set, and raise for more. `timeout` limits a fetch in seconds. [HTTP requests](docs/guide/http.md#fetch-a-url)
 - `fino help` prints the usage text, like `fino --help`.
 - A run-time error that names the function when a standard module function is called without the script context.
 - `fino doc` prints the reference of the standard library, and `fino doc --json` prints it for programs, one function on each line. [JSON](docs/reference/README.md#json)

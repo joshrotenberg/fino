@@ -3,11 +3,11 @@
 One command measures Fino against the other standalone Luau runtimes and writes a table: Lune, Lute, Zune and Seal as contenders, with Bun, Node.js, LuaJIT and the stock `luau` CLI as reference columns.
 
 ```sh
-cargo build --locked --release -p fino --bin fino --features mcp,sqlite
-target/release/fino bench/scoreboard/scoreboard.luau --fino main=target/release/fino --out scoreboard-out
+cargo build --locked --profile dist -p fino --bin fino --features mcp,sqlite
+target/dist/fino bench/scoreboard/scoreboard.luau --fino main=target/dist/fino --out scoreboard-out
 ```
 
-The harness is a Fino script itself. The Fino that runs it and the Fino builds it measures need not be the same.
+The harness is a Fino script itself. The Fino that runs it and the Fino builds it measures need not be the same. `--profile dist` is the build that ships, as the other runtimes are their published builds.
 
 The command downloads the runtimes pinned in [manifest.json](manifest.json), checks each archive against its SHA-256, runs every row for every runtime, and writes two files into `--out`:
 
@@ -135,7 +135,7 @@ Fino at f9ac92e takes about a minute for 16,000 tasks and does not finish 1,000,
 `scope.wait()` is the yield that [docs/task-scheduler.md](../../docs/task-scheduler.md) documents: "An omitted duration queues the continuation for the next turn." `scope.wait(0)` is the same call with the default written out. The program uses nothing but `@fino/task`.
 
 ```sh
-fino bench/scoreboard/yield_candidates.luau --fino main=target/release/fino
+fino bench/scoreboard/yield_candidates.luau --fino main=target/dist/fino
 ```
 
 The command prints these tables for your machine. It exits with status 1 when a `chosen` entry fails a probe or is more than 5% behind the winner at either size. A size at which either of the two has fewer than three launches does not count against the choice. With `--record` it writes the probes, the times and the winner into `yields.json`; a self-test then checks that every `chosen` entry is the winner by the recorded numbers. To dispute a choice, add the yield you have in mind to the runtime's tasks program and to `yields.json`, and run the command.
