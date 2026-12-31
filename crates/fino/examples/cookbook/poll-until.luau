@@ -16,25 +16,17 @@ local usage = "usage: poll-until.luau URL [TIMEOUT_SECONDS] [INTERVAL_SECONDS]"
 local url = argv[1] or process.exit(ctx, 2, usage)
 local timeout, interval = tonumber(argv[2] or "600") or -1, tonumber(argv[3] or "5") or -1
 if not (timeout >= 0 and timeout < math.huge and interval >= 0 and interval < math.huge) then process.exit(ctx, 2, usage) end
-local function get(scope: task.Scope): (number, string)
-    local response = http.request(ctx, scope, url)
-    local parts: {string} = {}
-    for chunk in response.read do
-        table.insert(parts, chunk)
-    end
-    return response.status, table.concat(parts)
-end
 
 local last, problem = "", "none"
-local function poll(scope: task.Scope)
-    local ok, status, body = pcall(get, scope)
-    problem = if ok then `status {status}` else string.split(tostring(status), "\n")[1]
-    if not ok or status >= 500 then
+local function poll()
+    local ok, reply = pcall(function() return http.fetch(ctx, url) end)
+    problem = if ok then `status {reply.status}` else string.split(tostring(reply), "\n")[1]
+    if not ok or reply.status >= 500 then
         assert(string.find(problem, "http: invalid:", 1, true) == nil, problem)
         return
     end
-    assert(status == 200, `GET {url} returned {status}`)
-    local decoded, job = pcall(json.decode, body)
+    assert(reply.status == 200, `GET {url} returned {reply.status}`)
+    local decoded, job = pcall(json.decode, reply.body)
     if not decoded then
         problem = "text that is not JSON"
     elseif type(job) ~= "table" or type(job.status) ~= "string" then
@@ -48,10 +40,10 @@ end
 local outcome = task.scope(ctx, function(scope)
     -- Cancelling the scope, unlike task.with_timeout, lets the error name the last status.
     local deadline = scope.delay(timeout, function() scope.cancel() end)
-    poll(scope)
+    poll()
     while last ~= "done" and last ~= "failed" do
         scope.wait(interval)
-        poll(scope)
+        poll()
     end
     deadline.cancel()
 end)
