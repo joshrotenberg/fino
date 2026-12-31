@@ -25,7 +25,7 @@ Ship a new namespace when a real Luau workflow or a pinned compatibility require
 | Who implements it and who grants access? | Prefer Luau for portable library logic. Justify Rust with a concrete need such as OS access, resource ownership, an existing native library, or measured performance. Identify which capabilities a host grants and what the caller sees when one is missing. Enabling a build feature and granting runtime authority are separate decisions. |
 | How would we know it works? | Give one observable success and one relevant failure. Outline how the same import and types would be checked and exercised in the CLI, a caller-owned VM, and a relocated bundle where applicable. For live resources, include interruption and cleanup. For parity, compare against the pinned upstream fixture. |
 
-[Where the parts of Fino come from](origins.md) lists the modules that ship today and the suggested rule for their names. A new module needs a row there.
+[Where the parts of Fino come from](origins.md) lists the modules that ship today and the rules for their names. A new module needs a row there.
 
 Record the decision on the issue with its rationale and the smallest next step. Keeping the current API is a valid outcome. If the answer depends on an unknown, name a bounded experiment and the result that would change the decision.
 

@@ -7,23 +7,25 @@ This page lists what ships in the `fino` binary: where each part comes from, why
 - **Rust crates:** the Luau VM, SQLite, TLS, and the parsers behind most data formats.
 - **Lune and Lute:** Fino follows some of their names and behavior. Neither is a dependency.
 
-The **Plan** columns are suggestions. A row that links an issue follows a decision recorded there.
+The **Plan** columns are proposals, not promises. A row that links an issue follows a decision recorded there.
 
 | Plan | Meaning |
 | --- | --- |
 | Stays | No change of place, name or language |
 | Moves | Leaves the runtime, or stops being importable by scripts |
-| Rewrite | Keeps its name and gets a new implementation |
 
 ## Names
 
-This is the suggested rule for the name of a built-in module.
-
 1. Everything Fino designs is `@fino/<name>`, whatever it is written in and whichever crate it uses. A crate's name does not appear in a module name.
-2. Another project's prefix, such as `@lune/`, is only for compatibility. Such a module has the names, arguments and results of one pinned release and lists where it differs. It calls a `@fino/` provider and offers nothing that `@fino/` lacks.
-3. Guides, examples and new scripts use `@fino/`.
-4. A module that only other standard modules need cannot be imported by scripts.
-5. A third-party Luau library does not ship under its own name. It is a [local dependency](local-lua-dependencies.md) of the project that uses it.
+2. Another project's prefix is only for compatibility. Such a module has the names, arguments and results of one pinned release and lists where it differs. It calls a `@fino/` provider and offers nothing that `@fino/` lacks.
+
+`@lune/fs` and `@lune/process` keep their names for now, so that a Lune script does not have to change its imports. This is the current choice and can change.
+
+Proposed as well:
+
+- Guides, examples and new scripts use `@fino/`.
+- Scripts cannot import a module that only other standard modules need. Five modules below do not follow this yet.
+- A third-party Luau library does not ship under its own name. It is a [local dependency](local-lua-dependencies.md) of the project that uses it.
 
 ## Standard modules
 
@@ -57,7 +59,7 @@ This is the suggested rule for the name of a built-in module.
 | `@fino/test` | Luau | | Assertions for `fino test` | Stays |
 | `@fino/time` | Rust | `time` | The crate covers the edge cases | Stays |
 | `@fino/toml` | Rust | `toml`, `toml_parser`, `toml_writer` | The crates cover the edge cases | Stays |
-| `@fino/yaml` | Rust | `saphyr-parser` | The crate covers the edge cases. Fino builds the values from its events | Stays |
+| `@fino/yaml` | Rust | `saphyr-parser` | The crate parses. Fino builds the values and writes YAML itself | Stays |
 
 ### Behind other modules
 
@@ -80,10 +82,10 @@ This is the suggested rule for the name of a built-in module.
 
 | Module | Follows | What it covers | Why it ships | Plan |
 | --- | --- | --- | --- | --- |
-| `@lune/fs` | [Lune 0.11.2](https://github.com/lune-org/lune/tree/v0.11.2) | `readFile` and `readDir`, 2 of 11 functions | A Lune script keeps its import line | Name stays. Rewrite in Luau over the `@fino/fs` provider, then add the other functions |
-| `@lune/process` | [Lune 0.11.2](https://github.com/lune-org/lune/tree/v0.11.2) | `exec`, 1 of 3 functions, and none of the values such as `args` and `env` | A Lune script keeps its import line | Name stays. Rewrite in Luau over the `@fino/process` provider, then add the rest |
+| `@lune/fs` | [Lune 0.11.2](https://github.com/lune-org/lune/tree/v0.11.2) | `readFile` and `readDir`, 2 of 11 functions | A Lune script keeps its import line | Name stays for now. A possible later step is to rewrite it in Luau over the `@fino/fs` provider and add the other functions |
+| `@lune/process` | [Lune 0.11.2](https://github.com/lune-org/lune/tree/v0.11.2) | `exec`, 1 of 3 functions, and none of the values such as `args` and `env` | A Lune script keeps its import line | Name stays for now. A possible later step is to rewrite it in Luau over the `@fino/process` provider and add the rest |
 
-Fino has no module under Lute's `@std/` or `@lute/`. One that is added later follows the same rule. The goal is to cover the runtime libraries of both projects. [Scope](runtime-plan.md#lune-and-lute-coverage) · [Measured differences](runtime-compatibility.md)
+Fino has no module under Lute's `@std/` or `@lute/`. One that is added later follows the same rules. The goal is to cover the runtime libraries of both projects. [Scope](runtime-plan.md#lune-and-lute-coverage) · [Measured differences](runtime-compatibility.md)
 
 ## Vendored code
 
@@ -91,7 +93,7 @@ A copy in `vendor/` is updated by hand, so it is the last choice: no crate has t
 
 | Path | Comes from | Why it is here | Plan |
 | --- | --- | --- | --- |
-| [`vendor/luau-analysis`](../vendor/luau-analysis/README.md) | [Luau 0.748](https://github.com/luau-lang/luau/tree/0.748), with small changes that its README lists | `fino check` runs the type checker in the binary. The crate with the VM does not include it, and both must be the same release | Stays. Changes together with `luau0-src` |
+| [`vendor/luau-analysis`](../vendor/luau-analysis/README.md) | [Luau 0.748](https://github.com/luau-lang/luau/tree/0.748), with small changes that its README lists | `fino check` runs the type checker in the binary. The crate with the VM does not include it, and both must be the same release. The scheduler and `@fino/json` use the VM headers in it | Stays. Changes together with `luau0-src` |
 
 ## Rust crates
 

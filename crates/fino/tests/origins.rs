@@ -29,7 +29,7 @@ fn rows(page: &str, heading: &str) -> BTreeSet<String> {
         let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
         let plan = cells[cells.len() - 1];
         assert!(
-            ["Stays", "Moves", "Rewrite", "Name stays"]
+            ["Stays", "Moves", "Name stays"]
                 .iter()
                 .any(|start| plan.starts_with(start)),
             "{PAGE}: this row has no plan: {line}"
