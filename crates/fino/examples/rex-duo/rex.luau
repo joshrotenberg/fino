@@ -293,7 +293,7 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
                     -- which no task of the script is due.
                     if not ended and not stopped then
                         listener.cancel()
-                        listener = scope.spawn(listen)
+                        listener = scope.defer(listen)
                     end
                     scope.wait(TICK)
                     return take(true)
