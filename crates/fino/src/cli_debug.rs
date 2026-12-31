@@ -280,22 +280,29 @@ impl Session<'_> {
 
         let args: Vec<OsString> = launch.args.into_iter().map(OsString::from).collect();
         let args = super::arguments(self.lua, &args)?;
-        let (target, outcome) = {
+        let started = {
             let _running = Running::new(self.running);
             self.interrupt.run(|| {
                 self.check_connection()?;
-                let file = fino::load_file(self.lua, &launch.program)?;
-                let (entry, _) =
-                    super::entry_function(self.lua, &launch.program, file.entry, None)?;
+                let program = &launch.program;
+                let Some(file) = fino::load_file_for_run(self.lua, program, &self.ctx, &args)?
+                else {
+                    return Ok(None);
+                };
+                let (entry, _) = super::entry_function(self.lua, program, file.entry, None)?;
                 let target = Target {
                     thread: self.lua.create_thread(entry)?,
                     print_result: file.print_result,
                 };
                 let outcome = vm::resume(self.lua, &target.thread, (&self.ctx, &args), false)?;
-                Ok((target, outcome))
+                Ok(Some((target, outcome)))
             })?
         };
-        self.finish_step(target, Ok(outcome))?;
+        match started {
+            Some((target, outcome)) => self.finish_step(target, Ok(outcome))?,
+            // A plain script that returned nothing has already run.
+            None => self.exit(0)?,
+        }
         Ok(())
     }
 

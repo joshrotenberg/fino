@@ -28,6 +28,8 @@ The breakpoint starts pending and is verified during `require("./src/lines")`. A
 
 A verified line breakpoint has been installed at the line Luau returned. The adapter can pause when the entry coroutine reaches that line in a yieldable call. If execution hits it in another coroutine or in a call that cannot yield, the VM records the first skipped hit at that line in each compiled function. The adapter sends its actual location and reason to the debug console at the next stop or exit. After 128 distinct skipped sites in one launch, a single console message explains that further notices are suppressed. Breakpoints stay installed. For example, one function can run as a `table.sort` comparator and later stop at the same line when called directly or through `pcall`.
 
+A script without the [`-- fino: script` marker](guide/scripts.md#mark-a-file-as-a-script) runs before the debugged entry coroutine starts. A breakpoint in it is skipped with the reason `execution is outside the debugged entry coroutine`. Add the marker to stop in the script or in the functions it calls. A `main` function needs no marker.
+
 The adapter supports one source launch, line breakpoints configured before execution, a top frame with read-only scalar locals for the entry coroutine, continue, and disconnect. Compound values show their type. During execution, the client can list the entry thread or disconnect to request interruption. The adapter runs the debug VM in interpreter mode. The debuggee gets EOF on stdin. Fino's Luau print and I/O functions emit DAP output events, and native or inherited process output goes to the adapter's stderr.
 
 <!-- sample: checkout -->

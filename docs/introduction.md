@@ -10,7 +10,6 @@ This is a complete Fino script. It counts the words in each text file of a direc
 
 ```luau
 --!strict
--- fino: script
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local ctx, argv = host.arguments(...)

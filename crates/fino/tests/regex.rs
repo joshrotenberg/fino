@@ -217,12 +217,18 @@ encode("(a)(b)")
 encode("(a)(x)?")
 encode("(x)?(a)")
 encode("(?<first>a)")
+encode("(a)(?<y>x)?")
+encode("(?<y>x)?(a)")
+encode("(?<y>x*)(a)")
 local match = assert(regex.find("(?<first>a)", "ab"))
 show(json.encode(match.text), json.encode({first = match.groups.first}))"#
         ),
         [
             "true|{}",
             r#"true|["a","b"]"#,
+            r#"true|["a"]"#,
+            "false|json.encode: expected a dense array without extra fields",
+            "false|json.encode: expected a dense array without extra fields",
             r#"true|["a"]"#,
             "false|json.encode: expected a dense array without extra fields",
             "false|json.encode: expected a dense array without extra fields",
