@@ -14,6 +14,8 @@ use fino::{
     mlua::{self, Lua},
 };
 
+#[path = "http_loopback/fetch.rs"]
+mod fetch;
 #[path = "support/loopback.rs"]
 mod loopback;
 #[path = "http_loopback/peer.rs"]
