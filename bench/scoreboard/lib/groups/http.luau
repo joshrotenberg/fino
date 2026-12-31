@@ -182,13 +182,18 @@ local function serve_once(run: measure.Run, runtime: types.Runtime, wanted: Load
         local expected = `{run.work}/expected-body`
         fs.write(ctx, expected, first.body)
         local url = `http://127.0.0.1:{port}/{target}`
-        if settings.http_warmup_seconds > 0 then
-            wrk_once(run, wanted.wrk, url, wanted.connections, settings.http_warmup_seconds, expected)
-        end
-        local result = wrk_once(run, wanted.wrk, url, wanted.connections, settings.http_seconds, expected)
+        local ok, result = system.try(ctx, function(): Load
+            if settings.http_warmup_seconds > 0 then
+                wrk_once(run, wanted.wrk, url, wanted.connections, settings.http_warmup_seconds, expected)
+            end
+            return wrk_once(run, wanted.wrk, url, wanted.connections, settings.http_seconds, expected)
+        end)
+        -- Look at the server first: wrk's own error says less when it is gone.
         local code = exited()
         if code ~= nil then
             return text.trim(`server exited during the run (exit {code}) {output()}`)
+        elseif not ok then
+            error(result, 0)
         end
         local wrong = result.wrong_status + result.wrong_body
         if wrong > 0 then
