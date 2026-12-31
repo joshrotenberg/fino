@@ -10,11 +10,12 @@ local io = require("@fino/io")
 
 Every function takes the script's `ctx` first. Text is a Luau string, which can hold any bytes. For files, use `@fino/fs`.
 
-Reading stops the whole script until input arrives. Other tasks in a scope do not run during `io.read` and `io.read_line`. `task.with_timeout` limits the wait, except on Windows, where the limit counts only after the read returns.
+Reading stops the whole script until input arrives. Other tasks in a scope do not run during `io.read`, `io.read_line` and `io.read_all`. `task.with_timeout` limits the wait, except on Windows, where the limit counts only after the read returns.
 
 `print` also writes to standard output. It puts a tab between its arguments and a line ending after them. Output from `print` and from this module appears in the order of the calls.
 
 - [`io.read`](#ioread): Waits for input and returns the next piece of it, or `nil` at the end.
+- [`io.read_all`](#ioread_all): Waits for the end of the input and returns everything that has not been read yet, or an empty string when nothing is left.
 - [`io.read_line`](#ioread_line): Waits for a line and returns it without its line ending, or returns `nil` at the end of the input.
 - [`io.write`](#iowrite): Writes `text` to standard output as it is, without a line ending.
 - [`io.write_line`](#iowrite_line): Writes `text` and a `\n` to standard output.
@@ -29,7 +30,7 @@ io.read(ctx: ByteInputContext, maxBytes: number): string?
 
 Waits for input and returns the next piece of it, or `nil` at the end. The piece has at most `maxBytes` bytes and is often shorter, because the function returns what has arrived. It is not a whole line and can end in the middle of a character. `maxBytes` is a whole number from 1 to 16384, and any other value raises.
 
-To read everything, call it until it returns `nil`. It shares its position with `io.read_line`, so a script can use both.
+To read everything, use `io.read_all`. The functions that read share one position, so a script can use them together. This example shows each piece as it arrives.
 
 Standard input:
 
@@ -47,15 +48,48 @@ local host = require("@fino/host")
 local io = require("@fino/io")
 local ctx = host.arguments(...)
 
-local parts: {string} = {}
-while true do
-    local part = io.read(ctx, 16384)
-    if part == nil then
-        break
-    end
-    table.insert(parts, part)
+local part = io.read(ctx, 4)
+while part ~= nil do
+    print(#part)
+    part = io.read(ctx, 4)
 end
-local input = table.concat(parts)
+```
+
+Output:
+
+```text
+4
+4
+2
+```
+
+## io.read_all
+
+```luau
+io.read_all(ctx: ByteInputContext, max_bytes: number?): string
+```
+
+Waits for the end of the input and returns everything that has not been read yet, or an empty string when nothing is left. The bytes are returned as they came, line endings included.
+
+`max_bytes` is the largest input to accept, a whole number from 0. Default 16777216, which is 16 MiB. More input raises an error and is never cut off. What was read until then is lost.
+
+Standard input:
+
+```text
+Ada
+Grace
+```
+
+Example:
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx = host.arguments(...)
+
+local input = io.read_all(ctx)
 print(#input, string.upper(input))
 ```
 

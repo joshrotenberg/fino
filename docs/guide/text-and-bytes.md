@@ -101,7 +101,7 @@ For text that is not valid UTF-8, `utf8.len` returns `nil` and the position of t
 
 ## Convert timestamps
 
-`os.time()` returns the current time in seconds and `os.date` formats it. `os.date` uses the local time zone. A `!` at the start of the format selects UTC.
+`os.time()` returns the current time in seconds and `os.date` formats it. `time.now()` returns it in milliseconds. `os.date` uses the local time zone. A `!` at the start of the format selects UTC.
 
 ```luau
 --!strict
@@ -115,7 +115,7 @@ local day = 24 * 60 * 60
 local noon = 1798632000
 print(os.date("!%Y-%m-%d %H:%M", noon), os.date("!%Y-%m-%d", noon - day))
 print(time.format_rfc3339(noon * 1000))
-assert(time.format_rfc3339(os.time() * 1000) ~= "")
+assert(time.format_rfc3339(time.now()) ~= "")
 ```
 
 <!-- sample: output -->
@@ -126,7 +126,7 @@ backup-...-...-....txt
 2026-12-30T12:00:00Z
 ```
 
-`os.time() - day` is the same time yesterday. `@fino/time` converts RFC 3339 timestamps, which many APIs use. It counts milliseconds, so multiply seconds by 1000.
+`os.time() - day` is the same time yesterday. `@fino/time` converts RFC 3339 timestamps, which many APIs use. It counts milliseconds, so multiply seconds by 1000. `time.now()` is a wall clock, which can jump when the clock of the computer is set. To measure how long something takes, use the difference between two calls of `os.clock()`.
 
 `require("@fino/time").parse_rfc3339(text)` returns signed Unix milliseconds. `format_rfc3339(millis)` returns a UTC timestamp with uppercase `T` and `Z`, omitting zero fractional seconds and trimming trailing fractional zeros. Both operations are deterministic in the CLI and a caller-owned VM.
 

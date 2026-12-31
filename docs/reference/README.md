@@ -48,8 +48,8 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [gzip](gzip.md): Compress and decompress bytes in the gzip format. Exports `compress`, `decompress`.
 - [hash](hash.md): Compute SHA-256 digests. Exports `sha256`.
 - [host](host.md): Give a script typed access to its context and command-line arguments. Exports `arguments`.
-- [http](http.md): Make HTTP requests, serve HTTP on the local machine and use WebSockets. Exports `request`, `listen`, `websocket`, `listen_websocket`.
-- [io](io.md): Read standard input and write standard output and standard error. Exports `read`, `read_line`, `write`, `write_line`, `write_error`, `write_error_line`.
+- [http](http.md): Make HTTP requests, serve HTTP on the local machine and use WebSockets. Exports `request`, `fetch`, `listen`, `websocket`, `listen_websocket`.
+- [io](io.md): Read standard input and write standard output and standard error. Exports `read`, `read_all`, `read_line`, `write`, `write_line`, `write_error`, `write_error_line`.
 - [json](json.md): Encode Luau values as JSON text and decode JSON text to Luau values. Exports `encode`, `decode`, `array`, `is_array`, `null`.
 - [jsonrpc](jsonrpc.md): Encode, decode and validate JSON-RPC 2.0 messages. Exports `encode`, `decode`.
 - [mcp](mcp.md): Call tools on Model Context Protocol servers. Exports `with_stdio`, `with_http`, `failure`.
@@ -58,10 +58,10 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [regex](regex.md): Search text with regular expressions. Exports `find`.
 - [sqlite](sqlite.md): Open, query and change SQLite databases. Exports `null`, `integer`, `with_open`, `with_snapshot`, `with_read_only`, `with_owned_file`, `failure`.
 - [sse](sse.md): Read a stream of server-sent events over HTTP. Exports `open`.
-- [task](task.md): Run concurrent tasks, wait, and set deadlines. Exports `scope`, `with_timeout`, `current_scope`.
+- [task](task.md): Run concurrent tasks, wait, and set deadlines. Exports `scope`, `with_timeout`, `current_scope`, `channel`.
 - [tcp](tcp.md): Open TCP connections, with or without TLS, and listen on the local machine. Exports `connect`, `listen`.
 - [test](test.md): Compare values and expect errors in test files that `fino test` runs. Exports `equal`, `throws`.
-- [time](time.md): Convert between RFC 3339 timestamps and Unix time. Exports `parse_rfc3339`, `format_rfc3339`.
+- [time](time.md): Read the current time and convert between RFC 3339 timestamps and Unix time. Exports `now`, `parse_rfc3339`, `format_rfc3339`.
 - [toml](toml.md): Read and write TOML documents. Exports `decode`, `encode`, `array`, `datetime`.
 - [yaml](yaml.md): Read YAML documents. Exports `decode`, `null`.
 - [@lune/fs](lune-fs.md): Read files and list directories with the function names that the Lune runtime uses, for scripts written for Lune. Exports `readFile`, `readDir`.

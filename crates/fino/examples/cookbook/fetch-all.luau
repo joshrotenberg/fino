@@ -2,6 +2,7 @@
 -- fino: script
 -- Fetch the URLs on stdin, at most N at once, and print the bodies in the input order.
 -- A URL that has not finished after TIMEOUT_SECONDS for the whole list, 300 without it, counts as failed.
+-- A body can have up to 16 MiB. A larger one counts as failed.
 -- Exits with 1 when a URL fails, and 2 for wrong usage.
 -- Usage: fino fetch-all.luau N [TIMEOUT_SECONDS] < urls.txt
 -- Replaces: `xargs -n 1 -P 4 curl -fsS < urls.txt`, which mixes the bodies (shell)
@@ -22,13 +23,9 @@ for line in function() return io.read_line(ctx) end do
     end
 end
 
-local function fetch(scope: task.Scope, url: string): string
-    local response = http.request(ctx, scope, url, {max_redirects = 5})
-    local parts: {string} = {}
-    for chunk in response.read do
-        table.insert(parts, chunk)
-    end
-    return if response.status == 200 then table.concat(parts) else error(`status {response.status}`, 0)
+local function fetch(url: string): string
+    local reply = http.fetch(ctx, url, {max_redirects = 5})
+    return if reply.status == 200 then reply.body else error(`status {reply.status}`, 0)
 end
 
 -- A result is the body, or the error when `fetched` is false.
@@ -42,7 +39,7 @@ pcall(task.with_timeout, ctx, timeout, function()
                 while nextIndex <= #urls do
                     local index = nextIndex
                     nextIndex += 1
-                    fetched[index], results[index] = pcall(fetch, scope, urls[index])
+                    fetched[index], results[index] = pcall(fetch, urls[index])
                 end
             end)
         end
