@@ -58,10 +58,10 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [regex](regex.md): Search text with regular expressions. Exports `find`.
 - [sqlite](sqlite.md): Open, query and change SQLite databases. Exports `null`, `integer`, `with_open`, `with_snapshot`, `with_read_only`, `with_owned_file`, `failure`.
 - [sse](sse.md): Read a stream of server-sent events over HTTP. Exports `open`.
-- [task](task.md): Run concurrent tasks, wait, and set deadlines. Exports `scope`, `with_timeout`, `current_scope`.
+- [task](task.md): Run concurrent tasks, wait, and set deadlines. Exports `scope`, `with_timeout`, `current_scope`, `channel`.
 - [tcp](tcp.md): Open TCP connections, with or without TLS, and listen on the local machine. Exports `connect`, `listen`.
 - [test](test.md): Compare values and expect errors in test files that `fino test` runs. Exports `equal`, `throws`.
-- [time](time.md): Convert between RFC 3339 timestamps and Unix time. Exports `parse_rfc3339`, `format_rfc3339`.
+- [time](time.md): Read the current time and convert between RFC 3339 timestamps and Unix time. Exports `now`, `parse_rfc3339`, `format_rfc3339`.
 - [toml](toml.md): Read and write TOML documents. Exports `decode`, `encode`, `array`, `datetime`.
 - [yaml](yaml.md): Read and write YAML documents. Exports `decode`, `encode`, `array`, `null`.
 - [@lune/fs](lune-fs.md): Read files and list directories with the function names that the Lune runtime uses, for scripts written for Lune. Exports `readFile`, `readDir`.

@@ -35,6 +35,16 @@ type Scope = {
 }
 ```
 
+### type Channel
+
+```luau
+type Channel<T> = {
+    read send: (value: T) -> (),
+    read next: (timeout: number?, accept: ((T) -> boolean)?) -> (T?, ("timeout" | "closed")?),
+    read close: () -> (),
+}
+```
+
 ### type Events
 
 ```luau

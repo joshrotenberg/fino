@@ -1,5 +1,6 @@
 --!strict
 local check = require("@fino/context-check").check
+local channels = require("@fino/task-channel")
 local core = require("@fino/task-core")
 local types = require("@fino/task-types")
 
@@ -7,6 +8,7 @@ export type Handle = types.Handle
 export type Scope = types.Scope
 export type Context = types.Context
 export type Status = types.Status
+export type Channel<T> = types.Channel<T>
 
 local DURATION_RANGE = "task duration must be finite and non-negative"
 
@@ -32,7 +34,7 @@ local function traceback(worker: thread, message: string): string
     return `{message}\nstack traceback:\n{frames}`
 end
 
-local open, runningScope = core.new(raise, checkDuration, traceback)
+local open, runningScope, listeners = core.new(raise, checkDuration, traceback)
 local currentScope: () -> Scope? = runningScope
 
 local function driveScope(ctx: types.Context, body: (Scope) -> (), owner: unknown): Status
@@ -80,4 +82,10 @@ local function withTimeout<R...>(ctx: types.Context, seconds: number, body: () -
     return run(seconds, body)
 end
 
-return table.freeze({scope = runScope, with_timeout = withTimeout, current_scope = currentScope})
+local function channel<T>(scope: types.Scope): types.Channel<T>
+    return channels.open<<T>>(listeners, scope)
+end
+
+return table.freeze({
+    scope = runScope, with_timeout = withTimeout, current_scope = currentScope, channel = channel,
+})
