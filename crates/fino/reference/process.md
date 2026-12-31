@@ -410,10 +410,10 @@ A program in its own terminal, from `process.spawn_pty`. Its functions follow th
 
 - `pid`: the process ID.
 - `signal(name)`: sends a signal to the program and its process group, as `Child.signal` does.
-- `write`: types bytes into the terminal. End a line with `\n`. `string.char(3)` is Ctrl-C.
-- `read`: waits for output and returns the next piece, or `nil` when every program has closed the terminal. A piece has at most `size` bytes, from 1 to 8192. Default 8192.
-- `resize`: changes the size of the terminal. Both numbers go from 1 to 65535.
-- `wait`: waits for the program to exit and returns its status.
+- `write`: types bytes into the terminal. End a line with `\n`. `string.char(3)` is Ctrl-C. Raises when the terminal has closed.
+- `read`: waits for output and returns the next piece, or `nil` when every program has closed the terminal. On macOS that is when the program has ended. A piece has at most `size` bytes, from 1 to 8192. Default 8192.
+- `resize`: changes the size of the terminal. Both numbers go from 1 to 65535. Raises when the terminal has closed.
+- `wait`: waits for the program to exit and returns its status. It does not read: a program that has 64 KiB of unread output can stop until something reads it.
 
 ## type ExitStatus
 
