@@ -218,7 +218,8 @@ fn take_prompt_request() -> bool {
     let Some(value) = env::var_os(NAME) else {
         return false;
     };
-    // SAFETY: `dispatch` calls this first, and no other thread has started.
+    // SAFETY: only `child_guard::enter` and `image::payload` have run, and
+    // neither starts a thread.
     unsafe { env::remove_var(NAME) };
     !value.is_empty() && value != "0"
 }

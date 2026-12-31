@@ -4,10 +4,6 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ## Unreleased
 
-### Changed
-
-- **Breaking:** an executable from `fino build` passes a leading `-i` to its script, like every other argument. It used to open the prompt. To open the prompt after the script runs, use `FINO_REPL=1 ./app`. `fino -i FILE` does not change. [Source and bytecode](docs/guide/build.md#source-and-bytecode)
-
 ## 0.1.0
 
 The first release, a preview of the Luau runtime and project automation. The changes marked breaking are for those who built Fino from an earlier checkout. [Release scope](https://github.com/joshrotenberg/fino/issues/137)
@@ -65,7 +61,8 @@ The first release, a preview of the Luau runtime and project automation. The cha
 - A build without the `mcp` feature decodes a JSON object's keys in document order, as builds with it already did. It used to insert them sorted.
 - On x86-64 GNU/Linux the `fino` binary links the C++ and unwinding runtimes statically, so it needs only `libc` and `libm` at run time and starts about 0.5 ms sooner. Set `FINO_DEFAULT_LINK=1` or `FINO_DEFAULT_LINK=true` when building to keep the shared libraries.
 - `fino` loads its standard modules from bytecode compiled with the binary and runs them in the interpreter, apart from the functions of `@fino/http` that run at each request. A script that imports seven of them starts in about 4 ms where it took 11 ms. `fino::use_prebuilt_standard_modules` does the same for an embedding VM that compiles with `fino::standard_module_compiler`. An executable made by `fino build` treats the standard modules it bundles the same way and also interprets its bundle loader. The script and its own modules keep their native code. A build for another target now needs a C++ compiler for the host too.
-- **Breaking:** an executable from `fino build --bytecode` no longer contains the source of the script and its modules. `:source` on one of their functions in an app started with `-i` says so. Errors and tracebacks keep their file and line. To keep the source, build without `--bytecode`.
+- **Breaking:** an executable from `fino build` passes a leading `-i` to its script, like every other argument. It used to open the prompt. To open the prompt after the script runs, use `FINO_REPL=1 ./app`. The app removes `FINO_REPL` before the script starts. `fino -i FILE` does not change. [Source and bytecode](docs/guide/build.md#source-and-bytecode)
+- **Breaking:** an executable from `fino build --bytecode` no longer contains the source of the script and its modules. `:source` on one of their functions in an app started with `FINO_REPL=1` says so. Errors and tracebacks keep their file and line. To keep the source, build without `--bytecode`.
 - The `dist` Cargo profile builds the runner for distribution: `cargo build --locked --profile dist -p fino`. The binary is a third smaller than a `--release` build.
 - **Breaking:** `process.run` and `process.shell` in a task let the scope's other tasks run, and cancelling the task or its scope stops the program. They used to hold up every task until the program had ended, and still do inside `task.with_timeout` called from the task and in a coroutine that the task made. Other tasks can now change shared values during the call. Put steps that must not be interleaved in one task. [`process.run`](docs/reference/process.md#processrun)
 - Tasks that wait for a socket, a pipe, a child's exit, an HTTP response, a WebSocket message or a file change sleep until it happens. They used to look every 5 ms, and still do for a child's exit on systems other than Linux. A script that only waits uses no CPU, and the cost of a task switch no longer grows with the number of waiting tasks: 4,000 tasks that each yield twice finish in about 10 ms, where they took 1.5 s. [Task scheduler](docs/task-scheduler.md)

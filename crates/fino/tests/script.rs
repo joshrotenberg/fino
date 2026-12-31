@@ -484,8 +484,8 @@ fn relocated_plain_luau_bundles_finish_once_with_nil_workspace() {
             .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         assert_output(&run_plain(&app, install.path(), &[], b""), b"42\n");
         assert_output(
-            &run_with(&app, install.path(), &["literal"], Some("1"), PLAIN_REPL),
-            PLAIN_SESSION,
+            &run_with(&app, install.path(), &["-i"], Some("1"), PLAIN_REPL),
+            b"42\ntrue\n42\n\"-i\"\n",
         );
     }
 }
