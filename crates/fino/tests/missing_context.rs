@@ -111,3 +111,32 @@ assert(not ok and string.find(failure, "host does not provide HTTP", 1, true), f
 "#);
     assert!(output.status.success(), "{output:?}");
 }
+
+/// A context of the library without its `host` feature has such providers.
+#[test]
+fn a_provider_without_a_function_names_what_is_missing() {
+    let output = run(r#"-- fino: script
+local ctx: any = ...
+local process, task = require("@fino/process"), require("@fino/task")
+local watch = require("@fino/fs").watch
+local limited: any = {process = {exit = ctx.process.exit}, fs = {read = ctx.fs.read}, task = ctx.task}
+task.scope(limited, function(scope)
+    for name, call in {
+        ["process.run"] = function() process.run(limited, {"ls"}) end,
+        ["process.shell"] = function() process.shell(limited, "ls") end,
+        ["process.spawn"] = function() process.spawn(limited, scope, {"ls"}) end,
+        ["process.spawn_shell"] = function() process.spawn_shell(limited, scope, "ls") end,
+        ["process.pipeline"] = function() process.pipeline(limited, scope, {{"ls"}, {"wc"}}) end,
+        ["fs.watch"] = function() watch(limited, scope, ".") end,
+    } do
+        local missing = ({
+            ["process.shell"] = "process.run", ["process.spawn_shell"] = "process.spawn",
+        } :: {[string]: string})[name] or name
+        local ok, failure = pcall(call)
+        assert(not ok and string.find(tostring(failure), "provider does not support " .. missing, 1, true),
+            `{name} reported {failure}`)
+    end
+end)
+"#);
+    assert!(output.status.success(), "{output:?}");
+}

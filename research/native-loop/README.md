@@ -33,16 +33,16 @@ Use a codegen-capable release host, Python 3 and a fresh output path. Run from t
 
 ```sh
 export CARGO_TARGET_DIR="$(mktemp -d)/target"
-cargo build --locked --release -p fino --no-default-features --bin fino --example native_loop_probe
+cargo build --locked --release -p fino --no-default-features --features host --bin fino --example native_loop_probe
 out="$(mktemp -d)/native-loop"
 python3 research/native-loop/bench.py \
   --fino "$CARGO_TARGET_DIR/release/fino" \
   --probe "$CARGO_TARGET_DIR/release/examples/native_loop_probe" \
   --out "$out" --compiler /path/to/luau-compile
 FINO_QUALIFICATION_REPORT="$out/qualification.json" \
-  cargo test --locked --release -p fino --no-default-features --test runtime_qualification
-cargo test --locked --release -p fino --no-default-features --test input --test shared_deadline --test unix_process
-cargo test --locked --release -p fino --no-default-features --lib interrupt::
+  cargo test --locked --release -p fino --no-default-features --features host --test runtime_qualification
+cargo test --locked --release -p fino --no-default-features --features host --test input --test shared_deadline --test unix_process
+cargo test --locked --release -p fino --no-default-features --features host --lib interrupt::
 ```
 
 The driver generates both Luau sources per call shape. Each fresh process takes three warmups and nine timed samples using `os.clock()`, checking the checksum `1000001000000` after every call. It rotates the starting case across seven rounds and takes the median of the seven process medians. The driver requires interpreted frames for every JIT-off table trial and native frames for every JIT-on table trial. Every paired frame sample in the embedded variants was stable, including warmups. The saved report includes each process median and SHA-256 hashes of the generated sources, release executables and disassembler. [Measured report](macos-arm64-120b00d.json)
@@ -75,7 +75,7 @@ git archive b70ca2eb56d6b8db7d00fc08a37e23ebd98187bd | tar -x -C "$run/baseline"
 cp crates/fino/examples/native_loop_probe.rs "$run/baseline/crates/fino/examples/"
 CARGO_TARGET_DIR="$run/before" cargo build --manifest-path "$run/baseline/Cargo.toml" \
   --locked --release -p fino --bin fino --example native_loop_probe
-CARGO_TARGET_DIR="$run/after" cargo build --locked --release -p fino --no-default-features --bin fino --example native_loop_probe
+CARGO_TARGET_DIR="$run/after" cargo build --locked --release -p fino --no-default-features --features host --bin fino --example native_loop_probe
 python3 -B research/native-loop/compare.py --before "$run/before/release" \
   --after "$run/after/release" --out "$run/results"
 ```

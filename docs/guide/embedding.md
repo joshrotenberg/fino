@@ -43,7 +43,7 @@ The `host` feature holds everything that needs an operating system: processes, H
 fino = { path = "../fino/crates/fino", default-features = false }
 ```
 
-That build has the VM, the module loader, the type checker, `InterruptHandle`, bundles, the inline prompt behind `Repl`, and the modules that work on values: `array`, `base64`, `csv`, `gzip`, `hash`, `json`, `jsonrpc`, `path`, `regex`, `sse`, `task`, `time`, `toml` and `yaml`. `standard_io`, `environment` and `native_paths` make `ctx.io`, `ctx.env` and `ctx.path`. `standard_context` gives `ctx.task`, whose waits sleep in steps of at most 5 ms, and a `ctx.process` that holds only `exit`. Every module can still be required and checked. A call that needs a provider the context lacks reports that this host does not provide it.
+That build has the VM, the module loader, the type checker, `InterruptHandle`, bundles, the inline prompt behind `Repl`, and the modules that work on values: `array`, `base64`, `csv`, `gzip`, `hash`, `json`, `jsonrpc`, `path`, `regex`, `sse`, `task`, `time`, `toml` and `yaml`. `standard_io`, `environment` and `native_paths` make `ctx.io`, `ctx.env` and `ctx.path`. `standard_context` gives `ctx.task`, whose waits sleep in steps of at most 5 ms, and a `ctx.process` that holds only `exit`. Every module can still be required and checked. A call that needs a provider or a function the context lacks raises an error that says so, such as `process provider does not support process.run`.
 
 Add `features = ["files"]` for `disk_filesystem`, which gives `ctx.fs` without `fs.watch`.
 

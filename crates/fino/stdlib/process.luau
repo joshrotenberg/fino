@@ -124,7 +124,8 @@ local POLL_INTERVAL = 0.005
 
 local function run(ctx: Context, argv: Args, options: RunOptions?): RunResult
     check(ctx, "process", "process.run")
-    return ctx.process.run(argv, options)
+    local start = assert(ctx.process.run, "process provider does not support process.run")
+    return start(argv, options)
 end
 
 local function shellArgv(source: string, args: Args?): Args
@@ -233,7 +234,8 @@ end
 
 local function spawn(ctx: SpawnContext, scope: task.Scope, argv: Args, options: SpawnOptions?): Child
     check(ctx, "process", "process.spawn")
-    return childHandle(scope, ctx.process.spawn(scope.resource_owner(), argv, options))
+    local start = assert(ctx.process.spawn, "process provider does not support process.spawn")
+    return childHandle(scope, start(scope.resource_owner(), argv, options))
 end
 
 local function spawnShell(ctx: SpawnContext, scope: task.Scope, source: string, args: Args?, options: SpawnOptions?): Child
@@ -243,9 +245,10 @@ end
 
 local function pipeline(ctx: PipelineContext, scope: task.Scope, stages: {Args}, options: SpawnOptions?): Pipeline
     check(ctx, "process", "process.pipeline")
+    local start = assert(ctx.process.pipeline, "process provider does not support process.pipeline")
     local children: {Child} = {}
     local pids: {number} = {}
-    for index, pipes in ctx.process.pipeline(scope.resource_owner(), stages, options) do
+    for index, pipes in start(scope.resource_owner(), stages, options) do
         children[index] = childHandle(scope, pipes)
         pids[index] = pipes.pid
     end

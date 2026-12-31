@@ -368,3 +368,172 @@ pub fn check_file(path: &Path) -> Result<(), String> {
 pub fn check_file_with_namespaces(path: &Path, namespaces: Namespaces) -> Result<(), String> {
     check::check_file(path, namespaces)
 }
+
+/// What a build without an operating system does differently.
+#[cfg(all(test, not(feature = "host")))]
+mod hostless_tests {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use mlua::{Lua, Table};
+
+    use super::*;
+
+    /// Far below the waits in the scripts, and far above a slow machine's delay.
+    const SOON: Duration = Duration::from_secs(20);
+
+    fn script(lua: &Lua, source: &str) -> Function {
+        load_inline(lua, InlineLanguage::Luau, source).unwrap()
+    }
+
+    fn context() -> (Lua, InterruptHandle, Table) {
+        let lua = Lua::new();
+        let interrupt = InterruptHandle::default();
+        let ctx = standard_context(&lua, interrupt.clone()).unwrap();
+        (lua, interrupt, ctx)
+    }
+
+    #[test]
+    fn a_wait_ends_when_its_time_is_over() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        let start = Instant::now();
+        script(
+            &lua,
+            r#"
+local ctx = ...
+local task = require("@fino/task")
+task.scope(ctx, function(scope)
+    assert(scope.wait(0.05) >= 0.05)
+end)
+"#,
+        )
+        .call::<()>(ctx)?;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(50) && elapsed < SOON,
+            "{elapsed:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_wait_ends_at_the_deadline_around_it() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        let start = Instant::now();
+        script(
+            &lua,
+            r#"
+local ctx = ...
+local task = require("@fino/task")
+local ok, raised = pcall(task.with_timeout, ctx, 0.05, function()
+    task.scope(ctx, function(scope) scope.wait(600) end)
+end)
+assert(not ok and string.find(tostring(raised), "deadline exceeded", 1, true), tostring(raised))
+"#,
+        )
+        .call::<()>(ctx)?;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(50) && elapsed < SOON,
+            "{elapsed:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_wait_ends_when_its_task_is_cancelled() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        let start = Instant::now();
+        script(
+            &lua,
+            r#"
+local ctx = ...
+local task = require("@fino/task")
+task.scope(ctx, function(scope)
+    local waited = false
+    local waiter = scope.spawn(function()
+        waited = true
+        scope.wait(600)
+        error("the wait went on after the cancellation")
+    end)
+    scope.wait(0.02)
+    assert(waited)
+    waiter.cancel()
+end)
+"#,
+        )
+        .call::<()>(ctx)?;
+        let elapsed = start.elapsed();
+        assert!(elapsed < SOON, "{elapsed:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_from_another_thread_ends_a_wait() {
+        let (lua, interrupt, ctx) = context();
+        let waiting = script(
+            &lua,
+            r#"
+local ctx, ready = ...
+local task = require("@fino/task")
+task.scope(ctx, function(scope)
+    ready()
+    scope.wait(600)
+end)
+"#,
+        );
+        let (ready, started) = std::sync::mpsc::channel();
+        let ready = lua
+            .create_function(move |_, ()| {
+                ready.send(()).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        let handle = interrupt.clone();
+        let requester = thread::spawn(move || {
+            started.recv().unwrap();
+            // The script sleeps by now. If not, it sees the request before it sleeps.
+            thread::sleep(Duration::from_millis(50));
+            assert!(handle.request());
+        });
+        let start = Instant::now();
+        let error = interrupt
+            .run(|| waiting.call::<()>((ctx, ready)))
+            .unwrap_err();
+        let elapsed = start.elapsed();
+        requester.join().unwrap();
+        assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+        assert!(elapsed < SOON, "{elapsed:?}");
+    }
+
+    #[test]
+    fn a_call_to_a_missing_provider_says_so() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        #[cfg(feature = "files")]
+        ctx.raw_set("fs", disk_filesystem(&lua)?)?;
+        script(
+            &lua,
+            r#"
+local ctx, files = ...
+local process, task = require("@fino/process"), require("@fino/task")
+local watch = require("@fino/fs").watch
+task.scope(ctx, function(scope)
+    local function expect(message: string, call: () -> ())
+        local ok, raised = pcall(call)
+        assert(not ok and string.find(tostring(raised), message, 1, true), tostring(raised))
+    end
+    expect("process provider does not support process.run", function() process.run(ctx, {"ls"}) end)
+    expect("process provider does not support process.run", function() process.shell(ctx, "ls") end)
+    expect("process provider does not support process.spawn", function() process.spawn(ctx, scope, {"ls"}) end)
+    expect("process provider does not support process.pipeline", function() process.pipeline(ctx, scope, {{"ls"}}) end)
+    expect(if files then "file system provider does not support fs.watch" else "does not provide 'fs'", function()
+        watch(ctx, scope, ".")
+    end)
+end)
+"#,
+        )
+        .call::<()>((ctx, cfg!(feature = "files")))
+    }
+}
