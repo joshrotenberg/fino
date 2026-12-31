@@ -174,3 +174,121 @@ io.write(ctx, text)
     }
     Ok(())
 }
+
+/// Run `script` with a pipe that `feed` writes to, and return its output.
+#[cfg(unix)]
+fn run_fed(
+    script: &str,
+    feed: impl FnOnce(&mut dyn Write, &mut dyn Read) -> io::Result<()>,
+) -> io::Result<String> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .args(["-e", script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    let fed = feed(&mut input, &mut output);
+    drop(input);
+    let mut text = String::new();
+    output.read_to_string(&mut text)?;
+    let result = child.wait_with_output()?;
+    assert!(result.status.success(), "{result:?}");
+    fed?;
+    Ok(text)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_that_runs_out_of_time_keeps_its_input_for_the_next_read() -> io::Result<()> {
+    // Each call takes the first part and waits for more until its time is up.
+    // The script then asks for the second part.
+    let script = r#"local ctx = ...
+        local io, task = require("@fino/io"), require("@fino/task")
+        local function late(read)
+            local ok, err = pcall(task.with_timeout, ctx, 0.3, function() return read(ctx) end)
+            assert(not ok and string.find(tostring(err), "deadline exceeded", 1, true), tostring(err))
+            io.write(ctx, ".")
+        end
+        late(io.read_line)
+        late(io.read_line)
+        assert(io.read_line(ctx) == "first line")
+        late(io.read_line)
+        assert(io.read(ctx, 2) == "ab")
+        assert(io.read(ctx, 100) == "c")
+        assert(io.read(ctx, 100) == "d\n")
+        late(io.read_all)
+        assert(io.read_line(ctx) == "one")
+        assert(io.read(ctx, 1) == "t")
+        assert(io.read_all(ctx, 6) == "wo\nend")
+        assert(io.read(ctx, 1) == nil and io.read_line(ctx) == nil and io.read_all(ctx) == "")
+        print("done")"#;
+    let output = run_fed(script, |input, output| {
+        let mut dot = [0];
+        for part in [&b"first"[..], b" li", b"ne\nabc", b"d\n", b"one\ntwo\n"] {
+            input.write_all(part)?;
+            // The last part before a dot is the one that was read too late.
+            if part != b"d\n" {
+                output.read_exact(&mut dot)?;
+            } else {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        input.write_all(b"end")
+    })?;
+    assert_eq!(output, "done\n");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn input_that_arrives_around_the_time_limit_is_never_lost() -> io::Result<()> {
+    // The numbers show a gap, a repetition and a line that was cut.
+    let script = r#"local ctx = ...
+        local io, task = require("@fino/io"), require("@fino/task")
+        local lines, late, buffer, ended = 0, 0, "", false
+        local function take(line)
+            lines += 1
+            assert(tonumber(line) == lines, `line {lines} is {line}`)
+        end
+        for turn = 1, math.huge do
+            local limit = (turn % 7) * 0.0003
+            if turn % 2 == 0 and buffer == "" then
+                local ok, line = pcall(task.with_timeout, ctx, limit, function()
+                    return io.read_line(ctx) or "end"
+                end)
+                if not ok then late += 1 elseif line == "end" then break else take(line) end
+            else
+                local part: string? = ""
+                local ok = pcall(task.with_timeout, ctx, limit, function() part = io.read(ctx, 16) end)
+                if not ok then late += 1 end
+                if part == nil then break end
+                buffer ..= part
+                while true do
+                    local at = string.find(buffer, "\n", 1, true)
+                    if at == nil then break end
+                    take(string.sub(buffer, 1, at - 1))
+                    buffer = string.sub(buffer, at + 1)
+                end
+            end
+        end
+        assert(buffer == "")
+        print(lines, late > 0)"#;
+    const LINES: usize = 20_000;
+    let output = run_fed(script, |input, _| {
+        let text: String = (1..=LINES).map(|line| format!("{line}\n")).collect();
+        let mut rest = text.as_bytes();
+        let mut step = 1;
+        while !rest.is_empty() {
+            step = step * 31 % 257;
+            let (part, next) = rest.split_at(rest.len().min(step));
+            input.write_all(part)?;
+            rest = next;
+            thread::sleep(Duration::from_micros(step as u64 * 7));
+        }
+        Ok(())
+    })?;
+    assert_eq!(output, format!("{LINES}\ttrue\n"));
+    Ok(())
+}

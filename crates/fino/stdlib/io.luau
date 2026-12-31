@@ -17,6 +17,15 @@ return {
         if type(limit) ~= "number" or not (limit >= 0 and limit % 1 == 0) then
             error("io.read_all: max_bytes must be a whole number, zero or greater", 2)
         end
+        -- The provider of the CLI keeps what it has read when a time limit ends the call.
+        local read_all = ctx.io.read_all
+        if read_all ~= nil then
+            local text = read_all(limit)
+            if #text > limit then
+                error(`io.read_all: the input is larger than {limit} bytes`, 2)
+            end
+            return text
+        end
         local read = assert(ctx.io.read, "host does not provide byte input")
         local parts: {string} = {}
         local size = 0

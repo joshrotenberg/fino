@@ -1,10 +1,10 @@
-use std::io::{self, BufRead};
-
-#[cfg(unix)]
 use std::{
-    io::{BufReader, IsTerminal},
+    io::{self, BufRead, Cursor, Read},
     sync::{Arc, Mutex},
 };
+
+#[cfg(unix)]
+use std::io::{BufReader, IsTerminal};
 
 use fino::{
     InterruptHandle,
@@ -16,21 +16,74 @@ use fino::{
 #[derive(Clone)]
 pub(super) struct Input {
     interrupt: InterruptHandle,
+    source: Arc<Mutex<Source>>,
+}
+
+struct Source {
     #[cfg(unix)]
-    reader: Arc<Mutex<BufReader<unix::Stdin>>>,
+    reader: BufReader<unix::Stdin>,
+    // Input that an earlier call took and could not return, because its
+    // deadline had passed. It comes before what `reader` holds.
+    kept: Cursor<Vec<u8>>,
+}
+
+/// How much input a call waits for.
+#[derive(Clone, Copy)]
+enum Want {
+    /// What has arrived, up to this many bytes.
+    Piece(usize),
+    /// Everything up to a line feed, which is included.
+    Line,
+    /// Everything up to the end, or one byte more than this.
+    All(u64),
+}
+
+impl Want {
+    fn is_met(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Piece(_) => !bytes.is_empty(),
+            Self::Line => bytes.last() == Some(&b'\n'),
+            Self::All(limit) => bytes.len() as u64 > limit,
+        }
+    }
+
+    /// Append input to `bytes`. After an error, `bytes` has what was taken before it.
+    fn take(self, mut from: &mut dyn BufRead, bytes: &mut Vec<u8>) -> io::Result<()> {
+        match self {
+            Self::Piece(size) => {
+                let start = bytes.len();
+                bytes.resize(start + size, 0);
+                let count = from.read(&mut bytes[start..]);
+                bytes.truncate(start + *count.as_ref().unwrap_or(&0));
+                count?;
+            }
+            Self::Line => {
+                from.read_until(b'\n', bytes)?;
+            }
+            Self::All(limit) => {
+                let rest = limit.saturating_add(1) - bytes.len() as u64;
+                Read::take(&mut from, rest).read_to_end(bytes)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Input {
     pub(super) fn new(interrupt: InterruptHandle) -> Self {
-        Self {
+        let source = Source {
             #[cfg(unix)]
             reader: {
                 let terminal = io::stdin().is_terminal();
                 let reader = unix::Stdin::new(terminal, interrupt.clone());
                 let capacity = if terminal { 1 } else { 8192 };
-                Arc::new(Mutex::new(BufReader::with_capacity(capacity, reader)))
+                BufReader::with_capacity(capacity, reader)
             },
+            kept: Cursor::default(),
+        };
+        Self {
             interrupt,
+            source: Arc::new(Mutex::new(source)),
         }
     }
 
@@ -47,21 +100,28 @@ impl Input {
                         ));
                     }
                 };
-                let mut bytes = vec![0; size];
-                let count = input.with_reader(true, |reader| reader.read(&mut bytes))?;
-                if count == 0 {
+                let bytes = input.read(true, Want::Piece(size))?;
+                if bytes.is_empty() {
                     Ok(None)
                 } else {
-                    lua.create_string(&bytes[..count]).map(Some)
+                    lua.create_string(bytes).map(Some)
                 }
+            })?,
+        )?;
+        let input = self.clone();
+        io.raw_set(
+            "read_all",
+            // `io.read_all` checks the limit and reports input that is over it.
+            lua.create_function(move |lua, limit: f64| {
+                lua.create_string(input.read(true, Want::All(limit as u64))?)
             })?,
         )?;
         let input = self.clone();
         io.raw_set(
             "read_line",
             lua.create_function(move |lua, ()| {
-                let mut line = Vec::new();
-                if input.with_reader(true, |reader| reader.read_until(b'\n', &mut line))? == 0 {
+                let mut line = input.read(true, Want::Line)?;
+                if line.is_empty() {
                     return Ok(None);
                 }
                 if line.last() == Some(&b'\n') {
@@ -77,28 +137,50 @@ impl Input {
 
     /// Keep delimiters for the REPL reader and preserve byte strings for scripts.
     pub(super) fn read_until_newline(&self, line: &mut Vec<u8>) -> mlua::Result<usize> {
-        self.with_reader(false, |reader| reader.read_until(b'\n', line))
+        let read = self.read(false, Want::Line)?;
+        line.extend_from_slice(&read);
+        Ok(read.len())
     }
 
-    fn with_reader<T>(
-        &self,
-        script_input: bool,
-        read: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
-    ) -> mlua::Result<T> {
+    /// Return the input that `want` asks for, or less at the end of the input.
+    /// A deadline that passes first keeps what was taken for the next call. An
+    /// interrupt drops it: the user gave up the line, and the REPL must not run
+    /// the rest of it.
+    fn read(&self, script_input: bool, want: Want) -> mlua::Result<Vec<u8>> {
         self.interrupt.check()?;
-        #[cfg(unix)]
-        let result = {
-            let mut reader = self.reader.lock().unwrap();
-            reader.get_mut().script_input = script_input;
-            read(&mut *reader)
-        };
-        #[cfg(not(unix))]
-        let result = {
-            let _ = script_input;
-            read(&mut io::stdin().lock())
-        };
-        self.interrupt.check()?;
-        result.map_err(|error| mlua::Error::runtime(format!("stdin: {error}")))
+        let source = &mut *self.source.lock().unwrap();
+        let mut bytes = Vec::new();
+        let mut result = want.take(&mut source.kept, &mut bytes);
+        if result.is_ok() && !want.is_met(&bytes) {
+            #[cfg(unix)]
+            {
+                source.reader.get_mut().script_input = script_input;
+                result = want.take(&mut source.reader, &mut bytes);
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = script_input;
+                result = want.take(&mut io::stdin().lock(), &mut bytes);
+            }
+        }
+        let result = self
+            .interrupt
+            .check()
+            .and_then(|()| result.map_err(|error| mlua::Error::runtime(format!("stdin: {error}"))));
+        if result.is_err() && !self.interrupt.is_requested() {
+            let used = source.kept.position() as usize;
+            bytes.extend_from_slice(&source.kept.get_ref()[used..]);
+            source.kept = Cursor::new(bytes);
+            return result.map(|()| Vec::new());
+        }
+        result?;
+        if source.kept.position() == source.kept.get_ref().len() as u64 {
+            source.kept = Cursor::default();
+        }
+        if !bytes.is_empty() {
+            InterruptHandle::hand_over();
+        }
+        Ok(bytes)
     }
 }
 

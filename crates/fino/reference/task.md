@@ -91,7 +91,7 @@ nil
 
 Calls `body` and returns what it returns, but raises `evaluation deadline exceeded` when `seconds` run out first. The limit covers waiting in a scope, child processes, `process.run`, reading standard input and Luau code that is still calculating. With 0 seconds the body does not run. Raises when `seconds` is negative or not finite.
 
-The body cannot catch the deadline and go on. If it uses `pcall` and returns normally after the time is up, `task.with_timeout` still raises. Inside another `task.with_timeout`, the earlier of the two deadlines counts.
+The body cannot catch the deadline and go on. If it uses `pcall` and returns normally after the time is up, `task.with_timeout` still raises. A body that gets input from `@fino/io` just in time can still return it. Inside another `task.with_timeout`, the earlier of the two deadlines counts.
 
 Put it around `task.scope`, not inside. Inside a scope, `body` cannot call `wait` on that scope, and the other tasks stop until it returns.
 

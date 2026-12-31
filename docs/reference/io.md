@@ -10,7 +10,7 @@ local io = require("@fino/io")
 
 Every function takes the script's `ctx` first. Text is a Luau string, which can hold any bytes. For files, use `@fino/fs`.
 
-Reading stops the whole script until input arrives. Other tasks in a scope do not run during `io.read`, `io.read_line` and `io.read_all`. `task.with_timeout` limits the wait, except on Windows, where the limit counts only after the read returns.
+Reading stops the whole script until input arrives. Other tasks in a scope do not run during `io.read`, `io.read_line` and `io.read_all`. `task.with_timeout` limits the wait, except on Windows, where the limit counts only after the read returns. Input that a call took before its time ran out is kept, and the next read returns it first.
 
 `print` also writes to standard output. It puts a tab between its arguments and a line ending after them. Output from `print` and from this module appears in the order of the calls.
 
@@ -277,7 +277,7 @@ warning: no name given, using world
 
 `ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
 
-- `ByteInputContext`: `ctx.io.read`
+- `ByteInputContext`: `ctx.io.read`, `ctx.io.read_all`
 - `InputContext`: `ctx.io.read_line`
 - `WriteContext`: `ctx.io.write`
 - `OutputContext`: `ctx.io.write_line`
