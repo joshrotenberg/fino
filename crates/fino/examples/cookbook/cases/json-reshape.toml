@@ -37,4 +37,4 @@ name = "input over the limit"
 args = ["a"]
 stdin = { repeat = "                ", times = 1048577 }
 status = 1
-stderr_contains = "input is larger than 16 MiB"
+stderr_contains = "the input is larger than 16777216 bytes"
