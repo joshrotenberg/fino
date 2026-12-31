@@ -129,7 +129,7 @@ impl Budget<'_> {
 
 pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
-        writeln!(io::stdout().lock(), "{USAGE}")?;
+        writeln!(crate::cli_stdout::stdout(), "{USAGE}")?;
         return Ok(());
     }
     let options = Options::parse(args)?;

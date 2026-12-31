@@ -125,7 +125,7 @@ fn two_agents_work_side_by_side() {
 rex report working "" "Reading"
 rex report blocked question "Which branch?"
 rex report working
-echo "one bug" >.duo/claude.md
+echo "$1" >.duo/claude-review.md
 rex report done
 sleep 0.5
 touch "$REX_STAND_IN/first"
@@ -138,7 +138,8 @@ exit 4"#,
     );
     let script = example().join("duo.luau");
     let work = desk.dir.path().join("work");
-    let output = desk.fino(&[script.to_str().unwrap(), work.to_str().unwrap(), "60"]);
+    let (script, work) = (script.to_str().unwrap(), work.to_str().unwrap());
+    let output = desk.fino(&[script, work, "the last commit", "60"]);
     let sleeper = fs::read_to_string(desk.dir.path().join("state/sleeper")).unwrap();
     Command::new("kill").arg(sleeper.trim()).status().unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -148,9 +149,84 @@ exit 4"#,
     let asked = "claude needs you: question Which branch?\n";
     assert_eq!(
         stdout.replace(asked, ""),
-        "open in Rex: session:0001\nclaude: done\none bug\n\ncodex: exited, and it wrote no answer\n"
+        "open in Rex: session:0001\nclaude: done\nReview the last commit for correctness. Do not \
+         change any code. Write your findings to .duo/claude-review.md.\n\n\
+         codex: exited, and it wrote no answer\n"
     );
     assert!(!desk.listens());
+}
+
+/// An agent at its usage limit reports an error, and can go on later.
+#[test]
+fn an_agent_that_stops_without_an_answer_can_go_on() {
+    let desk = Desk::new("0");
+    desk.program(
+        "claude",
+        r#"while [ ! -e "$REX_STAND_IN/listening" ]; do sleep 0.05; done
+rex report idle
+rex report working
+rex report error "" "Limit reached"
+sleep 3
+rex report working
+rex report done
+rex report idle
+sleep 3
+rex report working
+echo "one bug" >.duo/claude-review.md
+rex report blocked permission "Run it?"
+sleep 3
+rex report idle
+sleep 3"#,
+    );
+    desk.program("codex", "exit 4");
+    let script = example().join("duo.luau");
+    let work = desk.dir.path().join("work");
+    let (script, work) = (script.to_str().unwrap(), work.to_str().unwrap());
+    let output = desk.fino(&[script, work, "the last commit", "60"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout.replace("codex: exited, and it wrote no answer\n", ""),
+        "open in Rex: session:0001\nclaude: error, and not finished: Limit reached\n\
+         claude: done, and not finished\n\
+         claude needs you: permission Run it?\nclaude: idle\none bug\n\n"
+    );
+}
+
+#[test]
+fn an_unfinished_answer_is_shown_when_the_time_is_up() {
+    let desk = Desk::new("0");
+    desk.program(
+        "claude",
+        r#"rex report working
+echo "half" >.duo/claude-review.md
+sleep 6"#,
+    );
+    desk.program("codex", "sleep 6");
+    let script = example().join("duo.luau");
+    let work = desk.dir.path().join("work");
+    let (script, work) = (script.to_str().unwrap(), work.to_str().unwrap());
+    let output = desk.fino(&[script, work, "the last commit", "2"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let claude = "claude: not finished in 2 seconds. Its answer so far:\nhalf\n\n";
+    assert!(stdout.contains(claude), "{stdout}");
+    assert!(
+        stdout.contains("codex: no answer in 2 seconds\n"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_run_without_something_to_review_is_refused() {
+    let desk = Desk::new("0");
+    let script = example().join("duo.luau");
+    for more in [&[][..], &[""][..]] {
+        let output = desk.fino(&[&[script.to_str().unwrap(), "."][..], more].concat());
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("usage: fino duo.luau"), "{stderr}");
+    }
 }
 
 #[test]
@@ -482,7 +558,8 @@ fn a_missing_rex_is_named() {
     fs::remove_file(desk.dir.path().join("bin/rex")).unwrap();
     let work = desk.dir.path().join("work");
     let script = example().join("duo.luau");
-    let output = desk.fino(&[script.to_str().unwrap(), work.to_str().unwrap()]);
+    let (script, work) = (script.to_str().unwrap(), work.to_str().unwrap());
+    let output = desk.fino(&[script, work, "the last commit"]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(

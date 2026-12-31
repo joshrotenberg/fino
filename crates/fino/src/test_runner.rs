@@ -135,7 +135,7 @@ impl Report {
 
 pub(super) fn run(args: &[OsString], mcp: bool) -> Result<ExitCode, Box<dyn Error>> {
     if matches!(args, [flag] if flag == "-h" || flag == "--help") {
-        writeln!(io::stdout().lock(), "{USAGE}")?;
+        writeln!(crate::cli_stdout::stdout(), "{USAGE}")?;
         return Ok(ExitCode::SUCCESS);
     }
     let options = match Options::parse(args) {
@@ -185,10 +185,10 @@ pub(super) fn run(args: &[OsString], mcp: bool) -> Result<ExitCode, Box<dyn Erro
     })?;
     #[cfg(unix)]
     if let Some(output) = output {
-        report.write(output, true)?;
+        report.write(crate::cli_stdout::Output(output), true)?;
         return Ok(report.status());
     }
-    report.write(io::stdout().lock(), options.json)?;
+    report.write(crate::cli_stdout::stdout(), options.json)?;
     Ok(report.status())
 }
 
