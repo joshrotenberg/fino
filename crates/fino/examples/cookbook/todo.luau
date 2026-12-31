@@ -33,8 +33,8 @@ sqlite.with_open(ctx, env.get(ctx, "TODO_DB") or "todo.db", function(db)
         end
         io.write_line(ctx, `finished {rest}`)
     else
-        for _, row in db:query("SELECT id, title FROM tasks WHERE done = 0 ORDER BY id").rows do
-            io.write_line(ctx, `{row[1]}: {row[2]}`)
+        for _, row in sqlite.records(db:query("SELECT id, title FROM tasks WHERE done = 0 ORDER BY id")) do
+            io.write_line(ctx, `{row.id}: {row.title}`)
         end
     end
 end)

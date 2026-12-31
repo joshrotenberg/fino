@@ -67,10 +67,10 @@ target/debug/fino "$runner/access-check.luau" "$PWD/target/debug/fino" "$PWD/$ru
 
 ## Result
 
-A successful fixture run returns these fields. JSON key order is unspecified.
+A successful fixture run returns these fields.
 
 ```json
-{"provider":"codex","status":"ok","text":"fixture answer","exit_code":0,"error":null}
+{"error":null,"exit_code":0,"provider":"codex","status":"ok","text":"fixture answer"}
 ```
 
 - `status` is `ok`, `timeout`, or `error`. Success requires complete prompt transfer, a provider completion event and exit code zero. A Codex reconnect event can precede a successful completion.

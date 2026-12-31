@@ -12,7 +12,9 @@ local function exercise(db: sqlite.Connection): string
     local row = assert(result.rows[1])
     local note, blob, wide = row[2], row[3], row[4]
     assert(#result.rows == 1 and result.columns[4] == "sequence" and row[1] == name)
-    assert(type(note) == "table" and note.kind == "null")
+    assert(sqlite.is_null(note) and sqlite.text(note) == nil and not sqlite.is_null(blob))
+    local entry = sqlite.records(result)[1]
+    assert(sqlite.text(entry.name) == name and entry.payload == blob)
     assert(typeof(blob) == "buffer" and buffer.tostring(blob) == buffer.tostring(payload))
     assert(type(wide) == "table" and wide.kind == "integer" and wide.decimal == sequence.decimal)
 
