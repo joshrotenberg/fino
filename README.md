@@ -35,7 +35,6 @@ Save this as `shopping.luau`. It keeps a list in a JSON file.
 
 ```luau
 --!strict
--- fino: script
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local json = require("@fino/json")
@@ -71,7 +70,7 @@ fino shopping.luau "milk"
 2	milk
 ```
 
-- `-- fino: script` marks a file that receives values from Fino.
+- `...` holds the two values that Fino passes to the script. `host.arguments` gives them their types.
 - `argv` holds the arguments, and `argv[1]` is the first.
 - `ctx` gives the script access to files, processes and the network. Pass it to the functions that need it.
 - An error that nothing catches is printed to standard error, and the exit status is 1. [`process.exit`](docs/guide/errors.md#exit-with-a-status) chooses another status.
