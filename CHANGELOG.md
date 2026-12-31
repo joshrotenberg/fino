@@ -4,6 +4,10 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ## Unreleased
 
+### Changed
+
+- **Breaking:** an executable from `fino build` passes a leading `-i` to its script, like every other argument. It used to open the prompt. To open the prompt after the script runs, use `FINO_REPL=1 ./app`. `fino -i FILE` does not change. [Source and bytecode](docs/guide/build.md#source-and-bytecode)
+
 ## 0.1.0
 
 The first release, a preview of the Luau runtime and project automation. The changes marked breaking are for those who built Fino from an earlier checkout. [Release scope](https://github.com/joshrotenberg/fino/issues/137)

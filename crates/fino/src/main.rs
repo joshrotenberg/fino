@@ -136,11 +136,8 @@ fn exit_line(exit: &ScriptExit) -> Option<Vec<u8>> {
 
 fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
     if let Some(payload) = image::payload()? {
-        let (interactive, argv) = match args.split_first() {
-            Some((flag, rest)) if flag == "-i" => (true, rest),
-            _ => (false, args.as_slice()),
-        };
-        run(Program::Standalone(payload), argv, interactive, false)?;
+        let interactive = take_prompt_request();
+        run(Program::Standalone(payload), &args, interactive, false)?;
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -211,6 +208,19 @@ fn dispatch(args: Vec<OsString>) -> Result<ExitCode, Box<dyn Error>> {
         _ => run_source(args, false, mcp)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Whether `FINO_REPL` asks a built app for the prompt. Every argument belongs
+/// to the script. The variable is removed, so that neither the script nor a
+/// built app that it starts gets it.
+fn take_prompt_request() -> bool {
+    const NAME: &str = "FINO_REPL";
+    let Some(value) = env::var_os(NAME) else {
+        return false;
+    };
+    // SAFETY: `dispatch` calls this first, and no other thread has started.
+    unsafe { env::remove_var(NAME) };
+    !value.is_empty() && value != "0"
 }
 
 fn requests_help(args: &[OsString]) -> bool {

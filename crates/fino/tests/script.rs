@@ -30,8 +30,15 @@ fn fixture(dir: &Path) {
 }
 
 fn run(program: &Path, dir: &Path, args: &[&str], stdin: &[u8]) -> Output {
+    run_with(program, dir, args, None, stdin)
+}
+
+/// `repl` is the value of `FINO_REPL`, which opens the prompt in a built app.
+fn run_with(program: &Path, dir: &Path, args: &[&str], repl: Option<&str>, stdin: &[u8]) -> Output {
     let mut child = Command::new(program)
         .current_dir(dir)
+        .env_remove("FINO_REPL")
+        .envs(repl.map(|value| ("FINO_REPL", value)))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -439,9 +446,15 @@ fn relocated_script_bundles_run_and_keep_the_repl_workspace_live() {
             b"--help|--\n",
         );
         assert_output(
-            &run(&app, install.path(), &["-i", "--help", "--"], REPL),
+            &run_with(&app, install.path(), &["--help", "--"], Some("1"), REPL),
             SESSION,
         );
+        for value in [None, Some(""), Some("0")] {
+            assert_output(
+                &run_with(&app, install.path(), &["-i", "--help"], value, REPL),
+                b"-i|--help\n",
+            );
+        }
     }
 }
 
@@ -471,10 +484,51 @@ fn relocated_plain_luau_bundles_finish_once_with_nil_workspace() {
             .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         assert_output(&run_plain(&app, install.path(), &[], b""), b"42\n");
         assert_output(
-            &run(&app, install.path(), &["-i", "literal"], PLAIN_REPL),
+            &run_with(&app, install.path(), &["literal"], Some("1"), PLAIN_REPL),
             PLAIN_SESSION,
         );
     }
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[test]
+fn a_request_for_the_prompt_stops_at_the_app_that_gets_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = r#"local env = require("@fino/env")
+local process = require("@fino/process")
+local ctx, argv = ...
+print(argv[1] or "inner", env.get(ctx, "FINO_REPL"))
+if argv[1] then
+    print(process.run(ctx, {argv[1]}, {input = "'inner prompt'\n"}).stdout)
+end
+"#;
+    fs::write(dir.join("main.luau"), source).unwrap();
+    let app = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let app = app.to_str().unwrap();
+    assert_output(
+        &run(fino(), dir, &["build", "main.luau", "-o", app], b""),
+        b"",
+    );
+    let output = run_with(Path::new(app), dir, &[app], Some("1"), b"'outer prompt'\n");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<_> = stdout.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(
+        lines,
+        [&format!("{app}\tnil"), "inner\tnil", "\"outer prompt\""]
+    );
+
+    // Only a built app reads the variable.
+    let output = run_with(fino(), dir, &["main.luau"], Some("1"), b"'prompt'\n");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim_end(),
+        "inner\t1"
+    );
 }
 
 /// Prints what a file finds in `...`, for a run that does or does not pass it.

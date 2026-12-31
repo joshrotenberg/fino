@@ -26,7 +26,7 @@ alpha||beta
 
 The two lines come from the CLI and from Rust. The Rust example serves the bytes from memory. The checker follows the imports and checks the call without reading the input file. The provider accepts UTF-8 paths and reports read failures with the path.
 
-Build a standalone executable with `fino build "$script" -o read-lines` or add `--bytecode`. The runner ships the standard-library sources and includes the example's imported modules in either bundle format. The relocated executable needs the input file at runtime. Start it with `-i "$notes"` and use `:source module.read_lines` to see the shipped Luau definition.
+Build a standalone executable with `fino build "$script" -o read-lines` or add `--bytecode`. The runner ships the standard-library sources and includes the example's imported modules in either bundle format. The relocated executable needs the input file at runtime. Start it with `FINO_REPL=1 ./read-lines "$notes"` and use `:source module.read_lines` to see the shipped Luau definition.
 
 ## Summarize a directory
 
@@ -194,14 +194,14 @@ coffee 18.00
 coffee 18.00
 ```
 
-The recipient needs only the executable for line-total. Scripts that invoke external programs still need those programs at runtime. The standalone app passes arguments such as `--help` and `task` to the script. A leading `-i` enters the live REPL after the script runs. Rebuild after saving changes to the source files.
+The recipient needs only the executable for line-total. Scripts that invoke external programs still need those programs at runtime. The standalone app passes every argument to the script, such as `--help` and `task`. With `FINO_REPL=1` in its environment it enters the live REPL after the script runs. Rebuild after saving changes to the source files.
 
-Start either executable with `-i` in the same directory. The default build carries the original Luau source even after the build directory is removed.
+Start either executable with `FINO_REPL=1` in the same directory. The default build carries the original Luau source even after the build directory is removed.
 
 <!-- sample: transcript same-directory -->
 
 ```text
-$ ./line-total -i coffee
+$ FINO_REPL=1 ./line-total coffee
 coffee 18.00
 fino=> :help refresh
 refresh (1 parameter)
