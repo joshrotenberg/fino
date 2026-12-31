@@ -60,6 +60,8 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
     local items: {first: Item<T>?, last: Item<T>?} = {first = nil, last = nil}
     local waiters: Waiters<T> = {first = nil, last = nil, freed = false}
     local closed = false
+    -- Whether `settle` has begun and not finished.
+    local unsettled = false
     -- The filter that runs, or one that has ended.
     local filter: thread? = nil
 
@@ -169,7 +171,9 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
     local settle: (me: Waiter<T>?) -> ()
 
     -- Give an item to the task that has waited longest and takes it. `me` is the
-    -- waiter of the task that runs, if it is on the list.
+    -- waiter of the task that runs, if it is on the list. An item that is not
+    -- fresh goes to nobody once a filter has cancelled a task: `settle` starts
+    -- again.
     local function offer(item: Item<T>, fresh: boolean, me: Waiter<T>?): boolean
         local waiter = waiters.first
         while waiter ~= nil do
@@ -180,7 +184,9 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
                     if accept ~= nil then
                         ok, answer = takes(accept, item.value)
                     end
-                    if not ok then
+                    if waiters.freed then
+                        return false
+                    elseif not ok then
                         -- The others come first.
                         me.raises = true
                         me.problem = answer
@@ -197,8 +203,11 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
                 if accept ~= nil then
                     ok, answer = takes(accept, item.value)
                 end
-                if fresh and waiters.freed then
-                    -- The filter cancelled a task that held an older value.
+                if waiters.freed then
+                    -- The filter cancelled a task, whose value may be older.
+                    if not fresh then
+                        return false
+                    end
                     settle(me)
                     waiter = waiters.first
                     continue
@@ -218,18 +227,23 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
     end
 
     -- Hand out what cancelled tasks held, before anything else happens to the
-    -- channel. If an interrupt ends this, the next call starts again.
+    -- channel. If an interrupt ends this, the next call starts again. So does
+    -- the walk when a filter cancels another task that held a value.
     function settle(me: Waiter<T>?)
-        while waiters.freed do
-            local mine = if me ~= nil then me.item else nil
+        while waiters.freed or unsettled do
+            unsettled = true
+            waiters.freed = false
             local item = items.first
-            while item ~= nil and (item.holder == nil or item == mine or not free(item)) do
+            while item ~= nil and not waiters.freed do
+                if item.holder ~= nil and not (me ~= nil and item == me.item) and free(item) then
+                    if not offer(item, false, me) and not waiters.freed then
+                        item.holder = nil
+                    end
+                end
                 item = item.after
             end
-            if item == nil then
-                waiters.freed = false
-            elseif not offer(item, false, me) then
-                item.holder = nil
+            if not waiters.freed then
+                unsettled = false
             end
         end
     end
@@ -346,6 +360,8 @@ local function open<T>(listeners: core.Listeners, scope: types.Scope): types.Cha
             end)
             local received = waiter.item
             if received ~= nil then
+                -- This task may have been awake to hand out others.
+                settle(waiter)
                 remove(received)
                 return received.value, nil
             elseif not waited then

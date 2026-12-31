@@ -1232,22 +1232,13 @@ unsafe fn close_task(state: *mut lua_State, scope: *mut Scope, slot: u32) -> c_i
         match waits {
             TIMER => (*scope).remove_timer(slot),
             LISTENING => (*scope).listening -= 1,
-            READY if listens => {
-                // The task may hold a value of the channel. The one that has
-                // waited longest wakes up to hand such values out.
-                record(scope, slot).state = DROPPED;
-                ffi::lua_settop(state, CANCEL_THREADS);
-                push_ref(cx, EVENTS, slot);
-                if ffi::lua_type(state, -1) == ffi::LUA_TTABLE {
-                    ffi::lua_pushboolean(state, 1);
-                    ffi::lua_rawsetfield(state, -2, c"freed".as_ptr());
-                    ffi::lua_rawgetfield(state, -1, c"first".as_ptr());
-                    rouse_from(state, scope, false);
-                }
-            }
             _ => {}
         }
         ffi::lua_settop(state, CANCEL_THREADS);
+        let listens = listens && waits == READY;
+        if listens {
+            push_ref(cx, EVENTS, slot);
+        }
         if cleans {
             push_ref(cx, ABANDONS, slot);
         }
@@ -1262,6 +1253,17 @@ unsafe fn close_task(state: *mut lua_State, scope: *mut Scope, slot: u32) -> c_i
             record(scope, slot).state = DROPPED;
         } else {
             (*scope).recycle(slot);
+        }
+        let list = CANCEL_THREADS + 1;
+        if listens && ffi::lua_type(state, list) == ffi::LUA_TTABLE {
+            // The task may have held a value of the channel. The one that has
+            // waited longest wakes up to hand such values out.
+            let top = ffi::lua_gettop(state);
+            ffi::lua_pushboolean(state, 1);
+            ffi::lua_rawsetfield(state, list, c"freed".as_ptr());
+            ffi::lua_rawgetfield(state, list, c"first".as_ptr());
+            rouse_from(state, scope, false);
+            ffi::lua_settop(state, top);
         }
         if !closable {
             // Something other than this scheduler is running the coroutine.

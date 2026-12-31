@@ -794,3 +794,63 @@ task.scope(fake, function(scope)
 end)
 "#);
 }
+
+/// A deadline ends a task that hands out what cancelled tasks held. The others
+/// go on with it.
+#[test]
+fn a_deadline_that_ends_the_hand_out_leaves_nobody_behind() {
+    run(r#"
+for round = 1, 2000 do
+    task.scope(ctx, function(scope)
+        local channel = task.channel<<number>>(scope)
+        local handles: {task.Handle} = {}
+        for index = 1, 4 do
+            handles[index] = scope.spawn(function() channel.next() end)
+        end
+        for value = 1, 4 do
+            channel.send(value)
+        end
+        local got: {number} = {}
+        for index = 1, 4 do
+            scope.spawn(function() got[index] = channel.next() or 0 end)
+        end
+        for _, handle in handles do
+            handle.cancel()
+        end
+        pcall(task.with_timeout, ctx, 0.000002 + round % 100 * 0.0000005, channel.next, 0, function() return false end)
+        for _ = 1, 6 do
+            scope.wait()
+        end
+        assert(table.concat(got, " ") == "1 2 3 4", `round {round}: {table.concat(got, " ")}`)
+    end)
+end
+"#);
+}
+
+/// A filter that is asked about a freed value frees an older one.
+#[test]
+fn freed_values_go_out_in_order() {
+    run(r#"
+task.scope(fake, function(scope)
+    local channel = task.channel<<number>>(scope)
+    local first = scope.spawn(function() channel.next() end)
+    local second = scope.spawn(function() channel.next() end)
+    channel.send(1)
+    channel.send(2)
+    local got: {number} = {}
+    scope.spawn(function()
+        got[1] = channel.next(nil, function()
+            first.cancel()
+            return true
+        end) or 0
+    end)
+    scope.spawn(function() got[2] = channel.next() or 0 end)
+    second.cancel()
+    -- Hands 2 out before `first` has run.
+    channel.next(0, function() return false end)
+    scope.wait()
+    scope.wait()
+    assert(got[1] == 1 and got[2] == 2, table.concat(got, " "))
+end)
+"#);
+}
