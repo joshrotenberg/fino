@@ -26,7 +26,7 @@ task.scope(ctx, function(scope)
 end)
 ```
 
-- `rex.open(ctx, scope, {command, cwd?})` opens a session with one program. `session.first` is its block, which is what Rex calls a terminal in a session.
+- `rex.open(ctx, scope, {command, cwd?})` opens a session with one program, and raises when that program ends at once. `session.first` is its block, which is what Rex calls a terminal in a session.
 - `session.split({command, cwd?, beside?, direction?})` starts another program and returns its block. `direction` is `"right"`, the default, or `"below"`.
 - `session.wait(seconds, accept)` returns the next event that `accept` takes, or `nil` when the time is up. Events that `accept` refuses are dropped.
 - `session.capture(block)` returns the text on a terminal.
@@ -36,14 +36,17 @@ An event has a `block`, a `state`, and `kind`, `message` and `app` where the pro
 
 ## How a report is not missed
 
-`rex events` prints what happens from the moment it listens, and does not say when that is. So `session.wait` also asks for the current status of each block and for the list of blocks, at once and then every 2 seconds. What the events have not shown half a second later is delivered as an event of its own. Each report arrives once, in the order Rex saw them.
+`rex events` prints what happens from the moment it listens, and does not say when that is. So `session.wait` also asks for the current status of each block and for the list of blocks, at once and then every 2 seconds. What the events have not shown half a second later is delivered as an event of its own. No report arrives twice, and none arrives after a newer one of the same block. Two kinds are lost:
 
-A program that ends takes its block with it. A block that is gone from the list has `exited`.
+- Of the reports from before `rex events` listened, only the last arrives, and none if the program ended before the first look.
+- If `rex events` lags more than half a second behind, reports older than one that a look delivered are dropped.
+
+A program that ends takes its block with it. A block that is gone from the list has `exited`. If `rex events` ends while the session is still there, `session.wait` raises an error with its message.
 
 ## Limits
 
 - `rex events` outlives Fino when Fino is killed. [#310](https://github.com/joshrotenberg/fino/issues/310)
 - An agent that sends no status only shows up when it exits. [Which agents send it](../agent-status/README.md)
-- The JSON of `rex split`, `rex block ls` and the status event is that of Rex 1.0.1, API revision 31, on macOS. The result of `program_status` is a guess: an object with a list named `records`. `duo.luau` has not been run in Rex with real agents yet. [#326](https://github.com/joshrotenberg/fino/issues/326)
+- The output of `rex split`, `rex block ls` and `rex events` is that of Rex 1.0.1, API revision 31, on macOS. The event for an exit follows the documentation. The result of `program_status` is a guess: an object with a list named `records`. `duo.luau` has not been run in Rex with real agents yet. [#326](https://github.com/joshrotenberg/fino/issues/326)
 
 The [integration test](../../tests/rex_duo.rs) runs both scripts with [`stand-in/rex`](stand-in/rex), a shell script that prints JSON of these shapes for the commands used here.

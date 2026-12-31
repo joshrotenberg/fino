@@ -29,9 +29,19 @@ export type Session = {
     read detach: () -> (),
     read close: () -> (),
 }
--- `key` tells whether a report was seen before, and `text` whether it says the
--- same as another one.
-type Report = {event: Event, key: string, text: string}
+-- `time` orders the reports of one block. `text` tells whether two say the same.
+type Report = {event: Event, time: string, text: string}
+-- What is known of one block. `time` and `text` are those of the last report
+-- that was delivered.
+type Block = {
+    time: string,
+    text: string,
+    exited: boolean,
+    -- Found by a look, and not shown by the events yet.
+    status: Report?,
+    gone: boolean,
+    since: number,
+}
 
 local COMMAND_LIMIT = 10 -- seconds for one `rex` command
 local CHECK_EVERY = 2 -- seconds between two looks at the current status
@@ -65,31 +75,46 @@ local function start(argv: {string}, options: {read command: {string}, read cwd:
     return table.move(options.command, 1, #options.command, #argv + 1, argv)
 end
 
--- The report in a status record. A record with an id is that of a subtask.
-local function reported(block: string, record: any): Report?
-    if type(record) ~= "table" or (record.id or "") ~= "" or type(record.state) ~= "string" then
-        return nil
+local function text(value: any): string?
+    return if type(value) == "string" and value ~= "" then value else nil
+end
+
+-- A time such as 2026-01-01T00:00:00.12Z as a string that sorts by time. The
+-- digits of the fraction can have any length.
+local function sortable(time: any): string
+    local seconds, fraction = string.match(tostring(time), "^([^.Z]+)%.?(%d*)")
+    local digits = fraction or ""
+    return (seconds or "") .. "." .. digits .. string.rep("0", 9 - #digits)
+end
+
+local function reported(block: string, record: any): Report
+    if type(record) ~= "table" or type(record.state) ~= "string" then
+        error(`rex gave a status without a state: {json.encode(record)}`, 0)
     end
     local event: Event = {
-        block = block, state = record.state, kind = record.kind, message = record.msg, app = record.app,
+        block = block, state = record.state, kind = text(record.kind), message = text(record.msg), app = text(record.app),
     }
-    local text = `{record.state}|{record.kind}|{record.msg}|{record.app}`
-    return {event = event, key = `{record.updated_at}|{text}`, text = text}
+    return {
+        event = event,
+        time = sortable(record.updated_at),
+        text = `{event.state}|{event.kind}|{event.message}|{event.app}`,
+    }
 end
 
 local function exited(block: string, code: number?): Report
-    return {event = {block = block, state = "exited", exit_code = code}, key = "exited", text = "exited"}
+    return {event = {block = block, state = "exited", exit_code = code}, time = "", text = "exited"}
 end
 
 -- One line of `rex events --json`, or nil for an event that is not used here.
+-- A status with an id is that of a subtask.
 local function parse(line: string): Report?
     local ok, outer = pcall(json.decode, line)
     local inner: any = if ok and type(outer) == "table" then (outer :: any).payload else nil
     inner = if type(inner) == "table" and type(inner.event) == "table" then inner.event.payload else nil
     if type(inner) ~= "table" or type(inner.payload) ~= "table" then
         return nil
-    elseif inner.name == "program_status_changed" then
-        return if (inner.payload.id or "") == "" then reported(inner.block_id, inner.payload.record) else nil
+    elseif inner.name == "program_status_changed" and text(inner.payload.id) == nil then
+        return reported(inner.block_id, inner.payload.record)
     elseif inner.name == "child_exited" then
         return exited(inner.block_id, inner.payload.exit_code)
     end
@@ -108,15 +133,24 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
         return if output == nil or output == "" then {} else string.split(output, "\n")
     end
 
-    local arrived: {Report} = {}
-    -- The keys of each block's reports that were delivered.
-    local seen: {[string]: {[string]: boolean}} = {}
-    local last: {[string]: string} = {}
+    local listed, blocks = pcall(list)
+    if not listed then
+        error(`{blocks} (the session is {id})`, 0)
+    end
+    local first = blocks[1]
+    if first == nil then
+        error(`{options.command[1]} ended at once`, 0)
+    end
+    local known: {[string]: Block} = {}
     local function watch(block: string): string
-        seen[block] = {}
+        known[block] = {time = "", text = "", exited = false, gone = false, since = 0}
         return block
     end
+    watch(first)
 
+    local arrived: {Report} = {}
+    local stopped = false
+    local failure: {problem: string, since: number}? = nil
     local events = process.spawn(ctx, scope, {"rex", "events", "-s", id, "--json"})
     events.close_stdin()
     local listener = scope.spawn(function()
@@ -135,80 +169,110 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
                 end
             end
         end
+        local problem = string.gsub(events.read_stderr() or "", "%s+$", "")
+        failure = {problem = `rex events ended with status {events.wait().status}: {problem}`, since = os.clock()}
     end)
 
-    local first = list()[1]
-    if first ~= nil then
-        watch(first)
-    else
+    local function detach()
+        stopped = true
         listener.cancel()
         events.signal("TERM")
-        error(`{options.command[1]} ended at once`, 0)
     end
 
-    -- What a look found and the events have not shown yet.
-    local unconfirmed: {[string]: {report: Report, since: number}} = {}
-    local checked = -math.huge
-    local function check(now: number)
-        checked = now
-        local present: {[string]: boolean} = {}
-        for _, block in list() do
-            present[block] = true
-        end
-        for block, keys in seen do
-            local report: Report? = nil
-            if not present[block] then
-                report = exited(block)
-            else
-                local output, status, problem = run(ctx, {"block", "call", "-s", id, "-b", block, "program_status"})
-                if output ~= nil then
-                    local records = (json.decode(output) :: any).records
-                    if type(records) ~= "table" then
-                        error(`rex block call gave no records: {output}`, 0)
-                    end
-                    for _, record in records do
-                        report = report or reported(block, record)
-                    end
-                elseif status ~= NOT_FOUND then
-                    error(`rex block call failed with status {status}: {problem}`, 0)
-                end
+    -- The current status of a block, or nil when it has none or is gone.
+    local function status_of(block: string): Report?
+        local output, status, problem = run(ctx, {"block", "call", "-s", id, "-b", block, "program_status"})
+        if output == nil then
+            if status == NOT_FOUND then
+                return nil
             end
-            if report == nil or keys[report.key] or last[block] == report.text then
-                unconfirmed[block] = nil
-            elseif unconfirmed[block] == nil or unconfirmed[block].report.key ~= report.key then
-                unconfirmed[block] = {report = report, since = now}
-            end
+            error(`rex block call failed with status {status}: {problem}`, 0)
         end
-    end
-
-    local function deliver(report: Report): Event
-        local block = report.event.block
-        seen[block][report.key] = true
-        last[block] = report.text
-        unconfirmed[block] = nil
-        return report.event
-    end
-
-    -- The next report that was not delivered before.
-    local function take(now: number): Event?
-        while #arrived > 0 do
-            local report = table.remove(arrived, 1) :: Report
-            local keys = seen[report.event.block]
-            if keys ~= nil and not keys[report.key] then
-                return deliver(report)
-            end
+        local ok, answer = pcall(json.decode, output)
+        local records: any = if ok and type(answer) == "table" then (answer :: any).records else nil
+        if type(records) ~= "table" then
+            error(`rex block call gave no records: {output}`, 0)
         end
-        for _, found in unconfirmed do
-            if now - found.since >= GRACE then
-                return deliver(found.report)
+        for _, record in records do
+            if type(record) ~= "table" or text(record.id) == nil then
+                return reported(block, record)
             end
         end
         return nil
     end
 
-    local function detach()
-        listener.cancel()
-        events.signal("TERM")
+    -- Ask for what is true now. A `rex` command holds up every task of the
+    -- script, the listener too, so times are taken after it.
+    local checked = -math.huge
+    local function look()
+        local ended = failure
+        local present: {[string]: boolean} = {}
+        for _, block in list() do
+            present[block] = true
+        end
+        for block, state in known do
+            if state.exited then
+                continue
+            elseif not present[block] then
+                state.gone = true
+            else
+                local report = status_of(block)
+                local new = report ~= nil and (report.time > state.time
+                    or report.time == state.time and report.text ~= state.text)
+                state.status = if new then report else nil
+            end
+            state.since = os.clock()
+        end
+        checked = os.clock()
+        if ended ~= nil and next(present) ~= nil and checked - ended.since >= GRACE then
+            error(ended.problem, 0)
+        end
+    end
+
+    local function deliver(state: Block, report: Report): Event
+        state.time = report.time
+        state.text = report.text
+        state.exited = report.event.state == "exited"
+        return report.event
+    end
+
+    -- The next report that was not delivered before.
+    local function take(): Event?
+        while #arrived > 0 do
+            local report = arrived[1]
+            local state = known[report.event.block]
+            local ends = report.event.state == "exited"
+            if state == nil or state.exited then
+                table.remove(arrived, 1)
+                continue
+            end
+            local found = state.status
+            if found ~= nil and (ends or found.time < report.time) then
+                -- The events do not show this one, and it comes first.
+                state.status = nil
+                return deliver(state, found)
+            end
+            table.remove(arrived, 1)
+            state.since = os.clock()
+            if found ~= nil and found.time == report.time and found.text == report.text then
+                state.status = nil
+            end
+            if ends or report.time > state.time or report.time == state.time and report.text ~= state.text then
+                return deliver(state, report)
+            end
+        end
+        for block, state in known do
+            if not state.exited and os.clock() - state.since >= GRACE then
+                local found = state.status
+                if found ~= nil then
+                    state.status = nil
+                    return deliver(state, found)
+                elseif state.gone then
+                    return deliver(state, exited(block))
+                end
+            end
+        end
+        return nil
     end
 
     return table.freeze({
@@ -226,16 +290,15 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
         wait = function(seconds: number, accept: (Event) -> boolean): Event?
             local deadline = os.clock() + seconds
             while true do
-                local now = os.clock()
-                local event = take(now)
+                local event = take()
                 if event ~= nil then
                     if accept(event) then
                         return event
                     end
-                elseif now >= deadline then
+                elseif not stopped and os.clock() - checked >= CHECK_EVERY then
+                    look()
+                elseif os.clock() >= deadline then
                     return nil
-                elseif now - checked >= CHECK_EVERY then
-                    check(now)
                 else
                     scope.wait(TICK)
                 end

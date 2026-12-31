@@ -30,6 +30,13 @@ impl Desk {
         Self { dir, delay }
     }
 
+    /// Run `body` before the stand-in at each call.
+    fn before_rex(&self, body: &str) {
+        let bin = self.dir.path().join("bin");
+        fs::rename(bin.join("rex"), bin.join("stand-in")).unwrap();
+        self.program("rex", &format!("{body}\nexec stand-in \"$@\""));
+    }
+
     fn program(&self, name: &str, body: &str) {
         let path = self.dir.path().join("bin").join(name);
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -52,6 +59,12 @@ impl Desk {
     /// Run a script that has `session`, with `program` as its first block, and
     /// `follow`, which prints events until one has the given state.
     fn script(&self, body: &str) -> String {
+        let output = self.attempt(body);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn attempt(&self, body: &str) -> Output {
         let source = format!(
             r#"--!strict
 -- fino: script
@@ -77,9 +90,7 @@ end)
         fs::write(self.dir.path().join("work/script.luau"), source).unwrap();
         let checked = self.fino(&["check", "script.luau"]);
         assert!(checked.status.success(), "{checked:?}");
-        let output = self.fino(&["script.luau"]);
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout).unwrap()
+        self.fino(&["script.luau"])
     }
 
     /// Whether a process still follows this stand-in's events.
@@ -189,7 +200,6 @@ fn a_report_from_before_the_listener_is_found() {
 rex report done "" "Early"
 while [ ! -e go ]; do sleep 0.05; done"#,
     );
-    desk.program("other", "sleep 0.1");
     let output = desk.script(
         r#"    local fs = require("@fino/fs")
     follow("done")
@@ -202,6 +212,97 @@ while [ ! -e go ]; do sleep 0.05; done"#,
         output,
         "block:0001\tdone\t\tEarly\tnil\nblock:0001\texited\t\t\tnil\n"
     );
+}
+
+/// A look blocks the script, so the events of that time are read after it.
+#[test]
+fn slow_commands_do_not_reorder_reports() {
+    let desk = Desk::new("0");
+    desk.before_rex(r#"[ "$1" != block ] || sleep 0.7"#);
+    desk.program(
+        "program",
+        r#"rex report idle
+while [ ! -e go ]; do sleep 0.05; done
+for i in 1 2 3; do
+rex report working "" "$i"
+rex report blocked question "$i"
+sleep 1
+done
+exit 3"#,
+    );
+    let output = desk.script(
+        r#"    local fs = require("@fino/fs")
+    follow("idle")
+    fs.write(ctx, "go", "")
+    follow("exited", 60)
+    session.close()"#,
+    );
+    assert_eq!(
+        output,
+        "block:0001\tidle\t\t\tnil\n\
+         block:0001\tworking\t\t1\tnil\n\
+         block:0001\tblocked\tquestion\t1\tnil\n\
+         block:0001\tworking\t\t2\tnil\n\
+         block:0001\tblocked\tquestion\t2\tnil\n\
+         block:0001\tworking\t\t3\tnil\n\
+         block:0001\tblocked\tquestion\t3\tnil\n\
+         block:0001\texited\t\t\t3\n"
+    );
+}
+
+/// The exit arrives as an event before the grace for the report is over.
+#[test]
+fn a_report_that_a_look_found_comes_before_the_exit() {
+    let desk = Desk::new("0");
+    // The listener starts when a look has read the report.
+    desk.before_rex(
+        r#"case "$1 ${7:-}" in
+events*) while [ ! -e "$REX_STAND_IN/looked" ]; do sleep 0.01; done ;;
+*program_status) stand-in "$@"; status=$?; touch "$REX_STAND_IN/looked"; exit $status ;;
+esac"#,
+    );
+    desk.program(
+        "program",
+        r#"rex report done "" "Early"
+while [ ! -e "$REX_STAND_IN/looked" ]; do sleep 0.01; done
+sleep 0.2
+exit 4"#,
+    );
+    let output = desk.script("    session.wait(0, function() return false end)\n    follow(\"exited\")\n    session.detach()");
+    assert_eq!(
+        output,
+        "block:0001\tdone\t\tEarly\tnil\nblock:0001\texited\t\t\t4\n"
+    );
+}
+
+#[test]
+fn a_listener_that_fails_is_an_error() {
+    let desk = Desk::new("0");
+    desk.before_rex(r#"[ "$1" != events ] || { echo "Error: no server" >&2; exit 4; }"#);
+    desk.program("program", "sleep 5");
+    let output = desk.attempt("    follow(\"exited\")");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("rex events ended with status 4: Error: no server"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_unknown_answer_is_an_error() {
+    for answer in ["null", "", r#"{"status":[]}"#, r#"{"records":[{"id":""}]}"#] {
+        let desk = Desk::new("0");
+        desk.before_rex(&format!(
+            r#"[ "${{7:-}}" != program_status ] || {{ echo '{answer}'; exit; }}"#
+        ));
+        desk.program("program", "sleep 5");
+        let output = desk.attempt("    follow(\"exited\")");
+        assert_eq!(output.status.code(), Some(1), "{answer}: {output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let known = ["gave no records", "gave a status without a state"];
+        assert!(known.iter().any(|text| stderr.contains(text)), "{stderr}");
+    }
 }
 
 #[test]
