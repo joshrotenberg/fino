@@ -150,15 +150,9 @@ local io = require("@fino/io")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local parts: {string} = {}
-local part = io.read(ctx, 16384)
-while part ~= nil do
-    table.insert(parts, part)
-    part = io.read(ctx, 16384)
-end
-
+local input = io.read_all(ctx)
 print("without input:", process.run(ctx, argv).stdout)
-print("with input:", process.run(ctx, argv, {input = table.concat(parts)}).stdout)
+print("with input:", process.run(ctx, argv, {input = input}).stdout)
 ```
 
 ```sh
