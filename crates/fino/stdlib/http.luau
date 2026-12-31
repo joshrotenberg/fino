@@ -103,7 +103,7 @@ type PendingSocket = {
     read poll_receive: () -> (WebSocketMessage?, boolean),
     read ready: Event?,
 }
-type PendingHandshake = {read poll_open: () -> PendingSocket?, read ready: Event?}
+type PendingHandshake = {read poll_open: () -> PendingSocket?, read close: (() -> ())?, read ready: Event?}
 type PendingSocketListener = {
     read url: string,
     read poll_accept: () -> PendingSocket?,
@@ -134,13 +134,13 @@ local function park(scope: task.Scope, event: Event?, abandon: (() -> ())?)
     end
 end
 
-local function await<T>(scope: task.Scope, poll: () -> T?, event: Event?): T
+local function await<T>(scope: task.Scope, poll: () -> T?, event: Event?, abandon: (() -> ())?): T
     while true do
         local result = poll()
         if result ~= nil then
             return result
         end
-        park(scope, event)
+        park(scope, event, abandon)
     end
 end
 
@@ -150,7 +150,8 @@ local function request(ctx: Context, scope: task.Scope, url: string, options: Re
     local start = assert(provider.request, "host does not provide HTTP requests")
     local client = start(scope.resource_owner(), url, options)
     local ready = client.ready
-    local head = await(scope, client.poll_head, ready)
+    -- Nothing else can close the client of a task that is cancelled here.
+    local head = await(scope, client.poll_head, ready, client.close)
     return table.freeze({
         status = head.status,
         headers = head.headers,
@@ -447,7 +448,7 @@ local function websocket(ctx: Context, scope: task.Scope, url: string): WebSocke
     local provider = assert(ctx.http, "host does not provide HTTP")
     local connect = assert(provider.websocket, "host does not provide WebSocket connections")
     local pending = connect(scope.resource_owner(), url)
-    return websocketHandle(scope, await(scope, pending.poll_open, pending.ready))
+    return websocketHandle(scope, await(scope, pending.poll_open, pending.ready, pending.close))
 end
 
 local function listen_websocket(ctx: Context, scope: task.Scope, port: number?): WebSocketListener

@@ -55,16 +55,63 @@ fn csv_round_trips_byte_fields_and_keeps_the_first_record() -> fino::mlua::Resul
 }
 
 #[test]
-fn csv_keeps_an_unterminated_quoted_field_through_eof() -> fino::mlua::Result<()> {
+fn csv_refuses_a_quoted_field_that_is_never_closed() -> fino::mlua::Result<()> {
     let lua = Lua::new();
     let csv = load_csv(&lua)?;
     let decode: Function = csv.raw_get("decode")?;
 
-    let unterminated: Vec<Vec<String>> = decode.call("a,\"b\nc,d\n")?;
-    assert_eq!(unterminated, [["a", "b\nc,d\n"]]);
+    for (text, place) in [
+        ("a,\"b\nc,d\n", "row 1 field 2 on line 1"),
+        ("\"", "row 1 field 1 on line 1"),
+        ("a\n\"", "row 2 field 1 on line 2"),
+        ("a\n\"b\"\"", "row 2 field 1 on line 2"),
+        ("a\n\"b\nX", "row 2 field 1 on line 2"),
+        ("a\r\n\r\n\"b\r\nc\r\n", "row 2 field 1 on line 3"),
+        ("a\rb,\"c\rd\r", "row 2 field 2 on line 2"),
+        ("\"a\nb\",\"c", "row 1 field 2 on line 2"),
+        ("\u{feff}\"a", "row 1 field 1 on line 1"),
+        ("a\n\"b\"c,\"d", "row 2 field 2 on line 2"),
+    ] {
+        let error = decode.call::<Value>(text).unwrap_err().to_string();
+        let expected = format!("csv.decode: the quote that opens {place} is never closed");
+        assert!(error.contains(&expected), "{text:?}: {error}");
+    }
 
-    let closed: Vec<Vec<String>> = decode.call("a,\"b\"\nc,d\n")?;
-    assert_eq!(closed, [["a", "b"], ["c", "d"]]);
+    let long = format!("a\n\"{}", "b\n".repeat(20_000));
+    let error = decode.call::<Value>(long).unwrap_err().to_string();
+    assert!(error.contains("row 2 field 1 on line 2"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn csv_reads_a_last_row_however_it_ends() -> fino::mlua::Result<()> {
+    let lua = Lua::new();
+    let csv = load_csv(&lua)?;
+    let decode: Function = csv.raw_get("decode")?;
+
+    let cases: &[(&str, &[&[&str]])] = &[
+        ("a,\"b\"\nc,d\n", &[&["a", "b"], &["c", "d"]]),
+        ("a\n\"b\"", &[&["a"], &["b"]]),
+        ("a\n\"b\n\"", &[&["a"], &["b\n"]]),
+        ("\"b\nX\"", &[&["b\nX"]]),
+        ("\"b\"\"\"", &[&["b\""]]),
+        ("a,", &[&["a", ""]]),
+        ("a\r", &[&["a"]]),
+        ("a\r\n", &[&["a"]]),
+        ("a\nX", &[&["a"], &["X"]]),
+        ("X\n", &[&["X"]]),
+        // A quote inside a field that does not start with one is text.
+        ("a\"b", &[&["a\"b"]]),
+        ("a, \"b", &[&["a", " \"b"]]),
+        ("\"a\"b\"", &[&["ab\""]]),
+        ("a\n\u{feff}\"b", &[&["a"], &["\u{feff}\"b"]]),
+        ("\n\r\n", &[]),
+        ("\u{feff}", &[]),
+    ];
+    for (text, expected) in cases {
+        let rows: Vec<Vec<String>> = decode.call(*text)?;
+        assert_eq!(rows, *expected, "{text:?}");
+    }
     Ok(())
 }
 

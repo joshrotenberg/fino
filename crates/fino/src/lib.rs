@@ -173,6 +173,13 @@ pub fn load_file_for_run(
     modules::prepare_entry(lua, path, Some(args))?.for_run(path)
 }
 
+/// Load the file whose named task the CLI runs. An unmarked Luau chunk that
+/// finishes with nil exports no tasks.
+#[doc(hidden)]
+pub fn load_file_for_task(lua: &Lua, path: &Path) -> mlua::Result<Option<LoadedFile>> {
+    modules::prepare_entry(lua, path, None)?.for_run(path)
+}
+
 pub(crate) enum PreparedEntry {
     Script {
         function: Function,
