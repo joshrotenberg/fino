@@ -70,8 +70,8 @@ events)
 capture) cat "$state/screen-$4" ;;
 kill) echo "$1" >"$state/killed" ;;
 report)
-    number=$(($(cat "$state/reports" 2>/dev/null || echo 0) + 1))
-    echo "$number" >"$state/reports"
+    number=$(($(cat "$state/reports-$REX_BLOCK" 2>/dev/null || echo 0) + 1))
+    echo "$number" >"$state/reports-$REX_BLOCK"
     record=$(printf '{"state":"%s","kind":"%s","app":"stand-in","effective_app":"stand-in","msg":"%s","updated_at":"2026-01-01T00:00:00.%06dZ","owner":{"pid":1,"name":"sh"}}' \
         "$1" "${2:-}" "${3:-}" "$number")
     echo "$record" >"$state/$REX_BLOCK"

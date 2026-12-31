@@ -251,6 +251,41 @@ exit 3"#,
     );
 }
 
+/// One look asks for the status of each block, and the events of both arrive
+/// in the meantime.
+#[test]
+fn slow_commands_lose_no_report_of_a_second_block() {
+    let desk = Desk::new("0");
+    desk.before_rex(r#"[ "$1" != block ] || sleep 0.6"#);
+    for name in ["program", "other"] {
+        desk.program(
+            name,
+            r#"while [ ! -e "$REX_STAND_IN/listening" ]; do sleep 0.05; done
+for i in 1 2 3 4 5 6 7 8; do
+rex report working "" "$i"
+rex report blocked question "$i"
+sleep 0.4
+done
+exit 3"#,
+        );
+    }
+    let output = desk.script(
+        r#"    local other = session.split({command = {"other"}})
+    local seen: {[string]: {string}} = {[session.first] = {}, [other] = {}}
+    local ended = 0
+    session.wait(60, function(event)
+        table.insert(seen[event.block], `{event.message or event.exit_code}`)
+        ended += if event.state == "exited" then 1 else 0
+        return ended == 2
+    end)
+    print(table.concat(seen[session.first], " "))
+    print(table.concat(seen[other], " "))
+    session.close()"#,
+    );
+    let expected = "1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 3\n";
+    assert_eq!(output, expected.repeat(2));
+}
+
 /// The exit arrives as an event before the grace for the report is over.
 #[test]
 fn a_report_that_a_look_found_comes_before_the_exit() {

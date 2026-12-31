@@ -84,7 +84,7 @@ end
 local function sortable(time: any): string
     local year, month, day, hour, min, sec, rest = string.match(
         tostring(time), "^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)%.?(.+)$")
-    local fraction, sign, hours, minutes = string.match(rest or "", "^(%d*)([Z+-])(%d*):?(%d*)$")
+    local fraction, sign, hours, minutes = string.match(rest or "", "^(%d*)([Z+-])(%d?%d?):?(%d?%d?)$")
     if year == nil or fraction == nil then
         error(`rex gave a status with an unknown time: {time}`, 0)
     end
@@ -122,8 +122,9 @@ local function parse(line: string): Report?
     inner = if type(inner) == "table" and type(inner.event) == "table" then inner.event.payload else nil
     if type(inner) ~= "table" or type(inner.payload) ~= "table" then
         return nil
-    elseif inner.name == "program_status_changed" and text(inner.payload.id) == nil then
-        return reported(inner.block_id, inner.payload.record)
+    elseif inner.name == "program_status_changed" then
+        local record = inner.payload.record
+        return if text(inner.payload.id) == nil and type(record) == "table" then reported(inner.block_id, record) else nil
     elseif inner.name == "child_exited" then
         local code = inner.payload.exit_code
         return exited(inner.block_id, if type(code) == "number" then code else nil)
@@ -231,9 +232,11 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
                     or report.time == state.time and report.text ~= state.text)
                 state.status = if new then report else nil
             end
-            state.since = os.clock()
         end
         checked = os.clock()
+        for _, state in known do
+            state.since = checked
+        end
         if ended ~= nil and next(present) ~= nil and checked - ended.since >= GRACE then
             error(ended.problem, 0)
         end
