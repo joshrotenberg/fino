@@ -164,6 +164,11 @@ impl LiveChild {
                 drain(&mut terminal, &mut Vec::new(), 0, 0);
             })
             .map_err(|error| io_error(self.operation, error));
+        // Nobody reads from here on. A child that could not be killed, as one
+        // of another user, would wait for that when it writes.
+        child.child.stdout.take();
+        child.child.stderr.take();
+        drop(terminal);
         let waited = child
             .wait()
             .map(|_| ())

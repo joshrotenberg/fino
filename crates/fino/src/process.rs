@@ -596,7 +596,6 @@ mod unix {
     const GROUP_TICK: Duration = Duration::from_millis(20);
     const KILL_PAUSE: Duration = Duration::from_millis(1);
     const KILL_ROUNDS: u32 = 250;
-    const EXIT_ROUNDS: u32 = 100;
 
     fn poll_interval(
         complete: bool,
@@ -633,7 +632,10 @@ mod unix {
     /// What becomes of terminal output that nobody has read.
     #[derive(Clone, Copy)]
     enum Unread {
+        /// Keep what a running program wrote, up to a limit.
         Keep,
+        /// Keep what is left of a program that is ending, so that it can.
+        KeepRest,
         Drop,
     }
 
@@ -662,13 +664,23 @@ mod unix {
             }
         }
 
+        fn keep_output(&self) {
+            if self.terminal.is_some() {
+                self.empty_terminal(if self.child.is_exiting() {
+                    Unread::KeepRest
+                } else {
+                    Unread::Keep
+                });
+            }
+        }
+
         fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
             let status = self.child.try_wait()?;
             if status.is_some() {
                 self.reaped = true;
                 self.child.stdin.take();
             } else {
-                self.empty_terminal(Unread::Keep);
+                self.keep_output();
             }
             Ok(status)
         }
@@ -685,25 +697,12 @@ mod unix {
             match kill_process_group(self.child.process(), signal) {
                 Ok(()) => Ok(true),
                 Err(rustix::io::Errno::SRCH) => Ok(false),
-                // macOS can reject a group signal when its only remaining
-                // member is a zombie. Try the group first while the PID is
-                // owned, then accept EPERM if the child has already exited.
-                Err(rustix::io::Errno::PERM) if self.exits_soon() => Ok(false),
+                // macOS rejects a group signal when nobody in the group can
+                // take it any more: the child has ended or is on its way out,
+                // and no other process is left.
+                Err(rustix::io::Errno::PERM) if self.child.is_exiting() => Ok(false),
                 Err(error) => Err(error),
             }
-        }
-
-        /// macOS already rejects a group signal while the child is on its way
-        /// out, a moment before the child can be waited for.
-        fn exits_soon(&self) -> bool {
-            for _ in 0..EXIT_ROUNDS {
-                if !matches!(self.has_exited(), Ok(false)) || cfg!(target_os = "linux") {
-                    break;
-                }
-                self.empty_terminal(Unread::Keep);
-                std::thread::sleep(KILL_PAUSE);
-            }
-            matches!(self.has_exited(), Ok(true))
         }
 
         /// Stop the whole group. With a grace period, SIGTERM comes first and

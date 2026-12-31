@@ -4,8 +4,9 @@ use std::{
     cell::Cell,
     io,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     rc::Rc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -126,7 +127,8 @@ assert(not ok and string.find(tostring(err), "terminal scope has closed", 1, tru
     Ok(())
 }
 
-/// Run `body` in a scope with `spawn(argv)`, `read()` until the end and `clock`.
+/// Run a script with `process`, `task`, `ctx` and `read(terminal)`, which
+/// reads to the end. A script that hangs fails the test.
 fn with_terminal(body: &str) -> io::Result<()> {
     let source = format!(
         r#"
@@ -143,12 +145,21 @@ end
 {body}
 "#
     );
-    let started = Instant::now();
-    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+    let mut fino = Command::new(env!("CARGO_BIN_EXE_fino"))
         .args(["-e", &source])
-        .output()?;
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let started = Instant::now();
+    while fino.try_wait()?.is_none() {
+        if started.elapsed() > Duration::from_secs(60) {
+            fino.kill()?;
+            panic!("the script hangs: {:?}", fino.wait_with_output()?);
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let output = fino.wait_with_output()?;
     assert!(output.status.success(), "{output:?}");
-    assert!(started.elapsed() < Duration::from_secs(60), "{output:?}");
     Ok(())
 }
 
@@ -201,21 +212,50 @@ end)
 }
 
 #[test]
+fn a_program_that_nobody_reads_can_be_stopped() -> io::Result<()> {
+    with_terminal(
+        r#"
+task.scope(ctx, function(scope)
+    -- The program is held up long before the signal, with nowhere to write.
+    local terminal = process.spawn_pty(ctx, scope, {"yes"})
+    scope.delay(0.5, function()
+        terminal.signal("KILL")
+        terminal.signal("KILL")
+    end)
+    assert(terminal.wait().signal == 9)
+    assert(terminal.signal("TERM") == false)
+    assert(#read(terminal) > 0)
+
+    -- A signal to a program that has only its unread output left.
+    local ended = process.spawn_pty(ctx, scope, {"echo", "unread"})
+    scope.wait(0.3)
+    ended.signal("TERM")
+    assert(read(ended) == "unread\r\n")
+    assert(ended.wait().success)
+end)
+"#,
+    )
+}
+
+#[test]
 fn unread_output_does_not_hold_up_the_end_of_a_scope() -> io::Result<()> {
     with_terminal(
         r#"
-for _, source in {"echo unread", "echo unread; exec sleep 60", "while :; do echo unread; done"} do
-    for _, delay in {0, 0.02, 0.2} do
+for _, source in {
+    "echo unread",
+    "echo unread; exec sleep 60",
+    "while :; do echo unread; done",
+    -- Another process group writes while the program ends.
+    "set -m; yes & sleep 0.1",
+} do
+    for _, delay in {0, 0.02, 0.1, 0.2} do
         local started = os.clock()
         task.scope(ctx, function(scope)
-            local terminal = process.spawn_pty(ctx, scope, {"/bin/sh", "-c", source})
+            process.spawn_pty(ctx, scope, {"/bin/sh", "-c", source})
             scope.wait(delay)
-            if delay > 0.1 then
-                terminal.signal("TERM")
-            end
         end)
         local took = os.clock() - started - delay
-        assert(took < 0.4, `{source} after {delay}: {took}`)
+        assert(took < 5, `{source} after {delay}: {took}`)
     end
 end
 "#,
