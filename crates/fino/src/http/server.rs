@@ -74,10 +74,10 @@ const COLLECT_CYCLES: u8 = 2;
 // ever running empty, and the script from ever parking. The unit tests hold
 // a batch for as long as a slow machine takes to fill the output limit.
 const TURN: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 5 });
-// How long after the first of them `accept` may look for new requests itself, instead
-// of parking the task. A client that waits for its answer before it sends
-// again often has the next request on its way by the time the queue is empty,
-// and parking costs more than looking.
+// How long after the first request of such a turn `accept` may look for new
+// ones itself, instead of parking the task. A client that waits for its
+// answer before it sends again often has the next request on its way by the
+// time the queue is empty, and parking costs more than looking.
 const LOOK_AHEAD: Duration = Duration::from_millis(1);
 const LINGER_TIMEOUT: Duration = Duration::from_secs(2);
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
@@ -262,11 +262,10 @@ struct State {
     /// others that will leave with it.
     finished: Vec<usize>,
     flush_requested: bool,
-    /// When `accept` handed out its first request since the loop's last
-    /// turn, and whether it now leaves the rest of the queue for the next.
     /// The scheduler's last turn of the loop, and when `accept` handed out
     /// the first request after it.
     turn: Option<(u64, Instant)>,
+    /// `accept` leaves the rest of the queue for the loop's next turn.
     paused: bool,
     /// Requests handed out since the queue was last empty.
     batch: usize,

@@ -1164,11 +1164,11 @@ local http = require("@fino/http")
 local task = require("@fino/task")
 local ctx = ...
 task.scope(ctx, function(scope)
-    for _ = 1, 50 do
+    for _ = 1, 100 do
         http.listen(ctx, scope).close()
     end
 end)
-for _ = 1, 50 do
+for _ = 1, 100 do
     task.scope(ctx, function(scope)
         http.listen(ctx, scope)
     end)
