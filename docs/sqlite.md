@@ -72,7 +72,7 @@ Release	[Run] every [test] before a release.
 
 - `db:execute` returns the rows of the table itself. The total of `tx:execute_many` also includes the internal tables of the index. A command such as `INSERT INTO notes (notes) VALUES ('rebuild')` counts as one row.
 - `RETURNING rowid` gives `-1`, as [SQLite documents](https://www.sqlite.org/lang_returning.html). Use `SELECT last_insert_rowid()`.
-- The modules read `PRAGMA data_version` and `PRAGMA page_size` for their own use, and Fino allows that. The same PRAGMAs, and the `pragma_` functions, are refused in the SQL of a script.
+- The modules read `PRAGMA data_version` and `PRAGMA page_size` for their own use, and Fino allows that. The same PRAGMAs, and the `pragma_` functions, are refused in the SQL of a script. After a statement that names `pragma_page_size`, R*Tree tables can no longer be created on that connection.
 - `SELECT optimize(t)` of FTS3 and FTS4 raises `authorization denied`, because it opens a savepoint. `INSERT INTO t (t) VALUES ('optimize')` does the same work.
 - The SQL function `fts3_tokenizer` is refused, because it takes a native address. The built-in tokenizers work.
 
