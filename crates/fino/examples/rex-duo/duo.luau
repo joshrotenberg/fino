@@ -62,9 +62,11 @@ task.scope(ctx, function(scope)
             end
             break
         end
-        busy[event.block] = false
         local name = names[event.block]
         local found = fs.metadata(ctx, answer(name)) ~= nil
+        if event.state ~= "blocked" then
+            busy[event.block] = false
+        end
         if event.state == "blocked" then
             io.write_line(ctx, `{name} needs you: {event.kind or "input"} {event.message or ""}`)
         elseif event.state == "exited" or found and event.state ~= "error" then

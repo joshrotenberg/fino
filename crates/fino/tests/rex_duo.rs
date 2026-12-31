@@ -173,6 +173,8 @@ rex report idle
 sleep 3
 rex report working
 echo "one bug" >.duo/claude-review.md
+rex report blocked permission "Run it?"
+sleep 3
 rex report idle
 sleep 3"#,
     );
@@ -186,7 +188,8 @@ sleep 3"#,
     assert_eq!(
         stdout.replace("codex: exited, and it wrote no answer\n", ""),
         "open in Rex: session:0001\nclaude: error, and not finished: Limit reached\n\
-         claude: done, and not finished\nclaude: idle\none bug\n\n"
+         claude: done, and not finished\n\
+         claude needs you: permission Run it?\nclaude: idle\none bug\n\n"
     );
 }
 
