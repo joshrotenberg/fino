@@ -1067,6 +1067,34 @@ fn the_direct_encoder_agrees_with_the_reference_on_luau_values() {
 }
 
 #[test]
+fn the_reference_encoder_bounds_the_keys_it_copies() {
+    let harness = Harness::new();
+    let encode = |source: String| {
+        let value: Value = harness.lua.load(source).eval().unwrap();
+        reference_encode(&harness.lua, &harness.marks, value)
+    };
+    // Every level has a key of 15 MiB that sorts after the one that leads
+    // down. Copying the keys of all levels would reach the function.
+    let error = encode(
+        "local key = string.rep('k', 15 * 1024 * 1024)
+        local value = {a = print}
+        for _ = 1, 100 do value = {a = value, [key] = 1} end
+        return value"
+            .to_owned(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "runtime error: json.encode: encoded document exceeds 16 MiB"
+    );
+
+    // The bound rejects nothing that fits: `{"k":1}` with a longer key.
+    let full = |length: usize| format!("return {{[string.rep('k', {length})] = 1}}");
+    assert_eq!(encode(full(MAX_BYTES - 6)).unwrap().len(), MAX_BYTES);
+    assert!(encode(full(MAX_BYTES - 5)).is_err());
+}
+
+#[test]
 fn decoded_tables_use_the_memory_the_reference_tables_use() {
     let numbers: Vec<String> = (0..5000).map(|index| format!("{index}.5")).collect();
     let fields: Vec<String> = (0..700)

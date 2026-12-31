@@ -123,4 +123,4 @@ print(json.encode(json.decode("[null,{},[],false]")))
 
 Objects use UTF-8 string keys and arrays use dense indices starting at 1. The encoder rejects cycles, holes, mixed table keys, invalid UTF-8, and unsupported values. Numbers must be finite. An integer must be within ±9,007,199,254,740,991. A number with a fraction or an exponent, such as `1e22`, uses ordinary floating-point precision at any size. A whole Luau number beyond that range encodes with a fraction or an exponent.
 
-Each operation handles one complete document, up to 16 MiB and 127 nested containers. The checker treats decoded data as `unknown`. Syntax and data errors raise runtime errors. Duplicate object keys use the last value when decoding, and encoded object key order is unspecified. [JSON tests](../../crates/fino/tests/json.rs)
+Each operation handles one complete document, up to 16 MiB and 127 nested containers. The checker treats decoded data as `unknown`. Syntax and data errors raise runtime errors. Duplicate object keys use the last value when decoding, and encoding sorts the keys of each object. [JSON tests](../../crates/fino/tests/json.rs)
