@@ -51,9 +51,15 @@ local function text(value, expected)
     assert(yaml.decode(yaml.encode(value)) == value)
     assert(yaml.decode(yaml.encode({{[value] = value}}))[value] == value)
 end
-local function fails(value, expected)
+local function problem(value)
     local ok, message = pcall(yaml.encode, value)
-    if ok or tostring(message) ~= `yaml.encode: {{expected}}` then
+    assert(not ok, "expected an error")
+    -- Only the fino command leaves out the prefix and the traceback.
+    return (string.gsub(string.match(tostring(message), "[^\n]+"), "^runtime error: ", ""))
+end
+local function fails(value, expected)
+    local message = problem(value)
+    if message ~= `yaml.encode: {{expected}}` then
         error(`expected {{expected}}, got {{message}}`, 2)
     end
 end
@@ -235,19 +241,16 @@ local function nested(depth)
     return value
 end
 assert(yaml.encode(yaml.decode(yaml.encode(nested(64)))) == yaml.encode(nested(64)))
-local ok, message = pcall(yaml.encode, nested(65))
-assert(not ok and string.find(tostring(message), "nesting exceeds 64 collections", 1, true))
+assert(string.find(problem(nested(65)), "]: nesting exceeds 64 collections", 1, true))
 
 local half = string.rep("a", 2 ^ 23)
 assert(#yaml.encode({half, string.rep("a", 2 ^ 23 - 6)}) == 2 ^ 24)
 local limit = "yaml.encode: document exceeds 16 MiB"
 for _, value in {{half, half}, string.rep("\0", 2 ^ 22), string.rep("a", 2 ^ 24)} do
-    local done, problem = pcall(yaml.encode, value)
-    assert(not done and tostring(problem) == limit, tostring(problem))
+    assert(problem(value) == limit)
 end
 local many = table.create(3000000, {})
-local done, problem = pcall(yaml.encode, many)
-assert(not done and tostring(problem) == "yaml.encode: document has more than 3000000 lists, maps and keys")
+assert(problem(many) == "yaml.encode: document has more than 3000000 lists, maps and keys")
 table.remove(many)
 assert(#yaml.encode(many) == 2999999 * 5)
 -- Shared tables are written again each time, so this would never end.
@@ -255,7 +258,6 @@ local twice = {1}
 for _ = 1, 60 do
     twice = {twice, twice}
 end
-local done, problem = pcall(yaml.encode, twice)
-assert(not done and tostring(problem) == limit, tostring(problem))
+assert(problem(twice) == limit)
 "#);
 }

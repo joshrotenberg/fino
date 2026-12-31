@@ -253,10 +253,13 @@ fn number(value: f64) -> String {
 fn is_plain(text: &str) -> bool {
     let mut chars = text.chars();
     let starts_plain = match chars.next() {
-        // `./build` and `.github`, but not `.5` or `...`.
-        Some('.') => chars
-            .next()
-            .is_some_and(|next| next.is_alphabetic() || next == '/'),
+        // `./build`, `../build` and `.github`, but not `.5` or `...`.
+        Some('.') => {
+            text.starts_with("../")
+                || chars
+                    .next()
+                    .is_some_and(|next| next.is_alphabetic() || next == '/')
+        }
         // A digit or sign can start a number, a date, a time or a list item.
         // The others here have a meaning at the start of a value.
         Some(first) => !first.is_ascii_digit() && !"+-?:,[]{}#&*!|>'\"%@`=<~ ".contains(first),

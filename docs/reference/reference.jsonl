@@ -164,6 +164,8 @@
 {"name":"toml.InputValue","kind":"type","summary":"Any value that can appear inside a document passed to `toml.encode`.","type":"boolean | number | string | DateTime | {read [number]: InputValue} | Input","types":["toml.DateTime","toml.Input"]}
 {"name":"toml.DateTime","kind":"type","summary":"A date or time from `toml.datetime`.","members":[{"name":"text","summary":"the text passed to `toml.datetime`. It cannot be changed.","type":"string","optional":false,"read_only":true}],"types":[]}
 {"name":"yaml.decode","kind":"function","signature":"yaml.decode(text: string): Value","summary":"Parses one YAML document and returns its value.","params":[{"name":"text","type":"string","optional":false}],"returns":"Value","types":["yaml.Value"]}
+{"name":"yaml.encode","kind":"function","signature":"yaml.encode(value: unknown): string","summary":"Returns `value` as YAML text that ends with a line break.","params":[{"name":"value","type":"unknown","optional":false}],"returns":"string","types":[]}
+{"name":"yaml.array","kind":"function","signature":"yaml.array<T>(values: {T}?): {T}","summary":"Returns a copy of `values` that always encodes as a list.","params":[{"name":"values","type":"{T}?","optional":true}],"returns":"{T}","types":[]}
 {"name":"yaml.null","kind":"value","signature":"yaml.null: Null","summary":"Stands for YAML null.","type":"Null","types":["yaml.Null"]}
 {"name":"yaml.Value","kind":"type","summary":"Any value that `yaml.decode` can return.","type":"boolean | number | string | Null | {Value} | Mapping","types":["yaml.Null","yaml.Mapping"]}
 {"name":"yaml.Null","kind":"type","summary":"The type of `yaml.null`.","members":[{"name":"kind","summary":"always `\"null\"`.","type":"\"null\"","optional":false,"read_only":true}],"types":[]}
