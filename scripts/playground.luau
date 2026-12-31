@@ -1,7 +1,8 @@
 --!strict
 -- Build and check the browser playground. CONTRIBUTING.md lists what it needs.
--- Usage: fino scripts/playground.luau build | samples | install SITE
+-- Usage: fino scripts/playground.luau build | notices | samples | install SITE
 --   build         compile the module into target/playground/dist
+--   notices       check the third-party notices against the built module
 --   samples       run the samples of the documentation in it, and list the
 --                 ones that work in target/playground/site.json for the site
 --   install SITE  copy the module into a built site
@@ -40,11 +41,17 @@ local ONLY_TESTS: {[string]: boolean} = {["cli.mjs"] = true, ["browser-test.mjs"
 -- The directory that the pages show in error messages, also in `worker.mjs`.
 local SHOWN = "/home/ada/demo"
 local AT_ONCE = 4
+local BUILT = `target/{TARGET}/release`
+-- The parts of each library in the module, for the notices.
+local LINK_MAP = `{BUILT}/fino_playground.map`
+local NOTICES = "THIRD-PARTY-NOTICES.txt"
 
 local function build()
     local result = process.run(ctx, {
-        "cargo", "build", "--locked", "--release", "--manifest-path", "crates/fino-playground/Cargo.toml",
+        "cargo", "rustc", "--locked", "--release", "--manifest-path", "crates/fino-playground/Cargo.toml",
         "--target-dir", "target", "--target", TARGET,
+        -- The linker runs in the directory of the crate.
+        "--", "-C", `link-arg=-Wl,-Map=../../{LINK_MAP}`,
     }, {stdout = "inherit", stderr = "inherit"})
     if not result.success then
         process.exit(ctx, 1, "the build failed")
@@ -53,11 +60,33 @@ local function build()
         fs.rmdir(ctx, DIST, {recursive = true})
     end
     fs.mkdir(ctx, DIST, {parents = true})
-    local built = `target/{TARGET}/release`
-    fs.copy_file(ctx, `{built}/fino-playground.js`, `{DIST}/fino-playground.js`)
-    fs.copy_file(ctx, `{built}/fino_playground.wasm`, `{DIST}/fino_playground.wasm`)
+    fs.copy_file(ctx, `{BUILT}/fino-playground.js`, `{DIST}/fino-playground.js`)
+    fs.copy_file(ctx, `{BUILT}/fino_playground.wasm`, `{DIST}/fino_playground.wasm`)
     for _, entry in fs.list(ctx, WEB) do
         fs.copy_file(ctx, `{WEB}/{entry.name}`, `{DIST}/{entry.name}`)
+    end
+end
+
+--- Generates the notices again from the lock file, the link map and the SDK, and
+--- compares them with the text that the site serves.
+local function check_notices()
+    local approved, fresh = `{WEB}/{NOTICES}`, `{OUT}/{NOTICES}`
+    local generated = process.shell(ctx, [[
+        set -e
+        cargo fetch --locked --manifest-path crates/fino-playground/Cargo.toml
+        python3 release/notice-draft/playground.py \
+            --toolchain "$(rustc +1.100.1 --print sysroot)" \
+            --registry-cache "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/index.crates.io-* \
+            --emscripten "$(dirname "$(command -v emcc)")" \
+            --map "$1" --out "$2"
+    ]], {LINK_MAP, fresh}, {stdout = "inherit", stderr = "inherit"})
+    if not generated.success then
+        process.exit(ctx, 1, "the notices were not generated")
+    end
+    if fs.read(ctx, approved) ~= fs.read(ctx, fresh) then
+        -- The numbers of the texts move with every change.
+        process.shell(ctx, [[diff -I '^  Texts: ' -I '^Text [0-9]*$' "$1" "$2" | head -n 40]], {approved, fresh}, {stdout = "inherit", stderr = "inherit"})
+        process.exit(ctx, 1, `{approved} is out of date. {fresh} is the text to review and approve in its place`)
     end
 end
 
@@ -263,10 +292,12 @@ end
 local command, site = argv[1], argv[2]
 if command == "build" and #argv == 1 then
     build()
+elseif command == "notices" and #argv == 1 then
+    check_notices()
 elseif command == "samples" and #argv == 1 then
     run_samples()
 elseif command == "install" and #argv == 2 then
     install(site)
 else
-    process.exit(ctx, 2, "usage: fino scripts/playground.luau build | samples | install SITE")
+    process.exit(ctx, 2, "usage: fino scripts/playground.luau build | notices | samples | install SITE")
 end

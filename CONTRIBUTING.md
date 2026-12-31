@@ -101,16 +101,19 @@ A push to `main` deploys the site to GitHub Pages with [pages.yml](.github/workf
 
 ### The playground
 
-The [playground](docs/playground.md) and the Run buttons need the WebAssembly build. Without it the site builds as before and has no buttons. It takes the Rust target `wasm32-unknown-emscripten`, Node, and [Emscripten 4.0.23](.github/actions/emsdk/action.yml) with `emcc` on `PATH`.
+The [playground](docs/playground.md) and the Run buttons need the WebAssembly build. Without it the site builds as before and has no buttons. It takes the Rust target `wasm32-unknown-emscripten`, Node, and [Emscripten 4.0.23](.github/actions/emsdk/action.yml) with `emcc` on `PATH`. The notices need Python 3.11 and the Rust toolchain `1.100.1`.
 
 ```sh
 rustup target add wasm32-unknown-emscripten
 fino scripts/playground.luau build
+fino scripts/playground.luau notices
 cargo test --locked --manifest-path crates/fino-playground/Cargo.toml --target-dir target -- --include-ignored --nocapture
 fino scripts/playground.luau samples
 mdbook build site
 fino scripts/playground.luau install target/site
 ```
+
+`notices` generates the [third-party notices of the module](crates/fino-playground/web/THIRD-PARTY-NOTICES.txt) again and fails when they differ from the file, which the playground page links to. A changed text needs a new approval by the maintainer. [How the notices are made](release/notice-draft/README.md#the-browser-playground)
 
 `samples` runs the samples of the pages in the module. One gets a button when it ends with the status and the output that its page shows, or the output of the `fino` command, and prints something. No list is kept by hand. The [browser test](crates/fino-playground/web/browser-test.mjs) then presses every button. It needs Chrome and Playwright, which [playground.yml](.github/workflows/playground.yml) installs. That workflow runs when one of the files involved changes, and it is not a required check.
 

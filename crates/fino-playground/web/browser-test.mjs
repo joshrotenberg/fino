@@ -15,7 +15,7 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? 'p
 
 const types = {
   '.css': 'text/css', '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
-  '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm', '.woff2': 'font/woff2',
 };
 const packed = new Map();
 let requests = [];
@@ -157,6 +157,13 @@ const checks = {
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Check');
     await page.keyboard.press('Enter');
     assert.match(await settled(page.locator('#fino-playground')), /^No problems/);
+  },
+
+  async 'links to the licenses of the module'() {
+    const page = await open(await newPage(), 'playground.html');
+    await page.click('a:text-is("Licenses of the code in the playground")');
+    assert.equal(page.url(), `${base}${directory}/THIRD-PARTY-NOTICES.txt`);
+    assert.match(await page.textContent('body'), /^THIRD-PARTY NOTICES\n/);
   },
 
   async 'says so when WebAssembly is missing'() {

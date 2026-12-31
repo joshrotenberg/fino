@@ -33,6 +33,8 @@ RUST_ARCHIVES = {
 }
 AUDITED_REVISION = "1baf864b748154f34475f287b2e5d98dc124983f"
 LOCK_SHA256 = "d4dfc1ce5606aea00c96db8cc6bd4986ee81f92653175662bb8fa8886c8ac224"
+# The Cargo package to describe and the arguments that select it.
+RELEASE = ("fino", ["--features", "mcp,sqlite"])
 TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu"}
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NOTICE = re.compile(r"^(?:licen[cs]es?|notices?|copyrights?|copying|unlicense|authors)(?:$|[._-])", re.I)
@@ -111,7 +113,20 @@ def verify_own_native_sources(inputs):
             raise ValueError(f"third-party terms in {path.relative_to(ROOT)}: add a notice entry for them")
 
 
-def cargo_graph(cargo, target, env, locked):
+def pinned_toolchain(toolchain):
+    """Return the Cargo path, the environment for it and the host of the pinned Rust release."""
+    cargo = toolchain / "bin/cargo"
+    env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_TERM_COLOR="never",
+               RUSTC=str(toolchain / "bin/rustc"))
+    version = run([env["RUSTC"], "-vV"], env).splitlines()
+    if not {f"release: {RUST_VERSION}", f"commit-hash: {RUST_COMMIT}"} <= set(version):
+        raise ValueError("expected the pinned Rust 1.100.1 compiler")
+    host_triple = next(line.removeprefix("host: ") for line in version if line.startswith("host: "))
+    return cargo, env, host_triple
+
+
+def cargo_graph(cargo, target, host_triple, env, locked, build):
+    root, selection = build
     queries = {
         "target-normal": "normal,no-proc-macro",
         "normal-with-macros": "normal",
@@ -120,16 +135,17 @@ def cargo_graph(cargo, target, env, locked):
         "with-dev": "normal,build,dev",
     }
     metadata = json.loads(run([cargo, "metadata", "--format-version", "1", "--locked", "--offline",
-                               "--features", "mcp,sqlite", "--filter-platform", target], env))
+                               *selection, "--filter-platform", target,
+                               # Build scripts can need packages that the target does not.
+                               "--filter-platform", host_triple], env))
     resolved = defaultdict(list)
     for item in metadata["packages"]:
         resolved[item["name"], item["version"]].append(item)
     trees = {}
     release_features = defaultdict(set)
     for name, edges in queries.items():
-        tree = run([cargo, "tree", "--locked", "--offline", "-p", "fino", "--features",
-                    "mcp,sqlite", "--target", target, "-e", edges, "--prefix", "none",
-                    "--format", "{p} [{f}]"], env)
+        tree = run([cargo, "tree", "--locked", "--offline", "-p", root, *selection,
+                    "--target", target, "-e", edges, "--prefix", "none", "--format", "{p} [{f}]"], env)
         keys = set()
         for line in tree.splitlines():
             identity, marker, features = line.removesuffix(" (*)").rpartition(" [")
@@ -153,7 +169,8 @@ def cargo_graph(cargo, target, env, locked):
         if len(candidates) != 1 or candidates[0]["source"] != locked[key].get("source"):
             raise ValueError(f"resolved source differs from Cargo.lock for {key[0]} {key[1]}")
         manifest = Path(candidates[0]["manifest_path"])
-        if candidates[0]["source"] is None and manifest != ROOT / "crates/fino/Cargo.toml":
+        if candidates[0]["source"] is None and (
+                key[0] not in ("fino", root) or manifest != ROOT / "crates" / key[0] / "Cargo.toml"):
             raise ValueError(f"unexpected workspace source for {key[0]} {key[1]}")
         roots[key] = manifest.parent
     return trees, queries, roots, release_features
@@ -265,6 +282,14 @@ def source_headers(data, *, assembly=False):
             first = text.count("\n", 0, start) + 1
             byte_start = len(text[:start].encode("utf-8", errors="surrogateescape"))
             yield raw, [first, first + block.rstrip("\n").count("\n")], [byte_start, byte_start + len(raw)]
+
+
+def load_inputs():
+    inputs = json.loads((HERE / "inputs.json").read_bytes())
+    for entry in inputs["workspace"].values():
+        verify_native_sources(entry["checkout_inputs"])
+    verify_own_native_sources(inputs)
+    return inputs
 
 
 def load_curated_texts():
@@ -478,7 +503,11 @@ def ranges(numbers):
     return ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in spans)
 
 
-def proposed_notices(stem, draft):
+EXECUTABLE = [f"The Fino {FINO_VERSION} executable for {{stem}} contains or was built with the third-party",
+              "components below. Fino's own license is in LICENSE, LICENSE-MIT and LICENSE-APACHE."]
+
+
+def proposed_notices(stem, draft, subject=EXECUTABLE):
     """Render the text to approve. It holds nothing that differs between generating hosts or revisions."""
     order, components = {}, []
     for key, row in sorted(draft.components.items()):
@@ -498,8 +527,7 @@ def proposed_notices(stem, draft):
         components.extend([f"  Texts: {ranges(numbers)}", ""])
     parts = ["\n".join([
         "THIRD-PARTY NOTICES", "",
-        f"The Fino {FINO_VERSION} executable for {stem} contains or was built with the third-party",
-        "components below. Fino's own license is in LICENSE, LICENSE-MIT and LICENSE-APACHE.", "",
+        *(line.format(stem=stem) for line in subject), "",
         "Each component names the numbered texts that apply to it. The texts follow the list",
         "and are copied unchanged from the named sources, except that the report of the Rust",
         "standard library is converted from HTML.", "", *components]).encode()]
@@ -569,6 +597,75 @@ def report(notices, draft):
     print()
 
 
+def collect_target(stem, target, build, cargo, env, toolchain, host_triple, registry_cache,
+                   locked, inputs, curated_texts, packages):
+    """Collect the components of one build. `packages` keeps the verified archives between calls."""
+    trees, queries, roots, release_features = cargo_graph(cargo, target, host_triple, env, locked, build)
+    for key, selection in inputs["packages"].items():
+        if "required_release_features" in selection:
+            actual = release_features.get(key, set())
+            if actual != {tuple(sorted(selection["required_release_features"]))}:
+                raise ValueError(f"release features differ from the audited set for "
+                                 f"{key} on {target}: {sorted(actual)}")
+    draft = Draft()
+    for key in sorted(trees["with-dev"]):
+        row = locked[key]
+        if "source" not in row:
+            if key[0] not in ("fino", build[0]):
+                raise ValueError(f"unexpected workspace member in notice scope: {key}")
+            continue
+        package_key = f"{key[0]}-{key[1]}"
+        if package_key not in packages:
+            packages[package_key] = Package(row, registry_cache, roots[key])
+        elif packages[package_key].resolved_root != roots[key]:
+            raise ValueError(f"resolved source directory varies by target for {package_key}")
+    for key in sorted(trees["with-dev"]):
+        if "source" not in locked[key]:
+            continue
+        package = packages[f"{key[0]}-{key[1]}"]
+        curated = inputs["packages"].get(package.key, {})
+        scopes = [name for name, nodes in trees.items() if key in nodes]
+        if key not in trees["release"]:
+            role = "dev-only"
+        elif "role" in curated:
+            role = curated["role"]
+        elif package.manifest.get("lib", {}).get("proc-macro", False):
+            role = "host-proc-macro"
+        elif key in trees["target-normal"]:
+            role = "target-normal"
+        elif key not in trees["normal-build-without-macros"]:
+            role = "proc-macro-path-only"
+        else:
+            role = "build-path-only"
+        collect_package(draft, package, role, scopes, curated, packages,
+                        curated_texts.get(package.key, []), target, release_features[package.key])
+    for key, entry in sorted(inputs["workspace"].items()):
+        component = draft.component(key, entry["version"], "native-input",
+                                    entry["source_url"], entry["source_sha256"],
+                                    declared_license=entry["license"], context=entry["context"],
+                                    reader_note=entry["reader_note"])
+        component["checkout_inputs"] = entry["checkout_inputs"]
+        for path, notice in entry["notices"].items():
+            checksum = notice["sha256"]
+            data = pinned_checkout_bytes(ROOT / path, checksum)
+            source = dict(path=path, sha256=checksum,
+                          source_url=f"https://github.com/joshrotenberg/fino/blob/{AUDITED_REVISION}/{path}")
+            lines = notice.get("lines")
+            if lines:
+                data = source_excerpt(data, lines)
+            draft.add_text(component, "vendored notice", source, data, include=True, lines=lines)
+    for key, entry in sorted(inputs["linked_archives"].items()):
+        if stem in entry["targets"]:
+            component = draft.component(key, entry["version"], "native-input", entry["source_url"],
+                                        None, declared_license=entry["license"],
+                                        context=entry["context"], reader_note=entry["reader_note"])
+            for text, data in curated_texts[key]:
+                draft.add_text(component, text["kind"], text, data, include=True)
+    collect_rust(draft, toolchain, target, host_triple, inputs["rust_report_sha256"],
+                 curated_texts["rust-standard-library"])
+    return draft, queries
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", required=True, type=Path, help="installed Rust 1.100.1 root")
@@ -581,91 +678,21 @@ def main():
     if args.out.exists() or args.out.is_symlink():
         parser.error("output directory already exists")
     toolchain = args.toolchain.resolve()
-    cargo = toolchain / "bin/cargo"
-    env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_TERM_COLOR="never",
-               RUSTC=str(toolchain / "bin/rustc"))
     try:
-        version = run([env["RUSTC"], "-vV"], env).splitlines()
-        if not {f"release: {RUST_VERSION}", f"commit-hash: {RUST_COMMIT}"} <= set(version):
-            raise ValueError("expected the pinned Rust 1.100.1 compiler")
-        host_triple = next(line.removeprefix("host: ") for line in version if line.startswith("host: "))
+        cargo, env, host_triple = pinned_toolchain(toolchain)
         checkout = {
             "revision": run(["git", "rev-parse", "HEAD"], env),
             "dirty": bool(run(["git", "status", "--porcelain=v1", "--untracked-files=normal"], env)),
         }
         lock = pinned_checkout_bytes(ROOT / "Cargo.lock", LOCK_SHA256)
         locked = {(p["name"], p["version"]): p for p in tomllib.loads(lock.decode())["package"]}
-        inputs = json.loads((HERE / "inputs.json").read_bytes())
-        for entry in inputs["workspace"].values():
-            verify_native_sources(entry["checkout_inputs"])
-        verify_own_native_sources(inputs)
+        inputs = load_inputs()
         curated_texts = load_curated_texts()
         packages = {}
         results = {}
         for stem, target in TARGETS.items():
-            trees, queries, roots, release_features = cargo_graph(cargo, target, env, locked)
-            for key, selection in inputs["packages"].items():
-                if "required_release_features" in selection:
-                    actual = release_features.get(key, set())
-                    if actual != {tuple(sorted(selection["required_release_features"]))}:
-                        raise ValueError(f"release features differ from the audited set for "
-                                         f"{key} on {target}: {sorted(actual)}")
-            draft = Draft()
-            for key in sorted(trees["with-dev"]):
-                row = locked[key]
-                if "source" not in row:
-                    if key[0] != "fino":
-                        raise ValueError(f"unexpected workspace member in notice scope: {key}")
-                    continue
-                package_key = f"{key[0]}-{key[1]}"
-                if package_key not in packages:
-                    packages[package_key] = Package(row, args.registry_cache, roots[key])
-                elif packages[package_key].resolved_root != roots[key]:
-                    raise ValueError(f"resolved source directory varies by target for {package_key}")
-            for key in sorted(trees["with-dev"]):
-                if "source" not in locked[key]:
-                    continue
-                package = packages[f"{key[0]}-{key[1]}"]
-                curated = inputs["packages"].get(package.key, {})
-                scopes = [name for name, nodes in trees.items() if key in nodes]
-                if key not in trees["release"]:
-                    role = "dev-only"
-                elif "role" in curated:
-                    role = curated["role"]
-                elif package.manifest.get("lib", {}).get("proc-macro", False):
-                    role = "host-proc-macro"
-                elif key in trees["target-normal"]:
-                    role = "target-normal"
-                elif key not in trees["normal-build-without-macros"]:
-                    role = "proc-macro-path-only"
-                else:
-                    role = "build-path-only"
-                collect_package(draft, package, role, scopes, curated, packages,
-                                curated_texts.get(package.key, []), target, release_features[package.key])
-            for key, entry in sorted(inputs["workspace"].items()):
-                component = draft.component(key, entry["version"], "native-input",
-                                            entry["source_url"], entry["source_sha256"],
-                                            declared_license=entry["license"], context=entry["context"],
-                                            reader_note=entry["reader_note"])
-                component["checkout_inputs"] = entry["checkout_inputs"]
-                for path, notice in entry["notices"].items():
-                    checksum = notice["sha256"]
-                    data = pinned_checkout_bytes(ROOT / path, checksum)
-                    source = dict(path=path, sha256=checksum,
-                                  source_url=f"https://github.com/joshrotenberg/fino/blob/{AUDITED_REVISION}/{path}")
-                    lines = notice.get("lines")
-                    if lines:
-                        data = source_excerpt(data, lines)
-                    draft.add_text(component, "vendored notice", source, data, include=True, lines=lines)
-            for key, entry in sorted(inputs["linked_archives"].items()):
-                if stem in entry["targets"]:
-                    component = draft.component(key, entry["version"], "native-input", entry["source_url"],
-                                                None, declared_license=entry["license"],
-                                                context=entry["context"], reader_note=entry["reader_note"])
-                    for text, data in curated_texts[key]:
-                        draft.add_text(component, text["kind"], text, data, include=True)
-            collect_rust(draft, toolchain, target, host_triple, inputs["rust_report_sha256"],
-                         curated_texts["rust-standard-library"])
+            draft, queries = collect_target(stem, target, RELEASE, cargo, env, toolchain, host_triple,
+                                            args.registry_cache, locked, inputs, curated_texts, packages)
             results[stem] = (target, draft, queries)
         unmapped = (curated_texts.keys() | inputs["packages"].keys()) - {
             key for _, draft, _ in results.values() for key in draft.components

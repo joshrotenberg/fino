@@ -10,6 +10,7 @@ on:
       - crates/fino/**
       - crates/fino-playground/**
       - docs/**
+      - release/notice-draft/**
       - scripts/doc-samples.luau
       - scripts/playground.luau
       - scripts/site.luau
@@ -51,6 +52,7 @@ jobs:
       - run: cargo fmt --manifest-path crates/fino-playground/Cargo.toml -- --check
       - run: cargo clippy --locked --manifest-path crates/fino-playground/Cargo.toml --target-dir target --all-targets -- -D warnings
       - run: fino scripts/playground.luau build
+      - run: fino scripts/playground.luau notices
       - run: cargo test --locked --manifest-path crates/fino-playground/Cargo.toml --target-dir target -- --include-ignored --nocapture
       - run: fino scripts/playground.luau samples
       - run: mdbook build site

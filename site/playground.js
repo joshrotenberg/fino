@@ -192,6 +192,10 @@
       source,
       element('p', { id: 'fino-keys', className: 'fino-keys', textContent: 'Ctrl+Enter runs the script and Ctrl+Shift+Enter checks it. On a Mac, use Command.' }),
       ...view.parts,
+      element('p', {}, element('a', {
+        href: `${path_to_root}${directory}/THIRD-PARTY-NOTICES.txt`,
+        textContent: 'Licenses of the code in the playground',
+      })),
     );
   }
 

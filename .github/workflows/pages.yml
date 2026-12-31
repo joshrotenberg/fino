@@ -72,14 +72,35 @@ jobs:
           save-if: false
       - run: cargo install --locked mdbook@0.5.4
       - run: cargo build --locked -p fino --bin fino --features mcp,sqlite
-      - uses: ./.github/actions/emsdk
-      - name: Build the site and its playground
+      # Without the playground the documentation is still published.
+      - id: emsdk
+        uses: ./.github/actions/emsdk
+        continue-on-error: true
+        timeout-minutes: 10
+      - id: playground
+        name: Build the playground
+        if: steps.emsdk.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
         run: |
           export PATH="$PWD/target/debug:$PATH"
           fino scripts/playground.luau build
+          fino scripts/playground.luau notices
           fino scripts/playground.luau samples
-          mdbook build site
-          fino scripts/playground.luau install target/site
+      - name: Build the site
+        env:
+          PLAYGROUND: ${{ steps.playground.outcome }}
+        run: |
+          export PATH="$PWD/target/debug:$PATH"
+          if [ "$PLAYGROUND" = success ]; then
+            mdbook build site
+            fino scripts/playground.luau install target/site
+          else
+            rm -rf target/playground
+            mdbook build site
+            echo "::warning::The playground did not build, so the site has no Run buttons."
+            echo "The playground did not build, so the site has no Run buttons." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: target/site
