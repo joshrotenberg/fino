@@ -285,14 +285,19 @@ mod exec {
     use std::{
         collections::BTreeMap,
         env,
-        ffi::{CStr, CString, OsStr, c_char},
+        ffi::{CStr, CString, OsStr, OsString, c_char},
         io,
         os::unix::ffi::{OsStrExt, OsStringExt},
         path::{Path, PathBuf},
         process::Command,
         ptr,
-        sync::atomic::{AtomicPtr, Ordering},
+        sync::{
+            OnceLock,
+            atomic::{AtomicPtr, Ordering},
+        },
     };
+
+    use super::super::guard;
 
     pub(super) const SHELL: &CStr = c"/bin/sh";
 
@@ -307,7 +312,36 @@ mod exec {
         /// script without a `#!` line runs with all of it, and everything
         /// else from the second pointer on, which holds `argv[0]`.
         pub(super) arguments: Strings,
-        pub(super) environment: Strings,
+        pub(super) environment: Environment,
+    }
+
+    pub(super) enum Environment {
+        Shared(&'static Strings),
+        Own(Strings),
+    }
+
+    impl Environment {
+        /// The environment of a child that changes nothing in it. Copying it
+        /// takes longer the more variables there are, so `fino` does that once.
+        /// A Rust host can change its environment between two children.
+        fn inherited() -> io::Result<Self> {
+            static COPY: OnceLock<Strings> = OnceLock::new();
+            if !guard::is_program() {
+                return strings(env::vars_os()).map(Self::Own);
+            }
+            if let Some(copy) = COPY.get() {
+                return Ok(Self::Shared(copy));
+            }
+            let copy = strings(env::vars_os())?;
+            Ok(Self::Shared(COPY.get_or_init(|| copy)))
+        }
+
+        pub(super) fn as_ptr(&self) -> *const *const c_char {
+            match self {
+                Self::Shared(strings) => strings.as_ptr(),
+                Self::Own(strings) => strings.as_ptr(),
+            }
+        }
     }
 
     /// Owned strings with the null-terminated pointer array that exec reads.
@@ -353,42 +387,44 @@ mod exec {
         Ok(CString::new(value.as_bytes())?)
     }
 
+    fn strings(environment: impl Iterator<Item = (OsString, OsString)>) -> io::Result<Strings> {
+        environment
+            .map(|(key, value)| {
+                let mut entry = key.into_vec();
+                entry.push(b'=');
+                entry.extend(value.into_vec());
+                Ok(CString::new(entry)?)
+            })
+            .collect::<io::Result<_>>()
+            .map(Strings::new)
+    }
+
     impl Exec {
         pub(super) fn new(command: &Command, name: &OsStr) -> io::Result<Self> {
-            let mut environment: Vec<_> = env::vars_os().collect();
-            if command.get_envs().len() > 0 {
-                let mut changed: BTreeMap<_, _> = environment.into_iter().collect();
+            let (environment, path) = if command.get_envs().len() == 0 {
+                (Environment::inherited()?, env::var_os("PATH"))
+            } else {
+                let mut changed: BTreeMap<_, _> = env::vars_os().collect();
                 for (key, value) in command.get_envs() {
                     match value {
                         Some(value) => changed.insert(key.to_owned(), value.to_owned()),
                         None => changed.remove(key),
                     };
                 }
-                environment = changed.into_iter().collect();
-            }
+                let path = changed.get(OsStr::new("PATH")).cloned();
+                (Environment::Own(strings(changed.into_iter())?), path)
+            };
             let program = command.get_program();
             let programs = if program.as_bytes().contains(&b'/') {
                 vec![text(program)?]
             } else {
-                let path = environment
-                    .iter()
-                    .find(|(key, _)| key == "PATH")
-                    .map_or(OsStr::new(DEFAULT_PATH), |(_, path)| path);
+                let path = path.as_deref().unwrap_or(OsStr::new(DEFAULT_PATH));
                 candidates(program, path, command.get_current_dir())?
             };
             let arguments = [OsStr::from_bytes(SHELL.to_bytes()), name]
                 .into_iter()
                 .chain(command.get_args())
                 .map(text)
-                .collect::<io::Result<_>>()?;
-            let environment = environment
-                .into_iter()
-                .map(|(key, value)| {
-                    let mut entry = key.into_vec();
-                    entry.push(b'=');
-                    entry.extend(value.into_vec());
-                    Ok(CString::new(entry)?)
-                })
                 .collect::<io::Result<_>>()?;
             Ok(Self {
                 programs,
@@ -397,7 +433,7 @@ mod exec {
                     .map(|path| text(path.as_os_str()))
                     .transpose()?,
                 arguments: Strings::new(arguments),
-                environment: Strings::new(environment),
+                environment,
             })
         }
     }
