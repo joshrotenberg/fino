@@ -735,6 +735,10 @@ mod unix {
             let exited = !matches!(self.has_exited(), Ok(false));
             // A shell ends at once, while its program cleans up.
             if left.is_zero() || exited && !group_is_running(self.child.process()) {
+                // Other stages of a pipeline can take longer. Do not look at
+                // this one again.
+                self.asked = None;
+                self.grace = Duration::ZERO;
                 return None;
             }
             self.child.asked(left);
