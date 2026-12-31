@@ -29,8 +29,9 @@ local function delay(headers: {http.Header}): number
             local month = string.find("JanFebMarAprMayJunJulAugSepOctNovDec", name or "none", 1, true)
             assert(month ~= nil, `cannot read the header retry-after: {header.value}`)
             local at = time.parse_rfc3339(`{year}-{string.format("%02d", month // 3 + 1)}-{day}T{clock}Z`)
-            assert(at / 1000 - os.time() <= MAX_WAIT, `{url} asks to wait until {time.format_rfc3339(at)}`)
-            return math.max(0, at / 1000 - os.time())
+            local wait = math.max(0, math.ceil((at - time.now()) / 1000))
+            assert(wait <= MAX_WAIT, `{url} asks to wait until {time.format_rfc3339(at)}`)
+            return wait
         end
     end
     return 1
