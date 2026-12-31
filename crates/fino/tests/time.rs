@@ -138,6 +138,31 @@ fn times_round_trip_across_the_supported_utc_range() -> mlua::Result<()> {
 }
 
 #[test]
+fn now_is_the_system_clock_in_whole_milliseconds() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("now.luau");
+    fs::write(
+        &path,
+        "--!strict\nlocal time = require('@fino/time')\nlocal now: number = time.now()\n\
+         assert(time.parse_rfc3339(time.format_rfc3339(now)) == now)\nreturn {now = now}",
+    )?;
+    fino::check_file(&path).unwrap();
+    let millis = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as f64
+    };
+    let before = millis();
+    let now: f64 = fino::load_module(&lua, &path)?.raw_get("now")?;
+    let after = millis();
+    assert_eq!(now.fract(), 0.0);
+    assert!(before <= now && now <= after, "{before} {now} {after}");
+    Ok(())
+}
+
+#[test]
 fn checker_exposes_string_and_millisecond_signatures() -> std::io::Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("types.luau");
@@ -151,6 +176,8 @@ fn checker_exposes_string_and_millisecond_signatures() -> std::io::Result<()> {
     fino::check_file(&path).unwrap();
     for bad in [
         "t.parse_rfc3339(0)",
+        "local s: string = t.now()",
+        "t.now(0)",
         "t.format_rfc3339('0')",
         "local s: string = t.parse_rfc3339('')",
         "t.format_rfc3339 = t.format_rfc3339",

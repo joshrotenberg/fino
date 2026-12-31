@@ -10,7 +10,7 @@ local process = require("@fino/process")
 local time = require("@fino/time")
 local ctx, argv = host.arguments(...)
 
-local function seconds(text: string): number
+local function milliseconds(text: string): number
     -- Docker and Kubernetes write nanoseconds, and the parser takes at most three digits.
     local whole = string.gsub(text, "(%d%d:%d%d:%d%d)%.%d+", "%1")
     local ok, result = pcall(time.parse_rfc3339, whole)
@@ -18,10 +18,10 @@ local function seconds(text: string): number
         local reason = string.match(tostring(result), "parse_rfc3339: ([^\n]*)") or "unknown format"
         process.exit(ctx, 2, `cannot read the time "{text}": {reason}`)
     end
-    return result / 1000
+    return result
 end
 
-local first = seconds(argv[1] or process.exit(ctx, 2, "usage: iso-age.luau TIME [TIME]"))
-local second = if argv[2] ~= nil then seconds(argv[2]) else os.time()
-local hours = math.abs(second - first) // 3600
+local first = milliseconds(argv[1] or process.exit(ctx, 2, "usage: iso-age.luau TIME [TIME]"))
+local second = if argv[2] ~= nil then milliseconds(argv[2]) else time.now()
+local hours = math.abs(second - first) // (3600 * 1000)
 io.write_line(ctx, `{hours // 24} days {hours % 24} hours`)
