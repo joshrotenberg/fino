@@ -122,3 +122,52 @@ end)
 "#
     ));
 }
+
+#[test]
+fn a_cancelled_websocket_releases_its_connection() {
+    passes(&format!(
+        r#"{PRELUDE}
+local tcp = require("@fino/tcp")
+task.scope(ctx, function(scope)
+    -- This peer never answers the handshake.
+    local silent = tcp.listen(ctx, scope)
+    local silent_url = `ws://127.0.0.1:{{silent.address.port}}/`
+    for index = 1, 40 do
+        local request = scope.spawn(function()
+            http.websocket(ctx, scope, silent_url)
+            error("this connection was cancelled")
+        end)
+        if index % 2 == 0 then
+            silent.accept()
+        end
+        assert(request.cancel())
+    end
+
+    -- This one answers from a thread of its own while the script keeps its
+    -- thread busy.
+    local server = http.listen_websocket(ctx, scope)
+    scope.spawn(function()
+        while true do server.accept() end
+    end)
+    for _ = 1, 40 do
+        local socket: http.WebSocket? = nil
+        local request = scope.spawn(function()
+            socket = http.websocket(ctx, scope, server.url)
+        end)
+        local started = os.clock()
+        while os.clock() - started < 0.005 do end
+        if not request.cancel() then
+            -- On a busy machine, the answer can be there before the task waits.
+            assert(socket).close()
+        end
+        scope.wait(0)
+    end
+
+    local socket = http.websocket(ctx, scope, server.url)
+    socket.send("still works")
+    socket.close()
+    scope.cancel()
+end)
+"#
+    ));
+}
