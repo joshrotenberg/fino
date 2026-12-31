@@ -13,13 +13,14 @@ The first release, 0.1.0, is planned as a preview of the Luau runtime and projec
 - Project tasks and watch mode.
 - Standalone executables in source and bytecode form.
 - A Rust embedding API.
-- Optional features: MCP over stdio and Streamable HTTP (`mcp`), SQLite (`sqlite`) and experimental Lua source conversion (`lua-conversion`).
+- Cargo features: MCP over stdio and Streamable HTTP (`mcp`) and SQLite (`sqlite`), both on by default, and experimental Lua source conversion (`lua-conversion`).
 - A [cookbook](crates/fino/examples/cookbook) of a hundred everyday scripts.
 - `HttpLimits` and `install_http_with_limits` in the Rust embedding API. A host sets how many connections an `http.listen` server keeps, its read, idle and write timeouts, and how many response bytes it holds for peers that have not taken them. [HTTP](docs/http.md#the-listener)
 - An optional `events` table on a custom task clock, through which a provider wakes the task that waits for it. [Task scheduler](docs/task-scheduler.md)
 - `process.exit(ctx, status, message?)` ends a script with a status from 0 to 255 and an optional line on stderr. [Exit with a status](docs/guide/errors.md#exit-with-a-status)
 - On macOS and Linux, child processes stop when Fino is killed with SIGKILL. A program that has to go on, such as one that cleans up after a killed script, needs a session of its own, for example through `setsid`. [When Fino is killed](docs/live-child.md#when-fino-is-killed)
 - `fino check` errors for an unknown key in a standard module's option table, and for a missing module function by module name.
+- `io.read_all(ctx, max_bytes?)` returns the whole standard input, and `http.fetch(ctx, url, options?)` makes one request and returns its status, headers and body. Both accept up to 16 MiB unless `max_bytes` is set, and raise for more. `timeout` limits a fetch in seconds. [HTTP requests](docs/guide/http.md#fetch-a-url)
 - `fino help` prints the usage text, like `fino --help`.
 - A run-time error that names the function when a standard module function is called without the script context.
 - `fino doc` prints the reference of the standard library, and `fino doc --json` prints it for programs, one function on each line. [JSON](docs/reference/README.md#json)

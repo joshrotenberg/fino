@@ -199,7 +199,7 @@ echo y | fino ask.luau
 Delete the drafts? [y/N] deleting
 ```
 
-`io.read(ctx, 16384)` returns the next piece of input as raw bytes. Use it when you want all input at once, for example for a JSON document.
+`io.read_all` returns all input at once, for example for a JSON document. It accepts up to 16 MiB, and more raises an error. A second argument sets another limit in bytes.
 
 <!-- sample: file=stdin-size.luau -->
 
@@ -210,18 +210,7 @@ local host = require("@fino/host")
 local io = require("@fino/io")
 local ctx = host.arguments(...)
 
-local function read_all(): string
-    local parts: {string} = {}
-    while true do
-        local part = io.read(ctx, 16384)
-        if part == nil then
-            return table.concat(parts)
-        end
-        table.insert(parts, part)
-    end
-end
-
-print(#read_all())
+print(#io.read_all(ctx))
 ```
 
 ```sh

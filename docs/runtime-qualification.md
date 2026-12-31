@@ -52,7 +52,7 @@ The rehearsal verifies that each invocation of line-total prints exactly `coffee
 
 ### Measured local run
 
-[Revision `8caf653`](https://github.com/joshrotenberg/fino/commit/8caf653407b876909c387ff815a8f88415e6a8be) ran on macOS 27.2.1 (26B131), arm64, with Rust/Cargo 1.100.1 and the default Cargo features. The staged runner reported `fino 0.1.0` and measured 17,969,232 bytes. The checker, file CLI and both standalone builds worked with an empty directory on PATH. Access probes confirmed that the worktree, primary checkout and Cargo target were unreadable and clang could not execute.
+[Revision `8caf653`](https://github.com/joshrotenberg/fino/commit/8caf653407b876909c387ff815a8f88415e6a8be) ran on macOS 27.2.1 (26B131), arm64, with Rust/Cargo 1.100.1 and without the `mcp` and `sqlite` features, which were off by default at that revision. The staged runner reported `fino 0.1.0` and measured 17,969,232 bytes. The checker, file CLI and both standalone builds worked with an empty directory on PATH. Access probes confirmed that the worktree, primary checkout and Cargo target were unreadable and clang could not execute.
 
 | Relocated line-total | Bytes | First launch | Median of next 15 launches |
 | --- | ---: | ---: | ---: |
