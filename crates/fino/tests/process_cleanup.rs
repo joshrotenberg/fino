@@ -409,7 +409,8 @@ fn sigterm_ends_a_repl_with_or_without_an_evaluation() -> io::Result<()> {
 /// It reports `r` once the helper has left the group.
 const HELPED: &str = r#"exec 3>"$1"
 perl -e 'setpgrp(0, 0); exec "/bin/sleep", "60"' & helper=$!
-trap 'head -c 200000 /dev/zero; kill $helper; printf c >&3; exit 0' TERM HUP
+# A terminal can send HUP while the program handles TERM.
+trap '[ $busy ] || { busy=1; head -c 200000 /dev/zero; kill $helper; printf c >&3; exit 0; }' TERM HUP
 until kill -0 -$helper 2>/dev/null; do :; done
 printf r >&3
 while :; do wait; done"#;

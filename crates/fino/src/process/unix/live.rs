@@ -163,10 +163,6 @@ impl LiveChild {
         let stopped = child
             .stop(|| ())
             .map_err(|error| io_error(self.operation, error));
-        // Nobody reads from here on. A child that could not be killed, as one
-        // of another user, would wait for that when it writes.
-        child.child.stdout.take();
-        child.child.stderr.take();
         let waited = child
             .wait()
             .map(|_| ())
@@ -427,8 +423,8 @@ fn stop_stages(stages: &[LiveChild]) {
     }
     for stage in stages.iter().rev() {
         if let Some(child) = stage.child.lock().unwrap().as_mut() {
-            // The stage's own cleanup tries again and reports an error.
-            let _ = child.stop(|| ());
+            // The stage's own cleanup reports it.
+            child.refused = child.stop(|| ()).err();
         }
     }
 }
