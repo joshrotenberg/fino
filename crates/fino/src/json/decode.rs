@@ -57,6 +57,20 @@ static POWERS: [u64; 20] = {
     table
 };
 
+/// `1 / 10^n` for the powers in `POWERS`, as the 64 bits below the point of
+/// a number from a half to one, rounded down, and the power of two to divide
+/// by for the rest. The first entry is not used.
+static RECIPROCALS: [(u64, u32); 20] = {
+    let mut table = [(0, 0); 20];
+    let mut index = 1;
+    while index < 20 {
+        let shift = 63 + (64 - POWERS[index].leading_zeros());
+        table[index] = (((1u128 << shift) / POWERS[index] as u128) as u64, shift);
+        index += 1;
+    }
+    table
+};
+
 struct Frame {
     object: bool,
     /// A table below the buffered slots already holds `stored` earlier slots.
@@ -591,11 +605,13 @@ impl Decoder<'_> {
             // Here the mantissa exceeds 2^53, so this quotient has at least
             // 57 bits. Its lowest bit can then record a remainder without
             // disturbing the bits that decide the rounding.
-            let divisor = u128::from(POWERS[-exponent as usize]);
-            let scaled = u128::from(mantissa) << 64;
-            let quotient = scaled / divisor;
-            let inexact = u128::from(quotient * divisor != scaled);
-            (quotient | inexact) as f64 * (1.0 / 18_446_744_073_709_551_616.0)
+            quotient(mantissa, -exponent as usize).unwrap_or_else(|| {
+                let divisor = u128::from(POWERS[-exponent as usize]);
+                let scaled = u128::from(mantissa) << 64;
+                let quotient = scaled / divisor;
+                let inexact = u128::from(quotient * divisor != scaled);
+                (quotient | inexact) as f64 * (1.0 / 18_446_744_073_709_551_616.0)
+            })
         } else {
             if count > 64 {
                 return self.unsupported();
@@ -630,15 +646,12 @@ impl Decoder<'_> {
                     ffi::lua_rawseti_(state, -2, index);
                 }
                 ffi::lua_replace(state, -2);
+                // Remember the shape, so that an emptied array still encodes
+                // as [].
+                marks::mark(state, -1);
             } else {
-                ffi::lua_createtable(state, frame.buffered, 0);
-                if frame.buffered > 0 {
-                    ffi::lua_insert(state, -(frame.buffered + 1));
-                    flush(state, &frame);
-                }
+                marks::collect(state, frame.buffered);
             }
-            // Remember the shape, so that an emptied array still encodes as [].
-            marks::mark(state, -1);
         }
     }
 
@@ -730,6 +743,28 @@ fn digits(text: &[u8], mut at: usize, mantissa: &mut u64) -> usize {
         at += 1;
     }
     at
+}
+
+/// `mantissa / 10^power`, correctly rounded, for a mantissa above zero and a
+/// power from 1 to 18. `None` when 64 bits of the quotient do not settle the
+/// rounding, which is about once in a hundred.
+#[inline]
+pub(super) fn quotient(mantissa: u64, power: usize) -> Option<f64> {
+    let (reciprocal, shift) = RECIPROCALS[power];
+    let zeros = mantissa.leading_zeros();
+    // Both factors are at least 2^63, and the reciprocal is less than one too
+    // small. The quotient, scaled by a power of two, is therefore at least
+    // `high`, at least 2^62 and less than `high + 2`.
+    let product = u128::from(mantissa << zeros) * u128::from(reciprocal);
+    let high = (product >> 64) as u64;
+    // An `f64` keeps 53 of these 63 or 64 bits. Every point where its rounding
+    // changes is a multiple of 2^9, and none lies in that range.
+    if !(1..=509).contains(&(high & 511)) {
+        return None;
+    }
+    // The product with a power of two is exact.
+    let scale = f64::from_bits(u64::from(1023 + 64 - shift - zeros) << 52);
+    Some(high as f64 * scale)
 }
 
 /// Move a full buffer into the frame's spill table, creating it first.

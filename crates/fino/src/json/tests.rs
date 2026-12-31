@@ -1080,6 +1080,61 @@ fn decoded_tables_use_the_memory_the_reference_tables_use() {
 }
 
 #[test]
+fn a_quotient_from_a_reciprocal_is_the_correctly_rounded_one() {
+    let mut random = Random(0x1234_5678_9abc_def0);
+    let (mut settled, mut open) = (0, 0);
+    let mut check = |mantissa: u64, power: usize| {
+        let expected: f64 = format!("{mantissa}e-{power}").parse().unwrap();
+        match decode::quotient(mantissa, power) {
+            Some(quotient) => {
+                assert_eq!(
+                    quotient.to_bits(),
+                    expected.to_bits(),
+                    "{mantissa}e-{power}"
+                );
+                settled += 1;
+            }
+            None => open += 1,
+        }
+    };
+    const LEAST: u64 = (1 << 53) + 1;
+    const MOST: u64 = 9_999_999_999_999_999_999;
+    for power in 1..=18 {
+        for step in 0..1000 {
+            check(LEAST + step, power);
+            check(MOST - step, power);
+        }
+        for _ in 0..10_000 {
+            check(LEAST + random.next() % (MOST - LEAST), power);
+        }
+        // Mantissas next to a value halfway between two doubles.
+        for _ in 0..10_000 {
+            let double = (LEAST + random.next() % (MOST - LEAST)) as f64 / 10f64.powi(power as i32);
+            let (bits, exponent) = (
+                double.to_bits() & ((1 << 52) - 1) | 1 << 52,
+                double.to_bits() >> 52,
+            );
+            let halfway = u128::from(2 * bits + 1) * 10u128.pow(power as u32);
+            let shift = 1023 + 53 - exponent as i32;
+            let near = if shift >= 0 {
+                halfway >> shift
+            } else {
+                continue;
+            };
+            for mantissa in near.saturating_sub(1)..=near + 2 {
+                if let Ok(mantissa) = u64::try_from(mantissa)
+                    && (LEAST..=MOST).contains(&mantissa)
+                {
+                    check(mantissa, power);
+                }
+            }
+        }
+    }
+    // Most values next to a halfway point stay open, and few others do.
+    assert!(settled > 300_000 && open > 100_000, "{settled}, {open}");
+}
+
+#[test]
 fn a_mark_stays_with_its_table_and_with_no_other() {
     let lua = Lua::new();
     let exports = module(&lua).unwrap();

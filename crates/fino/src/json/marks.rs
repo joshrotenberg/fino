@@ -8,9 +8,24 @@ use std::os::raw::{c_int, c_void};
 
 use mlua::{Table, ffi};
 
+unsafe extern "C-unwind" {
+    fn fino_new_array(state: *mut ffi::lua_State, count: c_int);
+}
+
 unsafe extern "C" {
     fn fino_mark_array(table: *const c_void);
     fn fino_is_marked_array(table: *const c_void) -> bool;
+}
+
+/// Replace the top `count` stack values with a marked table that lists them.
+///
+/// # Safety
+///
+/// `state` must hold `count` values above the current call's base and have a
+/// free slot. Luau raises an error when it cannot allocate the table.
+pub(super) unsafe fn collect(state: *mut ffi::lua_State, count: c_int) {
+    // SAFETY: the caller guarantees the values and the slot.
+    unsafe { fino_new_array(state, count) }
 }
 
 /// Mark the table in `table`.
