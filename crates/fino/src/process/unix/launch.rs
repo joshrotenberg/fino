@@ -86,17 +86,23 @@ impl Child {
         if self.status.is_some() {
             return true;
         }
-        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-        let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdshortinfo>::zeroed();
+        let size = size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+        // The short form also answers for a program of another user, as sudo
+        // is one.
         // SAFETY: the kernel writes at most `size` bytes, and zeroes are valid.
-        let (written, info) = unsafe {
+        let (written, error, info) = unsafe {
             let process = self.process.as_raw_nonzero().get();
-            let info_type = libc::PROC_PIDTBSDINFO;
-            let written = libc::proc_pidinfo(process, info_type, 0, info.as_mut_ptr().cast(), size);
-            (written, info.assume_init())
+            let form = libc::PROC_PIDT_SHORTBSDINFO;
+            let written = libc::proc_pidinfo(process, form, 0, info.as_mut_ptr().cast(), size);
+            (written, io::Error::last_os_error(), info.assume_init())
         };
-        // A process that is almost gone is not found, but it is not reaped.
-        written != size || info.pbi_flags & PROC_FLAG_INEXIT != 0
+        if written == size {
+            info.pbsi_flags & PROC_FLAG_INEXIT != 0
+        } else {
+            // A child that is almost gone is not found, but it is not reaped.
+            error.raw_os_error() == Some(libc::ESRCH)
+        }
     }
 
     #[cfg(not(target_os = "macos"))]
