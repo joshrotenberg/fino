@@ -226,12 +226,22 @@ task.scope(ctx, function(scope)
     assert(terminal.signal("TERM") == false)
     assert(#read(terminal) > 0)
 
-    -- A signal to a program that has only its unread output left.
+    -- A signal to a program that has only its unread output left. CONT does
+    -- nothing to one that still runs.
     local ended = process.spawn_pty(ctx, scope, {"echo", "unread"})
     scope.wait(0.3)
-    ended.signal("TERM")
+    ended.signal("CONT")
     assert(read(ended) == "unread\r\n")
     assert(ended.wait().success)
+
+    -- Another process group writes while the program ends.
+    local source = "set -m; yes & sleep 0.1"
+    assert(process.spawn_pty(ctx, scope, {"/bin/sh", "-c", source}).wait().success)
+
+    -- On macOS ps runs as root, and root's programs tell less about themselves.
+    local other = process.spawn_pty(ctx, scope, {"ps", "-o", "pid=", "-p", "1"})
+    assert(other.wait().success)
+    assert(string.match(read(other), "%d+") == "1")
 end)
 "#,
     )
