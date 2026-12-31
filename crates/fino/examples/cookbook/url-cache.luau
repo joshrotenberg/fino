@@ -9,7 +9,6 @@ local http = require("@fino/http")
 local io = require("@fino/io")
 local process = require("@fino/process")
 local sqlite = require("@fino/sqlite")
-local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
 local usage = "usage: url-cache.luau DATABASE URL [MAX_AGE_SECONDS]"
@@ -28,24 +27,14 @@ if saved ~= nil then
     return
 end
 
-local body = ""
-task.with_timeout(ctx, 30, function()
-    task.scope(ctx, function(scope)
-        local response = http.request(ctx, scope, url, {max_redirects = 5})
-        if response.status ~= 200 then
-            error(`GET {url} returned {response.status}`)
-        end
-        local chunks: {string} = {}
-        for chunk in response.read do
-            table.insert(chunks, chunk)
-        end
-        body = table.concat(chunks)
-    end)
-end)
+local reply = http.fetch(ctx, url, {max_redirects = 5, timeout = 30})
+if reply.status ~= 200 then
+    error(`GET {url} returned {reply.status}`)
+end
 
 sqlite.with_open(ctx, database, function(db)
     -- A buffer, because a page can hold bytes that are not UTF-8 text.
-    db:execute("INSERT OR REPLACE INTO pages VALUES (?, ?, ?)", {url, buffer.fromstring(body), os.time()})
+    db:execute("INSERT OR REPLACE INTO pages VALUES (?, ?, ?)", {url, buffer.fromstring(reply.body), os.time()})
 end)
 io.write_error_line(ctx, "fetched")
-io.write(ctx, body)
+io.write(ctx, reply.body)
