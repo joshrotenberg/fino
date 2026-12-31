@@ -78,8 +78,8 @@ Packaging requires the project license choice and both full texts
 [LICENSE-APACHE](../LICENSE-APACHE)). It also requires reviewed notices for the
 selected feature set at `release/notices/macos-arm64.txt` or
 `release/notices/linux-x86_64.txt`. Each input must be a nonempty regular file
-matching the checked-in revision. Use the local staged-runner command above
-while the target notices are pending. [Release checklist](https://github.com/joshrotenberg/fino/issues/137)
+matching the checked-in revision. When Cargo.lock or the vendored Luau tree
+changes, generate the notices again and approve any difference. [Release checklist](https://github.com/joshrotenberg/fino/issues/137)
 
 ```sh
 python3 release/candidate.py --runner target/dist/fino --output /path/to/new-candidate-directory

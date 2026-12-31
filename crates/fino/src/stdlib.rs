@@ -6,13 +6,8 @@ pub(crate) fn is_standard_path(spec: &str) -> bool {
     spec.starts_with("@fino/") || spec.starts_with("@lune/")
 }
 
-/// Whether a bundled module is a shipped one. A bundled file can have a shipped
-/// module's name, so its text decides.
-pub(crate) fn is_shipped_source(path: &str, source: &str) -> bool {
-    shipped_source(path) == Some(source)
-}
-
-/// The text of the shipped module that a bundle records under `path`.
+/// The text of the shipped module that a bundle records under `path`. A bundled
+/// file can have the same name, so compare its text before treating it as shipped.
 pub(crate) fn shipped_source(path: &str) -> Option<&'static str> {
     path.strip_suffix(".luau")
         .and_then(Module::named)
@@ -78,6 +73,9 @@ static BYTECODE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/stdlib_b
 /// with `--!native` keeps its native code. One that marks single functions
 /// `@native` gets native code for those alone, which `@fino/http` does for
 /// what runs at each request.
+///
+/// A [bundle](crate::bundle) brings its own copy of these modules. The VM treats
+/// that copy the same way, and runs the bundle loader without native code.
 ///
 /// The bytecode is what [`standard_module_compiler`] makes of the sources, so
 /// tracebacks name the same chunks, functions and lines. Give the VM that
@@ -165,6 +163,7 @@ pub(crate) enum Module {
     SseParser,
     Sqlite,
     Task,
+    TaskChannel,
     TaskCore,
     TaskTypes,
     Tcp,
@@ -208,6 +207,7 @@ impl Module {
             "@fino/sse-parser" => Some(Self::SseParser),
             "@fino/sqlite" => Some(Self::Sqlite),
             "@fino/task" => Some(Self::Task),
+            "@fino/task-channel" => Some(Self::TaskChannel),
             "@fino/task-core" => Some(Self::TaskCore),
             "@fino/task-types" => Some(Self::TaskTypes),
             "@fino/tcp" => Some(Self::Tcp),
@@ -223,10 +223,15 @@ impl Module {
         }
     }
 
-    /// Whether only the module it belongs to may require this one. To
+    /// Whether only the modules it belongs to may require this one. To
     /// anything else its name is unknown.
     pub(crate) fn hidden_from(self, importer: &ModuleId) -> bool {
-        self == Self::TaskCore && *importer != ModuleId::Standard(Self::Task)
+        let task = *importer == ModuleId::Standard(Self::Task);
+        match self {
+            Self::TaskCore => !task && *importer != ModuleId::Standard(Self::TaskChannel),
+            Self::TaskChannel => !task,
+            _ => false,
+        }
     }
 
     pub(crate) fn path(self) -> &'static str {
@@ -258,6 +263,7 @@ impl Module {
             Self::SseParser => "@fino/sse-parser.luau",
             Self::Sqlite => "@fino/sqlite.luau",
             Self::Task => "@fino/task.luau",
+            Self::TaskChannel => "@fino/task-channel.luau",
             Self::TaskCore => "@fino/task-core.luau",
             Self::TaskTypes => "@fino/task-types.luau",
             Self::Tcp => "@fino/tcp.luau",
@@ -345,6 +351,7 @@ impl Module {
             Self::SseParser => include_str!("../stdlib/sse-parser.luau"),
             Self::Sqlite => include_str!("../stdlib/sqlite.luau"),
             Self::Task => include_str!("../stdlib/task.luau"),
+            Self::TaskChannel => include_str!("../stdlib/task-channel.luau"),
             Self::TaskCore => include_str!("../stdlib/task-core.luau"),
             Self::TaskTypes => include_str!("../stdlib/task-types.luau"),
             Self::Tcp => include_str!("../stdlib/tcp.luau"),
