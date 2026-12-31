@@ -268,7 +268,7 @@ true	false
 
 ## records
 
-Returns the rows of a result as one table for each row, with the column names as keys. The order of the rows stays the same. The cells are the ones in `result`, which does not change.
+Returns the rows of a result as one table for each row, with the column names as keys. The order of the rows stays the same. The cells are the ones in `result`, which does not change. The type of one such table is `sqlite.Record`. `fino check` does not know the column names, so a wrong name gives `nil`. `sqlite.is_null`, `sqlite.text` and `sqlite.number` raise an error for it.
 
 Raises an error when two columns have the same name, also when there are no rows. Rename one with `AS`. Names that differ only in case are two names. A computed column has its expression as its name, so give it one with `AS` as well.
 
@@ -285,9 +285,10 @@ sqlite.with_open(ctx, ":memory:", function(db)
     for _, person in sqlite.records(db:query("SELECT name, age FROM people ORDER BY name")) do
         print(person.name, sqlite.number(person.age) or "unknown")
     end
-    print(pcall(function()
+    local ok, message = pcall(function()
         return sqlite.records(db:query("SELECT a.name, b.name FROM people a, people b"))
-    end))
+    end)
+    print(ok, string.match(tostring(message), "sqlite%.records.*"))
 end)
 ```
 
@@ -483,7 +484,3 @@ The rows from `query`. Rows and cells are arrays in the order of the SQL. `sqlit
 
 - `columns`: the column names, in order. Two columns can have the same name. Without `AS`, a computed column has its expression as its name.
 - `rows`: one array of cells for each row. Every row has as many cells as `columns`, because `NULL` is a table and not `nil`.
-
-## type Record
-
-One row from `sqlite.records`: a table with the column names as keys and the cells as values. `fino check` does not know the names. A wrong name gives `nil`, which `sqlite.is_null`, `sqlite.text` and `sqlite.number` refuse.

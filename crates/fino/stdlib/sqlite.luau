@@ -91,7 +91,7 @@ local function records(result: Result): {Record}
         end
         seen[name] = true
     end
-    local list: {Record} = table.create(#result.rows)
+    local list: {Record} = {}
     for index, row in result.rows do
         local record: Record = {}
         for column, name in result.columns do
