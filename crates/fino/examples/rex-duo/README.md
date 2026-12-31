@@ -3,10 +3,12 @@
 [Rex](https://www.superlogical.com/rex/docs/automate/cli) is a terminal whose sessions, splits and programs can be driven with its `rex` command. `rex.luau` wraps the few commands that a script needs to start programs in one session and wait for the [status](https://www.superlogical.com/rex/docs/build/program-status) they report. `duo.luau` uses it to give Claude Code and Codex one review job each.
 
 ```sh
-fino crates/fino/examples/rex-duo/duo.luau "$PWD"
+fino crates/fino/examples/rex-duo/duo.luau "$PWD" "the last commit"
 ```
 
-This starts both agents, on your accounts, in the directory you name. It prints the session to open in Rex, says when an agent needs you, and prints each answer when it is ready. An optional second argument is a time limit in seconds, 1800 by default. The agents write their answers to `.duo/claude.md` and `.duo/codex.md` in that directory, because text on a screen is wrapped and scrolls away. The session stays open afterwards.
+This starts both agents, on your accounts, in the directory you name. The second argument says what to review, in words such as `"the changes on this branch"`. An optional third one is a time limit in seconds, 1800 by default. The script prints the session to open in Rex, says when an agent needs you, and prints each answer when it is ready. The session stays open afterwards.
+
+The agents write their answers to `.duo/claude-review.md` and `.duo/codex-review.md` in that directory, because text on a screen is wrapped and scrolls away. An agent that stops with an error or without an answer is named with its message. The script keeps waiting for it, so you can go on in its pane, with another model if you like. When the time is up, the script prints what an unfinished agent has written so far. To start with another model, add it to the command in `duo.luau`, as in `{"claude", "--model", "opus", …}`.
 
 ## The library
 
@@ -46,6 +48,6 @@ A program that ends takes its block with it. A block that is gone from the list 
 ## Limits
 
 - An agent that sends no status only shows up when it exits. [Which agents send it](../agent-status/README.md)
-- The output of `rex split`, `rex block ls`, `rex events` and `program_status` is that of Rex 1.0.1, API revision 31, on macOS. The event for an exit follows the documentation. `duo.luau` has not been run in Rex with real agents yet. [#326](https://github.com/joshrotenberg/fino/issues/326)
+- The output of `rex split`, `rex block ls`, `rex events` and `program_status` is that of Rex 1.0.1, API revision 31, on macOS. The event for an exit follows the documentation. `duo.luau` has started Claude Code 2.1.358 and Codex 0.180.0 there. A run that prints both answers is not confirmed yet. [#326](https://github.com/joshrotenberg/fino/issues/326)
 
 The [integration test](../../tests/rex_duo.rs) runs both scripts with [`stand-in/rex`](stand-in/rex), a shell script that prints JSON of these shapes for the commands used here.
