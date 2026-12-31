@@ -179,9 +179,9 @@ http.fetch(ctx: FetchContext, url: string, options: FetchOptions?): FetchResult
 
 Makes one request and returns the whole response: `status`, `headers` and `body`. It needs no scope. The options are those of `http.request`, and two more: `timeout`, the seconds that the whole request may take, and `max_bytes`, the largest response body to accept.
 
-A status such as 404 or 500 is a normal result, so check `status`. The function raises when it gets no complete response, when `timeout` seconds have passed and when the body is larger than `max_bytes`. It never returns part of a body.
+A status such as 404 or 500 is a normal result. So is a redirect, with status 301, 302 and so on, unless `max_redirects` is set. Check `status` before you use `body`. The function raises when it gets no complete response, when `timeout` seconds have passed and when the body is larger than `max_bytes`. It never returns part of a body.
 
-The connection is closed when the function returns or raises, and when its task is cancelled. In a task of a scope, the other tasks go on while it waits, so several tasks can fetch at the same time. An outer `task.with_timeout` applies too, and the earlier limit counts. For the URL and what Fino sends, see `http.request`.
+The connection is closed when the function returns or raises, and when its task is cancelled. In a task of a scope, the other tasks go on while it waits, so several tasks can fetch at the same time. They wait when the task calls it inside `task.with_timeout` or in a coroutine of its own. An outer `task.with_timeout` applies too, and the earlier limit counts. For the URL and what Fino sends, see `http.request`.
 
 Example:
 
@@ -502,14 +502,14 @@ Type name in a script: `http.Header`.
 
 ### type FetchOptions
 
-Options for `http.fetch`. An unknown key raises an error. `method`, `headers`, `body` and `max_redirects` are those of `http.RequestOptions`.
+Options for `http.fetch`. An unknown key raises an error. `method`, `headers`, `body` and `max_redirects` are those of `http.RequestOptions`. `fino check` refuses a variable of type `http.RequestOptions` here, so declare it as `http.FetchOptions`.
 
 Type name in a script: `http.FetchOptions`.
 
 - `method: string?`: the request method. Default `"GET"`.
 - `headers: {Header}?`: the headers to send. Default: none.
 - `body: string?`: the bytes to send, up to 1 MiB. Default: empty.
-- `max_redirects: number?`: how many redirects to follow, from 0 to 10. Default 0.
+- `max_redirects: number?`: how many redirects to follow, from 0 to 10. Default 0, which returns the redirect response itself with its status, such as 302.
 - `timeout: number?`: how many seconds the whole request may take, with redirects and the body. A finite number greater than 0. Default: no limit.
 - `max_bytes: number?`: the largest response body to accept, in bytes. A whole number from 0. Default 16777216, which is 16 MiB.
 

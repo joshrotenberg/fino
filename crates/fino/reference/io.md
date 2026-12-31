@@ -2,7 +2,7 @@ Read standard input and write standard output and standard error.
 
 Every function takes the script's `ctx` first. Text is a Luau string, which can hold any bytes. For files, use `@fino/fs`.
 
-Reading stops the whole script until input arrives. Other tasks in a scope do not run during `io.read` and `io.read_line`. `task.with_timeout` limits the wait, except on Windows, where the limit counts only after the read returns.
+Reading stops the whole script until input arrives. Other tasks in a scope do not run during `io.read`, `io.read_line` and `io.read_all`. `task.with_timeout` limits the wait, except on Windows, where the limit counts only after the read returns.
 
 `print` also writes to standard output. It puts a tab between its arguments and a line ending after them. Output from `print` and from this module appears in the order of the calls.
 
