@@ -128,7 +128,8 @@ fn a_cancelled_websocket_releases_its_connection() {
     passes(&format!(
         r#"{PRELUDE}
 local tcp = require("@fino/tcp")
-task.scope(ctx, function(scope)
+-- Without the limit, a connection that is not released can end in a hang.
+task.with_timeout(ctx, 60, function() task.scope(ctx, function(scope)
     -- This peer never answers the handshake.
     local silent = tcp.listen(ctx, scope)
     local silent_url = `ws://127.0.0.1:{{silent.address.port}}/`
@@ -167,7 +168,7 @@ task.scope(ctx, function(scope)
     socket.send("still works")
     socket.close()
     scope.cancel()
-end)
+end) end)
 "#
     ));
 }

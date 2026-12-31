@@ -32,7 +32,7 @@ name = "quote that is never closed"
 args = ["a.csv"]
 files = { "a.csv" = "k,x\n1,\"a\n2,b\n3,c\n" }
 status = 1
-stderr_contains = "a.csv: a quote opened in row 2 is never closed"
+stderr_contains = "csv.decode: the quote that opens row 2 field 2 on line 2 is never closed"
 
 [[case]]
 name = "two files"
