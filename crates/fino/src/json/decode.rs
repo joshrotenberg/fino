@@ -12,16 +12,11 @@
 //! separator before that: see [`Resume`].
 use std::{ffi::c_void, os::raw::c_int};
 
-use mlua::{Error, Lua, Table, Value, ffi};
+use mlua::{Error, Lua, Value, ffi};
 
-use super::{
-    MAX_DEPTH, MAX_SAFE_INTEGER,
-    marks::{self, Slots},
-};
+use super::{MAX_DEPTH, MAX_SAFE_INTEGER, marks};
 use crate::InterruptHandle;
 
-/// Slot of the log that marks arrays.
-const LOG: c_int = 1;
 /// Stack slots one container may hold before it moves them into a table.
 /// Even, so that an object never separates a key from its value.
 const BUFFERED: c_int = 256;
@@ -57,6 +52,20 @@ static POWERS: [u64; 20] = {
     let mut index = 1;
     while index < 20 {
         table[index] = table[index - 1] * 10;
+        index += 1;
+    }
+    table
+};
+
+/// `1 / 10^n` for the powers in `POWERS`, as the 64 bits below the point of
+/// a number from a half to one, rounded down, and the power of two to divide
+/// by for the rest. The first entry is not used.
+static RECIPROCALS: [(u64, u32); 20] = {
+    let mut table = [(0, 0); 20];
+    let mut index = 1;
+    while index < 20 {
+        let shift = 63 + (64 - POWERS[index].leading_zeros());
+        table[index] = (((1u128 << shift) / POWERS[index] as u128) as u64, shift);
         index += 1;
     }
     table
@@ -126,7 +135,6 @@ struct Decoder<'a> {
     frames: Vec<Frame>,
     /// Interned key strings of every open object, for duplicate detection.
     keys: Vec<*const c_void>,
-    marks: &'a mut Slots,
     unescaped: Vec<u8>,
     /// The deepest nesting the Luau stack has room for.
     reserved: usize,
@@ -136,12 +144,7 @@ struct Decoder<'a> {
 
 /// Decode `text`, which the caller has validated as UTF-8 within the size
 /// limit.
-pub(super) fn decode(
-    lua: &Lua,
-    holder: &Table,
-    marks: &mut Slots,
-    text: &[u8],
-) -> mlua::Result<Outcome> {
+pub(super) fn decode(lua: &Lua, text: &[u8]) -> mlua::Result<Outcome> {
     let mut decoder = Decoder {
         text,
         at: 0,
@@ -150,7 +153,6 @@ pub(super) fn decode(
         unsupported: false,
         frames: Vec::new(),
         keys: Vec::new(),
-        marks,
         unescaped: Vec::new(),
         reserved: 0,
         until_check: CHECK_INTERVAL,
@@ -158,18 +160,15 @@ pub(super) fn decode(
     };
     let mut accepted = false;
     // SAFETY: exec_raw locks this VM and runs the closure in a protected call
-    // whose only stack slot holds the marks. The closure owns nothing that
+    // that starts with an empty stack. The closure owns nothing that
     // needs dropping: all buffers live in `decoder`, outside the call, so an
     // allocation error raised by Luau cannot leak or double-free them. Every
     // index used below addresses a slot this function pushed after reserving
     // room with `lua_checkstack`.
     let value: Value = unsafe {
-        lua.exec_raw(holder, |state| {
-            marks::open(state);
+        lua.exec_raw((), |state| {
             accepted = decoder.document(state);
-            if accepted {
-                ffi::lua_remove(state, 1);
-            } else {
+            if !accepted {
                 ffi::lua_settop(state, 0);
             }
         })
@@ -234,7 +233,7 @@ impl Decoder<'_> {
         })
     }
 
-    /// Leaves the decoded document in slot 2 when it returns true.
+    /// Leaves the decoded document in slot 1 when it returns true.
     unsafe fn document(&mut self, state: *mut ffi::lua_State) -> bool {
         // SAFETY: see `decode`. Each container reserves its buffer in `open`.
         unsafe {
@@ -606,11 +605,13 @@ impl Decoder<'_> {
             // Here the mantissa exceeds 2^53, so this quotient has at least
             // 57 bits. Its lowest bit can then record a remainder without
             // disturbing the bits that decide the rounding.
-            let divisor = u128::from(POWERS[-exponent as usize]);
-            let scaled = u128::from(mantissa) << 64;
-            let quotient = scaled / divisor;
-            let inexact = u128::from(quotient * divisor != scaled);
-            (quotient | inexact) as f64 * (1.0 / 18_446_744_073_709_551_616.0)
+            quotient(mantissa, -exponent as usize).unwrap_or_else(|| {
+                let divisor = u128::from(POWERS[-exponent as usize]);
+                let scaled = u128::from(mantissa) << 64;
+                let quotient = scaled / divisor;
+                let inexact = u128::from(quotient * divisor != scaled);
+                (quotient | inexact) as f64 * (1.0 / 18_446_744_073_709_551_616.0)
+            })
         } else {
             if count > 64 {
                 return self.unsupported();
@@ -645,17 +646,12 @@ impl Decoder<'_> {
                     ffi::lua_rawseti_(state, -2, index);
                 }
                 ffi::lua_replace(state, -2);
+                // Remember the shape, so that an emptied array still encodes
+                // as [].
+                marks::mark(state, -1);
             } else {
-                ffi::lua_createtable(state, frame.buffered, 0);
-                if frame.buffered > 0 {
-                    ffi::lua_insert(state, -(frame.buffered + 1));
-                    flush(state, &frame);
-                }
+                marks::collect(state, frame.buffered);
             }
-            // Remember the shape, so that an emptied array still encodes as [].
-            // The elements just popped left more than the four slots a mark
-            // may need.
-            self.marks.append(state, LOG, -1);
         }
     }
 
@@ -747,6 +743,28 @@ fn digits(text: &[u8], mut at: usize, mantissa: &mut u64) -> usize {
         at += 1;
     }
     at
+}
+
+/// `mantissa / 10^power`, correctly rounded, for a mantissa above zero and a
+/// power from 1 to 18. `None` when 64 bits of the quotient do not settle the
+/// rounding, which is about once in a hundred.
+#[inline]
+pub(super) fn quotient(mantissa: u64, power: usize) -> Option<f64> {
+    let (reciprocal, shift) = RECIPROCALS[power];
+    let zeros = mantissa.leading_zeros();
+    // Both factors are at least 2^63, and the reciprocal is less than one too
+    // small. The quotient, scaled by a power of two, is therefore at least
+    // `high`, at least 2^62 and less than `high + 2`.
+    let product = u128::from(mantissa << zeros) * u128::from(reciprocal);
+    let high = (product >> 64) as u64;
+    // An `f64` keeps 53 of these 63 or 64 bits. Every point where its rounding
+    // changes is a multiple of 2^9, and none lies in that range.
+    if !(1..=509).contains(&(high & 511)) {
+        return None;
+    }
+    // The product with a power of two is exact.
+    let scale = f64::from_bits(u64::from(1023 + 64 - shift - zeros) << 52);
+    Some(high as f64 * scale)
 }
 
 /// Move a full buffer into the frame's spill table, creating it first.
