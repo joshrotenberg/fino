@@ -506,7 +506,8 @@ pub fn failure(lua: &Lua, value: Value) -> mlua::Result<Option<Table>> {
     Ok(Some(details))
 }
 
-fn check_statement(mut sql: &str) -> mlua::Result<()> {
+/// Check a statement and return its first keyword.
+fn check_statement(mut sql: &str) -> mlua::Result<&str> {
     // SQLite's authorizer skips the private ATTACH inside VACUUM. Its keyword
     // can only occur at the start of an executable statement.
     loop {
@@ -527,7 +528,16 @@ fn check_statement(mut sql: &str) -> mlua::Result<()> {
     if keyword.eq_ignore_ascii_case("VACUUM") {
         return Err(Error::runtime("SQLite VACUUM is reserved for the host"));
     }
-    Ok(())
+    Ok(keyword)
+}
+
+/// Whether SQLite counts the rows of a statement without results that starts
+/// with this keyword. After any other statement, `sqlite3_changes` returns the
+/// count of an earlier one.
+fn counts_rows(keyword: &str) -> bool {
+    ["INSERT", "REPLACE", "UPDATE", "DELETE", "WITH"]
+        .iter()
+        .any(|counted| keyword.eq_ignore_ascii_case(counted))
 }
 
 fn prepare_execute<'a>(connection: &'a Connection, sql: &str) -> mlua::Result<Statement<'a>> {
@@ -553,7 +563,12 @@ fn execute(
     args: Option<Table>,
 ) -> mlua::Result<usize> {
     let _guard = ScriptStatement::enter(script)?;
-    execute_bound(&mut prepare_execute(connection, sql)?, args)
+    let changed = execute_bound(&mut prepare_execute(connection, sql)?, args)?;
+    Ok(if counts_rows(check_statement(sql)?) {
+        changed
+    } else {
+        0
+    })
 }
 
 fn execute_many(
