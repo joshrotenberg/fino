@@ -6,6 +6,7 @@ mod owned;
 mod private_directory;
 
 use std::{
+    cell::Cell,
     str,
     sync::{
         Arc,
@@ -86,6 +87,9 @@ fn bounded_busy_handler(budget: Duration) -> impl FnMut(i32) -> bool + Send + 's
 struct Database {
     connection: Connection,
     script: Arc<AtomicBool>,
+    /// The callback of `db:transaction` runs. SQLite's own state is not enough:
+    /// it can roll the transaction back while the callback goes on.
+    in_transaction: Cell<bool>,
     /// An owned file keeps the journal mode its lock table was built for.
     fixed_journal: bool,
 }
@@ -166,8 +170,44 @@ impl Database {
         Ok(Self {
             connection,
             script,
+            in_transaction: Cell::new(false),
             fixed_journal: false,
         })
+    }
+}
+
+impl Database {
+    /// Refuse the connection itself while the callback of its transaction runs.
+    /// A statement there would join the transaction without saying so.
+    fn check_idle(&self) -> mlua::Result<()> {
+        if self.in_transaction.get() {
+            return Err(Error::runtime(format!(
+                "SQLite connection has an active transaction. {USE_ARGUMENT}"
+            )));
+        }
+        check_idle(&self.connection)
+    }
+
+    /// Begin a transaction. The connection counts as busy until the guard drops.
+    fn enter_transaction(&self) -> mlua::Result<InTransaction<'_>> {
+        if self.in_transaction.get() {
+            return Err(Error::runtime(format!(
+                "SQLite transactions cannot be nested on one connection. {USE_ARGUMENT}"
+            )));
+        }
+        check_idle(&self.connection)?;
+        self.in_transaction.set(true);
+        Ok(InTransaction(&self.in_transaction))
+    }
+}
+
+const USE_ARGUMENT: &str = "Use the argument of the db:transaction callback, such as tx in db:transaction(function(tx) ... end)";
+
+struct InTransaction<'a>(&'a Cell<bool>);
+
+impl Drop for InTransaction<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
     }
 }
 
@@ -195,23 +235,23 @@ impl UserData for Database {
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("execute", |_, db, (sql, args): (String, Option<Table>)| {
-            check_idle(&db.connection)?;
+            db.check_idle()?;
             execute(&db.connection, &db.script, &sql, args)
         });
         methods.add_method("query", |lua, db, (sql, args): (String, Option<Table>)| {
-            check_idle(&db.connection)?;
+            db.check_idle()?;
             query(lua, &db.connection, &db.script, &sql, args, Access::Write)
         });
         methods.add_method("user_version", |_, db, ()| {
-            check_idle(&db.connection)?;
+            db.check_idle()?;
             user_version(&db.connection)
         });
         methods.add_method("journal_mode", |_, db, ()| {
-            check_idle(&db.connection)?;
+            db.check_idle()?;
             journal_mode(&db.connection)
         });
         methods.add_method("set_journal_mode", |_, db, mode: Value| {
-            check_idle(&db.connection)?;
+            db.check_idle()?;
             if db.fixed_journal {
                 return Err(Error::runtime(
                     "SQLite journal mode is fixed on an owned file",
@@ -247,11 +287,10 @@ fn transaction_function(lua: &Lua) -> mlua::Result<Function> {
             .map_err(|error| bad_transaction_argument(2, error))?;
         let options =
             FromLua::from_lua(options, lua).map_err(|error| bad_transaction_argument(3, error))?;
-        db.borrow_mut_scoped(|db| transaction(lua, db, callback, options))
-            .map_err(|error| match error {
-                Error::UserDataBorrowMutError => Error::RecursiveMutCallback,
-                error => bad_transaction_argument(1, error),
-            })?
+        // The callback can reach this connection again, so a shared borrow must
+        // do. `Database::enter_transaction` refuses a second transaction.
+        db.borrow_scoped(|db| transaction(lua, db, callback, options))
+            .map_err(|error| bad_transaction_argument(1, error))?
     })?;
     lua.set_named_registry_value(NAME, &function)?;
     Ok(function)
@@ -269,16 +308,16 @@ fn bad_transaction_argument(pos: usize, cause: Error) -> Error {
 
 fn transaction(
     lua: &Lua,
-    db: &mut Database,
+    db: &Database,
     callback: Function,
     options: Option<Table>,
 ) -> mlua::Result<MultiValue> {
     InterruptHandle::check_active()?;
-    check_idle(&db.connection)?;
+    let _active = db.enter_transaction()?;
     // Without a mode a Rust host keeps the default it set on its connection.
     let tx = sql_result(match transaction_mode(options)? {
-        Some(behavior) => db.connection.transaction_with_behavior(behavior),
-        None => db.connection.transaction(),
+        Some(behavior) => Transaction::new_unchecked(&db.connection, behavior),
+        None => db.connection.unchecked_transaction(),
     })?;
     let result = lua.scope(|scope| {
         let methods = lua.create_table()?;

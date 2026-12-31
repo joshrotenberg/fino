@@ -1888,6 +1888,9 @@ fn a_write_with_returning_gives_its_rows_and_is_saved() -> Result<(), Box<dyn st
         end
         fails("not authorized", db.query, db, "PRAGMA user_version = 3")
         fails("not authorized", db.query, db, "SAVEPOINT fino_statement")
+        for _, sql in {"PRAGMA user_version", "ATTACH 'x' AS x", "BEGIN"} do
+            fails("not authorized", db.query, db, "EXPLAIN " .. sql)
+        end
         "#,
     )?;
     assert_eq!(rows, 5004);
@@ -2036,5 +2039,246 @@ fn execute_counts_only_the_rows_that_its_own_statement_changed()
         .into_function()?;
     let db = Connection::open_in_memory()?;
     sqlite::with_connection(&lua, db, |db| script.call::<()>(db))?;
+    Ok(())
+}
+
+/// Runs a script with `ctx`, `fails` and the paths of two new files, and returns
+/// the names that each file holds afterwards.
+fn two_files(script: &str) -> Result<[Vec<String>; 2], Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let paths = ["a.sqlite3", "b.sqlite3"].map(|name| root.path().join(name));
+    for path in &paths {
+        Connection::open(path)?.execute_batch("CREATE TABLE names (name TEXT)")?;
+    }
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, Default::default())?;
+    sqlite::install(&lua, &ctx)?;
+    lua.load(
+        r#"
+        local ctx, first, second, body = ...
+        function fails(text, run, ...)
+            local ok, err = pcall(run, ...)
+            assert(not ok and string.find(tostring(err), text, 1, true), tostring(err))
+        end
+        function add(handle, name) handle:execute("INSERT INTO names VALUES (?)", {name}) end
+        ctx.sqlite.with_open(first, function(a)
+            ctx.sqlite.with_open(second, function(b) body(a, b, ctx) end)
+        end)
+        "#,
+    )
+    .call::<()>((
+        ctx,
+        paths[0].to_str(),
+        paths[1].to_str(),
+        lua.load(script).into_function()?,
+    ))?;
+    let mut names = [Vec::new(), Vec::new()];
+    for (path, names) in paths.iter().zip(&mut names) {
+        let file = Connection::open(path)?;
+        file.busy_timeout(Duration::ZERO)?;
+        // No lock is left behind.
+        file.execute_batch("BEGIN EXCLUSIVE; COMMIT")?;
+        let mut statement = file.prepare("SELECT name FROM names ORDER BY rowid")?;
+        *names = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+    }
+    Ok(names)
+}
+
+#[test]
+fn transactions_on_two_files_commit_and_roll_back_on_their_own()
+-> Result<(), Box<dyn std::error::Error>> {
+    let names = two_files(
+        r#"
+        local a, b = ...
+        local result = a:transaction(function(outer)
+            add(outer, "both")
+            return b:transaction(function(inner)
+                add(inner, "both")
+                -- Each callback argument still writes to its own file.
+                add(outer, "from inside")
+                return "returned"
+            end, {mode = "immediate"})
+        end, {mode = "immediate"})
+        assert(result == "returned")
+
+        local refused = {code = "inner"}
+        a:transaction(function(outer)
+            add(outer, "only the inner fails")
+            local ok, err = pcall(b.transaction, b, function(inner)
+                add(inner, "lost")
+                error(refused)
+            end)
+            assert(not ok and err == refused)
+            add(outer, "after the inner error")
+        end)
+
+        local stopped = {code = "outer"}
+        local ok, err = pcall(a.transaction, a, function(outer)
+            add(outer, "lost")
+            b:transaction(function(inner) add(inner, "only the outer fails") end)
+            error(stopped)
+        end)
+        assert(not ok and err == stopped)
+
+        -- An error that nobody catches undoes both.
+        fails("both stop", a.transaction, a, function(outer)
+            add(outer, "lost")
+            b:transaction(function(inner)
+                add(inner, "lost")
+                error("both stop")
+            end)
+        end)
+        "#,
+    )?;
+    let expected: [&[&str]; 2] = [
+        &[
+            "both",
+            "from inside",
+            "only the inner fails",
+            "after the inner error",
+        ],
+        &["both", "only the outer fails"],
+    ];
+    assert_eq!(names, expected);
+    Ok(())
+}
+
+#[test]
+fn a_connection_inside_its_own_transaction_names_the_callback_argument()
+-> Result<(), Box<dyn std::error::Error>> {
+    let names = two_files(
+        r#"
+        local a, b = ...
+        local busy = "Use the argument of the db:transaction callback"
+        local function refused(db)
+            fails(busy, function() db:query("SELECT 1") end)
+            fails(busy, function() db:execute("DELETE FROM names") end)
+            fails(busy, function() db:transaction(function() error("ran") end) end)
+            fails(busy, function() db:user_version() end)
+            fails(busy, function() db:journal_mode() end)
+            fails(busy, function() db:set_journal_mode("wal") end)
+        end
+        a:transaction(function(tx)
+            add(tx, "kept")
+            refused(a)
+            coroutine.wrap(refused)(a)
+            -- An error in another connection's transaction does not end this one.
+            pcall(b.transaction, b, function()
+                refused(a)
+                refused(b)
+                error("inner")
+            end)
+            refused(a)
+            add(b, "free")
+            add(tx, "also kept")
+        end)
+        add(a, "usable again")
+        a:execute("CREATE UNIQUE INDEX unique_names ON names (name)")
+        fails("already rolled back", a.transaction, a, function(tx)
+            fails("UNIQUE", tx.execute, tx, "INSERT OR ROLLBACK INTO names VALUES ('kept')")
+            -- SQLite has no transaction any more, but the callback still runs.
+            refused(a)
+        end)
+        fails("stop", a.transaction, a, function() error("stop") end)
+        add(a, "usable after an error")
+        "#,
+    )?;
+    let expected: [&[&str]; 2] = [
+        &["kept", "also kept", "usable again", "usable after an error"],
+        &["free"],
+    ];
+    assert_eq!(names, expected);
+    Ok(())
+}
+
+#[test]
+fn another_task_cannot_use_a_connection_whose_transaction_waits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let script = root.path().join("tasks.luau");
+    std::fs::write(
+        &script,
+        r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local process = require("@fino/process")
+local sqlite = require("@fino/sqlite")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+sqlite.with_open(ctx, "a.db", function(a)
+    sqlite.with_open(ctx, "b.db", function(b)
+        for _, db in {a, b} do
+            db:execute("CREATE TABLE names (name TEXT)")
+        end
+        a:transaction(function(outer)
+            local refused = 0
+            task.scope(ctx, function(scope)
+                scope.spawn(function()
+                    outer:execute("INSERT INTO names VALUES ('before')")
+                    scope.wait(0.05)
+                    outer:execute("INSERT INTO names VALUES ('after')")
+                end)
+                scope.spawn(function()
+                    local ok, err = pcall(function() a:query("SELECT 1") end)
+                    assert(not ok and string.find(tostring(err), "Use the argument of the db:transaction callback", 1, true), tostring(err))
+                    refused += 1
+                    b:transaction(function(inner) inner:execute("INSERT INTO names VALUES ('task')") end)
+                end)
+            end)
+            assert(refused == 1)
+        end)
+        -- A time limit inside both undoes both.
+        local ok, err = pcall(function()
+            a:transaction(function(outer)
+                outer:execute("DELETE FROM names")
+                b:transaction(function(inner)
+                    inner:execute("DELETE FROM names")
+                    task.with_timeout(ctx, 0.02, function() while true do end end)
+                end)
+            end)
+        end)
+        assert(not ok and string.find(tostring(err), "deadline", 1, true), tostring(err))
+        for _, db in {a, b} do
+            print(db:query("SELECT group_concat(name) FROM names").rows[1][1])
+        end
+        a:transaction(function(outer)
+            outer:execute("DELETE FROM names")
+            b:transaction(function(inner)
+                inner:execute("DELETE FROM names")
+                process.exit(ctx, 7, "stopped")
+            end)
+        end)
+    end)
+end)
+"#,
+    )?;
+    let checked = Command::new(FINO).arg("check").arg(&script).output()?;
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let output = Command::new(FINO)
+        .arg(&script)
+        .current_dir(root.path())
+        .output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(7), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+        "before,after\ntask\n"
+    );
+    assert_eq!(stderr.trim_end(), "stopped");
+    for (file, rows) in [("a.db", 2), ("b.db", 1)] {
+        let count: i64 = Connection::open(root.path().join(file))?.query_row(
+            "SELECT count(*) FROM names",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, rows, "{file}");
+    }
     Ok(())
 }
