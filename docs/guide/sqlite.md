@@ -33,9 +33,8 @@ end)
 local open = sqlite.with_open(ctx, "tasks.db", function(db)
     return db:query("SELECT id, title FROM tasks WHERE done = ? ORDER BY id", {0})
 end)
-print(table.concat(open.columns, ", "))
-for _, row in open.rows do
-    print(row[1], row[2])
+for _, task in sqlite.records(open) do
+    print(task.id, task.title)
 end
 ```
 
@@ -43,15 +42,48 @@ end
 
 ```text
 1 changed
-id, title
 1	write docs
 3	call Ada
 ```
 
-- `execute` runs a statement that changes data and returns the number of changed rows. `query` returns `columns` and `rows`, and each row is an array of values.
+- `execute` runs a statement that changes data and returns the number of changed rows. `query` returns `columns` and `rows`, and each row is an array of values. `sqlite.records` gives each row as a table by column name.
 - Pass values as parameters, with a `?` for each. Do not join them into the SQL text.
 - One call runs one statement.
 - SQLite has no boolean type. Store `1` and `0`.
+
+## Use the values of a row
+
+A cell can be a string, a number, a buffer or `NULL`, and `fino check` does not know which. `sqlite.text` and `sqlite.number` return the value with its type, and `nil` for `NULL`. They raise an error for a value of another type.
+
+```luau
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+sqlite.with_open(ctx, ":memory:", function(db)
+    db:execute("CREATE TABLE items (name TEXT NOT NULL, price REAL, note TEXT)")
+    db:execute("INSERT INTO items VALUES ('tea', 2.5, NULL), ('mug', NULL, 'sold out')")
+    local total = 0
+    for _, item in sqlite.records(db:query("SELECT * FROM items")) do
+        total += sqlite.number(item.price) or 0
+        local name = assert(sqlite.text(item.name))
+        print(string.upper(name), sqlite.text(item.note) or "-")
+    end
+    print("total", total)
+end)
+```
+
+<!-- sample: output -->
+
+```text
+TEA	-
+MUG	sold out
+total	2.5
+```
+
+`NULL` in a result is a table, so `if item.note then` runs for it. Test with `sqlite.is_null(item.note)`. `sqlite.number` raises an error for an integer beyond plus or minus 9007199254740991, which a number cannot hold exactly.
 
 ## Give callback options a type
 

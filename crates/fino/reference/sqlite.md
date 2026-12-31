@@ -245,7 +245,7 @@ large	9223372036854775807
 
 Stands for SQL `NULL` in parameters. Luau's `nil` cannot be a parameter, because it would leave a gap in the array.
 
-A `NULL` in a result is a different table with the same content, so `cell == sqlite.null` is `false`. Test for a table whose `kind` is `"null"`, as the example does. You can also avoid it in SQL with `coalesce(column, '')` or `column IS NULL`.
+A `NULL` in a result is a different table with the same content, so `cell == sqlite.null` is `false`, and `if cell then` runs for a `NULL`. Test with `sqlite.is_null`. You can also avoid it in SQL with `coalesce(column, '')` or `column IS NULL`.
 
 ```luau features=sqlite
 --!strict
@@ -254,20 +254,122 @@ local host = require("@fino/host")
 local sqlite = require("@fino/sqlite")
 local ctx = host.arguments(...)
 
-local function is_null(cell: sqlite.Value): boolean
-    return type(cell) == "table" and cell.kind == "null"
-end
-
 sqlite.with_open(ctx, ":memory:", function(db)
     db:execute("CREATE TABLE people (name TEXT, email TEXT)")
     db:execute("INSERT INTO people VALUES (?, ?)", {"Ada", sqlite.null})
     local email = db:query("SELECT email FROM people").rows[1][1]
-    print(is_null(email), email == sqlite.null)
+    print(sqlite.is_null(email), email == sqlite.null)
 end)
 ```
 
 ```text
 true	false
+```
+
+## records
+
+Returns the rows of a result as one table for each row, with the column names as keys. The order of the rows stays the same. The cells are the ones in `result`, which does not change.
+
+Raises an error when two columns have the same name, also when there are no rows. Rename one with `AS`. Names that differ only in case are two names. A computed column has its expression as its name, so give it one with `AS` as well.
+
+```luau features=sqlite
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+sqlite.with_open(ctx, ":memory:", function(db)
+    db:execute("CREATE TABLE people (name TEXT, age INTEGER)")
+    db:execute("INSERT INTO people VALUES ('Ada', 36), ('Grace', NULL)")
+    for _, person in sqlite.records(db:query("SELECT name, age FROM people ORDER BY name")) do
+        print(person.name, sqlite.number(person.age) or "unknown")
+    end
+    print(pcall(function()
+        return sqlite.records(db:query("SELECT a.name, b.name FROM people a, people b"))
+    end))
+end)
+```
+
+```text
+Ada	36
+Grace	unknown
+false	sqlite.records: two columns are named "name". Give one another name with AS
+```
+
+## is_null
+
+Returns `true` when a result cell is `NULL` and `false` for every other cell. Raises an error for `nil`, which a wrong column name gives.
+
+`fino check` does not narrow the type of the cell after `is_null`. Use `sqlite.text` or `sqlite.number` to get a cell with a known type.
+
+```luau features=sqlite
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local row = sqlite.with_open(ctx, ":memory:", function(db)
+    return db:query("SELECT NULL, '', 0").rows[1]
+end)
+print(sqlite.is_null(row[1]), sqlite.is_null(row[2]), sqlite.is_null(row[3]))
+```
+
+```text
+true	false	false
+```
+
+## text
+
+Returns the string in a result cell, and `nil` for a `NULL`. Use `or` for a default, or `assert` when the column cannot be `NULL`.
+
+Raises an error for a number, a buffer and an integer, because it converts nothing. Convert in SQL with `CAST(column AS TEXT)`. It also raises for `nil`, which a wrong column name gives.
+
+```luau features=sqlite
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local row = sqlite.with_open(ctx, ":memory:", function(db)
+    return sqlite.records(db:query("SELECT 'Ada' AS name, NULL AS email, 36 AS age"))[1]
+end)
+local name: string = assert(sqlite.text(row.name))
+print(string.upper(name), sqlite.text(row.email) or "no email")
+print(pcall(sqlite.text, row.age))
+```
+
+```text
+ADA	no email
+false	sqlite.text: expected a string or NULL, got a number
+```
+
+## number
+
+Returns the number in a result cell, and `nil` for a `NULL`.
+
+Raises an error for a string and a buffer, because it converts nothing. Convert in SQL with `CAST(column AS INTEGER)` or `CAST(column AS REAL)`. It raises for a `sqlite.Integer` too: a whole number beyond plus or minus 9007199254740991 would lose digits as a number. Read its `decimal` field. It also raises for `nil`, which a wrong column name gives.
+
+```luau features=sqlite
+--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local row = sqlite.with_open(ctx, ":memory:", function(db)
+    return sqlite.records(db:query("SELECT 3 AS amount, NULL AS price, 9007199254740993 AS id"))[1]
+end)
+local amount: number = assert(sqlite.number(row.amount))
+print(amount * 2, sqlite.number(row.price) or 0)
+print(pcall(sqlite.number, row.id))
+```
+
+```text
+6	0
+false	sqlite.number: a number cannot hold the integer 9007199254740993 exactly. Read its decimal field
 ```
 
 ## type Null
@@ -377,7 +479,11 @@ What `sqlite.failure` returns.
 
 ## type Result
 
-The rows from `query`. Rows and cells are arrays in the order of the SQL. To use names, find the position of a name in `columns`.
+The rows from `query`. Rows and cells are arrays in the order of the SQL. `sqlite.records` gives the rows by column name.
 
 - `columns`: the column names, in order. Two columns can have the same name. Without `AS`, a computed column has its expression as its name.
 - `rows`: one array of cells for each row. Every row has as many cells as `columns`, because `NULL` is a table and not `nil`.
+
+## type Record
+
+One row from `sqlite.records`: a table with the column names as keys and the cells as values. `fino check` does not know the names. A wrong name gives `nil`, which `sqlite.is_null`, `sqlite.text` and `sqlite.number` refuse.

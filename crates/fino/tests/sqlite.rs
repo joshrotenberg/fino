@@ -1715,3 +1715,86 @@ return {run = run}
     module.raw_get::<Function>("run")?.call::<()>(())?;
     Ok(())
 }
+
+#[test]
+fn result_helpers_read_rows_by_name_and_refuse_a_cell_of_another_type()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let script = root.path().join("records.luau");
+    std::fs::write(
+        &script,
+        r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local sqlite = require("@fino/sqlite")
+local ctx = host.arguments(...)
+
+local function fails(message: string, run: () -> ())
+    local ok, err = pcall(run)
+    assert(not ok and string.find(tostring(err), message, 1, true), tostring(err))
+end
+
+sqlite.with_open(ctx, ":memory:", function(db)
+    local result = db:query([[
+        SELECT 'Ada' AS name, 36 AS age, 1.5 AS "the size", NULL AS note, x'00' AS raw,
+            9007199254740991 AS safe, 9007199254740992 AS large, -9007199254740993 AS low
+    ]])
+    local rows: {sqlite.Record} = sqlite.records(result)
+    local row = rows[1]
+    assert(#rows == 1 and #result.columns == 8 and result.rows[1][1] == "Ada", "the result changed")
+    local name: string = assert(sqlite.text(row.name))
+    local age: number = assert(sqlite.number(row.age))
+    local size: number = sqlite.number(row["the size"]) or 0
+    assert(name == "Ada" and age == 36 and size == 1.5)
+    assert(sqlite.number(row.safe) == 9007199254740991)
+
+    assert(sqlite.is_null(row.note) and sqlite.is_null(sqlite.null))
+    assert(sqlite.text(row.note) == nil and sqlite.number(row.note) == nil)
+    for _, cell in {row.name, row.age, row.raw, row.large} do
+        assert(not sqlite.is_null(cell))
+    end
+    fails("sqlite.text: expected a string or NULL, got a number", function() sqlite.text(row.age) end)
+    fails("sqlite.text: expected a string or NULL, got a buffer", function() sqlite.text(row.raw) end)
+    fails("sqlite.text: expected a string or NULL, got the integer 9007199254740992", function() sqlite.text(row.large) end)
+    fails("sqlite.number: expected a number or NULL, got a string", function() sqlite.number(row.name) end)
+    fails("sqlite.number: a number cannot hold the integer 9007199254740992 exactly", function() sqlite.number(row.large) end)
+    fails("the integer -9007199254740993 exactly", function() sqlite.number(row.low) end)
+    for _, read in {sqlite.is_null, sqlite.text, sqlite.number} :: {(sqlite.Value) -> unknown} do
+        fails("got nil. A row has no column with that name", function() read(row.nmae) end)
+    end
+
+    -- The names are checked before the rows, so an empty table shows the mistake too.
+    fails('two columns are named "id"', function() sqlite.records(db:query("SELECT 1 AS id, 2 AS id WHERE 0")) end)
+    assert(#sqlite.records(db:query("SELECT 1 AS id WHERE 0")) == 0)
+    local cased = sqlite.records(db:query("SELECT 1 AS id, 2 AS ID"))[1]
+    assert(cased.id == 1 and cased.ID == 2)
+end)
+print("read")
+"#,
+    )?;
+    for arguments in [&["check"][..], &[][..]] {
+        let output = Command::new(FINO).args(arguments).arg(&script).output()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{arguments:?}: {stderr}");
+    }
+
+    // The checker sees that a cell can be NULL and keeps the two types apart.
+    for line in [
+        "local value: string = sqlite.text(cell)",
+        "local value: number = sqlite.number(cell)",
+        "local value: number? = sqlite.text(cell)",
+        "sqlite.records({cell})",
+    ] {
+        std::fs::write(
+            &script,
+            format!(
+                "--!strict\nlocal sqlite = require(\"@fino/sqlite\")\nlocal cell: sqlite.Value = sqlite.null\n{line}\n"
+            ),
+        )?;
+        let output = Command::new(FINO).arg("check").arg(&script).output()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{line}: accepted");
+        assert!(stderr.contains("records.luau:4"), "{line}: {stderr}");
+    }
+    Ok(())
+}
