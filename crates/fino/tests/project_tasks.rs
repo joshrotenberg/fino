@@ -364,6 +364,7 @@ fn a_plain_script_runs_once_for_each_task_that_names_it() {
         &named,
         "plain.luau: no task \"named\", because the file returned nothing",
     );
+    assert_error(&named, "in fino.toml, remove `task`");
     assert_eq!(lf(&named.stdout), b"nil\tnil\n");
 }
 

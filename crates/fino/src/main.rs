@@ -853,7 +853,8 @@ fn load_task_file(lua: &Lua, path: &Path, name: &OsStr) -> mlua::Result<LoadedFi
     fino::load_file_for_task(lua, path)?.ok_or_else(|| {
         mlua::Error::runtime(format!(
             "{}: no task {name:?}, because the file returned nothing. \
-             Return a table with a `tasks` table from it, or run it without a task name",
+             Return a table with a `tasks` table from it, or run it without a task name \
+             (in fino.toml, remove `task`)",
             path.display()
         ))
     })
