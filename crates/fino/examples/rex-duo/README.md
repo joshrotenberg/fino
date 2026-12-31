@@ -3,10 +3,12 @@
 [Rex](https://www.superlogical.com/rex/docs/automate/cli) is a terminal whose sessions, splits and programs can be driven with its `rex` command. `rex.luau` wraps the few commands that a script needs to start programs in one session and wait for the [status](https://www.superlogical.com/rex/docs/build/program-status) they report. `duo.luau` uses it to give Claude Code and Codex one review job each.
 
 ```sh
-fino crates/fino/examples/rex-duo/duo.luau "$PWD"
+fino crates/fino/examples/rex-duo/duo.luau "$PWD" "the last commit"
 ```
 
-This starts both agents, on your accounts, in the directory you name. It prints the session to open in Rex, says when an agent needs you, and prints each answer when it is ready. An optional second argument is a time limit in seconds, 1800 by default. The agents write their answers to `.duo/claude.md` and `.duo/codex.md` in that directory, because text on a screen is wrapped and scrolls away. The session stays open afterwards.
+This starts both agents, on your accounts, in the directory you name. The second argument says what to review, in words such as `"the changes on this branch"`. An optional third one is a time limit in seconds, 1800 by default. The script prints the session to open in Rex, says when an agent needs you, and prints each answer when it is ready. The session stays open afterwards.
+
+The agents write their answers to `.duo/claude-review.md` and `.duo/codex-review.md` in that directory, because text on a screen is wrapped and scrolls away. An agent that stops without an answer, for example at a usage limit, is named with its message. The script keeps waiting for it, so you can go on in its pane, with another model if you like. To start with another model, add it to the command in `duo.luau`, as in `{"claude", "--model", "opus", …}`.
 
 ## The library
 
