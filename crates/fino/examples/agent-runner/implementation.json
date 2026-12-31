@@ -1,6 +1,7 @@
 {
   "provider": "claude",
   "cwd": ".",
+  "access": "write",
   "timeout": 300,
   "prompt": "In this task worktree, implement the change described in TASK.md. Keep the diff within the listed files, run the specified checks, and report the changed files and check results."
 }

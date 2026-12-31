@@ -1,5 +1,5 @@
 --!strict
-local agent = require("@fino/agent")
+local agent = require("./agent-runner/agent")
 local json = require("@fino/json")
 local sqlite = require("@fino/sqlite")
 

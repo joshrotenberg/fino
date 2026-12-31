@@ -1,15 +1,22 @@
 #!/bin/sh
 set -eu
 
-case "$*" in
-    '-p --output-format stream-json --verbose') provider=claude ;;
-    'exec --json -') provider=codex ;;
+case "$1" in
+    --version) echo '2.1.358 (Claude Code)'; exit 0 ;;
+    -p) provider=claude ;;
+    exec) provider=codex ;;
     *) exit 64 ;;
 esac
 
 prompt=$(cat)
+if [ "$prompt" = refuse ]; then exit 1; fi
+if [ "$prompt" = record ]; then
+    printf '%s\n' "$@" > recorded-arguments
+    env > recorded-environment
+fi
 case "$provider" in
     claude)
+        started='{"type":"system","subtype":"init"}'
         progress='{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":"partial answer"},{"type":"tool_use"}]}}'
         noise='{"type":"assistant","parent_tool_use_id":"fixture-tool","message":{"content":[{"type":"text","text":"ignored subagent"}]}}'
         answer='{"type":"result","subtype":"success","is_error":false,"result":"fixture answer"}'
@@ -17,6 +24,7 @@ case "$provider" in
         failure='{"type":"result","subtype":"success","is_error":true,"result":"fixture failure"}'
         ;;
     codex)
+        started='{"type":"turn.started"}'
         progress='{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"partial answer"}}'
         noise='{"type":"item.updated","item":{"id":"item_2","type":"agent_message","text":"ignored update"}}'
         answer='{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"fixture answer"}}'
@@ -25,7 +33,7 @@ case "$provider" in
         ;;
 esac
 
-printf '%s\r\n%s\n' "$progress" "$noise"
+printf '%s\n%s\r\n%s\n' "$started" "$progress" "$noise"
 case "$prompt" in
     '-fixture
 literal "prompt"; $HOME')
@@ -38,6 +46,7 @@ literal "prompt"; $HOME')
         printf '%s' "$answer"
         if [ -n "$done" ]; then printf '\n%s' "$done"; fi
         ;;
+    record) printf '%s\n%s\n' "$answer" "$done" ;;
     provider-failed) printf '%s\n' "$failure" ;;
     child-exit) printf '%s\n%s\n' "$answer" "$done"; exit 7 ;;
     malformed) printf '%s\n' '{"type":' "$answer" "$done" ;;

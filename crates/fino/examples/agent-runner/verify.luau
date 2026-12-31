@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 
+local access = require("./access")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local json = require("@fino/json")
@@ -9,7 +10,7 @@ local process = require("@fino/process")
 local task = require("@fino/task")
 
 local ctx, argv = host.arguments(...)
-assert(#argv == 2, "usage: fino verify.luau ABSOLUTE_FINO ABSOLUTE_EXAMPLE_DIR")
+assert(#argv == 2 or (#argv == 3 and argv[3] == "access"), "usage: fino verify.luau ABSOLUTE_FINO ABSOLUTE_EXAMPLE_DIR [access]")
 local fino, example = argv[1], argv[2]
 local source = path.join(ctx, example, "run.luau")
 local fixture = path.join(ctx, example, "provider-fixture.sh")
@@ -90,6 +91,155 @@ local function verify(command: {string}, dir: string)
     end
 end
 
+local SECRETS = {
+    "GITHUB_TOKEN", "github_token", "MY_API_KEY", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID",
+    "DB_PASS", "MYSQL_PWD", "PGPASSWORD", "DATABASE_URL", "SENTRY_DSN", "GH_PAT", "SSH_AUTH_SOCK", "GIT_ASKPASS",
+    "GOOGLE_APPLICATION_CREDENTIALS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
+    "SSHPASS", "BW_SESSION", "OP_SESSION_team",
+}
+local ORDINARY = {"PATH", "PWD", "OLDPWD", "HOME", "LANG", "XAUTHORITY", "KEYBOARD", "DESKTOP_SESSION", "XDG_SESSION_ID", "MAX_THINKING_TOKENS", "GIT_CONFIG_GLOBAL"}
+for _, name in SECRETS do assert(access.looks_secret(name), name .. " should be removed") end
+for _, name in ORDINARY do assert(not access.looks_secret(name), name .. " should stay") end
+
+-- The fixture shows what each CLI receives. access-check.luau shows what the CLIs do with it.
+local function verifyAccess(command: {string}, parent: string)
+    local home = path.join(ctx, parent, "home")
+    fs.mkdir(ctx, path.join(ctx, home, ".ssh"), {parents = true})
+    fs.mkdir(ctx, path.join(ctx, home, "dotfiles"))
+    fs.write(ctx, path.join(ctx, home, "dotfiles/npmrc"), "")
+    fs.symlink(ctx, "dotfiles/npmrc", path.join(ctx, home, ".npmrc"))
+    fs.mkdir(ctx, path.join(ctx, home, "dotfiles/config/gh"), {parents = true})
+    fs.symlink(ctx, "dotfiles/config", path.join(ctx, home, ".config"))
+    fs.symlink(ctx, "/dev/null", path.join(ctx, home, ".netrc"))
+    fs.symlink(ctx, "absent", path.join(ctx, home, ".cargo"))
+    local extra = path.join(ctx, parent, "extra")
+    fs.mkdir(ctx, extra)
+    local work = path.join(ctx, parent, "work")
+    fs.mkdir(ctx, work)
+    local old = path.join(ctx, parent, "old-claude")
+    fs.write_new(ctx, old, "#!/bin/sh\necho '2.1.340 (Claude Code)'\n", 0b111_101_101)
+    local pattern = path.join(ctx, parent, "extra[1]")
+    fs.mkdir(ctx, pattern)
+    local variables: {[string]: string | false} = {
+        HOME = home, PLAIN = "kept", GITHUB_TOKEN = "x", MY_API_KEY = "x", KEPT_TOKEN = "x",
+        CLAUDECODE = "1", CODEX_THREAD_ID = "x", ANTHROPIC_API_KEY = "x", CODEX_API_KEY = "x",
+        GIT_CONFIG_COUNT = false, CLAUDE_CONFIG_DIR = false, CODEX_HOME = false,
+    }
+
+    local function call(fields: {[string]: unknown}, expected: string?): {[string]: unknown}
+        local request: {[string]: unknown} = {provider = "codex", prompt = "record", executable = fixture, cwd = work}
+        for key, value in fields do request[key] = value end
+        fs.write(ctx, path.join(ctx, parent, "access.json"), json.encode(request))
+        local args = table.clone(command)
+        table.insert(args, path.join(ctx, parent, "access.json"))
+        local result = process.run(ctx, args, {timeout = 20, env = variables})
+        local value = json.decode(result.stdout or "") :: {[string]: unknown}
+        assert(value.error == (expected or json.null), ("%s: %s"):format(json.encode(fields), json.encode(value)))
+        return value
+    end
+    local function recorded(name: string): string
+        return fs.read(ctx, path.join(ctx, work, "recorded-" .. name))
+    end
+    local function has(text: string, part: string, label: string)
+        assert(text:find(part, 1, true), ("%s: expected %s in %s"):format(label, part, text))
+    end
+    local function lacks(text: string, part: string, label: string)
+        assert(not text:find(part, 1, true), ("%s: unexpected %s in %s"):format(label, part, text))
+    end
+
+    for _, provider in {"claude", "codex"} do
+        for _, mode in {"read", "write"} do
+            local label = provider .. " " .. mode
+            -- read is the default, so the request leaves it out.
+            call({provider = provider, access = if mode == "write" then mode else nil,
+                directories = {extra}, keep_env = {"KEPT_TOKEN"}})
+            local environment, arguments = "\n" .. recorded("environment"), recorded("arguments")
+            for _, name in {"GITHUB_TOKEN", "MY_API_KEY", "CLAUDECODE", "CODEX_THREAD_ID",
+                if provider == "claude" then "CODEX_API_KEY" else "ANTHROPIC_API_KEY"} do
+                lacks(environment, "\n" .. name .. "=", label)
+            end
+            for _, name in {"PLAIN", "KEPT_TOKEN", if provider == "claude" then "ANTHROPIC_API_KEY" else "CODEX_API_KEY"} do
+                has(environment, "\n" .. name .. "=", label)
+            end
+            local realWork = assert((process.run(ctx, {"pwd", "-P"}, {cwd = work}).stdout or ""):match("^(.*)\n$"))
+            local realExtra = assert((process.run(ctx, {"pwd", "-P"}, {cwd = extra}).stdout or ""):match("^(.*)\n$"))
+            local realHome = assert((process.run(ctx, {"pwd", "-P"}, {cwd = home}).stdout or ""):match("^(.*)\n$"))
+            if provider == "claude" then
+                local line = assert(arguments:match("\n%-%-settings\n([^\n]*)\n"), label .. ": no settings")
+                local settings = json.decode(line) :: any
+                local sandbox = settings.sandbox
+                assert(sandbox.enabled and sandbox.failIfUnavailable and not sandbox.allowUnsandboxedCommands, label)
+                assert(sandbox.network.deniedDomains[1] == "*" and sandbox.network.allowedDomains == nil, label)
+                assert(table.find(sandbox.filesystem.denyRead, realHome .. "/.ssh"), label)
+                assert(table.find(sandbox.filesystem.denyRead, realHome .. "/dotfiles/npmrc"), label)
+                assert(table.find(settings.permissions.deny, "Read(/" .. realHome .. "/.ssh/**)"), label)
+                local hidden = json.encode(sandbox.credentials.envVars)
+                has(hidden, '"ANTHROPIC_API_KEY"', label)
+                lacks(hidden, '"KEPT_TOKEN"', label)
+                local writes = sandbox.filesystem.denyWrite
+                assert(writes[1] == (if mode == "read" then realWork else realWork .. "/.git"), label)
+                assert(writes[2] == (if mode == "read" then realExtra else realExtra .. "/.git"), label)
+                has(arguments, if mode == "read"
+                    then "--permission-mode\ndontAsk\n--tools\nBash,Read,Glob,Grep\n"
+                    else "--permission-mode\nacceptEdits\n--tools\nBash,Read,Glob,Grep,Edit,Write\n", label)
+                has(arguments, "\n--restricted\n--strict-mcp-config\n--add-dir\n" .. realExtra .. "\n", label)
+            else
+                has(arguments, "exec\n--json\n--strict-config\n", label)
+                has(arguments, '\ndefault_permissions="fino_runner"\n', label)
+                has(arguments, '{"extends"=' .. (if mode == "read" then '":read-only"' else '":workspace"'), label)
+                has(arguments, '"' .. realHome .. '/.ssh"="deny"', label)
+                has(arguments, '"' .. realHome .. '/dotfiles/npmrc"="deny"', label)
+                lacks(arguments, '/.npmrc"', label)
+                lacks(arguments, '"/dev/null"', label)
+                has(arguments, '"network"={enabled=false}', label)
+                has(arguments, '\napproval_policy="never"\n', label)
+                has(arguments, '\nweb_search="disabled"\n', label)
+                has(arguments, '{"' .. realWork .. '"={"trust_level"="untrusted"}}', label)
+                has(arguments, "\n--ignore-user-config\n", label);
+                (if mode == "write" then has else lacks)(arguments, '"' .. realExtra .. '"="write"', label)
+                local exclude = assert(arguments:match("\nshell_environment_policy=([^\n]*)\n"), label)
+                has(exclude, '"CODEX_API_KEY"', label)
+                lacks(exclude, '"KEPT_TOKEN"', label)
+            end
+        end
+        call({provider = provider, network = true, settings = "project"})
+        local arguments = recorded("arguments")
+        for _, part in if provider == "claude"
+            then {'"allowedDomains":["*"]', "Grep,WebFetch,WebSearch\n", "\n--setting-sources\nuser,project,local\n"}
+            else {'"network"={enabled=true}', '\nweb_search="live"\n', '"trust_level"="trusted"'} do
+            has(arguments, part, provider .. " with network and project settings")
+        end
+        lacks(arguments, if provider == "claude" then "--restricted" else "--ignore-user-config", provider)
+        call({provider = provider, settings = "user"})
+        arguments = recorded("arguments")
+        has(arguments, if provider == "claude" then "\n--setting-sources\nuser\n" else '"trust_level"="untrusted"', provider)
+        call({provider = provider, prompt = "refuse"}, "not_started")
+    end
+
+    for _, fields in {
+        {access = "all"}, {access = json.null}, {access = false}, {settings = false}, {network = "yes"}, {settings = "all"},
+        {directories = extra}, {directories = {path.join(ctx, parent, "absent")}}, {directories = {1}},
+        {directories = {path.join(ctx, home, ".ssh")}}, {cwd = path.join(ctx, home, ".ssh")}, {cwd = path.join(ctx, home, ".config/gh")},
+        {keep_env = {"A=B"}}, {keep_env = {""}}, {sandbox = "off"},
+    } :: {{[string]: unknown}} do
+        call(fields, "invalid_request")
+    end
+    -- A home where the directory above several credential paths is a file.
+    local plain = path.join(ctx, parent, "plain-home")
+    fs.mkdir(ctx, plain)
+    fs.write(ctx, path.join(ctx, plain, ".config"), "")
+    variables.HOME = plain
+    for _, provider in {"claude", "codex"} do call({provider = provider}) end
+    variables.HOME = home
+    call({access = "write", directories = {pattern}}, "invalid_request")
+    call({provider = "claude", executable = old}, "unsupported_version")
+    call({provider = "claude", executable = "./old-claude", cwd = parent}, "unsupported_version")
+    call({provider = "claude", executable = "/bin/cat"}, "unsupported_version")
+    call({provider = "claude", executable = path.join(ctx, parent, "absent")}, "spawn_failed")
+    -- Codex rejects a setting it does not know, so its version is not read.
+    call({provider = "codex", executable = old}, "invalid_stream")
+end
+
 local function verifyLifecycle(command: {string})
     for _, provider in {"claude", "codex"} do
         for _, mode in {"timeout-tree", "timeout-after-exit", "term-tree"} do
@@ -137,12 +287,19 @@ end
 
 task.scope(ctx, function(scope)
     local dir = fs.temp_dir(ctx, scope, "/tmp")
+    fs.mkdir(ctx, path.join(ctx, dir, "source"))
+    verifyAccess({fino, source}, path.join(ctx, dir, "source"))
+    if argv[3] == "access" then
+        return
+    end
     verify({fino, source}, dir)
     verifyLifecycle({fino, source})
     local bundle = path.join(ctx, dir, "agent-runner")
     local build = process.run(ctx, {fino, "build", source, "-o", bundle}, {timeout = 30})
     assert(build.success, tostring(build.stderr))
     verify({bundle}, dir)
+    fs.mkdir(ctx, path.join(ctx, dir, "standalone"))
+    verifyAccess({bundle}, path.join(ctx, dir, "standalone"))
     verifyLifecycle({bundle})
 end)
-print("agent runner fixtures passed for source and standalone")
+print(if argv[3] == "access" then "agent runner access fixtures passed" else "agent runner fixtures passed for source and standalone")

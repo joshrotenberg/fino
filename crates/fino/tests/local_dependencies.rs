@@ -99,10 +99,11 @@ fn dotted_dependencies_and_aliases_resolve_in_check_and_both_hosts() {
 }
 
 #[test]
-fn the_former_wrapper_host_names_are_unknown_to_both_loaders_and_checkers() {
+fn the_former_module_names_are_unknown_to_both_loaders_and_checkers() {
     let dir = tempfile::tempdir().unwrap();
     let lua = Lua::new();
     let names = [
+        "@fino/agent",
         "@fino/lua-wrapper-host",
         "@fino/lua-wrapper-host/luv",
         "@fino/lua-wrapper-host/dkjson",
