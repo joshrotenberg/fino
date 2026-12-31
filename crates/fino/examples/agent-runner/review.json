@@ -1,0 +1,6 @@
+{
+  "provider": "codex",
+  "cwd": ".",
+  "timeout": 120,
+  "prompt": "Review the current diff in this checkout. Report concrete correctness regressions with file and line references. Leave the checkout untouched."
+}

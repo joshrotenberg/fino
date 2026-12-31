@@ -629,14 +629,18 @@ mod unix {
             .to_owned()
     }
 
-    /// What becomes of terminal output that nobody has read.
+    /// What to do with a child's terminal, so that unread output there does
+    /// not keep the child from ending.
     #[derive(Clone, Copy)]
-    enum Unread {
+    enum Relief {
         /// Keep what a running program wrote, up to a limit.
         Keep,
-        /// Keep what is left of a program that is ending, so that it can.
+        /// Keep what is left of a program that is ending.
         KeepRest,
-        Drop,
+        /// Throw away what is there. Nobody will read it.
+        Discard,
+        /// Close it. Its processes get a hangup and unread output is lost.
+        HangUp,
     }
 
     struct OwnedChild {
@@ -645,9 +649,7 @@ mod unix {
         grace: Duration,
         /// When the grace period began.
         asked: Option<Instant>,
-        /// Takes unread output from the child's terminal where a program
-        /// cannot end before that. Only macOS needs it.
-        terminal: Option<Box<dyn Fn(Unread)>>,
+        terminal: Option<Box<dyn Fn(Relief)>>,
     }
 
     impl OwnedChild {
@@ -661,18 +663,16 @@ mod unix {
             }
         }
 
-        fn empty_terminal(&self, unread: Unread) {
-            if let Some(empty) = &self.terminal {
-                empty(unread);
-            }
-        }
-
+        /// Let the child end although nobody reads its terminal. Only macOS
+        /// makes it wait for that.
         fn keep_output(&self) {
-            if self.terminal.is_some() {
-                self.empty_terminal(if self.child.is_exiting() {
-                    Unread::KeepRest
+            if let Some(relieve) = &self.terminal
+                && cfg!(target_os = "macos")
+            {
+                relieve(if self.child.is_exiting() {
+                    Relief::KeepRest
                 } else {
-                    Unread::Keep
+                    Relief::Keep
                 });
             }
         }
@@ -721,21 +721,34 @@ mod unix {
             }
         }
 
+        /// How long to pause before the next look at a group that has time
+        /// left to end, or `None` when it is time to kill it. This keeps the
+        /// child's output moving, so that a full pipe does not hold it up.
+        fn ending(&mut self) -> Option<Duration> {
+            let asked = self.asked?;
+            drain(&mut self.child.stdout, &mut Vec::new(), 0, 0);
+            drain(&mut self.child.stderr, &mut Vec::new(), 0, 0);
+            if let Some(relieve) = &self.terminal {
+                relieve(Relief::Discard);
+            }
+            let left = self.grace.saturating_sub(asked.elapsed());
+            let exited = !matches!(self.has_exited(), Ok(false));
+            // A shell ends at once, while its program cleans up.
+            if left.is_zero() || exited && !group_is_running(self.child.process()) {
+                return None;
+            }
+            self.child.asked(left);
+            Some(left.min(if exited { GROUP_TICK } else { GRACE_TICK }))
+        }
+
         /// Stop the whole group. With a grace period, SIGTERM comes first and
-        /// the group has that long to end. `drain` keeps the child's output
-        /// moving meanwhile, so that a full pipe does not hold it up.
-        fn stop(&mut self, mut drain: impl FnMut(&mut Child)) -> io::Result<()> {
+        /// the group has that long to end. `drain` empties pipes that the
+        /// caller has taken from the child.
+        fn stop(&mut self, mut drain: impl FnMut()) -> io::Result<()> {
             self.ask();
-            while let Some(asked) = self.asked {
-                drain(&mut self.child);
-                let left = self.grace.saturating_sub(asked.elapsed());
-                let exited = !matches!(self.has_exited(), Ok(false));
-                // A shell ends at once, while its program cleans up.
-                if left.is_zero() || exited && !group_is_running(self.child.process()) {
-                    break;
-                }
-                self.child.asked(left);
-                std::thread::sleep(left.min(if exited { GROUP_TICK } else { GRACE_TICK }));
+            while let Some(pause) = self.ending() {
+                drain();
+                std::thread::sleep(pause);
             }
             self.kill()
         }
@@ -743,7 +756,6 @@ mod unix {
         /// Kill the whole group. Call this before the direct child is reaped,
         /// also when it has already ended and only background processes remain.
         fn kill(&mut self) -> io::Result<()> {
-            self.empty_terminal(Unread::Drop);
             match self.signal_group(Signal::KILL) {
                 Ok(mut remain) => {
                     // On macOS a process that is being forked can miss a signal
@@ -769,9 +781,8 @@ mod unix {
         }
 
         fn wait(&mut self) -> io::Result<ExitStatus> {
-            while self.terminal.is_some() && !self.has_exited()? {
-                self.empty_terminal(Unread::Drop);
-                std::thread::sleep(KILL_PAUSE);
+            if let Some(relieve) = self.terminal.take() {
+                relieve(Relief::HangUp);
             }
             let status = self.child.wait()?;
             self.reaped = true;
@@ -854,13 +865,19 @@ mod unix {
             let ended = state == "X" || state == "Z" && matches!(threads, "0" | "1");
             Some(!ended && member.parse() == Ok(group.as_raw_nonzero().get()))
         };
-        std::fs::read_dir("/proc").is_ok_and(|entries| {
-            entries.flatten().any(|entry| {
-                entry.file_name().as_encoded_bytes()[0].is_ascii_digit()
-                    && std::fs::read(entry.path().join("stat"))
-                        .is_ok_and(|stat| running(&String::from_utf8_lossy(&stat)) == Some(true))
+        let found = || {
+            std::fs::read_dir("/proc").is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    entry.file_name().as_encoded_bytes()[0].is_ascii_digit()
+                        && std::fs::read(entry.path().join("stat")).is_ok_and(|stat| {
+                            running(&String::from_utf8_lossy(&stat)) == Some(true)
+                        })
+                })
             })
-        })
+        };
+        // One pass can miss a process that is forked meanwhile by a member
+        // that then ends.
+        found() || found()
     }
 
     /// macOS rejects a signal to a group that only has zombies left.
@@ -1064,7 +1081,7 @@ mod unix {
         drop(stdin);
         let mut cleanup = Vec::new();
         if !owned.reaped {
-            let stopped = owned.stop(|_| {
+            let stopped = owned.stop(|| {
                 drain(
                     &mut stdout,
                     &mut capture.stdout,
@@ -1080,6 +1097,10 @@ mod unix {
             });
             if let Err(error) = stopped {
                 cleanup.push(error.to_string());
+                // A program of another user can go on, and would wait for a
+                // reader when it writes.
+                stdout = None;
+                stderr = None;
             }
             match owned.wait() {
                 Ok(exit) => status(&mut capture, exit),

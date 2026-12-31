@@ -11,11 +11,11 @@ use rustix::{
     fs::{Mode, OFlags, open},
     io::Errno,
     pty::{grantpt, ptsname, unlockpt},
-    termios::{QueueSelector, Winsize, tcflush, tcsetwinsize},
+    termios::{Winsize, tcsetwinsize},
 };
 
 use super::{
-    PIPE_CHUNK, Unread, command,
+    DRAIN_CHUNKS, PIPE_CHUNK, Relief, command,
     launch::{Group, Stdio},
     live::{LiveChild, io_error, start, would_retry},
 };
@@ -32,20 +32,28 @@ const OP: Operation = Operation::Pty;
 /// keeps about as much in the kernel.
 const UNREAD_LIMIT: usize = 64 * 1024;
 
+/// A child's terminal as the script sees it.
+struct Terminal {
+    /// Output that has left the line, for the next reads.
+    unread: VecDeque<u8>,
+    /// Gone once Fino has hung up.
+    line: Option<Line>,
+    /// What came from the line since the program began to end.
+    since_end: Option<usize>,
+}
+
 /// The controlling end of a child's terminal.
 ///
 /// macOS throws unread output away 0.6 seconds after the last descriptor of
 /// the program's side closes, and now and then a reader that is there in time
 /// cannot get it either (#364). So Fino holds one open. The program then
-/// cannot end before its output has been taken: by a read, by `keep` while
-/// the script waits for the program, or by `discard` when the scope ends.
-/// Its end hangs up the terminal, also with Fino's descriptor open.
-struct Terminal {
+/// cannot end before its output has been taken or Fino hangs up. Its end
+/// closes the terminal, also with Fino's descriptor open.
+struct Line {
     // Declared first, so the watch ends before the descriptor closes.
     watch: Option<Watch>,
     file: File,
-    unread: VecDeque<u8>,
-    held: Option<File>,
+    _held: Option<File>,
 }
 
 #[derive(Clone, Default)]
@@ -69,12 +77,29 @@ fn resize(file: &File, rows: u16, columns: u16) -> mlua::Result<()> {
 }
 
 impl Terminal {
+    fn line(&mut self) -> mlua::Result<&mut File> {
+        let line = self.line.as_mut();
+        line.map(|line| &mut line.file)
+            .ok_or_else(|| OP.invalid("terminal has closed"))
+    }
+
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.unread.is_empty() {
-            self.file.read(buffer)
+        if self.line.is_some() && self.unread.is_empty() {
+            self.take(buffer)
         } else {
             self.unread.read(buffer)
         }
+    }
+
+    fn take(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let Some(line) = &mut self.line else {
+            return Ok(0);
+        };
+        let count = line.file.read(buffer)?;
+        if let Some(taken) = &mut self.since_end {
+            *taken += count;
+        }
+        Ok(count)
     }
 
     /// Move unread output aside, for later reads, until `limit` bytes wait.
@@ -83,22 +108,39 @@ impl Terminal {
         let before = self.unread.len();
         while self.unread.len() < limit {
             let room = PIPE_CHUNK.min(limit - self.unread.len());
-            match self.file.read(&mut buffer[..room]) {
+            match self.take(&mut buffer[..room]) {
                 Ok(count) if count > 0 => self.unread.extend(&buffer[..count]),
                 _ => break,
             }
         }
         // A task that waits for the terminal has nothing left to see there.
         if self.unread.len() > before
-            && let Some(watch) = &self.watch
+            && let Some(Line {
+                watch: Some(watch), ..
+            }) = &self.line
         {
             watch.retry();
         }
     }
 
-    fn discard(&self) {
-        if let Some(held) = &self.held {
-            let _ = tcflush(held, QueueSelector::OFlush);
+    /// Keep what a program that is ending has left on the line. That is a few
+    /// kilobytes at most. More can only come from another process that goes on
+    /// writing, and that one could hold up the end of the program for good.
+    fn keep_rest(&mut self) {
+        let taken = *self.since_end.get_or_insert(0);
+        self.keep(self.unread.len() + UNREAD_LIMIT.saturating_sub(taken));
+        if self.since_end >= Some(UNREAD_LIMIT) {
+            self.line = None;
+        }
+    }
+
+    fn discard(&mut self) {
+        let mut buffer = [0; PIPE_CHUNK];
+        // A program that never stops writing must not hold up the caller.
+        for _ in 0..DRAIN_CHUNKS {
+            if !matches!(self.take(&mut buffer), Ok(1..)) {
+                break;
+            }
         }
     }
 }
@@ -115,23 +157,16 @@ impl Master {
         callback(terminal)
     }
 
-    /// Take output that would keep the program from ending.
-    fn empty(&self, unread: Unread) {
+    fn relieve(&self, relief: Relief) {
         let mut slot = self.0.borrow_mut();
         let Some(terminal) = slot.as_mut() else {
             return;
         };
-        match unread {
-            Unread::Keep => terminal.keep(UNREAD_LIMIT),
-            Unread::KeepRest => {
-                // The terminal holds a few kilobytes at most. More can only
-                // come from another process that goes on writing.
-                terminal.keep(2 * UNREAD_LIMIT);
-                if terminal.unread.len() >= 2 * UNREAD_LIMIT {
-                    terminal.discard();
-                }
-            }
-            Unread::Drop => terminal.discard(),
+        match relief {
+            Relief::Keep => terminal.keep(UNREAD_LIMIT),
+            Relief::KeepRest => terminal.keep_rest(),
+            Relief::Discard => terminal.discard(),
+            Relief::HangUp => *slot = None,
         }
     }
 
@@ -139,7 +174,10 @@ impl Master {
     /// waiting task to repeat it, since the loop has no change to report.
     fn stalled(&self, error: &io::Error) {
         if error.kind() != io::ErrorKind::WouldBlock
-            && let Some(watch) = self.0.borrow().as_ref().and_then(|it| it.watch.as_ref())
+            && let Some(terminal) = &*self.0.borrow()
+            && let Some(Line {
+                watch: Some(watch), ..
+            }) = &terminal.line
         {
             watch.retry();
         }
@@ -190,11 +228,14 @@ impl Master {
                     .get(offset..)
                     .ok_or_else(|| OP.invalid("terminal write offset is out of range"))?;
                 let mut stalled = None;
-                let written = writer.access(|Terminal { file, .. }| {
+                let written = writer.access(|terminal| {
                     if remaining.is_empty() {
                         return Ok(0);
                     }
-                    match file.write(&remaining[..remaining.len().min(PIPE_CHUNK)]) {
+                    match terminal
+                        .line()?
+                        .write(&remaining[..remaining.len().min(PIPE_CHUNK)])
+                    {
                         Ok(0) => Err(OP.invalid("terminal stopped accepting input")),
                         Ok(count) => Ok(count),
                         Err(error) if would_retry(&error) => {
@@ -216,7 +257,7 @@ impl Master {
             lua.create_function(move |_, (rows, columns): (Value, Value)| {
                 let rows = OP.dimension(rows, "rows")?;
                 let columns = OP.dimension(columns, "columns")?;
-                terminal.access(|terminal| resize(&terminal.file, rows, columns))
+                terminal.access(|terminal| resize(terminal.line()?, rows, columns))
             })?,
         )?;
         Ok(())
@@ -232,8 +273,8 @@ pub(in crate::process) fn spawn_pty(
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let master = Master::default();
     let cleanup = master.clone();
-    // Cleanup runs in reverse order. Stop and reap the child before closing
-    // the master, since closing it can hang up the controlling terminal.
+    // Cleanup runs in reverse order. Stop the child before closing the
+    // master, since closing it can hang up the controlling terminal.
     owner.register(move || {
         cleanup.0.borrow_mut().take();
         Ok(())
@@ -265,30 +306,22 @@ pub(in crate::process) fn spawn_pty(
         Stdio::File(slave.try_clone().map_err(terminal_error)?.into()),
         Stdio::File(slave.into()),
     ];
-    let drained = if request.grace.is_zero() {
-        None
-    } else {
-        Some(file.try_clone().map_err(terminal_error)?)
-    };
-    let holds = held.is_some();
     let watch = Watch::new(&file, Direction::Both);
     let signals = watch.as_ref().map(|it| (it.readable(), it.writable()));
     // The child needs it in place when it is dropped after an error below.
     *master.0.borrow_mut() = Some(Terminal {
-        watch,
-        file,
         unread: VecDeque::new(),
-        held,
+        line: Some(Line {
+            watch,
+            file,
+            _held: held,
+        }),
+        since_end: None,
     });
     let mut child = start(&launch, &request, streams, Group::Session, OP, interrupt)
         .inspect_err(|_| *master.0.borrow_mut() = None)?;
-    if let Some(terminal) = drained {
-        handle.drain_terminal(terminal);
-    }
-    if holds {
-        let terminal = master.clone();
-        child.terminal = Some(Box::new(move |unread| terminal.empty(unread)));
-    }
+    let terminal = master.clone();
+    child.terminal = Some(Box::new(move |relief| terminal.relieve(relief)));
     let result = handle.control_table(lua, child.child.id())?;
     if let Some((readable, writable)) = signals {
         result.raw_set("readable", readable)?;

@@ -1,5 +1,5 @@
 use super::{
-    OwnedChild, PIPE_CHUNK, command, drain,
+    OwnedChild, PIPE_CHUNK, command,
     launch::{self, Child, Group, Stdio},
     nonblocking,
 };
@@ -11,12 +11,12 @@ use crate::{
 };
 use std::{
     cell::RefCell,
-    fs::File,
     io::{self, Read, Write},
     os::{fd::AsFd, unix::process::ExitStatusExt},
     process::{ChildStdout, Command},
     rc::Rc,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use mlua::{AnyUserData, Error, ErrorContext, Function, Lua, LuaString, Table, Value};
@@ -66,8 +66,6 @@ type WatchSlot = fn(&mut Watches) -> &mut Option<Watch>;
 #[derive(Clone)]
 pub(super) struct LiveChild {
     child: Arc<Mutex<Option<OwnedChild>>>,
-    /// A child's terminal, to read from while the child has time to end.
-    terminal: Arc<Mutex<Option<File>>>,
     watches: Rc<RefCell<Watches>>,
     operation: Operation,
 }
@@ -87,7 +85,6 @@ impl LiveChild {
     pub(super) fn register(owner: &ResourceOwner, operation: Operation) -> mlua::Result<Self> {
         let handle = Self {
             child: Arc::default(),
-            terminal: Arc::default(),
             watches: Rc::default(),
             operation,
         };
@@ -120,10 +117,6 @@ impl LiveChild {
         self.table(lua, child.child.id())
     }
 
-    pub(super) fn drain_terminal(&self, terminal: File) {
-        *self.terminal.lock().unwrap() = Some(terminal);
-    }
-
     pub(super) fn attach(self, child: OwnedChild) {
         *self.child.lock().unwrap() = Some(child);
     }
@@ -148,14 +141,19 @@ impl LiveChild {
 
     /// Begin the child's grace period before its turn to be stopped.
     fn ask(&self) {
+        *self.watches.borrow_mut() = Watches::default();
         if let Some(child) = self.child.lock().unwrap().as_mut() {
+            child.child.stdin.take();
             child.ask();
         }
     }
 
+    /// See [`OwnedChild::ending`].
+    fn ending(&self) -> Option<Duration> {
+        self.child.lock().unwrap().as_mut()?.ending()
+    }
+
     fn close(&self) -> mlua::Result<()> {
-        // Closed on every return, or the terminal would not hang up.
-        let mut terminal = self.terminal.lock().unwrap().take();
         *self.watches.borrow_mut() = Watches::default();
         let Some(mut child) = self.child.lock().unwrap().take() else {
             return Ok(());
@@ -165,17 +163,12 @@ impl LiveChild {
             return Ok(());
         }
         let stopped = child
-            .stop(|child| {
-                drain(&mut child.stdout, &mut Vec::new(), 0, 0);
-                drain(&mut child.stderr, &mut Vec::new(), 0, 0);
-                drain(&mut terminal, &mut Vec::new(), 0, 0);
-            })
+            .stop(|| ())
             .map_err(|error| io_error(self.operation, error));
         // Nobody reads from here on. A child that could not be killed, as one
         // of another user, would wait for that when it writes.
         child.child.stdout.take();
         child.child.stderr.take();
-        drop(terminal);
         let waited = child
             .wait()
             .map(|_| ())
@@ -461,9 +454,13 @@ pub(in crate::process) fn spawn_pipeline(
         handle.attach(child);
     }
     // Cleanup runs in reverse order, so this comes first. A stage can end by
-    // itself only when the one that writes to it ends too.
+    // itself only when the one that writes to it ends too, so all of them use
+    // the same time.
     owner.register(move || {
         stages.iter().for_each(LiveChild::ask);
+        while let Some(pause) = stages.iter().filter_map(LiveChild::ending).min() {
+            std::thread::sleep(pause);
+        }
         Ok(())
     })?;
     result.set_readonly(true);

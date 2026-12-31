@@ -453,12 +453,12 @@ fn a_grace_period_lets_children_clean_up_when_fino_ends() -> io::Result<()> {
 
 #[test]
 fn a_grace_period_applies_to_a_deadline_and_a_cancelled_scope() -> io::Result<()> {
-    let nested = format!("options.timeout = 0.5\nassert(not pcall(function() {NESTED} end))");
+    let nested = format!("options.timeout = 2\nassert(not pcall(function() {NESTED} end))");
     for (name, start) in [
         ("nested timeout", nested.as_str()),
         (
             "timeout",
-            "options.timeout = 0.5\n\
+            "options.timeout = 2\n\
              local ok, failure = pcall(process.shell, ctx, source, {fifo}, options)\n\
              assert(not ok and string.find(tostring(failure), \"timeout\", 1, true))",
         ),
@@ -466,7 +466,7 @@ fn a_grace_period_applies_to_a_deadline_and_a_cancelled_scope() -> io::Result<()
             "cancel",
             "task.scope(ctx, function(scope)\n\
              process.spawn(ctx, scope, argv, options)\n\
-             scope.wait(0.5)\nscope.cancel()\nend)",
+             scope.wait(2)\nscope.cancel()\nend)",
         ),
     ] {
         let mut fixture = Fixture::new()?;
@@ -482,13 +482,16 @@ fn a_grace_period_applies_to_a_deadline_and_a_cancelled_scope() -> io::Result<()
 
 #[test]
 fn a_pipeline_stage_can_finish_when_its_input_ends() -> io::Result<()> {
-    let body = r#"local producer = "trap 'exit 0' TERM; echo line; while :; do sleep 0.05; done"
-local consumer = [==[exec 3>"$1"; trap "" TERM; read line; printf r >&3; cat; printf c >&3]==]
+    // The first stage ends once its input does and its errors are read.
+    let body = r#"local producer = [==[trap 'head -c 200000 /dev/zero >&2; cat; exit 0' TERM
+echo line; while :; do sleep 0.05; done]==]
+local consumer = [==[exec 3>"$1"; trap "" TERM; read line; printf r >&3
+echo ready; cat; printf c >&3]==]
 task.scope(ctx, function(scope)
-    process.pipeline(ctx, scope, {
+    local pipeline = process.pipeline(ctx, scope, {
         {"/bin/sh", "-c", producer}, {"/bin/sh", "-c", consumer, "sh", fifo},
     }, {grace = 30})
-    scope.wait(0.5)
+    assert(pipeline.read_stdout() == "ready\n")
 end)"#;
     let mut fixture = Fixture::new()?;
     let started = Instant::now();
