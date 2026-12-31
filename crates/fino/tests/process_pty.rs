@@ -234,14 +234,24 @@ task.scope(ctx, function(scope)
     assert(read(ended) == "unread\r\n")
     assert(ended.wait().success)
 
-    -- Another process group writes while the program ends.
-    local source = "set -m; yes & sleep 0.1"
-    assert(process.spawn_pty(ctx, scope, {"/bin/sh", "-c", source}).wait().success)
-
     -- On macOS ps runs as root, and root's programs tell less about themselves.
     local other = process.spawn_pty(ctx, scope, {"ps", "-o", "pid=", "-p", "1"})
     assert(other.wait().success)
     assert(string.match(read(other), "%d+") == "1")
+
+    -- Another process group writes while the program ends.
+    local source = "set -m; yes & sleep 0.1"
+    local noisy = process.spawn_pty(ctx, scope, {"/bin/sh", "-c", source})
+    assert(noisy.wait().success)
+    assert(#noisy.read() > 0)
+    local followed = process.spawn_pty(ctx, scope, {"/bin/sh", "-c", source})
+    scope.spawn(function()
+        for _ in followed.read do
+        end
+    end)
+    assert(followed.wait().success)
+    -- On Linux the other group writes on, and the reader with it.
+    scope.cancel()
 end)
 "#,
     )
