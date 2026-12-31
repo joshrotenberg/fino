@@ -12,12 +12,12 @@ fn run(script: &str, args: &[&str]) -> Output {
     Command::new(cli).arg(&path).args(args).output().unwrap()
 }
 
-fn passes(script: &str) {
+pub(super) fn passes(script: &str) {
     let output = run(script, &[]);
     assert!(output.status.success(), "{output:?}");
 }
 
-const PRELUDE: &str = r#"
+pub(super) const PRELUDE: &str = r#"
 local host = require("@fino/host")
 local http = require("@fino/http")
 local task = require("@fino/task")

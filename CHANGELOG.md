@@ -88,6 +88,7 @@ The first release, a preview of the Luau runtime and project automation. The cha
 
 ### Fixed
 
+- Cancelling a task that waits in `http.request` closes the connection. A request with a large response used to count toward the limit of 32 until its scope ended. [`http.request`](docs/reference/http.md#httprequest)
 - FTS5 full-text tables in `@fino/sqlite` can be written and searched, and R*Tree tables can be created. Both raised `authorization denied` or `not authorized`. [Full-text search](docs/sqlite.md#search-text)
 - The SQL function `fts3_tokenizer` raises `not authorized` in `@fino/sqlite`. It takes a native address, so a script could crash the process with it.
 - `db:execute` and `tx:execute` in `@fino/sqlite` return `0` after a statement that changes no rows, such as `CREATE TABLE`. They returned the count of an earlier statement.

@@ -169,7 +169,7 @@ Some details matter when you talk to real servers:
 - Proxy variables such as `HTTPS_PROXY` have no effect.
 - HTTPS uses TLS 1.2 or 1.3 and always checks the certificate, against root certificates that are part of Fino and not those of the system. To trust others, set the environment variable `FINO_HTTP_CA_FILE` to a PEM file. It replaces the built-in ones.
 - `localhost` always means `127.0.0.1`. Write an IPv6 address in brackets, as in `http://[::1]:8080/`.
-- Cancelling a task that waits in `http.request` does not end the request. It counts toward the limit of 32 until the whole response has arrived. A response body of more than 16 KiB can count until the scope ends.
+- Cancelling a task that waits in `http.request` closes the connection. Once the function has returned, the response stays open when its task is cancelled. While part of its body is unread, it can count toward the limit of 32 until `close` is called or the scope ends.
 
 ## http.fetch
 
