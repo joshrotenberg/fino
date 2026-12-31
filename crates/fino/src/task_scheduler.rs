@@ -46,7 +46,7 @@
 //!
 //! # Reach
 //!
-//! Only `@fino/task` can require this module, but a script can find that
+//! Only `@fino/task` and its channel can require this module, but a script can find that
 //! module's `require` through `getfenv`. So nothing here trusts its caller
 //! for more than the types it checks.
 
@@ -76,6 +76,8 @@ const TIMER: u8 = 2;
 const PARKED: u8 = 3;
 /// The slot holds no task.
 const FREE: u8 = 4;
+/// Waiting for a channel without a limit.
+const LISTENING: u8 = 6;
 /// Cancelled while ready. The slot is reused once the driver passes its
 /// place in the queue, so a queue entry never names a newer task.
 const DROPPED: u8 = 5;
@@ -109,11 +111,13 @@ struct Job {
 
 const HAS_EVENT: u8 = 1;
 const HAS_ABANDON: u8 = 2;
+const IN_CHANNEL: u8 = 4;
 
 // What a task's last yield was.
 const FOREIGN: u8 = 0;
 const WAIT: u8 = 1;
 const EVENT: u8 = 2;
+const LISTEN: u8 = 3;
 
 /// A clock without host events re-polls a waiting provider at this interval.
 const EVENT_POLL: f64 = 0.005;
@@ -124,6 +128,7 @@ const CLOCK_RANGE: &CStr = c"task clock must return finite, non-decreasing secon
 const DEADLINE_RANGE: &CStr = c"task deadline exceeds the clock range";
 const DURATION_RANGE: &CStr = c"task duration must be finite and non-negative";
 const SCOPE_CLOSED: &CStr = c"task scope is closed";
+const STUCK: &CStr = c"a task waits for a channel and nothing is left that can send to it; close the channel after the last value";
 
 // The upvalues of every function of a scope.
 const STATE: c_int = ffi::lua_upvalueindex(1);
@@ -142,9 +147,11 @@ const HOST: c_int = 2;
 const OWNER: c_int = 3;
 /// The array the host stores fired event slots in.
 const FIRED: c_int = 4;
-/// The host event each task waits for or was woken by, by task slot.
+/// The host event each task waits for or was woken by, or the list of the
+/// channel it waits for, by task slot.
 const EVENTS: c_int = 5;
-/// The cleanup of each task that waits for a host event, by task slot.
+/// The cleanup of each task that waits for a host event or a channel, by
+/// task slot.
 const ABANDONS: c_int = 6;
 const RAISE: c_int = 7;
 const CHECK_DURATION: c_int = 8;
@@ -227,6 +234,20 @@ struct Shared {
     scope: Cell<*mut c_void>,
 }
 
+thread_local! {
+    /// The task that runs on this thread, and how many tasks below it on the
+    /// stack are inside a `spawn` that has not returned.
+    static RUNNING: Cell<(*mut lua_State, u32)> = const { Cell::new((std::ptr::null_mut(), 0)) };
+}
+
+/// Whether the code that runs in `state` could wait at this point without
+/// another task being in the middle of its work. That is so for a task that a
+/// scheduler resumed, and not for one that is still inside the `spawn` that
+/// started it.
+pub(crate) fn nothing_is_interrupted(state: *mut lua_State) -> bool {
+    RUNNING.get() == (state, 0)
+}
+
 struct Scope {
     shared: *const Shared,
     /// The standard clock's reading, or null for a clock that is called.
@@ -265,6 +286,8 @@ struct Scope {
     /// Timed waits, as a binary heap ordered by deadline and then arrival.
     heap: Vec<Timer>,
     parked: HashMap<u64, u32, BuildHasherDefault<SlotHasher>>,
+    /// How many tasks wait for a channel without a limit.
+    listening: usize,
 }
 
 impl Scope {
@@ -294,6 +317,7 @@ impl Scope {
             incoming: Vec::new(),
             heap: Vec::new(),
             parked: HashMap::default(),
+            listening: 0,
         }
     }
 
@@ -453,7 +477,11 @@ impl Scope {
     /// range, and changes nothing. A closed scope runs nothing more, so there
     /// is nothing to queue.
     fn schedule(&mut self, slot: u32, now: f64, seconds: f64, started: f64) -> bool {
-        let deadline = now + seconds;
+        self.schedule_at(slot, now, now + seconds, started)
+    }
+
+    /// Queue a task for a deadline that is not before `now`.
+    fn schedule_at(&mut self, slot: u32, now: f64, deadline: f64, started: f64) -> bool {
         if deadline.is_nan() || deadline >= f64::INFINITY {
             return false;
         }
@@ -478,6 +506,33 @@ impl Scope {
             });
         }
         true
+    }
+
+    /// The state of the task in `slot` if it still is in the wait, or in the
+    /// queue, that has this arrival number. No two of a scope share one.
+    fn waits(&self, slot: f64, order: f64) -> Option<u8> {
+        if self.cancelled || self.closed {
+            return None;
+        }
+        let task = self.tasks.get(slot as usize)?;
+        let queued = matches!(task.state, READY | TIMER | LISTENING);
+        (queued && task.order as f64 == order).then_some(task.state)
+    }
+
+    /// End a wait for a channel. The task gets a new arrival number, which
+    /// this returns. `None` if the wait is over already.
+    fn rouse(&mut self, slot: f64, order: f64) -> Option<u64> {
+        let state = self.waits(slot, order)?;
+        let slot = slot as u32;
+        match state {
+            TIMER => self.remove_timer(slot),
+            LISTENING => self.listening -= 1,
+            _ => return None,
+        }
+        let started = self.tasks[slot as usize].started;
+        // The latest reading is in range.
+        self.schedule(slot, self.last_time, 0.0, started);
+        Some(self.order)
     }
 }
 
@@ -661,7 +716,7 @@ unsafe fn clear_event(cx: Cx, slot: u32) {
     unsafe {
         let task = record(cx.scope, slot);
         let flags = std::mem::take(&mut task.flags);
-        if flags & HAS_EVENT != 0 {
+        if flags & (HAS_EVENT | IN_CHANNEL) != 0 {
             clear_ref(cx, EVENTS, slot);
         }
         if flags & HAS_ABANDON != 0 {
@@ -820,6 +875,8 @@ unsafe fn resume(cx: Cx, slot: u32, elapsed: f64, driver: bool) {
         (*scope).active = worker;
         (*shared).task.set(worker);
         (*shared).scope.set(scope.cast());
+        let below = RUNNING.get();
+        RUNNING.set((worker, below.1 + u32::from(!driver)));
         (*scope).yielded = FOREIGN;
         if elapsed.is_nan() {
             ffi::lua_pushnil(worker);
@@ -835,9 +892,11 @@ unsafe fn resume(cx: Cx, slot: u32, elapsed: f64, driver: bool) {
         (*scope).active = outer.0;
         (*shared).task.set(outer.1);
         (*shared).scope.set(outer.2);
+        RUNNING.set(below);
 
         if status == ffi::LUA_YIELD {
-            // Only `scope.wait` records a yield, so the task is suspended in it.
+            // Only `wait` and `listen` record a yield, so the task is
+            // suspended in one of them.
             let yielded = if (*scope).yielder == worker {
                 (*scope).yielded
             } else {
@@ -859,6 +918,12 @@ unsafe fn resume(cx: Cx, slot: u32, elapsed: f64, driver: bool) {
                 if !(*scope).closed {
                     ffi::lua_xmove(worker, state, 2);
                     park(cx, slot);
+                    (*scope).fresh = false;
+                }
+            } else if yielded == LISTEN {
+                if !(*scope).closed {
+                    ffi::lua_xmove(worker, state, 2);
+                    enlist(cx, slot, duration);
                     (*scope).fresh = false;
                 }
             } else {
@@ -942,6 +1007,62 @@ unsafe fn park(cx: Cx, slot: u32) {
             record(scope, slot).flags |= HAS_ABANDON;
         }
         ffi::lua_settop(state, event - 1);
+    }
+}
+
+/// Make the task in `slot` wait for a channel, for `seconds` or, when that is
+/// NaN, without a limit. The top of the stack is its cleanup. The table below
+/// it learns the slot and the arrival number, by which `rouse` finds the wait,
+/// and has the channel's list of waiters in `list`. It also learns the
+/// deadline, which holds if the same table waits again. Pops both.
+unsafe fn enlist(cx: Cx, slot: u32, seconds: f64) {
+    // SAFETY: `listen` checked the two values and passed the fields' names, so
+    // the stores add no key. The task is idle, so the clock cannot cancel it,
+    // but the clock can close the scope.
+    unsafe {
+        let Cx { state, scope, .. } = cx;
+        let waiter = ffi::lua_gettop(state) - 1;
+        if seconds.is_nan() {
+            (*scope).order += 1;
+            (*scope).listening += 1;
+            let order = (*scope).order;
+            let task = record(scope, slot);
+            task.state = LISTENING;
+            task.order = order;
+            task.started = f64::NAN;
+        } else {
+            let now = read_clock(cx);
+            let set = ffi::lua_rawgetfield(state, waiter, c"deadline".as_ptr());
+            let deadline = if set == ffi::LUA_TNUMBER {
+                now.max(ffi::lua_tonumber(state, -1))
+            } else {
+                now + seconds
+            };
+            ffi::lua_pop(state, 1);
+            if !(*scope).schedule_at(slot, now, deadline, now) {
+                raise(cx, DEADLINE_RANGE);
+            }
+            if (*scope).closed {
+                ffi::lua_settop(state, waiter - 1);
+                return;
+            }
+            ffi::lua_pushnumber(state, deadline);
+            ffi::lua_rawsetfield(state, waiter, c"deadline".as_ptr());
+        }
+        ffi::lua_rawgeti_(state, cx.refs, ABANDONS);
+        ffi::lua_pushvalue(state, waiter + 1);
+        ffi::lua_rawseti_(state, -2, slot as c_int + 1);
+        ffi::lua_rawgeti_(state, cx.refs, EVENTS);
+        ffi::lua_rawgetfield(state, waiter, c"list".as_ptr());
+        ffi::lua_rawseti_(state, -2, slot as c_int + 1);
+        ffi::lua_pop(state, 2);
+        record(scope, slot).flags |= HAS_ABANDON | IN_CHANNEL;
+        let order = record(scope, slot).order;
+        ffi::lua_pushnumber(state, f64::from(slot));
+        ffi::lua_rawsetfield(state, waiter, c"slot".as_ptr());
+        ffi::lua_pushnumber(state, order as f64);
+        ffi::lua_rawsetfield(state, waiter, c"order".as_ptr());
+        ffi::lua_settop(state, waiter - 1);
     }
 }
 
@@ -1035,7 +1156,7 @@ unsafe fn cancel_task(state: *mut lua_State, scope: *mut Scope, slot: u32) -> c_
             // The task no longer hears the event, whatever `disarm` does. It
             // stays cancellable until `disarm` has returned.
             (*scope).parked.remove(&order);
-        } else if !matches!(waits, READY | TIMER) {
+        } else if !matches!(waits, READY | TIMER | LISTENING) {
             ffi::lua_pushboolean(state, 0);
             return 1;
         } else if !woken {
@@ -1124,10 +1245,17 @@ unsafe fn close_task(state: *mut lua_State, scope: *mut Scope, slot: u32) -> c_i
         let task = record(scope, slot);
         let (waits, worker) = (task.state, task.thread);
         let cleans = task.flags & HAS_ABANDON != 0;
-        if waits == TIMER {
-            (*scope).remove_timer(slot);
+        let listens = task.flags & IN_CHANNEL != 0;
+        match waits {
+            TIMER => (*scope).remove_timer(slot),
+            LISTENING => (*scope).listening -= 1,
+            _ => {}
         }
         ffi::lua_settop(state, CANCEL_THREADS);
+        let listens = listens && waits == READY;
+        if listens {
+            push_ref(cx, EVENTS, slot);
+        }
         if cleans {
             push_ref(cx, ABANDONS, slot);
         }
@@ -1142,6 +1270,17 @@ unsafe fn close_task(state: *mut lua_State, scope: *mut Scope, slot: u32) -> c_i
             record(scope, slot).state = DROPPED;
         } else {
             (*scope).recycle(slot);
+        }
+        let list = CANCEL_THREADS + 1;
+        if listens && ffi::lua_type(state, list) == ffi::LUA_TTABLE {
+            // The task may have held a value of the channel. The one that has
+            // waited longest wakes up to hand such values out.
+            let top = ffi::lua_gettop(state);
+            ffi::lua_pushboolean(state, 1);
+            ffi::lua_rawsetfield(state, list, c"freed".as_ptr());
+            ffi::lua_rawgetfield(state, list, c"first".as_ptr());
+            rouse_from(state, scope, false);
+            ffi::lua_settop(state, top);
         }
         if !closable {
             // Something other than this scheduler is running the coroutine.
@@ -1316,6 +1455,144 @@ unsafe extern "C-unwind" fn wait(state: *mut lua_State) -> c_int {
     }
 }
 
+/// `listen(waiter, seconds?, cleanup)`: wait until `rouse` ends the wait or the
+/// time is up. `task-channel.luau` alone calls this.
+unsafe extern "C-unwind" fn listen(state: *mut lua_State) -> c_int {
+    // SAFETY: as for `wait`.
+    unsafe {
+        let cx = cx(state);
+        let scope = cx.scope;
+        if !is_task(cx) {
+            raise(cx, c"channel wait requires a task owned by this scope");
+        }
+        if ffi::lua_isyieldable(state) == 0 {
+            raise(cx, c"channel wait needs a yieldable callback");
+        }
+        ffi::lua_settop(state, 3);
+        ffi::luaL_checktype(state, 1, ffi::LUA_TTABLE);
+        ffi::luaL_checktype(state, 3, ffi::LUA_TFUNCTION);
+        let seconds = if ffi::lua_type(state, 2) == ffi::LUA_TNIL {
+            f64::NAN
+        } else {
+            let seconds = ffi::luaL_checknumber(state, 2);
+            if !in_range(seconds) {
+                raise(cx, DURATION_RANGE);
+            }
+            seconds
+        };
+        ffi::lua_remove(state, 2);
+        (*scope).yielded = LISTEN;
+        (*scope).yielder = state;
+        (*scope).duration = seconds;
+        ffi::lua_yield(state, 2)
+    }
+}
+
+/// `rouse(slot, order) -> order?`: end a wait of `listen`. Returns the arrival
+/// number under which the task is queued now, or nil if that wait is over.
+unsafe extern "C-unwind" fn rouse(state: *mut lua_State) -> c_int {
+    // SAFETY: as for `spawn`. Nothing here runs Luau.
+    unsafe {
+        let scope = cx(state).scope;
+        let slot = ffi::luaL_checknumber(state, 1);
+        let order = ffi::luaL_checknumber(state, 2);
+        match (*scope).rouse(slot, order) {
+            Some(order) => ffi::lua_pushnumber(state, order as f64),
+            None => ffi::lua_pushnil(state),
+        }
+        1
+    }
+}
+
+/// End the wait of the table on top of the stack and, if `all`, of those behind
+/// it, which its field `after` leads to. Without `all`, end the first wait that
+/// still stands, unless one before it has ended and its task did not run yet.
+/// A table whose wait ends learns the new arrival number, and `roused` is set.
+/// Leaves one value in the table's place.
+unsafe fn rouse_from(state: *mut lua_State, scope: *mut Scope, all: bool) {
+    // SAFETY: the stack has room for two more values. Nothing here runs Luau.
+    unsafe {
+        let top = ffi::lua_gettop(state);
+        while ffi::lua_type(state, top) == ffi::LUA_TTABLE {
+            ffi::lua_rawgetfield(state, top, c"slot".as_ptr());
+            ffi::lua_rawgetfield(state, top, c"order".as_ptr());
+            let slot = ffi::lua_tonumber(state, top + 1);
+            let order = ffi::lua_tonumber(state, top + 2);
+            let waits = (*scope).waits(slot, order).is_some();
+            if let Some(order) = (*scope).rouse(slot, order) {
+                ffi::lua_pushnumber(state, order as f64);
+                ffi::lua_rawsetfield(state, top, c"order".as_ptr());
+                ffi::lua_pushboolean(state, 1);
+                ffi::lua_rawsetfield(state, top, c"roused".as_ptr());
+            }
+            if waits && !all {
+                break;
+            }
+            ffi::lua_rawgetfield(state, top, c"after".as_ptr());
+            ffi::lua_replace(state, top);
+            ffi::lua_settop(state, top);
+        }
+    }
+}
+
+/// `rouse_all(waiter?)`: `rouse_from` for `close`.
+unsafe extern "C-unwind" fn rouse_all(state: *mut lua_State) -> c_int {
+    // SAFETY: as for `rouse`.
+    unsafe {
+        let scope = cx(state).scope;
+        ffi::lua_settop(state, 1);
+        rouse_from(state, scope, true);
+        0
+    }
+}
+
+/// `waits(slot, order) -> boolean`: whether the task still is where `listen`
+/// or `rouse` put it, and can go on from there.
+unsafe extern "C-unwind" fn waits(state: *mut lua_State) -> c_int {
+    // SAFETY: as for `rouse`.
+    unsafe {
+        let scope = cx(state).scope;
+        let slot = ffi::luaL_checknumber(state, 1);
+        let order = ffi::luaL_checknumber(state, 2);
+        ffi::lua_pushboolean(state, c_int::from((*scope).waits(slot, order).is_some()));
+        1
+    }
+}
+
+/// `listeners(scope) -> (listen, rouse, rouse_all, waits)?`: what a channel
+/// needs of the scope that `open` made. Returns nothing for any other value.
+unsafe extern "C-unwind" fn listeners(state: *mut lua_State) -> c_int {
+    // SAFETY: `wait` is only ever a closure from `open`, whose four upvalues
+    // are those of every function of the scope. The stack has room for all.
+    unsafe {
+        ffi::lua_settop(state, 1);
+        if ffi::lua_type(state, 1) != ffi::LUA_TTABLE {
+            return 0;
+        }
+        ffi::lua_rawgetfield(state, 1, c"wait".as_ptr());
+        let entry = ffi::lua_tocfunction(state, 2);
+        if !entry.is_some_and(|entry| ptr::fn_addr_eq(entry, wait as ffi::lua_CFunction)) {
+            return 0;
+        }
+        for index in 1..=4 {
+            ffi::lua_getupvalue(state, 2, index);
+        }
+        let functions: [(ffi::lua_CFunction, &CStr); 4] = [
+            (listen, c"listen"),
+            (rouse, c"rouse"),
+            (rouse_all, c"rouse_all"),
+            (waits, c"waits"),
+        ];
+        for (entry, name) in functions {
+            for index in 3..=6 {
+                ffi::lua_pushvalue(state, index);
+            }
+            ffi::lua_pushcclosurek(state, entry, name.as_ptr(), 4, None);
+        }
+        4
+    }
+}
+
 /// `scope.cancel() -> boolean`
 unsafe extern "C-unwind" fn cancel_scope(state: *mut lua_State) -> c_int {
     // SAFETY: as for `spawn`.
@@ -1398,6 +1675,9 @@ unsafe extern "C-unwind" fn run(state: *mut lua_State) -> c_int {
                 None => {
                     let Some(mut job) = (*scope).choose() else {
                         if (*scope).parked.is_empty() || !has_events {
+                            if (*scope).listening > 0 {
+                                raise_plain(state, STUCK);
+                            }
                             break;
                         }
                         // Only a host event can make progress.
@@ -1603,7 +1883,7 @@ unsafe extern "C-unwind" fn current_scope(state: *mut lua_State) -> c_int {
     }
 }
 
-/// `new(raise, check_duration, traceback) -> open, current_scope`
+/// `new(raise, check_duration, traceback) -> open, current_scope, listeners`
 ///
 /// `@fino/task` passes the functions through which the core raises its
 /// errors, so they carry that module's name as they always have.
@@ -1638,7 +1918,8 @@ unsafe extern "C-unwind" fn new(state: *mut lua_State) -> c_int {
         ffi::lua_pushvalue(state, 4);
         ffi::lua_pushvalue(state, 5);
         ffi::lua_pushcclosurek(state, current_scope, c"current_scope".as_ptr(), 2, None);
-        2
+        ffi::lua_pushcclosurek(state, listeners, c"listeners".as_ptr(), 0, None);
+        3
     }
 }
 

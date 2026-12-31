@@ -506,6 +506,10 @@ fn is_toml_array(toml: &Module, table: &Table) -> bool {
     toml.encode(&Value::Table(document)).unwrap() == b"v = []\n"
 }
 
+fn is_yaml_array(yaml: &Module, table: &Table) -> bool {
+    yaml.encode(&Value::Table(table.clone())).unwrap() == b"[]\n"
+}
+
 #[test]
 fn json_survives_mutated_documents() {
     let lua = Lua::new();
@@ -562,6 +566,12 @@ fn yaml_survives_mutated_documents() {
         sign: false,
         array: None,
     };
+    let array = |table: &Table| is_yaml_array(&yaml, table);
+    let kept = Same {
+        nulls: &nulls,
+        sign: true,
+        array: Some(&array),
+    };
     let mut corpus = corpus(YAML, "yaml", "yaml");
     corpus.extend(JSON.iter().map(|text| text.as_bytes().to_vec()));
     let (mut run, mut random) = Run::new("yaml");
@@ -571,6 +581,7 @@ fn yaml_survives_mutated_documents() {
             let Ok(value) = yaml.decode(&document) else {
                 return Ok(false);
             };
+            round_trip(&yaml, &document, &kept)?;
             // A document that is also JSON means the same.
             match json.decode(&document) {
                 Ok(other) if !same.values(&value, &other) => {
@@ -712,6 +723,32 @@ fn encoded_toml_reads_back() {
                 Ok(true)
             } else {
                 Err(format!("{value:#?} decoded as {again:#?}"))
+            }
+        });
+    }
+}
+
+#[test]
+fn encoded_yaml_reads_back() {
+    let lua = Lua::new();
+    let yaml = Module::load(&lua, "yaml");
+    let array: Function = yaml.exports.raw_get("array").unwrap();
+    let is_array = |table: &Table| is_yaml_array(&yaml, table);
+    let same = Same {
+        nulls: &[],
+        sign: true,
+        array: Some(&is_array),
+    };
+    let (mut run, mut random) = Run::new("yaml-values");
+    while run.more() {
+        let value = value(&mut random, &lua, &array, false, 5);
+        run.document(format!("{value:#?}").as_bytes(), || {
+            let text = yaml.encode(&value)?;
+            let again = yaml.decode(&text)?;
+            if same.values(&value, &again) {
+                Ok(true)
+            } else {
+                Err(format!("encoded as {}", text.escape_ascii()))
             }
         });
     }

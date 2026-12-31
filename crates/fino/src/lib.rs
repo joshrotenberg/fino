@@ -61,7 +61,7 @@ pub use http::HttpError;
 pub use interrupt::{DeadlineExceeded, InterruptHandle, Interrupted};
 pub use json::{encode_json, json_to_luau};
 pub use mlua;
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Function, IntoLuaMulti, Lua, Table, Value};
 pub use modules::{FileChunkHook, freeze_builtins, restore_builtins, set_file_chunk_hook};
 pub use namespaces::{Namespaces, install_lune_fs, install_lune_process};
 pub use output::{standard_io, standard_output};
@@ -133,14 +133,21 @@ pub struct LoadedFile {
 
 /// Load an entry file and tell a runner whether to print its first result.
 pub fn load_file(lua: &Lua, path: &Path) -> mlua::Result<LoadedFile> {
-    modules::prepare_entry(lua, path)?.into_file(path)
+    modules::prepare_entry(lua, path, None)?.into_file(path)
 }
 
-/// Load a direct CLI entry. An unmarked Luau chunk that finishes with nil
-/// has already run, so there is no function left to call.
+/// Load the file that the CLI runs. An unmarked Luau chunk runs here with
+/// `ctx` and `argv` as its `...`. If it finishes with nil, there is no
+/// function left to call.
 #[doc(hidden)]
-pub fn load_file_for_run(lua: &Lua, path: &Path) -> mlua::Result<Option<LoadedFile>> {
-    modules::prepare_entry(lua, path)?.for_run(path)
+pub fn load_file_for_run(
+    lua: &Lua,
+    path: &Path,
+    ctx: &Table,
+    argv: &Table,
+) -> mlua::Result<Option<LoadedFile>> {
+    let args = (ctx, argv).into_lua_multi(lua)?;
+    modules::prepare_entry(lua, path, Some(args))?.for_run(path)
 }
 
 pub(crate) enum PreparedEntry {

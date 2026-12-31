@@ -11,6 +11,8 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 [Luau](https://luau.org) is a small language based on Lua, with optional types. Fino scripts read files, run commands, call HTTP APIs, use SQLite and handle JSON, CSV, TOML and YAML without installing packages.
 
+**[Read the documentation](https://joshrotenberg.com/fino/)**: guides, a cookbook and a reference page for each module, with search.
+
 ## Install
 
 There is no published release yet. Build from a checkout with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
@@ -33,7 +35,6 @@ Save this as `shopping.luau`. It keeps a list in a JSON file.
 
 ```luau
 --!strict
--- fino: script
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local json = require("@fino/json")
@@ -69,7 +70,7 @@ fino shopping.luau "milk"
 2	milk
 ```
 
-- `-- fino: script` marks a file that receives values from Fino.
+- `...` holds the two values that Fino passes to the script. `host.arguments` gives them their types.
 - `argv` holds the arguments, and `argv[1]` is the first.
 - `ctx` gives the script access to files, processes and the network. Pass it to the functions that need it.
 - An error that nothing catches is printed to standard error, and the exit status is 1. [`process.exit`](docs/guide/errors.md#exit-with-a-status) chooses another status.

@@ -283,6 +283,47 @@ fn an_uncaught_value_keeps_the_traceback_of_the_line_that_raised_it() -> std::io
 }
 
 #[test]
+fn a_script_without_the_marker_reports_the_line_too() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let script = root.path().join("main.luau");
+    fs::write(
+        &script,
+        "local task = require('@fino/task')
+local ctx = ...
+local function refuse()
+    error(setmetatable({}, {__tostring = function() return 'refused' end}))
+end
+task.with_timeout(ctx, 60, refuse)
+",
+    )?;
+    let mut runs = vec![Command::new(FINO)];
+    runs[0].arg(&script);
+    for flags in [&[][..], &["--bytecode"]] {
+        let program = root.path().join(format!("program{}", runs.len()));
+        let built = Command::new(FINO)
+            .arg("build")
+            .args(flags)
+            .arg(&script)
+            .arg("-o")
+            .arg(&program)
+            .output()?;
+        assert!(built.status.success(), "{built:?}");
+        runs.push(Command::new(program));
+    }
+    for mut run in runs {
+        let output = run.output()?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.starts_with("runtime error: refused"), "{error}");
+        assert!(
+            error.contains("main.luau:4: in function 'refuse'"),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn raising_a_caught_value_again_reports_both_places() -> std::io::Result<()> {
     let error = stderr(
         "-- fino: script\n\

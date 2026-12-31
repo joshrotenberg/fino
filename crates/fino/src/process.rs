@@ -581,7 +581,6 @@ mod unix {
     const TICK: Duration = Duration::from_millis(10);
     const KILL_PAUSE: Duration = Duration::from_millis(1);
     const KILL_ROUNDS: u32 = 250;
-    const EXIT_ROUNDS: u32 = 100;
 
     fn poll_interval(
         complete: bool,
@@ -615,9 +614,22 @@ mod unix {
             .to_owned()
     }
 
+    /// What to do with a child's terminal, so that unread output there does
+    /// not keep the child from ending.
+    #[derive(Clone, Copy)]
+    enum Relief {
+        /// Keep what a running program wrote, up to a limit.
+        Keep,
+        /// Keep what is left of a program that is ending.
+        KeepRest,
+        /// Close it. Its processes get a hangup and unread output is lost.
+        HangUp,
+    }
+
     struct OwnedChild {
         child: Child,
         reaped: bool,
+        terminal: Option<Box<dyn Fn(Relief)>>,
     }
 
     impl OwnedChild {
@@ -625,6 +637,21 @@ mod unix {
             Self {
                 child,
                 reaped: false,
+                terminal: None,
+            }
+        }
+
+        /// Let the child end although nobody reads its terminal. Only macOS
+        /// makes it wait for that.
+        fn keep_output(&self) {
+            if let Some(relieve) = &self.terminal
+                && cfg!(target_os = "macos")
+            {
+                relieve(if self.child.is_exiting() {
+                    Relief::KeepRest
+                } else {
+                    Relief::Keep
+                });
             }
         }
 
@@ -633,6 +660,8 @@ mod unix {
             if status.is_some() {
                 self.reaped = true;
                 self.child.stdin.take();
+            } else {
+                self.keep_output();
             }
             Ok(status)
         }
@@ -649,24 +678,12 @@ mod unix {
             match kill_process_group(self.child.process(), signal) {
                 Ok(()) => Ok(true),
                 Err(rustix::io::Errno::SRCH) => Ok(false),
-                // macOS can reject a group signal when its only remaining
-                // member is a zombie. Try the group first while the PID is
-                // owned, then accept EPERM if the child has already exited.
-                Err(rustix::io::Errno::PERM) if self.exits_soon() => Ok(false),
+                // macOS rejects a group signal when nobody in the group can
+                // take it any more: the child has ended or is on its way out,
+                // and no other process is left.
+                Err(rustix::io::Errno::PERM) if self.child.is_exiting() => Ok(false),
                 Err(error) => Err(error),
             }
-        }
-
-        /// macOS already rejects a group signal while the child is on its way
-        /// out, a moment before the child can be waited for.
-        fn exits_soon(&self) -> bool {
-            for _ in 0..EXIT_ROUNDS {
-                if !matches!(self.has_exited(), Ok(false)) || cfg!(target_os = "linux") {
-                    break;
-                }
-                std::thread::sleep(KILL_PAUSE);
-            }
-            matches!(self.has_exited(), Ok(true))
         }
 
         /// Kill the whole group. Call this before the direct child is reaped,
@@ -697,6 +714,9 @@ mod unix {
         }
 
         fn wait(&mut self) -> io::Result<ExitStatus> {
+            if let Some(relieve) = self.terminal.take() {
+                relieve(Relief::HangUp);
+            }
             let status = self.child.wait()?;
             self.reaped = true;
             Ok(status)
