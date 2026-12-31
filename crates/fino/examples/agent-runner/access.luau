@@ -46,7 +46,7 @@ local CALLER = {
 
 local SECRET_PARTS = {
     "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "CREDENTIAL", "APIKEY", "ASKPASS",
-    "SSHPASS", "DATABASE_URL", "CONNECTION_STRING", "BW_SESSION", "OP_SESSION",
+    "SSHPASS", "DATABASE_URL", "CONNECTION_STRING", "BW_SESSION",
 }
 local SECRET_WORDS = {KEY = true, KEYS = true, AUTH = true, PASS = true, PAT = true, PWD = true, DSN = true, COOKIE = true}
 
@@ -58,6 +58,9 @@ local function looksSecret(name: string): boolean
     -- Git reads these as one numbered list, and a value can be an authorization header.
     if upper:find("^GIT_CONFIG_COUNT$") or upper:find("^GIT_CONFIG_KEY_%d+$")
         or upper:find("^GIT_CONFIG_VALUE_%d+$") or upper == "GIT_CONFIG_PARAMETERS" then
+        return true
+    end
+    if upper:find("^OP_SESSION") then
         return true
     end
     for _, part in SECRET_PARTS do
@@ -100,10 +103,18 @@ local function resolve(ctx: host.Context, directory: string?): string
     return resolved
 end
 
--- Follows a credential path that is a link, for example into a directory of dotfiles.
+-- Follows links in a credential path, for example into a directory of dotfiles.
 -- Codex cannot start a command when a denied file is a link.
-local function follow(ctx: host.Context, location: string): string
+local function follow(ctx: host.Context, home: string, location: string): string
     local current = location
+    local parent = path.dirname(ctx, location)
+    if parent ~= home and fs.metadata(ctx, parent) then
+        -- A dangling link has nothing to protect, so its path stays as it is.
+        local ok, directory = pcall(resolve, ctx, parent)
+        if ok then
+            current = path.join(ctx, directory, assert(path.basename(ctx, location)))
+        end
+    end
     for _ = 1, 16 do
         -- read_link raises for a path that is missing or not a link, which ends the walk.
         local ok, nextLocation = pcall(function(): string
@@ -278,12 +289,18 @@ local function prepare(ctx: host.Context, provider: Provider, executable: string
     local denied: {string} = {}
     local home = resolve(ctx, assert(env.get(ctx, "HOME"), "HOME is not set"))
     for _, location in CREDENTIAL_PATHS do
-        table.insert(denied, follow(ctx, path.join(ctx, home, location)))
+        table.insert(denied, follow(ctx, home, path.join(ctx, home, location)))
     end
     for _, place in {{"CLAUDE_CONFIG_DIR", ".credentials.json"}, {"CODEX_HOME", "auth.json"}} do
         local moved = env.get(ctx, place[1])
         if moved and moved ~= "" then
-            table.insert(denied, follow(ctx, path.join(ctx, resolve(ctx, moved), place[2])))
+            table.insert(denied, follow(ctx, home, path.join(ctx, resolve(ctx, moved), place[2])))
+        end
+    end
+    -- A credential file linked to /dev/null is empty, and commands need the device.
+    for index = #denied, 1, -1 do
+        if denied[index] == "/dev/null" then
+            table.remove(denied, index)
         end
     end
     -- Claude keeps its working directories readable, so a denial could not hold there.

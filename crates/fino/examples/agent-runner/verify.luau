@@ -97,7 +97,7 @@ local SECRETS = {
     "GOOGLE_APPLICATION_CREDENTIALS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
     "SSHPASS", "BW_SESSION", "OP_SESSION_team",
 }
-local ORDINARY = {"PATH", "PWD", "OLDPWD", "HOME", "LANG", "XAUTHORITY", "KEYBOARD", "XDG_SESSION_ID", "MAX_THINKING_TOKENS", "GIT_CONFIG_GLOBAL"}
+local ORDINARY = {"PATH", "PWD", "OLDPWD", "HOME", "LANG", "XAUTHORITY", "KEYBOARD", "DESKTOP_SESSION", "XDG_SESSION_ID", "MAX_THINKING_TOKENS", "GIT_CONFIG_GLOBAL"}
 for _, name in SECRETS do assert(access.looks_secret(name), name .. " should be removed") end
 for _, name in ORDINARY do assert(not access.looks_secret(name), name .. " should stay") end
 
@@ -108,6 +108,10 @@ local function verifyAccess(command: {string}, parent: string)
     fs.mkdir(ctx, path.join(ctx, home, "dotfiles"))
     fs.write(ctx, path.join(ctx, home, "dotfiles/npmrc"), "")
     fs.symlink(ctx, "dotfiles/npmrc", path.join(ctx, home, ".npmrc"))
+    fs.mkdir(ctx, path.join(ctx, home, "dotfiles/config/gh"), {parents = true})
+    fs.symlink(ctx, "dotfiles/config", path.join(ctx, home, ".config"))
+    fs.symlink(ctx, "/dev/null", path.join(ctx, home, ".netrc"))
+    fs.symlink(ctx, "absent", path.join(ctx, home, ".cargo"))
     local extra = path.join(ctx, parent, "extra")
     fs.mkdir(ctx, extra)
     local work = path.join(ctx, parent, "work")
@@ -186,6 +190,7 @@ local function verifyAccess(command: {string}, parent: string)
                 has(arguments, '"' .. realHome .. '/.ssh"="deny"', label)
                 has(arguments, '"' .. realHome .. '/dotfiles/npmrc"="deny"', label)
                 lacks(arguments, '/.npmrc"', label)
+                lacks(arguments, '"/dev/null"', label)
                 has(arguments, '"network"={enabled=false}', label)
                 has(arguments, '\napproval_policy="never"\n', label)
                 has(arguments, '\nweb_search="disabled"\n', label)
@@ -214,7 +219,7 @@ local function verifyAccess(command: {string}, parent: string)
     for _, fields in {
         {access = "all"}, {access = json.null}, {access = false}, {settings = false}, {network = "yes"}, {settings = "all"},
         {directories = extra}, {directories = {path.join(ctx, parent, "absent")}}, {directories = {1}},
-        {directories = {path.join(ctx, home, ".ssh")}}, {cwd = path.join(ctx, home, ".ssh")},
+        {directories = {path.join(ctx, home, ".ssh")}}, {cwd = path.join(ctx, home, ".ssh")}, {cwd = path.join(ctx, home, ".config/gh")},
         {keep_env = {"A=B"}}, {keep_env = {""}}, {sandbox = "off"},
     } :: {{[string]: unknown}} do
         call(fields, "invalid_request")
