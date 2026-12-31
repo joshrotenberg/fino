@@ -164,11 +164,13 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
     local failure: {problem: string, since: number}? = nil
     local events = process.spawn(ctx, scope, {"rex", "events", "-s", id, "--json"})
     events.close_stdin()
-    local listener = scope.spawn(function()
-        local pending = ""
+    local pending = ""
+    local ended = false
+    local function listen()
         while true do
             local chunk = events.read_stdout()
             if chunk == nil then
+                ended = true
                 break
             end
             local lines = string.split(pending .. chunk, "\n")
@@ -182,7 +184,8 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
         end
         local problem = string.gsub(events.read_stderr() or "", "%s+$", "")
         failure = {problem = `rex events ended with status {events.wait().status}: {problem}`, since = os.clock()}
-    end)
+    end
+    local listener = scope.spawn(listen)
 
     local function detach()
         stopped = true
@@ -285,7 +288,13 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
             local found = state.status
             if not state.exited and (found ~= nil or state.gone) and os.clock() - state.since >= GRACE then
                 if not heard then
-                    -- Something else may have held up the listener all the time.
+                    -- Other tasks may have held up the listener all the time. A
+                    -- new one reads at once. One that waits needs a moment in
+                    -- which no task of the script is due.
+                    if not ended and not stopped then
+                        listener.cancel()
+                        listener = scope.spawn(listen)
+                    end
                     scope.wait(TICK)
                     return take(true)
                 end

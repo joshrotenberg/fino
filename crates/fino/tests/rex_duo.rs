@@ -286,9 +286,9 @@ exit 3"#,
     assert_eq!(output, expected.repeat(2));
 }
 
-/// Another task keeps the script busy for longer than the grace.
+/// Two other tasks leave the script no idle moment.
 #[test]
-fn a_busy_task_loses_no_report() {
+fn busy_tasks_lose_no_report() {
     let desk = Desk::new("0");
     desk.before_rex(r#"[ "$1" != block ] || sleep 0.3"#);
     desk.program(
@@ -304,19 +304,24 @@ exit 3"#,
     );
     let output = desk.script(
         r#"    local process = require("@fino/process")
-    local busy = scope.spawn(function()
-        while true do
-            scope.wait(0.01)
-            process.run(ctx, {"sleep", "0.8"})
-        end
-    end)
+    local busy = {}
+    for index = 1, 2 do
+        busy[index] = scope.spawn(function()
+            while true do
+                scope.wait(0.1)
+                process.run(ctx, {"sleep", "0.4"})
+            end
+        end)
+    end
     local count = 0
     session.wait(60, function(event)
         count += 1
         return event.state == "exited"
     end)
     print(count)
-    busy.cancel()
+    for _, handle in busy do
+        handle.cancel()
+    end
     session.close()"#,
     );
     assert_eq!(output, "41\n");

@@ -39,7 +39,7 @@ An event has a `block`, a `state`, and `kind`, `message` and `app` where the pro
 `rex events` prints what happens from the moment it listens, and does not say when that is. So `session.wait` also asks for the current status of each block and for the list of blocks, at once and then every 2 seconds. What the events have not shown half a second later is delivered as an event of its own. No report arrives twice, and none arrives after a newer one of the same block. Two kinds are lost:
 
 - Of the reports from before `rex events` listened, at most the last arrives, and only if a look sees it before the next report or the end of the program.
-- If the events are more than half a second behind, reports older than one that a look delivered are dropped. That can be Rex, or a task of the script that computes or calls `process.run` in a loop without a `scope.wait` of some milliseconds.
+- If the events are more than half a second behind, reports older than one that a look delivered are dropped.
 
 A program that ends takes its block with it. A block that is gone from the list has `exited`. If `rex events` ends while the session is still there, `session.wait` raises an error with its message.
 
