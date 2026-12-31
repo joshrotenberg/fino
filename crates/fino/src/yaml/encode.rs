@@ -184,7 +184,8 @@ impl Encoder<'_> {
                 if keys.is_empty() {
                     self.scalar("{}", place)?;
                 }
-                keys.sort_unstable_by(|a, b| a.as_bytes().cmp(&b.as_bytes()));
+                // Luau strings compare by their bytes.
+                keys.sort_unstable();
                 for (index, key) in keys.iter().enumerate() {
                     self.count()?;
                     let value = table.raw_get(key)?;
