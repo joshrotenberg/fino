@@ -235,4 +235,4 @@ For one command, the `timeout` option of `process.run` is enough. [Run commands]
 
 ## More
 
-HTTP requests in different tasks of a scope also run at the same time. [HTTP requests and servers](http.md) · [Scoped tasks](../task-scheduler.md) · [Live child handles](../live-child.md)
+HTTP requests in different tasks of a scope also run at the same time, with `http.fetch` as well as `http.request`. [HTTP requests and servers](http.md) · [Scoped tasks](../task-scheduler.md) · [Live child handles](../live-child.md)

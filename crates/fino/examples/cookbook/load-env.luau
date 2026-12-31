@@ -42,11 +42,9 @@ for number, line in fs.read_lines(ctx, file) do
     end
 end
 
-local input: {string} = {}
+local input = ""
 if pass then
-    for part in function() return io.read(ctx, 16384) end do
-        table.insert(input, part)
-    end
+    input = io.read_all(ctx)
 else
     -- A program cannot share the script's input. Input that is still open can bring data later, so refuse it too.
     local ended, first = pcall(task.with_timeout, ctx, 0.2, function() return io.read(ctx, 1) end)
@@ -54,7 +52,7 @@ else
         process.exit(ctx, 2, `standard input is not empty: add --stdin to pass it on to {command[1]}, or < /dev/null for none`)
     end
 end
-local result = process.run(ctx, command, {env = variables, input = table.concat(input),
+local result = process.run(ctx, command, {env = variables, input = input,
     stdout = "inherit", stderr = "inherit"})
 if not result.success then
     process.exit(ctx, result.status, `{command[1]} failed with status {result.status}`)

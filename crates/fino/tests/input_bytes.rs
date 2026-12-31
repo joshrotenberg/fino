@@ -110,3 +110,67 @@ fn sizes_are_checked_before_consuming_stdin_and_eof_returns_nil() -> io::Result<
     assert!(result.status.success(), "{result:?}");
     Ok(())
 }
+
+#[test]
+fn read_all_returns_the_rest_of_the_input_or_an_error_over_its_limit() -> io::Result<()> {
+    // 40,000 bytes take more than one read. The first line is read before.
+    let mut input = b"first\n".to_vec();
+    input.extend((0..=255u8).cycle().take(40_000));
+    for (call, expected) in [
+        ("io.read_all(ctx)", None),
+        ("io.read_all(ctx, 40000)", None),
+        (
+            "io.read_all(ctx, 39999)",
+            Some("io.read_all: the input is larger than 39999 bytes"),
+        ),
+        (
+            "io.read_all(ctx, 0)",
+            Some("io.read_all: the input is larger than 0 bytes"),
+        ),
+        (
+            "io.read_all(ctx, -1)",
+            Some("max_bytes must be a whole number, zero or greater"),
+        ),
+        ("io.read_all(ctx, 1.5)", Some("max_bytes must be")),
+        ("io.read_all(ctx, math.huge)", Some("max_bytes must be")),
+        ("io.read_all(ctx, \"9\" :: any)", Some("max_bytes must be")),
+    ] {
+        let script = format!(
+            r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local io = require("@fino/io")
+local ctx = host.arguments(...)
+assert(io.read_line(ctx) == "first")
+local text = {call}
+assert(io.read_all(ctx, 0) == "")
+io.write(ctx, text)
+"#
+        );
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("all.luau");
+        std::fs::write(&path, script)?;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // A script that stops at the limit closes the pipe early.
+        let _ = child.stdin.take().unwrap().write_all(&input);
+        let result = child.wait_with_output()?;
+        let error = String::from_utf8_lossy(&result.stderr);
+        match expected {
+            None => {
+                assert!(result.status.success(), "{call}: {error}");
+                assert_eq!(result.stdout, input[6..], "{call}");
+            }
+            Some(expected) => {
+                assert_eq!(result.status.code(), Some(1), "{call}: {error}");
+                assert!(error.contains(expected), "{call}: {error}");
+                assert!(result.stdout.is_empty(), "{call}");
+            }
+        }
+    }
+    Ok(())
+}

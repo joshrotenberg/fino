@@ -11,7 +11,6 @@ local http = require("@fino/http")
 local io = require("@fino/io")
 local json = require("@fino/json")
 local process = require("@fino/process")
-local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
 local usage = "usage: github-releases.luau [--base-url URL] OWNER/REPO"
@@ -34,26 +33,16 @@ if token ~= "" then
     table.insert(headers, {name = "authorization", value = "Bearer " .. token})
 end
 
-local status = 0
-local parts: {string} = {}
-task.with_timeout(ctx, 30, function()
-    task.scope(ctx, function(scope)
-        -- GitHub redirects a renamed repository to its new address on the same host.
-        local url = `{base}/repos/{repository}/releases/latest`
-        local response = http.request(ctx, scope, url, {headers = headers, max_redirects = 3})
-        status = response.status
-        for chunk in response.read do
-            table.insert(parts, chunk)
-        end
-    end)
-end)
-if status == 404 then
+-- GitHub redirects a renamed repository to its new address on the same host.
+local url = `{base}/repos/{repository}/releases/latest`
+local reply = http.fetch(ctx, url, {headers = headers, max_redirects = 3, timeout = 30})
+if reply.status == 404 then
     process.exit(ctx, 1, `{repository} has no release, or you cannot see it`)
-elseif status ~= 200 then
-    error(`GitHub returned {status} for {repository}: {table.concat(parts)}`, 0)
+elseif reply.status ~= 200 then
+    error(`GitHub returned {reply.status} for {repository}: {reply.body}`, 0)
 end
 
-local release = json.decode(table.concat(parts)) ::
+local release = json.decode(reply.body) ::
     {tag_name: string, published_at: unknown, assets: {{browser_download_url: string}}}
 local published = release.published_at
 io.write_line(ctx, `{release.tag_name} {if type(published) == "string" then string.sub(published, 1, 10) else "no date"}`)
