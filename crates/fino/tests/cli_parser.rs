@@ -88,6 +88,10 @@ fn the_checker_reports_a_mistake_in_a_description_once_and_where_it_is() {
             "Unknown setting 'default'. A flag accepts help and short.".to_owned(),
         ),
         (
+            "cli.flag({help = ''} :: {help: string} & {default: string})",
+            "Unknown setting 'default'. A flag accepts help and short.".to_owned(),
+        ),
+        (
             "cli.choice({'json', 'text'}, {})",
             "A choice takes names with help texts, as in {json = \"One object per line\"}."
                 .to_owned(),
@@ -190,6 +194,13 @@ fn the_checker_reports_a_mistake_in_the_command_line_table() {
             vec![format!("Unknown field 'name'. Accepted fields: {fields}.")],
         ),
         (
+            "{name = 't', arguments = {cli.string({}), cli.string({})}}",
+            vec![
+                "'arguments' must be a table from names to values, as in {file = cli.string({})}."
+                    .to_owned(),
+            ],
+        ),
+        (
             "{name = 't', about = 1}",
             vec!["'about' must be a string.".to_owned()],
         ),
@@ -288,11 +299,14 @@ local args = cli.parse(ctx, argv, {name = 't', options = {
     seventh = if ctx then cli.flag({}) else cli.flag({short = 's'}),
     eighth = cli.list(if ctx then cli.string({}) else cli.string({help = 'x'})),
     ninth = cli.string(base),
+    tenth = cli.flag(if ctx then {help = 'a'} else {help = 'b'}),
 }})
 local first: number | 'auto', second: number | 'auto' = args.first, args.second
 print(first, second, args.third, args.fourth, args.fifth.x, args.sixth, args.seventh)
 local ninth: string = args.ninth
-print(ninth, args.eighth)
+print(ninth, args.eighth, args.tenth)
+local eleventh: string = cli.parse(ctx, argv, {name = 't', arguments = {a = cli.string(if ctx then {help = 'a'} else {help = 'b'})}}).a
+print(eleventh)
 local filled = {}
 for _, name in {'a', 'b'} do
     filled[name] = cli.string({})
@@ -324,6 +338,11 @@ fn a_setting_that_can_be_nil_gives_a_value_that_can_be_nil() {
         ("arguments", "required = yes", false),
         ("options", "default = 'a', env = text", false),
         ("options", "help = text, default = 'a'", false),
+        (
+            "options",
+            "default = text, required = if text then nil else true",
+            true,
+        ),
     ] {
         let body = format!(
             "local text: string?, yes: true? = argv[1], nil

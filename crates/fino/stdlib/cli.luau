@@ -18,12 +18,20 @@ export type Param<T, P> = {read value: T, read presence: P}
 -- Checks the settings of a parameter that gives `value`, and says what happens when the parameter
 -- is not given: "required", "default", "optional", or "unset" when no setting says so. It is
 -- "unsure" for a setting that can be nil, such as `default = env.get(ctx, "EDITOR")`.
-export type function Presence(settings, value)
-    -- An intersection has the settings of all its tables. For another type nothing is known.
+export type function Presence(settings: any, value: any)
+    -- An intersection has the settings of all its tables.
     local tables: {any} = if settings:is("intersection") then settings:components() else {settings}
-    for _, some in tables do
-        if not some:is("table") then
-            return types.singleton(if settings:is("any") then "unset" else "unsure")
+    local presence = "unset"
+    if settings:is("union") then
+        -- Only look for a setting that lets the value be missing.
+        tables = {}
+        for _, arm in settings:components() :: {any} do
+            local properties: {[any]: any} = if arm:is("table") then arm:properties() else {}
+            for key in properties do
+                if key:value() == "default" or key:value() == "optional" then
+                    presence = "unsure"
+                end
+            end
         end
     end
     local kinds: {[string]: string} = {
@@ -68,7 +76,8 @@ export type function Presence(settings, value)
     local problems: {string} = {}
     local written: {[string]: any} = {}
     for _, some in tables do
-        for key, property in some:properties() do
+        local properties: {[any]: any} = if some:is("table") then some:properties() else {}
+        for key, property in properties do
             written[key:value() :: string] = property.read
         end
     end
@@ -99,10 +108,10 @@ export type function Presence(settings, value)
             missing[name] = true
         end
     end
-    local presence = "unset"
     for _, name in {"required", "default", "optional"} do
         if found[name] then
-            if presence ~= "unset" then
+            -- Two that can be nil can take turns.
+            if presence ~= "unset" and not (missing[presence] and missing[name]) then
                 table.insert(problems, `Settings '{presence}' and '{name}' exclude each other.`)
             end
             presence = name
@@ -119,8 +128,10 @@ end
 -- Checks the settings of a flag. A flag that is not given is false, so it always has a value.
 export type function FlagPresence(settings)
     local problems: {string} = {}
-    if settings:is("table") then
-        for key, property in settings:properties() do
+    local tables: {any} = if settings:is("intersection") then settings:components() else {settings}
+    for _, some in tables do
+        local properties: {[any]: any} = if some:is("table") then some:properties() else {}
+        for key, property in properties do
             local name = key:value()
             local given = property.read :: any
             if name ~= "help" and name ~= "short" then
@@ -227,7 +238,10 @@ export type function Args(spec)
             elseif not given:is("table") then
                 table.insert(problems, `'{section}' must be a table.`)
             elseif given:indexer() then
-                -- A table that a loop fills.
+                if given:indexer().index:is("number") then
+                    table.insert(problems, `'{section}' must be a table from names to values, as in \{file = cli.string(\{})}.`)
+                end
+                -- A loop can fill a table with any name.
                 open = true
             elseif section == "commands" then
                 local arms: any = nil
