@@ -1267,11 +1267,15 @@ fn only_the_task_module_reaches_the_scheduler_core() -> Result<(), Box<dyn std::
     }
     assert!(!app.exists());
 
-    let module = concat!(env!("CARGO_MANIFEST_DIR"), "/stdlib/task.luau");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_fino"))
-        .args(["check", module])
-        .output()?;
-    assert!(output.status.success(), "{output:?}");
+    for module in [
+        concat!(env!("CARGO_MANIFEST_DIR"), "/stdlib/task.luau"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/stdlib/task-channel.luau"),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_fino"))
+            .args(["check", module])
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+    }
     Ok(())
 }
 
@@ -1357,6 +1361,52 @@ for _, mode in modes do
     end
 end
 assert(task.scope({task = clock}, function(scope) scope.wait() end) == "completed")
+
+-- What a channel gets, with any value and after the scope has closed.
+local _, _, listeners = core.new(quiet, quiet, quiet)
+for _, value in {1, {}, {wait = quiet}, {wait = print}, false} :: {any} do
+    assert(table.pack(listeners(value)).n == 0)
+end
+for _, closes in {false, true} do
+    local scope, run, finish = open(clock, nil, nil, {})
+    local listen, rouse, rouse_all, waits = listeners(scope)
+    local waiter: any = {}
+    local function probe()
+        for _, slot in {waiter.slot or 0, -1, 0 / 0, 1e300, 7} do
+            for _, order in {waiter.order or 0, -1, 0 / 0, 1e300} do
+                waits(slot, order)
+                rouse(slot, order)
+            end
+        end
+        rouse_all(waiter)
+        rouse_all({slot = "x", order = {}, after = {slot = 1e300}})
+        rouse_all(nil)
+        refused(rouse)
+        refused(waits, {}, 1)
+    end
+    local woken = 0
+    pcall(run, function()
+        refused(listen)
+        refused(listen, {}, -1, quiet)
+        refused(listen, {}, 1, nil)
+        for _, limit in {false, 1e9} :: {any} do
+            scope.spawn(function()
+                listen(waiter, limit or nil, quiet)
+                woken += 1
+            end)
+            if closes then finish() end
+            probe()
+            collect("collect")
+        end
+        if not closes then
+            scope.spawn(function() listen(table.freeze({}), nil, quiet) end)
+        end
+    end)
+    finish()
+    probe()
+    refused(listen, {}, nil, quiet)
+    assert(woken == 0)
+end
 "#,
     )?
     .call::<()>((ctx, collect))
