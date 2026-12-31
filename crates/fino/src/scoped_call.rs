@@ -74,6 +74,10 @@ pub(crate) fn reported(error: &Error) -> Option<&Error> {
 /// Call a Luau function and report an uncaught error with its message and the
 /// traceback of the line that raised it.
 ///
+/// A table that is caught and raised again on the way is the exception: the
+/// traceback starts where it was raised last. `task.scope` does this with a
+/// table from its body or any of its tasks.
+///
 /// This takes the arguments and returns the results of `mlua::Function::call`.
 /// Errors that are strings or native errors are the same with both. They differ
 /// for a table, or another value of the script's own, that was raised inside a

@@ -49,7 +49,7 @@ local function exercise(db: sqlite.Connection): string
     assert(not reverted, "transaction had already rolled back")
     assert(not pcall(function() db:query("SELECT ?") end), "missing binding accepted")
     assert(not pcall(function() db:execute("INSERT INTO entries (name) VALUES ('multi'); DELETE FROM entries") end))
-    assert(not pcall(function() db:query("DELETE FROM entries RETURNING name") end), "query accepted a write")
+    assert(not pcall(function() db:query("DELETE FROM entries") end), "query accepted a write without rows")
     assert(not pcall(function() db:query("PRAGMA busy_timeout = 1") end), "query accepted a connection setting")
     assert(not pcall(function() db:query("SELECT CAST(x'ff' AS TEXT)") end), "query accepted invalid UTF-8 TEXT")
     assert(db:query("SELECT count(*) FROM entries").rows[1][1] == 2)

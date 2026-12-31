@@ -69,6 +69,9 @@ local function integer(decimal: string): Integer
     return table.freeze(value)
 end
 
+-- 2^53 - 1. A result cell beyond it is an Integer.
+local MAX_SAFE_INTEGER = 9007199254740991
+
 local function describe(cell: unknown): string
     if type(cell) == "nil" then
         return "nil. A row has no column with that name or position"
@@ -124,6 +127,13 @@ local function number(value: Value): number?
     elseif type(value) == "table" and value.kind == "null" then
         return nil
     elseif type(value) == "table" and value.kind == "integer" then
+        -- A result has this form only for a large integer. A script can also write a small one with sqlite.integer.
+        local small = if string.find(value.decimal, "^[+-]?%d+$") then tonumber(value.decimal) else nil
+        if small == nil then
+            error(`sqlite.number: "{value.decimal}" is not a whole number`, 2)
+        elseif math.abs(small) <= MAX_SAFE_INTEGER then
+            return small
+        end
         error(`sqlite.number: a number cannot hold {describe(value)} exactly. Read its decimal field`, 2)
     end
     error(`sqlite.number: expected a number or NULL, got {describe(value)}`, 2)

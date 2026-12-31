@@ -126,7 +126,10 @@ fn read_only_opener_reads_existing_rows_and_cannot_create_or_update_a_database()
             assert(db:query("SELECT value FROM entries").rows[1][1] == 7)
             assert(db.execute == nil and db.transaction == nil and db.execute_many == nil)
             assert(not pcall(function() db:query("CREATE TEMP TABLE unexpected(x)") end))
-            assert(not pcall(function() db:query("DELETE FROM entries RETURNING value") end))
+            for _, sql in {"DELETE FROM entries RETURNING value", "DELETE FROM entries"} do
+                local ok, err = pcall(function() db:query(sql) end)
+                assert(not ok and string.find(tostring(err), "on a read-only connection", 1, true), tostring(err))
+            end
         end)
         assert(not pcall(open, missing, function() end))
     "#,
@@ -1285,6 +1288,7 @@ fn the_deadline_and_an_interrupt_bound_a_lock_wait_on_every_fino_opened_connecti
     let path = disk.to_str().unwrap();
     let scripts = [
         "local ctx, path = ...; ctx.sqlite.with_open(path, function(db) db:execute(\"INSERT INTO visits VALUES ('script', 1)\") end)",
+        "local ctx, path = ...; ctx.sqlite.with_open(path, function(db) db:query(\"INSERT INTO visits VALUES ('script', 1) RETURNING rowid\") end)",
         "local ctx, path = ...; ctx.sqlite.with_open(path, function(db) db:transaction(function() end, {mode = 'immediate'}) end)",
         "local ctx, path = ...; ctx.sqlite.with_read_only(path, function(db) db:query('SELECT count(*) FROM visits') end)",
     ];
@@ -1759,6 +1763,9 @@ sqlite.with_open(ctx, ":memory:", function(db)
     fails("sqlite.number: expected a number or NULL, got a string", function() sqlite.number(row.name) end)
     fails("sqlite.number: a number cannot hold the integer 9007199254740992 exactly", function() sqlite.number(row.large) end)
     fails("the integer -9007199254740993 exactly", function() sqlite.number(row.low) end)
+    -- A script can write a small integer in the same form.
+    assert(sqlite.number(sqlite.integer("5")) == 5 and sqlite.number(sqlite.integer("-9007199254740991")) == -9007199254740991)
+    fails('sqlite.number: "5.5" is not a whole number', function() sqlite.number(sqlite.integer("5.5")) end)
     for _, read in {sqlite.is_null, sqlite.text, sqlite.number} :: {(sqlite.Value) -> unknown} do
         fails("got nil. A row has no column with that name", function() read(row.nmae) end)
     end
@@ -1796,5 +1803,150 @@ print("read")
         assert!(!output.status.success(), "{line}: accepted");
         assert!(stderr.contains("records.luau:4"), "{line}: {stderr}");
     }
+    Ok(())
+}
+
+/// Runs a script on a new database file, then counts its rows through another connection.
+fn returning(script: &str) -> Result<i64, Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let disk = root.path().join("returning.sqlite3");
+    let other = Connection::open(&disk)?;
+    other.execute_batch(
+        "CREATE TABLE entries (id INTEGER PRIMARY KEY, name TEXT UNIQUE);
+         INSERT INTO entries VALUES (1, 'one'), (2, 'two')",
+    )?;
+    let lua = Lua::new();
+    let ctx = fino::standard_context(&lua, Default::default())?;
+    sqlite::install(&lua, &ctx)?;
+    lua.load(
+        r#"
+        local ctx, path, body = ...
+        function fails(text, run, ...)
+            local ok, err = pcall(run, ...)
+            assert(not ok and string.find(tostring(err), text, 1, true), tostring(err))
+        end
+        function count(db) return db:query("SELECT count(*) FROM entries").rows[1][1] end
+        ctx.sqlite.with_open(path, function(db) body(db, ctx, path) end)
+        "#,
+    )
+    .call::<()>((
+        ctx,
+        disk.to_str().unwrap(),
+        lua.load(script).into_function()?,
+    ))?;
+    other.busy_timeout(Duration::ZERO)?;
+    // No lock is left behind.
+    other.execute_batch("BEGIN EXCLUSIVE; COMMIT")?;
+    Ok(other.query_row("SELECT count(*) FROM entries", [], |row| row.get(0))?)
+}
+
+#[test]
+fn a_write_with_returning_gives_its_rows_and_is_saved() -> Result<(), Box<dyn std::error::Error>> {
+    let rows = returning(
+        r#"
+        local db, ctx, path = ...
+        local function exercise(handle, name)
+            local added = handle:query("INSERT INTO entries (name) VALUES (?), (?) RETURNING id AS key, name",
+                {name, name .. "2"})
+            assert(table.concat(added.columns, ",") == "key,name" and #added.rows == 2)
+            local id = added.rows[1][1]
+            assert(added.rows[1][2] == name and added.rows[2][1] == id + 1)
+            local changed = handle:query("UPDATE entries SET name = name || '!' WHERE id >= ? RETURNING name", {id})
+            assert(#changed.rows == 2 and changed.rows[1][1] == name .. "!")
+            local removed = handle:query("DELETE FROM entries WHERE id = ? RETURNING *", {id})
+            assert(#removed.rows == 1 and #removed.columns == 2 and removed.rows[1][1] == id)
+            local none = handle:query("DELETE FROM entries WHERE id = -1 RETURNING id")
+            assert(#none.rows == 0 and none.columns[1] == "id")
+            local upsert = "INSERT INTO entries VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name RETURNING name"
+            assert(handle:query(upsert, {1, name}).rows[1][1] == name)
+        end
+        exercise(db, "alone")
+        db:transaction(function(tx) exercise(tx, "inside") end)
+        -- A transaction that fails undoes the statement with everything else.
+        fails("stop", db.transaction, db, function(tx)
+            tx:query("DELETE FROM entries RETURNING id")
+            error("stop")
+        end)
+        local many = db:query("WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 5099) \
+            INSERT INTO entries (id) SELECT i FROM n RETURNING id")
+        assert(#many.rows == 5000)
+        local function refuses(handle)
+            fails("or a write with RETURNING. Use execute", handle.query, handle, "DELETE FROM entries")
+            fails("statement without results", handle.execute, handle, "DELETE FROM entries RETURNING id")
+        end
+        refuses(db)
+        db:transaction(refuses)
+        for _, sql in {"EXPLAIN DELETE FROM entries", "EXPLAIN QUERY PLAN DELETE FROM entries RETURNING id"} do
+            local before = count(db)
+            assert(#db:query(sql).columns > 0 and count(db) == before, sql)
+            db:transaction(function(tx) assert(#tx:query(sql).columns > 0 and count(tx) == before, sql) end)
+            ctx.sqlite.with_read_only(path, function(reader)
+                fails("on a read-only connection", reader.query, reader, sql)
+            end)
+        end
+        fails("not authorized", db.query, db, "PRAGMA user_version = 3")
+        fails("not authorized", db.query, db, "SAVEPOINT fino_statement")
+        "#,
+    )?;
+    assert_eq!(rows, 5004);
+    Ok(())
+}
+
+#[test]
+fn a_write_whose_rows_cannot_be_read_is_undone() -> Result<(), Box<dyn std::error::Error>> {
+    let rows = returning(
+        r#"
+        local db, ctx = ...
+        -- The second row is text that is not UTF-8. SQLite has made both changes by then.
+        local broken = "INSERT INTO entries (name) VALUES ('fine'), (CAST(x'ff' AS TEXT)) RETURNING name"
+        fails("utf-8", db.query, db, broken)
+        assert(count(db) == 2)
+        db:transaction(function(tx)
+            tx:execute("INSERT INTO entries (name) VALUES ('before')")
+            fails("utf-8", tx.query, tx, broken)
+            assert(count(tx) == 3, "the savepoint kept the earlier insert")
+            fails("UNIQUE", tx.query, tx, "INSERT OR FAIL INTO entries (name) VALUES ('new'), ('one') RETURNING id")
+            assert(count(tx) == 3)
+            tx:query("INSERT INTO entries (name) VALUES ('after') RETURNING id")
+        end)
+        fails("UNIQUE", db.query, db, "INSERT OR FAIL INTO entries (name) VALUES ('new'), ('one') RETURNING id")
+        assert(count(db) == 4)
+        -- A conflict that ends the script's transaction still does.
+        fails("already rolled back", db.transaction, db, function(tx)
+            tx:execute("DELETE FROM entries")
+            fails("UNIQUE", tx.query, tx, "INSERT OR ROLLBACK INTO entries VALUES (9, 'a'), (9, 'b') RETURNING id")
+            tx:query("INSERT INTO entries (name) VALUES ('late') RETURNING id")
+        end)
+        assert(count(db) == 4)
+        -- A constraint that SQLite checks at the commit.
+        db:execute("CREATE TABLE children (entry REFERENCES entries (id) DEFERRABLE INITIALLY DEFERRED)")
+        fails("FOREIGN KEY", db.query, db, "INSERT INTO children VALUES (99) RETURNING entry")
+        assert(db:query("SELECT count(*) FROM children").rows[1][1] == 0)
+        db:query("INSERT INTO children VALUES (1) RETURNING entry")
+        "#,
+    )?;
+    assert_eq!(rows, 4);
+    Ok(())
+}
+
+#[test]
+fn a_deadline_undoes_a_running_write_with_returning() -> Result<(), Box<dyn std::error::Error>> {
+    let endless = "WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n) \
+                   INSERT INTO entries (id) SELECT i FROM n RETURNING id";
+    let rows = returning(&format!(
+        r#"
+        local db, ctx = ...
+        fails("deadline exceeded", ctx.task.with_timeout, 0.05, function() db:query("{endless}") end)
+        assert(count(db) == 2)
+        fails("deadline exceeded", ctx.task.with_timeout, 0.05, function()
+            db:transaction(function(tx)
+                tx:execute("DELETE FROM entries")
+                tx:query("{endless}")
+            end)
+        end)
+        assert(count(db) == 2)
+        "#
+    ))?;
+    assert_eq!(rows, 2);
     Ok(())
 }

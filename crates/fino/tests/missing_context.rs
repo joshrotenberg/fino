@@ -57,7 +57,7 @@ fn a_call_without_the_context_names_the_function_at_the_callers_line() {
 const EVERY_FUNCTION: &str = r#"-- fino: script
 local takes_no_context = {
     ["sqlite.integer"] = true, ["sqlite.records"] = true, ["sqlite.is_null"] = true,
-    ["sqlite.text"] = true, ["sqlite.number"] = true, ["task.current_scope"] = true,
+    ["sqlite.text"] = true, ["sqlite.number"] = true, ["task.channel"] = true, ["task.current_scope"] = true,
 }
 local modules = {
     agent = require("@fino/agent"), env = require("@fino/env"), fs = require("@fino/fs"),
