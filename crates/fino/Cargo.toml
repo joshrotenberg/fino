@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
+default = ["mcp", "sqlite"]
 lua-conversion = ["dep:fino-convert"]
 mcp = ["dep:async-trait", "dep:axum", "dep:reqwest", "dep:tower-mcp", "mlua/serde", "tokio/fs", "tokio/process", "tokio/signal"]
 sqlite = ["dep:rusqlite"]
@@ -14,7 +15,7 @@ sqlite = ["dep:rusqlite"]
 name = "bench_lua_conversion"
 required-features = ["lua-conversion"]
 
-# The documentation samples use both features.
+# The documentation samples use both default features.
 [[test]]
 name = "docs"
 required-features = ["mcp", "sqlite"]
