@@ -10,15 +10,15 @@ stdout = "two words x\n"
 name = "too slow"
 args = ["0.3", "sh", "-c", "echo started; sleep 30; echo never"]
 stdout = "started\n"
-status = 1
-stderr_contains = "sh was stopped after 0.3 s"
+status = 124
+stderr = "sh was stopped after 0.3 s\n"
 timeout_s = 10
 
 [[case]]
 name = "fails in time"
 args = ["10", "sh", "-c", "exit 3"]
-status = 1
-stderr_contains = "sh failed with status 3"
+status = 3
+stderr = "sh failed with status 3\n"
 
 [[case]]
 name = "command that does not exist"
@@ -29,11 +29,11 @@ stderr_contains = "\"no-such-command\": No such file or directory"
 [[case]]
 name = "zero seconds"
 args = ["0", "true"]
-status = 1
-stderr_contains = "SECONDS must be more than 0"
+status = 2
+stderr = "SECONDS must be more than 0\n"
 
 [[case]]
 name = "no command"
 args = ["10"]
-status = 1
-stderr_contains = "usage: with-timeout.luau"
+status = 2
+stderr = "usage: with-timeout.luau SECONDS COMMAND [ARG ...]\n"

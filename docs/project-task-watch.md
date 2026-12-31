@@ -6,6 +6,8 @@ Open two terminals on Unix. Use a POSIX shell with `fino` on `PATH` and `mktemp`
 
 Paste this block to create two nested projects in a temporary directory. The parent defines an `outer` task and `app` defines `report`.
 
+<!-- sample: background capture="fino_label:/.*label.luau" -->
+
 ```sh
 (
   set -eu
@@ -14,7 +16,7 @@ Paste this block to create two nested projects in a temporary directory. The par
     /*) ;;
     *) runner=$PWD/$runner ;;
   esac
-  demo=$(mktemp -d /tmp/fino-watch.XXXXXXXX)
+  demo=$(mktemp -d "${TMPDIR:-/tmp}/fino-watch.XXXXXXXX")
   trap 'rm -rf "${demo:?}"' 0
   trap 'exit 130' INT
 
@@ -40,6 +42,8 @@ LUA
 ```
 
 Copy the entire output line starting with `fino_label=` into terminal 2 and press Enter. This gives the second shell the absolute path to `app/src/label.luau`. Keep terminal 1 running and wait for these lines.
+
+<!-- sample: log -->
 
 ```text
 report

@@ -1,22 +1,71 @@
-use super::{OwnedChild, PIPE_CHUNK, command, nonblocking};
+use super::{
+    OwnedChild, PIPE_CHUNK, command,
+    launch::{self, Child, Group, Stdio},
+    nonblocking,
+};
 use crate::{
     InterruptHandle,
+    event_loop::{Direction, Watch},
     process::{Operation, ProcessError, Request, exit_table},
     task_resources::ResourceOwner,
 };
 use std::{
+    cell::RefCell,
     io::{self, Read, Write},
     os::{fd::AsFd, unix::process::ExitStatusExt},
-    process::{Child, Command, Stdio},
+    process::{ChildStdout, Command},
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 
 use mlua::{AnyUserData, Error, ErrorContext, Function, Lua, LuaString, Table, Value};
 use rustix::process::Signal;
 
+/// Wakes the task that waits for the child to exit.
+struct ExitWatch {
+    // Declared first, so the watch ends before the descriptor closes.
+    watch: Watch,
+    #[cfg(target_os = "linux")]
+    _process: std::os::fd::OwnedFd,
+}
+
+impl ExitWatch {
+    /// Linux reports a child's exit through a process descriptor. Elsewhere
+    /// the task polls `try_wait`.
+    #[cfg(target_os = "linux")]
+    fn new(pid: u32) -> Option<Self> {
+        use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+        let process = pidfd_open(Pid::from_raw(pid as i32)?, PidfdFlags::empty()).ok()?;
+        let watch = Watch::new(&process, Direction::Read)?;
+        Some(Self {
+            watch,
+            _process: process,
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn new(_pid: u32) -> Option<Self> {
+        None
+    }
+}
+
+/// Readiness of the child's descriptors. Each watch is dropped in the host
+/// call that closes its descriptor.
+#[derive(Default)]
+struct Watches {
+    stdin: Option<Watch>,
+    stdout: Option<Watch>,
+    stderr: Option<Watch>,
+    exit: Option<ExitWatch>,
+}
+
+type WatchSlot = fn(&mut Watches) -> &mut Option<Watch>;
+
 #[derive(Clone)]
 pub(super) struct LiveChild {
     child: Arc<Mutex<Option<OwnedChild>>>,
+    watches: Rc<RefCell<Watches>>,
     operation: Operation,
 }
 
@@ -35,6 +84,7 @@ impl LiveChild {
     pub(super) fn register(owner: &ResourceOwner, operation: Operation) -> mlua::Result<Self> {
         let handle = Self {
             child: Arc::default(),
+            watches: Rc::default(),
             operation,
         };
         let cleanup = handle.clone();
@@ -52,6 +102,16 @@ impl LiveChild {
         .flatten()
         {
             nonblocking(&fd).map_err(|error| io_error(self.operation, error))?;
+        }
+        {
+            let mut watches = self.watches.borrow_mut();
+            let pipes = &child.child;
+            watches.stdin =
+                (pipes.stdin.as_ref()).and_then(|pipe| Watch::new(pipe, Direction::Write));
+            watches.stdout =
+                (pipes.stdout.as_ref()).and_then(|pipe| Watch::new(pipe, Direction::Read));
+            watches.stderr =
+                (pipes.stderr.as_ref()).and_then(|pipe| Watch::new(pipe, Direction::Read));
         }
         self.table(lua, child.child.id())
     }
@@ -71,7 +131,15 @@ impl LiveChild {
         operation(child)
     }
 
+    /// The child was reaped, which also closed its stdin.
+    fn reaped(&self) {
+        let mut watches = self.watches.borrow_mut();
+        watches.stdin = None;
+        watches.exit = None;
+    }
+
     fn close(&self) -> mlua::Result<()> {
+        *self.watches.borrow_mut() = Watches::default();
         let Some(mut child) = self.child.lock().unwrap().take() else {
             return Ok(());
         };
@@ -99,6 +167,7 @@ impl LiveChild {
         &self,
         lua: &Lua,
         pipe: fn(&mut Child) -> &mut Option<P>,
+        watch: WatchSlot,
     ) -> mlua::Result<Function> {
         let handle = self.clone();
         lua.create_function(move |lua, limit: Option<usize>| {
@@ -116,11 +185,15 @@ impl LiveChild {
                 };
                 match reader.read(&mut buffer[..limit]) {
                     Ok(0) => {
+                        *watch(&mut handle.watches.borrow_mut()) = None;
                         *pipe = None;
                         Ok(Some(0))
                     }
                     Ok(count) => Ok(Some(count)),
-                    Err(error) if would_retry(&error) => Ok(None),
+                    Err(error) if would_retry(&error) => {
+                        handle.stalled(watch, &error);
+                        Ok(None)
+                    }
                     Err(error) => Err(io_error(handle.operation, error)),
                 }
             })?;
@@ -131,9 +204,23 @@ impl LiveChild {
         })
     }
 
+    /// A read or write returned without blocking in the kernel. Wake the
+    /// waiting task to repeat it, since the loop has no change to report.
+    fn stalled(&self, watch: WatchSlot, error: &io::Error) {
+        if error.kind() != io::ErrorKind::WouldBlock
+            && let Some(watch) = watch(&mut self.watches.borrow_mut())
+        {
+            watch.retry();
+        }
+    }
+
     pub(super) fn control_table(&self, lua: &Lua, pid: u32) -> mlua::Result<Table> {
         let table = lua.create_table()?;
         table.raw_set("pid", pid)?;
+        if let Some(exit) = ExitWatch::new(pid) {
+            table.raw_set("exited", exit.watch.readable())?;
+            self.watches.borrow_mut().exit = Some(exit);
+        }
         let signaller = self.clone();
         table.raw_set(
             "signal",
@@ -154,11 +241,15 @@ impl LiveChild {
                 };
                 InterruptHandle::check_active()?;
                 signaller.access(|child| {
-                    child.signal_group(signal).map_err(|error| {
+                    let sent = child.signal_group(signal).map_err(|error| {
                         Error::external(
                             ProcessError::io("signal", error.into()).for_operation(operation),
                         )
-                    })
+                    });
+                    if child.reaped {
+                        signaller.reaped();
+                    }
+                    sent
                 })
             })?,
         )?;
@@ -167,8 +258,18 @@ impl LiveChild {
             "try_wait",
             lua.create_function(move |lua, ()| {
                 let status = waiter.access(|child| match child.try_wait() {
-                    Ok(status) => Ok(status),
-                    Err(error) if would_retry(&error) => Ok(None),
+                    Ok(status) => {
+                        if status.is_some() {
+                            waiter.reaped();
+                        }
+                        Ok(status)
+                    }
+                    Err(error) if would_retry(&error) => {
+                        if let Some(exit) = &waiter.watches.borrow().exit {
+                            exit.watch.retry();
+                        }
+                        Ok(None)
+                    }
                     Err(error) => Err(io_error(waiter.operation, error)),
                 })?;
                 status
@@ -183,12 +284,32 @@ impl LiveChild {
         let table = self.control_table(lua, pid)?;
         table.raw_set(
             "try_read_stdout",
-            self.reader(lua, |child| &mut child.stdout)?,
+            self.reader(
+                lua,
+                |child| &mut child.stdout,
+                |watches| &mut watches.stdout,
+            )?,
         )?;
         table.raw_set(
             "try_read_stderr",
-            self.reader(lua, |child| &mut child.stderr)?,
+            self.reader(
+                lua,
+                |child| &mut child.stderr,
+                |watches| &mut watches.stderr,
+            )?,
         )?;
+        {
+            let watches = self.watches.borrow();
+            if let Some(watch) = &watches.stdin {
+                table.raw_set("stdin_ready", watch.writable())?;
+            }
+            if let Some(watch) = &watches.stdout {
+                table.raw_set("stdout_ready", watch.readable())?;
+            }
+            if let Some(watch) = &watches.stderr {
+                table.raw_set("stderr_ready", watch.readable())?;
+            }
+        }
         let writer = self.clone();
         table.raw_set(
             "try_write",
@@ -211,7 +332,10 @@ impl LiveChild {
                             .operation
                             .invalid("child stdin stopped accepting input")),
                         Ok(count) => Ok(count),
-                        Err(error) if would_retry(&error) => Ok(0),
+                        Err(error) if would_retry(&error) => {
+                            writer.stalled(|watches| &mut watches.stdin, &error);
+                            Ok(0)
+                        }
                         Err(error) => Err(io_error(writer.operation, error)),
                     }
                 })
@@ -222,6 +346,7 @@ impl LiveChild {
             "close_stdin",
             lua.create_function(move |_, ()| {
                 stdin.access(|child| {
+                    stdin.watches.borrow_mut().stdin = None;
                     child.child.stdin.take();
                     Ok(())
                 })
@@ -240,29 +365,31 @@ pub(in crate::process) fn spawn(
 ) -> mlua::Result<Table> {
     let operation = Operation::Spawn;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
-    let mut command =
+    let command =
         command(&request).map_err(|error| Error::external(error.for_operation(operation)))?;
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
     let handle = LiveChild::register(&owner, operation)?;
-    let child = start(&mut command, &request.argv[0], operation, interrupt)?;
+    let streams = [Stdio::Piped, Stdio::Piped, Stdio::Piped];
+    let program = &request.argv[0];
+    let child = start(&command, program, streams, Group::Own, operation, interrupt)?;
     let result = handle.prepare(lua, &child)?;
     handle.attach(child);
     Ok(result)
 }
 
 pub(super) fn start(
-    command: &mut Command,
+    command: &Command,
     program: &str,
+    streams: [Stdio; 3],
+    group: Group,
     operation: Operation,
     interrupt: &InterruptHandle,
 ) -> mlua::Result<OwnedChild> {
     interrupt.check()?;
-    command.spawn().map(OwnedChild::new).map_err(|error| {
-        Error::external(ProcessError::launch(command, program, error).for_operation(operation))
-    })
+    launch::spawn(command, streams, group)
+        .map(OwnedChild::new)
+        .map_err(|error| {
+            Error::external(ProcessError::launch(command, program, error).for_operation(operation))
+        })
 }
 
 pub(in crate::process) fn spawn_pipeline(
@@ -278,14 +405,15 @@ pub(in crate::process) fn spawn_pipeline(
     let mut upstream = None;
 
     for (index, request) in requests.iter().enumerate() {
-        let mut command =
+        let command =
             command(request).map_err(|error| Error::external(error.for_operation(operation)))?;
-        command
-            .stdin(upstream.take().map_or_else(Stdio::piped, Stdio::from))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let stdin = upstream.take().map_or(Stdio::Piped, |output: ChildStdout| {
+            Stdio::File(output.into())
+        });
+        let streams = [stdin, Stdio::Piped, Stdio::Piped];
         let handle = LiveChild::register(&owner, operation)?;
-        let mut child = start(&mut command, &request.argv[0], operation, interrupt)
+        let program = &request.argv[0];
+        let mut child = start(&command, program, streams, Group::Own, operation, interrupt)
             .map_err(|error| error.context(format!("pipeline stage {}", index + 1)))?;
         if index + 1 < requests.len() {
             // Hand off the blocking pipe before configuring the host-facing ends.

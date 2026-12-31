@@ -1,0 +1,15 @@
+origin	component	objects	objects_with_bytes	bytes
+binary	fino	1	1	17845483
+cargo	aws-lc-sys@0.47.0	168	168	2495737
+cargo	fino@0.1.0	69	69	4046902
+cargo	libsqlite3-sys@0.40.0	1	1	1803521
+cargo	mlua-sys@0.14.0	96	96	2028107
+linker	synthesized/temporary	1	1	1631189
+native-archive	libgcc_s.a	2	2	25628
+native-archive	libstdc++.a	100	100	485117
+other-native	Scrt1.o	1	1	114
+other-native	crtbeginS.o	1	1	210
+other-native	crtendS.o	1	0	0
+other-native	crti.o	1	1	30
+other-native	crtn.o	1	1	10
+rust-sysroot	compiler_builtins	17	17	3581

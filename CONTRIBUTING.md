@@ -27,6 +27,28 @@ The build script also compiles each `crates/fino/stdlib/*.luau` file to bytecode
 
 Describe the workload and the closest existing API or package. You can open a proposal while the implementation and placement are still open questions. [Decision criteria](docs/runtime-namespaces.md#proposing-a-namespace) · [Namespace proposal form](https://github.com/joshrotenberg/fino/issues/new?template=namespace-proposal.yml)
 
+## Describe a module
+
+The pages in [docs/reference](docs/reference/README.md) and the output of `fino doc`, with or without `--json`, are generated. Signatures come from the declarations in `crates/fino/stdlib`, and the text comes from `crates/fino/reference/<module>.md`. Edit those files, then regenerate and test:
+
+```sh
+cargo run --locked -p fino --example reference
+FINO_REFERENCE_MODULE=fs cargo test --locked -p fino --features mcp,sqlite --test reference
+```
+
+The first command also lists every name that has no text yet. The variable limits the example runs to one module. Copy the form of [fs.md](crates/fino/reference/fs.md):
+
+- The file starts with a summary paragraph. Its first sentence appears in the list of modules.
+- `## read` describes an exported function or value: what it does, defaults, units, limits and what it raises. Its first sentence appears in the page's list. One or more examples follow.
+- `## type Metadata` describes a type, followed by one ``- `size`: text`` line for each member. The generator lists the types that need this.
+- Write `## decode(text)` or ``- `signal(name)`: text`` when the declaration leaves out parameter names. Write `<!-- returns: string -->` under the heading when it leaves out the result type, or `<!-- type: T -->` for a value. State the exact type. The test refuses `any`, `unknown` and a type that is wider or narrower than what the checker infers.
+- An example is a complete strict script in a `luau` block, followed by its exact output in a `text` block. The test runs `fino check` and `fino` on each one in an empty directory. Other block languages and indented blocks are refused, because nothing would test them.
+- Before the script, a block such as `text file=data/names.txt` creates an input file and `text stdin` supplies standard input. After the output, `text stderr` states the expected standard error.
+- The `luau` line accepts `args="--count 2"`, `status=2` for a script that must end with that exit status, `features=sqlite`, `features=mcp` and `platforms=unix` (or `linux`, `macos`, `windows`, separated by commas). `platforms` also needs `reason="..."`, which says why the example cannot run elsewhere. `no-run="reason"` limits the test to `fino check`. The page shows each of these to the reader.
+- `<!-- internal -->` on the first line marks a module that scripts do not call. Its page needs only the summary.
+
+`PENDING` in [tests/support/reference.rs](crates/fino/tests/support/reference.rs) names the modules whose text is not finished. Remove a module from it when its text is complete.
+
 ## Check your change
 
 Check changes locally before you push. [CI](.github/workflows/ci.yml) runs the formatter and clippy on Linux for every pull request. It runs the test suite and checks the cookbook scripts on Linux and macOS, and on Windows without blocking. Run the integration target for the behavior you changed. For the TOML example above, the target checks the strict Luau API and runs the same fixture through the CLI and an embedded VM.
@@ -37,13 +59,44 @@ cargo fmt --all -- --check
 cargo clippy --locked -p fino --all-targets -- -D warnings
 ```
 
-Those commands are for quick iteration. Before every push, run the full set in [AGENTS.md](AGENTS.md#checks-before-every-push), which enables the `mcp` and `sqlite` features for clippy and the test suite. The optional runtime features are `mcp` for MCP, `sqlite` for SQLite, and `lua-conversion` for the converter integration. For example, use `cargo test --locked -p fino --features sqlite --test sqlite` for the SQLite provider. [Cargo features](crates/fino/Cargo.toml)
+Those commands are for quick iteration. Before every push, run the full set in [AGENTS.md](AGENTS.md#checks-before-every-push), which names the `mcp` and `sqlite` features. Both are on by default. `lua-conversion`, for the converter integration, is off. For a build without MCP and SQLite, use `--no-default-features`. [Cargo features](crates/fino/Cargo.toml)
+
+The JSON, TOML, YAML and CSV modules are run against public conformance suites, which stay outside the repository. The first command fetches them at their pinned commits and needs Git and a Unix system. [The test](crates/fino/tests/conformance.rs) lists each known failure with a reason, and it fails when the list and the results differ.
+
+```sh
+target/debug/fino scripts/parser-suites.luau target/parser-suites
+FINO_PARSER_SUITES="$PWD/target/parser-suites" cargo test --locked -p fino --test conformance -- --include-ignored --nocapture
+```
+
+The test suite also decodes mutated documents for about a second. For a longer run with a new seed, set the seconds for each test. [Settings](crates/fino/tests/parser_fuzz.rs)
+
+```sh
+FINO_FUZZ_SECONDS=60 FINO_PARSER_SUITES="$PWD/target/parser-suites" cargo test --release --locked -p fino --test parser_fuzz -- --nocapture
+```
 
 A change to `@fino/json` has two decoders and two encoders to keep in step. The unit tests compare them on generated documents and on every `.json` file in the checkout. To compare them on documents of your own as well, name the files or directories in `FINO_JSON_CORPUS`, separated the way `PATH` is. Each `.json` file under them is decoded both ways, and each value that decodes is encoded both ways.
 
 ```sh
 FINO_JSON_CORPUS=/path/to/corpus:/path/to/another cargo test --locked -p fino --lib json:: -- --nocapture
 ```
+
+## Change the documentation
+
+The pages of the site are the Markdown files that [docs/SUMMARY.md](docs/SUMMARY.md) lists. One test runs or checks every fenced sample in them and in the README. Another checks the links in all Markdown files. Add a new page to `docs/SUMMARY.md`. [How to mark a sample](crates/fino/tests/docs/README.md)
+
+```sh
+cargo test --locked -p fino --features mcp,sqlite --test docs --test docs_links -- --nocapture
+```
+
+CI also builds the site with mdBook 0.5.4 and runs mdbook-lint 0.17.0 with the rules in [.mdbook-lint.toml](.mdbook-lint.toml). The build runs `fino` from `PATH`.
+
+```sh
+cargo install --locked mdbook@0.5.4 mdbook-lint@0.17.0
+mdbook build site
+mdbook-lint lint README.md docs crates/fino/examples/cookbook/README.md
+```
+
+A push to `main` deploys the site to GitHub Pages with [pages.yml](.github/workflows/pages.yml). Without Pages in the repository settings, that workflow deploys nothing and says so in its summary.
 
 ## Commits and pull request titles
 
@@ -65,4 +118,4 @@ Open a focused PR with the issue link, the behavior changed and the local checks
 fino scripts/pr-review.luau "$review_checkout" "$pr_number" "$base_sha" "$head_sha"
 ```
 
-The optional fifth and sixth script arguments override the Codex executable and the deadline in milliseconds. On success, record the JSON report’s base, head and findings or explicit clearance in the PR. A nonzero exit means the review did not complete. After substantive fixes, repeat at the new head. [Worked example and prerequisites](docs/agent-tooling-spec.md#run-an-independent-review)
+The optional fifth and sixth script arguments override the Codex executable and the deadline in seconds, at most 1800. On success, record the JSON report’s base, head and findings or explicit clearance in the PR. A nonzero exit means the review did not complete. After substantive fixes, repeat at the new head. [Worked example and prerequisites](docs/agent-tooling-spec.md#run-an-independent-review)

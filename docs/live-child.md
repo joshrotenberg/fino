@@ -2,6 +2,8 @@
 
 `@fino/process.spawn(ctx, scope, argv, options?)` launches a child inside a Luau task scope. It takes an argv array and accepts the same `cwd` and `env` options as `@fino/process.run`. The standard Rust host supplies a resource owner to each scope. Live handles currently require Unix.
 
+<!-- sample: wrap=ctx -->
+
 ```luau
 local process = require("@fino/process")
 local task = require("@fino/task")
@@ -24,13 +26,19 @@ end)
 - `write(data)` sends a byte string, yielding between partial writes. `close_stdin()` sends EOF. Use one writer task when the child's protocol requires complete writes in order.
 - `read_stdout(size?)` and `read_stderr(size?)` return the next chunk of up to 8 KiB, or `nil` at EOF. A pending read yields to other tasks while waiting for bytes. Drain both streams when a child can fill either pipe.
 - `wait()` yields until the direct child exits and returns its status, success flag, and signal when applicable. The caller owns stdin closure and output consumption.
-- `scope.cancel()` closes the child pipes, terminates live children in their Unix process groups, and reaps the direct children before the scope returns. Scope completion, callback failure and Ctrl-C also perform cleanup. Use the handle from tasks owned by the spawning scope. A nested scope has separate tasks and children.
+- `scope.cancel()` closes the child pipes, terminates live children in their Unix process groups, and reaps the direct children before the scope returns. Scope completion, callback failure, Ctrl-C and SIGTERM also perform cleanup. Use the handle from tasks owned by the spawning scope. A nested scope has separate tasks and children.
 
 The pipe operations use bounded nonblocking reads and writes. When a pipe would block, the task retries after a scheduler timer. The OS pipe capacity provides backpressure. An embedder with its own signal setup should ignore SIGPIPE so a write to closed stdin becomes an I/O error.
 
 On Unix, `wait()` reaps the direct child and ends the scope's ability to signal its process group. Descendants that keep stdout or stderr open can delay EOF even after the direct child exits.
 
 `child.signal(name)` sends a named signal to the child's Unix process group. The names are `HUP`, `INT`, `QUIT`, `KILL`, `TERM`, `USR1`, `USR2`, `STOP`, and `CONT`. It returns `true` when the kernel accepts the signal and `false` once the child has been reaped or the group is gone. The kernel can accept a signal after the child exits. Use `wait()` for the exit status, and use `CONT` to resume a stopped process before expecting a normal exit. The method requires an active scope. Custom providers can support it by supplying a `signal(name)` callback on the live handle.
+
+<!-- before
+local process = require("@fino/process")
+local child = process.spawn(ctx, scope, {"/bin/sleep", "10"})
+-->
+<!-- sample: wrap=scope -->
 
 ```luau
 assert(child.signal("TERM"))
@@ -39,6 +47,8 @@ local status = child.wait()
 
 [Runnable signal fixture](../crates/fino/examples/process-signals.luau) · [CLI and embedding tests](../crates/fino/tests/process_signals.rs)
 
+<!-- sample: checkout -->
+
 ```sh
 cargo run --locked -p fino -- crates/fino/examples/live-child.luau
 cargo test --locked -p fino --test live_child
@@ -46,9 +56,27 @@ cargo test --locked -p fino --test live_child
 
 The fixture reads a readiness banner, replies on stdin, and receives output on both streams. The first scope cancels with the child still live. The embedded test checks for the PID before cancellation and confirms the OS has reaped it before starting the second exchange in the same VM. The second child finishes on stdin EOF and returns exit status 7. [Runnable fixture](../crates/fino/examples/live-child.luau) · [Lifecycle and binary I/O tests](../crates/fino/tests/live_child.rs)
 
+## When Fino is killed
+
+On macOS and Linux, children also stop when Fino is killed with SIGKILL and cannot clean up. This covers `run`, `shell`, `spawn`, `spawn_shell`, `pipeline` and `spawn_pty`. With the first child, Fino starts one guard process, which `ps` lists as `child-guard`. When Fino is gone, the guard kills the process groups of the children that Fino had not reaped, and ends.
+
+Fino does not stop these programs:
+
+- A program that left the child's process group or session, for example through `setsid`.
+- A background program whose call completed, or whose `wait()` returned.
+- Any child when the guard is killed together with Fino, as an out-of-memory kill of a whole container does, or `killall -KILL fino` on macOS. The guard ignores Ctrl-C and SIGTERM.
+- An MCP server started by `@fino/mcp`. It sees the end of its stdin.
+
+In a Rust host the guard is a fork of the host, made with the first child, and it stays until the host ends. It keeps the memory that the host has at that moment, as far as the host changes it later. The host sees one more child process, so it should not wait for all of its children with `waitpid(-1)`. A process that the host forks without exec holds the guard back until it ends too.
+
 ## Explicit shell execution
 
 `process.shell(ctx, source, args?, options?)` runs source with the same capture and deadline options as `run`. `process.spawn_shell(ctx, scope, source, args?, options?)` returns the same live handle as `spawn`, with the scope owning cleanup. Shell execution through the standard host requires Unix. Both helpers invoke `/bin/sh -c` with `$0` set to `fino-sh`. The optional argument array supplies `$1`, `$2`, and the rest of `"$@"`. Pass input values as separate arguments and quote their expansions in the shell source. Pass `nil` for `args` to provide options alone.
+
+<!-- before
+local process = require("@fino/process")
+-->
+<!-- sample: wrap=ctx -->
 
 ```luau
 local result = process.shell(ctx, [=[printf '%s\n' "$1" | /bin/cat]=], {"hello shell"})
@@ -60,6 +88,12 @@ Use `run` and `spawn` for direct argv execution or to choose a different shell e
 ## Argv pipelines
 
 `process.pipeline(ctx, scope, stages, options?)` starts a nonempty list of argv arrays in a Unix task scope. The optional `cwd` and `env` apply to all stages. The host connects each stage's stdout to the next stage's stdin with an OS pipe, so the consumer sets the pace of the producer.
+
+<!-- before
+local process = require("@fino/process")
+local task = require("@fino/task")
+-->
+<!-- sample: wrap=ctx -->
 
 ```luau
 task.scope(ctx, function(scope)
@@ -91,6 +125,11 @@ Use `task.with_timeout` around a scope or sequence of process calls to share one
 
 `process.spawn_pty(ctx, scope, argv, options?)` starts a child in its own terminal session through the standard macOS and Linux provider. The child's stdin, stdout, and stderr use the same controlling terminal, and the child can open `/dev/tty`. The host can run with piped standard streams.
 
+<!-- before
+local process = require("@fino/process")
+-->
+<!-- sample: wrap=scope -->
+
 ```luau
 local terminal = process.spawn_pty(ctx, scope, {"/bin/sh", "-i"}, {rows = 24, columns = 80})
 terminal.resize(36, 100)
@@ -105,6 +144,12 @@ local output = terminal.read(4096)
 ## Process ids and liveness
 
 `@fino/process` looks up process ids without starting a child.
+
+<!-- before
+local process = require("@fino/process")
+local recorded = process.id(ctx)
+-->
+<!-- sample: wrap=ctx -->
 
 ```luau
 print(process.id(ctx), process.parent_id(ctx))

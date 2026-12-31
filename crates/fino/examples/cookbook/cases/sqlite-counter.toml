@@ -17,5 +17,5 @@ changed = ["visits.db"]
 [[case]]
 name = "no name"
 args = ["visits.db"]
-status = 1
-stderr_contains = "usage: sqlite-counter.luau DATABASE NAME"
+status = 2
+stderr = "usage: sqlite-counter.luau DATABASE NAME\n"

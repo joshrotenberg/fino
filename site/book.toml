@@ -1,0 +1,24 @@
+[book]
+title = "Fino"
+description = "Guides for Fino, a standalone Luau runtime."
+language = "en"
+# The pages stay in docs, where their relative links also work on GitHub.
+src = "../docs"
+
+[build]
+build-dir = "../target/site"
+create-missing = false
+
+[output.html]
+# GitHub Pages serves the site under this path. Only the page for a missing
+# address needs it, because every other link is relative.
+site-url = "/fino/"
+git-repository-url = "https://github.com/joshrotenberg/fino"
+edit-url-template = "https://github.com/joshrotenberg/fino/edit/main/site/{path}"
+no-section-label = true
+
+# Links to files outside the book point at GitHub, and the pages in
+# docs/reference join the book when they exist. Needs `fino` on PATH.
+[preprocessor.site]
+command = "fino ../scripts/site.luau"
+before = ["links"]

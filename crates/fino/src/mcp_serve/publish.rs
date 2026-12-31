@@ -191,6 +191,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let modules = source.module_names().map(str::to_owned).collect();
     let lua = Lua::new();
     fino::freeze_builtins(&lua)?;
+    fino::shorten_caught_errors(&lua)?;
     let interrupt = super::super::cli_interrupt()?;
     interrupt.install_vm_hook(&lua);
     let entry = interrupt.run_until(Instant::now() + TOOL_DEADLINE, || source.load_module(&lua))?;

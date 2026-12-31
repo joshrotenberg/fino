@@ -7,10 +7,11 @@
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
+local process = require("@fino/process")
 local yaml = require("@fino/yaml")
 local ctx, argv = host.arguments(...)
 
-if #argv ~= 1 then error("usage: front-matter.luau DIRECTORY", 0) end
+if #argv ~= 1 then process.exit(ctx, 2, "usage: front-matter.luau DIRECTORY") end
 local directory = argv[1]
 type Post = {date: string, path: string, title: string}
 

@@ -20,15 +20,24 @@ from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+FINO_VERSION = "0.1.0"
 RUST_VERSION = "1.100.1"
 RUST_COMMIT = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"
-RUST_MANIFEST_SHA256 = "b204f61c687c86eaf5940ceb0d338c8438c40e84e028d01ff0cc83c1767acb58"
-AUDITED_REVISION = "b7c9c16ac45ec571b599e523f5481dac325c78f8"
-LOCK_SHA256 = "76fa0e6b71505153e5cc927db4e64b4ce6dd704cba77b9e8633644f1319f50a1"
+# From https://static.rust-lang.org/dist/channel-rust-1.100.1.toml. Rustup writes its
+# own copy of that manifest, and the bytes of the copy depend on the rustup version.
+RUST_ARCHIVES = {
+    ("rust-std", "aarch64-apple-darwin"): "8095a1b29a4ea8cc9233515a47aacc7708c2ff79a5b9b914242ce4dff1627b84",
+    ("rust-std", "x86_64-unknown-linux-gnu"): "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+    ("rustc", "aarch64-apple-darwin"): "48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201",
+    ("rustc", "x86_64-unknown-linux-gnu"): "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+}
+AUDITED_REVISION = "1baf864b748154f34475f287b2e5d98dc124983f"
+LOCK_SHA256 = "d4dfc1ce5606aea00c96db8cc6bd4986ee81f92653175662bb8fa8886c8ac224"
 TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu"}
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NOTICE = re.compile(r"^(?:licen[cs]es?|notices?|copyrights?|copying|unlicense|authors)(?:$|[._-])", re.I)
 PACKAGE_LICENSE = re.compile(r"^(?:licen[cs]es?|copying|unlicense)(?:$|[._-])", re.I)
+SHIPPED = {"target-normal", "native-input", "generated-output", "host-proc-macro", "runtime-inventory"}
 NON_RUNTIME = {"test", "tests", "testing", "testdata", "test_data", "fixtures", "benches",
                "bench", "examples", "fuzz", "fuzzing", "test_vectors", "wycheproof_testvectors",
                ".github"}
@@ -36,6 +45,7 @@ SOURCE_SUFFIXES = {".rs", ".c", ".cpp", ".cc", ".h", ".hpp", ".s", ".inc"}
 COPYRIGHT = re.compile(r"\bcopyright\s*(?:\(c\)|©|\d{4}|(?-i:[A-Z][a-z]))|©\s*\d{4}", re.I)
 LEGAL = re.compile(r"permission is hereby|redistribution and use|public domain|"
                    r"spdx-license-identifier|creativecommons.org/public-?domain", re.I)
+OWN_SOURCE_TERMS = re.compile(r"licensed under|copyright\s*:", re.I)
 LEADING_COMMENT = re.compile(r"\s*(/\*.*?\*/|(?:(?:[ \t]*(?://|# |; )[^\n]*)(?:\n|$))+)", re.S)
 ASM_DIRECTIVE = re.compile(r"\s*#[ \t]*(?:include|if|ifdef|ifndef|elif|else|endif|"
                            r"define|undef|pragma|error)\b[^\n]*(?:\n|$)")
@@ -86,6 +96,19 @@ def json_bytes(value):
 
 def run(command, env):
     return subprocess.check_output(command, cwd=ROOT, env=env, text=True).strip()
+
+
+def verify_own_native_sources(inputs):
+    """Fino's own C++ needs no notice. Reject third-party code that is added beside it."""
+    known = {path for entry in inputs["workspace"].values() for path in entry["checkout_inputs"]["paths"]}
+    for path in sorted((ROOT / "vendor").iterdir()):
+        name = path.relative_to(ROOT).as_posix()
+        if name not in known:
+            raise ValueError(f"{name} has no entry in inputs.json")
+    for path in source_files(ROOT / "crates/fino/native"):
+        text = path.read_text(encoding="utf-8")
+        if COPYRIGHT.search(text) or LEGAL.search(text) or OWN_SOURCE_TERMS.search(text):
+            raise ValueError(f"third-party terms in {path.relative_to(ROOT)}: add a notice entry for them")
 
 
 def cargo_graph(cargo, target, env, locked):
@@ -267,8 +290,9 @@ def collect_package(draft, package, role, scopes, curated, packages, texts, targ
         cargo_trees=scopes, release_feature_sets=sorted(release_features), declared_license=manifest.get("license"),
         proc_macro=package.manifest.get("lib", {}).get("proc-macro", False),
         repository=manifest.get("repository"), published_vcs=package.vcs,
-        context=curated.get("context", []), source_references=curated.get("sources", []))
-    include = role in {"target-normal", "native-input", "generated-output", "host-proc-macro"}
+        context=curated.get("context", []), source_references=curated.get("sources", []),
+        reader_note=curated.get("reader_note"))
+    include = role in SHIPPED
     component["gaps"].extend(curated.get("gaps", []))
     declared_file = manifest.get("license-file")
     published_source = curated.get("published_source")
@@ -373,17 +397,17 @@ class CopyrightText(HTMLParser):
 def collect_rust(draft, toolchain, target, host_triple, inputs, texts):
     report_dir = toolchain / "share/doc/rust"
     manifest = (toolchain / "lib/rustlib/multirust-channel-manifest.toml").read_bytes()
-    if digest(manifest) != RUST_MANIFEST_SHA256:
-        raise ValueError("pinned Rust distribution manifest changed")
     channel = tomllib.loads(manifest.decode())
     std = channel["pkg"]["rust-std"]["target"][target]
     rustc = channel["pkg"]["rustc"]["target"][host_triple]
-    for artifact, triple in ((std, target), (rustc, host_triple)):
-        if f"-{RUST_VERSION}-{triple}.tar.xz" not in artifact["xz_url"]:
-            raise ValueError("Rust distribution manifest is for a different version")
+    for name, artifact, triple in (("rust-std", std, target), ("rustc", rustc, host_triple)):
+        if (f"/{name}-{RUST_VERSION}-{triple}.tar.xz" not in artifact["xz_url"]
+                or artifact["xz_hash"] != RUST_ARCHIVES.get((name, triple))):
+            raise ValueError(f"Rust distribution manifest names a different {name} archive for {triple}")
     repo = f"https://github.com/rust-lang/rust/tree/{RUST_COMMIT}"
     library = draft.component("rust-standard-library", RUST_VERSION, "runtime-inventory",
                               std["xz_url"], std["xz_hash"], repository=f"{repo}/library", target=target,
+                              declared_license="MIT OR Apache-2.0, with the in-tree terms in the texts",
                               checksum_evidence="Rust distribution manifest")
     host = draft.component("rust-toolchain", RUST_VERSION, "host-tool-inventory",
                            rustc["xz_url"], rustc["xz_hash"], repository=repo, host=host_triple,
@@ -406,23 +430,35 @@ def collect_rust(draft, toolchain, target, host_triple, inputs, texts):
                            source, CopyrightText().render(data) if html else data, include=True)
     for entry, data in texts:
         draft.add_text(library, entry["kind"], entry, data, include=True)
-    library["gaps"].append("Reconcile the whole-library report with linked Rust runtime objects, "
-                           "compiler builtins, unwind and platform runtime inputs.")
-    host["gaps"].append("Toolchain-wide report is available for native audit. Archive checksums "
-                        "are manifest references and this run verifies the pinned report bytes.")
+    host["context"] = ["Build tool, not part of the executable. The complete toolchain report is recorded "
+                       "for comparison."]
+
+
+NATIVE = {
+    "macos-arm64": {
+        "system": "macOS 15.8.3 arm64 with SDK 15.5",
+        "revision": AUDITED_REVISION,
+        "runner_sha256": "cbbe85539e2ecb639f5f477517e0b004b30d8a4d53d60708c594374e306000b8",
+        "table": ("macos-objects.tsv", "a67957a4637bf7ed692b1fdfdcdb4a45c894f8e9d2c8d2eaecca6648065bbe03"),
+    },
+    "linux-x86_64": {
+        "system": "Ubuntu 22.04 x86_64 with GCC 11.4.0 and glibc 2.35",
+        "revision": "2112779bace41a520dde168ad300b6093a24f178",
+        "runner_sha256": "f1b9bd62abc50da16e069750bbfa479a3d68896a13d60965a37e2f6e6c30d6df",
+        "table": ("linux-objects.tsv", "ee63b19ac7c5c1ff711833acd96d4412612199875e75578190def86f42a96c3d"),
+    },
+}
 
 
 def native_observations(stem):
-    if stem == "linux-x86_64":
-        return {"status": "awaiting Ubuntu 24.04 x86_64 native link and archive verification"}
-    table_sha256 = "2b8bdb31d18f26757bcc8d61b092c234219b8e305b28aad347966d4c736651a8"
-    table = pinned_checkout_bytes(HERE / "macos-objects.tsv", table_sha256)
-    rows = list(csv.DictReader(io.StringIO(table.decode()), delimiter="\t"))
+    recorded = NATIVE[stem]
+    name, table_sha256 = recorded["table"]
+    table = pinned_checkout_bytes(HERE / name, table_sha256)
     return {
-        "status": "local macOS 27.2.1 arm64 link verified; macOS 15 candidate lane pending",
-        "runner_sha256": "8ade69155bc670db6c53d60c2a21166175916ae614a98ba2bbc751d926ab33c7",
+        "status": f"rehearsal link of {recorded['revision']} on {recorded['system']}",
+        "runner_sha256": recorded["runner_sha256"],
         "link_map_object_table_sha256": table_sha256,
-        "link_map_objects": rows,
+        "link_map_objects": list(csv.DictReader(io.StringIO(table.decode()), delimiter="\t")),
         "embedded_data": {
             "webpki-roots-1.0.12": "All 112 published DER public key sequences matched.",
             "icu_normalizer_data-2.4.0": "Whole byte literals matched four generated data files.",
@@ -431,16 +467,57 @@ def native_observations(stem):
     }
 
 
+def ranges(numbers):
+    """Write 1, 2, 3, 7 as 1-3, 7."""
+    spans = []
+    for number in sorted(numbers):
+        if spans and spans[-1][1] == number - 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    return ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in spans)
+
+
+def proposed_notices(stem, draft):
+    """Render the text to approve. It holds nothing that differs between generating hosts or revisions."""
+    order, components = {}, []
+    for key, row in sorted(draft.components.items()):
+        included = sorted({n["notice_sha256"] for n in row["notices"] if n["in_notice"]})
+        if not included:
+            if row["role"] in SHIPPED:
+                raise ValueError(f"no notice text for {key} on {stem}")
+            continue
+        numbers = [order.setdefault(sha256, len(order) + 1) for sha256 in included]
+        name = key.removesuffix(f"-{row['version']}")
+        components.append(f"{name} {row['version']}")
+        if row.get("declared_license"):
+            components.append(f"  License: {row['declared_license']}")
+        components.append(f"  Source: {row['source_url']}")
+        if row.get("reader_note"):
+            components.append(f"  Note: {row['reader_note']}")
+        components.extend([f"  Texts: {ranges(numbers)}", ""])
+    parts = ["\n".join([
+        "THIRD-PARTY NOTICES", "",
+        f"The Fino {FINO_VERSION} executable for {stem} contains or was built with the third-party",
+        "components below. Fino's own license is in LICENSE, LICENSE-MIT and LICENSE-APACHE.", "",
+        "Each component names the numbered texts that apply to it. The texts follow the list",
+        "and are copied unchanged from the named sources, except that the report of the Rust",
+        "standard library is converted from HTML.", "", *components]).encode()]
+    for sha256, number in order.items():
+        parts.append(f"\n{'=' * 80}\nText {number}\n{'=' * 80}\n\n".encode() + draft.texts[sha256].rstrip(b"\n") + b"\n")
+    return b"".join(parts)
+
+
 def write_draft(out, stem, target, draft, queries, checkout):
     observed = native_observations(stem)
     header = [
-        "FINO THIRD-PARTY NOTICES — DRAFT FOR NATIVE RECONCILIATION",
+        "FINO THIRD-PARTY NOTICES: REVIEW DRAFT",
         f"Target: {target} | Features: mcp,sqlite | Rust: {RUST_VERSION}",
         f"Cargo.lock SHA-256: {LOCK_SHA256}",
         f"Inventory checkout: {checkout['revision']} ({'dirty' if checkout['dirty'] else 'clean'})",
         f"Audited runtime baseline: {AUDITED_REVISION}",
         f"Native evidence: {observed['status']}.",
-        "This draft requires comparison against the release candidate.",
+        f"{stem}.txt holds the same texts without the review details.",
         "First-party project license and Alpine guest are outside scope.",
         "",
     ]
@@ -449,7 +526,7 @@ def write_draft(out, stem, target, draft, queries, checkout):
         if not included and not row["gaps"]:
             continue
         header.extend([f"{key} [{row['role']}]", f"  Source: {row['source_url']}",
-                       f"  SHA-256: {row['sha256']}"])
+                       *([f"  SHA-256: {row['sha256']}"] if row["sha256"] else [])])
         if row.get("declared_license"):
             header.append(f"  Declared license: {row['declared_license']}")
         header.extend(f"  {item}" for item in row.get("context", []))
@@ -465,14 +542,31 @@ def write_draft(out, stem, target, draft, queries, checkout):
             stream.write(f"\n=== SHA-256 {sha256} | {owners} ===\n".encode())
             stream.write(data)
             stream.write(b"\n")
+    (out / f"{stem}.txt").write_bytes(proposed_notices(stem, draft))
     result = dict(schema_version=1, target=target, features=["mcp", "sqlite"],
                   lock_sha256=LOCK_SHA256, rust_version=RUST_VERSION, rust_commit=RUST_COMMIT,
-                  rust_distribution_manifest_sha256=RUST_MANIFEST_SHA256,
+                  rust_archive_sha256={f"{name}-{triple}": value for (name, triple), value in RUST_ARCHIVES.items()},
                   cargo_tree_edges=queries, inventory_checkout=checkout,
                   audited_runtime_baseline=AUDITED_REVISION, native_link_evidence=observed,
                   text_owners={key: sorted(owners) for key, owners in draft.owners.items()},
                   components=[draft.components[k] for k in sorted(draft.components)])
     (out / f"{stem}.source-map.json").write_bytes(json_bytes(result))
+
+
+def report(notices, draft):
+    """Print what a reviewer needs before the texts: digest, components and open questions."""
+    data = notices.read_bytes()
+    print(f"{notices.name}: {len(draft.texts)} texts, {len(data)} bytes, sha256 {digest(data)}")
+    print(data.partition(b"\n" + b"=" * 80)[0].decode())
+    print(f"Open questions for {notices.name}")
+    for key, row in sorted(draft.components.items()):
+        if row["role"] != "dev-only":
+            for gap in row["gaps"]:
+                print(f"  {key} [{row['role']}, {row.get('declared_license')}]: {gap}")
+    print(f"Build tools left out of {notices.name}")
+    print("  " + ", ".join(sorted(key for key, row in draft.components.items()
+                                  if row["role"] in {"build-path-only", "proc-macro-path-only"})))
+    print()
 
 
 def main():
@@ -504,6 +598,7 @@ def main():
         inputs = json.loads((HERE / "inputs.json").read_bytes())
         for entry in inputs["workspace"].values():
             verify_native_sources(entry["checkout_inputs"])
+        verify_own_native_sources(inputs)
         curated_texts = load_curated_texts()
         packages = {}
         results = {}
@@ -550,7 +645,8 @@ def main():
             for key, entry in sorted(inputs["workspace"].items()):
                 component = draft.component(key, entry["version"], "native-input",
                                             entry["source_url"], entry["source_sha256"],
-                                            context=entry["context"])
+                                            declared_license=entry["license"], context=entry["context"],
+                                            reader_note=entry["reader_note"])
                 component["checkout_inputs"] = entry["checkout_inputs"]
                 for path, notice in entry["notices"].items():
                     checksum = notice["sha256"]
@@ -561,14 +657,21 @@ def main():
                     if lines:
                         data = source_excerpt(data, lines)
                     draft.add_text(component, "vendored notice", source, data, include=True, lines=lines)
+            for key, entry in sorted(inputs["linked_archives"].items()):
+                if stem in entry["targets"]:
+                    component = draft.component(key, entry["version"], "native-input", entry["source_url"],
+                                                None, declared_license=entry["license"],
+                                                context=entry["context"], reader_note=entry["reader_note"])
+                    for text, data in curated_texts[key]:
+                        draft.add_text(component, text["kind"], text, data, include=True)
             collect_rust(draft, toolchain, target, host_triple, inputs["rust_report_sha256"],
                          curated_texts["rust-standard-library"])
             results[stem] = (target, draft, queries)
-        unmapped = curated_texts.keys() - {
+        unmapped = (curated_texts.keys() | inputs["packages"].keys()) - {
             key for _, draft, _ in results.values() for key in draft.components
         }
         if unmapped:
-            raise ValueError(f"curated notice components absent from both targets: {sorted(unmapped)}")
+            raise ValueError(f"curated components absent from both targets: {sorted(unmapped)}")
         with tempfile.TemporaryDirectory(prefix="fino-notices-", dir=out.parent) as scratch:
             staged = Path(scratch) / "draft"
             staged.mkdir()
@@ -581,6 +684,8 @@ def main():
             except OSError:
                 out.rmdir()
                 raise
+        for stem, (_, draft, _) in results.items():
+            report(out / f"{stem}.txt", draft)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"notice draft failed: {exc}\n")
 

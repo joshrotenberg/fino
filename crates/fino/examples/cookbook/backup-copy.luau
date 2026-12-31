@@ -10,6 +10,7 @@ local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local path = require("@fino/path")
+local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local prune = argv[1] == "--prune"
@@ -17,13 +18,13 @@ if prune then
     table.remove(argv, 1)
 end
 if #argv < 3 or #argv > 4 then
-    error("usage: backup-copy.luau [--prune] SOURCE BACKUPS KEEP [DATE]", 0)
+    process.exit(ctx, 2, "usage: backup-copy.luau [--prune] SOURCE BACKUPS KEEP [DATE]")
 end
 -- Normalized, because fs.copy_dir refuses the slash that a shell completes.
 local source, backups = path.normalize(ctx, argv[1]), argv[2]
-local keep = tonumber(argv[3])
-if keep == nil or keep < 1 or keep % 1 ~= 0 then
-    error(`KEEP must be a whole number from 1, not "{argv[3]}"`, 0)
+local keep = tonumber(argv[3]) or 0
+if keep < 1 or keep % 1 ~= 0 then
+    process.exit(ctx, 2, `KEEP must be a whole number from 1, not "{argv[3]}"`)
 end
 -- A date that is not in the calendar, such as 2026-13-99, would sort as the newest one.
 local function isDate(text: string): boolean
@@ -33,9 +34,9 @@ local function isDate(text: string): boolean
 end
 local date = argv[4] or os.date("%Y-%m-%d")
 if not isDate(date) then
-    error(`DATE must be a day such as 2026-01-31, not "{date}"`, 0)
+    process.exit(ctx, 2, `DATE must be a day such as 2026-01-31, not "{date}"`)
 end
-local name = path.basename(ctx, source) or error(`"{argv[1]}" has no name to use for the backup`, 0)
+local name = path.basename(ctx, source) or process.exit(ctx, 2, `"{argv[1]}" has no name to use for the backup`)
 -- Only names this script writes count as backups. The dates sort as text.
 local found: {string} = {}
 for _, entry in fs.list(ctx, backups) do

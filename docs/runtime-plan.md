@@ -1,23 +1,27 @@
 # Fino runtime roadmap
 
-Fino is a standalone Luau runtime and a single CLI for running, checking, testing, packaging, and shipping Luau tools. The baseline for its runtime scope is feature-for-feature replacement of both Lune and Lute. Fino also brings Bun's integrated workflows to Luau and adds opt-in namespaces for agent tools. The first day-to-day workloads are project automation, MCP tools, and agent sessions and independent reviews written in Luau.
+Fino is a standalone Luau runtime and a single CLI for running, checking, testing, packaging, and shipping Luau tools. The baseline for its runtime scope is to cover the runtime libraries of both Lune and Lute. Fino also brings Bun's integrated workflows to Luau and adds opt-in namespaces for agent tools. The first day-to-day workloads are project automation, MCP tools, and agent sessions and independent reviews written in Luau.
 
 Fino embeds upstream Luau, including its compiler and native codegen, through `mlua`. Its source inputs are plain Luau and Luau-compatible Lua. The same language powers the REPL, CLI, embedded Rust library, standard library, and bundled tools. [Existing runtime and examples](../README.md)
 
-## Lune and Lute feature parity
+## Lune and Lute coverage
 
 - **Lune** is a reference for standalone Luau scripts, async scheduling, filesystem and process APIs, networking, data formats, and single-binary use.
-- **Lute** is a reference for portable `@std` modules, low-level `@lute` APIs, and developer tools such as checking, testing, linting, debugging, and package management.
+- **Lute** is a reference for portable `@std` modules, low-level `@lute` APIs, and developer tools such as checking, testing, debugging, and package management.
 - **Bun** is the workflow reference for one installed command that manages a project, runs tasks and tests, watches changes, installs dependencies, and produces an executable. Fino applies those workflows to Luau.
 - **Agent tools** extend those workflows with machine-readable diagnostics and schemas, tool discovery and serving, sessions and event streams, independent review, and isolated execution.
 
-The milestone covers the union of public capabilities in the pinned releases, including libraries, globals, module resolution, supported embedding, CLI commands and flags, and executable build output. The starting references are Lune 0.11.2 and Lute 1.0.0. Include specialized surfaces such as Lune's Roblox asset tools and Lute's syntax and VM tooling alongside networking, packaging, and developer tools. Record new upstream releases and their capability changes before moving the reference pins. [Release pins and compatibility fixtures](runtime-compatibility.md) · [Lune API reference](https://lune-org.github.io/docs/api-reference/fs/) · [Lute standard library](https://lute.luau.org/std/) · [Lute CLI](https://lute.luau.org/cli/)
+The milestone covers the runtime libraries of the pinned releases, including Lute's syntax and VM libraries. It also covers their globals, module resolution, supported embedding, CLI commands and flags, and executable build output. The starting references are Lune 0.11.2 and Lute 1.0.0.
 
-- **Inventory.** Record each public capability with its upstream entry point, Fino equivalent or open implementation issue, and the platforms where the pinned release offers it. Use one entry for shared functionality when the contracts agree, and separate fixtures where they differ.
+Lune's Roblox asset tools, linting, source transforms and formatting are left out until a script needs one of them. Existing tools already work next to Fino for [lint and transforms](lint-transforms.md) and for [formatting](formatting.md).
+
+Record new upstream releases and their capability changes before moving the reference pins. [Release pins and compatibility fixtures](runtime-compatibility.md) · [Lune API reference](https://lune-org.github.io/docs/api-reference/fs/) · [Lute standard library](https://lute.luau.org/std/) · [Lute CLI](https://lute.luau.org/cli/)
+
+- **Inventory.** Record each capability in scope with its upstream entry point, Fino equivalent or open implementation issue, and the platforms where the pinned release offers it. Use one entry for shared functionality when the contracts agree, and separate fixtures where they differ.
 - **Feature coverage.** Run each capability with Fino as the only Luau runtime installed. Link the Fino API or workflow, any dependency Fino ships to provide it, and any system prerequisites the upstream workflow also needs. Verify the relevant output, errors, and resource cleanup on the platforms where the pinned release offers the capability. Keep unverified platforms visible in the inventory.
 - **Project migration.** For each upstream import or command, record whether existing code can use a compatibility adapter as written or needs a documented change to a Fino API. Keep `@fino/*` as the documented API for new projects. Where applicable, verify that compatibility imports resolve with the same declarations in the CLI, checker, and embedded Rust host. Match authored diagnostic locations between CLI and embedded checks. Run at least one existing project from each ecosystem that combines multiple upstream namespaces and an upstream CLI workflow, following the documented migration steps.
 
-Track the milestone in [#8](https://github.com/joshrotenberg/fino/issues/8), with implementation in the relevant runtime and tooling epics. Public 0.1.0 keeps its existing plans for hosted qualification and distribution while parity advances through the work queue. Use pinned Bun releases to qualify integrated project workflows. [Distribution epic #12](https://github.com/joshrotenberg/fino/issues/12) · [Bun toolkit](https://bun.com/docs) · [Bun executables](https://bun.sh/docs/compiler/executables)
+Track the milestone in [#8](https://github.com/joshrotenberg/fino/issues/8), with implementation in the relevant runtime and tooling epics. Public 0.1.0 keeps its existing plans for hosted qualification and distribution while coverage advances through the work queue. Use pinned Bun releases to qualify integrated project workflows. [Distribution epic #12](https://github.com/joshrotenberg/fino/issues/12) · [Bun toolkit](https://bun.com/docs) · [Bun executables](https://bun.sh/docs/compiler/executables)
 
 The pinned compatibility inventory covers filesystem and path operations, subprocesses, the scheduler, and loopback HTTP behavior. The read-only Lune filesystem adapter exercises the shared provider and resolver contract. [Compatibility fixtures](runtime-compatibility.md) · [Namespace and grant contract](runtime-namespaces.md) · [Platform qualification](runtime-qualification.md)
 
@@ -40,7 +44,7 @@ Fino's filesystem provider supports whole-file byte writes and typed metadata th
 
 | Epic | Acceptance milestone |
 | --- | --- |
-| [Luau runtime foundation and Lune/Lute compatibility](https://github.com/joshrotenberg/fino/issues/8) | Fino covers the public features of both pinned releases and can run representative projects from both ecosystems. |
+| [Luau runtime foundation and Lune/Lute compatibility](https://github.com/joshrotenberg/fino/issues/8) | Fino covers the runtime libraries of both pinned releases and can run representative projects from both ecosystems. |
 | [Async runtime, shell, and system namespaces](https://github.com/joshrotenberg/fino/issues/9) | A watch-and-rebuild workflow streams a child process, cancels it cleanly, and can run again. |
 | [Networking, web, and data namespaces](https://github.com/joshrotenberg/fino/issues/10) | A loopback client and server exchange a streaming response with a tested deadline and cleanup path. |
 | [Bun-style project and developer tooling](https://github.com/joshrotenberg/fino/issues/11) | A clean checkout runs, checks, tests, and watches a Luau project through the installed runner. |
@@ -49,7 +53,7 @@ Fino's filesystem provider supports whole-file byte writes and typed metadata th
 | [Isolated execution and reusable environments](https://github.com/joshrotenberg/fino/issues/14) | A published tool runs in an offline pack with declared inputs and verified teardown. |
 | [Agent namespaces and reference tools](https://github.com/joshrotenberg/fino/issues/15) | A resident agent session and an independent review run end to end as plain Luau projects. |
 
-Keep one checklist per epic and use runnable examples to track parity. The native CLI, embedded analyzer, task scopes, watch/test workflows, and both MCP transports are available today. A reference project should exercise the same resolver and provider contracts throughout.
+Keep one checklist per epic and use runnable examples to track coverage. The native CLI, embedded analyzer, task scopes, watch/test workflows, and both MCP transports are available today. A reference project should exercise the same resolver and provider contracts throughout.
 
 The local REPL service reuses the interactive evaluator over private stdio pipes. [Wire protocol and nREPL comparison](local-repl.md)
 
@@ -72,7 +76,7 @@ On macOS arm64, `fino debug --stdio` debugs the original line-count entry with i
 
 The [agent tooling specification](agent-tooling-spec.md) describes scope, ownership, and the next acceptance fixtures. [Umbrella epic #20](https://github.com/joshrotenberg/fino/issues/20) tracks this work across Fino and supporting projects. The playground entries below record local prototype results.
 
-- **On main** at the start of this roadmap, Fino has file and process primitives, JSON and CSV, task manifests, source and bytecode standalone builds, Rust embedding, and opt-in MCP stdio client and serving. The typed wrapper generator supplies a Luau caller for file-summary. [Starting revision](https://github.com/joshrotenberg/fino/commit/201c24103f0832ede991e75ac3f26081f47acf8a) · [Typed wrapper example](../README.md#generate-a-typed-luau-wrapper)
+- **On main** at the start of this roadmap, Fino has file and process primitives, JSON and CSV, task manifests, source and bytecode standalone builds, Rust embedding, and opt-in MCP stdio client and serving. The typed wrapper generator supplies a Luau caller for file-summary. [Starting revision](https://github.com/joshrotenberg/fino/commit/201c24103f0832ede991e75ac3f26081f47acf8a) · [Typed wrapper example](guide/mcp.md#generate-a-typed-luau-wrapper)
 - **Lunario** in the local `luau-playground/experiments/fino-agent` prototype exercised a real Claude session with live events, interruption, and a follow-up in the same session. The typed Luau fixture exercises those boundaries with an injected mock. [Agent provider contract and fixtures](agent-provider.md)
 - **Tool publishing and isolation** in `luau-playground/experiments/fino-mcp` exercised discovery of a published tool and execution from a reusable offline Smol pack. The side chat verified that both callers discovered a tool and returned the same value as the host. An undeclared input produced a guest error. The verifier observed teardown after success, error, timeout, and disconnect. See the playground's `README.md` and `verify_code_smol.py` for the reproduction. Review the artifact contract and provider lifecycle in their epics before promoting the prototypes to main.
 

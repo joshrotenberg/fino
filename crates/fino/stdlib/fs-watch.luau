@@ -10,7 +10,9 @@ export type Watch = {
 
 local function watch(ctx: types.WatchContext, scope: task.Scope, directory: string, recursive: boolean?): Watch
     check(ctx, "fs", "fs.watch")
-    local changed = ctx.fs.watch(scope.resource_owner(), directory, recursive)
+    -- The standard provider also returns a host event that fires on a change.
+    local start: any = ctx.fs.watch
+    local changed: () -> boolean, noticed: unknown? = start(scope.resource_owner(), directory, recursive)
     local function poll(): boolean
         scope.resource_owner()
         return changed()
@@ -19,7 +21,12 @@ local function watch(ctx: types.WatchContext, scope: task.Scope, directory: stri
         poll = poll,
         next = function()
             while not poll() do
-                scope.wait(0.01)
+                if noticed == nil then
+                    scope.wait(0.01)
+                else
+                    -- The scheduler takes a host event in place of a duration.
+                    (scope.wait :: any)(noticed)
+                end
             end
         end,
     })

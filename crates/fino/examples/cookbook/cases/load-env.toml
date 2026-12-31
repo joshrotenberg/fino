@@ -32,22 +32,22 @@ EMPTY=
 name = "line without a value"
 args = [".env", "touch", "ran"]
 files = { ".env" = "HOST=a\nPORT\n" }
-status = 1
-stderr_contains = ".env:2: expected NAME=VALUE"
+status = 2
+stderr = ".env:2: expected NAME=VALUE\n"
 
 [[case]]
 name = "open quote"
 args = [".env", "touch", "ran"]
 files = { ".env" = "TITLE=\"My app\n" }
-status = 1
-stderr_contains = ".env:1: TITLE needs a closing quote at the end"
+status = 2
+stderr = ".env:1: TITLE needs a closing quote at the end\n"
 
 [[case]]
 name = "command that fails"
 args = [".env", "sh", "-c", "exit \"$CODE\""]
 files = { ".env" = "CODE=5\n" }
-status = 1
-stderr_contains = "sh failed with status 5"
+status = 5
+stderr = "sh failed with status 5\n"
 
 [[case]]
 name = "no file"
@@ -58,15 +58,15 @@ stderr_contains = ".env"
 [[case]]
 name = "no command"
 args = [".env"]
-status = 1
-stderr_contains = "usage: load-env.luau"
+status = 2
+stderr = "usage: load-env.luau [--stdin] ENV_FILE COMMAND [ARG ...]\n"
 
 [[case]]
 name = "text after a closing quote"
 args = [".env", "touch", "ran"]
 files = { ".env" = "\uFEFFHOST=a\nTITLE=\"My\" app\n" }
-status = 1
-stderr_contains = ".env:2: TITLE needs a closing quote at the end"
+status = 2
+stderr = ".env:2: TITLE needs a closing quote at the end\n"
 
 [[case]]
 name = "passes standard input on"
@@ -80,8 +80,8 @@ name = "standard input that would be lost"
 args = [".env", "touch", "ran"]
 files = { ".env" = "HOST=a\n" }
 stdin = "drop table a;\n"
-status = 1
-stderr_contains = "standard input is not empty: add --stdin to pass it on to touch, or < /dev/null for none"
+status = 2
+stderr = "standard input is not empty: add --stdin to pass it on to touch, or < /dev/null for none\n"
 
 [[case]]
 name = "standard input that comes late"

@@ -1,8 +1,8 @@
 # Run Fino from the archive
 
 Choose the macOS arm64 archive for Apple Silicon or the Linux x86_64 archive
-for a glibc system. Ubuntu 24.04 is the Linux build baseline. Download the
-matching archive and the accompanying `SHA256SUMS`.
+for a system with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12.
+Download the matching archive and the accompanying `SHA256SUMS`.
 Compare its SHA-256 digest with that file using `shasum -a 256` on macOS
 or `sha256sum` on Linux. Extract the archive and open its directory.
 

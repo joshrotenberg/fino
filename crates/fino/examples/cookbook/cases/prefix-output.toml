@@ -22,15 +22,15 @@ name = "one program fails and the other goes on"
 args = ["db=exit 7", "web=sleep 0.2; echo ready"]
 stdout = "web: ready\n"
 status = 1
-stderr_contains = "failed: db (status 7)"
+stderr = "failed: db (status 7)\n"
 
 [[case]]
 name = "argument without a name"
 args = ["npm run dev"]
-status = 1
-stderr_contains = "\"npm run dev\" is not NAME=COMMAND_LINE"
+status = 2
+stderr = "\"npm run dev\" is not NAME=COMMAND_LINE\n"
 
 [[case]]
 name = "no programs"
-status = 1
-stderr_contains = "usage: prefix-output.luau"
+status = 2
+stderr = "usage: prefix-output.luau NAME=COMMAND_LINE ...\n"

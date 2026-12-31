@@ -1,6 +1,6 @@
 # Lune and Lute compatibility inventory
 
-This is the starting inventory for feature-for-feature coverage of the pinned releases. The library table records families. Individual commands, APIs, supported platforms, and migration paths are tracked as their fixtures are added. The current fixtures compare filesystem and path operations, subprocesses, scheduling, and loopback HTTP in plain Luau. They run on macOS arm64 and use disposable files, a Python child process, and loopback-only listeners. Fino provides the read-only `@lune/fs` adapter. [Milestone criteria](runtime-plan.md#lune-and-lute-feature-parity) · [Tracking issue #8](https://github.com/joshrotenberg/fino/issues/8)
+This is the starting inventory for coverage of the runtime libraries in the pinned releases. The library table records families. Individual commands, APIs, supported platforms, and migration paths are tracked as their fixtures are added. The current fixtures compare filesystem and path operations, subprocesses, scheduling, and loopback HTTP in plain Luau. They run on macOS arm64 and use disposable files, a Python child process, and loopback-only listeners. Fino provides the read-only `@lune/fs` adapter and `exec` from `@lune/process`. [Milestone criteria](runtime-plan.md#lune-and-lute-coverage) · [Tracking issue #8](https://github.com/joshrotenberg/fino/issues/8)
 
 ## Release pins
 
@@ -55,12 +55,12 @@ The table lists the public families in the pinned binaries and the nearest Fino 
 | Surface | Lune 0.11.2 | Lute 1.0.0 | Fino |
 | --- | --- | --- | --- |
 | Run and package | `run`, `list`, `build`, `repl` | `run`, `compile` | Saved and inline scripts, `-i`, `tasks`, `build` |
-| Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and a CLI test runner. Luau lint, editor setup and an `@std/test` adapter remain open. |
+| Check and edit | `setup` for editor types | `check`, `setup`, `lint`, `transform`; `@std/test` | Embedded `check` and a CLI test runner. Editor setup and an `@std/test` adapter remain open. Lint and transforms are [out of scope](runtime-plan.md#lune-and-lute-coverage) for now. |
 | Files, paths, terminal | `fs`, `stdio` | `@std/{fs,path,io}`, `@lute/{fs,io}` | `@fino/{fs,path,io}`; read-only `@lune/fs` adapter |
 | Process and host | `process` | `@std/{process,system,task,time}`, `@lute/{process,system,task,time}` | `@fino/{host,env,process,task}`; general system and clock APIs pending |
 | Network | `net` | `@std/net`, `@lute/net` and native client/server modules | `@fino/http` provides HTTP and WebSocket clients with outbound TLS, plus plain loopback listeners. `@fino/sse` reads Server-Sent Events. `@fino/tcp` provides plain and TLS outbound streams and IPv4 loopback listeners. |
 | Data and utilities | `datetime`, `regex`, `serde` | `@std/{json,stringext,tableext}`, `@lute/crypto` | `@fino/{json,csv,toml,yaml,array,regex,time,base64,gzip,hash}` |
-| Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax, VM or Roblox asset API |
+| Language and runtime tools | `luau`, `roblox` | `@std/{luau,syntax}`, `@lute/{luau,vm}` | Embedded compiler and analyzer; no script-facing syntax or VM API. Roblox assets are [out of scope](runtime-plan.md#lune-and-lute-coverage) for now. |
 
 ## TOML decoding
 
@@ -162,16 +162,16 @@ Lune uses its default recursive behavior for every call. Lute's recursive cases 
 
 ### File removal
 
-Fino `remove_file`, Lune 0.11.2 `removeFile`, and Lute 1.0.0 `remove` agreed on eight cases on macOS arm64. The verifier checked the entries left on disk and compared the file and directory target contents byte for byte.
+Fino `remove_file`, Lune 0.11.2 `removeFile`, and Lute 1.0.0 `remove` agreed on eight cases on macOS 27 arm64. The verifier checked the entries left on disk and compared the file and directory target contents byte for byte.
 
 | Cases | Result in all three runtimes |
 | --- | --- |
 | Regular file | Removed the file. |
 | Missing path or directory | Raised an error. The directory and its contents survived. |
 | Symlink to a file, directory, or missing target | Removed the link. Both existing targets were preserved, and the missing target stayed absent. |
-| Symlink to a file or directory with a trailing slash | Raised an error. The links and both targets were preserved. |
+| Symlink to a file or directory with a trailing slash | Raised an error. The links and both targets were preserved. macOS 15 differs for Lune and Lute, see below. |
 
-Fino validates trailing separators before calling the OS. Lune and Lute report filesystem errors for those paths.
+Fino validates trailing separators before calling the OS. Lune and Lute leave them to the kernel. Linux and macOS 27 report an error. On macOS 15, removing a file link with a trailing slash deletes the file that the link names and keeps the link.
 
 [Fino removal API](filesystem-operations.md#file-removal) · [Shared fixture](../crates/fino/examples/runtime-compat/remove-file-workload.luau)
 
@@ -290,7 +290,7 @@ Both `exec` implementations ran the same [strict seven-case fixture](../crates/f
 The adapter delegates to `ctx.process.run`. Fino's CLI grants access through the standard Unix provider. Embedded hosts can [grant their own provider](runtime-namespaces.md#captured-lune-processes) on other platforms. [Adapter tests](../crates/fino/tests/lune_process.rs) cover strict CLI checks and execution, a host-supplied `run` and rejection of source and bytecode bundles without the target VM grant.
 
 - **Live children.** Fino's scoped [`@fino/process.spawn`](../crates/fino/examples/runtime-compat/fino.luau) and Lune's [`@lune/process.create`](../crates/fino/examples/runtime-compat/lune.luau) read `ready`, replied, closed stdin, read the echo through EOF and collected a successful exit. Lute's `run` returns a completed result.
-- **Deadlines.** Fino's native `run` raised a timeout with `timeout_ms = 100`. A [separate Unix test](../crates/fino/tests/unix_process.rs#L581) verifies child reaping. Neither pinned upstream capture call has a deadline option. Lune exposes `kill` on its live `create` handle.
+- **Deadlines.** Fino's native `run` raised a timeout with `timeout = 0.1`. A [separate Unix test](../crates/fino/tests/unix_process.rs#L592) verifies child reaping. Neither pinned upstream capture call has a deadline option. Lune exposes `kill` on its live `create` handle.
 
 ## Scheduler and loopback HTTP
 

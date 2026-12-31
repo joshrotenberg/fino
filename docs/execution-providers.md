@@ -27,12 +27,16 @@ The optional Smol replay starts a fresh machine from a digest-pinned local pack,
 
 The verifier uses Python 3.11 or later.
 
+<!-- sample: checkout -->
+
 ```sh
-cargo build --locked --features mcp
+cargo build --locked
 python3 -B crates/fino/examples/runtime-isolation/verify.py --runner target/debug/fino
 ```
 
 For the offline replay, build Fino with `mcp` for the pack's Linux architecture. Give the verifier that runner, the pinned engine, a trusted local pack, and its known SHA-256:
+
+<!-- sample: skip="it needs the Smol engine and a local pack" -->
 
 ```sh
 python3 -B crates/fino/examples/runtime-isolation/verify.py \
@@ -58,15 +62,19 @@ The verifier reaps the local Smol client process and confirms deletion of the gu
 
 `fino --mcp mcp serve-offline` is an opt-in stdio server command for normal MCP clients. It starts one offline guest per server session and runs Fino's existing artifact server in it. The client receives discovery and `tools/call` results on stdout, including the existing `structuredContent` field. Tool diagnostics go to stderr.
 
-Build both Fino binaries with `mcp` enabled. Use the host binary on the machine running the MCP client and the Linux binary matching the pack's architecture in the guest. The launcher is qualified on macOS arm64 with an arm64 Linux musl guest, SmolVM 1.37.5, and the prepared local pack identified above.
+Both Fino binaries need the `mcp` feature, which is on by default. Use the host binary on the machine running the MCP client and the Linux binary matching the pack's architecture in the guest. The launcher is qualified on macOS arm64 with an arm64 Linux musl guest, SmolVM 1.37.5, and the prepared local pack identified above.
 
 On arm64 Alpine Linux, use the native Rust toolchain and GCC/G++ to build the release guest runner from the checkout root.
 
+<!-- sample: skip="it needs an arm64 Alpine system with a native toolchain" -->
+
 ```sh
-cargo build --locked --release -p fino --bin fino --target aarch64-unknown-linux-musl --features mcp
+cargo build --locked --release -p fino --bin fino --target aarch64-unknown-linux-musl
 ```
 
 Copy `target/aarch64-unknown-linux-musl/release/fino` from Linux to the checkout root on the MCP host as `fino-linux-arm64`. From that directory, pass the copy to `--guest-runner`.
+
+<!-- sample: skip="it needs the Smol engine and a local pack" -->
 
 ```sh
 linux_fino="$PWD/fino-linux-arm64"
@@ -78,7 +86,7 @@ fino --mcp mcp serve-offline --engine "$smolvm" \
 
 Configure the second command as the client's stdio executable and arguments. A tool declaring `read_file` takes a root and at least one explicit `--input`. Repeat the flag for up to 16 regular files of at most 1 MiB each. Names are UTF-8 basenames without colons. The launcher snapshots only those files and rejects symlinks. An artifact without the capability serves without input flags.
 
-The launcher verifies a private pack snapshot against the supplied SHA-256 and checks the copied runner and artifact digests in the guest. Setup uses a 20-second budget. The stdio session stays open until the client closes it, and each tool call has the same five-second Luau deadline as local serving. SmolVM 1.37.5 forwards guest stdout as raw protocol data in interactive mode without a TTY. SIGINT or SIGTERM ends the session with status 130 after teardown and drops any in-flight reply. Both EOF and interruption trigger verified guest deletion. If cleanup cannot be confirmed, the launcher reports the private workspace path for recovery. The harness's individual stream caps and artifact copy-back contract remain separate work.
+The launcher verifies a private pack snapshot against the supplied SHA-256 and checks the copied runner and artifact digests in the guest. Setup uses a 20-second budget. The stdio session stays open until the client closes it, and each tool call has the same five-second Luau deadline as local serving. SmolVM 1.37.5 forwards guest stdout as raw protocol data in interactive mode without a TTY. SIGINT ends the session with status 130 and SIGTERM with 143, after teardown, and drops any in-flight reply. Both EOF and interruption trigger verified guest deletion. If cleanup cannot be confirmed, the launcher reports the private workspace path for recovery. The harness's individual stream caps and artifact copy-back contract remain separate work.
 
 Add `--stdio-bridge` to the optional Python replay command above to qualify the native launcher. It compares the whole MCP discovery and result with local serving, adds an omitted file under the host input root, and verifies workspace deletion after EOF and after sending SIGINT to an initialized server. [Replay verifier](../crates/fino/examples/runtime-isolation/verify.py)
 
@@ -87,6 +95,8 @@ On the qualified system, two native client sessions took 3.93–3.95 seconds fro
 ### Pack preparation and launch timing
 
 `measure.py` builds a new Smol pack from a pinned linux/arm64 Alpine OCI manifest using empty engine state and staging directories. That measurement covers the pack command and any registry work it performs. Install the engine and build both Fino binaries before running it. [Smol pack CLI](https://smolmachines.com/docs/local/pack-and-smolmachine-cli) · [Alpine official image](https://hub.docker.com/_/alpine)
+
+<!-- sample: skip="it measures the Smol engine and downloads an image" -->
 
 ```sh
 python3 -B crates/fino/examples/runtime-isolation/measure.py \

@@ -36,19 +36,19 @@ name = "task that is already finished"
 args = ["done", "1"]
 setup = [["{fino}", "{script}", "add", "write docs"], ["{fino}", "{script}", "done", "1"]]
 status = 1
-stderr_contains = "there is no open task 1"
+stderr = "there is no open task 1\n"
 
 [[case]]
 name = "task without text"
 args = ["add"]
-status = 1
-stderr_contains = "usage: todo.luau"
+status = 2
+stderr = "usage: todo.luau add TEXT | list | done NUMBER\n"
 
 [[case]]
 name = "unknown command"
 args = ["remove", "1"]
-status = 1
-stderr_contains = "usage: todo.luau"
+status = 2
+stderr = "usage: todo.luau add TEXT | list | done NUMBER\n"
 
 [[case]]
 name = "task with a line break"
@@ -59,11 +59,11 @@ changed = ["todo.db"]
 [[case]]
 name = "blank task"
 args = ["add", " "]
-status = 1
-stderr_contains = "usage: todo.luau"
+status = 2
+stderr = "usage: todo.luau add TEXT | list | done NUMBER\n"
 
 [[case]]
 name = "number that is not whole"
 args = ["done", "1.0"]
-status = 1
-stderr_contains = "usage: todo.luau"
+status = 2
+stderr = "usage: todo.luau add TEXT | list | done NUMBER\n"

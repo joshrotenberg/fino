@@ -27,7 +27,7 @@ args = ["1", "build"]
 stdin = "one\ntwo\nthree\n"
 stdout = "built one\ncannot build two\nbuilt three\n"
 status = 1
-stderr_contains = "1 of 3 runs failed"
+stderr = "failed with status 3: two\n1 of 3 runs failed\n"
 stubs = { build = '[ "$1" != two ] || { echo "cannot build two" >&2; exit 3; }; echo "built $1"' }
 
 [[case]]
@@ -36,23 +36,23 @@ args = ["1", "no-such-command"]
 stdin = "one\n"
 stdout_matches = '.*no-such-command.*not found'
 status = 1
-stderr_contains = "failed with status 127: one"
+stderr = "failed with status 127: one\n1 of 1 runs failed\n"
 
 [[case]]
 name = "N of zero"
 args = ["0", "echo"]
-status = 1
-stderr_contains = "N must be a positive whole number"
+status = 2
+stderr = "N must be a positive whole number\n"
 
 [[case]]
 name = "no command"
 args = ["2"]
-status = 1
-stderr_contains = "usage: run-parallel.luau"
+status = 2
+stderr = "usage: run-parallel.luau N COMMAND [ARG ...] < LINES\n"
 
 [[case]]
 name = "never more than N at the same time"
 args = ["2", "count"]
 stdin = "a\nb\nc\nd\n"
 # Each run counts the runs that are active, itself included, and prints a number over 2.
-stubs = { count = 'mkdir "on.$1"; sleep 0.2; n=$(($(ls -d on.* | wc -l))); [ "$n" -le 2 ] || echo "$n at once"; sleep 0.2; rmdir "on.$1"' }
+stubs = { count = 'mkdir "on.$1"; sleep 0.2; n=0; for run in on.*; do n=$((n + 1)); done; [ "$n" -le 2 ] || echo "$n at once"; sleep 0.2; rmdir "on.$1"' }

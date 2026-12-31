@@ -12,6 +12,8 @@ indent_width = 4
 
 From the project root, run this with StyLua 2.6.0 installed.
 
+<!-- sample: skip="it needs StyLua, a separate program" -->
+
 ```sh
 stylua --config-path stylua.toml --no-editorconfig --verify --check --output-format unified .
 ```
@@ -30,9 +32,11 @@ The local verifier runs StyLua against temporary copies of Fino's file-summary e
 
 The local run verified the official `stylua-macos-aarch64.zip` against SHA-256 `dab9b66d340ca5ffc8225211f1dcf89b84783e09b8cbec8c518497eba81f3c42`. Unpack that release or use the corresponding binary for your platform. The verifier checks the binary's version. Run it from the Fino checkout with the installed runner or a local build. [StyLua v2.6.0 assets](https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.6.0)
 
+<!-- sample: skip="it needs StyLua, a separate program" -->
+
 ```sh
 python3 crates/fino/examples/file-summary/verify-format.py \
   --fino ./target/debug/fino --stylua /path/to/stylua
 ```
 
-The pinned Lute 1.0.0 CLI exposes `lint` and `transform`. Its formatter is under development. Keep StyLua as an external project tool for this workflow. Editor integration and lint fixes or transforms are tracked separately in the tooling epic. [Lute 1.0.0 CLI](https://github.com/luau-lang/lute/blob/v1.0.0/docs/cli/index.md) · [Lute formatter development](https://github.com/luau-lang/lute/pull/1078) · [Fino issue #11](https://github.com/joshrotenberg/fino/issues/11)
+The pinned Lute 1.0.0 CLI exposes `lint` and `transform`. Its formatter is under development. Keep StyLua as an external project tool for this workflow. Editor integration is tracked separately in the tooling epic. Lint fixes and transforms are [out of scope](runtime-plan.md#lune-and-lute-coverage) for now. [Lute 1.0.0 CLI](https://github.com/luau-lang/lute/blob/v1.0.0/docs/cli/index.md) · [Lute formatter development](https://github.com/luau-lang/lute/pull/1078) · [Fino issue #11](https://github.com/joshrotenberg/fino/issues/11)

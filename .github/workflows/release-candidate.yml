@@ -2,12 +2,54 @@ name: Native release candidate qualification
 
 on:
   workflow_dispatch:
+    inputs:
+      notices:
+        description: >-
+          `approved` packages release/notices. `draft` packages the generated
+          notices, for a rehearsal, and names the archives as drafts.
+        type: choice
+        options: [approved, draft]
+        default: approved
 
 permissions:
   contents: read
 
 jobs:
+  # Runs first, because missing or outdated notices make the long lanes useless.
+  notices:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Generate the notices for both targets
+        run: |
+          export CARGO_HOME="$RUNNER_TEMP/cargo"
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 fetch --locked --target aarch64-apple-darwin --target x86_64-unknown-linux-gnu
+          python3 release/notice-draft/generate.py \
+            --toolchain "$(rustc +1.100.1 --print sysroot)" \
+            --registry-cache "$CARGO_HOME"/registry/cache/* \
+            --out "$RUNNER_TEMP/notices"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notices
+          path: ${{ runner.temp }}/notices/
+          overwrite: true
+          if-no-files-found: error
+      - name: Compare the approved notices
+        if: inputs.notices != 'draft'
+        run: |
+          for target in macos-arm64 linux-x86_64; do
+            cmp "release/notices/$target.txt" "$RUNNER_TEMP/notices/$target.txt"
+          done
+
   candidate:
+    needs: notices
     strategy:
       fail-fast: false
       matrix:
@@ -16,11 +58,13 @@ jobs:
             machine: arm64
             host: aarch64-apple-darwin
             target: macos-aarch64
+            archive: macos-arm64
             profile: release
           - runner: ubuntu-24.04
             machine: x86_64
             host: x86_64-unknown-linux-gnu
             target: linux-x86_64
+            archive: linux-x86_64
             profile: dist
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -57,8 +101,9 @@ jobs:
       - name: Check source
         run: |
           cargo +1.100.1 fmt --all -- --check
-          cargo +1.100.1 clippy --release --locked -p fino --all-targets -- -D warnings
-          cargo +1.100.1 test --locked --release -p fino
+          # The build without the default features. The next step tests the one that ships.
+          cargo +1.100.1 clippy --release --locked -p fino --all-targets --no-default-features -- -D warnings
+          cargo +1.100.1 test --locked --release -p fino --no-default-features
       - name: Qualify release features
         env:
           FINO_QUALIFICATION_REPORT: ${{ runner.temp }}/reports/qualification.json
@@ -69,12 +114,22 @@ jobs:
             --test build --test mcp --test mcp_publish --test sqlite \
             --test cli_usage --test script --test project_tasks -- --nocapture
           cargo +1.100.1 run --locked --release -p fino --features mcp,sqlite --example embed
-          cargo +1.100.1 build --locked --profile "$PROFILE" -p fino --bin fino --features mcp,sqlite
+          build=(build --locked --profile "$PROFILE" -p fino --bin fino --features mcp,sqlite)
+          if test "$RUNNER_OS" = Linux; then
+            # An older system than this one, so that the archive runs on more of them.
+            release/linux-builder/run.sh cargo "${build[@]}"
+          else
+            cargo +1.100.1 "${build[@]}"
+          fi
       - name: Test the runner that ships
         if: matrix.profile != 'release'
         run: |
           cargo +1.100.1 test --locked --release -p fino --features mcp,sqlite --no-run \
             --message-format=json > "$RUNNER_TEMP/test-artifacts.json"
+          # Documentation samples run examples, and have no time for a first build.
+          cargo +1.100.1 build --locked -p fino --features mcp,sqlite --examples
+          CARGO=$(rustup which --toolchain 1.100.1 cargo)
+          export CARGO RUSTUP_TOOLCHAIN=1.100.1
           python3 release/runner_tests.py --runner "target/$PROFILE/fino" \
             --artifacts "$RUNNER_TEMP/test-artifacts.json" 2>&1 | tee "$RUNNER_TEMP/reports/runner-tests.log"
       - name: Compare pinned macOS runtimes
@@ -99,10 +154,68 @@ jobs:
             --lune "$peers/lune" --lute "$peers/lute" 2>&1 | tee "$RUNNER_TEMP/reports/comparison.log"
       - name: Smoke the staged runner and relocated apps
         run: python3 release/candidate.py --runner "target/$PROFILE/fino" 2>&1 | tee "$RUNNER_TEMP/reports/staged.log"
-      - name: Package and smoke the extracted archive
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notices
+          path: ${{ runner.temp }}/notices
+      - name: Record the native link evidence
+        env:
+          ARCHIVE: ${{ matrix.archive }}
         run: |
-          python3 release/candidate.py --runner "target/$PROFILE/fino" --output "$RUNNER_TEMP/candidate" \
-            2>&1 | tee "$RUNNER_TEMP/reports/extracted.log"
+          evidence="$RUNNER_TEMP/reports/native"
+          mkdir "$evidence"
+          cp "target/$PROFILE/fino" "$RUNNER_TEMP/shipped"
+          cargo=(cargo +1.100.1)
+          if test "$RUNNER_OS" = Linux; then
+            cargo=(release/linux-builder/run.sh cargo)
+          fi
+          build=(--locked --profile "$PROFILE" -p fino --bin fino --features mcp,sqlite
+            --message-format=json-render-diagnostics)
+          "${cargo[@]}" build "${build[@]}" > "$evidence/build.jsonl"
+          if test "$RUNNER_OS" = macOS; then
+            map=(-C link-arg=-Xlinker -C link-arg=-map -C link-arg=-Xlinker -C "link-arg=$PWD/target/link.map")
+          else
+            map=(-C "link-arg=-Wl,-Map=$PWD/target/link.map")
+          fi
+          # The same link with a map must give the same executable.
+          "${cargo[@]}" rustc "${build[@]}" -- "${map[@]}" > "$evidence/link.jsonl"
+          mv target/link.map "$evidence/link.map"
+          cmp "$RUNNER_TEMP/shipped" "target/$PROFILE/fino"
+          if test "$RUNNER_OS" = macOS; then
+            { sw_vers; otool -L "target/$PROFILE/fino"
+              otool -l "target/$PROFILE/fino" | grep -A 5 LC_BUILD_VERSION; } > "$evidence/system.txt"
+          else
+            # The notices name the GCC release that the static archives come from.
+            gcc=$(release/linux-builder/run.sh c++ -dumpfullversion)
+            grep -Fx "gcc-runtime-libraries $gcc" "$RUNNER_TEMP/notices/$ARCHIVE.txt"
+            # QUICKSTART.md states this version.
+            newest=$(readelf --dyn-syms --wide "target/$PROFILE/fino" |
+              grep -oE '@GLIBC_[0-9.]+' | sort -Vu | tail -n 1)
+            echo "newest glibc symbol version: $newest"
+            test "$newest" = @GLIBC_2.34
+            release/linux-builder/run.sh "target/$PROFILE/fino" --version
+            { release/linux-builder/run.sh dpkg-query -W \
+                gcc-11-base libstdc++-11-dev libgcc-11-dev libc6-dev
+              readelf -dW "target/$PROFILE/fino"
+              readelf --version-info "target/$PROFILE/fino"; } > "$evidence/system.txt"
+          fi
+          cat "$evidence/system.txt"
+          python3 release/notice-draft/link-objects.py "$evidence/link.map" "$evidence/build.jsonl" \
+            --notices "$RUNNER_TEMP/notices/$ARCHIVE.txt" | tee "$evidence/objects.tsv"
+      - name: Package and smoke the extracted archive
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+          NOTICES: ${{ inputs.notices }}
+        run: |
+          options=(--runner "target/$PROFILE/fino" --output "$RUNNER_TEMP/candidate")
+          if test "$NOTICES" = draft; then
+            inputs="$RUNNER_TEMP/draft-inputs"
+            mkdir -p "$inputs/release/notices"
+            cp LICENSE LICENSE-MIT LICENSE-APACHE "$inputs/"
+            cp "$RUNNER_TEMP/notices/$ARCHIVE.txt" "$inputs/release/notices/"
+            options+=(--fixture-inputs "$inputs")
+          fi
+          python3 release/candidate.py "${options[@]}" 2>&1 | tee "$RUNNER_TEMP/reports/extracted.log"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -130,20 +243,20 @@ jobs:
         shell: bash
         env:
           EVENT_SHA: ${{ github.sha }}
+          SUFFIX: ${{ inputs.notices == 'draft' && '-draft' || '' }}
         run: |
           echo "revision=$EVENT_SHA"
           mkdir pair
-          for entry in \
-            'macos-aarch64 fino-0.1.0-macos-arm64.tar.gz' \
-            'linux-x86_64 fino-0.1.0-linux-x86_64.tar.gz'; do
-            read -r target archive <<< "$entry"
+          for entry in 'macos-aarch64 macos-arm64' 'linux-x86_64 linux-x86_64'; do
+            read -r target name <<< "$entry"
+            archive="fino-0.1.0-$name$SUFFIX.tar.gz"
             cp "lanes/lane-$target/$archive" pair/
             (cd pair && sha256sum "$archive") | tee -a pair/SHA256SUMS | cmp - "lanes/lane-$target/$archive.sha256"
           done
           cat pair/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: candidate-pair-${{ github.sha }}
+          name: ${{ inputs.notices == 'draft' && 'draft' || 'candidate' }}-pair-${{ github.sha }}
           path: pair/
           overwrite: true
           if-no-files-found: error

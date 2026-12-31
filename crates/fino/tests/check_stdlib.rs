@@ -4,8 +4,15 @@ use serde_json::Value;
 
 /// Check one file and return its error messages with their line and column.
 fn errors(source: &str) -> Vec<(u64, u64, String)> {
+    errors_with_modules(source, &[])
+}
+
+fn errors_with_modules(source: &str, modules: &[(&str, &str)]) -> Vec<(u64, u64, String)> {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("entry.luau"), source).unwrap();
+    for (path, module) in modules {
+        fs::write(dir.path().join(path), module).unwrap();
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_fino"))
         .current_dir(dir.path())
         .args(["check", "--json", "entry.luau"])
@@ -138,52 +145,52 @@ fn unknown_keys_in_option_literals_fail_in_every_checked_mode() {
             "tls, ttl",
         ),
         (
-            "sqlite.with_open(ctx, 'a.db', function(_db) end, {busy_timeout = 1})",
-            "busy_timeout",
-            " Did you mean 'busy_timeout_ms'?",
-            "busy_timeout_ms, synchronous",
+            "sqlite.with_open(ctx, 'a.db', function(_db) end, {busy_timeout_ms = 1})",
+            "busy_timeout_ms",
+            " Did you mean 'busy_timeout'?",
+            "busy_timeout, synchronous",
         ),
         (
             "sqlite.with_open(ctx, 'a.db', function(_db) end, {syncronous = 'full'})",
             "syncronous",
             " Did you mean 'synchronous'?",
-            "busy_timeout_ms, synchronous",
+            "busy_timeout, synchronous",
         ),
         (
-            "sqlite.with_open(ctx, 'a.db', function(_db) end, {synchronous = 'full', busy_timeout = 1})",
-            "busy_timeout",
-            " Did you mean 'busy_timeout_ms'?",
-            "busy_timeout_ms, synchronous",
+            "sqlite.with_open(ctx, 'a.db', function(_db) end, {synchronous = 'full', busy_timeout_ms = 1})",
+            "busy_timeout_ms",
+            " Did you mean 'busy_timeout'?",
+            "busy_timeout, synchronous",
         ),
         (
-            "sqlite.with_open(ctx, 'a.db', function(_db) end, {busy_timeout_ms = 1, syncronous = 'full'})",
+            "sqlite.with_open(ctx, 'a.db', function(_db) end, {busy_timeout = 1, syncronous = 'full'})",
             "syncronous",
             " Did you mean 'synchronous'?",
-            "busy_timeout_ms, synchronous",
+            "busy_timeout, synchronous",
         ),
         (
-            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {busy_timeout = 1})",
-            "busy_timeout",
-            " Did you mean 'busy_timeout_ms'?",
-            "busy_timeout_ms, synchronous",
+            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {busy_timeout_ms = 1})",
+            "busy_timeout_ms",
+            " Did you mean 'busy_timeout'?",
+            "busy_timeout, synchronous",
         ),
         (
             "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {syncronous = 'full'})",
             "syncronous",
             " Did you mean 'synchronous'?",
-            "busy_timeout_ms, synchronous",
+            "busy_timeout, synchronous",
         ),
         (
-            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {synchronous = 'full', busy_timeout = 1})",
-            "busy_timeout",
-            " Did you mean 'busy_timeout_ms'?",
-            "busy_timeout_ms, synchronous",
+            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {synchronous = 'full', busy_timeout_ms = 1})",
+            "busy_timeout_ms",
+            " Did you mean 'busy_timeout'?",
+            "busy_timeout, synchronous",
         ),
         (
-            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {busy_timeout_ms = 1, syncronous = 'full'})",
+            "sqlite.with_read_only(ctx, 'a.db', function(_db) end, {busy_timeout = 1, syncronous = 'full'})",
             "syncronous",
             " Did you mean 'synchronous'?",
-            "busy_timeout_ms, synchronous",
+            "busy_timeout, synchronous",
         ),
         (
             "sqlite.with_open(ctx, 'a.db', function(db) db:transaction(function(_tx) end, {modes = 'immediate'}) end)",
@@ -316,4 +323,171 @@ fn a_missing_key_in_the_scripts_own_table_keeps_the_analyzer_text() {
         found[0].2,
         "Key 'writ' not found in table '{ read write: number }'"
     );
+}
+
+#[test]
+fn excess_arguments_name_the_standard_module_and_point_to_the_extra_value() {
+    let source = r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local path = require("@fino/path")
+local ctx = host.arguments(...)
+local paths = path
+local join = paths["join"]
+print(path.join(ctx, "a", "b", "extra"))
+print(join(ctx, "a", "b", "extra"))
+print(require("@fino/path").join(ctx, "a", "b", "extra"))
+"#;
+    let message = "Function from '@fino/path' takes at most 3 arguments, got 4.";
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(line, text)| {
+            text.find("\"extra\"")
+                .map(|column| (line as u64 + 1, column as u64 + 1, message.to_owned()))
+        })
+        .collect();
+    assert_eq!(errors(source), expected);
+}
+
+#[test]
+fn excess_argument_checks_count_receivers_and_fixed_expansions() {
+    let diagnostics = script_errors(
+        "--!strict",
+        r#"local path = require("@fino/path")
+local json = require("@fino/json")
+local function pair(): (string, string)
+    return "b", "c"
+end
+json:encode()
+json:encode("extra")
+print(path.join(ctx, "a", pair()))
+print(path.join(ctx, "a", (pair())))
+process.run(ctx, argv)
+process.run(ctx, argv, nil, "extra")
+local function spread(...: string)
+    print(path.join(ctx, "a", "b", "extra", ...))
+end
+local function prepend(...: string): (string, ...string)
+    return "extra", ...
+end
+spread("another")
+print(path.join(ctx, "a", "b", prepend("more")))"#,
+    );
+    let messages: Vec<_> = diagnostics
+        .iter()
+        .map(|(_, _, text)| text.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Function from '@fino/json' takes at most 1 argument, got 2 (including the receiver).",
+            "Function from '@fino/path' takes at most 3 arguments, got 4.",
+            "Function from '@fino/process' takes at most 3 arguments, got 4.",
+            "Function from '@fino/path' takes at most 3 arguments, got at least 4.",
+            "Function from '@fino/path' takes at most 3 arguments, got at least 4.",
+        ]
+    );
+}
+
+#[test]
+fn excess_argument_checks_leave_unproven_calls_to_luau() {
+    let diagnostics = script_errors(
+        "--!strict",
+        r#"local path = require("@fino/path")
+local function none(): ()
+end
+local function spread(...: string)
+    print(path.join(ctx, "a", "b", ...))
+end
+local function own(_context: unknown, base: string, _child: string): string
+    return base
+end
+print(path.join(ctx, "a", "b", none()))
+print(own(ctx, "a", "b", "extra"))
+local function collect(...: string)
+    return {...}
+end
+print(collect("a", "b", "c"))
+spread("c")
+do
+    local path = {join = own}
+    print(path.join(ctx, "a", "b", "extra"))
+end
+local typed: typeof(path.join) = own
+print(typed(ctx, "a", "b", "extra"))
+local overloaded: typeof(path.join) & ((typeof(ctx), string, string, string) -> string) = path.join
+print(overloaded(ctx, "a", "b", "extra"))
+lune.exec("unused", {}, nil, "extra")
+local rebound = path.join
+rebound = own
+print(rebound(ctx, "a", "b", "extra"))
+local function foreign(path: typeof(path))
+    print(path.join(ctx, "a", "b", "extra"))
+end
+foreign(path)"#,
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_replaced_standard_export_is_not_a_known_callee() {
+    let diagnostics = script_errors(
+        "--!strict",
+        r#"local path = require("@fino/path")
+local alias = path
+function alias.join(_ctx: unknown, base: string, _child: string): string
+    return base
+end
+print(path.join(ctx, "a", "b", "extra"))"#,
+    );
+    assert_eq!(diagnostics, []);
+}
+
+#[test]
+fn escaped_standard_exports_may_be_replaced_in_the_script_or_an_import() {
+    let entry = r#"--!strict
+-- fino: script
+local host = require("@fino/host")
+local path = require("@fino/path")
+local ctx = host.arguments(...)
+local function own(_ctx: unknown, _base: string, child: string, extra: string?): string
+    return extra or child
+end
+"#;
+    let call = r#"print(path.join(ctx, "a", "b", "extra"))"#;
+    for local_write in [
+        r#"local alias: any = path
+local write = rawset
+write(alias, "join", own)"#,
+        r#"local holder = {module = path}
+rawset(holder.module :: any, "join", own)"#,
+        r#"local holder: {[any]: boolean} = {[path] = true}
+local key: any = next(holder)
+rawset(key, "join", own)"#,
+        r#"local holder: {[any]: boolean} = {}
+holder[path] = true
+local key: any = next(holder)
+rawset(key, "join", own)"#,
+    ] {
+        assert_eq!(errors(&format!("{entry}{local_write}\n{call}")), []);
+    }
+
+    let patch = r#"local path = require("@fino/path")
+path.join = function(_ctx: unknown, _base: string, child: string, extra: string?): string
+    return extra or child
+end
+return {}
+"#;
+    for mode in ["--!strict", "--!nocheck"] {
+        let module = format!("{mode}\n{patch}");
+        assert_eq!(
+            errors_with_modules(
+                &format!("{entry}require('./patch')\n{call}"),
+                &[("patch.luau", &module)],
+            ),
+            [],
+            "{mode}"
+        );
+    }
 }

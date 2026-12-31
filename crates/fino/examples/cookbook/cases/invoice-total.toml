@@ -65,5 +65,11 @@ stderr_contains = "the first row must be item,quantity,price"
 [[case]]
 name = "usage"
 args = ["invoice.csv"]
-status = 1
-stderr_contains = "usage: invoice-total.luau"
+status = 2
+stderr = "usage: invoice-total.luau FILE TAX_PERCENT\n"
+
+[[case]]
+name = "tax that is not a number"
+args = ["invoice.csv", "19%"]
+status = 2
+stderr = "TAX_PERCENT must be a number with at most 3 decimals, got \"19%\"\n"

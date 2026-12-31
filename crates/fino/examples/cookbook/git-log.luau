@@ -9,9 +9,9 @@ local json = require("@fino/json")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local count = tonumber(argv[1] or "5")
-if count == nil or count < 1 or count % 1 ~= 0 or count == math.huge then
-    error("COUNT must be a positive whole number")
+local count = tonumber(argv[1] or "5") or 0
+if count < 1 or count % 1 ~= 0 or count == math.huge then
+    process.exit(ctx, 2, "COUNT must be a positive whole number")
 end
 
 -- NUL separates fields and records, because it cannot appear in any of them.
