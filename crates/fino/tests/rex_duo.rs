@@ -159,7 +159,7 @@ fn each_report_arrives_once_and_in_order() {
     desk.program(
         "program",
         r#"rex report idle
-while [ ! -e go ]; do sleep 0.05; done
+while [ ! -e go ] || [ ! -e "$REX_STAND_IN/listening" ]; do sleep 0.05; done
 rex report working "" "Reading"
 rex report blocked permission "Allow writing?"
 rex report working "" "Reading"
@@ -222,7 +222,7 @@ fn slow_commands_do_not_reorder_reports() {
     desk.program(
         "program",
         r#"rex report idle
-while [ ! -e go ]; do sleep 0.05; done
+while [ ! -e go ] || [ ! -e "$REX_STAND_IN/listening" ]; do sleep 0.05; done
 for i in 1 2 3; do
 rex report working "" "$i"
 rex report blocked question "$i"
@@ -254,9 +254,13 @@ exit 3"#,
 #[test]
 fn a_report_that_a_look_found_comes_before_the_exit() {
     let desk = Desk::new("0");
-    // The listener starts when a look has read the report.
+    // The look comes after the report, and the listener after the look.
     desk.before_rex(
         r#"case "$1 ${7:-}" in
+new*)
+    stand-in "$@"
+    while [ ! -e "$REX_STAND_IN/reported" ]; do sleep 0.01; done
+    exit ;;
 events*) while [ ! -e "$REX_STAND_IN/looked" ]; do sleep 0.01; done ;;
 *program_status) stand-in "$@"; status=$?; touch "$REX_STAND_IN/looked"; exit $status ;;
 esac"#,
@@ -264,14 +268,47 @@ esac"#,
     desk.program(
         "program",
         r#"rex report done "" "Early"
-while [ ! -e "$REX_STAND_IN/looked" ]; do sleep 0.01; done
-sleep 0.2
+touch "$REX_STAND_IN/reported"
+while [ ! -e "$REX_STAND_IN/listening" ]; do sleep 0.01; done
 exit 4"#,
     );
     let output = desk.script("    session.wait(0, function() return false end)\n    follow(\"exited\")\n    session.detach()");
     assert_eq!(
         output,
         "block:0001\tdone\t\tEarly\tnil\nblock:0001\texited\t\t\t4\n"
+    );
+}
+
+/// The script does other work between calls that do not wait.
+#[test]
+fn a_wait_of_zero_seconds_reads_the_events() {
+    let desk = Desk::new("0");
+    desk.program(
+        "program",
+        r#"while [ ! -e "$REX_STAND_IN/listening" ]; do sleep 0.05; done
+sleep 0.5
+rex report working
+rex report blocked question "Which?"
+rex report working
+rex report done
+exit 3"#,
+    );
+    let output = desk.script(
+        r#"    local process = require("@fino/process")
+    local ended = false
+    while not ended do
+        session.wait(0, function(event)
+            print(event.state, event.exit_code)
+            ended = event.state == "exited"
+            return false
+        end)
+        process.run(ctx, {"sleep", "0.7"})
+    end
+    session.detach()"#,
+    );
+    assert_eq!(
+        output,
+        "working\tnil\nblocked\tnil\nworking\tnil\ndone\tnil\nexited\t3\n"
     );
 }
 

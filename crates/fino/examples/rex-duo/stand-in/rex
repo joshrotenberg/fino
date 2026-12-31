@@ -63,7 +63,9 @@ block)
 events)
     # Rex shows only what happens from now on, and it needs a moment to start.
     sleep "${REX_STAND_IN_DELAY:-0}"
-    exec tail -n 0 -f "$state/events"
+    from=$(($(wc -c <"$state/events") + 1))
+    touch "$state/listening"
+    exec tail -c "+$from" -f "$state/events"
     ;;
 capture) cat "$state/screen-$4" ;;
 kill) echo "$1" >"$state/killed" ;;

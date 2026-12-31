@@ -79,12 +79,21 @@ local function text(value: any): string?
     return if type(value) == "string" and value ~= "" then value else nil
 end
 
--- A time such as 2026-01-01T00:00:00.12Z as a string that sorts by time. The
--- digits of the fraction can have any length.
+-- A time such as 2026-01-01T00:00:00.12Z, or with an offset in place of the Z,
+-- as a string that sorts by time. The fraction can have any number of digits.
 local function sortable(time: any): string
-    local seconds, fraction = string.match(tostring(time), "^([^.Z]+)%.?(%d*)")
-    local digits = fraction or ""
-    return (seconds or "") .. "." .. digits .. string.rep("0", 9 - #digits)
+    local year, month, day, hour, min, sec, rest = string.match(
+        tostring(time), "^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)%.?(.+)$")
+    local fraction, sign, hours, minutes = string.match(rest or "", "^(%d*)([Z+-])(%d*):?(%d*)$")
+    if year == nil or fraction == nil then
+        error(`rex gave a status with an unknown time: {time}`, 0)
+    end
+    local offset = (tonumber(hours) or 0) * 3600 + (tonumber(minutes) or 0) * 60
+    local seconds = os.time({
+        year = tonumber(year) :: number, month = tonumber(month) :: number, day = tonumber(day) :: number,
+        hour = tonumber(hour) :: number, min = tonumber(min) :: number, sec = tonumber(sec) :: number,
+    }) - (if sign == "-" then -offset else offset)
+    return `{seconds}.{fraction}{string.rep("0", 9 - #fraction)}`
 end
 
 local function reported(block: string, record: any): Report
@@ -116,7 +125,8 @@ local function parse(line: string): Report?
     elseif inner.name == "program_status_changed" and text(inner.payload.id) == nil then
         return reported(inner.block_id, inner.payload.record)
     elseif inner.name == "child_exited" then
-        return exited(inner.block_id, inner.payload.exit_code)
+        local code = inner.payload.exit_code
+        return exited(inner.block_id, if type(code) == "number" then code else nil)
     end
     return nil
 end
@@ -229,6 +239,12 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
         end
     end
 
+    -- When to look again. The end of the events is a reason to do it sooner.
+    local function due(): number
+        local usual = checked + CHECK_EVERY
+        return if failure ~= nil then math.min(usual, math.max(checked, failure.since) + GRACE) else usual
+    end
+
     local function deliver(state: Block, report: Report): Event
         state.time = report.time
         state.text = report.text
@@ -289,13 +305,15 @@ local function open(ctx: host.Context, scope: task.Scope, options: Start): Sessi
         end,
         wait = function(seconds: number, accept: (Event) -> boolean): Event?
             local deadline = os.clock() + seconds
+            -- The listener reads what arrived since the last call.
+            scope.wait(TICK)
             while true do
                 local event = take()
                 if event ~= nil then
                     if accept(event) then
                         return event
                     end
-                elseif not stopped and os.clock() - checked >= CHECK_EVERY then
+                elseif not stopped and os.clock() >= due() then
                     look()
                 elseif os.clock() >= deadline then
                     return nil
