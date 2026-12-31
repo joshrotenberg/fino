@@ -285,7 +285,8 @@ pub fn filesystem(
 /// Create a disk-backed `ctx.fs` with byte reads and writes, metadata, file operations,
 /// directory operations, globbing, and scope-owned temporary paths and watches.
 pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
-    let provider = filesystem(lua, |path| fs::read(path))?;
+    let provider = lua.create_table()?;
+    provider.raw_set("read", read::whole_file_reader(lua)?)?;
     provider.raw_set(
         "read_bounded",
         bounded_file_reader(lua, |path| fs::File::open(path))?,
@@ -345,8 +346,8 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|lua, value: Value| {
             let path = path_string(&value, "fs.list")?;
             let failure = |error| path_error("fs.list", &path, error);
-            let entries = lua.create_table()?;
-            for (index, entry) in fs::read_dir(path.as_ref()).map_err(failure)?.enumerate() {
+            let mut found = Vec::new();
+            for entry in fs::read_dir(path.as_ref()).map_err(failure)? {
                 crate::InterruptHandle::check_active()?;
                 let entry = entry.map_err(failure)?;
                 let file_type = entry.file_type().map_err(failure)?;
@@ -356,10 +357,17 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
                         path.as_ref()
                     ))
                 })?;
-                entries.raw_set(
-                    index + 1,
-                    lua.create_table_from([("name", name.as_str()), ("kind", kind(file_type))])?,
-                )?;
+                found.push((name, kind(file_type)));
+            }
+            // By bytes, as Luau compares strings.
+            found.sort_unstable();
+            let (name_key, kind_key) = (lua.create_string("name")?, lua.create_string("kind")?);
+            let entries = lua.create_table_with_capacity(found.len(), 0)?;
+            for (index, (name, kind)) in found.into_iter().enumerate() {
+                let entry = lua.create_table_with_capacity(0, 2)?;
+                entry.raw_set(&name_key, name)?;
+                entry.raw_set(&kind_key, kind)?;
+                entries.raw_set(index + 1, entry)?;
             }
             Ok(entries)
         })?,
