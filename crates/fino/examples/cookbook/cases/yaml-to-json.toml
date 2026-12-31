@@ -3,7 +3,9 @@ job = "Text and data formats"
 [[case]]
 name = "maps, lists and null"
 args = ["ci.yml"]
-stdout_json = '{"name":"demo","released":"2026-01-02","on":["push"],"env":null,"jobs":{"test":{"steps":[{"run":"make\nmake test\n"},{"run":null}]}},"version":"1.10"}'
+stdout = '''
+{"env":null,"jobs":{"test":{"steps":[{"run":"make\nmake test\n"},{"run":null}]}},"name":"demo","on":["push"],"released":"2026-01-02","version":"1.10"}
+'''
 [case.files]
 "ci.yml" = """
 name: demo # comment
@@ -30,7 +32,9 @@ stdout = "null\n"
 name = "warns about an empty list"
 args = ["a.yml"]
 files = { "a.yml" = "jobs:\n  - needs: []\n" }
-stdout_json = '{"jobs":[{"needs":{}}]}'
+stdout = '''
+{"jobs":[{"needs":{}}]}
+'''
 stderr_contains = "warning: jobs.0.needs is empty and is written as {}"
 
 [[case]]

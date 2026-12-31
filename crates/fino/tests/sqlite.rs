@@ -414,8 +414,10 @@ fn offline_replay_uses_one_snapshot_across_batches_and_turns()
             )?;
             for pos in (0..12).rev() {
                 let id = format!("{ordinal}-{pos}");
+                // The text that `json.encode` writes, as in a real journal. The
+                // replay encodes it again, and Luau keeps equal strings once.
                 let payload =
-                    serde_json::json!({"id": id, "type": "commandExecution", "output": body});
+                    serde_json::json!({"id": id, "output": body, "type": "commandExecution"});
                 initial.execute(
                     "INSERT INTO events VALUES (?, ?, ?, 'commandExecution', NULL, ?)",
                     rusqlite::params![turn, id, pos * 2, payload.to_string()],

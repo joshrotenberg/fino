@@ -15,7 +15,7 @@ use rustix::{
 };
 
 use super::{
-    PIPE_CHUNK, Relief, command,
+    DRAIN_CHUNKS, PIPE_CHUNK, Relief, command,
     launch::{Group, Stdio},
     live::{LiveChild, io_error, start, would_retry},
 };
@@ -133,6 +133,16 @@ impl Terminal {
             self.line = None;
         }
     }
+
+    fn discard(&mut self) {
+        let mut buffer = [0; PIPE_CHUNK];
+        // A program that never stops writing must not hold up the caller.
+        for _ in 0..DRAIN_CHUNKS {
+            if !matches!(self.take(&mut buffer), Ok(1..)) {
+                break;
+            }
+        }
+    }
 }
 
 impl Master {
@@ -155,6 +165,7 @@ impl Master {
         match relief {
             Relief::Keep => terminal.keep(UNREAD_LIMIT),
             Relief::KeepRest => terminal.keep_rest(),
+            Relief::Discard => terminal.discard(),
             Relief::HangUp => *slot = None,
         }
     }
@@ -295,7 +306,6 @@ pub(in crate::process) fn spawn_pty(
         Stdio::File(slave.try_clone().map_err(terminal_error)?.into()),
         Stdio::File(slave.into()),
     ];
-    let program = &request.argv[0];
     let watch = Watch::new(&file, Direction::Both);
     let signals = watch.as_ref().map(|it| (it.readable(), it.writable()));
     // The child needs it in place when it is dropped after an error below.
@@ -308,7 +318,7 @@ pub(in crate::process) fn spawn_pty(
         }),
         since_end: None,
     });
-    let mut child = start(&launch, program, streams, Group::Session, OP, interrupt)
+    let mut child = start(&launch, &request, streams, Group::Session, OP, interrupt)
         .inspect_err(|_| *master.0.borrow_mut() = None)?;
     let terminal = master.clone();
     child.terminal = Some(Box::new(move |relief| terminal.relieve(relief)));
@@ -321,4 +331,70 @@ pub(in crate::process) fn spawn_pty(
     result.set_readonly(true);
     handle.attach(child);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A socket stands for the line, so nothing here depends on the platform or
+    /// on the time at which a program ends.
+    fn terminal() -> (Terminal, File) {
+        let (line, program) = std::os::unix::net::UnixStream::pair().unwrap();
+        line.set_nonblocking(true).unwrap();
+        let terminal = Terminal {
+            unread: VecDeque::new(),
+            line: Some(Line {
+                watch: None,
+                file: std::os::fd::OwnedFd::from(line).into(),
+                _held: None,
+            }),
+            since_end: None,
+        };
+        (terminal, std::os::fd::OwnedFd::from(program).into())
+    }
+
+    fn write(program: &mut File, sent: &mut Vec<u8>, count: usize) {
+        let bytes: Vec<u8> = (0..count)
+            .map(|at| ((sent.len() + at) % 251) as u8)
+            .collect();
+        program.write_all(&bytes).unwrap();
+        sent.extend(bytes);
+    }
+
+    #[test]
+    fn a_process_that_goes_on_writing_does_not_keep_an_ended_program() {
+        for reads in [false, true] {
+            let (mut terminal, mut program) = terminal();
+            let (mut sent, mut received) = (Vec::new(), Vec::<u8>::new());
+            let mut buffer = [0; PIPE_CHUNK];
+            // A running program can write any amount.
+            for _ in 0..40 {
+                write(&mut program, &mut sent, 4096);
+                terminal.keep(UNREAD_LIMIT);
+                let count = terminal.read(&mut buffer).unwrap();
+                received.extend(&buffer[..count]);
+            }
+            assert!(terminal.line.is_some());
+
+            let mut rounds = 0;
+            while terminal.line.is_some() {
+                rounds += 1;
+                assert!(rounds <= UNREAD_LIMIT / 4096, "the terminal stays open");
+                write(&mut program, &mut sent, 4096);
+                terminal.keep_rest();
+                if reads {
+                    let count = terminal.read(&mut buffer).unwrap();
+                    received.extend(&buffer[..count]);
+                }
+            }
+            assert!(terminal.line().is_err());
+            // What was there is still read, in order, and then the end.
+            while let Ok(count @ 1..) = terminal.read(&mut buffer) {
+                received.extend(&buffer[..count]);
+            }
+            assert_eq!(terminal.read(&mut buffer).unwrap(), 0);
+            assert!(received == sent, "{} of {}", received.len(), sent.len());
+        }
+    }
 }
