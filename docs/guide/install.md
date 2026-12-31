@@ -9,13 +9,14 @@ The [releases page](https://github.com/joshrotenberg/fino/releases) has an archi
 | macOS 15 or newer, Apple silicon | `fino-0.1.0-macos-arm64.tar.gz` |
 | Linux, x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12 | `fino-0.1.0-linux-x86_64.tar.gz` |
 
-Download the archive and `SHA256SUMS` to one directory. Check the archive, extract it and copy `fino` to a directory on your `PATH`:
+Download the archive and `SHA256SUMS` to one directory. Check the archive, extract it and copy `fino` to a directory on your `PATH`. This uses `~/.local/bin`:
 
 <!-- sample: skip="it needs a downloaded archive" -->
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
 tar -xzf fino-0.1.0-linux-x86_64.tar.gz
+mkdir -p ~/.local/bin
 cp fino-0.1.0-linux-x86_64/fino ~/.local/bin/
 ```
 
