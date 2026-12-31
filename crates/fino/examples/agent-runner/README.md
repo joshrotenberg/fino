@@ -42,7 +42,7 @@ A turn cannot commit. Commit its changes yourself after you read them. The Git m
 
 - **Credential files.** Neither CLI's tools can read `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.netrc`, `~/.npmrc`, the logins of `gh`, `git`, `gcloud`, Azure and others, or the CLIs' own logins. `CREDENTIAL_PATHS` in access.luau is the list. A request that names one of them as a directory is invalid.
 - **Environment.** The CLI starts without variables whose names look like credentials, such as `GITHUB_TOKEN`, `MY_API_KEY` and `SSH_AUTH_SOCK`, and without the ones that name the agent session the runner was called from. It keeps its own login variables: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` for Codex. Its commands do not see those. A login through a cloud provider needs its variables in `keep_env`.
-- **Settings.** With `none`, no hooks, MCP servers, account connectors, rules or instruction files such as `CLAUDE.md` and `AGENTS.md` load, and neither does the model in your settings. An organization's managed settings still apply.
+- **Settings.** With `none`, no hooks, MCP servers, account connectors, rules or instruction files such as `CLAUDE.md` and `AGENTS.md` load, and neither does the model in your settings. Two exceptions: Codex always reads your own `~/.codex/AGENTS.md`, because it has no option against it, and an organization's managed settings still apply.
 
 This is a safer default, not a security boundary. These stay open:
 
@@ -80,7 +80,7 @@ A successful fixture run returns these fields.
 
 | Error code | Meaning |
 | --- | --- |
-| `invalid_request` | An argument or request file is missing, unreadable, larger than 1 MiB, or invalid. Also when `HOME` is not set. |
+| `invalid_request` | An argument or request file is missing, unreadable, larger than 1 MiB, or invalid. Also when `HOME` is not set, or when `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names a missing directory. |
 | `unsupported_version` | Claude Code is older than 2.1.341, or its version could not be read within 10 seconds. |
 | `not_started` | The provider failed before it started the turn. It refused an option or has no working sandbox. Run it by hand to see its message. |
 | `obsolete_timeout_ms` | The request contains `timeout_ms`. Use `timeout` in seconds, even when supplying a fraction. |
