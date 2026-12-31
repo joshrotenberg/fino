@@ -1,7 +1,8 @@
 #!/bin/sh
 # Stand-in for the `rex` commands that rex.luau uses. It is not Rex. It prints
-# the JSON of Rex 1.0.1 and keeps its state in $REX_STAND_IN, one directory for
-# one session. A program under it reports its status with
+# the JSON of Rex 1.0.1, except that the event for an exit follows the
+# documentation. It keeps its state in $REX_STAND_IN, one directory for one
+# session. A program under it reports its status with
 # `rex report STATE [KIND] [MESSAGE]`, where a real one sends OSC 7501.
 set -eu
 state=${REX_STAND_IN:?}
@@ -72,9 +73,18 @@ kill) echo "$1" >"$state/killed" ;;
 report)
     number=$(($(cat "$state/reports-$REX_BLOCK" 2>/dev/null || echo 0) + 1))
     echo "$number" >"$state/reports-$REX_BLOCK"
-    record=$(printf '{"state":"%s","kind":"%s","app":"stand-in","effective_app":"stand-in","msg":"%s","updated_at":"2026-01-01T00:00:00.%06dZ","owner":{"pid":1,"name":"sh"}}' \
-        "$1" "${2:-}" "${3:-}" "$number")
-    echo "$record" >"$state/$REX_BLOCK"
+    record() { # DATE AND HOUR, OFFSET
+        printf '{"state":"%s",' "$state_name"
+        [ -z "$kind" ] || printf '"kind":"%s",' "$kind"
+        printf '"app":"stand-in","effective_app":"stand-in",'
+        [ -z "$message" ] || printf '"msg":"%s",' "$message"
+        printf '"updated_at":"%s:00:00.%06d%s","owner":{"pid":1,"name":"sh"}}' "$1" "$number" "$2"
+    }
+    state_name=$1 kind=${2:-} message=${3:-}
+    # The answer of program_status has the local time.
+    answer=$(record 2025-12-31T16 -08:00)
+    echo "$answer" >"$state/$REX_BLOCK"
+    record=$(record 2026-01-01T00 Z)
     event "$REX_BLOCK" program_status_changed "{\"id\":\"\",\"record\":$record,\"reason\":\"report\"}"
     ;;
 *)

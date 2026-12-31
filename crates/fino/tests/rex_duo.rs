@@ -403,6 +403,42 @@ fn a_listener_that_fails_is_an_error() {
     );
 }
 
+/// The answer of Rex 1.0.1 to `rex block call program_status`.
+#[test]
+fn the_answer_of_rex_is_read() {
+    let desk = Desk::new("0");
+    desk.before_rex(
+        r#"[ "${7:-}" != program_status ] || { cat <<'END'
+{
+  "records": [
+    {
+      "state": "done",
+      "app": "example",
+      "effective_app": "example",
+      "msg": "hello",
+      "updated_at": "2026-01-01T09:30:00.123456-08:00",
+      "owner": {
+        "pid": 1,
+        "name": "sh"
+      }
+    }
+  ]
+}
+END
+exit; }"#,
+    );
+    desk.program("program", "sleep 5");
+    let output = desk.script(
+        r#"    local event = session.wait(20, function(event)
+        return event.state == "done"
+    end)
+    assert(event ~= nil)
+    print(event.block, event.state, event.kind, event.message, event.app)
+    session.close()"#,
+    );
+    assert_eq!(output, "block:0001\tdone\tnil\thello\texample\n");
+}
+
 #[test]
 fn an_unknown_answer_is_an_error() {
     for answer in ["null", "", r#"{"status":[]}"#, r#"{"records":[{"id":""}]}"#] {
