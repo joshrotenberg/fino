@@ -49,6 +49,7 @@ id, title
 ```
 
 - `execute` runs a statement that changes data and returns the number of changed rows. `query` returns `columns` and `rows`, and each row is an array of values.
+- To get the id of a new row, add `RETURNING id` to the `INSERT` and run it with `query`: `db:query("INSERT INTO tasks (title) VALUES (?) RETURNING id", {title}).rows[1][1]`.
 - Pass values as parameters, with a `?` for each. Do not join them into the SQL text.
 - One call runs one statement.
 - SQLite has no boolean type. Store `1` and `0`.
