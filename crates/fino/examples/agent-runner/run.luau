@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 
+local access = require("./access")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -9,9 +10,9 @@ local process = require("@fino/process")
 local task = require("@fino/task")
 
 type Provider = "claude" | "codex"
-type Request = {provider: Provider, prompt: string, timeout: number, cwd: string?, executable: string}
+type Request = access.Access & {provider: Provider, prompt: string, timeout: number, cwd: string?, executable: string}
 type Object = {[string]: unknown}
-type Stream = {text: string, completed: boolean, failed: boolean, reportedError: boolean}
+type Stream = {text: string, started: boolean, completed: boolean, failed: boolean, reportedError: boolean}
 type Result = {provider: unknown, status: "ok" | "timeout" | "error", text: string, exit_code: unknown, error: unknown}
 
 local MAX_RECORD = 1024 * 1024
@@ -32,14 +33,36 @@ local function pathField(value: unknown, message: string): string?
     return value
 end
 
+local FIELDS = {
+    provider = true, prompt = true, cwd = true, executable = true, timeout = true,
+    access = true, network = true, directories = true, keep_env = true, settings = true,
+}
+
+-- An absent field is false or an empty list. null is an error, like any other type.
+local function flag(value: unknown): boolean
+    assert(value == nil or type(value) == "boolean", "expected true or false")
+    return value == true
+end
+
+local function strings(value: unknown, message: string): {string}
+    local result: {string} = {}
+    if value ~= nil then
+        assert(type(value) == "table" and json.is_array(value), message)
+        for _, item in value :: {unknown} do
+            local text = assert(pathField(item, message), message)
+            table.insert(result, text)
+        end
+    end
+    return result
+end
+
 local function readRequest(ctx: host.Context, filename: string): Request?
     local request = assert(object(json.decode(fs.read_bounded(ctx, filename, MAX_RECORD))), "expected a JSON object")
     if request.timeout_ms ~= nil then
         return nil
     end
     for key in request do
-        assert(key == "provider" or key == "prompt" or key == "cwd" or key == "executable" or key == "timeout",
-            "unknown request field")
+        assert(FIELDS[key], "unknown request field")
     end
     local provider, prompt, timeout = request.provider, request.prompt, request.timeout
     assert(provider == "claude" or provider == "codex", "expected claude or codex")
@@ -49,15 +72,26 @@ local function readRequest(ctx: host.Context, filename: string): Request?
     end
     assert(type(timeout) == "number" and timeout >= 0.001 and timeout <= 1800,
         "expected a timeout between 0.001 and 1800 seconds")
+    local mode, settings = request.access or "read", request.settings or "none"
+    assert(mode == "read" or mode == "write", "expected read or write")
+    assert(settings == "none" or settings == "user" or settings == "project", "expected none, user or project")
+    local keep = strings(request.keep_env, "invalid keep_env")
+    for _, name in keep do
+        assert(name:find("^[%a_][%w_]*$"), "invalid keep_env")
+    end
     return {
         provider = provider, prompt = prompt, timeout = timeout,
+        access = mode, network = flag(request.network), settings = settings, keep_env = keep,
+        directories = strings(request.directories, "invalid directories"),
         cwd = pathField(request.cwd, "invalid cwd"),
         executable = pathField(request.executable, "invalid executable") or provider,
     }
 end
 
 local function readClaude(stream: Stream, event: Object): boolean
-    if event.type == "result" then
+    if event.type == "system" and event.subtype == "init" then
+        stream.started = true
+    elseif event.type == "result" then
         if event.is_error == true or (type(event.subtype) == "string" and event.subtype ~= "success") then
             stream.failed = true
         elseif event.is_error == false and event.subtype == "success" and type(event.result) == "string" then
@@ -95,7 +129,9 @@ local function readClaude(stream: Stream, event: Object): boolean
 end
 
 local function readCodex(stream: Stream, event: Object): boolean
-    if event.type == "turn.completed" then
+    if event.type == "turn.started" then
+        stream.started = true
+    elseif event.type == "turn.completed" then
         stream.completed = true
     elseif event.type == "turn.failed" then
         stream.failed = true
@@ -158,12 +194,9 @@ local function readStdout(child: process.Child, scope: task.Scope, readEvent: (O
     end
 end
 
-local function run(ctx: host.Context, request: Request): Result
-    local command = if request.provider == "claude"
-        then {request.executable, "-p", "--output-format", "stream-json", "--verbose"}
-        else {request.executable, "exec", "--json", "-"}
+local function run(ctx: host.Context, request: Request, launch: access.Launch): Result
     local readEvent = if request.provider == "claude" then readClaude else readCodex
-    local stream: Stream = {text = "", completed = false, failed = false, reportedError = false}
+    local stream: Stream = {text = "", started = false, completed = false, failed = false, reportedError = false}
     local result: Result = {provider = request.provider, status = "error", text = "", exit_code = json.null, error = json.null}
     local spawned = false
     local promptSent = false
@@ -172,7 +205,7 @@ local function run(ctx: host.Context, request: Request): Result
 
     local ok, failure = pcall(task.with_timeout, ctx, request.timeout, function()
         task.scope(ctx, function(scope)
-            local child = process.spawn(ctx, scope, command, {cwd = request.cwd})
+            local child = process.spawn(ctx, scope, launch.argv, {cwd = request.cwd, env = launch.env})
             spawned = true
             scope.spawn(function()
                 promptSent = pcall(child.write, request.prompt)
@@ -213,6 +246,8 @@ local function run(ctx: host.Context, request: Request): Result
         end
     elseif outputError then
         result.error = outputError
+    elseif not stream.started and exit and not exit.success then
+        result.error = "not_started"
     elseif stream.failed or (stream.reportedError and not stream.completed) then
         result.error = "provider_failed"
     elseif exit and not exit.success then
@@ -234,8 +269,13 @@ if #argv == 1 then
     local ok, request = pcall(readRequest, ctx, argv[1])
     if ok then
         if request then
-            result = run(ctx, request)
-            launcherStatus = if result.status == "ok" then 0 elseif result.status == "timeout" then 124 else 1
+            local prepared, launch = pcall(access.prepare, ctx, request.provider, request.executable, request.cwd, request)
+            if prepared and launch then
+                result = run(ctx, request, launch)
+                launcherStatus = if result.status == "ok" then 0 elseif result.status == "timeout" then 124 else 1
+            elseif prepared then
+                result.provider, result.error = request.provider, "unsupported_version"
+            end
         else
             result.error = "obsolete_timeout_ms"
         end
