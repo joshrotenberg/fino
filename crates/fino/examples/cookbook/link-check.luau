@@ -5,6 +5,7 @@
 -- Exits with 1 when a link is broken, and 2 for wrong usage.
 -- Usage: fino link-check.luau [--timeout SECONDS] FILE [FILE ...]
 -- Replaces: `grep -ohE 'https?://[^)>" ]+' *.md | sort -u | xargs -n1 curl -fsSIL` (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local http = require("@fino/http")
@@ -13,11 +14,16 @@ local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
-local timeout = if argv[1] == "--timeout" then tonumber(argv[2]) or 0 else 10
-local files = if argv[1] == "--timeout" then table.move(argv, 3, #argv, 1, {}) else argv
-if #files == 0 or not (timeout > 0 and timeout < 2 ^ 53) then
-    process.exit(ctx, 2, "usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]")
+local function seconds(text: string): number
+    local value = tonumber(text) or 0
+    return if value > 0 and value < 2 ^ 53 then value else error(`expected a number of seconds above 0, got '{text}'`, 0)
 end
+local args = cli.parse(ctx, argv, {
+    name = "link-check",
+    arguments = {file = cli.list(cli.string({required = true, help = "Files to read"}))},
+    options = {timeout = cli.custom(seconds, {default = 10, placeholder = "SECONDS", help = "Limit for eight links"})},
+})
+local timeout, files = args.timeout, args.file
 local urls: {string} = {}
 for _, file in files do
     for found in string.gmatch(fs.read(ctx, file), "https?://[^%s%)>|\"'`]+") do

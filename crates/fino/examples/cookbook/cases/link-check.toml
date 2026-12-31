@@ -71,7 +71,7 @@ http = [
 
 [[case]]
 name = "a slow link does not hide the others"
-args = ["--timeout", "1", "a.md"]
+args = ["a.md", "--timeout", "1"]
 files = { "a.md" = "{http}/hangs {http}/gone {http}/fine" }
 status = 1
 stdout = "{http}/hangs: no answer in 1 s\n{http}/gone: status 404\n"
@@ -89,15 +89,15 @@ path = "/fine"
 name = "timeout that is not a number"
 args = ["--timeout", "soon", "a.md"]
 status = 2
-stderr = "usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]\n"
+stderr = "link-check: --timeout: expected a number of seconds above 0, got 'soon'\nusage: link-check [OPTIONS] FILE...\ntry 'link-check --help'\n"
 
 [[case]]
 name = "no files"
 status = 2
-stderr = "usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]\n"
+stderr = "link-check: FILE is required\nusage: link-check [OPTIONS] FILE...\ntry 'link-check --help'\n"
 
 [[case]]
 name = "timeout that is too large"
 args = ["--timeout", "1e19", "a.md"]
 status = 2
-stderr = "usage: link-check.luau [--timeout SECONDS] FILE [FILE ...]\n"
+stderr = "link-check: --timeout: expected a number of seconds above 0, got '1e19'\nusage: link-check [OPTIONS] FILE...\ntry 'link-check --help'\n"

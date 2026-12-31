@@ -6,6 +6,7 @@
 -- A run that is killed can leave a `.fino-copy-dir-*` directory in BACKUPS: delete it by hand.
 -- Usage: fino backup-copy.luau [--prune] SOURCE BACKUPS KEEP [DATE]
 -- Replaces: `cp -a notes "backups/notes-$(date +%F)"; ls -d backups/notes-* | sort -r | tail -n +8 | xargs rm -rf` (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -13,18 +14,21 @@ local path = require("@fino/path")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local prune = argv[1] == "--prune"
-if prune then
-    table.remove(argv, 1)
-end
-if #argv < 3 or #argv > 4 then
-    process.exit(ctx, 2, "usage: backup-copy.luau [--prune] SOURCE BACKUPS KEEP [DATE]")
-end
+local args = cli.parse(ctx, argv, {
+    name = "backup-copy",
+    arguments = {
+        source = cli.string({help = "The directory to copy"}),
+        backups = cli.string({help = "Where the copies are"}),
+        keep = cli.integer({help = "How many copies to keep"}),
+        date = cli.string({optional = true, help = "Date in the name of the copy, today if left out"}),
+    },
+    options = {prune = cli.flag({help = "Delete the older copies"})},
+})
+local prune, backups, keep = args.prune, args.backups, args.keep
 -- Normalized, because fs.copy_dir refuses the slash that a shell completes.
-local source, backups = path.normalize(ctx, argv[1]), argv[2]
-local keep = tonumber(argv[3]) or 0
-if keep < 1 or keep % 1 ~= 0 then
-    process.exit(ctx, 2, `KEEP must be a whole number from 1, not "{argv[3]}"`)
+local source = path.normalize(ctx, args.source)
+if keep < 1 then
+    process.exit(ctx, 2, `KEEP must be a whole number from 1, not {keep}`)
 end
 -- A date that is not in the calendar, such as 2026-13-99, would sort as the newest one.
 local function isDate(text: string): boolean
@@ -32,11 +36,11 @@ local function isDate(text: string): boolean
     local noon = {year = tonumber(year) or 0, month = tonumber(month) or 0, day = tonumber(day) or 0, hour = 12}
     return noon.year >= 1970 and os.date("%Y-%m-%d", os.time(noon :: any)) == text
 end
-local date = argv[4] or os.date("%Y-%m-%d")
+local date = args.date or os.date("%Y-%m-%d")
 if not isDate(date) then
     process.exit(ctx, 2, `DATE must be a day such as 2026-01-31, not "{date}"`)
 end
-local name = path.basename(ctx, source) or process.exit(ctx, 2, `"{argv[1]}" has no name to use for the backup`)
+local name = path.basename(ctx, source) or process.exit(ctx, 2, `"{args.source}" has no name to use for the backup`)
 -- Only names this script writes count as backups. The dates sort as text.
 local found: {string} = {}
 for _, entry in fs.list(ctx, backups) do

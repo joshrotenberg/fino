@@ -12,7 +12,7 @@ new: b.txt
 
 [[case]]
 name = "copies with --write"
-args = ["--write", "site/", "public"]
+args = ["site/", "public", "--write"]
 stdout = """
 new: css{sep}main page.css
 changed: index.html
@@ -171,4 +171,4 @@ stderr_contains = "p.git is a bare Git repository, so nothing was copied"
 name = "usage"
 args = ["--write", "site"]
 status = 2
-stderr = "usage: sync-dir.luau [--write] SOURCE DESTINATION\n"
+stderr = "sync-dir: DESTINATION is required\nusage: sync-dir [OPTIONS] SOURCE DESTINATION\ntry 'sync-dir --help'\n"

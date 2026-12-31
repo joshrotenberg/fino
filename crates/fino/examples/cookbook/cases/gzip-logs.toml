@@ -8,7 +8,7 @@ stdout = "logs{sep}db.log\nlogs{sep}web app.log\n2 files to compress (add --writ
 
 [[case]]
 name = "compresses and removes the originals"
-args = ["--write", "logs"]
+args = ["logs", "--write"]
 stdout_matches = 'logs.empty\.log: 0 -> \d+ bytes\nlogs.web\.log: 8000 -> \d\d bytes'
 changed = ["logs/empty.log.gz", "logs/web.log.gz"]
 gone = ["logs/empty.log", "logs/web.log"]
@@ -101,4 +101,4 @@ gone = ["logs/web.log"]
 name = "usage"
 args = ["--write"]
 status = 2
-stderr = "usage: gzip-logs.luau [--write] DIRECTORY\n"
+stderr = "gzip-logs: DIRECTORY is required\nusage: gzip-logs [OPTIONS] DIRECTORY\ntry 'gzip-logs --help'\n"

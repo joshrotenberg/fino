@@ -6,6 +6,7 @@
 -- Exits with 1 when no file matches, and 2 for wrong usage.
 -- Usage: fino replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW
 -- Replaces: `grep -rlI --exclude-dir=.git --include='*.md' OLD docs | xargs sed -i 's/OLD/NEW/g'` (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -13,11 +14,17 @@ local path = require("@fino/path")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local write = argv[1] == "--write"
-if #argv ~= (if write then 5 else 4) then
-    process.exit(ctx, 2, "usage: replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW")
-end
-local directory, glob, old, new = table.unpack(argv, if write then 2 else 1)
+local args = cli.parse(ctx, argv, {
+    name = "replace-in-files",
+    arguments = {
+        directory = cli.string({help = "Where the files are"}),
+        glob = cli.string({help = "Which files, such as *.md"}),
+        old = cli.string({help = "The text to look for"}),
+        new = cli.string({help = "The text to put there"}),
+    },
+    options = {write = cli.flag({help = "Write the files, not only show the counts"})},
+})
+local write, directory, glob, old, new = args.write, args.directory, args.glob, args.old, args.new
 if old == "" then process.exit(ctx, 2, "OLD must not be empty") end
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
 local function isGit(place: string, levels: number): boolean

@@ -5,6 +5,7 @@
 -- Exits with 1 when a file does not match, and 2 for wrong usage or a list that is missing, empty or damaged.
 -- Usage: fino checksums.luau [--check] DIRECTORY
 -- Replaces: `sha256sum * > SHA256SUMS` and `sha256sum -c SHA256SUMS` (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local hash = require("@fino/hash")
 local host = require("@fino/host")
@@ -12,10 +13,15 @@ local io = require("@fino/io")
 local path = require("@fino/path")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
-local check = argv[1] == "--check"
-local directory = argv[if check then 2 else 1] or process.exit(ctx, 2, "usage: checksums.luau [--check] DIRECTORY")
+
+local args = cli.parse(ctx, argv, {
+    name = "checksums",
+    arguments = {directory = cli.string({help = "The files to list"})},
+    options = {check = cli.flag({help = "Compare the files with the list"})},
+})
+local check = args.check
 -- An empty name adds the separator, so the prefix can be cut from every path below.
-local root = path.join(ctx, path.normalize(ctx, directory), "")
+local root = path.join(ctx, path.normalize(ctx, args.directory), "")
 local list = path.join(ctx, root, "SHA256SUMS")
 
 local LIMIT = 16 * 1024 * 1024 -- of hash.sha256. Reading with it gives an error that names the file.

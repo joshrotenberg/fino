@@ -8,6 +8,7 @@
 -- Exits with 1 when a read-only file was not copied, and 2 for wrong usage.
 -- Usage: fino sync-dir.luau [--write] SOURCE DESTINATION
 -- Replaces: `rsync -rcni --exclude=.git SOURCE/ DESTINATION/`, then again without `-n` (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -15,9 +16,16 @@ local path = require("@fino/path")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local write = argv[1] == "--write"
-if #argv ~= (if write then 3 else 2) then process.exit(ctx, 2, "usage: sync-dir.luau [--write] SOURCE DESTINATION") end
-local source, destination = path.normalize(ctx, argv[#argv - 1]), path.normalize(ctx, argv[#argv])
+local args = cli.parse(ctx, argv, {
+    name = "sync-dir",
+    arguments = {
+        source = cli.string({help = "The directory to copy from"}),
+        destination = cli.string({help = "The directory to copy to"}),
+    },
+    options = {write = cli.flag({help = "Copy the files, not only list them"})},
+})
+local write = args.write
+local source, destination = path.normalize(ctx, args.source), path.normalize(ctx, args.destination)
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
 local function isGit(directory: string, levels: number): boolean
     local ok, head = pcall(fs.metadata, ctx, path.join(ctx, directory, "HEAD"))

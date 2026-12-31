@@ -21,7 +21,7 @@ setup = [
     ["git", "commit", "--quiet", "--allow-empty", "-m", "first"],
     ["git", "branch", "fix/typo"],
 ]
-args = ["--delete", "main"]
+args = ["main", "--delete"]
 stdout = "deleted fix/typo (2026-01-02)\n"
 verify = { run = ["git", "branch", "--format=%(refname:short)"], stdout = "main\n" }
 

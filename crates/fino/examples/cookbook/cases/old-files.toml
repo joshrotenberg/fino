@@ -13,7 +13,7 @@ stdout = """
 
 [[case]]
 name = "deletes with --delete"
-args = ["--delete", "logs", "30"]
+args = ["logs", "30", "--delete"]
 files = { "logs/a.log" = "a", "logs/new.log" = "new" }
 modified = { "logs/a.log" = "2020-05-06T07:08:09Z" }
 stdout = "2020-05-06  logs{sep}a.log\ndeleted 1 files\n"
@@ -31,7 +31,7 @@ args = ["--delete", ".", "30d"]
 files = { "a.log" = "a" }
 modified = { "a.log" = "2020-05-06T07:08:09Z" }
 status = 2
-stderr = "DAYS must be a number from 0, not \"30d\"\n"
+stderr = "old-files: DAYS: expected a number, got '30d'\nusage: old-files [OPTIONS] DIRECTORY DAYS\ntry 'old-files --help'\n"
 
 [[case]]
 name = "file from before 1970"
@@ -70,4 +70,4 @@ stderr = "p.git/objects belongs to Git\n"
 name = "usage"
 args = ["--delete", "logs"]
 status = 2
-stderr = "usage: old-files.luau [--delete] DIRECTORY DAYS\n"
+stderr = "old-files: DAYS is required\nusage: old-files [OPTIONS] DIRECTORY DAYS\ntry 'old-files --help'\n"

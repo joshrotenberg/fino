@@ -13,7 +13,7 @@ nothing changed (add --write)
 
 [[case]]
 name = "rotates with --write"
-args = ["--write", "logs/my app.log", "10"]
+args = ["logs/my app.log", "10", "--write"]
 stdout = """
 delete logs/my app.log.11
 delete logs/my app.log.10
@@ -60,7 +60,7 @@ stderr = "app.log is not a file\n"
 name = "keep nothing"
 args = ["--write", "app.log", "0"]
 status = 2
-stderr = "KEEP must be a whole number from 1 to 99, not \"0\"\n"
+stderr = "KEEP must be a whole number from 1 to 99, not 0\n"
 
 [[case]]
 name = "directory in the place of an old log"
@@ -74,9 +74,9 @@ name = "keep in another notation"
 args = ["--write", "app.log", "0x2"]
 files = { "app.log" = "now" }
 status = 2
-stderr = "KEEP must be a whole number from 1 to 99, not \"0x2\"\n"
+stderr = "log-rotate: KEEP: expected a whole number, got '0x2'\nusage: log-rotate [OPTIONS] FILE KEEP\ntry 'log-rotate --help'\n"
 
 [[case]]
 name = "usage"
 status = 2
-stderr = "usage: log-rotate.luau [--write] FILE KEEP\n"
+stderr = "log-rotate: FILE is required\nusage: log-rotate [OPTIONS] FILE KEEP\ntry 'log-rotate --help'\n"

@@ -17,7 +17,7 @@ stdout = """
 
 [[case]]
 name = "deletes with --delete"
-args = ["--delete", "work"]
+args = ["work", "--delete"]
 stdout = """
            2  work{sep}api{sep}target
 deleted 1 directories
@@ -68,10 +68,10 @@ name = "two directories"
 args = ["--delete", "a", "b"]
 files = { "a/target/x" = "1", "b/target/x" = "1" }
 status = 2
-stderr = "usage: clean-build-dirs.luau [--delete] DIRECTORY\n"
+stderr = "clean-build-dirs: unexpected argument 'b'\nusage: clean-build-dirs [OPTIONS] DIRECTORY\ntry 'clean-build-dirs --help'\n"
 
 [[case]]
 name = "usage"
 args = ["--delete"]
 status = 2
-stderr = "usage: clean-build-dirs.luau [--delete] DIRECTORY\n"
+stderr = "clean-build-dirs: DIRECTORY is required\nusage: clean-build-dirs [OPTIONS] DIRECTORY\ntry 'clean-build-dirs --help'\n"

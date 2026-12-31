@@ -227,7 +227,7 @@ type Settings = {
 type Kind = "string" | "number" | "integer" | "flag" | "choice" | "custom" | "list"
 type Made = {
     kind: Kind, settings: Settings, order: number,
-    choices: {[string]: string}?, parse: ((text: string) -> any)?, item: Made?,
+    choices: {[string]: string}?, read: ((text: string) -> any)?, item: Made?,
 }
 type Entry = {name: string, label: string, placeholder: string, param: Made}
 type Child = {name: string, word: string, order: number, command: Command}
@@ -338,12 +338,12 @@ local function choice<Choices, Settings>(
     return result
 end
 
-local function custom<T, Settings>(parse: (text: string) -> T, settings: Settings): Param<T, Presence<Settings, T>>
+local function custom<T, Settings>(read: (text: string) -> T, settings: Settings): Param<T, Presence<Settings, T>>
     local result = param("custom", "custom", settings)
-    if type(parse) ~= "function" then
-        error(`cli.custom: expected a function that reads the text, got {type(parse)}`, 2)
+    if type(read) ~= "function" then
+        error(`cli.custom: expected a function that reads the text, got {type(read)}`, 2)
     end
-    made[result].parse = parse
+    made[result].read = read
     return result
 end
 
@@ -619,7 +619,7 @@ local function convert(item: Made, text: string): (boolean, any)
             return false, `expected {table.concat(names(choices), ", ")}, got '{text}'`
         end
     elseif item.kind == "custom" then
-        local ok, value = pcall(item.parse :: (string) -> any, text)
+        local ok, value = pcall(item.read :: (string) -> any, text)
         if ok and value == nil then
             error("the function given to cli.custom returned nil. To refuse a value, call error(message, 0)", 0)
         end
@@ -630,7 +630,7 @@ end
 
 type Outcome = {kind: "args", args: {[string]: any}} | {kind: "help", text: string} | {kind: "error", message: string}
 
-local function read(argv: {string}, index: number, spec: Command, path: string, environment: (string) -> string?): Outcome
+local function read_line(argv: {string}, index: number, spec: Command, path: string, environment: (string) -> string?): Outcome
     local result: {[string]: any} = {}
     local function fail(message: string): Outcome
         return {kind = "error", message = `{message}\n{usage(path, spec)}\ntry '{path} --help'`}
@@ -708,7 +708,7 @@ local function read(argv: {string}, index: number, spec: Command, path: string, 
             elseif spec.commands then
                 for _, child in spec.commands do
                     if child.word == token then
-                        local inner = read(argv, index + 1, child.command, `{path} {token}`, environment)
+                        local inner = read_line(argv, index + 1, child.command, `{path} {token}`, environment)
                         if inner.kind ~= "args" then
                             return inner
                         end
@@ -782,7 +782,7 @@ local function start(func: string, argv: any, spec: any, environment: (string) -
     if not ok then
         error(`cli.{func}: {compiled}`, 3)
     end
-    return read(argv, 1, compiled :: any, spec.name, environment)
+    return read_line(argv, 1, compiled :: any, spec.name, environment)
 end
 
 local function try_parse<Spec>(argv: {string}, spec: Spec, environment: {[string]: string}?): Parsed<LineArgs<Spec>>

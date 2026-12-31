@@ -20,7 +20,7 @@ old: backups/my notes-2026-01-01 (add --prune)
 
 [[case]]
 name = "deletes old backups and nothing else with --prune"
-args = ["--prune", "notes/", "backups", "1", "2026-01-03"]
+args = ["notes/", "backups", "1", "2026-01-03", "--prune"]
 stdout = """
 copied notes to backups/notes-2026-01-03
 deleted backups/notes-2026-01-01
@@ -63,7 +63,7 @@ stderr = "\".\" has no name to use for the backup\n"
 name = "keep nothing"
 args = ["--prune", "notes", "backups", "0"]
 status = 2
-stderr = "KEEP must be a whole number from 1, not \"0\"\n"
+stderr = "KEEP must be a whole number from 1, not 0\n"
 
 [[case]]
 name = "date in another format"

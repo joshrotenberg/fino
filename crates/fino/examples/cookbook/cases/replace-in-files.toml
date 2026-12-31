@@ -16,7 +16,7 @@ docs{sep}guide{sep}b c.md: 1
 
 [[case]]
 name = "replaces with --write and takes the text as it is"
-args = ["--write", "src", "*.txt", "v1.0 (%d)", "%1 $& v2"]
+args = ["src", "*.txt", "v1.0 (%d)", "%1 $& v2", "--write"]
 files = { "src/a.txt" = "v1.0 (%d)\r\nv1x0 (%d)\nend: v1.0 (%d)", "src/b.txt" = "none" }
 stdout = "src{sep}a.txt: 2\nreplaced 2 in 1 files\n"
 after = { "src/a.txt" = "%1 $& v2\r\nv1x0 (%d)\nend: %1 $& v2" }
@@ -94,4 +94,4 @@ stderr_contains = "only the 0 files above were changed"
 name = "usage"
 args = ["--write", "src", "*.txt", "a"]
 status = 2
-stderr = "usage: replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW\n"
+stderr = "replace-in-files: NEW is required\nusage: replace-in-files [OPTIONS] DIRECTORY GLOB OLD NEW\ntry 'replace-in-files --help'\n"
