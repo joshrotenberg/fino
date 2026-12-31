@@ -12,7 +12,7 @@ Batches, which are arrays of messages, are not supported.
 
 ## encode
 
-Returns `message` as one line of JSON text, without a line break at the end. Set `jsonrpc = "2.0"` yourself. The order of the keys is not specified.
+Returns `message` as one line of JSON text, without a line break at the end. Set `jsonrpc = "2.0"` yourself. The keys are sorted, as `json.encode` sorts them.
 
 Raises `Invalid Request (-32600)` when the message does not follow the rules:
 

@@ -4,7 +4,9 @@ job = "Text and data formats"
 name = "one object for each row"
 args = ["items.csv"]
 files = { "items.csv" = "name,price\r\n\"Tea, green\",4.50\r\n\r\nmug,\r\n" }
-stdout_json = '[{"name":"Tea, green","price":"4.50"},{"name":"mug","price":""}]'
+stdout = '''
+[{"name":"Tea, green","price":"4.50"},{"name":"mug","price":""}]
+'''
 
 [[case]]
 name = "header only"
