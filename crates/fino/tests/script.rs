@@ -598,3 +598,72 @@ fn an_unmarked_script_receives_values_in_both_executable_formats() {
         fs::remove_file(app).unwrap();
     }
 }
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[test]
+fn an_executable_loads_and_fails_like_its_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    // `main` loads the file that is running, this time as a module.
+    fs::write(
+        dir.join("again.luau"),
+        format!("{VALUES}return {{main = function() require('./back').load() end}}"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("back.luau"),
+        "return {load = function() return require('./again') end}",
+    )
+    .unwrap();
+    fs::write(dir.join("cycle.luau"), "require('./cycle_back')").unwrap();
+    fs::write(dir.join("cycle_back.luau"), "return require('./cycle')").unwrap();
+    fs::write(
+        dir.join("fails.luau"),
+        "local function inner()\n    error('stop')\nend\ninner()\nprint('after')",
+    )
+    .unwrap();
+    let check = |program: &Path, prefix: &str| {
+        let run_file = |name: &str| {
+            if prefix.is_empty() {
+                run_plain(program, dir, &[&format!("{name}.luau"), "x"], b"")
+            } else {
+                let app = format!("{prefix}{name}{}", std::env::consts::EXE_SUFFIX);
+                run_plain(&dir.join(app), dir, &["x"], b"")
+            }
+        };
+        assert_output(&run_file("again"), b"2\ttable\tx\n0\tnil\tnone\n");
+        for (name, texts) in [
+            ("cycle", &["cyclic import: "][..]),
+            // The traceback names every line that led to the error.
+            (
+                "fails",
+                &[
+                    "fails.luau:2: stop",
+                    "fails.luau:2: in function 'inner'",
+                    "fails.luau:4: in function",
+                ],
+            ),
+        ] {
+            let output = run_file(name);
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            for text in texts {
+                assert!(error.contains(text), "{text:?} is not in {error}");
+            }
+        }
+    };
+    check(fino(), "");
+    for (prefix, flags) in [("source-", &[][..]), ("bytecode-", &["--bytecode"])] {
+        for name in ["again", "cycle", "fails"] {
+            let app = format!("{prefix}{name}{}", std::env::consts::EXE_SUFFIX);
+            let file = format!("{name}.luau");
+            let args = [&["build"][..], flags, &[&file, "-o", &app]].concat();
+            assert_output(&run(fino(), dir, &args, b""), b"");
+        }
+        check(fino(), prefix);
+    }
+}

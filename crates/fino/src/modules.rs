@@ -573,8 +573,10 @@ pub(crate) fn load_inline(
 }
 
 /// Load an entry file. With `run_args`, the runner is about to run this file:
-/// an unmarked Luau chunk gets them as its `...`. Without them the file is a
-/// module like any other, and its chunk gets nothing.
+/// an unmarked Luau chunk runs with them as its `...`, whatever is cached, and
+/// its result stays out of the cache. A later `require` gets the module that
+/// earlier ones got, or a new one. Without `run_args`, or with a `.lua` file,
+/// the file is a module like any other, and its chunk gets nothing.
 pub(crate) fn prepare_entry(
     lua: &Lua,
     path: &Path,
@@ -584,16 +586,15 @@ pub(crate) fn prepare_entry(
     let files = SourceFiles::for_vm(lua, id.as_ref())?;
     let key = files.cache_key(&id);
     let mut entry_source = None;
+    let mut run_args = run_args;
     let luau = id.as_ref().extension().is_some_and(|ext| ext == "luau");
     if luau {
         let cache = ModuleCache::for_vm(lua)?;
         {
-            let mut state = cache.borrow_mut::<ModuleCache>()?;
-            if run_args.is_some() && state.values.get(&key).is_some_and(Value::is_nil) {
-                // Two project tasks can name one plain script. Each runs it.
-                state.values.remove(&key);
-            }
-            if let Some(module) = state.values.get(&key) {
+            let state = cache.borrow::<ModuleCache>()?;
+            if run_args.is_none()
+                && let Some(module) = state.values.get(&key)
+            {
                 return Ok(PreparedEntry::Export {
                     value: module.clone(),
                     luau,
@@ -612,9 +613,11 @@ pub(crate) fn prepare_entry(
                 print_result: source.prints_result(),
             });
         }
-        entry_source = Some((source, run_args.unwrap_or_default()));
+        entry_source = Some(source);
+    } else {
+        run_args = None;
     }
-    let value = eval_module(lua, &id, &files, entry_source)?;
+    let value = eval_module(lua, &id, &files, entry_source, run_args)?;
     Ok(PreparedEntry::Export { value, luau })
 }
 
@@ -630,21 +633,25 @@ pub(crate) fn eval_with_sources(
     id: &ModuleId,
     files: &SourceFiles,
 ) -> mlua::Result<Value> {
-    eval_module(lua, id, files, None)
+    eval_module(lua, id, files, None, None)
 }
 
+/// With `run_args` the chunk runs as a script, so the cache is not used.
 fn eval_module(
     lua: &Lua,
     id: &ModuleId,
     files: &SourceFiles,
-    entry: Option<(Arc<ModuleSource>, MultiValue)>,
+    entry_source: Option<Arc<ModuleSource>>,
+    run_args: Option<MultiValue>,
 ) -> mlua::Result<Value> {
     let path = id.as_ref();
     let key = files.cache_key(id);
     let cache = ModuleCache::for_vm(lua)?;
     {
         let mut state = cache.borrow_mut::<ModuleCache>()?;
-        if let Some(value) = state.values.get(&key) {
+        if run_args.is_none()
+            && let Some(value) = state.values.get(&key)
+        {
             return Ok(value.clone());
         }
         if let Some(error) = cycle(&state.active, &key) {
@@ -653,10 +660,8 @@ fn eval_module(
         state.active.push(key.clone());
     }
     let _loading = Loading(&cache);
-    let (source, args) = match entry {
-        Some((source, args)) => (Ok(source), args),
-        None => (files.read(id), MultiValue::new()),
-    };
+    let is_run = run_args.is_some();
+    let source = entry_source.map_or_else(|| files.read(id), Ok);
     crate::InterruptHandle::check_active()?;
     let source = source.map_err(Error::runtime)?;
     let export = if let Some(native) = id.native() {
@@ -671,7 +676,7 @@ fn eval_module(
                 .flatten();
             source.function(lua, id, files)?
         };
-        let mut values: MultiValue = function.call(args)?;
+        let mut values: MultiValue = function.call(run_args.unwrap_or_default())?;
         if values.len() > 1 {
             return Err(Error::runtime(format!(
                 "{}: module must return a single export",
@@ -680,10 +685,12 @@ fn eval_module(
         }
         values.pop_front().unwrap_or(Value::Nil)
     };
-    cache
-        .borrow_mut::<ModuleCache>()?
-        .values
-        .insert(key, export.clone());
+    if !is_run {
+        cache
+            .borrow_mut::<ModuleCache>()?
+            .values
+            .insert(key, export.clone());
+    }
     Ok(export)
 }
 

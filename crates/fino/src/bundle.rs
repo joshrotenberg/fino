@@ -5,7 +5,7 @@ use std::{
 };
 
 use mlua::{
-    Error, Function, IntoLuaMulti, Lua, Table, Value,
+    Error, Function, IntoLuaMulti, Lua, MultiValue, Table, Value,
     chunk::{ChunkMode, Compiler},
 };
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ const MAGIC: &[u8; 8] = b"FINOAPP\x01";
 const LOADER: &str = r#"
 local pack, concat, pcall, error, tostring = table.pack, table.concat, pcall, error, tostring
 local stack = {}
-local function loadModule(module, ...)
+local function loadModule(module)
     if module.loaded then return module.value end
     if module.loading then
         local chain = concat(stack, " -> ", module.loading, #stack)
@@ -40,7 +40,7 @@ local function loadModule(module, ...)
     end
     stack[#stack + 1] = module.name
     module.loading = #stack
-    local results = pack(pcall(chunk, ...))
+    local results = pack(pcall(chunk))
     stack[#stack] = nil
     module.loading = nil
     if not results[1] then error(results[2], 0) end
@@ -50,6 +50,16 @@ local function loadModule(module, ...)
     return module.value
 end
 
+-- Run the entry as a script. Its result is not the module that a later require
+-- gets. An error ends the program, so it passes through with its traceback.
+local function runEntry(module, ...)
+    stack[1], module.loading = module.name, 1
+    local results = pack(module.chunk(...))
+    stack[1], module.loading = nil, nil
+    if results.n > 1 then error(module.name .. ": module must return a single export", 2) end
+    return results[1]
+end
+
 local function makeRequire(imports)
     return function(spec)
         local module = imports[spec]
@@ -57,7 +67,7 @@ local function makeRequire(imports)
         return loadModule(module)
     end
 end
-return makeRequire, loadModule
+return makeRequire, loadModule, runEntry
 "#;
 
 #[derive(Serialize, Deserialize)]
@@ -157,7 +167,7 @@ impl<'a> SourceBundle<'a> {
                 "expected a module entry in the Fino source bundle",
             ));
         }
-        loaded_module(load_parsed(lua, self.manifest, self.chunks, ())?.into_loaded(lua)?)
+        loaded_module(load_parsed(lua, self.manifest, self.chunks, None)?.into_loaded(lua)?)
     }
 }
 
@@ -405,7 +415,7 @@ fn loaded_module(loaded: LoadedEntry) -> mlua::Result<LoadedBundle> {
 /// `build`, obtained from a trusted executable image.
 pub unsafe fn load_entry(lua: &Lua, payload: &[u8]) -> mlua::Result<LoadedEntry> {
     let (manifest, bytes) = split_payload(payload)?;
-    load_parsed(lua, manifest, bytes, ())?.into_loaded(lua)
+    load_parsed(lua, manifest, bytes, None)?.into_loaded(lua)
 }
 
 /// Load a direct CLI entry from a standalone bundle. An unmarked Luau chunk
@@ -423,7 +433,8 @@ pub unsafe fn load_entry_for_run(
     argv: &Table,
 ) -> mlua::Result<(String, Option<LoadedFile>, Table)> {
     let (manifest, bytes) = split_payload(payload)?;
-    let parsed = load_parsed(lua, manifest, bytes, (ctx, argv))?;
+    let args = (ctx, argv).into_lua_multi(lua)?;
+    let parsed = load_parsed(lua, manifest, bytes, Some(args))?;
     let entry = parsed.entry.for_run(Path::new(&parsed.name))?;
     let environment = modules::environment_with_require(lua, parsed.require)?;
     Ok((parsed.name, entry, environment))
@@ -440,12 +451,12 @@ fn split_payload(payload: &[u8]) -> mlua::Result<(Manifest, &[u8])> {
     Ok((manifest, bytes))
 }
 
-/// `run_args` are the `...` of an unmarked Luau entry.
+/// With `run_args`, an unmarked Luau entry runs with them as its `...`.
 fn load_parsed(
     lua: &Lua,
     manifest: Manifest,
     mut bytes: &[u8],
-    run_args: impl IntoLuaMulti,
+    run_args: Option<MultiValue>,
 ) -> mlua::Result<ParsedEntry> {
     let namespaces = crate::Namespaces::for_vm(lua);
     for module in &manifest.modules {
@@ -459,7 +470,7 @@ fn load_parsed(
     let (mode, support) = loader_chunk(manifest.bytecode_abi.as_deref(), loader)?;
     let support_environment = modules::empty_environment(lua)?;
     stdlib::mark_environment(lua, &support_environment)?;
-    let (make_require, load_module): (Function, Function) = lua
+    let (make_require, load_module, run_entry): (Function, Function, Function) = lua
         .load(support)
         .set_mode(mode)
         .set_name("=Fino bundle loader")
@@ -548,15 +559,14 @@ fn load_parsed(
         let luau = Path::new(&entry_name)
             .extension()
             .is_some_and(|ext| ext == "luau");
-        let mut args = run_args.into_lua_multi(lua)?;
-        if !luau {
-            args.clear();
-        }
-        args.push_front(Value::Table(records[0].clone()));
-        PreparedEntry::Export {
-            value: load_module.call(args)?,
-            luau,
-        }
+        let value = match run_args {
+            Some(mut args) if luau => {
+                args.push_front(Value::Table(records[0].clone()));
+                run_entry.call(args)?
+            }
+            _ => load_module.call(&records[0])?,
+        };
+        PreparedEntry::Export { value, luau }
     };
     Ok(ParsedEntry {
         name: entry_name,

@@ -6,8 +6,8 @@ The `.luau` file that `fino FILE` runs is a script and gets the two values. So d
 
 Two optional first lines change what a script may return. Without them it returns nothing, `nil` or a table with a `main` function:
 
-- With the line `-- fino: script`, the script can return any value, and no other file can load it with `require`. Only a `#!` line, blank lines and lines that start with `--!`, such as `--!strict`, may come before it. After any other line it has no effect.
-- With `#!/usr/bin/env fino`, or another `#!` line, as the very first line, the script can also return any value. A direct run prints the first one, unless that is `nil`. `fino -e CODE` works in the same way.
+- With the line `-- fino: script`, the script can return any value, and no other file can load it with `require`. `fino task FILE NAME` refuses it as well. Only a `#!` line, blank lines and lines that start with `--!`, such as `--!strict`, may come before it. After any other line it has no effect.
+- With `#!/usr/bin/env fino`, or another `#!` line, as the very first line, the same applies: any return value, no `require` and no `fino task FILE NAME`. A direct run prints the first one, unless that is `nil`. `fino -e CODE` works in the same way.
 
 Files that a script loads with `require`, and every `.lua` file, are modules. Their `...` is empty, so `ctx` is `nil`, and the first module function that gets it raises an error such as `fs.read: the first argument must be the script context (ctx), got nil`. `fino check` does not report this. Pass `ctx` to the functions of a module, with the type `host.Context`.
 

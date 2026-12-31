@@ -34,6 +34,7 @@ A file is the script in these cases:
 | A [project task](tasks.md) with a `file` and no `task` key | `ctx` and the arguments of the task |
 | The entry file of an [executable](build.md), in either format | `ctx` and the arguments of the executable |
 | `fino -e SOURCE` | `ctx` and the arguments after the source |
+| `fino debug --stdio` | `ctx` and the `args` of the launch request |
 | `require`, `fino task FILE NAME`, a project task with a `task` key, `fino test` | Nothing. The file is a module |
 
 A `.lua` file is always a module, so its `...` is empty.
@@ -41,6 +42,8 @@ A `.lua` file is always a module, so its `...` is empty.
 The type checker gives `...` the type `any`, so it does not see a mistake in the use of `ctx` or `argv`. Pass `...` to `host.arguments` from `@fino/host` to get both values with their types. The longer examples in this book do that.
 
 A script returns nothing, a single `nil`, or a [table with a `main` function](#split-a-script-into-modules). Any other result is an error.
+
+A run and a `require` of the same file are separate. Each run starts the file again with its own values, and `require` gets the module, which loads without values and only once.
 
 ## Mark a file as a script
 
@@ -51,6 +54,8 @@ A script returns nothing, a single `nil`, or a [table with a `main` function](#s
 - `fino task FILE NAME` fails before the file runs.
 - The [debugger](../debugger-workflow.md) can stop at a breakpoint while the file runs. Without the marker it can stop only in a `main` function and in what `main` calls.
 - A [Rust host](embedding.md#run-a-script-from-rust) gets the file as a script that it calls with its own context.
+
+A `#!` line at the start of the file does the same, also for `require` and `fino task FILE NAME`. A direct run then prints the first returned value, unless it is `nil`.
 
 Only a `#!` line and Luau directives such as `--!strict` and `--!native` can come before the marker. After any other comment or code it has no effect.
 
