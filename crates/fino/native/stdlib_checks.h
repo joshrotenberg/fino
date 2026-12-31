@@ -310,6 +310,35 @@ struct StandardChecks : Luau::AstVisitor
                 mutableModules.insert(table->definitionModuleName);
     }
 
+    // The type functions of a standard module, such as `@fino/cli`, report the
+    // mistakes they find in a call as strings that each start with '\1', in a
+    // property of the call's result or of one branch of it.
+    void reportProblems(const Luau::AstExprCall* call, Luau::TypeId type, size_t depth)
+    {
+        type = Luau::follow(type);
+        if (auto* alternatives = Luau::get<Luau::UnionType>(type))
+        {
+            for (const Luau::TypeId& arm : alternatives->options)
+                reportProblems(call, arm, depth);
+        }
+        else if (auto* table = Luau::get<Luau::TableType>(type); table && depth > 0)
+        {
+            for (const auto& [_, property] : table->props)
+                if (property.readTy)
+                    reportProblems(call, *property.readTy, depth - 1);
+        }
+        else if (auto* text = Luau::get<Luau::StringSingleton>(Luau::get<Luau::SingletonType>(type)); text && !text->value.empty() && text->value.front() == '\1')
+        {
+            for (std::string_view rest = text->value; !rest.empty();)
+            {
+                rest.remove_prefix(1);
+                const auto problem = rest.substr(0, rest.find('\1'));
+                rest.remove_prefix(problem.size());
+                findings.push_back({std::nullopt, call->location, std::string(problem)});
+            }
+        }
+    }
+
     bool visit(Luau::AstExprCall* call) override
     {
         // A function can mutate a module table passed to it, as rawset does.
@@ -323,6 +352,15 @@ struct StandardChecks : Luau::AstVisitor
         const auto* callee = module.astTypes.find(call->func);
         if (!callee || !Luau::get<Luau::FunctionType>(Luau::follow(*callee)))
             return true;
+        const auto& called = Luau::get<Luau::FunctionType>(Luau::follow(*callee))->definition;
+        if (called && called->definitionModuleName && standard.count(*called->definitionModuleName))
+        {
+            // The last call in a list of values has a pack of results.
+            const auto* pack = module.astTypePacks.find(call);
+            const auto* single = module.astTypes.find(call);
+            if (const auto result = pack ? Luau::first(*pack) : single ? std::optional(*single) : std::nullopt)
+                reportProblems(call, *result, 2);
+        }
         const auto* type = module.astOriginalCallTypes.find(call->func);
         const auto* function = type ? Luau::get<Luau::FunctionType>(Luau::follow(*type)) : nullptr;
         if (!function || !function->definition || !function->definition->definitionModuleName)
