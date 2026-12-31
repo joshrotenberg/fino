@@ -132,8 +132,8 @@ fn conversion_preserves_keys_and_checks_numeric_and_input_limits() -> mlua::Resu
     for (input, message) in [
         (lua.create_string([0xff])?, "valid UTF-8"),
         (
-            lua.create_string(vec![b' '; 16 * 1024 * 1024 + 1])?,
-            "exceeds 16 MiB",
+            lua.create_string(vec![b' '; 4 * 1024 * 1024 + 1])?,
+            "exceeds 4 MiB",
         ),
     ] {
         assert!(
@@ -142,6 +142,36 @@ fn conversion_preserves_keys_and_checks_numeric_and_input_limits() -> mlua::Resu
                 .unwrap_err()
                 .to_string()
                 .contains(message)
+        );
+    }
+    // Each item is two tables, or two arrays, next to the outer array.
+    for item in ["{a.b=0},", "[[]],", "{a={}},"] {
+        let source = |items| format!("a=[{}]", item.repeat(items));
+        assert_eq!(
+            decode
+                .call::<Table>(source(124_999))?
+                .raw_get::<Table>("a")?
+                .raw_len(),
+            124_999
+        );
+        let error = decode
+            .call::<Table>(source(125_000))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("line 1, column ")
+                && error.contains("document has more than 250000 tables and arrays"),
+            "{error}"
+        );
+    }
+    for source in [
+        "[[a]]\n[[a.b]]\n".repeat(83_334),
+        "[a.b.c]\n".repeat(83_334),
+    ] {
+        let error = decode.call::<Table>(source).unwrap_err().to_string();
+        assert!(
+            error.contains("line ") && error.contains("tables and arrays"),
+            "{error}"
         );
     }
     assert!(
@@ -262,10 +292,7 @@ fn encoder_rejects_invalid_shapes_and_stays_usable_after_errors() -> mlua::Resul
             "local x = {}; local t = x; for _ = 1,65 do t.v = {}; t = t.v end; return x",
             "64 levels",
         ),
-        (
-            "return {bytes = string.rep('a', 16 * 1024 * 1024)}",
-            "16 MiB",
-        ),
+        ("return {bytes = string.rep('a', 4 * 1024 * 1024)}", "4 MiB"),
     ] {
         let table: Table = lua.load(source).eval()?;
         let err = encode.call::<String>(table).unwrap_err().to_string();
@@ -304,12 +331,12 @@ fn encoder_rejects_invalid_shapes_and_stays_usable_after_errors() -> mlua::Resul
         );
     }
     // The byte budget wins before UTF-8 validation or TOML formatting.
-    let oversized = lua.create_string(vec![0xff; 16 * 1024 * 1024 + 1])?;
+    let oversized = lua.create_string(vec![0xff; 4 * 1024 * 1024 + 1])?;
     let long_key = lua.create_table_from([(oversized.clone(), true)])?;
     let long_value = lua.create_table_from([("value", oversized)])?;
     for table in [long_key, long_value] {
         let error = encode.call::<String>(table).unwrap_err().to_string();
-        assert!(error.contains("16 MiB"), "{error}");
+        assert!(error.contains("4 MiB"), "{error}");
     }
     let date: Function = api.raw_get("datetime")?;
     for bad in ["1979-02-30", "1979-05-27\nx = 1", "3.5"] {

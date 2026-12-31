@@ -67,6 +67,9 @@ pub use namespaces::{Namespaces, install_lune_fs, install_lune_process};
 pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
 pub use process::ProcessError;
+#[cfg(unix)]
+#[doc(hidden)]
+pub use process::child_guard;
 pub use repl::{Repl, ReplInput};
 pub use scoped_call::call;
 #[doc(hidden)]
