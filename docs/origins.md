@@ -7,13 +7,13 @@ This page lists what ships in the `fino` binary or builds it: where each part co
 - **Rust crates:** the Luau VM, SQLite, TLS, and the parsers behind most data formats.
 - **Lune and Lute:** Fino follows some of their names and behavior. Neither is a dependency.
 
-The **Plan** columns are proposals, not promises. A row that links an issue follows a decision recorded there.
+The **Plan** columns are proposals, not promises.
 
 | Plan | Meaning |
 | --- | --- |
 | Stays | No change of place, name or language |
 | Name stays for now | The name can still change, and so can the implementation |
-| Moves | Leaves the runtime, or stops being importable by scripts |
+| Moves | Goes to another repository, or stops being importable by scripts |
 
 ## Names
 
@@ -39,7 +39,6 @@ Two more rules are proposed:
 
 | Module | Written in | Built on | Why it ships | Plan |
 | --- | --- | --- | --- | --- |
-| `@fino/agent` | Luau | | Types for programs that supply a coding agent. Fino supplies none | Moves to the agent runner, [#292](https://github.com/joshrotenberg/fino/issues/292) |
 | `@fino/array` | Luau | | Map, filter, group and sort | Stays |
 | `@fino/base64` | Rust | `base64` | The crate covers the edge cases | Stays |
 | `@fino/csv` | Rust | `csv` | The crate covers the edge cases | Stays |
@@ -130,7 +129,7 @@ These are the direct dependencies in [`crates/fino/Cargo.toml`](../crates/fino/C
 
 | Path | Comes from | Why it is here | Plan |
 | --- | --- | --- | --- |
-| [`lib/lua-wrapper-host`](../lib/lua-wrapper-host) | Written for Fino. It answers to the names `luv` and `dkjson`, which the Codex and Claude Lua wrappers import, and contains neither library. It also stands in for their standard input modules | Runs those two wrappers on Fino | Moves to the wrappers, [#292](https://github.com/joshrotenberg/fino/issues/292) |
+| [`lib/lua-wrapper-host`](../lib/lua-wrapper-host) | Written for Fino. It answers to the names `luv` and `dkjson`, which the Codex and Claude Lua wrappers import, and contains neither library. It also stands in for their standard input modules | Runs those two wrappers on Fino | Moves to the repositories of the wrappers |
 
 ## How a plan is chosen
 
