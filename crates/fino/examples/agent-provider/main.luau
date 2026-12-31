@@ -1,5 +1,5 @@
 --!strict
-local agent = require("@fino/agent")
+local agent = require("../agent-runner/agent")
 local mock = require("./mock")
 
 local function exercise(ctx: agent.Context, advance: (string) -> ()): string

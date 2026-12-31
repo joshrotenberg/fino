@@ -24,7 +24,6 @@ macro_rules! pages {
 /// Page names and text. A module that `docs/reference/README.md` lists and this
 /// table leaves out fails the `reference` test.
 const PAGES: &[(&str, &str)] = pages![
-    "agent",
     "array",
     "array-sort",
     "base64",
