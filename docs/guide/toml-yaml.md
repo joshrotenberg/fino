@@ -1,6 +1,6 @@
 # TOML and YAML
 
-Use TOML for configuration that people write and scripts read. Fino can also write a new TOML file, but it cannot change one and keep its comments. YAML files can be read but not written.
+Use TOML for configuration that people write and scripts read. Fino can also write new TOML and YAML files, but it cannot change one and keep its comments.
 
 Every function, option and limit: [`toml`](../reference/toml.md) and [`yaml`](../reference/yaml.md) in the module reference.
 
@@ -144,4 +144,40 @@ demo	8081	true	nil
 
 Plain values accept `true`, `false`, `null` and their title-case and uppercase forms, plus `~` for null. Signed decimal integers and unsigned `0x` hexadecimal and `0o` octal integers must be within ±9,007,199,254,740,991. Decimal fractions and exponent notation use finite Luau numbers. Source text uses YAML’s printable character set, including inside quotes. Double-quoted escapes can express control characters. Quoted and block scalars produce strings. Other plain text, including dates and `on`, stays text.
 
-The decoder accepts up to 64 nested collections. It rejects duplicate keys, complex keys, anchors, aliases, explicit node tags and additional documents. A syntax or representation error includes a one-based line and character column. Empty or comment-only input requires an explicit document marker or a value. Empty sequences and mappings are both ordinary empty Luau tables. [Runtime comparison](../runtime-compatibility.md#yaml-decoding)
+The decoder accepts up to 64 nested collections. It rejects duplicate keys, complex keys, anchors, aliases, explicit node tags and additional documents. A syntax or representation error includes a one-based line and character column. Empty or comment-only input requires an explicit document marker or a value. Empty sequences and mappings are both ordinary empty Luau tables, and `yaml.encode` still writes each as what it was. [Runtime comparison](../runtime-compatibility.md#yaml-decoding)
+
+## Write YAML
+
+`yaml.encode(value)` returns YAML text for the same values that `decode` returns.
+
+```luau
+--!strict
+local yaml = require("@fino/yaml")
+
+local text = yaml.encode({
+    name = "test",
+    env = {RELEASED = "2026-12-30", DEBUG = "no"},
+    steps = {{run = "cargo fmt --check\ncargo test\n"}},
+    needs = yaml.array(),
+})
+print(text)
+```
+
+<!-- sample: output -->
+
+```text
+env:
+  DEBUG: "no"
+  RELEASED: "2026-12-30"
+name: test
+needs: []
+steps:
+  - run: |
+      cargo fmt --check
+      cargo test
+
+```
+
+Keys are sorted, so the same value always gives the same text. Text that another parser could read as a boolean, a null, a number or a date is quoted. That includes words such as `yes`, `no` and `on`, which YAML 1.1 reads as booleans. An empty table is written as `{}`. Use `yaml.array()` for an empty list.
+
+Do not use it to change one value in a file that people edit: comments, blank lines and the order of the keys are lost. A value that YAML cannot hold raises an error that names its place, as in `yaml.encode: $["steps"][1]: cannot encode function`. [Strict encoding fixture](../../crates/fino/examples/runtime-compat/fino-yaml-encode.luau) · [Tests](../../crates/fino/tests/yaml_encode.rs)

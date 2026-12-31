@@ -1,6 +1,6 @@
-Read YAML documents.
+Read and write YAML documents.
 
-There is no YAML encoder. `yaml.decode` reads one document up to 16 MiB, with up to 64 nested lists and maps. It covers configuration files and leaves out some of YAML: anchors, aliases, explicit tags such as `!!str`, and files with more than one document all raise an error.
+Decoding and encoding each work on one document up to 16 MiB, with up to 64 nested lists and maps. Comments and layout are not kept when a document is decoded and encoded again. `yaml.decode` covers configuration files and leaves out some of YAML: anchors, aliases, explicit tags such as `!!str`, and files with more than one document all raise an error.
 
 These rules decide the type of a value without quotes:
 
@@ -19,7 +19,7 @@ A value in quotes and a block after a vertical bar or `>` are always strings.
 
 Parses one YAML document and returns its value. Maps become tables with string keys, and lists become tables with number keys. The document can also be a list or a single value.
 
-An empty list and an empty map decode to the same empty table, and a script cannot tell them apart. If you pass the result to `json.encode`, an empty list becomes `{}`.
+An empty list and an empty map both decode to an empty table, and a script cannot tell them apart. Fino remembers which tables came from lists, so `yaml.encode` writes `[]` or `{}` correctly. `json.encode` does not know this and writes `{}` for both.
 
 Map keys are always strings: the key `1` is `"1"` and the key `true` is `"true"`. The merge key `<<` is an ordinary key. Dates stay strings. Null is `yaml.null`, not `nil`.
 
@@ -59,9 +59,85 @@ false	yaml.decode: line 2, column 1: duplicate mapping key
 false	yaml.decode: line 1, column 1: expected one YAML document
 ```
 
+## encode
+
+Returns `value` as YAML text that ends with a line break. Each map entry and list item gets its own line, and nested ones are indented by two spaces. Map keys are sorted by their bytes, so the same value always gives the same text. Decoding the text gives the same value again.
+
+A table with string keys becomes a map. A table with the keys `1` to `n` becomes a list. An empty table becomes `{}` unless it came from `yaml.array` or from a list in `yaml.decode`. A copy made with `table.clone` loses that mark. A key with the value `nil` is left out. `yaml.null` is written as `null`.
+
+Text is written without quotes only when parsers of YAML 1.1 and of YAML 1.2 read it as the same text. Words such as `yes`, `off` and `null`, and all text that starts with a digit, a plus or a minus, such as `1.0` or `2026-12-30`, get double quotes. This includes keys: the key `on` becomes `"on"`, which means the same to a parser. Text with line breaks is written as a block after `|`, or in quotes when a block cannot hold it.
+
+A whole number beyond plus or minus 9007199254740991 is written with a fraction, such as `9007199254740992.0`.
+
+Raises an error that names the place of the value, such as `$["jobs"][1]`, for `nil`, a function, thread, buffer or userdata value, for `json.null`, and for `nan` or an infinite number. It also raises for a table that mixes string and number keys or has gaps, a table that contains itself, text that is not UTF-8, more than 64 levels and output over 16 MiB.
+
+```luau
+--!strict
+local yaml = require("@fino/yaml")
+
+print(yaml.encode({
+    name = "demo",
+    version = "1.10",
+    ports = {8080, 8443},
+    owner = yaml.null,
+    script = "make\nmake test\n",
+}))
+
+-- Change one value and write the document again.
+type Service = {image: string, replicas: number}
+local services = (yaml.decode("- image: web:1.4\n  replicas: 2\n") :: any) :: {Service}
+services[1].replicas = 3
+print(yaml.encode(services))
+
+local ok, message = pcall(yaml.encode, {jobs = {{run = print}}})
+print(ok, message)
+```
+
+```text
+name: demo
+owner: null
+ports:
+  - 8080
+  - 8443
+script: |
+  make
+  make test
+version: "1.10"
+
+- image: web:1.4
+  replicas: 3
+
+false	yaml.encode: $["jobs"][1]["run"]: cannot encode function
+```
+
+## array(values)
+
+Returns a copy of `values` that always encodes as a list. Pass an empty table, or no argument, to get an empty list. You can add items to the result with `table.insert`. A list that has items does not need this function.
+
+Raises an error when `values` has string keys or gaps, or is not a table.
+
+```luau
+--!strict
+local yaml = require("@fino/yaml")
+
+local tags = yaml.array({} :: {string})
+print(yaml.encode({tags = tags, labels = {}}))
+table.insert(tags, "new")
+print(yaml.encode({tags = tags}))
+```
+
+```text
+labels: {}
+tags: []
+
+tags:
+  - new
+
+```
+
 ## null
 
-Stands for YAML null. `yaml.decode` returns it for every null and for a key without a value. It is not `nil`: it counts as true in a condition, so compare with `== yaml.null`. A key that is not in the document reads as `nil`.
+Stands for YAML null. `yaml.decode` returns it for every null and for a key without a value, and `yaml.encode` writes it as `null`. It is not `nil`: it counts as true in a condition, so compare with `== yaml.null`. A key that is not in the document reads as `nil`.
 
 It is a read-only table with `kind = "null"`, and it is not equal to `json.null`. `json.encode` and `toml.encode` write it as a table, so replace it before you pass decoded data to them.
 

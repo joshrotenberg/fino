@@ -11,7 +11,7 @@ use toml_writer::TomlWrite;
 use super::{MAX_BYTES, MAX_VALUE_DEPTH};
 use crate::{
     InterruptHandle,
-    data_tables::{Shape, shape},
+    data_tables::{Shape, ValuePath, shape},
     json::MAX_SAFE_INTEGER,
 };
 
@@ -46,7 +46,7 @@ pub(super) fn document(lua: &Lua, value: Value, arrays: &Table) -> mlua::Result<
         arrays,
         active: HashSet::new(),
     };
-    writer.table(table, 0, &ValuePath::Root)?;
+    writer.table(table, 0, &ValuePath::Root("toml.encode"))?;
     lua.create_string(writer.output.0)
 }
 
@@ -78,38 +78,6 @@ impl Write for Output {
 
 fn limit(_: fmt::Error) -> Error {
     Error::runtime("toml.encode: document exceeds 16 MiB")
-}
-
-enum ValuePath<'a> {
-    Root,
-    Key(&'a Self, &'a str),
-    Index(&'a Self, usize),
-}
-
-impl ValuePath<'_> {
-    fn error(&self, message: &str) -> Error {
-        Error::runtime(format!("toml.encode: {self}: {message}"))
-    }
-}
-
-impl fmt::Display for ValuePath<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Root => f.write_str("$"),
-            Self::Index(parent, index) => write!(f, "{parent}[{index}]"),
-            Self::Key(parent, key) => {
-                write!(f, "{parent}[\"")?;
-                let mut chars = key.chars();
-                for ch in chars.by_ref().take(32).flat_map(char::escape_debug) {
-                    f.write_char(ch)?;
-                }
-                if chars.next().is_some() {
-                    f.write_str("…")?;
-                }
-                f.write_str("\"]")
-            }
-        }
-    }
 }
 
 struct Encoder<'a> {

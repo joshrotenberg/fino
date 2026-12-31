@@ -1,8 +1,13 @@
 //! Decode one bounded configuration document directly from YAML parser events.
+mod encode;
 use mlua::{Error, Lua, Table, Value};
 use saphyr_parser::{Event, Marker, Parser, ScalarStyle, Span, StrInput};
 
-use crate::{InterruptHandle, json::MAX_SAFE_INTEGER};
+use crate::{
+    InterruptHandle,
+    data_tables::{array_copy, array_marks},
+    json::MAX_SAFE_INTEGER,
+};
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
@@ -20,6 +25,18 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     };
     let exports = lua.create_table()?;
     exports.raw_set("null", &null)?;
+    let arrays = array_marks(lua, "fino::yaml_arrays")?;
+    let marks = arrays.clone();
+    exports.raw_set(
+        "array",
+        lua.create_function(move |lua, value| array_copy(lua, value, &marks, "yaml.array"))?,
+    )?;
+    let marks = arrays.clone();
+    let nothing = null.clone();
+    exports.raw_set(
+        "encode",
+        lua.create_function(move |lua, value| encode::document(lua, value, &nothing, &marks))?,
+    )?;
     exports.raw_set(
         "decode",
         lua.create_function(move |lua, value| {
@@ -36,6 +53,7 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
             Decoder {
                 lua,
                 null: &null,
+                arrays: &arrays,
                 eof: validate_source(source)?,
                 parser: Parser::new_from_str(source),
             }
@@ -92,6 +110,7 @@ fn located(at: Marker, message: &str) -> Error {
 struct Decoder<'lua, 'input> {
     lua: &'lua Lua,
     null: &'lua Table,
+    arrays: &'lua Table,
     parser: Parser<'input, StrInput<'input>>,
     eof: Marker,
 }
@@ -142,6 +161,7 @@ impl<'input> Decoder<'_, 'input> {
             }
             Event::SequenceStart(0, None) => {
                 let array = self.lua.create_table()?;
+                self.arrays.raw_set(&array, true)?;
                 for index in 1.. {
                     let (event, span) = self.next()?;
                     if event == Event::SequenceEnd {
