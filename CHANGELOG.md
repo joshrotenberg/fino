@@ -95,4 +95,5 @@ The first release, a preview of the Luau runtime and project automation. The cha
 - On Windows the `fino` command has an 8 MiB main stack, as on Linux and macOS, so `fino check` can follow deeply nested types. It had 1 MiB.
 - `process.spawn_pty` on macOS no longer loses the output of a program that ends before the script reads it. [Pseudoterminals](docs/live-child.md#pseudoterminals)
 - On macOS and Linux, the `process` functions run an executable script without a `#!` line with `/bin/sh`, as a shell does. Some of them raised `Exec format error`.
+- A task name on a plain script, as in `fino task FILE NAME` or `task = "NAME"` in `fino.toml`, raises an error that says the file has no such task and what to do. It used to ask for a module export table.
 - Closing a TLS 1.3 stream after `shutdown_write()` no longer resets the connection and discards the end of what was written.

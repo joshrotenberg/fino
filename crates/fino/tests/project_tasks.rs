@@ -359,7 +359,11 @@ fn a_plain_script_runs_once_for_each_task_that_names_it() {
 
     // A named task is an export, so its file is a module.
     let named = run(dir, &["tasks", "run", "named"]);
-    assert_error(&named, "expected a module export table, got nil");
+    assert_error(&named, "project task \"named\"");
+    assert_error(
+        &named,
+        "plain.luau: no task \"named\", because the file returned nothing",
+    );
     assert_eq!(lf(&named.stdout), b"nil\tnil\n");
 }
 
