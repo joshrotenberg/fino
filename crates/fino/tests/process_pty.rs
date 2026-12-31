@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use fino::{
@@ -123,4 +124,100 @@ assert(not ok and string.find(tostring(err), "terminal scope has closed", 1, tru
     ))?;
     assert!(!marker.exists());
     Ok(())
+}
+
+/// Run `body` in a scope with `spawn(argv)`, `read()` until the end and `clock`.
+fn with_terminal(body: &str) -> io::Result<()> {
+    let source = format!(
+        r#"
+local process = require("@fino/process")
+local task = require("@fino/task")
+local ctx = ...
+local function read(terminal): string
+    local output = ""
+    for chunk in terminal.read do
+        output ..= chunk
+    end
+    return output
+end
+{body}
+"#
+    );
+    let started = Instant::now();
+    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .args(["-e", &source])
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert!(started.elapsed() < Duration::from_secs(60), "{output:?}");
+    Ok(())
+}
+
+#[test]
+fn the_output_of_a_short_program_is_never_lost() -> io::Result<()> {
+    with_terminal(
+        r#"
+for attempt = 1, 300 do
+    task.scope(ctx, function(scope)
+        local terminal = process.spawn_pty(ctx, scope, {"stty", "size"}, {rows = 30, columns = 100})
+        local output = read(terminal)
+        assert(output == "30 100\r\n", `attempt {attempt}: {output}`)
+        assert(terminal.wait().success)
+    end)
+end
+"#,
+    )
+}
+
+#[test]
+fn output_can_be_read_long_after_the_program_wrote_it() -> io::Result<()> {
+    with_terminal(
+        r#"
+task.scope(ctx, function(scope)
+    local late = process.spawn_pty(ctx, scope, {"stty", "size"}, {rows = 30, columns = 100})
+    scope.wait(1.5)
+    assert(read(late) == "30 100\r\n")
+    assert(late.wait().success)
+
+    local waited = process.spawn_pty(ctx, scope, {"/bin/sh", "-c", "echo one; echo two; exit 3"})
+    assert(waited.wait().status == 3)
+    scope.wait(1)
+    assert(waited.read(5) == "one\r\n")
+    assert(read(waited) == "two\r\n")
+
+    -- One task waits for the program while another reads from it.
+    local both = process.spawn_pty(ctx, scope, {"/bin/sh", "-c", "head -c 200000 /dev/zero | tr '\\0' x"})
+    local output = ""
+    scope.spawn(function()
+        output = read(both)
+    end)
+    assert(both.wait().success)
+    while #output == 0 do
+        scope.wait(0.01)
+    end
+    assert(output == string.rep("x", 200000), #output)
+end)
+"#,
+    )
+}
+
+#[test]
+fn unread_output_does_not_hold_up_the_end_of_a_scope() -> io::Result<()> {
+    with_terminal(
+        r#"
+for _, source in {"echo unread", "echo unread; exec sleep 60", "while :; do echo unread; done"} do
+    for _, delay in {0, 0.02, 0.2} do
+        local started = os.clock()
+        task.scope(ctx, function(scope)
+            local terminal = process.spawn_pty(ctx, scope, {"/bin/sh", "-c", source})
+            scope.wait(delay)
+            if delay > 0.1 then
+                terminal.signal("TERM")
+            end
+        end)
+        local took = os.clock() - started - delay
+        assert(took < 0.4, `{source} after {delay}: {took}`)
+    end
+end
+"#,
+    )
 }

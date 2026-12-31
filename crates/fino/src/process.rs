@@ -615,9 +615,19 @@ mod unix {
             .to_owned()
     }
 
+    /// What becomes of terminal output that nobody has read.
+    #[derive(Clone, Copy)]
+    enum Unread {
+        Keep,
+        Drop,
+    }
+
     struct OwnedChild {
         child: Child,
         reaped: bool,
+        /// Takes unread output from the child's terminal where a program
+        /// cannot end before that. Only macOS needs it.
+        terminal: Option<Box<dyn Fn(Unread)>>,
     }
 
     impl OwnedChild {
@@ -625,6 +635,13 @@ mod unix {
             Self {
                 child,
                 reaped: false,
+                terminal: None,
+            }
+        }
+
+        fn empty_terminal(&self, unread: Unread) {
+            if let Some(empty) = &self.terminal {
+                empty(unread);
             }
         }
 
@@ -633,6 +650,8 @@ mod unix {
             if status.is_some() {
                 self.reaped = true;
                 self.child.stdin.take();
+            } else {
+                self.empty_terminal(Unread::Keep);
             }
             Ok(status)
         }
@@ -664,6 +683,7 @@ mod unix {
                 if !matches!(self.has_exited(), Ok(false)) || cfg!(target_os = "linux") {
                     break;
                 }
+                self.empty_terminal(Unread::Keep);
                 std::thread::sleep(KILL_PAUSE);
             }
             matches!(self.has_exited(), Ok(true))
@@ -672,6 +692,7 @@ mod unix {
         /// Kill the whole group. Call this before the direct child is reaped,
         /// also when it has already ended and only background processes remain.
         fn kill(&mut self) -> io::Result<()> {
+            self.empty_terminal(Unread::Drop);
             match self.signal_group(Signal::KILL) {
                 Ok(mut remain) => {
                     // On macOS a process that is being forked can miss a signal
@@ -697,6 +718,10 @@ mod unix {
         }
 
         fn wait(&mut self) -> io::Result<ExitStatus> {
+            while self.terminal.is_some() && !self.has_exited()? {
+                self.empty_terminal(Unread::Drop);
+                std::thread::sleep(KILL_PAUSE);
+            }
             let status = self.child.wait()?;
             self.reaped = true;
             Ok(status)
