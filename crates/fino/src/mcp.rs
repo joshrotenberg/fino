@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mlua::{Error, Function, Lua, LuaSerdeExt, Table, Value};
+use mlua::{Error, Function, IntoLuaMulti, Lua, LuaSerdeExt, MultiValue, Table, Value};
 use serde_json::{Map, Value as Json};
 use tokio::{process::Command, runtime::Runtime, sync::watch};
 use tower_mcp::{
@@ -23,7 +23,7 @@ use tower_mcp::{
 
 use crate::{
     DeadlineExceeded, InlineLanguage, InterruptHandle, Interrupted, Namespaces, check,
-    json::text_to_decode, namespaces::McpEnabled, seconds,
+    json::text_to_decode, namespaces::McpEnabled, scoped_call, seconds,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -104,7 +104,8 @@ pub fn install(lua: &Lua, ctx: &Table, interrupt: InterruptHandle) -> mlua::Resu
     let stdio_interrupt = interrupt.clone();
     provider.raw_set(
         "with_stdio",
-        lua.create_function(
+        scoped_call::function(
+            lua,
             move |lua, (options, callback, settings): (Table, Function, Option<Table>)| {
                 stdio_interrupt
                     .run(|| with_stdio(lua, &stdio_interrupt, options, settings.as_ref(), callback))
@@ -113,7 +114,8 @@ pub fn install(lua: &Lua, ctx: &Table, interrupt: InterruptHandle) -> mlua::Resu
     )?;
     provider.raw_set(
         "with_http",
-        lua.create_function(
+        scoped_call::function(
+            lua,
             move |lua, (url, callback, settings): (String, Function, Option<Table>)| {
                 interrupt.run(|| with_http(lua, &interrupt, &url, settings.as_ref(), callback))
             },
@@ -142,7 +144,7 @@ fn with_stdio(
     options: Table,
     settings: Option<&Table>,
     callback: Function,
-) -> mlua::Result<Value> {
+) -> mlua::Result<MultiValue> {
     let config = SessionOptions::read(settings)?;
     check_keys(&options, "option", &["args", "command"])?;
     let command = options
@@ -169,7 +171,7 @@ fn with_http(
     url: &str,
     settings: Option<&Table>,
     callback: Function,
-) -> mlua::Result<Value> {
+) -> mlua::Result<MultiValue> {
     let url = reqwest::Url::parse(url)
         .map_err(|_| McpError::lua("invalid", "expected an HTTP or HTTPS endpoint URL"))?;
     if !matches!(url.scheme(), "http" | "https")
@@ -264,7 +266,7 @@ fn with_client<T: ClientTransport>(
     options: SessionOptions,
     callback: Function,
     connect: impl Future<Output = tower_mcp::Result<T>>,
-) -> mlua::Result<Value> {
+) -> mlua::Result<MultiValue> {
     if tokio::runtime::Handle::try_current().is_ok() {
         return Err(McpError::lua(
             "runtime",
@@ -336,25 +338,19 @@ fn with_client<T: ClientTransport>(
             )?;
             session.raw_set(
                 "call_tool",
-                scope.create_function(|_, (name, args): (String, String)| {
-                    let args: Map<String, Json> =
-                        serde_json::from_str(&args).map_err(|e| McpError::lua("invalid", e))?;
-                    let result = requests.call_tool(&client, &name, Json::Object(args))?;
-                    if result
-                        .structured_content
-                        .as_ref()
-                        .is_some_and(|value| !value.is_object())
-                    {
-                        return Err(McpError::lua(
-                            "protocol",
-                            "tool structuredContent must be an object",
-                        ));
-                    }
-                    text_to_decode(&result)
-                })?,
+                // A progress callback can raise through this function.
+                scoped_call::raising(
+                    lua,
+                    scope.create_function(|_, (name, args): (String, String)| {
+                        let result = requests
+                            .call_tool_text(&client, &name, &args)
+                            .and_then(|text| text.into_lua_multi(lua));
+                        scoped_call::settle(lua, result)
+                    })?,
+                )?,
             )?;
             session.set_readonly(true);
-            callback.call(session)
+            scoped_call::call(lua, &callback, session)
         })
     })();
     // Always finish transport shutdown before returning the callback's result.
@@ -389,6 +385,23 @@ enum Event<T> {
 }
 
 impl Requests<'_> {
+    fn call_tool_text(&self, client: &McpClient, name: &str, args: &str) -> mlua::Result<String> {
+        let args: Map<String, Json> =
+            serde_json::from_str(args).map_err(|e| McpError::lua("invalid", e))?;
+        let result = self.call_tool(client, name, Json::Object(args))?;
+        if result
+            .structured_content
+            .as_ref()
+            .is_some_and(|value| !value.is_object())
+        {
+            return Err(McpError::lua(
+                "protocol",
+                "tool structuredContent must be an object",
+            ));
+        }
+        text_to_decode(&result)
+    }
+
     fn call_tool(
         &self,
         client: &McpClient,
@@ -459,7 +472,11 @@ impl Requests<'_> {
                     Event::Ready(result) => return result.map_err(McpError::request),
                     Event::Progress(event) => {
                         let progress = progress.as_ref().expect("progress receiver");
-                        progress.callback.call::<()>(self.lua.to_value(&event)?)?;
+                        scoped_call::call::<()>(
+                            self.lua,
+                            &progress.callback,
+                            self.lua.to_value(&event)?,
+                        )?;
                     }
                     Event::Stopped => return Err(Error::external(DeadlineExceeded)),
                 }

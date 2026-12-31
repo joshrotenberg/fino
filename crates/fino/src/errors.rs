@@ -1,6 +1,8 @@
 //! The text a script sees when it prints a native error it caught.
 use mlua::{Error, Lua, Value, ffi};
 
+use crate::scoped_call;
+
 // mlua appends this and one tab-indented line per frame to a Luau error
 // message that passes through a native function. `stdlib/task.luau` does the
 // same with the frames of a failed task.
@@ -60,7 +62,11 @@ pub(crate) fn message(error: &Error) -> String {
                 None => full,
             }
         }
-        _ => error.to_string(),
+        // A table that a script raised, in an error that gained context.
+        _ => match scoped_call::reported(error) {
+            Some(error) => message(error),
+            None => error.to_string(),
+        },
     }
 }
 
@@ -132,5 +138,18 @@ mod tests {
         ] {
             assert_eq!(message(&error), expected, "{error:?}");
         }
+    }
+
+    #[test]
+    fn a_raised_table_with_context_reads_as_its_message() -> mlua::Result<()> {
+        let lua = Lua::new();
+        let raise = lua
+            .load("error(setmetatable({}, {__tostring = function() return 'refused' end}))")
+            .into_function()?;
+        let error = scoped_call::call::<()>(&lua, &raise, ())
+            .unwrap_err()
+            .context("cleanup failed");
+        assert_eq!(message(&error), "cleanup failed: refused");
+        Ok(())
     }
 }
