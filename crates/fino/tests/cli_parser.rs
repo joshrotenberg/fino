@@ -76,6 +76,10 @@ fn the_checker_reports_a_mistake_in_a_description_once_and_where_it_is() {
             "Setting 'required' must be true.".to_owned(),
         ),
         (
+            "cli.string({optional = true, default = argv[1] :: string?})",
+            "Settings 'default' and 'optional' exclude each other.".to_owned(),
+        ),
+        (
             "cli.string({required = true, default = 'a'})",
             "Settings 'required' and 'default' exclude each other.".to_owned(),
         ),
@@ -273,6 +277,7 @@ fn the_checker_accepts_a_default_of_any_kind_that_the_reader_returns() {
 local function maybe(text: string): number? return tonumber(text) end
 local function anything(text: string): any return text end
 local loose: any = {}
+local base: {help: string} & {default: string} = {help = '', default = 'a'}
 local args = cli.parse(ctx, argv, {name = 't', options = {
     first = cli.custom(level, {default = 3}),
     second = cli.custom(level, {default = 'auto'}),
@@ -281,10 +286,29 @@ local args = cli.parse(ctx, argv, {name = 't', options = {
     fifth = loose,
     sixth = cli.list(loose),
     seventh = if ctx then cli.flag({}) else cli.flag({short = 's'}),
+    eighth = cli.list(if ctx then cli.string({}) else cli.string({help = 'x'})),
+    ninth = cli.string(base),
 }})
 local first: number | 'auto', second: number | 'auto' = args.first, args.second
 print(first, second, args.third, args.fourth, args.fifth.x, args.sixth, args.seventh)
-print(cli.parse(ctx, argv, {name = 't', options = loose}).whatever)";
+local ninth: string = args.ninth
+print(ninth, args.eighth)
+local filled = {}
+for _, name in {'a', 'b'} do
+    filled[name] = cli.string({})
+end
+local either = if ctx then {a = cli.flag({})} else {a = cli.flag({}), b = cli.flag({})}
+local perhaps: typeof(either)? = nil
+local typed: {[string]: any} = {}
+print(cli.parse(ctx, argv, {name = 't', options = loose}).whatever)
+print(cli.parse(ctx, argv, {name = 't', options = filled}).a)
+print(cli.parse(ctx, argv, {name = 't', options = either}).a)
+print(cli.parse(ctx, argv, {name = 't', arguments = perhaps}).a)
+print(cli.parse(ctx, argv, {name = 't', options = typed}).a)
+-- A type that contains itself, under the names that a result of `try_parse` has.
+type Node = {kind: string, args: Node}
+local function node(text: string): Node return anything(text) end
+print(cli.parse(ctx, argv, {name = 't', options = {kind = cli.string({}), args = cli.custom(node, {required = true})}}).kind)";
     for mode in ["--!strict", "--!nonstrict"] {
         assert_eq!(errors(mode, body), []);
     }
@@ -299,7 +323,7 @@ fn a_setting_that_can_be_nil_gives_a_value_that_can_be_nil() {
         ("arguments", "optional = yes", true),
         ("arguments", "required = yes", false),
         ("options", "default = 'a', env = text", false),
-        ("options", "default = 'a', required = yes", false),
+        ("options", "help = text, default = 'a'", false),
     ] {
         let body = format!(
             "local text: string?, yes: true? = argv[1], nil
@@ -345,7 +369,7 @@ print(args.place, got.url, got.depth, table.concat(got.rest, ","), got.quiet)
             vec!["here", "add"],
             2,
             format!(
-                "remote: URL is required\n{usage} add [OPTIONS] URL [DEPTH] [REST...]\ntry 'remote PLACE add --help'\n"
+                "remote: URL is required\n{usage} add [OPTIONS] URL [DEPTH] [REST...]\ntry 'remote here add --help'\n"
             ),
         ),
         (
@@ -378,6 +402,51 @@ print(args.place, got.url, got.depth, table.concat(got.rest, ","), got.quiet)
             expected,
             "{args:?}"
         );
+    }
+}
+
+#[test]
+fn the_command_that_an_error_suggests_prints_the_help() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"local cli = require("@fino/cli")
+local ctx, argv = ...
+local up = cli.command({about = "Go up", arguments = {revision = cli.string({})}})
+cli.parse(ctx, argv, {
+    name = "deploy",
+    arguments = {target = cli.choice({staging = "", prod = ""}, {}), copies = cli.integer({}), directory = cli.string({})},
+    commands = {up = up},
+})
+"#;
+    fs::write(dir.path().join("deploy.luau"), source).unwrap();
+    for (words, hint) in [
+        (
+            vec!["prod", "3", "src/a-b"],
+            "deploy prod 3 src/a-b up --help",
+        ),
+        (
+            vec!["prod", "-3", "a \"$b\""],
+            r#"deploy prod -3 "a \"\$b\"" up --help"#,
+        ),
+        // After `--` no word asks for help.
+        (vec!["--", "prod", "3", "-x"], "deploy --help"),
+    ] {
+        let output = fino(
+            dir.path(),
+            &[&["deploy.luau"], words.as_slice(), &["up"]].concat(),
+        );
+        assert_eq!(output.status.code(), Some(2), "{words:?}: {output:?}");
+        let message = text(&output.stderr);
+        assert!(
+            message.starts_with("deploy: REVISION is required\n"),
+            "{message}"
+        );
+        assert!(message.ends_with(&format!("\ntry '{hint}'\n")), "{message}");
+        if words[0] != "--" {
+            let suggested = [&["deploy.luau"], words.as_slice(), &["up", "--help"]].concat();
+            let output = fino(dir.path(), &suggested);
+            assert!(output.status.success(), "{suggested:?}: {output:?}");
+            assert!(text(&output.stdout).starts_with("Go up\n"), "{output:?}");
+        }
     }
 }
 
@@ -677,9 +746,8 @@ Options:
         (vec!["--version"], "remote 0.3.1\n".to_owned()),
         (vec!["-V"], "remote 0.3.1\n".to_owned()),
         (vec!["here", "add", "--help"], add("add")),
-        // The two that the errors below suggest.
-        (vec!["PLACE", "add", "--help"], add("add")),
-        (vec!["PLACE", "group", "add", "--help"], add("group add")),
+        // The errors below suggest this one.
+        (vec!["here", "group", "add", "--help"], add("group add")),
         (vec!["here", "group", "add", "x", "-dh"], String::new()),
         (vec!["here", "group", "add", "x", "-h"], add("group add")),
         (vec!["here", "list-all"], "here\tlist_all\tnil\n".to_owned()),
@@ -709,11 +777,11 @@ Options:
         ),
         (
             vec!["here", "group", "add", "a"],
-            "remote: URL is required\nusage: remote PLACE group add [OPTIONS] --token TOKEN --tag TAG NAME URL\ntry 'remote PLACE group add --help'\n",
+            "remote: URL is required\nusage: remote PLACE group add [OPTIONS] --token TOKEN --tag TAG NAME URL\ntry 'remote here group add --help'\n",
         ),
         (
             vec!["here", "add", "--version"],
-            "remote: unknown option '--version'\nusage: remote PLACE add [OPTIONS] --token TOKEN --tag TAG NAME URL\ntry 'remote PLACE add --help'\n",
+            "remote: unknown option '--version'\nusage: remote PLACE add [OPTIONS] --token TOKEN --tag TAG NAME URL\ntry 'remote here add --help'\n",
         ),
     ] {
         let output = fino(dir.path(), &[&["remote.luau"], args.as_slice()].concat());

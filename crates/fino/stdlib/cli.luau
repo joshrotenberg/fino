@@ -19,8 +19,12 @@ export type Param<T, P> = {read value: T, read presence: P}
 -- is not given: "required", "default", "optional", or "unset" when no setting says so. It is
 -- "unsure" for a setting that can be nil, such as `default = env.get(ctx, "EDITOR")`.
 export type function Presence(settings, value)
-    if not settings:is("table") then
-        return types.singleton("unset")
+    -- An intersection has the settings of all its tables. For another type nothing is known.
+    local tables: {any} = if settings:is("intersection") then settings:components() else {settings}
+    for _, some in tables do
+        if not some:is("table") then
+            return types.singleton(if settings:is("any") then "unset" else "unsure")
+        end
     end
     local kinds: {[string]: string} = {
         env = "string", help = "string", placeholder = "string", short = "string",
@@ -60,11 +64,15 @@ export type function Presence(settings, value)
         return true
     end
     local found: {[string]: boolean} = {}
-    local unsure = false
+    local missing: {[string]: boolean} = {}
     local problems: {string} = {}
-    for key, property in settings:properties() do
-        local name = key:value() :: string
-        local given = property.read :: any
+    local written: {[string]: any} = {}
+    for _, some in tables do
+        for key, property in some:properties() do
+            written[key:value() :: string] = property.read
+        end
+    end
+    for name, given in written do
         if name == "default" then
             found.default = true
             local accepted = kindsOf(value)
@@ -88,8 +96,7 @@ export type function Presence(settings, value)
         end
         local possible = kindsOf(given)
         if possible and possible["nil"] then
-            found[name] = false
-            unsure = unsure or name == "default" or name == "optional"
+            missing[name] = true
         end
     end
     local presence = "unset"
@@ -101,8 +108,8 @@ export type function Presence(settings, value)
             presence = name
         end
     end
-    if presence == "unset" and unsure then
-        presence = "unsure"
+    if missing[presence] then
+        presence = if presence == "required" then "unset" else "unsure"
     end
     -- The checker gives the fields in no fixed order.
     table.sort(problems)
@@ -136,7 +143,7 @@ end
 
 -- A list that is not given is empty, so it always has a value.
 export type function ListPresence(item)
-    if item:is("any") or item:is("unknown") then
+    if item:is("any") or item:is("unknown") or item:is("union") then
         return types.singleton("list")
     end
     local presence = if item:is("table") then item:readproperty(types.singleton("presence")) else nil
@@ -177,8 +184,16 @@ end
 -- The values that a command line described by `spec` gives.
 export type function Args(spec)
     local problems: {string} = {}
+    -- Whether the names in a section or a value are not all known here.
     local function isOpen(given: any): boolean
-        return given:is("any") or given:is("unknown")
+        if given:is("union") then
+            for _, component in given:components() do
+                if component:is("table") or isOpen(component) then
+                    return true
+                end
+            end
+        end
+        return given:is("any") or given:is("unknown") or given:is("intersection")
     end
     local function build(command: any, top: boolean): any
         if not command:is("table") then
@@ -207,10 +222,13 @@ export type function Args(spec)
             elseif section ~= "arguments" and section ~= "options" and section ~= "commands" then
                 table.insert(problems, `Unknown field '{section}'. Accepted fields: about, arguments, commands, options{if top then ", name, version" else ""}.`)
             elseif isOpen(given) then
-                -- Nothing is known about the values, so the result accepts any name.
+                -- The result accepts any name.
                 open = true
             elseif not given:is("table") then
                 table.insert(problems, `'{section}' must be a table.`)
+            elseif given:indexer() then
+                -- A table that a loop fills.
+                open = true
             elseif section == "commands" then
                 local arms: any = nil
                 for name, entry in given:properties() do
@@ -226,7 +244,7 @@ export type function Args(spec)
                     local param = entry.read :: any
                     local value = if param:is("table") then param:readproperty(types.singleton("value")) else nil
                     local presence = if param:is("table") then param:readproperty(types.singleton("presence")) else nil
-                    if isOpen(param) or param:is("union") then
+                    if isOpen(param) then
                         field(name, types.any)
                     elseif value == nil or presence == nil then
                         table.insert(problems, `'{name:value()}' must come from a function such as cli.string.`)
@@ -761,6 +779,8 @@ local function read_line(
     end
 
     local slot = 1
+    -- The arguments as a shell reads them, each with a space before it.
+    local words: {string} = {}
     while index <= #argv do
         local token = argv[index]
         local failed: Outcome? = nil
@@ -768,19 +788,18 @@ local function read_line(
             local entry = spec.arguments[slot]
             if entry then
                 failed = put(entry, token)
+                table.insert(words, " " .. (if string.match(token, "^[%w%%+,./:=@_-]+$") then token
+                    else `"{string.gsub(token, '["\\$`]', "\\%0")}"`))
                 if entry.param.kind ~= "list" then
                     slot += 1
                 end
             elseif spec.commands then
                 for _, child in spec.commands do
                     if child.word == token then
-                        local before = {path}
-                        for _, argument in spec.arguments do
-                            table.insert(before, argument.placeholder)
-                        end
-                        table.insert(before, token)
+                        -- After `--` no word asks for help, so the hint stays at the command before it.
+                        local before = if ended then path else `{path}{table.concat(words)} {token}`
                         local inner = read_line(
-                            argv, index + 1, child.command, table.concat(before, " "), `{needs(line, spec)} {token}`, ended, environment
+                            argv, index + 1, child.command, before, `{needs(line, spec)} {token}`, ended, environment
                         )
                         if inner.kind ~= "args" then
                             return inner

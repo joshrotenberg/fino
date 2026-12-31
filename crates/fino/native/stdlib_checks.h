@@ -314,14 +314,14 @@ struct StandardChecks : Luau::AstVisitor
     // as strings that each start with '\1'. They are in the property `presence` of
     // a described value, or in the property "\1" of the values of a command line,
     // which `try_parse` returns in the property `args` of one branch.
-    void reportProblems(const Luau::AstExprCall* call, Luau::TypeId type)
+    void reportProblems(const Luau::AstExprCall* call, Luau::TypeId type, bool inner = false)
     {
         type = Luau::follow(type);
         if (auto* alternatives = Luau::get<Luau::UnionType>(type))
         {
             for (const Luau::TypeId& arm : alternatives->options)
                 if (Luau::get<Luau::TableType>(Luau::follow(arm)))
-                    reportProblems(call, arm);
+                    reportProblems(call, arm, inner);
             return;
         }
         auto* table = Luau::get<Luau::TableType>(type);
@@ -343,11 +343,13 @@ struct StandardChecks : Luau::AstVisitor
                 findings.push_back({std::nullopt, call->location, printable(problem)});
             }
         }
+        // A type can contain itself, so go no further than this.
+        if (inner)
+            return;
         const auto kind = table->props.find("kind");
         const auto args = table->props.find("args");
         if (kind != table->props.end() && args != table->props.end() && args->second.readTy)
-            if (Luau::get<Luau::TableType>(Luau::follow(*args->second.readTy)))
-                reportProblems(call, *args->second.readTy);
+            reportProblems(call, *args->second.readTy, true);
     }
 
     // A name in a message can hold control characters, which a terminal acts on.
