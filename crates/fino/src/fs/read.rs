@@ -193,9 +193,14 @@ mod tests {
             if self.0.is_empty() {
                 return self.1.take().map_or(Ok(0), Err);
             }
-            let piece = self.0.remove(0);
-            buffer[..piece.len()].copy_from_slice(&piece);
-            Ok(piece.len())
+            let piece = &mut self.0[0];
+            let count = piece.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&piece[..count]);
+            piece.drain(..count);
+            if piece.is_empty() {
+                self.0.remove(0);
+            }
+            Ok(count)
         }
     }
 
