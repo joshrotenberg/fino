@@ -78,6 +78,6 @@ end
 
 The writer quotes every field, doubles embedded quotes, and ends records with CRLF. An empty document encodes as an empty string. Each encoded row must contain at least one field, and rows can have different widths. The reader accepts LF and CRLF and skips blank lines outside quoted fields. [Codec tests](../../crates/fino/tests/csv.rs)
 
-If a quoted field remains open at the end of input, the reader accepts the field through EOF. It keeps line breaks and commas inside the field, even when the next line looks like another record. For example, `csv.decode('a,"b\nc,d\n')` returns `{{"a", "b\nc,d\n"}}`. Closing the quote in `'a,"b"\nc,d\n'` yields two records. Validate input separately when your workflow must reject malformed CSV.
+A quoted field that is never closed raises an error with the row, field and line of its quote. For example, `csv.decode('a,"b\nc,d\n')` raises `csv.decode: the quote that opens row 1 field 2 on line 1 is never closed`. Close the quote, as in `'a,"b"\nc,d\n'`, to read two rows. A quote inside a field that does not start with one is text and needs no partner.
 
 [A larger example writes a file summary as CSV](repository-examples.md#write-the-file-summary-as-csv)

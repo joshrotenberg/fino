@@ -15,10 +15,9 @@ if #argv ~= 3 then process.exit(ctx, 2, "usage: csv-join.luau LEFT RIGHT KEY") e
 local leftFile, rightFile, key = argv[1], argv[2], argv[3]
 
 local function load(file: string): ({string}, {{string}}, number)
-    -- A quoted field that is never closed swallows the rest of the file, this last line included.
-    local rows = csv.decode(fs.read(ctx, file) .. "\nEND\n")
-    if table.concat(table.remove(rows) or {}) ~= "END" then
-        error(`{file}: a quote opened in row {#rows + 1} is never closed`, 0)
+    local ok, rows = pcall(csv.decode, fs.read(ctx, file))
+    if not ok then
+        error(`{file}: {rows}`, 0)
     end
     local header = table.remove(rows, 1) or error(`{file}: no header row`, 0)
     for index, row in rows do
