@@ -28,7 +28,7 @@ pub(super) fn datetime(_: &Lua, value: Value) -> mlua::Result<DateLiteral> {
         return Err(Error::runtime("toml.datetime expects a string"));
     };
     if text.as_bytes().len() > MAX_BYTES {
-        return Err(Error::runtime("toml.datetime: literal exceeds 16 MiB"));
+        return Err(Error::runtime("toml.datetime: literal exceeds 4 MiB"));
     }
     text.to_str()?
         .parse::<Datetime>()
@@ -77,7 +77,7 @@ impl Write for Output {
 }
 
 fn limit(_: fmt::Error) -> Error {
-    Error::runtime("toml.encode: document exceeds 16 MiB")
+    Error::runtime("toml.encode: document exceeds 4 MiB")
 }
 
 enum ValuePath<'a> {
