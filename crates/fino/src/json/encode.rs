@@ -6,19 +6,13 @@
 //! no cycle detection: a cycle runs into the depth limit and declines.
 use std::os::raw::c_int;
 
-use mlua::{Error, Lua, Table, Value, ffi};
+use mlua::{Error, Lua, Value, ffi};
 
-use super::{
-    MAX_BYTES, MAX_DEPTH,
-    marks::{self, Slots},
-    write_number,
-};
+use super::{MAX_BYTES, MAX_DEPTH, marks, write_number};
 use crate::InterruptHandle;
 
 /// Values encoded between two cancellation checks.
 const CHECK_INTERVAL: u32 = 4096;
-/// Slot of the log that marks arrays.
-const LOG: c_int = 1;
 
 const UNICODE: u8 = b'u';
 
@@ -51,40 +45,32 @@ static PLAIN: [bool; 256] = {
     table
 };
 
-struct Encoder<'a> {
-    marks: &'a mut Slots,
+struct Encoder {
     out: Vec<u8>,
     until_check: u32,
     interrupted: Option<Error>,
 }
 
 /// Encode `value`. `None` means the reference path must decide.
-pub(super) fn encode(
-    lua: &Lua,
-    holder: &Table,
-    marks: &mut Slots,
-    value: &Value,
-) -> mlua::Result<Option<Vec<u8>>> {
+pub(super) fn encode(lua: &Lua, value: &Value) -> mlua::Result<Option<Vec<u8>>> {
     let mut encoder = Encoder {
-        marks,
         out: Vec::new(),
         until_check: CHECK_INTERVAL,
         interrupted: None,
     };
     let mut accepted = false;
     // SAFETY: exec_raw locks this VM and runs the closure in a protected call
-    // whose stack holds the marks and the value. The closure owns
+    // whose only stack slot holds the value. The closure owns
     // nothing that needs dropping: the output lives in `encoder`, outside the
     // call. It only reads: raw gets and raw iteration run no metamethods, and
     // `lua_tolstring` is only applied to strings, so nothing is converted in
     // place. Every index addresses a slot pushed by raw iteration below the
     // room reserved with `lua_checkstack`.
     unsafe {
-        lua.exec_raw::<()>((holder, value), |state| {
-            marks::open(state);
+        lua.exec_raw::<()>(value, |state| {
             // Each nesting level holds one key and one value.
             accepted = ffi::lua_checkstack(state, 2 * MAX_DEPTH as c_int + 8) != 0
-                && encoder.value(state, 2, 0);
+                && encoder.value(state, 1, 0);
             ffi::lua_settop(state, 0);
         })
     }?;
@@ -94,7 +80,7 @@ pub(super) fn encode(
     Ok(accepted.then_some(encoder.out))
 }
 
-impl Encoder<'_> {
+impl Encoder {
     unsafe fn value(&mut self, state: *mut ffi::lua_State, slot: c_int, depth: usize) -> bool {
         self.until_check -= 1;
         if self.until_check == 0 {
@@ -196,7 +182,7 @@ impl Encoder<'_> {
         unsafe {
             let mut cursor = ffi::lua_rawiter(state, table, 0);
             if cursor < 0 {
-                let marked = self.marked(state, table);
+                let marked = marks::is_marked(state, table);
                 self.out
                     .extend_from_slice(if marked { b"[]" } else { b"{}" });
                 return true;
@@ -204,7 +190,7 @@ impl Encoder<'_> {
             match ffi::lua_type(state, key) {
                 ffi::LUA_TSTRING => {
                     // A marked array that gained fields is an error.
-                    if self.marked(state, table) {
+                    if marks::is_marked(state, table) {
                         return false;
                     }
                     self.out.push(b'{');
@@ -305,10 +291,5 @@ impl Encoder<'_> {
         }
         self.out.push(b']');
         self.out.len() <= MAX_BYTES
-    }
-
-    unsafe fn marked(&mut self, state: *mut ffi::lua_State, table: c_int) -> bool {
-        // SAFETY: see `encode`. The lookup leaves the stack as it found it.
-        unsafe { self.marks.contains(state, LOG, table) }
     }
 }

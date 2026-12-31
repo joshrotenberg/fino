@@ -16,7 +16,7 @@ use super::*;
 
 /// Every observable property of a value: types, number bits, string bytes,
 /// array marks and the order in which each table yields its fields.
-fn describe(lua: &Lua, marks: &Table, value: &Value, out: &mut String) {
+fn describe(lua: &Lua, value: &Value, out: &mut String) {
     match value {
         Value::Nil => out.push_str("nil"),
         Value::Boolean(flag) => write!(out, "{flag}").unwrap(),
@@ -25,14 +25,14 @@ fn describe(lua: &Lua, marks: &Table, value: &Value, out: &mut String) {
         Value::Number(number) => write!(out, "n{:016x}", number.to_bits()).unwrap(),
         Value::String(text) => write!(out, "s{:?}", text.as_bytes().as_ref()).unwrap(),
         Value::Table(table) => {
-            let marked = marks::contains(lua, marks, table).unwrap();
+            let marked = marks::contains(table);
             assert!(table.metatable().is_none());
             write!(out, "t{marked}(").unwrap();
             for pair in table.pairs::<Value, Value>() {
                 let (key, value) = pair.unwrap();
-                describe(lua, marks, &key, out);
+                describe(lua, &key, out);
                 out.push('=');
-                describe(lua, marks, &value, out);
+                describe(lua, &value, out);
                 out.push(',');
             }
             out.push(')');
@@ -41,19 +41,19 @@ fn describe(lua: &Lua, marks: &Table, value: &Value, out: &mut String) {
     }
 }
 
-fn direct_outcome(lua: &Lua, marks: &Table, text: &[u8]) -> decode::Outcome {
-    marks::with(lua, marks, |slots| decode::decode(lua, marks, slots, text)).unwrap()
+fn direct_outcome(lua: &Lua, text: &[u8]) -> decode::Outcome {
+    decode::decode(lua, text).unwrap()
 }
 
-fn direct_decode(lua: &Lua, marks: &Table, text: &[u8]) -> Option<Value> {
-    match direct_outcome(lua, marks, text) {
+fn direct_decode(lua: &Lua, text: &[u8]) -> Option<Value> {
+    match direct_outcome(lua, text) {
         decode::Outcome::Decoded(value) => Some(value),
         decode::Outcome::Declined(_) => None,
     }
 }
 
-fn direct_encode(lua: &Lua, marks: &Table, value: &Value) -> Option<Vec<u8>> {
-    marks::with(lua, marks, |slots| encode::encode(lua, marks, slots, value)).unwrap()
+fn direct_encode(lua: &Lua, value: &Value) -> Option<Vec<u8>> {
+    encode::encode(lua, value).unwrap()
 }
 
 #[derive(Default)]
@@ -98,7 +98,6 @@ impl Tally {
 
 struct Harness {
     lua: Lua,
-    marks: Table,
     decode: Function,
     encode: Function,
 }
@@ -106,19 +105,17 @@ struct Harness {
 impl Harness {
     fn new() -> Self {
         let lua = Lua::new();
-        let marks = marks::holder(&lua).unwrap();
         let exports = module(&lua).unwrap();
         Self {
             decode: exports.raw_get("decode").unwrap(),
             encode: exports.raw_get("encode").unwrap(),
             lua,
-            marks,
         }
     }
 
     fn described(&self, value: &Value) -> String {
         let mut out = String::new();
-        describe(&self.lua, &self.marks, value, &mut out);
+        describe(&self.lua, value, &mut out);
         out
     }
 
@@ -129,8 +126,8 @@ impl Harness {
             return;
         };
         decoding.compared += 1;
-        let reference = reference_decode(&self.lua, &self.marks, text);
-        let direct = match direct_outcome(&self.lua, &self.marks, bytes) {
+        let reference = reference_decode(&self.lua, text);
+        let direct = match direct_outcome(&self.lua, bytes) {
             decode::Outcome::Decoded(value) => Some(value),
             decode::Outcome::Declined(resume) => {
                 // An error found from the resume point is the reference's own.
@@ -198,8 +195,8 @@ impl Harness {
     /// Compare both encoders on one value.
     fn value(&self, name: &str, value: &Value, tally: &mut Tally) {
         tally.compared += 1;
-        let reference = reference_encode(&self.lua, &self.marks, value.clone());
-        let direct = direct_encode(&self.lua, &self.marks, value);
+        let reference = reference_encode(value.clone());
+        let direct = direct_encode(&self.lua, value);
         let public = self.encode.call::<mlua::LuaString>(value);
         match (&reference, &public) {
             (Ok(reference), Ok(public)) => {
@@ -835,7 +832,7 @@ fn a_document_that_fails_at_its_end_is_not_parsed_twice() {
     ] {
         let document = format!("[\n{rows}{ending}");
         let decode::Outcome::Declined(Some(resume)) =
-            direct_outcome(&harness.lua, &harness.marks, document.as_bytes())
+            direct_outcome(&harness.lua, document.as_bytes())
         else {
             panic!("{ending:?}: expected a resume point");
         };
@@ -844,7 +841,7 @@ fn a_document_that_fails_at_its_end_is_not_parsed_twice() {
             read <= bound,
             "{ending:?}: the reference parser reads {read} bytes"
         );
-        let reference = reference_decode(&harness.lua, &harness.marks, &document).unwrap_err();
+        let reference = reference_decode(&harness.lua, &document).unwrap_err();
         let resumed = resumed_error(&document, &resume).expect(ending);
         assert_eq!(
             Error::runtime(resumed).to_string(),
@@ -871,7 +868,7 @@ fn a_document_that_fails_at_its_end_is_not_parsed_twice() {
         "[1, 12345678901234567890]",
     ] {
         assert!(matches!(
-            direct_outcome(&harness.lua, &harness.marks, document.as_bytes()),
+            direct_outcome(&harness.lua, document.as_bytes()),
             decode::Outcome::Declined(None)
         ));
     }
@@ -1065,11 +1062,10 @@ fn decoded_tables_use_the_memory_the_reference_tables_use() {
     );
     let measure = |direct: bool| {
         let lua = Lua::new();
-        let marks = marks::holder(&lua).unwrap();
         let value = if direct {
-            direct_decode(&lua, &marks, document.as_bytes()).unwrap()
+            direct_decode(&lua, document.as_bytes()).unwrap()
         } else {
-            reference_decode(&lua, &marks, &document).unwrap()
+            reference_decode(&lua, &document).unwrap()
         };
         lua.gc_collect().unwrap();
         lua.gc_collect().unwrap();
@@ -1081,6 +1077,40 @@ fn decoded_tables_use_the_memory_the_reference_tables_use() {
     // kept at a doubled capacity would cost tens of kilobytes here.
     let (direct, reference) = (measure(true), measure(false));
     assert!(direct.abs_diff(reference) < 4096, "{direct} != {reference}");
+}
+
+#[test]
+fn a_mark_stays_with_its_table_and_with_no_other() {
+    let lua = Lua::new();
+    let exports = module(&lua).unwrap();
+    let check: Function = lua
+        .load(
+            r#"
+            local json = ...
+            local kept = json.decode("[[], [1], {}]")
+            local made = json.array()
+            kept[2][1] = nil
+            for round = 1, 200 do
+                -- Marked tables die, and plain ones take their place.
+                json.decode("[" .. string.rep("[1],", 500) .. "[]]")
+                for _ = 1, 500 do
+                    assert(json.encode({}) == "{}")
+                end
+                if round % 20 == 0 then
+                    collectgarbage("collect")
+                end
+                assert(json.encode(kept) == "[[],[],{}]")
+                assert(json.encode(made) == "[]")
+            end
+            assert(json.is_array(made) and not json.is_array({}))
+            assert(json.encode(table.clone(made)) == "{}")
+            table.freeze(made)
+            assert(json.is_array(made))
+            "#,
+        )
+        .into_function()
+        .unwrap();
+    check.call::<()>(exports).unwrap();
 }
 
 #[test]
@@ -1097,8 +1127,7 @@ fn running_out_of_memory_part_of_the_way_keeps_earlier_marks() {
     };
     assert_eq!(emptied(kept.raw_get(1).unwrap()), "[]");
 
-    // Each limit stops the decoder somewhere else: while it builds tables,
-    // while it grows the log of marks, or not at all.
+    // Each limit stops the decoder somewhere else, or not at all.
     let mut failures = 0;
     for headroom in (0..40).map(|step| step * 48 * 1024) {
         lua.gc_collect().unwrap();

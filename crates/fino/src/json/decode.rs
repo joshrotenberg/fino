@@ -12,16 +12,11 @@
 //! separator before that: see [`Resume`].
 use std::{ffi::c_void, os::raw::c_int};
 
-use mlua::{Error, Lua, Table, Value, ffi};
+use mlua::{Error, Lua, Value, ffi};
 
-use super::{
-    MAX_DEPTH, MAX_SAFE_INTEGER,
-    marks::{self, Slots},
-};
+use super::{MAX_DEPTH, MAX_SAFE_INTEGER, marks};
 use crate::InterruptHandle;
 
-/// Slot of the log that marks arrays.
-const LOG: c_int = 1;
 /// Stack slots one container may hold before it moves them into a table.
 /// Even, so that an object never separates a key from its value.
 const BUFFERED: c_int = 256;
@@ -126,7 +121,6 @@ struct Decoder<'a> {
     frames: Vec<Frame>,
     /// Interned key strings of every open object, for duplicate detection.
     keys: Vec<*const c_void>,
-    marks: &'a mut Slots,
     unescaped: Vec<u8>,
     /// The deepest nesting the Luau stack has room for.
     reserved: usize,
@@ -136,12 +130,7 @@ struct Decoder<'a> {
 
 /// Decode `text`, which the caller has validated as UTF-8 within the size
 /// limit.
-pub(super) fn decode(
-    lua: &Lua,
-    holder: &Table,
-    marks: &mut Slots,
-    text: &[u8],
-) -> mlua::Result<Outcome> {
+pub(super) fn decode(lua: &Lua, text: &[u8]) -> mlua::Result<Outcome> {
     let mut decoder = Decoder {
         text,
         at: 0,
@@ -150,7 +139,6 @@ pub(super) fn decode(
         unsupported: false,
         frames: Vec::new(),
         keys: Vec::new(),
-        marks,
         unescaped: Vec::new(),
         reserved: 0,
         until_check: CHECK_INTERVAL,
@@ -158,18 +146,15 @@ pub(super) fn decode(
     };
     let mut accepted = false;
     // SAFETY: exec_raw locks this VM and runs the closure in a protected call
-    // whose only stack slot holds the marks. The closure owns nothing that
+    // that starts with an empty stack. The closure owns nothing that
     // needs dropping: all buffers live in `decoder`, outside the call, so an
     // allocation error raised by Luau cannot leak or double-free them. Every
     // index used below addresses a slot this function pushed after reserving
     // room with `lua_checkstack`.
     let value: Value = unsafe {
-        lua.exec_raw(holder, |state| {
-            marks::open(state);
+        lua.exec_raw((), |state| {
             accepted = decoder.document(state);
-            if accepted {
-                ffi::lua_remove(state, 1);
-            } else {
+            if !accepted {
                 ffi::lua_settop(state, 0);
             }
         })
@@ -234,7 +219,7 @@ impl Decoder<'_> {
         })
     }
 
-    /// Leaves the decoded document in slot 2 when it returns true.
+    /// Leaves the decoded document in slot 1 when it returns true.
     unsafe fn document(&mut self, state: *mut ffi::lua_State) -> bool {
         // SAFETY: see `decode`. Each container reserves its buffer in `open`.
         unsafe {
@@ -653,9 +638,7 @@ impl Decoder<'_> {
                 }
             }
             // Remember the shape, so that an emptied array still encodes as [].
-            // The elements just popped left more than the four slots a mark
-            // may need.
-            self.marks.append(state, LOG, -1);
+            marks::mark(state, -1);
         }
     }
 
