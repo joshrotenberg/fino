@@ -143,7 +143,6 @@ impl LiveChild {
     fn ask(&self) {
         *self.watches.borrow_mut() = Watches::default();
         if let Some(child) = self.child.lock().unwrap().as_mut() {
-            child.child.stdin.take();
             child.ask();
         }
     }
@@ -158,7 +157,6 @@ impl LiveChild {
         let Some(mut child) = self.child.lock().unwrap().take() else {
             return Ok(());
         };
-        child.child.stdin.take();
         if child.reaped {
             return Ok(());
         }
@@ -417,6 +415,28 @@ pub(super) fn start(
         })
 }
 
+/// The stages of a pipeline that is being started. After an error they use the
+/// same time to end, and what is left is killed.
+struct Pending(Vec<(LiveChild, OwnedChild)>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        for (handle, child) in &mut self.0 {
+            *handle.watches.borrow_mut() = Watches::default();
+            child.ask();
+        }
+        while let Some(pause) = (self.0.iter_mut())
+            .filter_map(|(_, child)| child.ending())
+            .min()
+        {
+            std::thread::sleep(pause);
+        }
+        // The last one first. The end of a stage is the end of the next one's
+        // input, which that one could take as complete.
+        while self.0.pop().is_some() {}
+    }
+}
+
 pub(in crate::process) fn spawn_pipeline(
     lua: &Lua,
     owner: AnyUserData,
@@ -426,7 +446,7 @@ pub(in crate::process) fn spawn_pipeline(
     let operation = Operation::Pipeline;
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let result = lua.create_table_with_capacity(requests.len(), 0)?;
-    let mut pending = Vec::with_capacity(requests.len());
+    let mut pending = Pending(Vec::with_capacity(requests.len()));
     let mut upstream = None;
 
     for (index, request) in requests.iter().enumerate() {
@@ -437,32 +457,35 @@ pub(in crate::process) fn spawn_pipeline(
         });
         let streams = [stdin, Stdio::Piped, Stdio::Piped];
         let handle = LiveChild::register(&owner, operation)?;
-        let mut child = start(&command, request, streams, Group::Own, operation, interrupt)
+        let child = start(&command, request, streams, Group::Own, operation, interrupt)
             .map_err(|error| error.context(format!("pipeline stage {}", index + 1)))?;
+        pending.0.push((handle, child));
+        let (handle, child) = pending.0.last_mut().expect("a stage was added");
         if index + 1 < requests.len() {
             // Hand off the blocking pipe before configuring the host-facing ends.
             upstream = Some(child.child.stdout.take().expect("piped stdout"));
         }
-        result.raw_set(index + 1, handle.prepare(lua, &child)?)?;
-        pending.push((handle, child));
+        result.raw_set(index + 1, handle.prepare(lua, child)?)?;
     }
 
     // A partial launch leaves every started child owned by the Rust stack.
-    let mut stages = Vec::with_capacity(pending.len());
-    for (handle, child) in pending {
+    let mut stages = Vec::with_capacity(requests.len());
+    for (handle, child) in pending.0.drain(..) {
         stages.push(handle.clone());
         handle.attach(child);
     }
-    // Cleanup runs in reverse order, so this comes first. A stage can end by
-    // itself only when the one that writes to it ends too, so all of them use
-    // the same time.
-    owner.register(move || {
-        stages.iter().for_each(LiveChild::ask);
-        while let Some(pause) = stages.iter().filter_map(LiveChild::ending).min() {
-            std::thread::sleep(pause);
-        }
-        Ok(())
-    })?;
+    if requests.iter().any(|request| !request.grace.is_zero()) {
+        // Cleanup runs in reverse order, so this comes first. A stage can end
+        // by itself only when the one that writes to it ends too, so all of
+        // them use the same time.
+        owner.register(move || {
+            stages.iter().for_each(LiveChild::ask);
+            while let Some(pause) = stages.iter().filter_map(LiveChild::ending).min() {
+                std::thread::sleep(pause);
+            }
+            Ok(())
+        })?;
+    }
     result.set_readonly(true);
     Ok(result)
 }

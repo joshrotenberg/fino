@@ -710,10 +710,12 @@ mod unix {
 
         /// Begin the grace period, if there is one: ask the group to end.
         fn ask(&mut self) {
-            if !self.grace.is_zero()
-                && self.asked.is_none()
-                && matches!(self.signal_group(Signal::TERM), Ok(true))
-            {
+            if self.grace.is_zero() || self.asked.is_some() {
+                return;
+            }
+            // Some programs end only when their input does.
+            self.child.stdin.take();
+            if matches!(self.signal_group(Signal::TERM), Ok(true)) {
                 self.asked = Some(Instant::now());
                 self.child.asked(self.grace);
                 // A stopped process handles SIGTERM once it goes on.
@@ -754,7 +756,10 @@ mod unix {
                 drain();
                 std::thread::sleep(pause);
             }
-            self.kill()
+            let killed = self.kill();
+            // Not before, or a program could take its input as complete.
+            self.child.stdin.take();
+            killed
         }
 
         /// Kill the whole group. Call this before the direct child is reaped,
@@ -797,7 +802,7 @@ mod unix {
     impl Drop for OwnedChild {
         fn drop(&mut self) {
             if !self.reaped {
-                let _ = self.kill();
+                let _ = self.stop(|| ());
                 let _ = self.wait();
             }
         }
@@ -859,23 +864,31 @@ mod unix {
     /// and waits to be reaped. Zombies cannot run.
     #[cfg(target_os = "linux")]
     fn group_is_running(group: Pid) -> bool {
-        // A group with a zombie accepts signals here, so look at each member.
-        let running = |stat: &str| {
+        let group_id = group.as_raw_nonzero().get();
+        // Whether a member has ended, and `None` for any other process.
+        let ended = |process: &std::path::Path| {
+            let stat = std::fs::read(process.join("stat")).ok()?;
+            let stat = String::from_utf8_lossy(&stat);
             // The name before the last parenthesis can hold any character.
             let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
             let (state, _parent, member) = (fields.next()?, fields.next()?, fields.next()?);
             // Other threads can go on when the main thread has ended.
             let threads = fields.nth(14)?;
-            let ended = state == "X" || state == "Z" && matches!(threads, "0" | "1");
-            Some(!ended && member.parse() == Ok(group.as_raw_nonzero().get()))
+            (member.parse() == Ok(group_id))
+                .then(|| state == "X" || state == "Z" && matches!(threads, "0" | "1"))
         };
+        // Without the leader's entry, `/proc` is missing or shows the processes
+        // of another namespace. A group with a zombie accepts signals, so this
+        // can only tell that nobody is left at all.
+        if ended(format!("/proc/{group_id}").as_ref()) != Some(true) {
+            let test = rustix::process::test_kill_process_group(group);
+            return test != Err(rustix::io::Errno::SRCH);
+        }
         let found = || {
             std::fs::read_dir("/proc").is_ok_and(|entries| {
                 entries.flatten().any(|entry| {
                     entry.file_name().as_encoded_bytes()[0].is_ascii_digit()
-                        && std::fs::read(entry.path().join("stat")).is_ok_and(|stat| {
-                            running(&String::from_utf8_lossy(&stat)) == Some(true)
-                        })
+                        && ended(&entry.path()) == Some(false)
                 })
             })
         };

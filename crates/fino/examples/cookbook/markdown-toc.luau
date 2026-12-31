@@ -15,9 +15,7 @@ local file = argv[1] or process.exit(ctx, 2, "usage: markdown-toc.luau FILE")
 local out: {string}, links: {string}, used: {[string]: number} = {}, {}, {}
 local fence: string?, place, first, ending = nil, "before", 0, ""
 local function anchor(title: string): string
-    local slug = string.gsub(string.lower(title), utf8.charpattern, function(char)
-        return if char == " " then "-" elseif string.match(char, "[%w_-]") or (#char > 1 and regex.find("\\w", char)) then char else ""
-    end)
+    local slug = string.gsub(regex.replace_all("[^\\w -]", string.lower(title), ""), " ", "-")
     local unique = slug
     while used[unique] ~= nil do
         used[slug] += 1
@@ -26,7 +24,7 @@ local function anchor(title: string): string
     used[unique] = 0
     return unique
 end
-for _, raw in string.split(fs.read(ctx, file), "\n") do
+for number, raw in string.split(fs.read(ctx, file), "\n") do
     local line = string.gsub(raw, "\r$", "")
     if place == "inside" and line ~= "<!-- /toc -->" and line ~= "<!-- tocstop -->" then
         local item = string.match(line, "^%s*$") or string.match(line, "^%s*[-*+] ") or string.match(line, "^%s*%d+[.)] ")
@@ -47,6 +45,9 @@ for _, raw in string.split(fs.read(ctx, file), "\n") do
     end
     local marks, heading = string.match(line, "^(#+)%s+(.-)%s*$")
     if fence == nil and marks ~= nil and heading ~= nil then
+        if utf8.len(heading) == nil then
+            error(`{file}:{number}: the heading is not UTF-8`, 0)
+        end
         -- Drop closing marks and images, and keep only the text of links.
         local title = string.gsub(string.gsub(heading, "%s+#+$", ""), "!%[[^%]]*%]%([^)]*%)%s*", "")
         title = string.gsub(title, "%[([^%]]*)%]%([^)]*%)", "%1")
