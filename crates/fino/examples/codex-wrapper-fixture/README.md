@@ -34,7 +34,7 @@ Both wrappers use the staged [file-backed host](../../../../lib/lua-wrapper-host
 
 ### Codex
 
-The upstream peers cover streamed events and stderr, Unicode and JSON null, exact stdin bytes under backpressure, CLI resume, interrupt and deadline cleanup, a resident session with two successful turns, and a stalled resident request. A separate scripted peer controls when the native app-server sends its terminal event. The typed `@fino/agent` fixture verifies that an interrupt acknowledgement keeps follow-up busy, settles the interrupted run once, and leaves the next turn running when the old ID is interrupted again. Each run reaps ten children.
+The upstream peers cover streamed events and stderr, Unicode and JSON null, exact stdin bytes under backpressure, CLI resume, interrupt and deadline cleanup, a resident session with two successful turns, and a stalled resident request. A separate scripted peer controls when the native app-server sends its terminal event. The adapter typed with [agent.luau](../agent-runner/agent.luau) verifies that an interrupt acknowledgement keeps follow-up busy, settles the interrupted run once, and leaves the next turn running when the old ID is interrupted again. Each run reaps ten children.
 
 ### Claude
 

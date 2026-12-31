@@ -1,5 +1,5 @@
 --!strict
-local agent = require("@fino/agent")
+local agent = require("../agent-runner/agent")
 
 type RunState = {
     handle: agent.Run,
