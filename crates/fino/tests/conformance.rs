@@ -570,15 +570,18 @@ fn yaml_test_suite() {
             continue;
         }
         let outcome = accepted(result).and_then(|value| {
+            // The parser fuzz test compares the value that a document encodes and decodes to.
+            let encoded = yaml
+                .encode(value.clone())
+                .map_err(|error| first_line(&error))?;
+            let again = accepted(yaml.decode(&encoded.as_bytes()))?;
             let Ok(expected) = fs::read(dir.join("in.json")) else {
                 unchecked += 1;
                 return Ok(());
             };
-            same(
-                &serde_json::from_slice(&expected).unwrap(),
-                &value,
-                &is_null,
-            )
+            let expected = serde_json::from_slice(&expected).unwrap();
+            same(&expected, &value, &is_null)?;
+            same(&expected, &again, &is_null).map_err(|why| format!("encoded: {why}"))
         });
         report.record(case, outcome);
     }

@@ -13,11 +13,10 @@ How to read a signature:
 - `read` before a field or function means scripts can use it but not assign to it.
 - `Child.wait()` is called with a dot on the value you hold, such as `child.wait()`. `Connection:query(...)` is called with a colon, such as `db:query(...)`. `fino doc` accepts both forms: `fino doc sqlite.Connection:query`.
 
-Functions that reach outside the script take `ctx` first. A script gets it from [`host`](host.md), and that page explains the `-- fino: script` line:
+Functions that reach outside the script take `ctx` first. A script gets it from [`host`](host.md):
 
 ```luau
 --!strict
--- fino: script
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local ctx, argv = host.arguments(...)
@@ -63,7 +62,7 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [test](test.md): Compare values and expect errors in test files that `fino test` runs. Exports `equal`, `throws`.
 - [time](time.md): Read the current time and convert between RFC 3339 timestamps and Unix time. Exports `now`, `parse_rfc3339`, `format_rfc3339`.
 - [toml](toml.md): Read and write TOML documents. Exports `decode`, `encode`, `array`, `datetime`.
-- [yaml](yaml.md): Read YAML documents. Exports `decode`, `null`.
+- [yaml](yaml.md): Read and write YAML documents. Exports `decode`, `encode`, `array`, `null`.
 - [@lune/fs](lune-fs.md): Read files and list directories with the function names that the Lune runtime uses, for scripts written for Lune. Exports `readFile`, `readDir`.
 - [@lune/process](lune-process.md): Run programs with the function names that the Lune runtime uses, for scripts written for Lune. Exports `exec`.
 
