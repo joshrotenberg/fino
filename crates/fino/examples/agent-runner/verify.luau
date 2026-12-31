@@ -112,9 +112,6 @@ local function verifyAccess(command: {string}, parent: string)
     fs.symlink(ctx, "dotfiles/config", path.join(ctx, home, ".config"))
     fs.symlink(ctx, "/dev/null", path.join(ctx, home, ".netrc"))
     fs.symlink(ctx, "absent", path.join(ctx, home, ".cargo"))
-    fs.symlink(ctx, ".gem", path.join(ctx, home, ".gem"))
-    fs.write(ctx, path.join(ctx, home, ".terraform.d"), "")
-    fs.write(ctx, path.join(ctx, home, "dotfiles/config/git"), "")
     local extra = path.join(ctx, parent, "extra")
     fs.mkdir(ctx, extra)
     local work = path.join(ctx, parent, "work")
@@ -227,6 +224,13 @@ local function verifyAccess(command: {string}, parent: string)
     } :: {{[string]: unknown}} do
         call(fields, "invalid_request")
     end
+    -- A home where the directory above several credential paths is a file.
+    local plain = path.join(ctx, parent, "plain-home")
+    fs.mkdir(ctx, plain)
+    fs.write(ctx, path.join(ctx, plain, ".config"), "")
+    variables.HOME = plain
+    for _, provider in {"claude", "codex"} do call({provider = provider}) end
+    variables.HOME = home
     call({access = "write", directories = {pattern}}, "invalid_request")
     call({provider = "claude", executable = old}, "unsupported_version")
     call({provider = "claude", executable = "./old-claude", cwd = parent}, "unsupported_version")
