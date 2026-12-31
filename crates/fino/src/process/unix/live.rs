@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     InterruptHandle,
-    event_loop::{Direction, Watch},
+    event_loop::{self, Direction, Watch},
     process::{Operation, ProcessError, Request, exit_table},
     task_resources::ResourceOwner,
 };
@@ -23,7 +23,7 @@ use mlua::{AnyUserData, Error, ErrorContext, Function, Lua, LuaString, Table, Va
 use rustix::process::Signal;
 
 /// Wakes the task that waits for the child to exit.
-struct ExitWatch {
+pub(super) struct ExitWatch {
     // Declared first, so the watch ends before the descriptor closes.
     watch: Watch,
     #[cfg(target_os = "linux")]
@@ -31,14 +31,14 @@ struct ExitWatch {
 }
 
 impl ExitWatch {
-    /// Linux reports a child's exit through a process descriptor. Elsewhere
-    /// the task polls `try_wait`.
+    /// Fire `signal` when the child exits. Linux reports that through a process
+    /// descriptor. Elsewhere this is `None` and the task polls.
     #[cfg(target_os = "linux")]
-    fn new(pid: u32) -> Option<Self> {
+    pub(super) fn new(pid: u32, signal: &event_loop::Signal) -> Option<Self> {
         use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
         let process = pidfd_open(Pid::from_raw(pid as i32)?, PidfdFlags::empty()).ok()?;
-        let watch = Watch::new(&process, Direction::Read)?;
+        let watch = Watch::joined(&process, Direction::Read, signal)?;
         Some(Self {
             watch,
             _process: process,
@@ -46,7 +46,7 @@ impl ExitWatch {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn new(_pid: u32) -> Option<Self> {
+    pub(super) fn new(_pid: u32, _signal: &event_loop::Signal) -> Option<Self> {
         None
     }
 }
@@ -228,8 +228,9 @@ impl LiveChild {
     pub(super) fn control_table(&self, lua: &Lua, pid: u32) -> mlua::Result<Table> {
         let table = lua.create_table()?;
         table.raw_set("pid", pid)?;
-        if let Some(exit) = ExitWatch::new(pid) {
-            table.raw_set("exited", exit.watch.readable())?;
+        let exited = event_loop::Signal::default();
+        if let Some(exit) = ExitWatch::new(pid, &exited) {
+            table.raw_set("exited", exited)?;
             self.watches.borrow_mut().exit = Some(exit);
         }
         let signaller = self.clone();
