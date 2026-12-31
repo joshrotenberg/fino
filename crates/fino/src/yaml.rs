@@ -1,7 +1,10 @@
 //! Decode one bounded configuration document directly from YAML parser events.
 mod encode;
+mod input;
+
+use input::{LimitedInput, ReadAhead};
 use mlua::{Error, Lua, Table, Value};
-use saphyr_parser::{Event, Marker, Parser, ScalarStyle, Span, StrInput};
+use saphyr_parser::{Event, Marker, Parser, ScalarStyle, Span};
 
 use crate::{
     InterruptHandle,
@@ -11,6 +14,8 @@ use crate::{
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
+const TOO_MANY_ITEMS: &str = "list or map in brackets has too many items";
+const MAX_ENTRIES: usize = 3_000_000;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let null = match lua.named_registry_value::<Option<Table>>("fino::yaml_null")? {
@@ -50,12 +55,16 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
             }
             let source = std::str::from_utf8(&bytes)
                 .map_err(|_| Error::runtime("yaml.decode: document must be valid UTF-8"))?;
+            let eof = validate_source(source)?;
+            let read_ahead = ReadAhead::default();
             Decoder {
                 lua,
                 null: &null,
                 arrays: &arrays,
-                eof: validate_source(source)?,
-                parser: Parser::new_from_str(source),
+                eof,
+                parser: Parser::new(LimitedInput::new(source, &read_ahead)),
+                read_ahead: &read_ahead,
+                entries: 0,
             }
             .document()
         })?,
@@ -111,17 +120,25 @@ struct Decoder<'lua, 'input> {
     lua: &'lua Lua,
     null: &'lua Table,
     arrays: &'lua Table,
-    parser: Parser<'input, StrInput<'input>>,
+    parser: Parser<'input, LimitedInput<'input>>,
+    read_ahead: &'input ReadAhead,
+    entries: usize,
     eof: Marker,
 }
 
 impl<'input> Decoder<'_, 'input> {
     fn next(&mut self) -> mlua::Result<(Event<'input>, Span)> {
         InterruptHandle::check_active()?;
-        self.parser
+        self.read_ahead.reset();
+        let next = self
+            .parser
             .next()
-            .ok_or_else(|| Error::runtime("yaml.decode: unexpected end of stream"))?
-            .map_err(|error| {
+            .ok_or_else(|| Error::runtime("yaml.decode: unexpected end of stream"))?;
+        let limited = self.read_ahead.exceeded();
+        match next {
+            Ok((_, span)) if limited => Err(located(span.start, TOO_MANY_ITEMS)),
+            Ok(next) => Ok(next),
+            Err(error) => {
                 let at = *error.marker();
                 // The scanner can advance to a synthetic newline at EOF.
                 let at = if (at.line(), at.col()) > (self.eof.line(), self.eof.col()) {
@@ -129,8 +146,14 @@ impl<'input> Decoder<'_, 'input> {
                 } else {
                     at
                 };
-                located(at, error.info())
-            })
+                let message = if limited {
+                    TOO_MANY_ITEMS
+                } else {
+                    error.info()
+                };
+                Err(located(at, message))
+            }
+        }
     }
 
     fn document(mut self) -> mlua::Result<Value> {
@@ -153,7 +176,23 @@ impl<'input> Decoder<'_, 'input> {
         Ok(root)
     }
 
+    /// Count a list, a map or a map key. Luau needs far more memory for these
+    /// than for the scalars of a list.
+    fn count(&mut self, at: Marker) -> mlua::Result<()> {
+        self.entries += 1;
+        if self.entries > MAX_ENTRIES {
+            return Err(located(
+                at,
+                "document has more than 3000000 lists, maps and keys",
+            ));
+        }
+        Ok(())
+    }
+
     fn node(&mut self, event: Event<'input>, at: Marker, depth: usize) -> mlua::Result<Value> {
+        if matches!(event, Event::SequenceStart(..) | Event::MappingStart(..)) {
+            self.count(at)?;
+        }
         match event {
             Event::Scalar(text, style, 0, None) => self.scalar(&text, style, at),
             Event::SequenceStart(0, None) | Event::MappingStart(0, None) if depth >= MAX_DEPTH => {
@@ -184,6 +223,7 @@ impl<'input> Decoder<'_, 'input> {
                             "mapping keys must be untagged scalar text without anchors",
                         ));
                     };
+                    self.count(span.start)?;
                     if map.raw_get::<Value>(key.as_ref())? != Value::Nil {
                         return Err(located(span.start, "duplicate mapping key"));
                     }

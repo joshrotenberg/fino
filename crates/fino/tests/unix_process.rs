@@ -105,6 +105,28 @@ fn scoped_processes_report_only_the_failing_executable() -> mlua::Result<()> {
 }
 
 #[test]
+fn a_script_without_a_shebang_line_runs_with_sh() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    // A shell writes the file, so that no other test's child holds it open.
+    let written = Command::new("/bin/sh")
+        .args(["-c", "echo 'echo \"ran $1\"' > plain && chmod +x plain"])
+        .current_dir(&temp)
+        .status()?;
+    assert!(written.success());
+    let source = "local process = require(\"@fino/process\")\n\
+         local ctx = ...\n\
+         print(process.run(ctx, {\"./plain\", \"path\"}).stdout)\n\
+         print(process.run(ctx, {\"plain\", \"PATH\"}, {env = {PATH = \".:/usr/bin:/bin\"}}).stdout)";
+    let output = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .args(["-e", source])
+        .current_dir(&temp)
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"ran path\n\nran PATH\n\n", "{output:?}");
+    Ok(())
+}
+
+#[test]
 fn timeout_preserves_partial_capture_and_the_provider_can_run_again() -> mlua::Result<()> {
     let lua = Lua::new();
     let ctx = standard_context(&lua, InterruptHandle::default())?;

@@ -2,6 +2,11 @@ Read and write YAML documents.
 
 Decoding and encoding each work on one document up to 16 MiB, with up to 64 nested lists and maps. Comments and layout are not kept when a document is decoded and encoded again. `yaml.decode` covers configuration files and leaves out some of YAML: anchors, aliases, explicit tags such as `!!str`, and files with more than one document all raise an error.
 
+Two more limits keep the memory for a large document in bounds:
+
+- A document can have up to 3,000,000 lists, maps and map keys together.
+- A list or map in brackets can have about a million numbers or strings, and fewer items in a map or in a list of lists or maps. This limit does not apply to one that starts on the same line as its `key:` in block style. To avoid it, write the outer list or map in block style, with one item on each line. A large document that is all in brackets is often JSON, which `json.decode` reads.
+
 These rules decide the type of a value without quotes:
 
 | YAML | Luau |
@@ -25,7 +30,7 @@ Map keys are always strings: the key `1` is `"1"` and the key `true` is `"true"`
 
 The result has the type `yaml.Value`. In strict mode, check the type or cast the result, as the example does.
 
-Raises an error with the line and column for text that is not valid YAML, for the features listed above, for a repeated key or a key that is a list or map, for `.inf` and `.nan`, for numbers too large for a float, and for whole numbers beyond plus or minus 9007199254740991. Quote a larger number in the document to read it as text. A document that is empty or has only comments raises an error too, and so does text that is not UTF-8 or is too large.
+Raises an error with the line and column for text that is not valid YAML, for the features listed above, for a repeated key or a key that is a list or map, for a document or a list or map in brackets with too many items, for `.inf` and `.nan`, for numbers too large for a float, and for whole numbers beyond plus or minus 9007199254740991. Quote a larger number in the document to read it as text. A document that is empty or has only comments raises an error too, and so does text that is not UTF-8 or is too large.
 
 ```luau
 --!strict

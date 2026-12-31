@@ -19,7 +19,8 @@ pub(crate) mod wake;
 const REQUESTED: u64 = 1;
 const PENDING: u64 = 2;
 const EXITING: u64 = 4;
-const GENERATION_STEP: u64 = 8;
+const ENDING: u64 = 8;
+const GENERATION_STEP: u64 = 16;
 const DEADLINE_HOOK_INTERVAL: Duration = Duration::from_millis(25);
 // Once a deadline has expired, the timer keeps waking the VM this often so a
 // caught expiry is raised again after DEADLINE_HOOK_INTERVAL.
@@ -30,8 +31,8 @@ const VM_HOOK_KEY: &str = "fino::interrupt_hook";
 struct State {
     owner: Mutex<Owner>,
     // Zero when idle. The upper bits identify the operation, the lower bits
-    // record sticky cancellation, a request still to be delivered, and a
-    // script that has asked to exit.
+    // record sticky cancellation, a request still to be delivered, a script
+    // that has asked to exit, and a host that is about to end.
     active: AtomicU64,
     // Wakes an event loop that sleeps while the operation waits.
     loop_wake: wake::LoopWake,
@@ -120,6 +121,13 @@ impl InterruptHandle {
     /// takes no lock, allocates nothing and leaves `errno` as it found it.
     pub fn request(&self) -> bool {
         self.post(REQUESTED | PENDING)
+    }
+
+    /// Like [`Self::request`], for a host that is about to end. The VM raises
+    /// the interruption again at every later safepoint of the operation, so a
+    /// script that catches it in a loop stops too.
+    pub fn request_end(&self) -> bool {
+        self.post(REQUESTED | PENDING | ENDING)
     }
 
     /// Record `bits` on the active operation and wake its VMs.
@@ -230,6 +238,10 @@ impl InterruptHandle {
         self.0.active.load(Ordering::SeqCst) & EXITING != 0
     }
 
+    fn is_ending(&self) -> bool {
+        self.0.active.load(Ordering::SeqCst) & ENDING != 0
+    }
+
     fn check_exit(&self) -> mlua::Result<()> {
         if self.is_exiting()
             && let Some(exit) = &self.0.owner.lock().unwrap().exit
@@ -270,8 +282,8 @@ impl InterruptHandle {
     /// The VM's interrupt callback stays unset while nothing is due, so Luau
     /// safepoints cost one pointer test. A request for this handle and the
     /// deadline timer set the callback, and its next call clears it again. A
-    /// script's exit sets it too, and it stays set until the operation ends or
-    /// the host takes the exit.
+    /// script's exit and [`Self::request_end`] set it too, and it stays set
+    /// until the operation ends or the host takes the exit.
     /// Replacing or removing the VM's interrupt through mlua disconnects the
     /// handle. To remove it while another thread may still request an
     /// interrupt or a deadline may expire, call [`Self::remove_vm_hook`].
@@ -282,8 +294,12 @@ impl InterruptHandle {
         lua.set_interrupt(move |lua| {
             // Clear the callback before reading what is pending. Without the
             // timer, keep it set so an active deadline is polled as before.
-            // Also keep it set for an exit, which every safepoint raises.
-            if !(handle.is_exiting() || timer_unavailable() && Self::active_deadline().is_some()) {
+            // Also keep it set for an exit or an ending host, which every
+            // safepoint raises.
+            if !(handle.is_exiting()
+                || handle.is_ending()
+                || timer_unavailable() && Self::active_deadline().is_some())
+            {
                 #[cfg(test)]
                 tests::queue_slow_stores();
                 hook.0.disarm();
@@ -300,7 +316,7 @@ impl InterruptHandle {
             vm.attach(lua, Arc::as_ptr(&self.0));
             // A request or exit made before the VM was connected is still to be
             // delivered. Without the timer, so is a deadline already running.
-            if self.0.active.load(Ordering::SeqCst) & (PENDING | EXITING) != 0
+            if self.0.active.load(Ordering::SeqCst) & (PENDING | EXITING | ENDING) != 0
                 || timer_unavailable() && Self::active_deadline().is_some()
             {
                 vm.wake();
@@ -334,7 +350,11 @@ impl InterruptHandle {
         // caught it stops at its next call, loop step or return. A shipped
         // module that catches an error is left to restore its own state. It
         // may handle the error, so this check applies again in its caller.
-        if self.is_exiting() && !stdlib::is_running(lua) {
+        // An ending host does the same with the interruption.
+        if (self.is_exiting() || self.is_ending()) && !stdlib::is_running(lua) {
+            if self.is_ending() {
+                return Err(mlua::Error::external(Interrupted));
+            }
             self.check_exit()?;
         }
         // The callback has cleared its wake. See `request` for the ordering.

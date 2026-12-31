@@ -83,7 +83,7 @@ return {
         support.contains(outcome.reason, "(9,000,000 bytes of output; only the start was kept)")
     end,
 
-    -- SIGTERM ends Fino without its cleanup; the guard is the shell that does it.
+    -- SIGKILL ends Fino without its cleanup; the guard is the shell that does it.
     ["a harness that is stopped leaves no program and no directory"] = function(ctx)
         for _, signal in {"INT", "TERM", "KILL"} :: {process.SignalName} do
             for _, session in {"shared", "own"} do

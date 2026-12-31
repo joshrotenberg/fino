@@ -39,4 +39,4 @@ python3 crates/fino/examples/file-summary/verify-format.py \
   --fino ./target/debug/fino --stylua /path/to/stylua
 ```
 
-The pinned Lute 1.0.0 CLI exposes `lint` and `transform`. Its formatter is under development. Keep StyLua as an external project tool for this workflow. Editor integration and lint fixes or transforms are tracked separately in the tooling epic. [Lute 1.0.0 CLI](https://github.com/luau-lang/lute/blob/v1.0.0/docs/cli/index.md) · [Lute formatter development](https://github.com/luau-lang/lute/pull/1078) · [Fino issue #11](https://github.com/joshrotenberg/fino/issues/11)
+The pinned Lute 1.0.0 CLI exposes `lint` and `transform`. Its formatter is under development. Keep StyLua as an external project tool for this workflow. Editor integration is tracked separately in the tooling epic. Lint fixes and transforms are [out of scope](runtime-plan.md#lune-and-lute-coverage) for now. [Lute 1.0.0 CLI](https://github.com/luau-lang/lute/blob/v1.0.0/docs/cli/index.md) · [Lute formatter development](https://github.com/luau-lang/lute/pull/1078) · [Fino issue #11](https://github.com/joshrotenberg/fino/issues/11)

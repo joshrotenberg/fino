@@ -245,6 +245,11 @@ for _, value in {{half, half}, string.rep("\0", 2 ^ 22), string.rep("a", 2 ^ 24)
     local done, problem = pcall(yaml.encode, value)
     assert(not done and tostring(problem) == limit, tostring(problem))
 end
+local many = table.create(3000000, {})
+local done, problem = pcall(yaml.encode, many)
+assert(not done and tostring(problem) == "yaml.encode: document has more than 3000000 lists, maps and keys")
+table.remove(many)
+assert(#yaml.encode(many) == 2999999 * 5)
 -- Shared tables are written again each time, so this would never end.
 local twice = {1}
 for _ = 1, 60 do

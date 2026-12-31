@@ -6,7 +6,7 @@ use std::{collections::HashSet, ffi::c_void};
 
 use mlua::{Error, Lua, LuaString, Table, Value};
 
-use super::{MAX_BYTES, MAX_DEPTH};
+use super::{MAX_BYTES, MAX_DEPTH, MAX_ENTRIES};
 use crate::{
     InterruptHandle,
     data_tables::{Shape, ValuePath, shape},
@@ -28,6 +28,7 @@ pub(super) fn document(
         null,
         arrays,
         active: HashSet::new(),
+        entries: 0,
     };
     encoder.value(value, Place::Root, 0, &ValuePath::Root("yaml.encode"))?;
     lua.create_string(encoder.output)
@@ -49,6 +50,8 @@ struct Encoder<'a> {
     null: &'a Table,
     arrays: &'a Table,
     active: HashSet<*const c_void>,
+    /// Lists, maps and keys, which `yaml.decode` limits.
+    entries: usize,
 }
 
 impl Encoder<'_> {
@@ -57,6 +60,16 @@ impl Encoder<'_> {
             return Err(Error::runtime("yaml.encode: document exceeds 16 MiB"));
         }
         self.output.push_str(text);
+        Ok(())
+    }
+
+    fn count(&mut self) -> mlua::Result<()> {
+        self.entries += 1;
+        if self.entries > MAX_ENTRIES {
+            return Err(Error::runtime(format!(
+                "yaml.encode: document has more than {MAX_ENTRIES} lists, maps and keys"
+            )));
+        }
         Ok(())
     }
 
@@ -142,6 +155,7 @@ impl Encoder<'_> {
         if !self.active.insert(id) {
             return Err(path.error("cyclic table"));
         }
+        self.count()?;
         let marked: Option<bool> = self.arrays.raw_get(table)?;
         let shape = shape(table, marked.unwrap_or(false)).map_err(|error| match error {
             Error::RuntimeError(message) => path.error(&message),
@@ -172,6 +186,7 @@ impl Encoder<'_> {
                 }
                 keys.sort_unstable_by(|a, b| a.as_bytes().cmp(&b.as_bytes()));
                 for (index, key) in keys.iter().enumerate() {
+                    self.count()?;
                     let value = table.raw_get(key)?;
                     let key = self.text(key, path, "table key must be valid UTF-8")?;
                     self.start_line(index == 0, place, indent)?;

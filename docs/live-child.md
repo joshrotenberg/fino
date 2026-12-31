@@ -26,7 +26,7 @@ end)
 - `write(data)` sends a byte string, yielding between partial writes. `close_stdin()` sends EOF. Use one writer task when the child's protocol requires complete writes in order.
 - `read_stdout(size?)` and `read_stderr(size?)` return the next chunk of up to 8 KiB, or `nil` at EOF. A pending read yields to other tasks while waiting for bytes. Drain both streams when a child can fill either pipe.
 - `wait()` yields until the direct child exits and returns its status, success flag, and signal when applicable. The caller owns stdin closure and output consumption.
-- `scope.cancel()` closes the child pipes, terminates live children in their Unix process groups, and reaps the direct children before the scope returns. Scope completion, callback failure and Ctrl-C also perform cleanup. Use the handle from tasks owned by the spawning scope. A nested scope has separate tasks and children.
+- `scope.cancel()` closes the child pipes, terminates live children in their Unix process groups, and reaps the direct children before the scope returns. Scope completion, callback failure, Ctrl-C and SIGTERM also perform cleanup. Use the handle from tasks owned by the spawning scope. A nested scope has separate tasks and children.
 
 The pipe operations use bounded nonblocking reads and writes. When a pipe would block, the task retries after a scheduler timer. The OS pipe capacity provides backpressure. An embedder with its own signal setup should ignore SIGPIPE so a write to closed stdin becomes an I/O error.
 
@@ -55,6 +55,19 @@ cargo test --locked -p fino --test live_child
 ```
 
 The fixture reads a readiness banner, replies on stdin, and receives output on both streams. The first scope cancels with the child still live. The embedded test checks for the PID before cancellation and confirms the OS has reaped it before starting the second exchange in the same VM. The second child finishes on stdin EOF and returns exit status 7. [Runnable fixture](../crates/fino/examples/live-child.luau) · [Lifecycle and binary I/O tests](../crates/fino/tests/live_child.rs)
+
+## When Fino is killed
+
+On macOS and Linux, children also stop when Fino is killed with SIGKILL and cannot clean up. This covers `run`, `shell`, `spawn`, `spawn_shell`, `pipeline` and `spawn_pty`. With the first child, Fino starts one guard process, which `ps` lists as `child-guard`. When Fino is gone, the guard kills the process groups of the children that Fino had not reaped, and ends.
+
+Fino does not stop these programs:
+
+- A program that left the child's process group or session, for example through `setsid`.
+- A background program whose call completed, or whose `wait()` returned.
+- Any child when the guard is killed together with Fino, as an out-of-memory kill of a whole container does, or `killall -KILL fino` on macOS. The guard ignores Ctrl-C and SIGTERM.
+- An MCP server started by `@fino/mcp`. It sees the end of its stdin.
+
+In a Rust host the guard is a fork of the host, made with the first child, and it stays until the host ends. It keeps the memory that the host has at that moment, as far as the host changes it later. The host sees one more child process, so it should not wait for all of its children with `waitpid(-1)`. A process that the host forks without exec holds the guard back until it ends too.
 
 ## Explicit shell execution
 
