@@ -300,7 +300,7 @@ fn run_suite(
             {
                 continue;
             }
-            let mut result = case.call::<()>(ctx.clone());
+            let mut result = fino::call::<()>(lua, &case, ctx.clone());
             // An exit ends the case that asked for it, whatever its status, and fails it.
             if let Some(exit) = interrupt.take_exit() {
                 result = Err(mlua::Error::external(exit));

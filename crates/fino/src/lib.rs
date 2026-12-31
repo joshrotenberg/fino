@@ -31,6 +31,7 @@ mod process;
 mod regex;
 mod repl;
 mod repl_text;
+mod scoped_call;
 mod seconds;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
@@ -72,6 +73,9 @@ pub use process::ProcessError;
 #[doc(hidden)]
 pub use process::child_guard;
 pub use repl::{Repl, ReplInput};
+pub use scoped_call::call;
+#[doc(hidden)]
+pub use scoped_call::uncaught_in_thread;
 pub use stdlib::{standard_module_compiler, use_prebuilt_standard_modules};
 pub use tcp::TcpError;
 

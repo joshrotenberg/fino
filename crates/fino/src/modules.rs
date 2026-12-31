@@ -676,7 +676,10 @@ fn eval_module(
                 .flatten();
             source.function(lua, id, files)?
         };
-        let mut values: MultiValue = function.call(run_args.unwrap_or_default())?;
+        let mut values: MultiValue = match run_args {
+            Some(args) => crate::call(lua, &function, args)?,
+            None => function.call(())?,
+        };
         if values.len() > 1 {
             return Err(Error::runtime(format!(
                 "{}: module must return a single export",
