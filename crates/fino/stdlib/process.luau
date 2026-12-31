@@ -1,5 +1,5 @@
 --!strict
-local task = require("@fino/task-types")
+local task = require("@fino/task")
 local check = require("@fino/context-check").check
 
 export type Args = {string}
@@ -120,11 +120,73 @@ export type IdentityContext = {
     },
 }
 
+-- A program that a task waits for. `poll` answers with the result once there
+-- is one. `cancel` stops the program and answers whether it is gone. Both are
+-- called again when `ready` fires.
+type Running = {
+    read poll: () -> RunResult?,
+    read cancel: () -> boolean,
+    read ready: Event,
+}
+type Run = (Args, RunOptions?) -> RunResult
+-- `begin_run` returns nothing when the caller has to use `run`. A host needs
+-- to supply only `run`, so `Context` does not name the other.
+type RunProvider = {
+    read run: Run,
+    read begin_run: ((owner: unknown, run: Run, Args, RunOptions?) -> Running?)?,
+}
+
 local POLL_INTERVAL = 0.005
+
+-- `abandon` runs if the task is cancelled while it waits for the event.
+local function park(scope: task.Scope, event: Event?, abandon: (() -> ())?)
+    if event == nil then
+        scope.wait(POLL_INTERVAL)
+    else
+        -- The scheduler takes a host event in place of a duration.
+        (scope.wait :: any)(event, abandon)
+    end
+end
+
+local function runIn(scope: task.Scope, running: Running): RunResult
+    local function abandon()
+        if running.cancel() then
+            return
+        end
+        -- The program may still use its grace period. This keeps the scope open
+        -- until the program is gone. A scope that is closing takes no task, and
+        -- stops the program itself.
+        pcall(scope.spawn, function()
+            while not running.cancel() do
+                park(scope, running.ready)
+            end
+        end)
+    end
+    while true do
+        local result = running.poll()
+        if result ~= nil then
+            return result
+        end
+        park(scope, running.ready, abandon)
+    end
+end
 
 local function run(ctx: Context, argv: Args, options: RunOptions?): RunResult
     check(ctx, "process", "process.run")
-    return ctx.process.run(argv, options)
+    local provider: RunProvider = ctx.process :: any
+    -- A task lets the scope's other tasks run while it waits. It cannot do so
+    -- from a callback of native code, such as the body of `task.with_timeout`.
+    local scope = task.current_scope()
+    if scope ~= nil and coroutine.isyieldable() then
+        local begin = provider.begin_run
+        -- A cancelled scope and one without a host owner cannot own a program.
+        local owned, owner = pcall(scope.resource_owner)
+        local running = if begin ~= nil and owned then begin(owner, provider.run, argv, options) else nil
+        if running ~= nil then
+            return runIn(scope, running)
+        end
+    end
+    return provider.run(argv, options)
 end
 
 local function shellArgv(source: string, args: Args?): Args
@@ -151,15 +213,6 @@ end
 local function shell(ctx: Context, source: string, args: Args?, options: RunOptions?): RunResult
     check(ctx, "process", "process.shell")
     return run(ctx, shellArgv(source, args), options)
-end
-
-local function park(scope: task.Scope, event: Event?)
-    if event == nil then
-        scope.wait(POLL_INTERVAL)
-    else
-        -- The scheduler takes a host event in place of a duration.
-        (scope.wait :: any)(event)
-    end
 end
 
 local function readLive(scope: task.Scope, read: Reader, size: number?, ready: Event?): string?

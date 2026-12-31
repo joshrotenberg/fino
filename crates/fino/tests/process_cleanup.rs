@@ -22,12 +22,21 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// A shell with a background program. It reports `r` when both have started.
 const FAMILY: &str = r#"exec 3>"$1"; /bin/sleep 60 & printf r >&3; wait"#;
 
-const STARTS: [(&str, &str); 5] = [
+const STARTS: [(&str, &str); 7] = [
     (
         "run",
         r#"process.run(ctx, {"/bin/sh", "-c", family, "sh", fifo})"#,
     ),
     ("shell", "process.shell(ctx, family, {fifo})"),
+    (
+        "run in a task",
+        "task.scope(ctx, function() process.shell(ctx, family, {fifo}) end)",
+    ),
+    (
+        // In a task, this still holds up the script.
+        "run inside a deadline",
+        "task.with_timeout(ctx, 60, function() process.shell(ctx, family, {fifo}) end)",
+    ),
     (
         "spawn",
         r#"task.scope(ctx, function(scope)
@@ -187,17 +196,22 @@ fn an_ended_fino_releases_its_scopes_and_leaves_no_child() -> io::Result<()> {
 fn a_failed_call_stops_programs_that_outlived_the_direct_child() -> io::Result<()> {
     // The direct child has ended each time. The background program still
     // holds stdout, which keeps the call from completing.
-    for (options, kind) in [
-        ("{timeout = 0.1}", "timeout"),
-        ("nil", "pipe-open-after-exit"),
+    let task = ("task.scope(ctx, function()", "end)");
+    for (options, kind, (begin, end)) in [
+        ("{timeout = 0.1}", "timeout", ("", "")),
+        ("nil", "pipe-open-after-exit", ("", "")),
+        ("{timeout = 0.1}", "timeout", task),
+        ("nil", "pipe-open-after-exit", task),
     ] {
         let mut fixture = Fixture::new()?;
         let body = format!(
-            r#"local source = 'exec 3>"$1"; /bin/sleep 60 & printf r >&3; exit 0'
+            r#"{begin}
+local source = 'exec 3>"$1"; /bin/sleep 60 & printf r >&3; exit 0'
 local ok, failure = pcall(process.shell, ctx, source, {{fifo}}, {options})
 assert(not ok and string.find(tostring(failure), "{kind}", 1, true), tostring(failure))
 print("failed")
-io.read_line(ctx)"#
+io.read_line(ctx)
+{end}"#
         );
         let mut fino = fixture.command(&body)?.stdin(Stdio::piped()).spawn()?;
         let mut line = String::new();
@@ -242,6 +256,74 @@ io.read_line(ctx)"#;
     assert!(fino.try_wait()?.is_none());
     drop(fino.stdin.take());
     assert!(fino.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn cancelling_a_task_stops_its_command_with_every_program_in_the_group() -> io::Result<()> {
+    let cancel_task = r#"task.scope(ctx, function(scope)
+    local running = scope.spawn(function() process.shell(ctx, family, {fifo}) error("unreachable") end)
+    ready(scope)
+    assert(running.cancel())
+    -- The scope is still open, so it has not stopped anything.
+    stopped()
+end)"#;
+    let cancel_scope = r#"assert(task.scope(ctx, function(scope)
+    scope.spawn(function() process.shell(ctx, family, {fifo}) error("unreachable") end)
+    ready(scope)
+    scope.cancel()
+end) == "cancelled")
+stopped()"#;
+    let failed_scope = r#"local ok, failure = pcall(task.scope, ctx, function(scope)
+    scope.spawn(function() process.shell(ctx, family, {fifo}) error("unreachable") end)
+    ready(scope)
+    error("other task")
+end)
+assert(not ok and string.find(tostring(failure), "other task", 1, true))
+stopped()"#;
+    let deadline = r#"local ok, failure = pcall(task.with_timeout, ctx, 1, function()
+    task.scope(ctx, function() process.shell(ctx, family, {fifo}) end)
+end)
+assert(not ok and string.find(tostring(failure), "deadline exceeded", 1, true))
+stopped()"#;
+    for (name, body) in [
+        ("task", cancel_task),
+        ("scope", cancel_scope),
+        ("failure", failed_scope),
+        ("deadline", deadline),
+    ] {
+        let mut fixture = Fixture::new()?;
+        let body = format!(
+            "local function ready(scope: task.Scope) scope.wait(1) end\n\
+             local function stopped() print(\"stopped\") io.read_line(ctx) end\n{body}"
+        );
+        let mut fino = fixture.command(&body)?.stdin(Stdio::piped()).spawn()?;
+        let mut line = String::new();
+        BufReader::new(fino.stdout.take().unwrap()).read_line(&mut line)?;
+        if line != "stopped\n" {
+            panic!("{name}: {:?}", fino.wait_with_output()?);
+        }
+        fixture.wait_for(b"r");
+        fixture.assert_no_child_left(name);
+        assert!(fino.try_wait()?.is_none(), "{name}");
+        drop(fino.stdin.take());
+        assert!(fino.wait()?.success(), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_script_that_exits_stops_the_commands_of_its_tasks() -> io::Result<()> {
+    let mut fixture = Fixture::new()?;
+    let body = r#"task.scope(ctx, function(scope)
+    scope.spawn(function() process.shell(ctx, family, {fifo}) end)
+    scope.wait(1)
+    process.exit(ctx, 3)
+end)"#;
+    let output = fixture.command(body)?.output()?;
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    fixture.wait_for(b"r");
+    fixture.assert_no_child_left("exit");
     Ok(())
 }
 
@@ -427,9 +509,13 @@ fn with_grace(start: &str) -> String {
 const NESTED: &str =
     r#"process.shell(ctx, '/bin/sh -c "$1" sh "$2"; true', {source, fifo}, options)"#;
 
-const GRACEFUL: [(&str, &str); 5] = [
+const GRACEFUL: [(&str, &str); 6] = [
     ("nested shell", NESTED),
     ("shell", "process.shell(ctx, source, {fifo}, options)"),
+    (
+        "shell in a task",
+        "task.scope(ctx, function() process.shell(ctx, source, {fifo}, options) end)",
+    ),
     (
         "spawn",
         "task.scope(ctx, function(scope) process.spawn(ctx, scope, argv, options).wait() end)",
@@ -467,8 +553,10 @@ fn a_grace_period_lets_children_clean_up_when_fino_ends() -> io::Result<()> {
 #[test]
 fn a_grace_period_applies_to_a_deadline_and_a_cancelled_scope() -> io::Result<()> {
     let nested = format!("options.timeout = 2\nassert(not pcall(function() {NESTED} end))");
+    let nested_task = format!("task.scope(ctx, function()\n{nested}\nend)");
     for (name, start) in [
         ("nested timeout", nested.as_str()),
+        ("nested timeout in a task", nested_task.as_str()),
         (
             "timeout",
             "options.timeout = 2\n\
@@ -480,6 +568,24 @@ fn a_grace_period_applies_to_a_deadline_and_a_cancelled_scope() -> io::Result<()
             "task.scope(ctx, function(scope)\n\
              process.spawn(ctx, scope, argv, options)\n\
              scope.wait(2)\nscope.cancel()\nend)",
+        ),
+        (
+            "cancel the scope of a call",
+            "task.scope(ctx, function(scope)\n\
+             scope.spawn(function() process.shell(ctx, source, {fifo}, options) end)\n\
+             scope.wait(2)\nscope.cancel()\nend)",
+        ),
+        (
+            "cancel the task of a call",
+            "task.scope(ctx, function(scope)\n\
+             local call = scope.spawn(function() process.shell(ctx, source, {fifo}, options) end)\n\
+             scope.wait(2)\nassert(call.cancel())\nend)",
+        ),
+        (
+            "cancel the task and the scope of a call",
+            "task.scope(ctx, function(scope)\n\
+             local call = scope.spawn(function() process.shell(ctx, source, {fifo}, options) end)\n\
+             scope.wait(2)\nassert(call.cancel())\nscope.cancel()\nend)",
         ),
     ] {
         let mut fixture = Fixture::new()?;
