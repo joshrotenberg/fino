@@ -5,21 +5,29 @@ import { load, place } from './fino.mjs';
 const HOME = '/home/ada/demo';
 const OUTPUT_LIMIT = 1024 * 1024;
 const TIMEOUT = 5;
+// The browser frees the memory of finished runs when it likes. After runs that
+// took this much together, the page replaces the worker, which frees it at once.
+const USED_LIMIT = 128 * 1024 * 1024;
 
 // Each run has an instance of its own, so nothing that a script writes is there
 // for the next one. The next instance is made while the reader looks at the
 // result, and the module is compiled only once.
 const compiled = WebAssembly.compileStreaming(fetch(new URL('./fino_playground.wasm', import.meta.url)));
 const instance = () => new Promise((resolve, reject) => {
+  let memory;
   load(createFino, {
     instantiateWasm(imports, receive) {
-      compiled.then((module) => WebAssembly.instantiate(module, imports).then((made) => receive(made, module))).catch(reject);
+      compiled.then((module) => WebAssembly.instantiate(module, imports).then((made) => {
+        memory = Object.values(made.exports).find((value) => value instanceof WebAssembly.Memory);
+        receive(made, module);
+      })).catch(reject);
       return {};
     },
-  }).then(resolve, reject);
+  }).then((fino) => resolve({ ...fino, size: () => memory.buffer.byteLength + fino.fileBytes() }), reject);
 });
 const failed = (error) => postMessage({ type: 'failed', message: String(error?.message ?? error) });
 
+let used = 0;
 let next = compiled.then(instance);
 next.then(() => postMessage({ type: 'ready' }), failed);
 
@@ -37,7 +45,9 @@ onmessage = async ({ data }) => {
       postMessage({ type: 'output', stream, text: decoders[stream].decode(bytes, { stream: true }) });
       if (room <= 0) postMessage({ type: 'output', stream: 'stderr', text: '\nThe rest of the output is not shown.\n' });
     });
-    postMessage({ type: 'done', status, ms: performance.now() - start });
+    const ms = performance.now() - start;
+    used += fino.size();
+    postMessage({ type: 'done', status, ms, replace: used > USED_LIMIT });
     next = instance();
     // The next run reports a failure.
     next.catch(() => {});

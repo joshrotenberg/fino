@@ -5,7 +5,8 @@ const MEBIBYTE = 1024 * 1024;
 const NO_SPACE = 51; // ENOSPC in Emscripten's numbering
 
 // Keeps the files of a script below `bytes` and `nodes`. Emscripten holds them
-// outside the module's memory, so its memory limit does not cover them.
+// outside the module's memory, so its memory limit does not cover them. Returns
+// a function that gives the bytes they take.
 function limitFiles(FS, { bytes, nodes }) {
   FS.writeFile('/.probe', '');
   const file = FS.lookupPath('/.probe').node.stream_ops;
@@ -44,6 +45,10 @@ function limitFiles(FS, { bytes, nodes }) {
       return make(...args);
     };
   }
+  return () => {
+    count();
+    return written;
+  };
 }
 
 /// `createFino` is the default export of the generated `fino-playground.js`.
@@ -77,10 +82,11 @@ export async function load(createFino, options = {}) {
     stderr: write('stderr'),
   });
   const { FS } = module;
-  limitFiles(FS, { bytes: 64 * MEBIBYTE, nodes: 20000 });
+  const fileBytes = limitFiles(FS, { bytes: 64 * MEBIBYTE, nodes: 20000 });
 
   return {
     FS,
+    fileBytes,
     /// Runs `path` and returns its exit status. `timeout` is in seconds.
     /// With `check` it is type-checked instead.
     run({ path, args = [], env = {}, stdin = new Uint8Array(), timeout, check = false }, onOutput) {

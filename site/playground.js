@@ -15,41 +15,59 @@
     return made;
   };
 
-  // One worker serves the whole page. It exists from the first press of a
-  // button until a script has to be ended.
-  let worker;
-  let ready;
-  let active;
+  // One worker serves the whole page from the first press of a button. A script
+  // that has to be ended takes the worker with it. `spare` is the next one while
+  // it loads, and the current one serves the page until then.
+  let current;
+  let spare;
   let busy = false;
 
   function start(directory) {
-    if (typeof WebAssembly !== 'object' || typeof Worker !== 'function') {
-      return Promise.reject(new Error('This browser does not support WebAssembly, which the playground needs.'));
-    }
-    if (location.protocol === 'file:') {
-      return Promise.reject(new Error('A browser runs samples only on a site, not from a file. Open the documentation at its web address.'));
-    }
-    return new Promise((resolve, reject) => {
+    const made = { worker: undefined, active: undefined, loaded: false };
+    made.ready = new Promise((resolve, reject) => {
+      if (typeof WebAssembly !== 'object' || typeof Worker !== 'function') {
+        throw new Error('This browser does not support WebAssembly, which the playground needs.');
+      }
+      if (location.protocol === 'file:') {
+        throw new Error('A browser runs samples only on a site, not from a file. Open the documentation at its web address.');
+      }
       const failed = (message) => reject(new Error(`The playground did not load. ${message}`));
-      worker = new Worker(new URL(`${path_to_root}${directory}/worker.mjs`, location.href), { type: 'module' });
-      worker.onerror = (event) => {
+      made.worker = new Worker(new URL(`${path_to_root}${directory}/worker.mjs`, location.href), { type: 'module' });
+      made.worker.onerror = (event) => {
         event.preventDefault();
         failed('Check the connection and try again.');
-        active?.({ type: 'failed', message: event.message });
+        made.active?.({ type: 'failed', message: event.message });
       };
-      worker.onmessage = ({ data }) => {
-        if (data.type === 'ready') resolve();
-        else if (active) active(data);
+      made.worker.onmessage = ({ data }) => {
+        if (data.type === 'ready') {
+          made.loaded = true;
+          resolve();
+        } else if (made.active) made.active(data);
         else failed(data.message);
       };
     });
+    return made;
   }
 
+  // Ends the current worker. The next run takes the spare one, if there is one.
   function stop() {
-    worker?.terminate();
-    worker = undefined;
-    ready = undefined;
-    active = undefined;
+    current?.worker?.terminate();
+    current = spare;
+    spare = undefined;
+  }
+
+  function swap() {
+    if (!busy && spare?.loaded) stop();
+  }
+
+  function replace(directory) {
+    if (spare) return;
+    const made = start(directory);
+    spare = made;
+    made.ready.then(swap, () => {
+      made.worker?.terminate();
+      if (spare === made) spare = undefined;
+    });
   }
 
   // Runs one request and shows its progress in `view`.
@@ -62,8 +80,9 @@
     view.running = true;
     view.begin();
     try {
-      if (!ready) view.status('Loading Fino…');
-      ready ??= start(directory);
+      current ??= start(directory);
+      const used = current;
+      if (!used.loaded) view.status('Loading Fino…');
       let cancelled = false;
       const outcome = await new Promise((resolve, reject) => {
         view.cancel = () => {
@@ -71,7 +90,7 @@
           stop();
           resolve('Stopped.');
         };
-        ready.then(() => {
+        used.ready.then(() => {
           view.loaded();
           if (cancelled) return;
           view.status(request.check ? 'Checking…' : 'Running…');
@@ -79,19 +98,19 @@
             stop();
             resolve('Stopped: the script ran for too long.');
           }, LIMIT);
-          active = (data) => {
+          used.active = (data) => {
             if (data.type === 'output') {
               view.output(data.stream, data.text);
               return;
             }
             clearTimeout(timer);
-            active = undefined;
+            used.active = undefined;
             if (data.type === 'done') {
+              if (data.replace) replace(directory);
               const time = `${Math.max(1, Math.round(data.ms))} ms`;
               if (request.check) resolve(data.status === 0 ? `No problems found (${time}).` : `Problems found (${time}).`);
               else resolve(data.status === 0 ? `Finished in ${time}.` : `Failed with status ${data.status} after ${time}.`);
             } else {
-              stop();
               reject(new Error(`The script ended the playground: ${data.message}`));
             }
           };
@@ -100,7 +119,7 @@
             clearTimeout(timer);
             cancel();
           };
-          worker.postMessage(request);
+          used.worker.postMessage(request);
         }, reject);
       });
       view.status(outcome);
@@ -111,27 +130,31 @@
       busy = false;
       view.running = false;
       view.end();
+      swap();
     }
   }
 
+  const noticesOf = (directory) => `${path_to_root}${directory}/THIRD-PARTY-NOTICES.txt`;
+
   // The status line and the output below `buttons`. Screen readers announce
   // the status line, and the output can be scrolled with the keyboard.
-  function createView(buttons, directory) {
+  function createView(buttons, notices) {
     const status = element('span', { className: 'fino-status' });
     status.setAttribute('role', 'status');
     const output = element('pre', { className: 'fino-output', tabIndex: 0, hidden: true });
     output.setAttribute('role', 'region');
     output.setAttribute('aria-label', 'Output');
     const cancel = element('button', { type: 'button', textContent: 'Stop', hidden: true });
-    // Shown once the reader has the module.
+    // Shown once the reader has the module. The playground page has a longer link.
     const licenses = element('a', {
       className: 'fino-licenses',
-      href: `${path_to_root}${directory}/THIRD-PARTY-NOTICES.txt`,
+      href: notices,
       title: 'Licenses of the code in the playground',
       textContent: 'Licenses',
       hidden: true,
     });
-    const bar = element('div', { className: 'fino-bar' }, ...buttons, cancel, status, licenses);
+    const bar = element('div', { className: 'fino-bar' }, ...buttons, cancel, status);
+    if (notices) bar.append(licenses);
     const view = {
       parts: [bar, output],
       running: false,
@@ -168,7 +191,7 @@
     const code = block?.matches('pre') ? block.querySelector('code') : undefined;
     if (!code) return;
     const button = element('button', { type: 'button', textContent: 'Run' });
-    const view = createView([button], sample.directory);
+    const view = createView([button], noticesOf(sample.directory));
     button.addEventListener('click', () => {
       run(sample.directory, view, {
         path: sample.path,
@@ -187,7 +210,7 @@
     source.setAttribute('aria-describedby', 'fino-keys');
     const runButton = element('button', { type: 'button', textContent: 'Run' });
     const checkButton = element('button', { type: 'button', textContent: 'Check' });
-    const view = createView([runButton, checkButton], directory);
+    const view = createView([runButton, checkButton]);
     const send = (check) => run(directory, view, { path: 'main.luau', args: [], files: {}, source: source.value, check });
     runButton.addEventListener('click', () => send(false));
     checkButton.addEventListener('click', () => send(true));
@@ -205,7 +228,7 @@
       element('p', { id: 'fino-keys', className: 'fino-keys', textContent: 'Ctrl+Enter runs the script and Ctrl+Shift+Enter checks it. On a Mac, use Command.' }),
       ...view.parts,
       element('p', {}, element('a', {
-        href: `${path_to_root}${directory}/THIRD-PARTY-NOTICES.txt`,
+        href: noticesOf(directory),
         textContent: 'Licenses of the code in the playground',
       })),
     );

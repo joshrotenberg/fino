@@ -184,6 +184,92 @@ visit("")
     }
   },
 
+  async 'replaces the worker after runs that took much memory'() {
+    const page = await newPage();
+    await page.addInitScript(() => {
+      globalThis.made = 0;
+      globalThis.live = 0;
+      globalThis.Worker = class extends Worker {
+        constructor(...args) {
+          if (globalThis.refuse) throw new Error('refused');
+          super(...args);
+          globalThis.made += 1;
+          globalThis.live += 1;
+        }
+
+        terminate() {
+          super.terminate();
+          globalThis.live -= 1;
+        }
+      };
+    });
+    await open(page, 'playground.html');
+    const counts = () => page.evaluate(() => [globalThis.made, globalThis.live]);
+    const reach = (made) => page.waitForFunction((count) => globalThis.made === count && globalThis.live === 1, made);
+    const large = 'print(#string.rep("x", 150e6))\n';
+    const run = async (source, expected) => {
+      const { status, output } = await press(page, 'Run', source);
+      assert.match(status, /^Finished/, output);
+      assert.equal(output, expected);
+    };
+    await run('print(1)\n', '1\n');
+    await run('print(2)\n', '2\n');
+    assert.deepEqual(await counts(), [1, 1]);
+    await run(large, '150000000\n');
+    await reach(2);
+    await run('print(3)\n', '3\n');
+    assert.deepEqual(await counts(), [2, 1]);
+
+    // Presses Run again at once after a large run, while the next worker loads.
+    const follow = async (source) => {
+      await page.fill('#fino-source', large);
+      const [before, after] = await page.evaluate((next) => new Promise((done) => {
+        const status = document.querySelector('#fino-playground .fino-status');
+        const button = document.querySelector('#fino-playground button');
+        button.click();
+        const { made } = globalThis;
+        const observer = new MutationObserver(() => {
+          if (!status.textContent.startsWith('Finished')) return;
+          observer.disconnect();
+          setTimeout(() => {
+            document.querySelector('#fino-source').value = next;
+            button.click();
+            done([made, globalThis.made]);
+          });
+        });
+        observer.observe(status, { childList: true, characterData: true, subtree: true });
+      }), source);
+      assert.equal(after, before + 1);
+      assert.equal((await counts())[1], 2);
+    };
+    await follow('local start = os.clock()\nwhile os.clock() - start < 1 do end\nprint("long")\n');
+    assert.match(await settled(page.locator('#fino-playground')), /^Finished/);
+    assert.equal(await page.locator('#fino-playground .fino-output').textContent(), 'long\n');
+    await reach(3);
+    // Stop ends the old worker, and the next one takes over.
+    await follow('print("on")\nwhile true do end\n');
+    await page.locator('.fino-output:text("on")').waitFor();
+    await page.click('#fino-playground button:text-is("Stop")');
+    assert.equal(await settled(page.locator('#fino-playground')), 'Stopped.');
+    await run('print(4)\n', '4\n');
+    await reach(4);
+    for (let turn = 0; turn < 10; turn += 1) {
+      await run(large, '150000000\n');
+      assert.ok((await counts())[1] <= 2);
+    }
+    await page.waitForFunction(() => globalThis.live === 1);
+
+    // Without a next worker, the page keeps the one it has.
+    const [made] = await counts();
+    await page.evaluate(() => { globalThis.refuse = true; });
+    await run(large, '150000000\n');
+    await run('print(5)\n', '5\n');
+    assert.deepEqual(await counts(), [made, 1]);
+    await page.evaluate(() => { globalThis.refuse = false; });
+    await run('print(6)\n', '6\n');
+    await reach(made + 1);
+  },
+
   async 'ends scripts that do not end'() {
     const page = await open(await newPage(), 'playground.html');
     let { status, output } = await press(page, 'Run', 'while true do end\n');
@@ -224,6 +310,10 @@ visit("")
     await page.click('a:text-is("Licenses of the code in the playground")');
     assert.equal(page.url(), `${base}${directory}/THIRD-PARTY-NOTICES.txt`);
     assert.match(await page.textContent('body'), /^THIRD-PARTY NOTICES\n/);
+    // The page has no second, shorter link beside the status.
+    await open(page, 'playground.html');
+    await press(page, 'Run');
+    assert.equal(await page.locator('a:text("Licenses")').count(), 1);
     // On the other pages the link comes with the module.
     await open(page, 'reference/csv.html');
     const bar = page.locator('main .fino-bar').first();
