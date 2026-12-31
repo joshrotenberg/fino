@@ -96,7 +96,7 @@ A program that fails does not stop the others. Check `success`, as with `process
 
 `collect` keeps all output in memory and has no `max_output`. Set a time limit [around the scope](#limit-the-time-of-a-whole-job).
 
-**`process.run` does not run at the same time as other tasks.** It holds the whole script until its program ends. Three calls of `process.run(ctx, {"sleep", "1"})` in `scope.spawn` run one after another.
+When you need the output only after the program has ended, `process.run` is enough. It takes no scope, collects the output itself and keeps to `max_output`. In a task it lets the others run, so these three programs run at the same time.
 
 ```luau
 --!strict
@@ -114,14 +114,16 @@ task.scope(ctx, function(scope)
         end)
     end
 end)
-print("at least 3 seconds:", ctx.task.now() - started >= 3)
+print("less than 3 seconds:", ctx.task.now() - started < 3)
 ```
 
 <!-- sample: output -->
 
 ```text
-at least 3 seconds:	true
+less than 3 seconds:	true
 ```
+
+The others do wait when the task calls `process.run` inside `task.with_timeout` or in a coroutine of its own. Use the `timeout` option there.
 
 Tasks take turns on one processor core. Two tasks that only calculate do not finish sooner than one after the other.
 

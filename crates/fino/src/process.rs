@@ -349,19 +349,29 @@ impl std::error::Error for ProcessError {}
 pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {
     let module = lua.create_table()?;
     let run_interrupt = interrupt.clone();
+    let begin_interrupt = interrupt.clone();
     let spawn_interrupt = interrupt.clone();
     let pipeline_interrupt = interrupt.clone();
     let exit_interrupt = interrupt.clone();
+    let run = lua.create_function(move |lua, args: MultiValue| {
+        let request = Request::parse(args, Operation::Run)?;
+        run_interrupt.run(|| execute(request, &run_interrupt)?.table(lua))
+    })?;
+    module.raw_set("run", &run)?;
+    // `run` for a task. The caller names the `run` that it would call instead,
+    // and gets nothing if a host has put its own in place of this module's.
     module.raw_set(
-        "run",
-        lua.create_function(move |lua, args: MultiValue| {
-            let request = Request::parse(args, Operation::Run)?;
-            run_interrupt.run(|| {
-                execute(request, &run_interrupt)?
-                    .map_err(mlua::Error::external)?
-                    .table(lua)
-            })
-        })?,
+        "begin_run",
+        lua.create_function(
+            move |lua, (owner, current, argv, opts): (AnyUserData, Value, Value, Value)| {
+                if !matches!(&current, Value::Function(current) if *current == run) {
+                    return Ok(None);
+                }
+                let request =
+                    Request::parse(MultiValue::from_vec(vec![argv, opts]), Operation::Run)?;
+                begin(lua, owner, request, &begin_interrupt)
+            },
+        )?,
     )?;
     module.raw_set(
         "spawn",
@@ -507,11 +517,17 @@ fn spawn_pipeline(
 }
 
 #[cfg(not(unix))]
-fn execute(_: Request, _: &InterruptHandle) -> mlua::Result<Result<Capture, ProcessError>> {
-    Ok(Err(ProcessError::new(
+fn execute(_: Request, _: &InterruptHandle) -> mlua::Result<Capture> {
+    Err(mlua::Error::external(ProcessError::new(
         "unsupported",
         "process execution currently requires Unix",
     )))
+}
+
+/// `execute` reports what is missing.
+#[cfg(not(unix))]
+fn begin(_: &Lua, _: AnyUserData, _: Request, _: &InterruptHandle) -> mlua::Result<Option<Table>> {
+    Ok(None)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -530,8 +546,8 @@ use unix::pty::spawn_pty;
 
 #[cfg(unix)]
 use unix::{
-    execute,
     live::{spawn, spawn_pipeline},
+    run::{begin, execute},
 };
 
 /// What the `fino` program does for the process that stops its children when it
@@ -545,24 +561,23 @@ pub mod child_guard {
 #[cfg(unix)]
 mod unix {
     use super::*;
-    use std::io::{self, Read, Write};
+    use std::io::{self, Read};
     use std::os::fd::AsFd;
     use std::os::unix::process::ExitStatusExt;
     use std::process::{Command, ExitStatus};
     use std::time::Instant;
 
-    use mlua::ErrorContext;
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
-    use launch::{Child, Group, Stdio};
+    use launch::{Child, Stdio};
 
     pub(super) mod guard;
     mod launch;
     pub(super) mod live;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) mod pty;
+    pub(super) mod run;
 
     const PIPE_CHUNK: usize = 8192;
     const DRAIN: Duration = Duration::from_millis(250);
@@ -573,6 +588,8 @@ mod unix {
     const KILL_PAUSE: Duration = Duration::from_millis(1);
     const KILL_ROUNDS: u32 = 250;
 
+    /// How long the call can wait before its deadline, or `None` when it is
+    /// complete.
     fn poll_interval(
         complete: bool,
         timeout: Option<Duration>,
@@ -584,7 +601,7 @@ mod unix {
             return Ok(None);
         }
         let Some(timeout) = timeout else {
-            return Ok(Some(TICK));
+            return Ok(Some(Duration::MAX));
         };
         let remaining = timeout.saturating_sub(elapsed);
         if remaining.is_zero() {
@@ -593,7 +610,7 @@ mod unix {
                 format!("exceeded {} s deadline", seconds_text(timeout)),
             ));
         }
-        Ok(Some(TICK.min(remaining)))
+        Ok(Some(remaining))
     }
 
     /// Print the digits that the script wrote. `as_secs_f64` turns 1.118 into
@@ -738,6 +755,11 @@ mod unix {
                 drain();
                 std::thread::sleep(pause);
             }
+            self.end()
+        }
+
+        /// Kill the group and close the child's pipes, without a grace period.
+        fn end(&mut self) -> io::Result<()> {
             let killed = self.kill();
             // Not before, or a program could take its input as complete. One
             // that could not be killed, as one of another user, must not wait
@@ -813,19 +835,21 @@ mod unix {
 
     // One bounded read per stream per turn prevents a noisy child starving input
     // or cancellation. Read one byte beyond the budget to distinguish exact fit.
+    // Returns whether another read could have more.
     fn read<R: Read>(
         pipe: &mut Option<R>,
         bytes: &mut Vec<u8>,
         remaining: usize,
-    ) -> Result<(), ProcessError> {
+    ) -> Result<bool, ProcessError> {
         let Some(reader) = pipe.as_mut() else {
-            return Ok(());
+            return Ok(false);
         };
         let mut buffer = [0; PIPE_CHUNK];
         let size = buffer.len().min(remaining.saturating_add(1));
         match reader.read(&mut buffer[..size]) {
             Ok(0) => {
                 *pipe = None;
+                Ok(false)
             }
             Ok(n) => {
                 bytes.extend_from_slice(&buffer[..n.min(remaining)]);
@@ -835,15 +859,12 @@ mod unix {
                         "combined output exceeded max_output",
                     ));
                 }
+                Ok(true)
             }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) => {}
-            Err(error) => return Err(ProcessError::io("io", error)),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(true),
+            Err(error) => Err(ProcessError::io("io", error)),
         }
-        Ok(())
     }
 
     /// Whether a member of the group can still run, once its leader has ended
@@ -940,215 +961,6 @@ mod unix {
             }
         }
         Ok(command)
-    }
-
-    pub(super) fn execute(
-        request: Request,
-        interrupt: &InterruptHandle,
-    ) -> mlua::Result<Result<Capture, ProcessError>> {
-        let command = match command(&request) {
-            Ok(command) => command,
-            Err(error) => return Ok(Err(error)),
-        };
-        let stdin = if request.input.is_empty() {
-            Stdio::Null
-        } else {
-            Stdio::Piped
-        };
-        let streams = [stdin, stdio(request.stdout), stdio(request.stderr)];
-        interrupt.check()?;
-        let child = match launch::spawn(&command, streams, Group::Own, request.grace) {
-            Ok(child) => child,
-            Err(error) => {
-                return Ok(Err(ProcessError::launch(&command, &request.argv[0], error)));
-            }
-        };
-        let started = Instant::now();
-        let mut owned = OwnedChild::new(child, request.grace);
-        let mut stdin = owned.child.stdin.take();
-        let mut stdout = owned.child.stdout.take();
-        let mut stderr = owned.child.stderr.take();
-        let mut capture = Capture {
-            input_len: request.input.len(),
-            stdout_mode: request.stdout,
-            stderr_mode: request.stderr,
-            ..Capture::default()
-        };
-        // The child is reaped only once the call is complete. Until then its
-        // group ID is still its own, and a failed call can kill the group.
-        let mut exited = None;
-        let mut configured = false;
-        let outcome = (|| -> mlua::Result<Result<(), ProcessError>> {
-            for fd in [
-                stdin.as_ref().map(AsFd::as_fd),
-                stdout.as_ref().map(AsFd::as_fd),
-                stderr.as_ref().map(AsFd::as_fd),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if let Err(error) = nonblocking(&fd) {
-                    return Ok(Err(ProcessError::io("io", error)));
-                }
-            }
-            configured = true;
-            loop {
-                interrupt.check()?;
-                let remaining = request.limit - capture.stdout.len() - capture.stderr.len();
-                if let Err(failure) = read(&mut stdout, &mut capture.stdout, remaining) {
-                    return Ok(Err(failure));
-                }
-                let remaining = request.limit - capture.stdout.len() - capture.stderr.len();
-                if let Err(failure) = read(&mut stderr, &mut capture.stderr, remaining) {
-                    return Ok(Err(failure));
-                }
-                if let Some(writer) = stdin.as_mut() {
-                    let end = (capture.written + PIPE_CHUNK).min(request.input.len());
-                    match writer.write(&request.input[capture.written..end]) {
-                        Ok(0) => {
-                            stdin = None;
-                        }
-                        Ok(n) => {
-                            capture.written += n;
-                            if capture.written == request.input.len() {
-                                stdin = None;
-                            }
-                        }
-                        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-                            stdin = None;
-                        }
-                        Err(error)
-                            if matches!(
-                                error.kind(),
-                                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                            ) => {}
-                        Err(error) => return Ok(Err(ProcessError::io("io", error))),
-                    }
-                }
-                if exited.is_none() {
-                    match owned.has_exited() {
-                        Ok(true) => {
-                            exited = Some(Instant::now());
-                            stdin = None;
-                        }
-                        Ok(false) => {}
-                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                        Err(error) => return Ok(Err(ProcessError::io("io", error))),
-                    }
-                }
-                let complete = exited.is_some() && stdout.is_none() && stderr.is_none();
-                let wait = match poll_interval(complete, request.timeout, started.elapsed()) {
-                    Ok(Some(wait)) => wait,
-                    Ok(None) => match owned.wait() {
-                        Ok(exit) => {
-                            status(&mut capture, exit);
-                            return Ok(Ok(()));
-                        }
-                        Err(error) => return Ok(Err(ProcessError::io("io", error))),
-                    },
-                    Err(error) => return Ok(Err(error)),
-                };
-                if exited.is_some_and(|time| time.elapsed() >= DRAIN) {
-                    return Ok(Err(ProcessError::new(
-                        "pipe-open-after-exit",
-                        "output pipes stayed open after direct-child exit",
-                    )));
-                }
-                let mut fds = Vec::with_capacity(3);
-                if let Some(pipe) = &stdout {
-                    fds.push(PollFd::new(pipe, PollFlags::IN));
-                }
-                if let Some(pipe) = &stderr {
-                    fds.push(PollFd::new(pipe, PollFlags::IN));
-                }
-                if let Some(pipe) = &stdin {
-                    fds.push(PollFd::new(pipe, PollFlags::OUT));
-                }
-                let wait = Timespec::try_from(InterruptHandle::bound_wait(wait))
-                    .expect("process poll interval fits Timespec");
-                if let Err(error) = poll(&mut fds, Some(&wait))
-                    && error != rustix::io::Errno::INTR
-                {
-                    return Ok(Err(ProcessError::io("io", error.into())));
-                }
-            }
-        })();
-        if matches!(outcome, Ok(Ok(()))) {
-            return Ok(Ok(capture));
-        }
-
-        // A failed call stops the background processes too, even when the
-        // direct child has ended. Never signal a reaped child/group. An exited
-        // but unreaped PID remains owned, so group signalling cannot hit a
-        // recycled root identity.
-        drop(stdin);
-        let mut cleanup = Vec::new();
-        if !owned.reaped {
-            let stopped = owned.stop(|| {
-                drain(
-                    &mut stdout,
-                    &mut capture.stdout,
-                    capture.stderr.len(),
-                    request.limit,
-                );
-                drain(
-                    &mut stderr,
-                    &mut capture.stderr,
-                    capture.stdout.len(),
-                    request.limit,
-                );
-            });
-            if let Err(error) = stopped {
-                cleanup.push(error.to_string());
-                // A program of another user can go on, and would wait for a
-                // reader when it writes.
-                stdout = None;
-                stderr = None;
-            }
-            match owned.wait() {
-                Ok(exit) => status(&mut capture, exit),
-                Err(error) => cleanup.push(format!("reap: {error}")),
-            }
-        }
-        // Preserve currently available bytes without waiting for descendant EOF.
-        // The total retained bytes remain bounded even on this failure path.
-        for _ in 0..(request.limit / PIPE_CHUNK + 2) {
-            if !configured {
-                break;
-            }
-            let before = capture.stdout.len() + capture.stderr.len();
-            let remaining = request.limit - capture.stdout.len() - capture.stderr.len();
-            let first = read(&mut stdout, &mut capture.stdout, remaining);
-            let remaining = request.limit - capture.stdout.len() - capture.stderr.len();
-            let second = read(&mut stderr, &mut capture.stderr, remaining);
-            for result in [first, second] {
-                if let Err(failure) = result
-                    && failure.kind != "output-limit"
-                {
-                    cleanup.push(failure.message);
-                }
-            }
-            if capture.stdout.len() + capture.stderr.len() == before {
-                break;
-            }
-        }
-        match outcome {
-            Err(error) => Err(if cleanup.is_empty() {
-                error
-            } else {
-                error.context(format!("process cleanup: {}", cleanup.join("; ")))
-            }),
-            Ok(Err(mut failure)) => {
-                if !cleanup.is_empty() {
-                    failure
-                        .message
-                        .push_str(&format!("; cleanup: {}", cleanup.join("; ")));
-                }
-                failure.partial = Some(Box::new(capture));
-                Ok(Err(failure))
-            }
-            Ok(Ok(())) => unreachable!(),
-        }
     }
 
     #[cfg(test)]

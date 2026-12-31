@@ -28,7 +28,7 @@ end)
 - `wait()` yields until the direct child exits and returns its status, success flag, and signal when applicable. The caller owns stdin closure and output consumption.
 - `scope.cancel()` terminates live children in their Unix process groups, closes the child pipes, and reaps the direct children before the scope returns. With the `grace` option it closes a child's stdin, sends SIGTERM and discards the output until the group has ended or the time is up. Scope completion, callback failure, Ctrl-C and SIGTERM also perform cleanup. Use the handle from tasks owned by the spawning scope. A nested scope has separate tasks and children.
 
-The pipe operations use bounded nonblocking reads and writes. When a pipe would block, the task retries after a scheduler timer. The OS pipe capacity provides backpressure. An embedder with its own signal setup should ignore SIGPIPE so a write to closed stdin becomes an I/O error.
+The pipe operations use bounded nonblocking reads and writes. When a pipe would block, the task waits until the system reports a change and repeats the operation. [Waiting without polling](task-scheduler.md#waiting-without-polling) The OS pipe capacity provides backpressure. An embedder with its own signal setup should ignore SIGPIPE so a write to closed stdin becomes an I/O error.
 
 On Unix, `wait()` reaps the direct child and ends the scope's ability to signal its process group. Descendants that keep stdout or stderr open can delay EOF even after the direct child exits.
 
@@ -73,7 +73,7 @@ In a Rust host the guard is a fork of the host, made with the first child, and i
 
 ## Explicit shell execution
 
-`process.shell(ctx, source, args?, options?)` runs source with the same capture and deadline options as `run`. `process.spawn_shell(ctx, scope, source, args?, options?)` returns the same live handle as `spawn`, with the scope owning cleanup. Shell execution through the standard host requires Unix. Both helpers invoke `/bin/sh -c` with `$0` set to `fino-sh`. The optional argument array supplies `$1`, `$2`, and the rest of `"$@"`. Pass input values as separate arguments and quote their expansions in the shell source. Pass `nil` for `args` to provide options alone.
+`process.shell(ctx, source, args?, options?)` runs source with the same capture and deadline options as `run`, and like `run` it lets the other tasks go on when a task calls it. `process.spawn_shell(ctx, scope, source, args?, options?)` returns the same live handle as `spawn`, with the scope owning cleanup. Shell execution through the standard host requires Unix. Both helpers invoke `/bin/sh -c` with `$0` set to `fino-sh`. The optional argument array supplies `$1`, `$2`, and the rest of `"$@"`. Pass input values as separate arguments and quote their expansions in the shell source. Pass `nil` for `args` to provide options alone.
 
 <!-- before
 local process = require("@fino/process")
