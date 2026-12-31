@@ -1,6 +1,10 @@
-use std::io::{self, Read};
+use std::{
+    fs::File,
+    io::{self, Read},
+    mem::MaybeUninit,
+};
 
-use mlua::{Error, Function, Lua, MaybeSend, Value};
+use mlua::{Error, Function, Lua, LuaString, MaybeSend, Value, ffi};
 
 use super::{path_error, path_string};
 use crate::{InterruptHandle, json::MAX_SAFE_INTEGER};
@@ -33,6 +37,99 @@ pub fn bounded_file_reader<R: Read>(
         let bytes = read_bytes(reader, &path, limit, MAX_STRING_BYTES)?;
         lua.create_string(bytes)
     })
+}
+
+// Files from this size are read into the string itself. It is well above
+// LUA_BUFFERSIZE, up to which `luaL_Strbuf` keeps the bytes in the struct.
+const DIRECT_READ_BYTES: usize = 64 * 1024;
+
+/// Build the disk provider's `ctx.fs.read(path)`.
+pub(super) fn whole_file_reader(lua: &Lua) -> mlua::Result<Function> {
+    lua.create_function(|lua, value: Value| {
+        let path = path_string(&value, "fs.read")?;
+        let failure = |error| path_error("fs.read", &path, error);
+        let mut file = File::open(path.as_ref()).map_err(failure)?;
+        let size = file
+            .metadata()
+            .ok()
+            .and_then(|metadata| usize::try_from(metadata.len()).ok())
+            .unwrap_or(0);
+        if (DIRECT_READ_BYTES..=MAX_STRING_BYTES).contains(&size) {
+            return read_direct(lua, &mut file, size, failure);
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(failure)?;
+        lua.create_string(bytes)
+    })
+}
+
+/// Read `reader` to its end into a Luau string, expecting `size` bytes. Bytes of
+/// that count are read into the string's storage, so they are not copied.
+fn read_direct(
+    lua: &Lua,
+    mut reader: impl Read,
+    size: usize,
+    failure: impl Fn(io::Error) -> Error,
+) -> mlua::Result<LuaString> {
+    debug_assert!(size >= DIRECT_READ_BYTES);
+    let mut result = Ok(0);
+    let mut buffer = MaybeUninit::<ffi::luaL_Strbuf>::uninit();
+    // SAFETY: exec_raw locks this VM and runs the closure in a protected call.
+    // The closure owns nothing that needs dropping. The storage has room for at
+    // least `size` bytes, `fill` never reports more, and the string stays on
+    // the stack of that call while it is filled. For a size above
+    // LUA_BUFFERSIZE the room is exact, and then Luau keeps the storage as the
+    // string instead of copying it.
+    let text: LuaString = unsafe {
+        lua.exec_raw((), |state| {
+            let buffer = buffer.as_mut_ptr();
+            let storage = ffi::luaL_buffinitsize(state, buffer, size);
+            result = fill(&mut reader, storage.cast(), size);
+            ffi::luaL_pushresultsize(buffer, *result.as_ref().unwrap_or(&0));
+        })
+    }?;
+    if result.map_err(&failure)? < size {
+        return Ok(text);
+    }
+    // The file may have grown since its size was read.
+    let mut rest = Vec::new();
+    reader.read_to_end(&mut rest).map_err(failure)?;
+    if rest.is_empty() {
+        return Ok(text);
+    }
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.extend_from_slice(&rest);
+    lua.create_string(bytes)
+}
+
+/// Read into `storage` until it is full or the input ends, and return the byte
+/// count.
+///
+/// # Safety
+///
+/// `storage` must be valid for writes of `size` bytes and not be accessed
+/// otherwise during the call. It may be uninitialized.
+unsafe fn fill(reader: &mut impl Read, storage: *mut u8, size: usize) -> io::Result<usize> {
+    // `Read` wants initialized bytes. Clearing one piece at a time, just before
+    // it is read, keeps that in the processor's cache.
+    const PIECE: usize = 256 * 1024;
+    let mut filled = 0;
+    while filled < size {
+        let length = PIECE.min(size - filled);
+        // SAFETY: the piece lies within the `size` bytes the caller vouches for.
+        let piece = unsafe {
+            let start = storage.add(filled);
+            start.write_bytes(0, length);
+            std::slice::from_raw_parts_mut(start, length)
+        };
+        match reader.read(piece) {
+            Ok(0) => break,
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
 }
 
 fn read_bytes(
@@ -83,6 +180,54 @@ fn read_bytes(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    /// Gives its pieces one at a time, then its error if it has one.
+    struct Pieces(Vec<Vec<u8>>, Option<io::Error>);
+
+    impl Read for Pieces {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return self.1.take().map_or(Ok(0), Err);
+            }
+            let piece = self.0.remove(0);
+            buffer[..piece.len()].copy_from_slice(&piece);
+            Ok(piece.len())
+        }
+    }
+
+    #[test]
+    fn a_direct_read_returns_the_file_as_it_is_at_the_end() -> mlua::Result<()> {
+        let lua = Lua::new();
+        let size = DIRECT_READ_BYTES + 3;
+        let whole: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
+        let grown = [&whole[..], b"more"].concat();
+        let read = |pieces: Vec<Vec<u8>>, error| {
+            read_direct(&lua, Pieces(pieces, error), size, |error| {
+                Error::runtime(format!("failed: {error}"))
+            })
+        };
+        // As long as expected, in one piece and in several.
+        assert_eq!(read(vec![whole.clone()], None)?, whole);
+        let (left, right) = whole.split_at(10);
+        assert_eq!(read(vec![left.into(), right.into()], None)?, whole);
+        // Cut off, emptied and extended after its size was read.
+        assert_eq!(read(vec![left.into()], None)?, left);
+        assert_eq!(read(vec![], None)?, b"");
+        assert_eq!(read(vec![whole.clone(), b"more".into()], None)?, grown);
+        // An error before the end and one after the expected size.
+        for pieces in [vec![left.into()], vec![whole.clone()]] {
+            let error = read(pieces, Some(io::Error::other("disk gone"))).unwrap_err();
+            assert!(error.to_string().contains("failed: disk gone"), "{error}");
+        }
+        // The strings are ordinary, interned ones.
+        lua.globals().set("a", read(vec![whole.clone()], None)?)?;
+        lua.globals().set("b", lua.create_string(&whole)?)?;
+        assert!(
+            lua.load("return a == b and ({[a] = true})[b] and #a == #b")
+                .eval::<bool>()?
+        );
+        Ok(())
+    }
 
     #[test]
     fn enforces_the_vm_ceiling_even_if_the_caller_allows_more_bytes() -> mlua::Result<()> {
