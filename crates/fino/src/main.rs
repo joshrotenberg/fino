@@ -541,13 +541,14 @@ fn run_in_vm(
     input: Option<&cli_input::Input>,
     ctx: Table,
 ) -> Result<(), Box<dyn Error>> {
+    let argv = arguments(lua, args)?;
     let (path, task, file, environment) = match program {
         Program::File(path, task) => {
             let file = interrupt.run(|| {
                 if task.is_some() {
                     fino::load_file(lua, path).map(Some)
                 } else {
-                    fino::load_file_for_run(lua, path)
+                    fino::load_file_for_run(lua, path, &ctx, &argv)
                 }
             })?;
             (path.to_owned(), task, file, None)
@@ -570,8 +571,8 @@ fn run_in_vm(
         Program::Standalone(payload) => {
             // SAFETY: this resource comes from the running native image. The
             // builder pairs bytecode with the very runner that compiled it.
-            let (name, file, environment) =
-                interrupt.run(|| unsafe { fino::bundle::load_entry_for_run(lua, payload) })?;
+            let (name, file, environment) = interrupt
+                .run(|| unsafe { fino::bundle::load_entry_for_run(lua, payload, &ctx, &argv) })?;
             (PathBuf::from(name), None, file, Some(environment))
         }
     };
@@ -582,7 +583,6 @@ fn run_in_vm(
         }
         None => (None, None, false),
     };
-    let argv = arguments(lua, args)?;
     if let Some(input) = input {
         let workspace = match function {
             Some(function) => {
@@ -742,9 +742,16 @@ fn run_project_plan(
                 let select = task.task.as_deref().map(OsStr::new);
                 let args = if name == selected { argv } else { &[] };
                 let execute = || {
-                    let entry = fino::load_entry(lua, file)?;
-                    let (function, _) = entry_function(lua, file, entry, select)?;
-                    fino::call::<()>(lua, &function, (&ctx, arguments(lua, args)?))
+                    let argv = arguments(lua, args)?;
+                    let loaded = if select.is_some() {
+                        Some(fino::load_file(lua, file)?)
+                    } else {
+                        fino::load_file_for_run(lua, file, &ctx, &argv)?
+                    };
+                    // A plain script that returned nothing has already run.
+                    let Some(loaded) = loaded else { return Ok(()) };
+                    let (function, _) = entry_function(lua, file, loaded.entry, select)?;
+                    fino::call::<()>(lua, &function, (&ctx, argv))
                 };
                 let result = execute();
                 match interrupt.take_exit() {

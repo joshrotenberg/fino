@@ -431,6 +431,25 @@ fn a_script_exit_reports_its_status_and_message() {
 }
 
 #[test]
+fn an_unmarked_script_receives_its_arguments_and_ends_the_session() {
+    let project = tempfile::tempdir().unwrap();
+    fs::write(
+        project.path().join("plain.luau"),
+        "local ctx, argv = ...\nprint(type(ctx), argv[1])",
+    )
+    .unwrap();
+    let mut client = Client::start(fino(), project.path());
+    client.initialize();
+    client.request("launch", json!({"program": "plain.luau", "args": ["tea"]}));
+    client.request("configurationDone", json!({}));
+    assert_eq!(client.event("output")["output"], "table\ttea\n");
+    assert_eq!(client.event("exited")["exitCode"], 0);
+    client.event("terminated");
+    client.request("disconnect", json!({}));
+    client.close();
+}
+
+#[test]
 fn closing_the_command_pipe_interrupts_running_luau() {
     let project = tempfile::tempdir().unwrap();
     let source = project.path().join("loop.luau");
@@ -459,18 +478,24 @@ fn an_uncaught_table_reports_its_message_and_the_line_that_raised_it() {
     let project = tempfile::tempdir().unwrap();
     let source = project.path().join("refuse.luau");
     let value = "setmetatable({}, {__tostring = function() return 'refused' end})";
-    for (call, continues) in [
-        ("task.with_timeout(ctx, 60, refuse)", false),
+    for (first, call, continues) in [
         (
+            "-- fino: script",
+            "task.with_timeout(ctx, 60, refuse)",
+            false,
+        ),
+        ("-- no marker", "task.with_timeout(ctx, 60, refuse)", false),
+        (
+            "-- fino: script",
             "task.scope(ctx, function() task.with_timeout(ctx, 60, refuse) end)",
             true,
         ),
-        ("refuse()", true),
+        ("-- fino: script", "refuse()", true),
     ] {
         fs::write(
             &source,
             format!(
-                "-- fino: script\n\
+                "{first}\n\
                  local task = require('@fino/task')\n\
                  local ctx = ...\n\
                  local function refuse()\n\

@@ -10,7 +10,7 @@ use std::{
 
 use fino::{
     Entry,
-    mlua::{Lua, Table, Value},
+    mlua::{self, Lua, Table, Value},
 };
 
 const SCRIPT: &str = r#"--!strict
@@ -474,5 +474,203 @@ fn relocated_plain_luau_bundles_finish_once_with_nil_workspace() {
             &run(&app, install.path(), &["-i", "literal"], PLAIN_REPL),
             PLAIN_SESSION,
         );
+    }
+}
+
+/// Prints what a file finds in `...`, for a run that does or does not pass it.
+const VALUES: &str = r##"--!strict
+local count = select("#", ...)
+local ctx, argv = ...
+print(count, type(ctx), if argv then table.concat(argv, "|") else "none")
+"##;
+
+#[test]
+fn an_unmarked_script_receives_its_context_and_arguments() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let script = r#"--!strict
+local ctx, argv = ...
+print(require("@fino/fs").read(ctx, argv[1]))
+"#;
+    fs::write(dir.join("show.luau"), script).unwrap();
+    fs::write(dir.join("note.txt"), "tea").unwrap();
+    assert_output(&run(fino(), dir, &["check", "show.luau"], b""), b"");
+    assert_output(
+        &run_plain(fino(), dir, &["show.luau", "note.txt"], b""),
+        b"tea\n",
+    );
+
+    fs::write(dir.join("values.luau"), VALUES).unwrap();
+    let marked = format!("-- fino: script\n{VALUES}");
+    fs::write(dir.join("marked.luau"), marked).unwrap();
+    for file in ["values.luau", "marked.luau"] {
+        assert_output(
+            &run_plain(fino(), dir, &[file, "--help", "two words"], b""),
+            b"2\ttable\t--help|two words\n",
+        );
+    }
+
+    fs::write(
+        dir.join("exit.luau"),
+        r#"require("@fino/process").exit((...), 3, "stopped")"#,
+    )
+    .unwrap();
+    let exit = run(fino(), dir, &["exit.luau"], b"");
+    assert_eq!(exit.status.code(), Some(3), "{exit:?}");
+    assert_eq!(exit.stderr, b"stopped\n");
+}
+
+#[test]
+fn only_the_file_that_is_run_receives_values() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let exports = "return {main = function(_, argv) print('main', argv[1]) end, \
+                   tasks = {report = function(_, argv) print('report', argv[1]) end}}";
+    let module = format!("{VALUES}{exports}");
+    fs::write(dir.join("module.luau"), &module).unwrap();
+    fs::write(dir.join("module.lua"), &module).unwrap();
+    fs::write(dir.join("entry.luau"), "require('./module.luau')").unwrap();
+    fs::write(
+        dir.join("values.test.luau"),
+        format!("{VALUES}return {{passes = function() end}}"),
+    )
+    .unwrap();
+    for (args, expected) in [
+        (&["module.luau", "x"][..], "2\ttable\tx\nmain\tx\n"),
+        (&["module.lua", "x"], "0\tnil\tnone\nmain\tx\n"),
+        (&["entry.luau", "x"], "0\tnil\tnone\n"),
+        (
+            &["task", "module.luau", "report", "x"],
+            "0\tnil\tnone\nreport\tx\n",
+        ),
+        (
+            &["test", "values.test.luau"],
+            "0\tnil\tnone\nPASS values.test.luau::passes\n1 passed, 0 failed, 0 suite errors\n",
+        ),
+    ] {
+        assert_output(&run_plain(fino(), dir, args, b""), expected.as_bytes());
+    }
+}
+
+#[test]
+fn a_rust_host_loads_an_unmarked_file_without_values() -> mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("module.luau");
+    fs::write(&path, "return {count = select('#', ...)}")?;
+    let lua = Lua::new();
+    let Entry::Module(exports) = fino::load_entry(&lua, &path)? else {
+        panic!("an unmarked file is a module");
+    };
+    assert_eq!(exports.get::<u32>("count")?, 0);
+    for bytecode in [false, true] {
+        let built = fino::bundle::build(&path, bytecode).map_err(mlua::Error::runtime)?;
+        // SAFETY: The payload came from the same Fino build in this test.
+        let loaded = unsafe { fino::bundle::load(&lua, &built.payload) }?;
+        assert_eq!(loaded.exports.get::<u32>("count")?, 0);
+    }
+    Ok(())
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[test]
+fn an_unmarked_script_receives_values_in_both_executable_formats() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("helper.luau"), VALUES).unwrap();
+    fs::write(
+        dir.join("entry.luau"),
+        format!("{VALUES}require('./helper')"),
+    )
+    .unwrap();
+    for flags in [&[][..], &["--bytecode"]] {
+        let app = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        let output = app.to_str().unwrap();
+        let args = [&["build"][..], flags, &["entry.luau", "-o", output]].concat();
+        assert_output(&run(fino(), dir, &args, b""), b"");
+        assert_output(
+            &run_plain(&app, dir, &["--help", "x"], b""),
+            b"2\ttable\t--help|x\n0\tnil\tnone\n",
+        );
+        fs::remove_file(app).unwrap();
+    }
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_pointer_width = "64"),
+    windows,
+))]
+#[test]
+fn an_executable_loads_and_fails_like_its_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    // `main` loads the file that is running, this time as a module with
+    // globals of its own.
+    fs::write(
+        dir.join("again.luau"),
+        format!(
+            "{VALUES}seen = (seen or 0) + 1\nprint('seen', seen)\n\
+             return {{main = function() require('./back').load() end}}"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("back.luau"),
+        "return {load = function() return require('./again') end}",
+    )
+    .unwrap();
+    fs::write(dir.join("cycle.luau"), "require('./cycle_back')").unwrap();
+    fs::write(dir.join("cycle_back.luau"), "return require('./cycle')").unwrap();
+    fs::write(
+        dir.join("fails.luau"),
+        "local function inner()\n    error('stop')\nend\ninner()\nprint('after')",
+    )
+    .unwrap();
+    let check = |program: &Path, prefix: &str| {
+        let run_file = |name: &str| {
+            if prefix.is_empty() {
+                run_plain(program, dir, &[&format!("{name}.luau"), "x"], b"")
+            } else {
+                let app = format!("{prefix}{name}{}", std::env::consts::EXE_SUFFIX);
+                run_plain(&dir.join(app), dir, &["x"], b"")
+            }
+        };
+        assert_output(
+            &run_file("again"),
+            b"2\ttable\tx\nseen\t1\n0\tnil\tnone\nseen\t1\n",
+        );
+        for (name, texts) in [
+            ("cycle", &["cyclic import: "][..]),
+            // The traceback names every line that led to the error.
+            (
+                "fails",
+                &[
+                    "fails.luau:2: stop",
+                    "fails.luau:2: in function 'inner'",
+                    "fails.luau:4: in function",
+                ],
+            ),
+        ] {
+            let output = run_file(name);
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            for text in texts {
+                assert!(error.contains(text), "{text:?} is not in {error}");
+            }
+        }
+    };
+    check(fino(), "");
+    for (prefix, flags) in [("source-", &[][..]), ("bytecode-", &["--bytecode"])] {
+        for name in ["again", "cycle", "fails"] {
+            let app = format!("{prefix}{name}{}", std::env::consts::EXE_SUFFIX);
+            let file = format!("{name}.luau");
+            let args = [&["build"][..], flags, &[&file, "-o", &app]].concat();
+            assert_output(&run(fino(), dir, &args, b""), b"");
+        }
+        check(fino(), prefix);
     }
 }
