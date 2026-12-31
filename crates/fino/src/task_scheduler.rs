@@ -244,6 +244,7 @@ thread_local! {
 /// another task being in the middle of its work. That is so for a task that a
 /// scheduler resumed, and not for one that is still inside the `spawn` that
 /// started it.
+#[cfg(feature = "host")]
 pub(crate) fn nothing_is_interrupted(state: *mut lua_State) -> bool {
     RUNNING.get() == (state, 0)
 }

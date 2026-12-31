@@ -303,6 +303,7 @@ mod tests {
     use mlua::Lua;
 
     use super::*;
+    #[cfg(feature = "host")]
     use crate::{InlineLanguage, event_loop, install_tcp, load_inline, standard_context};
 
     #[test]
@@ -408,6 +409,7 @@ return tostring(raised)
     }
 
     #[test]
+    #[cfg(feature = "host")]
     fn a_thread_without_a_poller_still_runs_timers_and_provider_events() {
         let run = || -> mlua::Result<()> {
             event_loop::UNAVAILABLE.set(true);
@@ -445,6 +447,7 @@ end)
     }
 
     #[test]
+    #[cfg(feature = "host")]
     fn a_scope_begun_without_a_poller_serves_providers_once_there_is_one() {
         let run = || -> mlua::Result<()> {
             event_loop::UNAVAILABLE.set(true);

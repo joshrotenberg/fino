@@ -114,12 +114,20 @@ pub(crate) fn load_prebuilt<T>(
     }
 }
 
+/// Without the `host` feature Luau has no native code generation to switch.
+fn enable_native_code(lua: &mlua::Lua, enabled: bool) {
+    #[cfg(feature = "host")]
+    lua.enable_jit(enabled);
+    #[cfg(not(feature = "host"))]
+    let _ = (lua, enabled);
+}
+
 /// Keeps native code generation off until dropped.
 pub(crate) struct Interpreting<'lua>(&'lua mlua::Lua);
 
 impl Drop for Interpreting<'_> {
     fn drop(&mut self) {
-        self.0.enable_jit(true);
+        enable_native_code(self.0, true);
     }
 }
 
@@ -130,7 +138,7 @@ pub(crate) fn interpreting<'lua>(lua: &'lua mlua::Lua, source: &str) -> Option<I
     if directives.any(|line| line.trim_end() == "--!native") || source.contains("@native ") {
         return None;
     }
-    lua.enable_jit(false);
+    enable_native_code(lua, false);
     Some(Interpreting(lua))
 }
 
@@ -404,7 +412,7 @@ impl NativeModule {
             Self::JsonRpc => crate::jsonrpc::module(lua),
             Self::LuneFs => crate::namespaces::lune_fs(lua),
             Self::LuneProcess => crate::namespaces::captured_lune_process(lua),
-            Self::SseParser => crate::http::sse::module(lua),
+            Self::SseParser => crate::sse::module(lua),
             Self::TaskCore => crate::task_scheduler::module(lua),
             Self::Toml => crate::toml::module(lua),
             Self::Yaml => crate::yaml::module(lua),

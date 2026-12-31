@@ -5,6 +5,8 @@ export type Integer = {read kind: "integer", read decimal: string}
 export type Value = Null | Integer | string | number | buffer
 export type Parameters = {Value}
 export type Result = {columns: {string}, rows: {{Value}}}
+-- One row by column name.
+export type Record = {[string]: Value}
 export type Statements = {
     read execute: (Statements, string, Parameters?) -> number,
     read query: (Statements, string, Parameters?) -> Result,
@@ -67,6 +69,76 @@ local function integer(decimal: string): Integer
     return table.freeze(value)
 end
 
+-- 2^53 - 1. A result cell beyond it is an Integer.
+local MAX_SAFE_INTEGER = 9007199254740991
+
+local function describe(cell: unknown): string
+    if type(cell) == "nil" then
+        return "nil. A row has no column with that name or position"
+    elseif type(cell) == "table" then
+        local value = cell :: {kind: unknown, decimal: unknown}
+        if value.kind == "null" then
+            return "NULL"
+        elseif value.kind == "integer" then
+            return `the integer {tostring(value.decimal)}`
+        end
+    end
+    return `a {type(cell)}`
+end
+
+local function records(result: Result): {Record}
+    local seen: {[string]: boolean} = {}
+    for _, name in result.columns do
+        if seen[name] then
+            error(`sqlite.records: two columns are named "{name}". Give one another name with AS`, 2)
+        end
+        seen[name] = true
+    end
+    local list: {Record} = {}
+    for index, row in result.rows do
+        local record: Record = {}
+        for column, name in result.columns do
+            record[name] = row[column]
+        end
+        list[index] = record
+    end
+    return list
+end
+
+local function isNull(value: Value): boolean
+    if value == nil then
+        error(`sqlite.is_null: expected a cell, got {describe(value)}`, 2)
+    end
+    return type(value) == "table" and value.kind == "null"
+end
+
+local function text(value: Value): string?
+    if type(value) == "string" then
+        return value
+    elseif type(value) == "table" and value.kind == "null" then
+        return nil
+    end
+    error(`sqlite.text: expected a string or NULL, got {describe(value)}`, 2)
+end
+
+local function number(value: Value): number?
+    if type(value) == "number" then
+        return value
+    elseif type(value) == "table" and value.kind == "null" then
+        return nil
+    elseif type(value) == "table" and value.kind == "integer" then
+        -- A result has this form only for a large integer. A script can also write a small one with sqlite.integer.
+        local small = if string.find(value.decimal, "^[+-]?%d+$") then tonumber(value.decimal) else nil
+        if small == nil then
+            error(`sqlite.number: "{value.decimal}" is not a whole number`, 2)
+        elseif math.abs(small) <= MAX_SAFE_INTEGER then
+            return small
+        end
+        error(`sqlite.number: a number cannot hold {describe(value)} exactly. Read its decimal field`, 2)
+    end
+    error(`sqlite.number: expected a number or NULL, got {describe(value)}`, 2)
+end
+
 local function withOpen<R...>(ctx: Context, path: string, use: (Connection) -> (R...), options: OpenArgument?): (R...)
     check(ctx, "sqlite", "sqlite.with_open", true)
     local provider = assert(ctx.sqlite, "host does not provide SQLite (build Fino with --features sqlite)")
@@ -108,6 +180,7 @@ local function withSnapshot<R...>(ctx: Context, path: string, use: (Connection) 
 end
 
 return table.freeze({
-    null = null, integer = integer, with_open = withOpen, with_snapshot = withSnapshot,
+    null = null, integer = integer, records = records, is_null = isNull, text = text, number = number,
+    with_open = withOpen, with_snapshot = withSnapshot,
     with_read_only = withReadOnly, with_owned_file = withOwned, failure = failure,
 })

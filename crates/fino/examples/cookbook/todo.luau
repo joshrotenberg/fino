@@ -25,8 +25,7 @@ end
 sqlite.with_open(ctx, env.get(ctx, "TODO_DB") or "todo.db", function(db)
     db:execute("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL)")
     if command == "add" then
-        db:execute("INSERT INTO tasks (title, done) VALUES (?, 0)", {rest})
-        local id = db:query("SELECT last_insert_rowid()").rows[1][1]
+        local id = db:query("INSERT INTO tasks (title, done) VALUES (?, 0) RETURNING id", {rest}).rows[1][1]
         io.write_line(ctx, `added {id}: {rest}`)
     elseif command == "done" then
         if db:execute("UPDATE tasks SET done = 1 WHERE id = ? AND done = 0", {rest}) == 0 then
@@ -34,8 +33,8 @@ sqlite.with_open(ctx, env.get(ctx, "TODO_DB") or "todo.db", function(db)
         end
         io.write_line(ctx, `finished {rest}`)
     else
-        for _, row in db:query("SELECT id, title FROM tasks WHERE done = 0 ORDER BY id").rows do
-            io.write_line(ctx, `{row[1]}: {row[2]}`)
+        for _, row in sqlite.records(db:query("SELECT id, title FROM tasks WHERE done = 0 ORDER BY id")) do
+            io.write_line(ctx, `{row.id}: {row.title}`)
         end
     end
 end)

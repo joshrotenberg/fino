@@ -1,5 +1,4 @@
 use std::{
-    fmt,
     net::{Ipv4Addr, TcpListener},
     sync::Arc,
 };
@@ -8,50 +7,23 @@ use hyper::{
     HeaderMap,
     header::{self, HeaderName, HeaderValue},
 };
-use mlua::{Error, Lua, LuaString, Table, Value};
+use mlua::{Lua, LuaString, Table, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::{network::Resolver, task_resources::ResourceOwner, task_worker::WorkerSlot};
+use crate::{
+    HttpError, network::Resolver, sse::CHUNK, task_resources::ResourceOwner,
+    task_worker::WorkerSlot,
+};
 
 mod client;
 mod endpoint;
 pub(crate) mod server;
-pub(crate) mod sse;
 pub(crate) mod tls;
 mod websocket;
 
-const CHUNK: usize = 16 * 1024;
 const BODY_QUEUE: usize = 4;
 const REQUEST_LIMIT: usize = 1024 * 1024;
 const WORKER_LIMIT: usize = 32;
-
-/// A failure in the standard HTTP provider.
-#[derive(Clone, Debug)]
-pub struct HttpError {
-    pub kind: &'static str,
-    message: String,
-}
-
-impl HttpError {
-    fn new(kind: &'static str, error: impl fmt::Display) -> Self {
-        Self {
-            kind,
-            message: error.to_string(),
-        }
-    }
-
-    fn lua(kind: &'static str, error: impl fmt::Display) -> Error {
-        Error::external(Self::new(kind, error))
-    }
-}
-
-impl fmt::Display for HttpError {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "@fino/http: {}: {}", self.kind, self.message)
-    }
-}
-
-impl std::error::Error for HttpError {}
 
 fn worker_permit(slots: &Arc<Semaphore>) -> mlua::Result<OwnedSemaphorePermit> {
     slots

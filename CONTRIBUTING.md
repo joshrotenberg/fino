@@ -59,7 +59,7 @@ cargo fmt --all -- --check
 cargo clippy --locked -p fino --all-targets -- -D warnings
 ```
 
-Those commands are for quick iteration. Before every push, run the full set in [AGENTS.md](AGENTS.md#checks-before-every-push), which names the `mcp` and `sqlite` features. Both are on by default. `lua-conversion`, for the converter integration, is off. For a build without MCP and SQLite, use `--no-default-features`. [Cargo features](crates/fino/Cargo.toml)
+Those commands are for quick iteration. Before every push, run the full set in [AGENTS.md](AGENTS.md#checks-before-every-push), which names the `mcp` and `sqlite` features. Both are on by default. `lua-conversion`, for the converter integration, is off. For a build without MCP and SQLite, use `--no-default-features --features host`. A change to code that the library has without `host` also needs `cargo clippy --locked -p fino --lib --no-default-features -- -D warnings`. [Cargo features](crates/fino/Cargo.toml)
 
 The JSON, TOML, YAML and CSV modules are run against public conformance suites, which stay outside the repository. The first command fetches them at their pinned commits and needs Git and a Unix system. [The test](crates/fino/tests/conformance.rs) lists each known failure with a reason, and it fails when the list and the results differ.
 

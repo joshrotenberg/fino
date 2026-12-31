@@ -5,10 +5,11 @@ use std::time::Duration;
 
 use mlua::{AnyUserData, Lua, MultiValue, Table, Value};
 
-use crate::{InterruptHandle, ScriptExit, seconds};
+use crate::{InterruptHandle, seconds};
 
 const DEFAULT_OUTPUT: usize = 1024 * 1024;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_GRACE: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Operation {
@@ -16,7 +17,6 @@ enum Operation {
     Spawn,
     Pipeline,
     Pty,
-    Exit,
     #[cfg(not(unix))]
     ParentId,
     Alive,
@@ -29,7 +29,6 @@ impl Operation {
             Self::Spawn => "ctx.process.spawn",
             Self::Pipeline => "ctx.process.pipeline",
             Self::Pty => "ctx.process.spawn_pty",
-            Self::Exit => "ctx.process.exit",
             #[cfg(not(unix))]
             Self::ParentId => "ctx.process.parent_id",
             Self::Alive => "ctx.process.alive",
@@ -87,6 +86,7 @@ struct Request {
     input: Vec<u8>,
     limit: usize,
     timeout: Option<Duration>,
+    grace: Duration,
     stdout: OutputMode,
     stderr: OutputMode,
     rows: u16,
@@ -126,6 +126,7 @@ impl Request {
             input: Vec::new(),
             limit: DEFAULT_OUTPUT,
             timeout: None,
+            grace: Duration::ZERO,
             stdout: OutputMode::Capture,
             stderr: OutputMode::Capture,
             rows: 24,
@@ -189,6 +190,15 @@ impl Request {
                 }
                 "timeout_ms" if op == Operation::Run => {
                     return Err(op.invalid(seconds::REPLACED));
+                }
+                "grace" => {
+                    request.grace = seconds::positive(&value)
+                        .filter(|grace| *grace <= MAX_GRACE)
+                        .ok_or_else(|| {
+                            op.invalid(
+                                "grace must be a number of seconds greater than 0 and at most 3600",
+                            )
+                        })?;
                 }
                 "stdout" if op == Operation::Run => {
                     request.stdout = OutputMode::parse(value, "stdout")?
@@ -382,12 +392,7 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
             },
         )?,
     )?;
-    module.raw_set(
-        "exit",
-        lua.create_function(move |_, (status, message): (Value, Value)| {
-            Err::<(), _>(exit_interrupt.exit(script_exit(status, message)?))
-        })?,
-    )?;
+    module.raw_set("exit", crate::exit::function(lua, exit_interrupt)?)?;
     module.raw_set("id", lua.create_function(|_, ()| Ok(std::process::id()))?)?;
     module.raw_set("parent_id", lua.create_function(|_, ()| parent_id())?)?;
     module.raw_set(
@@ -395,23 +400,6 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
         lua.create_function(|_, pid: Value| process_alive(process_id(&pid)?))?,
     )?;
     Ok(module)
-}
-
-fn script_exit(status: Value, message: Value) -> mlua::Result<ScriptExit> {
-    let op = Operation::Exit;
-    let status = match status {
-        Value::Integer(status) => u8::try_from(status).ok(),
-        // Negative zero arrives as a float.
-        Value::Number(0.0) => Some(0),
-        _ => None,
-    }
-    .ok_or_else(|| op.invalid("status must be an integer between 0 and 255"))?;
-    let message = match message {
-        Value::Nil => None,
-        Value::String(message) => Some(message.as_bytes().to_vec()),
-        _ => return Err(op.invalid("message must be a string")),
-    };
-    Ok(ScriptExit::new(status, message))
 }
 
 /// The upper bound is a POSIX `pid_t` and a Windows process id respectively.
@@ -566,7 +554,7 @@ mod unix {
     use mlua::ErrorContext;
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-    use rustix::process::{Signal, kill_process, kill_process_group};
+    use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
     use launch::{Child, Group, Stdio};
 
@@ -579,6 +567,9 @@ mod unix {
     const PIPE_CHUNK: usize = 8192;
     const DRAIN: Duration = Duration::from_millis(250);
     const TICK: Duration = Duration::from_millis(10);
+    const DRAIN_CHUNKS: usize = 64;
+    const GRACE_TICK: Duration = Duration::from_millis(5);
+    const GROUP_TICK: Duration = Duration::from_millis(20);
     const KILL_PAUSE: Duration = Duration::from_millis(1);
     const KILL_ROUNDS: u32 = 250;
 
@@ -622,6 +613,8 @@ mod unix {
         Keep,
         /// Keep what is left of a program that is ending.
         KeepRest,
+        /// Throw away what is there. Nobody will read it.
+        Discard,
         /// Close it. Its processes get a hangup and unread output is lost.
         HangUp,
     }
@@ -629,14 +622,22 @@ mod unix {
     struct OwnedChild {
         child: Child,
         reaped: bool,
+        grace: Duration,
+        /// When the grace period began.
+        asked: Option<Instant>,
+        /// Why an earlier stop could not kill the group, for the next one.
+        refused: Option<io::Error>,
         terminal: Option<Box<dyn Fn(Relief)>>,
     }
 
     impl OwnedChild {
-        fn new(child: Child) -> Self {
+        fn new(child: Child, grace: Duration) -> Self {
             Self {
                 child,
                 reaped: false,
+                grace,
+                asked: None,
+                refused: None,
                 terminal: None,
             }
         }
@@ -679,11 +680,72 @@ mod unix {
                 Ok(()) => Ok(true),
                 Err(rustix::io::Errno::SRCH) => Ok(false),
                 // macOS rejects a group signal when nobody in the group can
-                // take it any more: the child has ended or is on its way out,
-                // and no other process is left.
+                // take it. That is normal once the child has ended or is on
+                // its way out and left nobody behind.
                 Err(rustix::io::Errno::PERM) if self.child.is_exiting() => Ok(false),
                 Err(error) => Err(error),
             }
+        }
+
+        /// Begin the grace period, if there is one: ask the group to end.
+        fn ask(&mut self) {
+            if self.grace.is_zero() || self.asked.is_some() {
+                return;
+            }
+            // Some programs end only when their input does.
+            self.child.stdin.take();
+            if matches!(self.signal_group(Signal::TERM), Ok(true)) {
+                self.asked = Some(Instant::now());
+                self.child.asked(self.grace);
+                // A stopped process handles SIGTERM once it goes on.
+                let _ = self.signal_group(Signal::CONT);
+            }
+        }
+
+        /// How long to pause before the next look at a group that has time
+        /// left to end, or `None` when it is time to kill it. This keeps the
+        /// child's output moving, so that a full pipe does not hold it up.
+        fn ending(&mut self) -> Option<Duration> {
+            drain(&mut self.child.stdout, &mut Vec::new(), 0, 0);
+            drain(&mut self.child.stderr, &mut Vec::new(), 0, 0);
+            if let Some(relieve) = &self.terminal {
+                relieve(Relief::Discard);
+            }
+            let asked = self.asked?;
+            let left = self.grace.saturating_sub(asked.elapsed());
+            let exited = !matches!(self.has_exited(), Ok(false));
+            // A shell ends at once, while its program cleans up.
+            if left.is_zero() || exited && !group_is_running(self.child.process()) {
+                // Other stages of a pipeline can take longer. Do not look at
+                // this one again.
+                self.asked = None;
+                self.grace = Duration::ZERO;
+                return None;
+            }
+            self.child.asked(left);
+            Some(left.min(if exited { GROUP_TICK } else { GRACE_TICK }))
+        }
+
+        /// Stop the whole group. With a grace period, SIGTERM comes first and
+        /// the group has that long to end. `drain` empties pipes that the
+        /// caller has taken from the child.
+        fn stop(&mut self, mut drain: impl FnMut()) -> io::Result<()> {
+            if let Some(error) = self.refused.take() {
+                return Err(error);
+            }
+            self.ask();
+            while let Some(pause) = self.ending() {
+                drain();
+                std::thread::sleep(pause);
+            }
+            let killed = self.kill();
+            // Not before, or a program could take its input as complete. One
+            // that could not be killed, as one of another user, must not wait
+            // for input or for a reader.
+            self.child.stdin.take();
+            self.child.stdout.take();
+            self.child.stderr.take();
+            killed
         }
 
         /// Kill the whole group. Call this before the direct child is reaped,
@@ -726,7 +788,7 @@ mod unix {
     impl Drop for OwnedChild {
         fn drop(&mut self) {
             if !self.reaped {
-                let _ = self.kill();
+                let _ = self.stop(|| ());
                 let _ = self.wait();
             }
         }
@@ -784,6 +846,66 @@ mod unix {
         Ok(())
     }
 
+    /// Whether a member of the group can still run, once its leader has ended
+    /// and waits to be reaped. Zombies cannot run.
+    #[cfg(target_os = "linux")]
+    fn group_is_running(group: Pid) -> bool {
+        let group_id = group.as_raw_nonzero().get();
+        // Whether a member has ended, and `None` for any other process.
+        let ended = |process: &std::path::Path| {
+            let stat = std::fs::read(process.join("stat")).ok()?;
+            let stat = String::from_utf8_lossy(&stat);
+            // The name before the last parenthesis can hold any character.
+            let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+            let (state, _parent, member) = (fields.next()?, fields.next()?, fields.next()?);
+            // Other threads can go on when the main thread has ended.
+            let threads = fields.nth(14)?;
+            (member.parse() == Ok(group_id))
+                .then(|| state == "X" || state == "Z" && matches!(threads, "0" | "1"))
+        };
+        // Without the leader's entry, `/proc` is missing or shows the processes
+        // of another namespace. A group with a zombie accepts signals, so this
+        // can only tell that nobody is left at all.
+        if ended(format!("/proc/{group_id}").as_ref()) != Some(true) {
+            let test = rustix::process::test_kill_process_group(group);
+            return test != Err(rustix::io::Errno::SRCH);
+        }
+        let found = || {
+            std::fs::read_dir("/proc").is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    entry.file_name().as_encoded_bytes()[0].is_ascii_digit()
+                        && ended(&entry.path()) == Some(false)
+                })
+            })
+        };
+        // One pass can miss a process that is forked meanwhile by a member
+        // that then ends.
+        found() || found()
+    }
+
+    /// macOS rejects a signal to a group that only has zombies left.
+    #[cfg(not(target_os = "linux"))]
+    fn group_is_running(group: Pid) -> bool {
+        rustix::process::test_kill_process_group(group).is_ok()
+    }
+
+    /// Read what is available. Keep what fits beside the `other` stream's bytes
+    /// and drop the rest.
+    fn drain<R: Read>(pipe: &mut Option<R>, bytes: &mut Vec<u8>, other: usize, limit: usize) {
+        let mut buffer = [0; PIPE_CHUNK];
+        // A child that never stops writing must not hold up the caller.
+        for _ in 0..DRAIN_CHUNKS {
+            let Some(Ok(count)) = pipe.as_mut().map(|reader| reader.read(&mut buffer)) else {
+                return;
+            };
+            if count == 0 {
+                *pipe = None;
+            }
+            let room = limit.saturating_sub(bytes.len() + other);
+            bytes.extend_from_slice(&buffer[..count.min(room)]);
+        }
+    }
+
     fn command(request: &Request) -> Result<Command, ProcessError> {
         let executable = std::path::Path::new(&request.argv[0]);
         let mut command = if request.argv[0].contains('/') && !executable.is_absolute() {
@@ -835,14 +957,14 @@ mod unix {
         };
         let streams = [stdin, stdio(request.stdout), stdio(request.stderr)];
         interrupt.check()?;
-        let child = match launch::spawn(&command, streams, Group::Own) {
+        let child = match launch::spawn(&command, streams, Group::Own, request.grace) {
             Ok(child) => child,
             Err(error) => {
                 return Ok(Err(ProcessError::launch(&command, &request.argv[0], error)));
             }
         };
         let started = Instant::now();
-        let mut owned = OwnedChild::new(child);
+        let mut owned = OwnedChild::new(child, request.grace);
         let mut stdin = owned.child.stdin.take();
         let mut stdout = owned.child.stdout.take();
         let mut stderr = owned.child.stderr.take();
@@ -962,8 +1084,26 @@ mod unix {
         drop(stdin);
         let mut cleanup = Vec::new();
         if !owned.reaped {
-            if let Err(error) = owned.kill() {
+            let stopped = owned.stop(|| {
+                drain(
+                    &mut stdout,
+                    &mut capture.stdout,
+                    capture.stderr.len(),
+                    request.limit,
+                );
+                drain(
+                    &mut stderr,
+                    &mut capture.stderr,
+                    capture.stdout.len(),
+                    request.limit,
+                );
+            });
+            if let Err(error) = stopped {
                 cleanup.push(error.to_string());
+                // A program of another user can go on, and would wait for a
+                // reader when it writes.
+                stdout = None;
+                stderr = None;
             }
             match owned.wait() {
                 Ok(exit) => status(&mut capture, exit),

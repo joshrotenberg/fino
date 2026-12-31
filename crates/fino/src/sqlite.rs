@@ -19,14 +19,14 @@ use mlua::{
     UserDataMethods, Value,
 };
 use rusqlite::{
-    ErrorCode, OpenFlags, Statement, TransactionBehavior,
+    ErrorCode, OpenFlags, Statement, Transaction, TransactionBehavior,
     config::DbConfig,
     hooks::{AuthAction, AuthContext, Authorization},
     params_from_iter,
     types::{Value as SqlValue, ValueRef},
 };
 
-use crate::{InterruptHandle, fs::path_string, scoped_call, seconds};
+use crate::{InterruptHandle, paths::path_string, scoped_call, seconds};
 
 pub use rusqlite::Connection;
 
@@ -200,7 +200,7 @@ impl UserData for Database {
         });
         methods.add_method("query", |lua, db, (sql, args): (String, Option<Table>)| {
             check_idle(&db.connection)?;
-            query(lua, &db.connection, &db.script, &sql, args)
+            query(lua, &db.connection, &db.script, &sql, args, Access::Write)
         });
         methods.add_method("user_version", |_, db, ()| {
             check_idle(&db.connection)?;
@@ -300,7 +300,7 @@ fn transaction(
             "query",
             scope.create_function(|lua, (_, sql, args): (Value, String, Option<Table>)| {
                 check_transaction(&tx)?;
-                query(lua, &tx, &db.script, &sql, args)
+                query(lua, &tx, &db.script, &sql, args, Access::Write)
             })?,
         )?;
         methods.raw_set(
@@ -585,22 +585,122 @@ fn execute_many(
         .ok_or_else(|| Error::runtime("SQLite execute_many row count overflow"))
 }
 
+/// Whether a query may be a statement that writes and returns rows.
+#[derive(Clone, Copy, PartialEq)]
+enum Access {
+    Read,
+    Write,
+}
+
+/// Makes one writing statement take effect completely or not at all. Dropping
+/// it without `commit` undoes what the statement changed.
+///
+/// SQLite makes every change of a statement with RETURNING at its first step,
+/// before it returns a row. A failure while Fino reads the rows would otherwise
+/// leave the changes in place.
+///
+/// Its SQL is the host's, so it runs while the script flag is clear.
+enum StatementWrite<'a> {
+    /// The statement's own transaction.
+    Whole(Transaction<'a>),
+    /// Part of the transaction that the script opened.
+    Nested(Savepoint<'a>),
+}
+
+struct Savepoint<'a> {
+    connection: &'a Connection,
+    released: bool,
+}
+
+impl Drop for Savepoint<'_> {
+    fn drop(&mut self) {
+        // Some errors already rolled back the script's whole transaction.
+        if self.released || self.connection.is_autocommit() {
+            return;
+        }
+        let undone = self
+            .connection
+            .execute_batch("ROLLBACK TO fino_statement; RELEASE fino_statement");
+        if undone.is_err() {
+            // The script must not commit half a statement. Its transaction
+            // reports the rollback at its next use.
+            let _ = self.connection.execute_batch("ROLLBACK");
+        }
+    }
+}
+
+impl<'a> StatementWrite<'a> {
+    fn begin(connection: &'a Connection) -> mlua::Result<Self> {
+        InterruptHandle::check_active()?;
+        if connection.is_autocommit() {
+            let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Deferred);
+            return sql_result(transaction).map(Self::Whole);
+        }
+        sql_result(connection.execute_batch("SAVEPOINT fino_statement"))?;
+        Ok(Self::Nested(Savepoint {
+            connection,
+            released: false,
+        }))
+    }
+
+    fn commit(self) -> mlua::Result<()> {
+        InterruptHandle::check_active()?;
+        match self {
+            Self::Whole(transaction) => sql_result(transaction.commit()),
+            Self::Nested(mut savepoint) => {
+                sql_result(savepoint.connection.execute_batch("RELEASE fino_statement"))?;
+                savepoint.released = true;
+                Ok(())
+            }
+        }
+    }
+}
+
 fn query(
     lua: &Lua,
     connection: &Connection,
     script: &AtomicBool,
     sql: &str,
     args: Option<Table>,
+    access: Access,
 ) -> mlua::Result<Table> {
-    let _guard = ScriptStatement::enter(script)?;
-    check_statement(sql)?;
-    let mut statement = sql_result(connection.prepare(sql))?;
-    if !statement.readonly() || statement.column_count() == 0 {
+    let mut statement = {
+        let _guard = ScriptStatement::enter(script)?;
+        check_statement(sql)?;
+        sql_result(connection.prepare(sql))?
+    };
+    let writes = !statement.readonly();
+    if writes && access == Access::Read {
         return Err(Error::runtime(
-            "SQLite query requires a read-only statement with results",
+            "SQLite query requires a read-only statement with results on a read-only connection",
+        ));
+    }
+    if statement.column_count() == 0 {
+        return Err(Error::runtime(
+            "SQLite query requires a read-only statement with results, or a write with RETURNING. \
+             Use execute for a statement without results",
         ));
     }
     let params = parameters(args, statement.parameter_count())?;
+    let write = writes
+        .then(|| StatementWrite::begin(connection))
+        .transpose()?;
+    let result = {
+        let _guard = ScriptStatement::enter(script)?;
+        read_rows(lua, &mut statement, params)?
+    };
+    if let Some(write) = write {
+        write.commit()?;
+    }
+    Ok(result)
+}
+
+/// Run the statement to its end. Its cursor is closed when this returns.
+fn read_rows(
+    lua: &Lua,
+    statement: &mut Statement<'_>,
+    params: Vec<SqlValue>,
+) -> mlua::Result<Table> {
     let width = statement.column_count();
     let columns = lua.create_sequence_from(statement.column_names())?;
     let rows = lua.create_table()?;
@@ -759,7 +859,7 @@ fn with_reader(
         reader.raw_set(
             "query",
             scope.create_function(|lua, (_, sql, args): (Table, String, Option<Table>)| {
-                query(lua, &db.connection, &db.script, &sql, args)
+                query(lua, &db.connection, &db.script, &sql, args, Access::Read)
             })?,
         )?;
         reader.raw_set(
@@ -1377,6 +1477,28 @@ mod tests {
                 assert_rolled_back(&database, &other)?;
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_write_with_returning_that_cannot_commit_is_undone()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // In rollback-journal mode an open reader lets a writer write, and
+        // blocks its commit. The rows are read by then.
+        let (_root, mut database, other) = visits("DELETE")?;
+        other.execute_batch("BEGIN; SELECT count(*) FROM visits")?;
+        let lua = Lua::new();
+        let work = lua
+            .load(
+                "local db = ... db:query(\"INSERT INTO visits VALUES ('script') RETURNING name\")",
+            )
+            .into_function()?;
+        let error = lua
+            .scope(|scope| work.call::<()>(scope.create_userdata_ref_mut(&mut database)?))
+            .unwrap_err();
+        assert!(failure(&lua, Value::Error(Box::new(error)))?.is_some());
+        other.execute_batch("ROLLBACK")?;
+        assert_rolled_back(&database, &other)?;
         Ok(())
     }
 
