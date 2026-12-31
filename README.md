@@ -11,6 +11,8 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 [Luau](https://luau.org) is a small language based on Lua, with optional types. Fino scripts read files, run commands, call HTTP APIs, use SQLite and handle JSON, CSV, TOML and YAML without installing packages.
 
+**[Read the documentation](https://joshrotenberg.com/fino/)**: guides, a cookbook and a reference page for each module, with search.
+
 ## Install
 
 There is no published release yet. Build from a checkout with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
