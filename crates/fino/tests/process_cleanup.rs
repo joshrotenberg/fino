@@ -524,10 +524,19 @@ task.scope(ctx, function(scope)
     })
     assert(pipeline.read_stdout() == "ready\n")
 end)"#;
-    let mut fixture = Fixture::new()?;
-    let output = fixture.command(body)?.output()?;
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(fixture.rest(), b"");
+    let failed = r#"local source = 'exec 3>"$1"; read line; printf e >&3'
+local stages = {{"cat"}, {"/bin/sh", "-c", source, "sh", fifo}, {"/nonexistent"}}
+task.scope(ctx, function(scope)
+    for _ = 1, 20 do
+        assert(not pcall(process.pipeline, ctx, scope, stages))
+    end
+end)"#;
+    for body in [body, failed] {
+        let mut fixture = Fixture::new()?;
+        let output = fixture.command(body)?.output()?;
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fixture.rest(), b"");
+    }
     Ok(())
 }
 

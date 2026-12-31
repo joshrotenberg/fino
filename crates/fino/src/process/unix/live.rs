@@ -416,18 +416,24 @@ pub(super) fn start(
 }
 
 /// The stages of a pipeline that is being started. After an error they use the
-/// same time to end, and are killed when they are dropped.
+/// same time to end, and what is left is killed.
 struct Pending(Vec<(LiveChild, OwnedChild)>);
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        self.0.iter_mut().for_each(|(_, child)| child.ask());
+        for (handle, child) in &mut self.0 {
+            *handle.watches.borrow_mut() = Watches::default();
+            child.ask();
+        }
         while let Some(pause) = (self.0.iter_mut())
             .filter_map(|(_, child)| child.ending())
             .min()
         {
             std::thread::sleep(pause);
         }
+        // The last one first. The end of a stage is the end of the next one's
+        // input, which that one could take as complete.
+        while self.0.pop().is_some() {}
     }
 }
 
@@ -451,14 +457,15 @@ pub(in crate::process) fn spawn_pipeline(
         });
         let streams = [stdin, Stdio::Piped, Stdio::Piped];
         let handle = LiveChild::register(&owner, operation)?;
-        let mut child = start(&command, request, streams, Group::Own, operation, interrupt)
+        let child = start(&command, request, streams, Group::Own, operation, interrupt)
             .map_err(|error| error.context(format!("pipeline stage {}", index + 1)))?;
+        pending.0.push((handle, child));
+        let (handle, child) = pending.0.last_mut().expect("a stage was added");
         if index + 1 < requests.len() {
             // Hand off the blocking pipe before configuring the host-facing ends.
             upstream = Some(child.child.stdout.take().expect("piped stdout"));
         }
-        result.raw_set(index + 1, handle.prepare(lua, &child)?)?;
-        pending.0.push((handle, child));
+        result.raw_set(index + 1, handle.prepare(lua, child)?)?;
     }
 
     // A partial launch leaves every started child owned by the Rust stack.
