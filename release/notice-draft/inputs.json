@@ -505,6 +505,23 @@
           "lines": [655, 677]
         }
       }
+    },
+    "taro": {
+      "license": "MIT",
+      "reader_note": "Fino contains the compiler and libraries of Taro, unedited.",
+      "version": "0.3.0",
+      "source_url": "https://codeload.github.com/fino-run/taro/tar.gz/refs/tags/v0.3.0",
+      "source_sha256": "9f1fa1731699584fad5c4931fcd11476cb7dcdf4962016855da8c7ffa94012ad",
+      "checkout_inputs": {
+        "paths": ["vendor/taro"],
+        "sha256": "75e9180a93aa9e6ae139ce17165c738c53a08f9d11d84d10ef2454d62b2c9693"
+      },
+      "context": [
+        "The files are equal to the ones in the release. vendor/taro/release.json has their hashes, and crates/fino/tests/taro.rs checks them."
+      ],
+      "notices": {
+        "vendor/taro/LICENSE": {"sha256": "61115517cbb679e70cbecbb46c1ab95b8adb8acb04945cc723dc2c5b7d6c0146"}
+      }
     }
   }
 }

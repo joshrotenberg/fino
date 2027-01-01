@@ -1,0 +1,818 @@
+; Schemas: one definition gives a type, a validator with readable errors, a decoder, JSON
+; Schema and random values. Import the macro and require the functions:
+;   (import-macros {: defschema} :@taro/schema)
+;   (local s (require :@taro/schema))
+
+(macros
+  (let [M {}
+        plain {:string :string :number :number :boolean :boolean :any :any :nil :nil :int :integer}
+        options {:min true :max true :pattern true :default true :doc true :closed true :test true :examples true}
+        applies {:min [:string :number :integer :array] :max [:string :number :integer :array]
+                 :pattern [:string] :closed [:record]}]
+    (fn keyword? [x] (and (sym? x) (~= nil (x.value:match "^:."))))
+    (fn headed? [x name] (and (list? x) (. x.items 1) (= (. x.items 1 :value) name)))
+    (fn literal? [x] (or (keyword? x) (= x.kind "string") (= x.kind "number")
+                         (and (sym? x) (or (= x.value "true") (= x.value "false")))))
+    (fn text [x] (if (keyword? x) (x.value:sub 2) x.value))
+    ; The members of a union, and whether nil is one of them.
+    (fn members [t]
+      (local found [])
+      (var optional false)
+      (for [i 2 (# t.items)]
+        (local item (. t.items i))
+        (if (and (sym? item) (= item.value "nil")) (set optional true) (table.insert found item)))
+      (values found optional))
+    ; A form without its optional mark: X for X? and for (| X nil).
+    (fn present [t]
+      (if (and (sym? t) (t.value:match ".%?$")) (values (sym (t.value:sub 1 -2)) true)
+          (headed? t "|")
+          (let [(found optional) (members t)]
+            (if (and optional (= (# found) 0)) (values (sym "nil") false)
+                (= (# found) 1) (let [(only nilable) (present (. found 1))] (values only (or optional nilable)))
+                (values `(| ,@found) optional)))
+          (values t false)))
+    (fn where-options [t]
+      (local map (. t.items 3))
+      (assert-compile (and (= (# t.items) 3) (map? map)) "where expects a schema and a table of options" t)
+      (local found {})
+      (for [i 1 (# map.items) 2]
+        (local key (text (. map.items i)))
+        (assert-compile (. options key) (.. "unknown schema option " (view (. map.items i))) (. map.items i))
+        (tset found key (. map.items (+ i 1))))
+      found)
+    ; The fields of a record form, as arrays of names and schemas.
+    (fn fields [t]
+      (local names [])
+      (local schemas [])
+      (for [i 1 (# t.items) 2]
+        (local key (. t.items i))
+        (assert-compile (or (keyword? key) (= key.kind "string"))
+                        "a schema has field names or one [key] entry, as in {:id int} or {[string] int}" key)
+        (table.insert names (text key))
+        (table.insert schemas (. t.items (+ i 1))))
+      (values names schemas))
+    (fn key-entry? [t] (and (= (# t.items) 2) (vector? (. t.items 1)) (= (# (. t.items 1 :items)) 1)))
+    (fn bad [t]
+      (assert-compile false (.. "not a schema: " (view t)) t))
+
+    ; The Taro type of a schema.
+    (fn M.type [form]
+      (local (t optional) (present form))
+      (if optional `(| ,(M.type t) nil)
+          (sym? t) (if (= t.value "int") (sym "number") t)
+          (= t.kind "number") (sym "number")
+          (literal? t) t
+          (vector? t) (do (assert-compile (= (# t.items) 1) "an array schema has one item schema" t)
+                          `[,(M.type (. t.items 1))])
+          (and (map? t) (key-entry? t)) `{,@[`[,(M.type (. t.items 1 :items 1))] (M.type (. t.items 2))]}
+          (map? t) (let [(names schemas) (fields t) items []]
+                     (each [i name (ipairs names)]
+                       (table.insert items name)
+                       (table.insert items (M.type (. schemas i))))
+                     `{,@items})
+          (headed? t "|") (let [(found _) (members t) items []]
+                            (assert-compile (> (# found) 0) "a union needs a member" t)
+                            (each [_ item (ipairs found)] (table.insert items (M.type item)))
+                            `(| ,@items))
+          (headed? t "where") (do (where-options t) (M.type (. t.items 2)))
+          (bad t)))
+
+    ; The function of a :test, passed through one that says what it takes, so that check knows the
+    ; type of $ in #(< $.start $.finish).
+    (fn typed-test [t f]
+      (local (some-value) (present t))
+      `((fn [,(sym "test:") (-> [,(M.type some-value)] any)] -> any ,(sym "test")) ,f))
+
+    ; What describes a schema when the program runs, as alternating keys and values. `described`
+    ; collects the options.
+    (fn M.entries [form]
+      (local (t optional) (present form))
+      (fn node [x] `{,@(M.entries x)})
+      (if optional (let [found (M.entries t)]
+                     (table.insert found (sym ":optional"))
+                     (table.insert found (sym "true"))
+                     found)
+          (and (sym? t) (. plain t.value)) [(sym ":kind") (. plain t.value)]
+          (literal? t) [(sym ":kind") "literal" (sym ":value") t]
+          (sym? t) [(sym ":kind") "ref" (sym ":schema") t]
+          (vector? t) [(sym ":kind") "array" (sym ":item") (node (. t.items 1))]
+          (and (map? t) (key-entry? t))
+          [(sym ":kind") "map" (sym ":key") (node (. t.items 1 :items 1)) (sym ":item") (node (. t.items 2))]
+          (map? t) (let [(names schemas) (fields t) items []]
+                     (each [i name (ipairs names)]
+                       (table.insert items `{:name ,name :node ,(node (. schemas i))}))
+                     [(sym ":kind") "record" (sym ":fields") `[,@items]])
+          (headed? t "|") (let [(found _) (members t) items []]
+                            (each [_ item (ipairs found)] (table.insert items (node item)))
+                            [(sym ":kind") "union" (sym ":options") `[,@items]])
+          (headed? t "where") (let [found (M.entries (. t.items 2)) given (where-options t) names []]
+                                (each [name _ (pairs given)] (table.insert names name))
+                                (table.sort names)
+                                (each [_ name (ipairs names)]
+                                  (local kinds (. applies name))
+                                  (when kinds
+                                    (var fits false)
+                                    (each [_ kind (ipairs kinds)] (set fits (or fits (= kind (. found 2)))))
+                                    (assert-compile fits (.. "the option :" name " does not apply to " (view (. t.items 2))) t))
+                                  (table.insert found (sym (.. ":" name)))
+                                  (table.insert found (if (= name "test") (typed-test (. t.items 2) (. given name)) (. given name))))
+                                found)
+          (bad t)))
+
+    ; An expression that tells whether the value named v fits a schema. `context` has the names
+    ; of the helpers, and collects values to compute once.
+    (fn M.test [form v context]
+      (local (t optional) (present form))
+      (fn once [name code]
+        (local at (gensym name))
+        (table.insert context.values at)
+        (table.insert context.values code)
+        at)
+      (if optional `(or (= nil ,v) ,(M.test t v context))
+          (sym? t)
+          (case t.value
+            "any" (sym "true")
+            "int" `(and (= (type ,v) "number") (= (% ,v 1) 0))
+            "number" `(and (= (type ,v) "number") (= ,v ,v))
+            "nil" `(= nil ,v)
+            _ (if (literal? t) `(= ,v ,t)
+                  (. plain t.value) `(= (type ,v) ,t.value)
+                  `((. ,t :fits) ,v)))
+          (literal? t) `(= ,v ,t)
+          (vector? t)
+          ; One pass over the keys, which come as 1, 2, 3 for nearly every array. `n` is the last
+          ; one, or -1 when the table does not fit; the helper looks at a table in another order.
+          (let [n (gensym "n") sure (gensym "sure") key (gensym "key") item (gensym "item")]
+            `(and (= (type ,v) "table")
+                  (>= (accumulate [(,n ,sure) (values 0 false) ,key ,item (pairs ,v) &until (< ,n 0)]
+                        (if (and (or ,sure (= ,key (+ ,n 1)) (,context.array ,v))
+                                 ,(M.test (. t.items 1) item context))
+                            (values (+ ,n 1) (or ,sure (~= ,key (+ ,n 1))))
+                            (values -1 false)))
+                      0)))
+          (and (map? t) (key-entry? t))
+          (let [key (gensym "key") item (gensym "item") ok (gensym "ok")]
+            `(and (= (type ,v) "table")
+                  (accumulate [,ok true ,key ,item (pairs ,v) &until (not ,ok)]
+                    (and ,(M.test (. t.items 1 :items 1) key context) ,(M.test (. t.items 2) item context)))))
+          (map? t)
+          (let [(names schemas) (fields t) tests []]
+            (each [i name (ipairs names)]
+              (local value (gensym "field"))
+              (table.insert tests `(let [,value (. ,v ,name)] ,(M.test (. schemas i) value context))))
+            `(and (= (type ,v) "table") ,@tests))
+          (headed? t "|")
+          (let [(found _) (members t) tests []]
+            (each [_ item (ipairs found)] (table.insert tests (M.test item v context)))
+            `(or ,@tests))
+          (headed? t "where")
+          (let [given (where-options t) base (present (. t.items 2)) tests []
+                (_ nilable) (present (. t.items 2))
+                kind (if (sym? base) base.value "")
+                size (if (= kind "string") `(or (utf8.len ,v) (# ,v)) (vector? base) `(# ,v) v)]
+            (when given.min (table.insert tests `(>= ,size ,(once "min" given.min))))
+            (when given.max (table.insert tests `(<= ,size ,(once "max" given.max))))
+            (when given.pattern (table.insert tests `(~= nil (string.find ,v ,(once "pattern" given.pattern)))))
+            (when (and given.closed (= given.closed.value "true"))
+              (local known [])
+              (each [_ name (ipairs (fields base))]
+                (table.insert known name)
+                (table.insert known (sym "true")))
+              (table.insert tests `(,context.only ,v ,(once "known" `{,@known}))))
+            (when given.test (table.insert tests `(~= nil (or (,(once "test" (typed-test (. t.items 2) given.test)) ,v) nil))))
+            (if (= (# tests) 0) (M.test (. t.items 2) v context)
+                nilable `(or (= nil ,v) (and ,(M.test base v context) ,@tests))
+                `(and ,(M.test base v context) ,@tests)))
+          (bad t)))
+
+    {:defschema
+     (fn [...]
+       "(defschema Name schema), or (defschema A schema B schema) for schemas that refer to each other."
+       (local given [...])
+       (assert-compile (and (> (# given) 0) (= (% (# given) 2) 0)) "defschema expects a name and a schema" (. given 1))
+       (local types [])
+       (local names [])
+       (local definitions [])
+       (for [i 1 (# given) 2]
+         (local name (. given i))
+         (local schema (. given (+ i 1)))
+         (assert-compile (and (sym? name) (name.value:match "^%a[%w_]*$")) "defschema expects a type name, such as Order" name)
+         (local v (gensym "value"))
+         (local context {:values [] :array (gensym "array") :only (gensym "only")})
+         (local test (M.test schema v context))
+         (table.insert types `(export-type ,name ,(M.type schema)))
+         (table.insert names `(local ,name ((. (require :@taro/schema) :declare) ,name.value (:: nil (| (-> [] ,name) nil)))))
+         (table.insert definitions
+                       `((. (require :@taro/schema) :define) ,name {,@(M.entries schema)}
+                                                             (fn [,(sym (.. context.array.value ":")) (-> [any] boolean)
+                                                                  ,(sym (.. context.only.value ":")) (-> [any any] boolean)]
+                                                               (let [,@context.values]
+                                                                 (fn [,(sym (.. v.value ":")) any] -> boolean ,test))))))
+       `(splice ,@types ,@names ,@definitions))}))
+
+(export-type Node
+  {:kind string :optional boolean? :value any :item (| Node nil) :key (| Node nil) :schema (| (of Schema any) nil)
+   :fields (| [{:name string :node Node}] nil) :options (| [Node] nil) :min number? :max number? :pattern string?
+   :default any :doc string? :closed boolean? :test (| (-> [any] any) nil) :examples (| [any] nil)
+   ; Whether a number can be NaN, for the shapes of `taro test --auto`.
+   :nan boolean?})
+; What defschema makes. T is the type of a valid value; `type` is never set.
+(export-type Schema<T> {:name string :node Node :fits (-> [any] boolean) :type (| (-> [] T) nil)})
+(export-type Problem {:path [any] :message string})
+
+; Whether t is an array: its keys are 1 to n. An array with a hole is not one.
+(fn array? [t: any] -> boolean
+  (local n (# t))
+  (= n (accumulate [count 0 key (pairs t) &until (< count 0)]
+         (if (and (= (type key) "number") (>= key 1) (<= key n) (= (% key 1) 0)) (+ count 1) -1))))
+
+(fn only? [t: any known: any] -> boolean
+  (accumulate [ok true key (pairs t) &until (not ok)] (= (. known key) true)))
+
+(fn declare<T> [name: string _: (| (-> [] T) nil)] -> (of Schema T)
+  (:: {: name :node {:kind "any"} :fits (fn [_: any] false)} any))
+
+(fn define [schema: any node: any build: (-> [(-> [any] boolean) (-> [any any] boolean)] (-> [any] boolean))]
+  (set schema.node node)
+  (set schema.fits (build array? only?))
+  nil)
+
+(fn valid?<T> [schema: (of Schema T) value: any] -> boolean
+  "Whether value fits the schema."
+  (schema.fits value))
+
+; Text
+
+(fn show [value: any] -> string
+  (case (type value)
+    "string" (let [text: string (if (> (# value) 60) (.. (string.sub value 1 57) "...") value)] (string.format "%q" text))
+    "table" (if (= nil (next value)) "an empty table" (array? value) "an array" "a table")
+    "nil" "nothing"
+    "number" (if (~= value value) "NaN" (tostring value))
+    "function" "a function"
+    _ (tostring value)))
+
+(fn literal [value: any] -> string
+  (if (and (= (type value) "string") (string.find value "^[%w_%-]+$")) (.. ":" value) (show value)))
+
+(fn listed [all: [string]] -> string
+  (local parts: [string] [])
+  (each [_ part (ipairs all)]
+    (when (not (table.find parts part)) (table.insert parts part)))
+  (if (< (# parts) 2) (or (. parts 1) "")
+      (.. (table.concat parts ", " 1 (- (# parts) 1)) " or " (. parts (# parts)))))
+
+; " of at least 1", " of 1 to 9 items"
+(fn limits [node: Node unit: string] -> string
+  (local {: min : max} node)
+  (local last (or max min))
+  (local units (if (= unit "") "" (.. " " unit (if (= last 1) "" "s"))))
+  (if (= nil last) ""
+      (.. " of " (if (and min max (~= min max)) (.. (tostring min) " to ") (= min max) "" min "at least " "at most ")
+          (tostring last) units)))
+
+(fn describe [node: Node] -> string
+  (case node.kind
+    "string" (.. "a string" (limits node "character") (if node.pattern (.. " matching " (show node.pattern)) ""))
+    "number" (.. "a number" (limits node ""))
+    "integer" (.. "an integer" (limits node ""))
+    "boolean" "true or false"
+    "nil" "nothing"
+    "literal" (literal node.value)
+    "array" (.. "an array" (limits node "item"))
+    "union" (listed (icollect [_ option (ipairs (or node.options []))] (describe option)))
+    "ref" (if node.schema (describe node.schema.node) "a value")
+    "any" "a value"
+    _ "a table"))
+
+; Problems
+
+(fn resolved [node: Node] -> Node
+  (var at: Node node)
+  (while (and (= at.kind "ref") at.schema)
+    (set at (. (:: at.schema any) :node)))
+  at)
+
+; The field of a record node, or nil.
+(fn field-of [node: Node name: string] -> (| Node nil)
+  (accumulate [found nil _ field (ipairs (or node.fields [])) &until found]
+    (if (= field.name name) field.node nil)))
+
+; The option of a union of records that a value means: the one whose literal fields it has.
+(fn chosen [options: [Node] value: any] -> (values (| Node nil) string?)
+  (var tag: string? nil)
+  (local first (resolved (. options 1)))
+  (each [_ field (ipairs (or first.fields [])) &until tag]
+    (when (accumulate [all true _ option (ipairs options) &until (not all)]
+            (let [other (field-of (resolved option) field.name)]
+              (and (~= nil other) (= (. (:: other any) :kind) "literal"))))
+      (set tag field.name)))
+  (if (or (= nil tag) (~= (type value) "table")) (values nil nil)
+      (values (accumulate [found nil _ option (ipairs options) &until found]
+                (let [other (field-of (resolved option) (:: tag string))]
+                  (if (and other (= other.value (. value (:: tag string)))) option nil)))
+              tag)))
+
+(fn size-of [value: any] -> number
+  (if (= (type value) "string") (or (utf8.len value) (# value)) (# value)))
+
+(fn inspect [node: Node value: any path: [any] found: [Problem]] -> (values)
+  (fn problem [message: string]
+    (table.insert found {:path (table.clone path) : message}))
+  (fn below [inner: Node item: any key: any]
+    (table.insert path key)
+    (inspect inner item path found)
+    (table.remove path))
+  (fn unexpected []
+    (problem (if (= nil value) (.. "missing; expected " (describe node))
+                 (.. "expected " (describe node) ", got " (show value)))))
+  (fn limited []
+    (local size (if (= (type value) "number") value (size-of value)))
+    (if (or (and node.min (< size node.min)) (and node.max (> size node.max))
+            (and node.pattern (not (string.find value node.pattern))))
+        (if (= (type value) "table")
+            (problem (.. "expected " (describe node) ", got " (tostring size)))
+            (unexpected))
+        nil))
+  (local before (# found))
+  (if (and (= nil value) (or node.optional (= node.kind "any"))) (values)
+      (do
+        (case node.kind
+          "any" nil
+          "string" (if (= (type value) "string") (limited) (unexpected))
+          "number" (if (and (= (type value) "number") (or node.nan (= value value))) (limited) (unexpected))
+          "integer" (if (and (= (type value) "number") (or (= (% value 1) 0) (and node.nan (~= value value)))) (limited) (unexpected))
+          "boolean" (when (~= (type value) "boolean") (unexpected))
+          "nil" (when (~= nil value) (unexpected))
+          "literal" (when (~= value node.value) (unexpected))
+          "ref" (when node.schema (inspect (. (:: node.schema any) :node) value path found))
+          "array" (if (not (and (= (type value) "table") (array? value))) (unexpected)
+                      (do (limited)
+                          (each [i item (ipairs value)] (below (:: node.item any) item i))))
+          "map" (if (~= (type value) "table") (unexpected)
+                    (each [key item (pairs value)]
+                      (local wrong: [Problem] [])
+                      (inspect (:: node.key any) key [] wrong)
+                      (table.insert path key)
+                      (each [_ one (ipairs wrong)] (problem (.. "key: " one.message)))
+                      (table.remove path)
+                      (below (:: node.item any) item key)))
+          "record" (if (~= (type value) "table") (unexpected)
+                       (do (each [_ field (ipairs (or node.fields []))]
+                             (below field.node (. value field.name) field.name))
+                           (when node.closed
+                             (each [key (pairs value)]
+                               (when (not (and (= (type key) "string") (field-of node key)))
+                                 (table.insert path key)
+                                 (problem "not a field of this table")
+                                 (table.remove path))))))
+          "union" (let [options: [Node] (:: node.options any)]
+                    (when (not (accumulate [ok false _ option (ipairs options) &until ok]
+                                 (let [wrong: [Problem] []] (inspect option value [] wrong) (= (# wrong) 0))))
+                      (local (option tag) (chosen options value))
+                      (if option (inspect option value path found)
+                          tag (do (table.insert path tag)
+                                  (local tags (icollect [_ one (ipairs options)]
+                                                (literal (. (:: (field-of (resolved one) tag) any) :value))))
+                                  (local given (. value tag))
+                                  (problem (.. (if (= nil given) "missing; " "") "expected " (listed tags)
+                                               (if (= nil given) "" (.. ", got " (show given)))))
+                                  (table.remove path))
+                          (unexpected))))
+          _ nil)
+        (local test node.test)
+        (when (and test (= before (# found)) (not (test value)))
+          (problem (.. "expected " (or node.doc (.. (describe node) " that passes its test")) ", got " (show value))))
+        (values))))
+
+(fn problems<T> [schema: (of Schema T) value: any] -> [Problem]
+  "What is wrong with value, as {:path [:items 2 :qty] :message \"...\"}; empty when it is valid."
+  (local found: [Problem] [])
+  (when (not (schema.fits value))
+    (inspect schema.node value [] found))
+  found)
+
+(fn report [found: [Problem]] -> string
+  "Problems as text, one to a line: items.2.qty: expected an integer, got \"2\"."
+  (table.concat (icollect [_ one (ipairs found)]
+                  (let [path (table.concat (icollect [_ key (ipairs one.path)] (tostring key)) ".")]
+                    (if (= path "") one.message (.. path ": " one.message))))
+                "\n"))
+
+(fn check<T> [schema: (of Schema T) value: any] -> T
+  "value, as the schema's type. An error that lists the problems where it is not valid."
+  (when (not (schema.fits value))
+    (error (.. "not a valid " schema.name "\n" (report (problems schema value))) 2))
+  value)
+
+; Decoding
+
+(fn deep-copy [value: any] -> any
+  (if (~= (type value) "table") value
+      (collect [key item (pairs value)] (values key (deep-copy item)))))
+
+(fn fits? [node: Node value: any] -> boolean
+  (local found: [Problem] [])
+  (inspect node value [] found)
+  (= (# found) 0))
+
+; value with the defaults of the fields it leaves out. It copies the tables that it goes through.
+(fn filled [node: Node value: any] -> any
+  (if (and (= nil value) (~= nil node.default)) (filled node (deep-copy node.default))
+      (= node.kind "ref") (if node.schema (filled (. (:: node.schema any) :node) value) value)
+      (~= (type value) "table") value
+      (case node.kind
+        "array" (let [result: any (table.clone value)]
+                  (each [i item (ipairs value)] (tset result i (filled (:: node.item any) item)))
+                  result)
+        "map" (let [result: any (table.clone value)]
+                (each [key item (pairs value)] (tset result key (filled (:: node.item any) item)))
+                result)
+        "record" (let [result: any (table.clone value)]
+                   (each [_ field (ipairs (or node.fields []))]
+                     (tset result field.name (filled field.node (. value field.name))))
+                   result)
+        "union" (let [options: [Node] (:: node.options any)
+                      (option _) (chosen options value)]
+                  (if option (filled option value)
+                      ; Without a tag, the first option that the value fits with its defaults.
+                      (or (accumulate [found: any nil _ one (ipairs options) &until found]
+                            (let [result (filled one value)] (if (fits? one result) result nil)))
+                          value)))
+        _ value)))
+
+(fn decode<T> [schema: (of Schema T) value: any] -> (values T? (| [Problem] nil))
+  "value as the schema's type, with the defaults of the fields it leaves out, or nil and the problems."
+  (local result (filled schema.node value))
+  (if (schema.fits result) (values result nil)
+      (values nil (problems schema result))))
+
+; JSON Schema
+
+(fn allows-nil? [node: Node] -> boolean
+  (local at (resolved node))
+  (or (= node.optional true) (= at.optional true) (= at.kind "any") (= at.kind "nil")))
+
+(fn json-schema<T> [schema: (of Schema T)] -> {[string] any}
+  "JSON Schema 2020-12 for a schema, as a table. The schemas it refers to are in $defs."
+  (local references: {[any] string} {})
+  (local definitions: {[string] any} {})
+  (tset references schema "#")
+
+  (fn write [node: Node] -> any
+    (local result: {[string] any} {})
+    (fn named [low: string high: string]
+      (tset result low node.min)
+      (tset result high node.max))
+    (case node.kind
+      "any" nil
+      "nil" (set result.type "null")
+      "literal" (set result.const node.value)
+      (or "boolean" "number" "integer") (do (set result.type node.kind) (named "minimum" "maximum"))
+      "string" (do (set result.type "string") (named "minLength" "maxLength"))
+      "array" (do (set result.type "array")
+                  (set result.items (write (:: node.item any)))
+                  (named "minItems" "maxItems"))
+      "ref" (let [other: any node.schema]
+              (when (not (. references other))
+                (var name other.name)
+                (var n 1)
+                (while (. definitions name)
+                  (set n (+ n 1))
+                  (set name (.. other.name (tostring n))))
+                (tset references other (.. "#/$defs/" name))
+                ; Taken, before the schemas that this one refers to are written.
+                (tset definitions name true)
+                (tset definitions name (write other.node)))
+              (tset result "$ref" (. references other)))
+      "map" (let [key: Node (resolved (:: node.key any))
+                  keys (write (:: node.key any))]
+              (when (or (= key.kind "number") (= key.kind "integer") (= key.kind "boolean"))
+                (error (.. schema.name ": a table whose keys are not strings has no JSON Schema") 0))
+              (set result.type "object")
+              (when (or (= key.kind "literal") (= key.kind "union") key.min key.max)
+                (set result.propertyNames keys))
+              (set result.additionalProperties (write (:: node.item any))))
+      "record" (let [fields (or node.fields [])
+                     properties: {[string] any} {}
+                     required: [string] []]
+                 (each [_ field (ipairs fields)]
+                   (tset properties field.name (write field.node))
+                   (when (and (= nil field.node.default) (not (allows-nil? field.node)))
+                     (table.insert required field.name)))
+                 (set result.type "object")
+                 (when (> (# fields) 0) (set result.properties properties))
+                 (when (> (# required) 0) (set result.required required))
+                 (when node.closed (set result.additionalProperties false)))
+      _ (let [options: [Node] (:: node.options any)
+              literals: [any] (icollect [_ option (ipairs options)] (if (= option.kind "literal") option.value nil))]
+          (if (= (# literals) (# options)) (set result.enum literals)
+              (set result.anyOf (icollect [_ option (ipairs options)] (write option))))))
+    (set result.description node.doc)
+    (set result.default node.default)
+    (set result.examples node.examples)
+    ; An empty table would become [] in JSON; `true` also allows every value.
+    (if (= nil (next result)) true result))
+
+  (local result: any (write schema.node))
+  (local root: {[string] any} (if (= result true) {} result))
+  (tset root "$schema" "https://json-schema.org/draft/2020-12/schema")
+  (set root.title schema.name)
+  (when (next definitions) (tset root "$defs" definitions))
+  root)
+
+; Random values
+
+(fn generate<T> [schema: (of Schema T) seed: number] -> T
+  "A random value that fits the schema, the same for the same seed. A larger seed is no larger value."
+  (var state (bit32.bxor (bit32.band seed 0xffffffff) 0x9e3779b9))
+  ; A number from 0 up to 1, by xorshift.
+  (fn random [] -> number
+    (set state (if (= state 0) 0x9e3779b9 state))
+    (set state (bit32.bxor state (bit32.lshift state 13)))
+    (set state (bit32.bxor state (bit32.rshift state 17)))
+    (set state (bit32.bxor state (bit32.lshift state 5)))
+    (/ state 0x100000000))
+  (fn between [low: number high: number] -> number (+ low (math.floor (* (random) (+ (- high low) 1)))))
+  (fn pick [items: [any]] -> any (. items (between 1 (# items))))
+  (local letters ["a" "b" "e" "x" "z" "A" "Q" "0" "7" " " "-" "_" "." "\"" "\n" "é" "日"])
+
+  (fn size [node: Node spread: number deep: boolean] -> number
+    (local low (or node.min (if node.max (math.max 0 (- node.max spread)) 0)))
+    (if deep low (between low (or node.max (+ low spread)))))
+
+  ; Whether some value of the node is not nil.
+  (fn present? [node: Node] -> boolean
+    (local at (resolved node))
+    (if (~= at.kind "union") (~= at.kind "nil")
+        (accumulate [found false _ option (ipairs (:: at.options any)) &until found]
+          (present? option))))
+
+  ; `free` is a value without regard to :pattern and :test. `needed` is one that is not nil, for
+  ; an array, which has no holes.
+  (fn make [node: Node depth: number free: boolean needed: boolean] -> any
+    (local deep (> depth 5))
+    (when (> depth 60)
+      (error (.. "generate: " schema.name " needs itself without end") 0))
+    (if (and node.optional (not needed) (or deep (< (random) 0.25))) nil
+        (and node.examples (> (# (:: node.examples any)) 0)) (deep-copy (pick (:: node.examples any)))
+        (and (not free) (or node.pattern node.test))
+        (let [fitting (faccumulate [found: any nil _ 1 200 &until (~= nil found)]
+                        (let [value (make node depth true needed)] (if (fits? node value) value nil)))]
+          (when (= nil fitting)
+            (error (.. "generate: no random value of " schema.name " passes the "
+                       (if node.pattern (.. ":pattern " (show node.pattern)) ":test") "; give the option :examples") 0))
+          fitting)
+        (case node.kind
+          "string" (table.concat (fcollect [_ 1 (size node 8 false)] (pick letters)))
+          "boolean" (< (random) 0.5)
+          "literal" node.value
+          "nil" nil
+          "any" (pick [0 "a" true])
+          (or "number" "integer")
+          (let [low (or node.min (if node.max (- node.max 1000) -1000))
+                high (or node.max (+ low 2000))
+                int (= node.kind "integer")
+                first (if int (math.ceil low) low)
+                last (if int (math.floor high) high)
+                die (random)]
+            ; The limits and 0 find more mistakes than other numbers.
+            (if (and node.nan (< (random) 0.03)) .nan
+                (< die 0.1) first
+                (< die 0.2) last
+                (and (< die 0.3) (<= low 0) (>= high 0)) 0
+                (or int (< die 0.6)) (math.clamp (between (math.ceil low) (math.floor high)) first last)
+                (+ low (* (random) (- high low)))))
+          "ref" (make (. (:: node.schema any) :node) depth false needed)
+          "array" (let [count (size node 3 deep)
+                        items (fcollect [_ 1 count] (make (:: node.item any) (+ depth 1) false true))]
+                    (when (< (# items) (or node.min 0))
+                      (error (.. "generate: " schema.name " needs an array with items, and an item can only be nil") 0))
+                    items)
+          "map" (let [result: any {}]
+                  (for [_ 1 (if deep 0 (between 0 3))]
+                    (local key (make (:: node.key any) (+ depth 1) false true))
+                    (when (and (= key key) (~= nil key))
+                      (tset result key (make (:: node.item any) (+ depth 1) false false))))
+                  result)
+          "record" (let [result: any {}]
+                     (each [_ field (ipairs (or node.fields []))]
+                       (tset result field.name (make field.node (+ depth 1) false false)))
+                     result)
+          _ (let [every: [Node] (:: node.options any)
+                  some (if needed (icollect [_ option (ipairs every)] (if (present? option) option nil)) [])
+                  options (if (> (# some) 0) some every)
+                  ; Far down, a member that holds no other values ends the value.
+                  flat (icollect [_ option (ipairs options)]
+                         (let [kind (. (resolved option) :kind)]
+                           (if (or (= kind "record") (= kind "array") (= kind "map") (= kind "union")) nil option)))]
+              (make (pick (if (and deep (> (# flat) 0)) flat options)) (+ depth 1) false needed)))))
+
+  (make schema.node 0 false false))
+
+;; The type of an argument that is a table, compared field by field.
+
+; A type as an error message names it.
+(type-fn typeText [t depth: number] -> string
+  (if (t:is :singleton)
+      (let [value: any (t:value)] (if (= (type value) "string") (.. ":" value) (tostring value)))
+      (t:is :union)
+      (let [parts: [string] (icollect [_ part (ipairs (t:components))] (typeText part depth))]
+        (.. "(| " (table.concat parts " ") ")"))
+      (t:is :table)
+      (let [all (t:indexer)]
+        (if (and all (all.index:is :number) (= nil (next (t:properties)))) (if (> depth 0) "an array" (.. "[" (typeText all.readresult (+ depth 1)) "]"))
+            ; The fields that tell the members of a union apart.
+            (let [tags: [string] (icollect [key field (pairs (t:properties))]
+                                   (when (and field.read (field.read:is :singleton))
+                                     (.. (typeText key 0) " " (typeText field.read 0))))]
+              (table.sort tags)
+              (if (> (# tags) 0) (.. "{" (table.concat tags " ") "}") "a table"))))
+      (and (t:is :function) (< depth 2))
+      (let [takes (t:parameters) gives (t:returns)]
+        (fn pack [members: [type] tail: type?] -> string
+          (local parts: [string] (icollect [_ part (ipairs members)] (typeText part (+ depth 1))))
+          (when (and tail (not (tail:is :any))) (table.insert parts (.. "..." (typeText tail (+ depth 1)))))
+          (table.concat parts " "))
+        (local given (pack (or gives.head []) gives.tail))
+        (.. "(-> [" (pack (or takes.head []) takes.tail) "] "
+            (if (and (= 1 (# (or gives.head []))) (not gives.tail)) given (.. "(values" (if (= given "") "" " ") given ")")) ")"))
+      t.tag))
+
+; The number of letters to add, leave out, change or swap to make b from a.
+(type-fn distance [a: string b: string] -> number
+  (local rows: [[number]] [(fcollect [j 0 (# b)] j)])
+  (for [i 1 (# a)]
+    (local row: [number] [i])
+    (local above (. rows i))
+    (for [j 1 (# b)]
+      (local same (= (string.sub a i i) (string.sub b j j)))
+      (var least (math.min (+ (. above (+ j 1)) 1) (+ (. row j) 1) (+ (. above j) (if same 0 1))))
+      (when (and (> i 1) (> j 1) (= (string.sub a i i) (string.sub b (- j 1) (- j 1)))
+                 (= (string.sub a (- i 1) (- i 1)) (string.sub b j j)))
+        (set least (math.min least (+ (. rows (- i 1) (- j 1)) 1))))
+      (table.insert row least))
+    (table.insert rows row))
+  (. rows (+ (# a) 1) (+ (# b) 1)))
+
+; The name in names that `name` is most likely meant to be, or nil.
+(type-fn closest [name: string names: [string]] -> string?
+  (var best: string? nil)
+  ; The most letters that can differ: none in a name of one letter, one in a name of three.
+  (var least (+ (math.min (// (# name) 2) (math.max 2 (// (# name) 3))) 1))
+  (each [_ other (ipairs names)]
+    ; Case and the characters - and _ do not count.
+    (fn plain [s: string] -> string (pick-values 1 (string.gsub (string.lower s) "[-_]" "")))
+    (local n (if (= (plain name) (plain other)) 0 (distance name other)))
+    (when (< n least)
+      (set best other)
+      (set least n)))
+  best)
+
+; Whether a member of a union of records can be the one that a table means: no field that has a
+; literal in both has another literal.
+(type-fn meant [given want] -> boolean
+  (accumulate [ok true key field (pairs (want:properties)) &until (not ok)]
+    (let [value (given:readproperty key)]
+      (not (and value field.read (value:is :singleton) (field.read:is :singleton) (~= (value:value) (field.read:value)))))))
+
+; Notes the places below path where one of the types has an array and another a map. Luau gives an
+; empty table there the type that the first of them has, whichever it is meant as. One that got the
+; type of a map can be told from a table with something in it, unlike one that got that of an array.
+(type-fn noteMixed [given: [type] path: string found: {[string] boolean} depth: number] -> (values)
+  (local tables: [type] [])
+  (each [_ one (ipairs given)]
+    (each [_ part (ipairs (if (one:is :union) (one:components) [one]))]
+      (when (part:is :table) (table.insert tables part))))
+  (var arrays false)
+  (var maps false)
+  (local fields: {[string] [type]} {})
+  (local items: [type] [])
+  (each [_ part (ipairs tables)]
+    (local all (part:indexer))
+    (when all
+      (if (all.index:is :number) (set arrays true) (set maps true))
+      (table.insert items all.readresult))
+    (each [key field (pairs (part:properties))]
+      (local name (tostring (key:value)))
+      (when field.read
+        (tset fields name (or (. fields name) []))
+        (table.insert (. fields name) field.read))))
+  (when (and arrays maps) (tset found path true))
+  (when (> depth 0)
+    ; The path of an item is that of its array.
+    (when (> (# items) 1) (noteMixed items path found (- depth 1)))
+    (each [name types-there (pairs fields)]
+      (when (> (# types-there) 1)
+        (noteMixed types-there (.. (if (= path "") "" (.. path " ")) ":" name) found (- depth 1)))))
+  (values))
+
+; What is wrong with a value of type given where want is asked for, as texts; none when it fits.
+; `work` limits the comparison of types that contain themselves.
+(type-fn differences [given want path: string work: {:left number :wide boolean :mixed {[string] boolean}}] -> [string]
+  (fn vague [t: any] -> boolean
+    (or (t:is :any) (t:is :unknown) (t:is :never) (t:is :generic) (t:is :negation) (t:is :intersection)))
+  (fn wrong [] -> [string]
+    [(.. (if (= path "") "expected " (.. "field " path " is ")) (typeText want 0) ", got " (typeText given 0))])
+  (fn below [key: any] -> string
+    (local name: any (if (key:is :singleton) (key:value) "?"))
+    (.. (if (= path "") "" (.. path " ")) ":" (tostring name)))
+  (fn all-of [found: [string] more: [string]]
+    (each [_ text (ipairs more)] (when (not (table.find found text)) (table.insert found text))))
+  ; Whether a function takes what want's callers give and gives what they use. A type that is not
+  ; known fits, as in the rest. A table that a function takes or gives may have more fields than the
+  ; other side knows.
+  (fn callable [] -> boolean
+    ; How many values of a pack to compare with another. Where both have a tail, one more is the tails.
+    (fn last [pack: {:head (| [type] nil) :tail type?} other: {:head (| [type] nil) :tail type?}] -> number
+      (local (own others) (values (# (or pack.head [])) (# (or other.head []))))
+      (if (not pack.tail) own (+ (math.max own others) (if other.tail 1 0))))
+    (local (takes asked) (values (given:parameters) (want:parameters)))
+    (local (gives used) (values (given:returns) (want:returns)))
+    (fn at [pack: {:head (| [type] nil) :tail type?} i: number] -> type
+      (or (. (or pack.head []) i) pack.tail (types.singleton nil)))
+    (local wide work.wide)
+    (set work.wide true)
+    ; A result that is not used has to be of a type that is not known, as in Luau.
+    (var ok (or (~= used.tail nil)
+                (accumulate [fits true i given (ipairs (or gives.head []))]
+                  (and fits (or (<= i (# (or used.head []))) (vague given))))))
+    (for [i 1 (last takes asked)] (when (> (# (differences (at asked i) (at takes i) path work)) 0) (set ok false)))
+    (for [i 1 (last used gives)] (when (> (# (differences (at gives i) (at used i) path work)) 0) (set ok false)))
+    (set work.wide wide)
+    ok)
+  (set work.left (- work.left 1))
+  ; Not (= given want), which in Luau 0.749 does not compare the names of the fields.
+  (if (or (vague given) (vague want) (< work.left 0) (and (given:issubtypeof want) (want:issubtypeof given))) []
+      (given:is :union)
+      (let [found: [string] []]
+        (each [_ part (ipairs (given:components))]
+          ; The whole type says more than its part.
+          (when (> (# (differences part want path work)) 0)
+            (all-of found (if (part:is :table) (differences part want path work) (wrong)))))
+        found)
+      (want:is :union)
+      (let [tables: [type] (icollect [_ part (ipairs (want:components))] (when (part:is :table) part))
+            _ (when (> (# tables) 1) (noteMixed tables path work.mixed 6))
+            likely: [type] (if (given:is :table) (icollect [_ part (ipairs tables)] (when (meant given part) part)) [])]
+        (if (accumulate [ok false _ part (ipairs (want:components)) &until ok] (= 0 (# (differences given part path work)))) []
+            (= (# likely) 1) (differences given (. likely 1) path work)
+            (wrong)))
+      (and (given:is :singleton) (want:is :singleton)) (if (= (given:value) (want:value)) [] (wrong))
+      (given:is :singleton) (if (= want.tag (type (given:value))) [] (wrong))
+      (and (given:is :function) (want:is :function)) (if (or (given:issubtypeof want) (callable)) [] (wrong))
+      (not (and (given:is :table) (want:is :table))) (if (given:issubtypeof want) [] (wrong))
+      (let [found: [string] [] wanted (want:indexer) all (given:indexer)
+            fields (given:properties) names: [string] []]
+        (var guessed: {[string] boolean} {})
+        (each [key _ (pairs (want:properties))]
+          (table.insert names (tostring (key:value))))
+        (table.sort names)
+        (if wanted
+            (do
+              (when all
+                (if (> (# (differences all.index wanted.index path work)) 0)
+                    ; An empty table, or a map whose keys are not known, where another member has a map.
+                    (when (not (and (. work.mixed path) (all.index:is :string) (= nil (next fields)))) (all-of found (wrong)))
+                    (all-of found (differences all.readresult wanted.readresult path work))))
+              (each [key field (pairs fields)]
+                (local field-type (want:readproperty key))
+                (if field-type (when field.read (all-of found (differences field.read field-type (below key) work)))
+                    (> (# (differences key wanted.index path work)) 0) (all-of found (wrong))
+                    field.read (all-of found (differences field.read wanted.readresult (below key) work)))))
+            (do
+              (when all (all-of found (wrong)))
+              (each [key field (pairs fields)]
+                (local field-type (want:readproperty key))
+                (if field-type (when field.read (all-of found (differences field.read field-type (below key) work)))
+                    (not work.wide)
+                    (let [free: [string] (icollect [_ name (ipairs names)]
+                                           (when (not (given:readproperty (types.singleton name))) name))
+                          near (closest (tostring (key:value)) free)]
+                      (when near (tset guessed near true))
+                      (table.insert found
+                                    (.. (if (= path "") "" (.. "in " path ": ")) "unknown field :" (tostring (key:value))
+                                        (if near (.. "; did you mean :" near "?")
+                                            (= (# names) 0) "; it takes no fields"
+                                            (.. "; the fields are :" (table.concat names " :"))))))))))
+        (when (or wanted (not all))
+          (each [_ name (ipairs names)]
+            (local key (types.singleton name))
+            (local field-type (:: (want:readproperty key) any))
+            (when (and (not (given:readproperty key)) (not (. guessed name))
+                       (> (# (differences (types.singleton nil) field-type path work)) 0))
+              (table.insert found (.. "missing field " (below key) ", " (typeText field-type 0))))))
+        (table.sort found)
+        found)))
+
+; result, where a value of type given has the fields of want and no others. For a function that
+; takes a table of options: (fn f<A> [o: (| A Options)] -> (of Exact Options A string) ...). A is
+; then the type of the argument itself, with its keywords. A is first because Luau 0.749 runs the type
+; function for (| Options A) too, but drops its error where the argument fits Options.
+(export-type-fn Exact [want given result]
+  (local found (differences given want "" {:left 5000 :wide false :mixed {}}))
+  (when (> (# found) 0)
+    (error (table.concat found "; ") 0))
+  result)
+
+{: valid? : check : problems : report : decode : json-schema : generate : declare : define}

@@ -4,13 +4,14 @@ use std::{
     io::{self, Write},
     ops::Range,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
 use full_moon::{
     LuaVersion,
     tokenizer::{Lexer, LexerResult, TokenType},
 };
+use regex::{Captures, Regex};
 use serde::Serialize;
 
 use crate::{
@@ -341,6 +342,8 @@ impl Analyzer {
             .and_then(|name| name.parse::<usize>().ok())
             .and_then(|id| self.files.get(&id));
         if let Some(file) = file {
+            diagnostic.message = file.with_source_lines(&diagnostic.message);
+            diagnostic.display = format!("{}: {}", diagnostic.code, diagnostic.message);
             diagnostic.path = Some(file.path.display().to_string());
             if let Some(start) = file.remap(native.start, false) {
                 let end = if native.start == native.end {
@@ -381,6 +384,22 @@ fn converted_lua_marker(source: &str) -> Option<Range<usize>> {
 }
 
 impl SourceMap {
+    /// Some messages also name a second line, as in "previously defined at
+    /// line 3". In a Taro file, make that a line of the file.
+    fn with_source_lines(&self, message: &str) -> String {
+        static LINE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\b(at|on) line ([0-9]+)").unwrap());
+        let lines = self.source.taro_lines();
+        LINE.replace_all(message, |found: &Captures<'_>| {
+            let line = found[2].parse::<usize>().ok();
+            match line.and_then(|line| lines.get(line.checked_sub(1)?)) {
+                Some(line) => format!("{} line {line}", &found[1]),
+                None => found[0].to_owned(),
+            }
+        })
+        .into_owned()
+    }
+
     fn remap(&self, (line, column): (usize, usize), end: bool) -> Option<usize> {
         let line_start = if line == 0 {
             0

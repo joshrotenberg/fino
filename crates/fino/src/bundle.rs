@@ -14,6 +14,7 @@ use crate::{
     Entry, LoadedFile, PreparedEntry, introspection,
     modules::{self, ModuleId, SourceFiles, imports::bundle_imports},
     stdlib::{self, NativeModule},
+    taro,
 };
 
 /// Versioned header followed by a little-endian manifest length, the JSON
@@ -23,7 +24,8 @@ const MAGIC: &[u8; 8] = b"FINOAPP\x01";
 // Records, environments and cache references all belong to the VM's garbage
 // collector. A failed initializer remains retryable and nil is cacheable.
 const LOADER: &str = r#"
-local pack, concat, pcall, error, tostring = table.pack, table.concat, pcall, error, tostring
+local pack, unpack, concat = table.pack, table.unpack, table.concat
+local pcall, error, tostring = pcall, error, tostring
 local stack = {}
 local function loadModule(module)
     if module.loaded then return module.value end
@@ -59,8 +61,7 @@ local function runEntry(module, ...)
     stack[1], module.loading = module.name, 1
     local results = pack(chunk(...))
     stack[1], module.loading = nil, nil
-    if results.n > 1 then error(module.name .. ": module must return a single export", 2) end
-    return results[1]
+    return unpack(results, 1, results.n)
 end
 
 local function makeRequire(imports)
@@ -95,6 +96,10 @@ struct Module {
     /// name alone does not show it: a script can have a directory `@fino`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     shipped: bool,
+    /// For a module written in Taro, the line of its file for each line of the
+    /// Luau in the payload.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    taro_lines: Vec<i32>,
 }
 
 pub struct BuiltBundle {
@@ -222,7 +227,9 @@ impl Collector {
             // Validate source with the runtime compiler before scanning imports.
             bytecode = self.compiler.compile(luau).map_err(|error| match error {
                 Error::SyntaxError { message, .. } => {
-                    format!("{}:{message}", path.display())
+                    let path = path.display().to_string();
+                    let message = format!("{path}:{message}");
+                    taro::with_taro_line(message, &path, &source.taro_lines())
                 }
                 _ => format!("{}: {error}", path.display()),
             })?;
@@ -240,6 +247,7 @@ impl Collector {
             name: match module_id {
                 ModuleId::File(path) => module_name(&self.root, path),
                 ModuleId::Standard(module) => module.path().to_owned(),
+                ModuleId::Taro(library) => library.path().to_owned(),
                 ModuleId::Inline(_) => return Err("a bundle requires source files".to_owned()),
             },
             imports: BTreeMap::new(),
@@ -247,7 +255,8 @@ impl Collector {
             native,
             shipped: self.manifest.bytecode_abi.is_some()
                 && native.is_none()
-                && matches!(module_id, ModuleId::Standard(_)),
+                && matches!(module_id, ModuleId::Standard(_) | ModuleId::Taro(_)),
+            taro_lines: source.taro_lines(),
         });
         if native.is_some() {
             return Ok(id);
@@ -337,6 +346,7 @@ pub fn pack_lua_graph(graph: &crate::lua_conversion::ConvertedGraph) -> Result<V
                 size: luau.len(),
                 native: None,
                 shipped: false,
+                taro_lines: Vec::new(),
             }
         })
         .collect();
@@ -455,7 +465,8 @@ fn split_payload(payload: &[u8]) -> mlua::Result<(Manifest, &[u8])> {
 }
 
 /// Compile a bundled module. `shipped` is the text of a module that ships with
-/// the runner, which a VM can ask to run without native code.
+/// the runner, which a VM can ask to run without native code. `taro_lines` is
+/// the field of [`Module`].
 fn load_module_chunk(
     lua: &Lua,
     content: &[u8],
@@ -463,10 +474,14 @@ fn load_module_chunk(
     name: &str,
     environment: &Table,
     shipped: Option<&str>,
+    taro_lines: &[i32],
 ) -> mlua::Result<Function> {
     let _interpreted = shipped.and_then(|source| stdlib::interpreting(lua, source));
     let chunk = lua.load(content).set_mode(mode).set_name(name);
-    modules::load_chunk(lua, chunk, environment)
+    let function = modules::load_chunk(lua, chunk, environment)
+        .map_err(|error| taro::load_error(error, &name[1..], taro_lines))?;
+    taro::remap(lua, &function, taro_lines)?;
+    Ok(function)
 }
 
 /// With `run_args`, an unmarked Luau entry runs with them as its `...`.
@@ -522,6 +537,7 @@ fn load_parsed(
             record.raw_set("chunk", chunk)?;
         } else {
             let chunk_name = format!("@{}", module.name);
+            let taro_lines = module.taro_lines;
             // A source payload may come from anywhere, so its text decides
             // whether a module is a shipped one. Bytecode is trusted, and the
             // runner that made it holds the text of its shipped modules.
@@ -533,12 +549,21 @@ fn load_parsed(
                 None
             };
             let shipped = stdlib::shipped_source(&module.name).filter(|text| source == Some(*text));
+            // A Taro library runs as part of the script, but like those modules
+            // it loads without native code.
+            let interpreted = shipped.or_else(|| {
+                let in_bytecode = mode == ChunkMode::Binary && module.shipped;
+                taro::library_luau(&module.name).filter(|text| in_bytecode || source == Some(*text))
+            });
             let new_environment = || {
                 let environment = modules::environment_with_require(lua, require.clone())?;
                 if shipped.is_some() {
                     stdlib::mark_environment(lua, &environment)?;
                 }
                 match source {
+                    // Its functions have the lines of a Taro file, which the
+                    // payload does not hold.
+                    _ if !taro_lines.is_empty() => {}
                     Some(source) => {
                         introspection::remember(lua, &environment, &chunk_name, source)?;
                     }
@@ -553,8 +578,15 @@ fn load_parsed(
                 // The entry runs next. The loader compiles every other
                 // module at its first `require`.
                 let environment = new_environment()?;
-                let chunk =
-                    load_module_chunk(lua, content, mode, &chunk_name, &environment, shipped)?;
+                let chunk = load_module_chunk(
+                    lua,
+                    content,
+                    mode,
+                    &chunk_name,
+                    &environment,
+                    interpreted,
+                    &taro_lines,
+                )?;
                 record.raw_set("chunk", chunk)?;
             }
             // An entry that runs as a script is not the module of its file.
@@ -562,7 +594,15 @@ fn load_parsed(
                 record.raw_set("environment", new_environment()?)?;
                 let content = content.to_vec();
                 let load = lua.create_function(move |lua, environment: Table| {
-                    load_module_chunk(lua, &content, mode, &chunk_name, &environment, shipped)
+                    load_module_chunk(
+                        lua,
+                        &content,
+                        mode,
+                        &chunk_name,
+                        &environment,
+                        interpreted,
+                        &taro_lines,
+                    )
                 })?;
                 record.raw_set("load", load)?;
             }
@@ -581,13 +621,12 @@ fn load_parsed(
             print_result: manifest.print_result,
         }
     } else {
-        let luau = Path::new(&entry_name)
-            .extension()
-            .is_some_and(|ext| ext == "luau");
+        let path = Path::new(&entry_name);
+        let luau = modules::takes_arguments(path);
         let value = match run_args {
             Some(mut args) if luau => {
                 args.push_front(Value::Table(records[0].clone()));
-                crate::call(lua, &run_entry, args)?
+                modules::exports_of_run(path, crate::call(lua, &run_entry, args)?)?
             }
             _ => load_module.call(&records[0])?,
         };
@@ -835,9 +874,17 @@ mod tests {
                 (&bytecode[..], ChunkMode::Binary),
             ]
             .map(|(content, mode)| {
-                load_module_chunk(&lua, content, mode, "@module.luau", &environment, shipped)?
-                    .call::<Function>(())?
-                    .call::<bool>(())
+                load_module_chunk(
+                    &lua,
+                    content,
+                    mode,
+                    "@module.luau",
+                    &environment,
+                    shipped,
+                    &[],
+                )?
+                .call::<Function>(())?
+                .call::<bool>(())
             });
             let source = source?;
             assert_eq!(source, bytecode?, "{text}");
@@ -863,6 +910,7 @@ mod tests {
                 "@broken.luau",
                 &environment,
                 Some("return ("),
+                &[],
             );
             assert!(failed.is_err());
             assert_eq!(runs_native(plain, false)?, native_supported());
